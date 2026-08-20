@@ -111,7 +111,7 @@ export const burnOf = (read: BlockReader, chain: Chain): number => {
     if (block.body.kind === "output") {
       const stop = block.body.completion.stop
       if (stop === "halt") break
-      if (stop === "watchdog" && block.provenance === "machine") break
+      if (stop === "watchdog" && block.provenance === "processor") break
       cycles += 1
     }
     cursor = block.parents[0]

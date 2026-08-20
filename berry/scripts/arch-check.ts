@@ -44,13 +44,17 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   // types world: the device seam — a port declared in world (computer) is
   // driven by an adapter; type-only, the mirror of world's ToolWire read
   adapters: { may: ["tape", "processor", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
+  // the monitor (§13): resident programs over the processor — services,
+  // the return program, eviction; it touches no device and no door, and
+  // world and monitor never import each other
+  monitor: { may: ["tape", "processor", "monitor"], platform: [], npm: false },
   // crypto: the peer door's keys — a machine's identity lives beside the tape, never on it
   world: { may: ["tape", "processor", "world"], types: ["adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the door IS transport; RFC 6455 is a protocol automaton, bought
-  server: { may: ["tape", "processor", "model", "infra", "adapters", "world", "server"], platform: "any", npm: ["ws"] },
+  server: { may: ["tape", "processor", "model", "infra", "adapters", "world", "monitor", "server"], platform: "any", npm: ["ws"] },
   /** The repo-root shippables (live.ts, closure.ts): assembly over everything. */
   composition: {
-    may: ["tape", "processor", "model", "infra", "adapters", "world", "server", "composition"],
+    may: ["tape", "processor", "model", "infra", "adapters", "world", "monitor", "server", "composition"],
     platform: "any",
     npm: false,
   },

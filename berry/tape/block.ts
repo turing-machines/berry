@@ -19,7 +19,7 @@ export type Content = readonly Part[]
 
 /** Who authored the block: the compute organ, the machine itself, the world
  * through a port, or an external process. */
-export type Provenance = "model" | "machine" | "world" | "process"
+export type Provenance = "model" | "processor" | "monitor" | "world" | "process"
 
 export type Completion = Readonly<{
   stop: "halt" | "trap" | "watchdog" | "policy"
@@ -87,7 +87,7 @@ const wellFormed = (body: { [key: string]: Json }): boolean => {
   }
 }
 
-const PROVENANCES: readonly string[] = ["model", "machine", "world", "process"]
+const PROVENANCES: readonly string[] = ["model", "processor", "monitor", "world", "process"]
 
 export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   let value: Json
@@ -204,7 +204,7 @@ export const draftOf = (body: Body, provenance: Provenance, ...leads: readonly H
  * IS the call (the exposure law lays it), whoever pairs — the step or a
  * close. */
 export const pairOf = (call: Hash, content: Content): Draft =>
-  draftOf({ kind: "result", call, content }, "machine")
+  draftOf({ kind: "result", call, content }, "processor")
 
 /** An address is a function of content alone (§2.1): a draft's identity
  * mints before it lands — closures and atomic pairs spell themselves

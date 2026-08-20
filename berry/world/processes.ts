@@ -1,10 +1,11 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { textOr } from "../tape/hash.ts"
+import { isJsonRecord, textOr } from "../tape/hash.ts"
+import type { Tape } from "../tape/tape.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
-import type { BlockReader } from "../processor/fold.ts"
+import type { BlockReader, Chain } from "../processor/fold.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
@@ -208,7 +209,7 @@ export class Processes {
       }
     }
     const payload = frame.part.kind === "text" ? utf8.encode(frame.part.text) : frame.part.bytes
-    const descriptor = descriptorOf(this.plane, payload, frame.part.kind === "text" ? "text/plain; charset=utf-8" : "application/octet-stream", "world")
+    const descriptor = descriptorOf(this.plane, payload, frame.part.kind === "text" ? "text/plain; charset=utf-8" : "application/octet-stream", "process")
     return {
       content: [
         { kind: "json", value: { process: id as string, stream: frame.stream, size: payload.length } },
@@ -288,8 +289,8 @@ export class Processes {
   }
 
   /** Power-off: end every session's group so no daemon outlives its
-   * machine as an orphan (revival is the next floor; today's honesty is
-   * the TERM). */
+   * machine as an orphan. The tape still says they stand — power-on
+   * reconciles by reviveSessions, the way recovery reconciles pairs. */
   suspendAll(): void {
     for (const held of this.live.values()) held.life.abort()
   }
@@ -489,4 +490,167 @@ export const processStop = (seat: Readonly<{ processes: () => Processes }>): Han
       ],
     }
   }
+}
+
+/**
+ * Revival (init's respawn, 1971): the tape is the truth of what should
+ * stand — a spawn pair says the program stands and only an exit input
+ * ends it. Power-off TERMs every group with no chance to record (a crash
+ * records nothing by definition), so power-on reconciles the way
+ * recovery reconciles the pairing law: derive the owed sessions, record
+ * each power death in the exit vocabulary, and launch a NEW incarnation.
+ * An id is an event minted by the tape and never reused, so the revival
+ * record's OWN address is the new session's id, and it names the
+ * original spawn — the chain of incarnations reads off the tape.
+ */
+
+export type OwedSession = Readonly<{ origin: Hash; incarnation: Hash; args: Json; face: string }>
+
+/** The derivation: standing spawns, followed through their revivals,
+ * minus the ones whose CURRENT incarnation has a recorded exit. */
+export const owedSessions = (tape: Pick<Tape, "scan">, read: BlockReader): readonly OwedSession[] => {
+  // an exit SETTLES the current incarnation, never erases the biography:
+  // the power-on act records the death and THEN the revival, so a
+  // revival must re-stand a settled origin — the two records land in
+  // that order by construction
+  const standing = new Map<string, { incarnation: string; args: Json; face: string; settled: boolean }>()
+  const originOf = new Map<string, string>()
+  for (const hash of tape.scan()) {
+    const block = read(hash)
+    if (block === undefined) continue
+    if (block.body.kind === "result") {
+      const call = read(block.body.call)
+      if (call?.body.kind !== "output" || call.body.completion.call?.tool !== "spawn") continue
+      const record = block.body.content.find((part) => part.kind === "json")
+      const value = record?.kind === "json" && isJsonRecord(record.value) ? record.value : {}
+      const id = value["process"]
+      if (typeof id !== "string") continue // died within the watch: nothing stands
+      standing.set(id, { incarnation: id, args: call.body.completion.call.args, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
+      originOf.set(id, id)
+      continue
+    }
+    if (block.body.kind !== "input") continue
+    const record = block.body.content.find((part) => part.kind === "json")
+    const value = record?.kind === "json" && isJsonRecord(record.value) ? record.value : undefined
+    if (value === undefined) continue
+    const revival = value["revival"]
+    if (isJsonRecord(revival) && typeof revival["of"] === "string") {
+      const held = standing.get(revival["of"])
+      if (held !== undefined) { // a revival record for an unknown origin is inert
+        held.incarnation = block.id as string
+        held.settled = false
+        originOf.set(block.id as string, revival["of"])
+      }
+      continue
+    }
+    const pid = value["process"]
+    if (typeof pid === "string" && value["exit"] !== undefined) {
+      const origin = originOf.get(pid)
+      const held = origin === undefined ? undefined : standing.get(origin)
+      if (held !== undefined && held.incarnation === pid) held.settled = true
+    }
+  }
+  return [...standing.entries()].filter(([, held]) => !held.settled).map(([origin, held]) => ({
+    origin: origin as Hash,
+    incarnation: held.incarnation as Hash,
+    args: held.args,
+    face: held.face,
+  }))
+}
+
+/** The power-on act: for every owed session, the death record lands in
+ * the exit vocabulary (the one truth of termination — the power gave it
+ * no exit, and the record says so), then the new incarnation launches
+ * through the ONE program road the spawn gesture used. */
+/** The revived session's standing name: a register the model can read
+ * and resolve — a standing fact lives in the registers, never only in
+ * prose (a live model, told the new id was "this record's own address",
+ * could not read it — a record cannot spell its own address — quoted the
+ * DEAD id, got refused, and spawned a duplicate). Wire-safe, slash-free:
+ * a slash would read as a path walk. */
+const revivalName = (face: string, origin: Hash): string =>
+  `${face.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "process"}-${(origin as string).slice(7, 13)}`
+
+export const reviveSessions = async (
+  seat: Readonly<{
+    tape: Pick<Tape, "scan">
+    read: BlockReader
+    registers: () => Registers
+    chain: () => Chain
+    /** the power-on register write: the revived session's name binds here */
+    bind: (name: string, block: Hash) => void
+    port: Port
+    plane: Bytes
+    computer: Computer
+    processes: () => Processes
+    watchMs?: number
+  }>,
+): Promise<number> => {
+  if (seat.chain().status !== "open") return 0 // a closed trace takes no input; its daemons stay down
+  const owed = owedSessions(seat.tape, seat.read)
+  const watchMs = seat.watchMs ?? 1000
+  for (const session of owed) {
+    seat.port.deliver(
+      [{ kind: "json", value: { process: session.incarnation as string, exit: { code: null, signal: null }, note: "the machine powered off; the session did not survive it" } }],
+      "process",
+    )
+    const gesture = readProgramCall(seat.read, seat.registers(), seat.plane, session.args, "revival replays the spawn gesture's own args")
+    if ("refused" in gesture) {
+      const taught = gesture.refused.content[0]
+      seat.port.deliver(
+        [{ kind: "json", value: { revival_failed: session.origin as string, ...(taught?.kind === "json" && isJsonRecord(taught.value) ? taught.value : {}) } }],
+        "process",
+      )
+      continue
+    }
+    // the new incarnation: the revival record's own address is its id,
+    // and the id BINDS under a standing name — the model addresses the
+    // session by the register, never by an address it cannot read
+    const name = revivalName(gesture.face, session.origin)
+    const moment = seat.chain().inputQueue.at(-1) ?? seat.chain().tip
+    const draft = draftOf(
+      {
+        kind: "input",
+        content: [
+          {
+            kind: "json",
+            value: {
+              revival: { of: session.origin as string, prior: session.incarnation as string },
+              program: gesture.face,
+              register: name,
+              note: `power-on revived the standing program as a FRESH incarnation — its memory did not survive the power. The new session stands in your registers as \`${name}\`: stdin { process: "${name}", input } feeds it, stop { process: "${name}" } ends it.`,
+            },
+          },
+        ],
+      },
+      "process",
+      ...(moment === undefined ? [] : [moment]),
+    )
+    const [landed] = seat.port.land([draft])
+    if (landed === undefined) continue
+    seat.bind(name, landed.id)
+    let outcome: Awaited<ReturnType<Processes["launch"]>>
+    try {
+      outcome = await seat.processes().launch(landed.id, seat.computer, gesture.launch, gesture.argv, gesture.face, watchMs)
+    } catch (error) {
+      seat.port.deliver(
+        [{ kind: "json", value: { process: landed.id as string, exit: { code: null, signal: null }, note: `revival could not execute the program: ${String(error).slice(0, 160)}` } }],
+        "process",
+      )
+      continue
+    }
+    if ("died" in outcome) {
+      seat.port.deliver(
+        [{ kind: "json", value: { process: landed.id as string, exit: { code: outcome.died.code, signal: outcome.died.signal }, note: "the revived program died within the launch watch" } }],
+        "process",
+      )
+      continue
+    }
+    for (const frame of outcome.live.frames) {
+      const { content, descriptors } = seat.processes().frameParts(landed.id, frame)
+      if (descriptors.length > 0) seat.port.land(descriptors)
+      seat.port.deliver(content, "process")
+    }
+  }
+  return owed.length
 }

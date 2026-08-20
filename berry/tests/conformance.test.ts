@@ -5,25 +5,27 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { canonicalText } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
+import type { Block } from "../tape/block.ts"
 import { FileTape } from "../adapters/file-storage.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, encodeDraft, idOf } from "../tape/block.ts"
-import { AdvanceRace, Processor } from "../processor/processor.ts"
+import { AdvanceRace, ContextOverflow, Processor } from "../processor/processor.ts"
 import { foldChain, readerOf, reach, unansweredTrap } from "../processor/fold.ts"
 import { compile } from "../processor/compile.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
-import { SEND_WIRE, SWITCH_WIRE } from "../world/monitor.ts"
+import { SEND_WIRE, SWITCH_WIRE } from "../monitor/monitor.ts"
 import { SPAWN_WIRE, STDIN_WIRE, STOP_WIRE } from "../world/processes.ts"
 import { RUN_WIRE } from "../world/computer.ts"
 import { WEB_FETCH_WIRE } from "../adapters/web-fetch.ts"
 import { WEB_SEARCH_WIRE } from "../adapters/serper.ts"
 import { readToolWires } from "../world/tools.ts"
+import type { Model } from "../model/model.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
 import { mountDisk } from "../world/disk.ts"
 import { readTree } from "../world/tree.ts"
-import { evict, workingSet } from "../world/evict.ts"
+import { evict, workingSet } from "../monitor/evict.ts"
 
 /**
  * Conformance (ARCHITECTURE.md §12): the witnesses. One machine, one
@@ -511,7 +513,7 @@ test("the supervisor cuts a runaway — a trap loop burns its slice, the cut is 
   assert.equal(model.contexts.length, 2)
   const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "watchdog")
-  assert.equal(tip.provenance, "machine") // the supervisor's cut, never the model's words
+  assert.equal(tip.provenance, "processor") // the supervisor's cut, never the model's words
   assert.match(canonicalText(tip.body.kind === "output" ? (tip.body.completion.content as unknown as Json) : null), /budget_exhausted/)
   assert.equal(processor.owes(processor.state()), false) // the debt is cut: honestly idle
   // the cut is the next slice's boundary: the world's write buys a fresh slice
@@ -566,3 +568,76 @@ test("control rides the code — resident instruments carry their wire beside th
     assert.ok(!names.has(wire.name), `resident instrument ${wire.name} must not read its wire from the partition`)
   }
 })
+
+test("the machine check: a failed carrier backs off and retries — the tape stays clean of transport noise", async () => {
+  const tape = new MemoryTape()
+  let calls = 0
+  const taps: string[] = []
+  const flaky: Model = {
+    complete: async () => {
+      calls += 1
+      if (calls < 3) throw new Error("ECONNREFUSED — the carrier is down")
+      return { stop: "halt", content: [{ kind: "text", text: "through" }] }
+    },
+  }
+  const processor = new Processor(tape, flaky, TRAP_TABLE, 64, undefined, {
+    patienceMs: 5,
+    tap: (fault) => taps.push(fault),
+  })
+  const port = new Port(processor)
+  port.deliver("go")
+  await processor.settle()
+  assert.equal(calls, 3) // two refusals, one served cycle
+  assert.deepEqual(taps, ["carrier_fault", "carrier_fault"]) // the diary heard both
+  // the tape carries ONE output and no trace of the transport noise
+  let outputs = 0
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind === "output") outputs += 1
+  }
+  assert.equal(outputs, 1)
+  assert.equal(processor.state().chain.inputQueue.length, 0) // the served turn consumed the queue
+})
+
+test("the page fault: an overflowing context cuts the window visibly and the turn retries smaller", async () => {
+  const tape = new MemoryTape()
+  let calls = 0
+  const sizes: number[] = []
+  const seat: Model = {
+    complete: async (context) => {
+      sizes.push(canonicalText(context as unknown as Json).length)
+      calls += 1
+      // real overflows happen under HEAVY history: each turn carries
+      // enough weight that halving the window dominates the cut's own
+      // teaching note
+      if (calls <= 3) return { stop: "halt", content: [{ kind: "text", text: `turn ${calls} — ${"the standing history weighs on the window; ".repeat(20)}` }] }
+      if (calls === 4) throw new ContextOverflow("openrouter test: maximum context length exceeded")
+      return { stop: "halt", content: [{ kind: "text", text: "fits" }] }
+    },
+  }
+  const processor = new Processor(tape, seat, TRAP_TABLE, 64, undefined, { patienceMs: 5 })
+  const port = new Port(processor)
+  for (const knock of ["one", "two", "three"]) {
+    port.deliver(knock)
+    await processor.settle()
+  }
+  port.deliver("four — the one that overflows")
+  await processor.settle()
+  // the cut stands on the tape: a machine watchdog naming the fault and
+  // the new cursor; the retried turn compiled SMALLER and served
+  let cut: Block | undefined
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind === "output" && block.body.completion.stop === "watchdog" && block.provenance === "processor") cut = block
+  }
+  assert.ok(cut !== undefined, "the cut is recorded")
+  assert.match(JSON.stringify(cut.body), /context_overflow/)
+  assert.ok(processor.state().registers.after !== undefined) // the cursor advanced
+  const retried = sizes[sizes.length - 1]
+  const overflowed = sizes[3]
+  assert.ok(retried !== undefined && overflowed !== undefined && retried < overflowed, `the retry compiled smaller (${retried} < ${overflowed})`)
+  const tip = processor.read(processor.state().chain.tip as Hash)
+  assert.match(JSON.stringify(tip?.body), /fits/) // the turn served after the cut
+  assert.equal(processor.state().chain.inputQueue.length, 0)
+})
+

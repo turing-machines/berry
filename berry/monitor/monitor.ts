@@ -71,7 +71,7 @@ const imageDraft = (image: Readonly<{ system?: Hash | undefined; after?: Hash | 
     },
     ...(image.system === undefined ? [] : [{ kind: "block" as const, block: image.system }]),
   ]
-  return draftOf({ kind: "data", content }, "machine")
+  return draftOf({ kind: "data", content }, "monitor")
 }
 
 /** The instrument's wire, resident with its handler — control rides the
@@ -159,7 +159,7 @@ export const monitorSwitch = (): Handler => {
     const mail = image.mail ?? []
     let moment = call
     const activate = (text: string): void => {
-      const delivered = draftOf({ kind: "input", content: [{ kind: "text", text }] }, "machine", moment)
+      const delivered = draftOf({ kind: "input", content: [{ kind: "text", text }] }, "monitor", moment)
       appends.push(delivered)
       moment = idOf(delivered)
     }
@@ -261,7 +261,7 @@ export const monitorReturn = (): RestProgram => {
           ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.slice(0, EXCERPT_CHARS) }]),
         ],
       },
-      "machine",
+      "monitor",
       chain.tip,
     )
     return {

@@ -2,6 +2,7 @@ import OpenAI from "openai"
 import type { Json } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
 import type { Context } from "../processor/compile.ts"
+import { ContextOverflow } from "../processor/processor.ts"
 import type { Model } from "../model/model.ts"
 import type { Protocol } from "../model/catalog.ts"
 import { logOf } from "../infra/log.ts"
@@ -53,6 +54,16 @@ const debrided = (payload: Json): Json => {
  * another — the default endpoint, this endpoint's own output-cap word,
  * and the provider's own noise scrub. One row per catalog protocol; a
  * second spelling of any difference would let the seats drift. */
+/** The seat's patience: a hung request becomes an error the loop's
+ * carrier road owns — the SDK's own retries are disabled, one owner of
+ * retry policy. */
+const PATIENCE_MS = 240_000
+
+/** The page fault's vendor spellings: each dialect words its window
+ * refusal its own way; the signs map them all onto the ONE typed fault
+ * the loop answers with the visibility cut. */
+const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
+
 const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; scrub?: (payload: Json) => Json }> }> = {
   // this endpoint caps output with max_completion_tokens; a baseUrl seats
   // any OpenAI-compatible server (vLLM, ollama) on the same row
@@ -88,6 +99,8 @@ export class ChatModel implements Model {
     const baseUrl = seat.baseUrl ?? DIALECTS[seat.protocol].baseUrl
     this.client = new OpenAI({
       apiKey: seat.key,
+      timeout: PATIENCE_MS,
+      maxRetries: 0,
       ...(baseUrl === undefined ? {} : { baseURL: baseUrl }),
       ...(seat.fetch === undefined ? {} : { fetch: seat.fetch }),
     })
@@ -120,7 +133,9 @@ export class ChatModel implements Model {
       return readCompletion(dialect.scrub === undefined ? payload : dialect.scrub(payload))
     } catch (error) {
       log.fault("wire_failed", { vendor: seat.protocol, model: seat.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
-      throw new Error(`${seat.protocol} ${seat.wire}: ${String(error).slice(0, 300)}`)
+      const spelled = `${seat.protocol} ${seat.wire}: ${String(error).slice(0, 300)}`
+      if (OVERFLOW_SIGNS.test(spelled)) throw new ContextOverflow(spelled) // the page fault, typed at the vendor boundary
+      throw new Error(spelled)
     }
   }
 }

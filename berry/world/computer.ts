@@ -238,7 +238,7 @@ export const exitFact = (
     if (whole.length === 0) return undefined
     const text = textOr(whole)
     if (text !== undefined && whole.length <= inlineLimit) return text
-    const descriptor = descriptorOf(plane, whole, text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8", "machine")
+    const descriptor = descriptorOf(plane, whole, text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8", "process")
     appends.push(descriptor)
     return { record: idOf(descriptor) as string, size: whole.length, head: clipChars(whole, 400) }
   }

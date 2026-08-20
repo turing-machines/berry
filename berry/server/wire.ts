@@ -35,7 +35,7 @@ export type WireBlock = Readonly<{
   id: string
   parents: readonly string[]
   body: WireBody
-  provenance: "model" | "machine" | "world" | "process"
+  provenance: "model" | "processor" | "monitor" | "world" | "process"
 }>
 
 /** The machine's register file (§5): the processor's own state — pins,
@@ -69,7 +69,7 @@ export type TracePage = Readonly<{
 export type WireDraft = Readonly<{
   parents: readonly string[]
   body: WireBody
-  provenance: "model" | "machine" | "world" | "process"
+  provenance: "model" | "processor" | "monitor" | "world" | "process"
 }>
 
 /** A closure read back: the reach of one root, in tape order. */

@@ -1,4 +1,4 @@
-import type { Hash } from "../tape/hash.ts"
+import type { Hash, Json } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { decodeBlock, draftOf, encodeDraft, pairOf } from "../tape/block.ts"
@@ -27,6 +27,12 @@ export class AdvanceRace extends Error {
     super("advance race — the arbiter chose another writer; re-read the tape")
   }
 }
+
+/** The page fault of the language processor: the seat refused the
+ * compiled context as larger than its window. Raised at the vendor
+ * boundary — only the seat knows its tokenizer — and answered by the
+ * loop with the visibility cut. */
+export class ContextOverflow extends Error {}
 
 /** The supervisor's rest program (§13; OS/360 end-of-task, 1964): when
  * the loop finds no debt, the seated program may rule the rest unearned
@@ -57,12 +63,32 @@ export class Processor {
   /** The seated rest program — the monitor's, or none. */
   private readonly rest: RestProgram | undefined
 
-  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE, budget = 64, rest?: RestProgram) {
+  /** The diagnostics tap: what the tape must not carry (transport noise,
+   * irreducible faults) still reaches the diary — the composition seats
+   * a logger here; the core stays layer-clean. */
+  private readonly tap: ((fault: string, detail: { readonly [key: string]: Json }) => void) | undefined
+
+  /** The carrier backoff (the legacy failure ladder's redo rung):
+   * volatile loop policy — doubles to a cap, resets on a served cycle. */
+  private readonly patienceFloor: number
+  private patience: number
+
+  constructor(
+    tape: Tape,
+    model: Model,
+    table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE,
+    budget = 64,
+    rest?: RestProgram,
+    opts?: Readonly<{ tap?: (fault: string, detail: { readonly [key: string]: Json }) => void; patienceMs?: number }>,
+  ) {
     this.tape = tape
     this.model = model
     this.table = table
     this.budget = Number.isFinite(budget) ? Math.max(1, Math.floor(budget)) : 64
     this.rest = rest
+    this.tap = opts?.tap
+    this.patienceFloor = Math.max(1, opts?.patienceMs ?? 1000)
+    this.patience = this.patienceFloor
     this.read = readerOf(tape)
     this.registers = { bindings: new Map() }
     this.recover()
@@ -203,6 +229,44 @@ export class Processor {
     this.writeRegisters(writes)
   }
 
+  /** The page fault's answer (§4 family): the seat refused the compiled
+   * context as larger than its window, so the visibility cursor advances
+   * to the middle of the current window and a machine watchdog output
+   * records the act — the window was the external counter that expired.
+   * The cut consumes nothing; the turn retries smaller; repeated
+   * overflows halve again until the window fits. The tape keeps
+   * everything: a load by address reaches behind the cursor. Returns
+   * false when nothing is left to cut. */
+  private overflowCut(state: State): boolean {
+    const walk: Hash[] = []
+    let cursor = state.chain.tip
+    while (cursor !== undefined && cursor !== this.registers.after) {
+      const block = this.read(cursor)
+      if (block === undefined) break
+      walk.push(cursor)
+      cursor = block.parents[0]
+    }
+    const half = walk[Math.floor(walk.length / 2)]
+    if (half === undefined || state.chain.tip === undefined) return false // irreducible: the caller backs off
+    const cut = draftOf(
+      {
+        kind: "output",
+        completion: {
+          stop: "watchdog",
+          content: failure("context_overflow", {
+            after: half as string,
+            hint: "the compiled context exceeded the seat's window; the visibility cursor advanced — the window now starts here, the tape keeps everything (a load by address reaches behind the cursor), and bind after moves it further",
+          }).content,
+        },
+      },
+      "processor",
+      state.chain.tip,
+    )
+    this.commit([cut], { tip: state.chain.tip })
+    this.writeRegisters([{ name: "after", block: half }])
+    return true
+  }
+
   /** The loop (§6): policy. The debt is a DERIVATION — each look refolds
    * whether the machine owes a cycle; no worklist exists, so power-on
    * resumption is simply a fact the first look reads. The step never
@@ -241,21 +305,36 @@ export class Processor {
                   stop: "watchdog",
                   content: failure("budget_exhausted", {
                     cycles: burned,
-                    hint: "the turn burned its whole slice without a halt; the machine idles until the world writes — next slice, conclude with what stands or switch back to your caller",
+                    hint: "the turn burned its whole slice without a halt; the machine idles until the world writes — next slice, conclude with what stands",
                   }).content,
                 },
               },
-              "machine",
+              "processor",
               ...(state.chain.tip === undefined ? [] : [state.chain.tip]),
             )
             this.commit([cut], { tip: state.chain.tip })
             continue
           }
           await this.step(state)
+          this.patience = this.patienceFloor // a served cycle resets the ladder
         } catch (error) {
           // §5 advancement law: the arbiter chose another writer — the
           // loser re-reads the tape, and this look is the re-read
-          if (!(error instanceof AdvanceRace)) throw error
+          if (error instanceof AdvanceRace) continue
+          // the page fault: answered with the visibility cut; an
+          // irreducible overflow falls through to the carrier backoff so
+          // nothing hot-loops
+          if (error instanceof ContextOverflow && this.overflowCut(state)) continue
+          // the machine check: the carrier failed or hung — no completion
+          // exists, so nothing lands on the tape (transport noise never
+          // pollutes the record); the machine always runs — the retry
+          // backs off to a cap and the diary says why
+          this.tap?.(error instanceof ContextOverflow ? "context_overflow_irreducible" : "carrier_fault", {
+            hint: String(error).slice(0, 200),
+            backoffMs: this.patience,
+          })
+          await new Promise<void>((wake) => setTimeout(wake, this.patience))
+          this.patience = Math.min(this.patience * 2, 60_000)
         }
       }
     } finally {

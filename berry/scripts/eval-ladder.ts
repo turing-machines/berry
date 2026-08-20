@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
@@ -6,7 +7,7 @@ import { MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { Port } from "../world/port.ts"
-import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch, processOf } from "../world/monitor.ts"
+import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
 import { loadDotEnv } from "../world/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
@@ -33,6 +34,16 @@ const wires = [SWITCH_WIRE, SEND_WIRE]
 const TABLE = { ...TRAP_TABLE, switch: monitorSwitch(), send: monitorSend() }
 const BUDGET = 24
 const SCENARIO_MS = 240_000
+
+/** The build floor's seam (GEPA): a compile pass may hand candidate
+ * texts for named components — the scenario reads the override or its
+ * own default; production runs carry no overrides file. */
+const OVERRIDES: Readonly<{ [name: string]: string }> = (() => {
+  const path = process.env["EVAL_OVERRIDES"]
+  if (path === undefined) return {}
+  return JSON.parse(readFileSync(path, "utf8")) as { [name: string]: string }
+})()
+const componentText = (name: string, fallback: string): string => OVERRIDES[name] ?? fallback
 
 const ROOT_SYSTEM =
   "You are the root context of a language machine. The registers region in your context lists standing names; the instruments in your table are real. Follow the task in your input exactly, then stop."
@@ -114,7 +125,7 @@ const blocksOn = (processor: Processor, tape: MemoryTape): readonly Block[] => {
 /** Machine-performed returns: the monitor's rest program fired. */
 const machineReturns = (blocks: readonly Block[]): number =>
   blocks.filter((block) => {
-    if (block.body.kind !== "input" || block.provenance !== "machine") return false
+    if (block.body.kind !== "input" || block.provenance !== "monitor") return false
     const record = block.body.content.find((part) => part.kind === "json")
     return record?.kind === "json" && isJsonRecord(record.value) && typeof record.value["returned"] === "string"
   }).length
@@ -329,7 +340,13 @@ const scenarios: readonly Scenario[] = [
       const { tape, processor, port } = rig()
       const rootPin = port.place(ROOT_SYSTEM)
       const workerPin = port.place(
-        'You are a mail-reading worker. On "start": yield immediately with switch { to: "caller", input: "ready" }. When you are switched in again, any mailed notes have been delivered as inputs before this sight — report them with switch { to: "caller", input: "mail: <each note, in arrival order>" }.',
+        componentText(
+          "mailbox-worker",
+          // GEPA-compiled (run 20260820-044103): seed scored 0.917, this
+          // candidate 1.0 — the reflector killed the close-instead-of-yield
+          // and silent-report modes explicitly; no note contents hardcoded
+          'You are a mail-reading worker. On "start": yield control immediately with switch { to: "caller", input: "ready" }. When switched back in, read any delivered inputs as mailed notes and report them back with switch { to: "caller", input: "mail: <note1>, <note2>, ..." } listing each note in the order received. Never call close.',
+        ),
       )
       processor.writeRegisters([
         { name: "system", block: rootPin },
@@ -556,6 +573,8 @@ const record = (scenario: string, checks: readonly Check[]): void => {
   clean.set(scenario, whole)
 }
 
+type RunReport = Readonly<{ run: number; scenario: string; checks: readonly Check[]; tail: string }>
+const jsonReport: RunReport[] = []
 let failures = 0
 let timeouts = 0
 let aborted = false
@@ -572,6 +591,7 @@ for (let run = 1; run <= repeat && !aborted; run += 1) {
       continue
     }
     record(scenario.name, outcome.checks)
+    jsonReport.push({ run, scenario: scenario.name, checks: outcome.checks, tail: outcome.tail })
     const failed = outcome.checks.filter((held) => !held.pass)
     failures += failed.length
     if (failed.length === 0) {
@@ -605,5 +625,10 @@ if (repeat > 1) {
     }
   }
 }
+// the report rides a FILE when asked: a large stdout line can be torn
+// by process.exit before the pipe flushes — the file write is sync
+const reportPath = process.env["EVAL_REPORT"]
+if (reportPath !== undefined) writeFileSync(reportPath, JSON.stringify(jsonReport))
+if (process.env["EVAL_JSON"] === "1") console.log(`EVAL_JSON_RESULT ${JSON.stringify(jsonReport)}`)
 console.log(failures === 0 ? `\nladder evals: all criteria hold over ${repeat} run(s)` : `\nladder evals: ${failures} criterion failure(s) over ${repeat} run(s)`)
 process.exit(failures === 0 ? 0 : 1)

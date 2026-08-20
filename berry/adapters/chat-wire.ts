@@ -5,6 +5,7 @@ import type { Bytes } from "../tape/bytes.ts"
 import type { BlockReader } from "../processor/fold.ts"
 import type { Context } from "../processor/compile.ts"
 import type { ToolWire } from "../processor/instructions.ts"
+import { INSTRUCTION_WIRE } from "../processor/instructions.ts"
 
 /**
  * The chat dialect (§4), transport-free: the one translation between the
@@ -15,42 +16,6 @@ import type { ToolWire } from "../processor/instructions.ts"
  * address. Vendor adapters (openai, openrouter) carry this dialect over
  * their own official libraries.
  */
-
-/** The wire projection of the machine instructions. One entry per trap
- * table row — a drift between the two tables is pinned by a witness. */
-export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description: string; parameters: Json }> }> = {
-  bind: {
-    description:
-      "Bind a name to a block address; value null unbinds. Reserved names system/model/after/tools configure the machine. The recorded result IS the effect.",
-    parameters: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "the name to bind" },
-        value: {
-          // an untyped slot invites husks: a live seat wrapped the mask
-          // array in {"item": [...]} until the shape was declared
-          anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }, { type: "null" }],
-          description: "a sha256:… address, a standing name, an array of instruction names (for tools), or null to unbind",
-        },
-      },
-      required: ["name"],
-    },
-  },
-  load: {
-    description:
-      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Applies nothing, restores nothing.",
-    parameters: {
-      type: "object",
-      properties: { name: { type: "string", description: "a standing name, a register (system), a sha256:… address, or a path like disk/system.md" } },
-      required: ["name"],
-    },
-  },
-  close: {
-    description:
-      "End this trace with a terminal, forever. The tape stays readable but takes no more input. Say your final words in this same turn — the closing turn's words are the trace's last word, and a silent close reports nothing.",
-    parameters: { type: "object", properties: {} },
-  },
-}
 
 /** One part's wire spelling: text speaks, json spells itself, a block
  * part spells its address (bind or load reads it back). */

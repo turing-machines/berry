@@ -14,11 +14,11 @@ import type { ToolWire } from "../processor/instructions.ts"
 import { readToolWires } from "../world/tools.ts"
 import { treeOf } from "../world/tree.ts"
 import { peerIdentity } from "../world/peer.ts"
-import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "../world/monitor.ts"
+import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "../monitor/monitor.ts"
 import { WEB_SEARCH_WIRE, serperSearch } from "../adapters/serper.ts"
 import { INLINE_LIMIT, RUN_WIRE, computerRun, sealedEnv } from "../world/computer.ts"
 import { WEB_FETCH_WIRE, webFetch } from "../adapters/web-fetch.ts"
-import { Processes, SPAWN_WIRE, STDIN_WIRE, STOP_WIRE, processSpawn, processStdin, processStop } from "../world/processes.ts"
+import { Processes, SPAWN_WIRE, STDIN_WIRE, STOP_WIRE, processSpawn, processStdin, processStop, reviveSessions } from "../world/processes.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import type { Handler } from "../processor/instructions.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
@@ -151,7 +151,7 @@ let processor: Processor
 const model = switchboard({ pin: () => processor.state().registers.model, read, fallback, seat: seatOf })
 // the monitor's rest program rides beside the budget: a called context's
 // rest returns to its caller — the debt along the Wheeler edge (§13)
-processor = new Processor(tape, model, table, budget, monitorReturn())
+processor = new Processor(tape, model, table, budget, monitorReturn(), { tap: (fault, detail) => log.warn(fault, detail) })
 const berryPort = new Port(processor)
 processes = new Processes({ port: berryPort, plane: bytes })
 
@@ -165,6 +165,24 @@ console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the mo
 const seats = treeOf(Object.fromEntries([...catalog.models.keys()].map((name) => [name, name])))
 berryPort.land(seats.drafts)
 processor.writeRegisters([{ name: "models", block: seats.root }])
+
+// power-on reconciles the standing sessions the way recovery reconciles
+// the pairs (init's respawn): each power death is recorded in the exit
+// vocabulary and the program relaunches as a new incarnation whose id is
+// the revival record's own address
+const revived = await reviveSessions({
+  tape,
+  read,
+  registers: () => processor.state().registers,
+  chain: () => processor.state().chain,
+  bind: (name, block) => processor.writeRegisters([{ name, block }]),
+  port: berryPort,
+  plane: bytes,
+  computer,
+  processes: () => processes,
+  watchMs: Number(process.env["BERRY_SPAWN_WATCH_MS"] ?? 1000),
+})
+if (revived > 0) console.log(`revived ${revived} standing session(s) from the tape`)
 
 // power-on continues what the tape owes — recovery pairs and resumed
 // debts settle without waiting for the first knock on the door

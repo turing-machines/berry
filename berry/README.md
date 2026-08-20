@@ -19,6 +19,9 @@ never atoms of the machine.
   processor state), the chain fold (derived from the tape), the compiler
   (microcode), the trap table (instructions: bind · load · close), the
   processor itself (commit gate, step, loop)
+- `monitor/` — the resident software over the processor (§13): the switch
+  and send services, the return program, the eviction program — zero
+  atoms, state derived from the tape
 - `model/` — the compute organ interface, a scripted model for witnesses,
   the model catalog reader
 - `adapters/` — dialect adapters (§4): vendor spellings die here; the trap

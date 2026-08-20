@@ -93,7 +93,7 @@ export const webFetch = (
       if (text !== undefined) return { content: [{ kind: "json", value: { ...fact, text } }] }
     }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
-    const descriptor = descriptorOf(seat.bytes, payload, mediaType, "machine")
+    const descriptor = descriptorOf(seat.bytes, payload, mediaType, "world")
     return {
       content: [{ kind: "json", value: { ...fact, record: idOf(descriptor) as string, head: clipChars(payload, 400) } }],
       appends: [descriptor],

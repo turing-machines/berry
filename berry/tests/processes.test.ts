@@ -10,10 +10,10 @@ import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import type { HandlerOutcome } from "../processor/instructions.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
-import { ScriptedModel, trap } from "../adapters/scripted-model.ts"
+import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
 import { sealedEnv } from "../world/computer.ts"
-import { LineBridge, Processes, processSpawn, processStdin, processStop } from "../world/processes.ts"
+import { LineBridge, Processes, owedSessions, processSpawn, processStdin, processStop, reviveSessions } from "../world/processes.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 
 /**
@@ -224,5 +224,101 @@ test("a gesture at a dead or unknown id teaches, never guesses", async () => {
     assert.equal(stopped["fault"], "process_unknown")
   } finally {
     drop()
+  }
+})
+
+/** One powered boot: the model spawns `cat` through the machine, so a
+ * REAL pair lands on the chain — the derivation reads the tape, never a
+ * handler's return value. */
+const bootWithSpawn = async (tape: MemoryTape, plane: MemoryBytes, computer: HostComputer) => {
+  let processes: Processes
+  const table = { ...TRAP_TABLE, spawn: processSpawn({ computer, plane, processes: () => processes!, watchMs: 300 }) }
+  const processor = new Processor(tape, new ScriptedModel([trap("spawn", { program: "cat" }), say("standing")]), table)
+  const port = new Port(processor)
+  processes = new Processes({ port, plane })
+  port.deliver("go")
+  await processor.settle()
+  let spawned: Hash | undefined
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind !== "result") continue
+    const record = block.body.content.find((part) => part.kind === "json")
+    if (record?.kind === "json" && isJsonRecord(record.value) && typeof record.value["process"] === "string") {
+      spawned = record.value["process"] as Hash
+    }
+  }
+  assert.ok(spawned !== undefined, "the spawn pair teaches the id")
+  return { processor, port, processes, spawned }
+}
+
+test("power-on revives the standing session — the death is recorded and a new incarnation launches under its own id", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-revive-"))
+  const tape = new MemoryTape()
+  const plane = new MemoryBytes()
+  const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []), graceMs: 300 })
+  const boot1 = await bootWithSpawn(tape, plane, computer)
+  let processes: Processes | undefined
+  try {
+    assert.ok(boot1.processes.session(boot1.spawned) !== undefined)
+    // power-off: the group ends with NO exit recorded — the tape still
+    // believes the program stands
+    boot1.processes.suspendAll()
+    // boot 2: fresh processor (registers die with the power), fresh manager
+    const processor = new Processor(tape, new ScriptedModel([]), TRAP_TABLE)
+    const port = new Port(processor)
+    processes = new Processes({ port, plane })
+    const owed = owedSessions(tape, processor.read)
+    assert.equal(owed.length, 1)
+    assert.equal(owed[0]?.origin, boot1.spawned)
+    const revived = await reviveSessions({
+      tape,
+      read: processor.read,
+      registers: () => processor.state().registers,
+      chain: () => processor.state().chain,
+      bind: (name, block) => processor.writeRegisters([{ name, block }]),
+      port,
+      plane,
+      computer,
+      processes: () => processes!,
+      watchMs: 300,
+    })
+    assert.equal(revived, 1)
+    // the power death and the revival stand as records, in one vocabulary
+    const spelled = spelledInputs(processor, tape)
+    assert.match(spelled, /did not survive/)
+    assert.match(spelled, /"revival"/)
+    // the origin still stands — as its NEW incarnation, alive in the manager
+    const after = owedSessions(tape, processor.read)
+    assert.equal(after.length, 1)
+    assert.equal(after[0]?.origin, boot1.spawned)
+    assert.notEqual(after[0]?.incarnation, boot1.spawned)
+    assert.ok(processes!.session(after[0]?.incarnation as Hash) !== undefined)
+    // the standing fact lives in the registers, never only in prose: the
+    // revived session binds under a name the gestures resolve
+    const bound = [...processor.state().registers.bindings.entries()].find(([, block]) => block === after[0]?.incarnation)
+    assert.ok(bound !== undefined, "the revival bound a register to the new incarnation")
+    assert.match(bound[0], /^cat-[0-9a-f]{6}$/)
+  } finally {
+    processes?.suspendAll() // the revived child must not outlive a FAILED witness either
+    boot1.processes.suspendAll()
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("a recorded exit settles the session — a terminated program is not revived", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-revive-exit-"))
+  const tape = new MemoryTape()
+  const plane = new MemoryBytes()
+  const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []), graceMs: 300 })
+  const boot1 = await bootWithSpawn(tape, plane, computer)
+  try {
+    // an orderly stop: TERM goes out and the exit input — the one truth
+    // of termination — lands on the tape before the power goes
+    assert.ok(boot1.processes.stop(boot1.spawned))
+    await arrives(() => spelledInputs(boot1.processor, tape).includes('"exit"'), "the exit input")
+    assert.equal(owedSessions(tape, boot1.processor.read).length, 0)
+  } finally {
+    boot1.processes.suspendAll()
+    rmSync(workspace, { recursive: true, force: true })
   }
 })

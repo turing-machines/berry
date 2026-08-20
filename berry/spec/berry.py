@@ -20,7 +20,7 @@ import re
 import sys
 
 ADDRESS = re.compile(r"^sha256:[0-9a-f]{64}$")
-PROVENANCES = ("model", "machine", "world", "process")
+PROVENANCES = ("model", "processor", "monitor", "world", "process")
 STOPS = ("halt", "trap", "watchdog", "policy")
 
 

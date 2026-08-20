@@ -8,7 +8,7 @@ import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { monitorReturn, monitorSend, monitorSwitch, processOf } from "../world/monitor.ts"
+import { monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
 
 /**
  * The monitor (§13): its services, witnessed. A process is a register
@@ -51,7 +51,7 @@ const returnsOn = (processor: Processor, tape: MemoryTape): number => {
   let count = 0
   for (const hash of tape.scan()) {
     const block = processor.read(hash)
-    if (block?.body.kind !== "input" || block.provenance !== "machine") continue
+    if (block?.body.kind !== "input" || block.provenance !== "monitor") continue
     const record = block.body.content.find((part) => part.kind === "json")
     if (record?.kind === "json" && isJsonRecord(record.value) && typeof record.value["returned"] === "string") count += 1
   }
@@ -115,7 +115,7 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
       kind: "data",
       content: [{ kind: "json", value: { process: { system: rootPin as string } } }, { kind: "block", block: rootPin }],
     },
-    provenance: "machine",
+    provenance: "monitor",
   })
   processor.writeRegisters([{ name: "saved-root", block: savedRoot }])
   port.deliver("hi")
@@ -291,7 +291,7 @@ test("the monitor's state derives from the tape — a saved process survives pow
       kind: "data",
       content: [{ kind: "json", value: { process: { system: rootPin as string } } }, { kind: "block", block: rootPin }],
     },
-    provenance: "machine",
+    provenance: "monitor",
   })
   assert.ok(reborn.read(saved) !== undefined) // the image outlived the power cycle
   reborn.writeRegisters([{ name: "saved", block: saved }])

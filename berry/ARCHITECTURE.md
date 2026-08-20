@@ -113,7 +113,11 @@ interface Block {
   id: Hash                  // derived from content; never an input
   parents: Hash[]           // parents[0] — the trace edge for chain blocks; the rest — data edges
   body: Body
-  provenance: Provenance    // who authored it: model | machine | world | process
+  provenance: Provenance    // whose hand the record speaks for:
+                            // model | processor | monitor | world | process
+                            // (domains, never code drawers — an adapter is
+                            // a conduit: fetched bytes are the world's,
+                            // a daemon's frames are the process's)
 }
 
 type Body =
@@ -267,6 +271,20 @@ resumption is simply a fact the first look reads. A closed trace owes nothing:
 its close pair is terminal, never a continuation. Idle is a declared state: a
 machine with no debt is inactive, and this is visible.
 
+**The loop's two guards (§4 family).** The machine check: a carrier that
+fails or hangs produces no completion, so nothing lands on the tape —
+transport noise never pollutes the record; the loop retries with a
+doubling backoff to a cap, a served cycle resets it, and the diary hears
+the why through the composition's tap. The page fault: a seat that
+refuses the compiled context as larger than its window raises the one
+typed fault at the vendor boundary — only the seat knows its tokenizer —
+and the loop answers with the visibility cut: `after` advances to the
+middle of the window and a machine watchdog output records the act (the
+window was the external counter that expired). The cut consumes nothing,
+the turn retries smaller, repeated overflows halve again, and an
+irreducible overflow falls to the carrier backoff. The tape keeps
+everything: a load by address reaches behind the cursor.
+
 ## 7. Power-On: the Disk into the Registers
 
 **Power-on is a register write, not a record and not an instruction.** The
@@ -358,6 +376,22 @@ that gates seating never lives on the partition at all — control rides
 the code, beside its handler. A binary file in the partition rides the
 byte plane and mounts as its descriptor; the tape and the plane
 themselves stay outside the workspace.
+
+**Standing processes and their revival.** A program that must outlive one
+invocation stands through `spawn`: the id the pair teaches is the spawn
+call's own address — an event minted by the tape, never reused — its
+words arrive as inputs wearing `process` provenance, and ONLY a recorded
+exit input proves termination. Power-off ends every session's group so
+no daemon outlives its machine as an orphan; the tape still says they
+stand, and power-on reconciles the way recovery reconciles the pairing
+law (init's respawn, 1971): the owed sessions derive from the tape —
+spawn pairs, followed through their revivals, minus recorded exits —
+each power death lands in the exit vocabulary (the power gave the
+program no exit, and the record says so), and the program relaunches as
+a NEW incarnation through the one road the gesture used. The revival
+record's own address is the new session's id; it names the original
+spawn, so the chain of incarnations — a session's whole biography — is
+a derivation off the tape.
 
 **Machines federate by closure.** A peer is another machine, named by
 its public key: identity mints at first power-on and lives beside the

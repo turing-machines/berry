@@ -18,5 +18,5 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["tape/**/*.ts", "processor/**/*.ts", "model/**/*.ts", "world/**/*.ts", "adapters/**/*.ts", "server/**/*.ts", "infra/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
+  "include": ["tape/**/*.ts", "processor/**/*.ts", "monitor/**/*.ts", "model/**/*.ts", "world/**/*.ts", "adapters/**/*.ts", "server/**/*.ts", "infra/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "*.ts"]
 }

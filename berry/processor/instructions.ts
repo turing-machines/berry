@@ -207,4 +207,42 @@ const load: Handler = ({ read, registers, args }) => {
  * IS the terminal — the fold reads it; the tape stays readable. */
 const close: Handler = () => ({ content: CLOSED })
 
+/** The wire projection of the machine instructions — the teachings live
+ * BESIDE the table they project (the control law: a dialect consumes the
+ * declaration, never defines it). One entry per trap table row — a drift
+ * between the two tables is pinned by a witness. */
+export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description: string; parameters: Json }> }> = {
+  bind: {
+    description:
+      "Bind a name to a block address; value null unbinds. Reserved names system/model/after/tools configure the machine. The recorded result IS the effect.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "the name to bind" },
+        value: {
+          // an untyped slot invites husks: a live seat wrapped the mask
+          // array in {"item": [...]} until the shape was declared
+          anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }, { type: "null" }],
+          description: "a sha256:… address, a standing name, an array of instruction names (for tools), or null to unbind",
+        },
+      },
+      required: ["name"],
+    },
+  },
+  load: {
+    description:
+      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Applies nothing, restores nothing.",
+    parameters: {
+      type: "object",
+      properties: { name: { type: "string", description: "a standing name, a register (system), a sha256:… address, or a path like disk/system.md" } },
+      required: ["name"],
+    },
+  },
+  close: {
+    description:
+      "End this trace with a terminal, forever. The tape stays readable but takes no more input. Say your final words in this same turn — the closing turn's words are the trace's last word, and a silent close reports nothing.",
+    parameters: { type: "object", properties: {} },
+  },
+}
+
 export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, load, close }
