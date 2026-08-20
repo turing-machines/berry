@@ -1,5 +1,4 @@
-import { useState } from "react"
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native"
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { MachineHandle } from "./use-machine.ts"
 import type { Palette } from "./theme.ts"
 
@@ -7,23 +6,19 @@ const short = (address: string): string => address.replace("sha256:", "").slice(
 
 /** The state panel: the machine's register file, folded straight from the
  * tape — tip, status, queue, pins, mask, bindings. The machine is the only
- * truth; this panel renders it and edits nothing. */
+ * truth; this panel renders it and edits nothing — the glass's own
+ * settings live in their dialog, never on this surface. */
 export const StatePanel = ({
   machine,
   palette,
-  serverUrl,
-  onServerUrl,
   fill = false,
   onBack,
 }: {
   machine: MachineHandle
   palette: Palette
-  serverUrl: string
-  onServerUrl: (url: string) => void
   fill?: boolean
   onBack?: () => void
 }) => {
-  const [urlDraft, setUrlDraft] = useState(serverUrl)
   const page = machine.page
   const state = page?.state
 
@@ -64,15 +59,6 @@ export const StatePanel = ({
       </View>
 
       {machine.lastFault === undefined ? null : <Text style={[styles.teach, { color: palette.warn }]}>{machine.lastFault}</Text>}
-
-      <TextInput
-        value={urlDraft}
-        onChangeText={setUrlDraft}
-        onSubmitEditing={() => onServerUrl(urlDraft.trim())}
-        onBlur={() => onServerUrl(urlDraft.trim())}
-        autoCapitalize="none"
-        style={[styles.url, { color: palette.dim, borderColor: palette.border }]}
-      />
     </View>
   )
 }
@@ -88,7 +74,8 @@ const StateRow = ({ palette, name, value }: { palette: Palette; name: string; va
 
 const styles = StyleSheet.create({
   pane: { paddingTop: 14 },
-  docked: { width: 280, borderRightWidth: 1 },
+  // width belongs to the split's separator now, not to the panel
+  docked: { flex: 1, borderRightWidth: 1 },
   fill: { flex: 1 },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, marginBottom: 10 },
   title: { fontSize: 17, fontWeight: "700" },
@@ -99,6 +86,5 @@ const styles = StyleSheet.create({
   stateRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
   stateName: { fontSize: 12, width: 64 },
   stateValue: { fontSize: 12, fontFamily: "monospace" as never, flex: 1 },
-  teach: { fontSize: 11, paddingHorizontal: 12, paddingTop: 6 },
-  url: { borderTopWidth: 1, marginTop: 10, paddingHorizontal: 14, paddingVertical: 10, fontSize: 11 },
+  teach: { fontSize: 11, paddingHorizontal: 12, paddingVertical: 8 },
 })

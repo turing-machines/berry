@@ -300,7 +300,7 @@ export class Processes {
  * code, never the partition (the ring is content, writable by programs). */
 export const SPAWN_WIRE: ToolWire = {
   "name": "spawn",
-  "description": "Start a STANDING process on the host computer — a program that must outlive one invocation (servers, watchers, protocol clients). The program resolves exactly as in run: an address or name of a typed bytes descriptor, a #! text, or ONE command line. The pair settles after a short launch watch: a program that dies within it returns its exit and output right here and nothing stands; a live one returns { process, face } — the id its words will carry. Its output then arrives as inputs wearing process provenance ({ process, stream } beside the text; large or binary output arrives as a plane descriptor), and an { exit } input is the ONE truth of termination. Feed it with stdin { process, input }, end it with stop { process }. Waiting is idle: the next input wakes you — never poll or sleep.",
+  "description": "Start a STANDING process on the host computer — a program that must outlive one invocation (servers, watchers, protocol clients). The program resolves exactly as in run: an address or name of a typed bytes descriptor, a #! text, or ONE command line. It runs in the machine's workspace (the disk/workspace partition): files it writes appear there — load them by path (disk/workspace/…), never hunt the filesystem for them. The pair settles after a short launch watch: a program that dies within it returns its exit and output right here and nothing stands; a live one returns { process, face } — the id its words will carry. Its output then arrives as inputs wearing process provenance ({ process, stream } beside the text; large or binary output arrives as a plane descriptor), and an { exit } input is the ONE truth of termination. Feed it with stdin { process, input }, end it with stop { process }. Waiting is idle: the next input wakes you — never poll or sleep, and never narrate waiting: with nothing to send, end your turn with no words.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -400,7 +400,7 @@ const PROCESS_HINT = "no live process wears this id — spawn one, or read its e
 /** The pipe's wire, resident like the gesture. */
 export const STDIN_WIRE: ToolWire = {
   "name": "stdin",
-  "description": "Write a LINE into a standing process's stdin — the pipe, not the tape. A missing trailing newline is appended (line protocols answer on the terminator; the output side frames by lines too). end: true closes the pipe after writing, declaring the LAST write — most servers exit on EOF, so keep the pipe open while the conversation lives. The pair states { written }; the process answers, if it answers, as its own inputs on the tape — do not poll for them.",
+  "description": "Write a LINE into a standing process's stdin — the pipe, not the tape. A missing trailing newline is appended (line protocols answer on the terminator; the output side frames by lines too). end: true closes the pipe after writing, declaring the LAST write — most servers exit on EOF, so keep the pipe open while the conversation lives. The pair states { written }; the process answers, if it answers, as its own inputs on the tape — do not poll for them, and if the reply has not arrived and you have nothing further to send, end your turn with NO words: the reply wakes you, and narrated waiting is noise on the record.",
   "parameters": {
     "type": "object",
     "properties": {

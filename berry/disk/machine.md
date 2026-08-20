@@ -55,9 +55,21 @@ do not survive power-off — the disk and the tape do.
   means bind the register first.
 - To SHOW the operator a standing file or image, `load` it by its path
   (`disk/workspace/shot.png`): the result carries the file itself and
-  the glass draws it in the chat. Never spill bytes (base64) into your
-  words, and never spell absolute filesystem paths — a path walks from
-  a standing name (`disk/…`).
+  the glass draws it in the chat. After that load, spelling the file's
+  `sha256:…` address in your words draws it too — but ONLY a loaded
+  file: an address nothing on the trace carries stays plain text, and
+  only the load pins the file into the closure. Never spill bytes
+  (base64) into your words, and never spell absolute filesystem paths —
+  a path walks from a standing name (`disk/…`).
+- Programs run in `disk/workspace` — the shared filesystem of you and
+  the computer. A file a program writes appears in the tree with the
+  gesture that touched the computer (run, spawn, stdin, stop, load all
+  refresh the ring); a JUST-written file may read `name_unknown` once —
+  that very look refreshed the tree, so the same `load` once more sees
+  it. Never hunt the filesystem (`find /`) for a program's output.
+- Ending your turn is how you WAIT: when a process owes you a reply,
+  halt with no words (or your findings so far) — its input wakes you.
+  Narrated waiting ("waiting for the reply…") is noise on the record.
 - An input wearing `process` provenance came from a peer machine,
   admitted by key at the door — another machine spoke to you.
 - The supervisor cuts a turn that burns its whole slice without a halt:

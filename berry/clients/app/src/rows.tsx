@@ -51,28 +51,44 @@ export const FeedRow = ({
     )
   }
   const user = item.side === "user"
-  const entries = item.attachments === undefined ? [] : entriesOf(item.attachments, descriptors, blob)
+  // ONE bubble carries the whole message, segment by segment IN ORDER —
+  // the markdown law: a picture stands exactly where its reference stood
+  // in the words; adjacent pictures pack into one grid
+  const groups: (Readonly<{ kind: "text"; text: string }> | Readonly<{ kind: "media"; refs: Readonly<{ block: string; name?: string }>[] }>)[] = []
+  for (const segment of item.segments) {
+    const last = groups[groups.length - 1]
+    if (segment.kind === "media" && last !== undefined && last.kind === "media") last.refs.push(segment)
+    else if (segment.kind === "media") groups.push({ kind: "media", refs: [segment] })
+    else groups.push(segment)
+  }
   return (
     <View style={[styles.bubbleRow, user ? styles.right : styles.left]}>
       <View style={[styles.stack, user ? styles.stackRight : styles.stackLeft, item.pending === true && styles.pending]}>
-        {entries.length > 0 && <Gallery entries={entries} palette={palette} onOpen={(index) => onOpen(entries, index)} />}
-        {(item.text !== "" || entries.length === 0) && (
-          <View
-            style={[
-              styles.bubble,
-              user
-                ? { backgroundColor: palette.accent }
-                : { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border },
-            ]}
-          >
-            {item.warn === undefined ? null : (
-              <Text style={{ color: palette.warn, fontSize: 11, marginBottom: 2 }}>{item.warn}</Text>
-            )}
-            <Text style={{ color: user ? palette.accentText : palette.text, fontSize: 15, lineHeight: 21 }}>
-              {item.text === "" ? "·" : item.text}
-            </Text>
-          </View>
-        )}
+        <View
+          style={[
+            styles.bubble,
+            user
+              ? { backgroundColor: palette.accent }
+              : { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.border },
+          ]}
+        >
+          {item.warn === undefined ? null : <Text style={{ color: palette.warn, fontSize: 11 }}>{item.warn}</Text>}
+          {groups.length === 0 ? (
+            <Text style={{ color: user ? palette.accentText : palette.text, fontSize: 15, lineHeight: 21 }}>·</Text>
+          ) : (
+            groups.map((group, at) => {
+              if (group.kind === "text") {
+                return (
+                  <Text key={at} style={{ color: user ? palette.accentText : palette.text, fontSize: 15, lineHeight: 21 }}>
+                    {group.text}
+                  </Text>
+                )
+              }
+              const entries = entriesOf(group.refs, descriptors, blob)
+              return <Gallery key={at} entries={entries} palette={palette} onOpen={(index) => onOpen(entries, index)} />
+            })
+          )}
+        </View>
       </View>
     </View>
   )
@@ -86,7 +102,7 @@ const styles = StyleSheet.create({
   stackRight: { alignItems: "flex-end" },
   stackLeft: { alignItems: "flex-start" },
   pending: { opacity: 0.55 },
-  bubble: { maxWidth: 640, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9 },
+  bubble: { maxWidth: 640, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9, gap: 7 },
   card: {
     marginHorizontal: 14,
     marginVertical: 3,

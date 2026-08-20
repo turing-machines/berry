@@ -320,6 +320,67 @@ export const ComposerStrip = ({
 }
 
 /**
+ * THE ONE media surface: an entry's drawn body — the lightbox viewer and
+ * the dock render through here, so the two frames can never disagree on
+ * how a file draws. `tone` picks the ink for the identity fallback:
+ * "backdrop" draws on the lightbox's dark glass, "panel" on the theme.
+ * An image with `onPressImage` closes on its own tap (the viewer's law);
+ * without it the image is inert content (the dock's).
+ */
+export const MediaSurface = ({
+  entry,
+  palette,
+  tone,
+  onPressImage,
+}: {
+  entry: AttachmentEntry
+  palette: Palette
+  tone: "backdrop" | "panel"
+  onPressImage?: () => void
+}) => {
+  const ink =
+    tone === "backdrop"
+      ? { glyph: "#ffffff99", name: "#ffffff", meta: "#ffffff99" }
+      : { glyph: palette.dim, name: palette.text, meta: palette.dim }
+  if (entry.kind === "image") {
+    const image = <Image source={{ uri: entry.uri }} style={styles.viewerImage} resizeMode="contain" accessibilityLabel={entry.name} />
+    return onPressImage === undefined ? (
+      <View style={styles.viewerFill}>{image}</View>
+    ) : (
+      <Pressable style={styles.viewerFill} onPress={onPressImage} accessibilityLabel="Close viewer">
+        {image}
+      </Pressable>
+    )
+  }
+  if ((entry.kind === "video" || entry.kind === "audio") && web) {
+    return (
+      <View style={styles.viewerMedia} pointerEvents="box-none">
+        <DomMedia tag={entry.kind} uri={entry.uri} autoPlay />
+      </View>
+    )
+  }
+  if (entry.kind === "pdf" && web) {
+    return (
+      <View style={styles.viewerPdf}>
+        <DomPdf uri={entry.uri} title={entry.name} />
+      </View>
+    )
+  }
+  return (
+    <View style={styles.identity}>
+      <Text style={[styles.identityGlyph, { color: ink.glyph }]}>{GLYPH[entry.kind]}</Text>
+      <Text style={[styles.identityName, { color: ink.name }]} numberOfLines={2}>
+        {entry.name}
+      </Text>
+      <Text style={[styles.identityMeta, { color: ink.meta }]}>{`${entry.mediaType}${entry.size === undefined ? "" : ` · ${sizeLabel(entry.size)}`}`}</Text>
+      <Pressable accessibilityLabel={`Open ${entry.name}`} style={[styles.openButton, { backgroundColor: palette.accent }]} onPress={() => void Linking.openURL(entry.uri)}>
+        <Text style={[styles.openButtonText, { color: palette.accentText }]}>Open</Text>
+      </Pressable>
+    </View>
+  )
+}
+
+/**
  * The viewer: one lightbox INSIDE the pane (never over the window — the
  * header stays live), Escape and arrows drive it on web, the free area
  * closes it, an image additionally closes on its own tap; interactive
@@ -352,41 +413,7 @@ export const Viewer = ({
 
   const entry = entries[index]
   if (entry === undefined) return null
-  const body = (() => {
-    if (entry.kind === "image") {
-      return (
-        <Pressable style={styles.viewerFill} onPress={onClose} accessibilityLabel="Close viewer">
-          <Image source={{ uri: entry.uri }} style={styles.viewerImage} resizeMode="contain" accessibilityLabel={entry.name} />
-        </Pressable>
-      )
-    }
-    if ((entry.kind === "video" || entry.kind === "audio") && web) {
-      return (
-        <View style={styles.viewerMedia} pointerEvents="box-none">
-          <DomMedia tag={entry.kind} uri={entry.uri} autoPlay />
-        </View>
-      )
-    }
-    if (entry.kind === "pdf" && web) {
-      return (
-        <View style={styles.viewerPdf}>
-          <DomPdf uri={entry.uri} title={entry.name} />
-        </View>
-      )
-    }
-    return (
-      <View style={styles.identity}>
-        <Text style={styles.identityGlyph}>{GLYPH[entry.kind]}</Text>
-        <Text style={styles.identityName} numberOfLines={2}>
-          {entry.name}
-        </Text>
-        <Text style={styles.identityMeta}>{`${entry.mediaType}${entry.size === undefined ? "" : ` · ${sizeLabel(entry.size)}`}`}</Text>
-        <Pressable accessibilityLabel={`Open ${entry.name}`} style={[styles.openButton, { backgroundColor: palette.accent }]} onPress={() => void Linking.openURL(entry.uri)}>
-          <Text style={[styles.openButtonText, { color: palette.accentText }]}>Open</Text>
-        </Pressable>
-      </View>
-    )
-  })()
+  const body = <MediaSurface entry={entry} palette={palette} tone="backdrop" onPressImage={onClose} />
 
   return (
     <View style={styles.backdrop}>
@@ -496,10 +523,11 @@ const styles = StyleSheet.create({
   viewerFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, paddingVertical: 10 },
   viewerCount: { color: "#ffffff99", fontSize: 13, fontVariant: ["tabular-nums"] },
   disabled: { opacity: 0.3 },
+  // identity ink rides MediaSurface's tone — backdrop or panel
   identity: { alignItems: "center", gap: 6, maxWidth: 420 },
-  identityGlyph: { color: "#ffffff99", fontSize: 44 },
-  identityName: { color: "#ffffff", fontSize: 16, fontWeight: "600", textAlign: "center" },
-  identityMeta: { color: "#ffffff99", fontSize: 13 },
+  identityGlyph: { fontSize: 44 },
+  identityName: { fontSize: 16, fontWeight: "600", textAlign: "center" },
+  identityMeta: { fontSize: 13 },
   openButton: { borderRadius: 10, paddingHorizontal: 18, paddingVertical: 9, marginTop: 10 },
   openButtonText: { fontSize: 14, fontWeight: "600" },
 })

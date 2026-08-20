@@ -10,8 +10,15 @@ import type { TracePage, WireBlock, WireContent } from "../../../server/wire.ts"
  * input's json part gave it (the descriptor itself never carries one). */
 export type AttachmentRef = Readonly<{ block: string; name?: string }>
 
+/** One stretch of a bubble: words, or a file standing exactly where the
+ * message put it — the markdown law: an image renders IN the flow, at
+ * the place its reference stood, never detached beside the text. */
+export type BubbleSegment =
+  | Readonly<{ kind: "text"; text: string }>
+  | Readonly<{ kind: "media"; block: string; name?: string }>
+
 export type FeedItem =
-  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; pending?: boolean; warn?: string; attachments?: readonly AttachmentRef[] }>
+  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; segments: readonly BubbleSegment[]; pending?: boolean; warn?: string }>
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad"; attachments?: readonly AttachmentRef[] }
   | Readonly<{ kind: "chip"; id: string; label: string }>
 
@@ -27,6 +34,48 @@ const splitParts = (content: WireContent): Readonly<{ text: string; attachments:
     else attachments.push({ block: part.block })
   }
   return { text: words.join("\n"), attachments }
+}
+
+/** Markdown-image over an address, or a bare address — the two spellings
+ * a text-only wire can put a picture into prose with. */
+const PROSE_MEDIA = /!\[[^\]]*\]\((sha256:[0-9a-f]{64})\)|sha256:[0-9a-f]{64}/g
+
+/** The charitable read of model-spelled addresses (Postel at the glass):
+ * the model's wire is text-only, so its one spelling of a picture IS the
+ * address — an address in assistant prose that names a descriptor the
+ * page serves becomes a media segment AT ITS OWN PLACE in the flow, the
+ * way markdown renders (a live seat wrote ![](sha256:…) mid-sentence and
+ * the picture hung detached beside the text). An address the page does
+ * NOT serve stays prose: no typed edge carries it, so nothing promises
+ * its payload — durability belongs to the exposure law, never to words. */
+const proseSegments = (text: string, served: ReadonlySet<string>): readonly BubbleSegment[] => {
+  const out: BubbleSegment[] = []
+  const pushText = (piece: string): void => {
+    const held = piece.replace(/^\n+|\n+$/g, "")
+    if (held !== "") out.push({ kind: "text", text: held })
+  }
+  let at = 0
+  for (const match of text.matchAll(PROSE_MEDIA)) {
+    const address = match[1] ?? match[0]
+    if (!served.has(address)) continue
+    pushText(text.slice(at, match.index))
+    out.push({ kind: "media", block: address })
+    at = match.index + match[0].length
+  }
+  pushText(text.slice(at))
+  return out
+}
+
+/** A content's segments in source order: prose splits around its drawn
+ * addresses, a typed block part IS a media segment where it stands. */
+const segmentsOf = (content: WireContent, served: ReadonlySet<string>): readonly BubbleSegment[] => {
+  const out: BubbleSegment[] = []
+  for (const part of content) {
+    if (part.kind === "text") out.push(...proseSegments(part.text, served))
+    else if (part.kind === "json") out.push({ kind: "text", text: JSON.stringify(part.value, null, 1) })
+    else if (!out.some((held) => held.kind === "media" && held.block === part.block)) out.push({ kind: "media", block: part.block })
+  }
+  return out
 }
 
 /** The json-record test at the glass, spelled once — the wire wall keeps
@@ -45,6 +94,9 @@ const faultOf = (content: WireContent): string | undefined => {
 
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
+  // what the page serves: descriptors some typed part on the trace
+  // carries — the prose charity draws these and only these
+  const served = new Set(page.descriptors.map((held) => held.id))
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
 
@@ -67,20 +119,16 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           }
         } else blocks.push(part.block)
       }
-      const attachments = blocks.map((held) => ({ block: held, ...(names[held] === undefined ? {} : { name: names[held] }) }))
-      out.push({
-        kind: "bubble",
-        id: block.id,
-        side: "user",
-        text: words.join("\n"),
-        pending: queued.has(block.id),
-        ...(attachments.length === 0 ? {} : { attachments }),
-      })
+      const segments: BubbleSegment[] = [
+        ...(words.length === 0 ? [] : [{ kind: "text" as const, text: words.join("\n") }]),
+        ...blocks.map((held) => ({ kind: "media" as const, block: held, ...(names[held] === undefined ? {} : { name: names[held] }) })),
+      ]
+      out.push({ kind: "bubble", id: block.id, side: "user", segments, pending: queued.has(block.id) })
     } else if (body.kind === "output") {
       const completion = body.completion
-      const { text, attachments } = splitParts(completion.content)
+      const segments = segmentsOf(completion.content, served)
       if (completion.stop === "trap") {
-        if (text !== "") out.push({ kind: "bubble", id: `${block.id}-said`, side: "assistant", text })
+        if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, side: "assistant", segments })
         const card: FeedItem & { kind: "card" } = {
           kind: "card",
           id: block.id,
@@ -91,11 +139,9 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         cards.set(block.id, card)
         out.push(card)
       } else if (completion.stop === "halt") {
-        if (text !== "" || attachments.length > 0) {
-          out.push({ kind: "bubble", id: block.id, side: "assistant", text, ...(attachments.length === 0 ? {} : { attachments }) })
-        }
+        if (segments.length > 0) out.push({ kind: "bubble", id: block.id, side: "assistant", segments })
       } else {
-        out.push({ kind: "bubble", id: block.id, side: "assistant", text, warn: completion.stop, ...(attachments.length === 0 ? {} : { attachments }) })
+        out.push({ kind: "bubble", id: block.id, side: "assistant", segments, warn: completion.stop })
       }
     } else if (body.kind === "result") {
       const card = cards.get(body.call)

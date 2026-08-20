@@ -314,6 +314,36 @@ test("a launch that fails is ONE named fault, never a fabricated exit", async ()
   assert.match(textOf(fact["observed"]), /ETXTBSY/)
 })
 
+test("the ring refreshes on the look — a daemon's fresh file reads name_unknown once, then loads", async () => {
+  // a standing process writes ASYNCHRONOUSLY: no run gesture rides its
+  // write, so the tree lags until a gesture remounts — the failed look's
+  // own outcome carries the remount, and the retry sees the file
+  const disk = mkdtempSync(join(tmpdir(), "berry-ring-look-"))
+  writeFileSync(join(disk, "system.md"), "You are the ring witness.\n")
+  const plane = new MemoryBytes()
+  const load = remounting(TRAP_TABLE["load"] as never, disk, plane)
+  const model = new ScriptedModel([
+    trap("load", { name: "disk/fresh.md" }),
+    trap("load", { name: "disk/fresh.md" }),
+    say("seen"),
+  ])
+  const tape = new MemoryTape()
+  const processor = new Processor(tape, model, { ...TRAP_TABLE, load })
+  const port = new Port(processor)
+  mountDisk(processor, port, disk, plane)
+  writeFileSync(join(disk, "fresh.md"), "written by a daemon\n") // behind the machine's back
+  port.deliver("show fresh.md")
+  await processor.settle()
+  const results: string[] = []
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind === "result") results.push(JSON.stringify(block.body.content))
+  }
+  assert.match(String(results[0]), /name_unknown/) // the first look misses — and remounts
+  assert.match(String(results[1]), /written by a daemon/) // the retry sees the daemon's file
+  rmSync(disk, { recursive: true, force: true })
+})
+
 test("the ring: a program writes a file into the partition and the model loads it by path", async () => {
   // one filesystem as the shared memory of both machines — the workspace
   // IS the disk: the gesture's own outcome carries the remount, so the

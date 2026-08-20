@@ -8,18 +8,27 @@ import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import type { Palette } from "./theme.ts"
+import { COLUMN } from "./theme.ts"
 
-/** The one chat: the machine's trace as a feed, the composer, the close
- * act. The feed is inverted — the edge of the trace sits at the bottom,
- * growth scrolls itself into view. */
+/** The one chat: the machine's trace as a feed and the composer. The
+ * feed is inverted — the edge of the trace sits at the bottom, growth
+ * scrolls itself into view. An attachment opens in the dock when the
+ * glass offers one (wide), else in the lightbox viewer here. Closing the
+ * trace is the operator's door act (POST /close), never a chat button —
+ * the model lost the word, and the glass holds no red switch either. */
 export const ChatPane = ({
   machine,
   palette,
   onState,
+  onDock,
+  onSettings,
 }: {
   machine: MachineHandle
   palette: Palette
   onState?: () => void
+  /** wide glass hands the dock's opener; without it the viewer serves */
+  onDock?: (entries: readonly AttachmentEntry[], index: number) => void
+  onSettings: () => void
 }) => {
   const feed = useMemo(() => (machine.page === undefined ? [] : [...buildFeed(machine.page)].reverse()), [machine.page])
   const closed = machine.page?.status === "closed"
@@ -35,23 +44,22 @@ export const ChatPane = ({
   return (
     <View style={[styles.pane, { backgroundColor: palette.bg }]}>
       <View style={[styles.header, { borderColor: palette.border }]}>
-        {onState === undefined ? null : (
-          <Pressable onPress={onState} hitSlop={8}>
-            <Text style={{ color: palette.accent, fontSize: 15 }}>‹ state</Text>
+        <View style={styles.headerInner}>
+          {onState === undefined ? null : (
+            <Pressable onPress={onState} hitSlop={8}>
+              <Text style={{ color: palette.accent, fontSize: 15 }}>‹ state</Text>
+            </Pressable>
+          )}
+          <Text style={[styles.name, { color: palette.text }]} numberOfLines={1}>
+            machine
+          </Text>
+          {debt ? <Text style={{ color: palette.warn, fontSize: 12 }}>owes a cycle…</Text> : null}
+          <View style={{ flex: 1 }} />
+          {closed ? <Text style={{ color: palette.dim, fontSize: 12 }}>closed</Text> : null}
+          <Pressable accessibilityLabel="Glass settings" onPress={onSettings} hitSlop={8}>
+            <Text style={{ color: palette.dim, fontSize: 16 }}>⚙</Text>
           </Pressable>
-        )}
-        <Text style={[styles.name, { color: palette.text }]} numberOfLines={1}>
-          machine
-        </Text>
-        {debt ? <Text style={{ color: palette.warn, fontSize: 12 }}>owes a cycle…</Text> : null}
-        <View style={{ flex: 1 }} />
-        {closed ? (
-          <Text style={{ color: palette.dim, fontSize: 12 }}>closed</Text>
-        ) : (
-          <Pressable onPress={() => void machine.close()} hitSlop={8}>
-            <Text style={{ color: palette.bad, fontSize: 13 }}>close</Text>
-          </Pressable>
-        )}
+        </View>
       </View>
 
       <FlatList
@@ -64,7 +72,7 @@ export const ChatPane = ({
             palette={palette}
             blob={machine.api.blobUrl}
             descriptors={descriptors}
-            onOpen={(entries, index) => setViewing({ entries, index })}
+            onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
           />
         )}
         style={styles.feed}
@@ -92,9 +100,12 @@ export const ChatPane = ({
 
 const styles = StyleSheet.create({
   pane: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 11, borderBottomWidth: 1 },
+  // the reading measure (COLUMN): the bars run full bleed, their content
+  // centers with the feed — one column to follow on any width
+  header: { borderBottomWidth: 1 },
+  headerInner: { width: "100%", maxWidth: COLUMN, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
   name: { fontSize: 15, fontWeight: "600", maxWidth: 300 },
   feed: { flex: 1 },
-  feedInner: { paddingVertical: 10 },
-  teaching: { fontSize: 12, paddingHorizontal: 14, paddingVertical: 6 },
+  feedInner: { width: "100%", maxWidth: COLUMN, alignSelf: "center", paddingVertical: 10 },
+  teaching: { width: "100%", maxWidth: COLUMN, alignSelf: "center", fontSize: 12, paddingHorizontal: 14, paddingVertical: 6 },
 })

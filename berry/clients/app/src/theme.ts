@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { useColorScheme } from "react-native"
 
 /** The palette: two grounds, one accent, three tones. Chosen once, read
@@ -42,4 +43,43 @@ const dark: Palette = {
   warn: "#c9a86a",
 }
 
-export const usePalette = (): Palette => (useColorScheme() === "dark" ? dark : light)
+/** The user's theme word: forced light, forced dark, or the OS's own. */
+export type ThemeChoice = "system" | "light" | "dark"
+
+export const THEME_CHOICES: readonly ThemeChoice[] = ["system", "light", "dark"]
+
+export const usePalette = (choice: ThemeChoice = "system"): Palette => {
+  const system = useColorScheme()
+  const mode = choice === "system" ? (system === "dark" ? "dark" : "light") : choice
+  return mode === "dark" ? dark : light
+}
+
+/**
+ * The one reading measure (the legacy's law): every column of content —
+ * the chat's header, feed and composer — centers at this width. Full
+ * bleed is for panes and media, not for lines of text with their labels
+ * at the far edge of a wide screen.
+ */
+export const COLUMN = 760
+
+/** The scrollbars wear the theme too (web only): the standard properties
+ * reach every scroller at once — a default-white bar on the dark glass
+ * was the one part of the page the palette could not touch. */
+export const useThemedScrollbars = (palette: Palette): void => {
+  useEffect(() => {
+    const doc = (globalThis as { document?: Document }).document
+    if (doc === undefined) return
+    const id = "berry-scrollbars"
+    const held = doc.getElementById(id)
+    const style =
+      held instanceof HTMLStyleElement
+        ? held
+        : (() => {
+            const made = doc.createElement("style")
+            made.id = id
+            doc.head.appendChild(made)
+            return made
+          })()
+    style.textContent = `* { scrollbar-width: thin; scrollbar-color: ${palette.border} transparent; }`
+  }, [palette])
+}

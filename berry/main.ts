@@ -110,12 +110,19 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
   // (auth_env), never hand-enumerated
   { wire: RUN_WIRE, seat: (env) => remounting(computerRun({ computer, bytes, budgetMs: Number(env["BERRY_RUN_MS"] ?? 120_000) }), diskDir, bytes) },
   // standing processes: the machine gains atoms, never protocols — an
-  // MCP or ACP client is a program expressed over these three gestures
-  { wire: SPAWN_WIRE, seat: () => processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: spawnWatchMs }) },
-  { wire: STDIN_WIRE, seat: () => processStdin({ processes: () => processes }) },
-  { wire: STOP_WIRE, seat: () => processStop({ processes: () => processes }) },
+  // MCP or ACP client is a program expressed over these three gestures.
+  // Each carries the remount: a daemon moves the shared filesystem in
+  // ANSWER to a gesture (an MCP screenshot lands after the stdin that
+  // asked), so every gesture at the computer refreshes the ring
+  { wire: SPAWN_WIRE, seat: () => remounting(processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: spawnWatchMs }), diskDir, bytes) },
+  { wire: STDIN_WIRE, seat: () => remounting(processStdin({ processes: () => processes }), diskDir, bytes) },
+  { wire: STOP_WIRE, seat: () => remounting(processStop({ processes: () => processes }), diskDir, bytes) },
 ]
 const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
+// the model's LOOK at the ring refreshes it too: a file a daemon wrote
+// asynchronously reads name_unknown ONCE — the failed look's own outcome
+// carries the remount, and the same load once more sees it
+table["load"] = remounting(TRAP_TABLE["load"] as Handler, diskDir, bytes)
 const toolWires: ToolWire[] = []
 for (const { wire, seat } of instruments) {
   const handler = seat(process.env)

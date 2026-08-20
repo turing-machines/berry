@@ -71,7 +71,6 @@ export class Api {
     await this.call("/interrupt", {})
   }
 
-  async close(): Promise<void> {
-    await this.call("/close", {})
-  }
+  // closing the trace is the operator's DOOR act (POST /close, e.g. by
+  // curl) — the chat carries no switch that ends a machine forever
 }

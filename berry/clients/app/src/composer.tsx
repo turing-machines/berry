@@ -3,6 +3,7 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, Vi
 import type { BlobReceipt } from "../../../server/wire.ts"
 import { ComposerStrip, type StagedAttachment } from "./attachments.tsx"
 import type { Palette } from "./theme.ts"
+import { COLUMN } from "./theme.ts"
 
 /**
  * THE COMPOSER: the draft and nothing else — text plus staged
@@ -303,7 +304,8 @@ export const Composer = ({
 
 const styles = StyleSheet.create({
   bar: { padding: 10, borderTopWidth: 1 },
-  column: { gap: 6 },
+  // the composer follows the feed's reading measure (COLUMN)
+  column: { gap: 6, width: "100%", maxWidth: COLUMN, alignSelf: "center" },
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   dropHint: { fontSize: 12, textAlign: "center", paddingBottom: 2 },
   attach: { width: 40, height: 44, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
