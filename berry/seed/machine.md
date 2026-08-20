@@ -67,6 +67,12 @@ do not survive power-off — the disk and the tape do.
   refresh the ring); a JUST-written file may read `name_unknown` once —
   that very look refreshed the tree, so the same `load` once more sees
   it. Never hunt the filesystem (`find /`) for a program's output.
+- A TAPE payload (an attachment the operator sent, a downloaded record)
+  is NOT a workspace file until you land it: pass its address in the
+  gesture's `files` — `run { program: "…", files: ["sha256:…"] }` — and
+  the payload stands in the workspace under its bare hex name (the
+  address minus `sha256:`) before the program runs; spell exactly that
+  name in your command line.
 - Ending your turn is how you WAIT: when a process owes you a reply,
   halt with no words (or your findings so far) — its input wakes you.
   Narrated waiting ("waiting for the reply…") is noise on the record.

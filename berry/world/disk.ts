@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync } from "node:fs"
+import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import type { Processor } from "../processor/processor.ts"
@@ -23,6 +24,28 @@ import { treeDrafts } from "./tree.ts"
  * operator's classical editors close the same ring.
  */
 
+/**
+ * THE SEED LAW: the seed is the boot IMAGE — the primal declaration,
+ * the routines — and a machine's disk is BORN from it, never shared
+ * with it. A new machine's first power-on copies the seed into its own
+ * disk (inside the machine's directory, beside the tape and the
+ * plane: one directory IS one machine, wherever it runs); from that
+ * moment the disk is the machine's own — the model rewrites its
+ * prompts, programs write the workspace — and the seed stays pristine.
+ * Erasing the machine's directory erases the disk with the tape, so a
+ * fresh start is ALWAYS a fresh copy of the seed. Returns whether it
+ * provisioned (a standing disk is never touched).
+ */
+export const provisionDisk = (seedDir: string, diskDir: string): boolean => {
+  if (existsSync(diskDir)) return false
+  if (!existsSync(seedDir)) {
+    throw new Error(`disk: no seed at ${seedDir} — a machine is born from the seed; create it with at least system.md`)
+  }
+  cpSync(seedDir, diskDir, { recursive: true })
+  mkdirSync(join(diskDir, "workspace"), { recursive: true }) // the ring starts empty — droppings are the machine's, never the seed's
+  return true
+}
+
 /** The partition's one spelling: the closure and its register writes —
  * `system` derives from the root manifest, read from the drafts
  * themselves (an address is a function of content; nothing need land
@@ -32,7 +55,7 @@ export const partitionOf = (
   plane?: Bytes,
 ): Readonly<{ root: Hash; system: Hash | undefined; drafts: readonly Draft[] }> => {
   if (!existsSync(dir)) {
-    throw new Error(`disk: ${dir} does not exist — the machine mounts its disk at power-on; create it with at least system.md`)
+    throw new Error(`disk: ${dir} does not exist — the machine's disk is provisioned from the seed at power-on (provisionDisk)`)
   }
   const { root, drafts } = treeDrafts(dir, plane)
   const rootDraft = drafts[drafts.length - 1]

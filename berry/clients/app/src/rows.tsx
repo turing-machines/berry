@@ -51,10 +51,34 @@ export const FeedRow = ({
       </View>
     )
   }
-  const user = item.side === "user"
-  // ONE bubble carries the whole message, segment by segment IN ORDER —
-  // the markdown law: a picture stands exactly where its reference stood
-  // in the words; adjacent pictures pack into one grid
+  // THE DOCUMENT GRAMMAR, the legacy's: the assistant's words ARE the
+  // document — flat on the feed's ground, the full column's width, no
+  // bubble chrome (a bubble once framed every answer and the feed's
+  // weight fell on the wrong side); the user's words are a quiet
+  // compact reply on the trailing margin, the gallery riding ABOVE the
+  // words and an attachments-only message standing as its gallery
+  // alone. The assistant's media keeps its PLACE in the flow — the
+  // markdown law: a picture stands where its reference stood.
+  if (item.side === "user") {
+    const media = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "media" }> => held.kind === "media")
+    const words = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "text" }> => held.kind === "text")
+    const entries = entriesOf(media, descriptors, blob)
+    return (
+      <View style={[styles.stackUser, item.pending === true && styles.pending]}>
+        {entries.length > 0 && <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />}
+        {words.map((part, at) => (
+          <View key={at} style={styles.bubbleUser}>
+            <Text style={styles.bubbleUserText}>{part.text}</Text>
+          </View>
+        ))}
+        {entries.length === 0 && words.length === 0 && (
+          <View style={styles.bubbleUser}>
+            <Text style={styles.bubbleUserText}>·</Text>
+          </View>
+        )}
+      </View>
+    )
+  }
   const groups: (Readonly<{ kind: "text"; text: string }> | Readonly<{ kind: "media"; refs: Readonly<{ block: string; name?: string }>[] }>)[] = []
   for (const segment of item.segments) {
     const last = groups[groups.length - 1]
@@ -62,49 +86,40 @@ export const FeedRow = ({
     else if (segment.kind === "media") groups.push({ kind: "media", refs: [segment] })
     else groups.push(segment)
   }
-  const ink = user ? color.accentGroundInk : color.ink
   return (
-    <View style={[styles.bubbleRow, user ? styles.right : styles.left]}>
-      <View style={[styles.stack, user ? styles.stackRight : styles.stackLeft, item.pending === true && styles.pending]}>
-        <View style={[styles.bubble, user ? styles.bubbleUser : styles.bubbleAssistant]}>
-          {item.warn === undefined ? null : <Text style={styles.warn}>{item.warn}</Text>}
-          {groups.length === 0 ? (
-            <Text style={[styles.words, { color: ink }]}>·</Text>
-          ) : (
-            groups.map((group, at) => {
-              if (group.kind === "text") {
-                return (
-                  <Text key={at} style={[styles.words, { color: ink }]}>
-                    {group.text}
-                  </Text>
-                )
-              }
-              const entries = entriesOf(group.refs, descriptors, blob)
-              return <Gallery key={at} entries={entries} onOpen={(index) => onOpen(entries, index)} />
-            })
-          )}
-        </View>
-      </View>
+    <View style={[styles.stackAssistant, item.pending === true && styles.pending]}>
+      {item.warn === undefined ? null : <Text style={styles.warn}>{item.warn}</Text>}
+      {groups.map((group, at) => {
+        if (group.kind === "text") {
+          return (
+            <Text key={at} style={styles.assistantText}>
+              {group.text}
+            </Text>
+          )
+        }
+        const entries = entriesOf(group.refs, descriptors, blob)
+        return <Gallery key={at} entries={entries} onOpen={(index) => onOpen(entries, index)} />
+      })}
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  bubbleRow: { flexDirection: "row", paddingHorizontal: 14, marginVertical: 3 },
-  left: { justifyContent: "flex-start" },
-  right: { justifyContent: "flex-end" },
-  stack: { gap: 5, maxWidth: 640 },
-  stackRight: { alignItems: "flex-end" },
-  stackLeft: { alignItems: "flex-start" },
-  pending: { opacity: 0.55 },
-  bubble: { maxWidth: 640, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 9, gap: 7 },
-  bubbleUser: { backgroundColor: color.accentGround },
-  bubbleAssistant: { backgroundColor: color.surface, borderWidth: 1, borderColor: color.border },
-  words: { fontSize: 15, lineHeight: 21 },
+  // the legacy's stacks, measure for measure
+  stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
+  stackAssistant: { alignSelf: "stretch", gap: 6 },
+  pending: { opacity: 0.6 },
+  bubbleUser: {
+    borderRadius: 16,
+    borderBottomRightRadius: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: color.accentGround,
+  },
+  bubbleUserText: { color: color.accentGroundInk, fontSize: 15, lineHeight: 21 },
+  assistantText: { color: color.ink, fontSize: 15, lineHeight: 21 },
   warn: { color: color.warn, fontSize: 11 },
   card: {
-    marginHorizontal: 14,
-    marginVertical: 3,
     borderWidth: 1,
     borderColor: color.border,
     backgroundColor: color.panel,
@@ -112,6 +127,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     maxWidth: 640,
+    alignSelf: "flex-start",
   },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   cardGallery: { marginTop: 6 },
@@ -119,7 +135,7 @@ const styles = StyleSheet.create({
   cardPending: { color: color.inkMuted, fontSize: 12 },
   cardBody: { fontFamily: font.mono, fontSize: 12, marginTop: 5, lineHeight: 17, color: color.inkSecondary },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  chipRow: { alignItems: "center", marginVertical: 6 },
+  chipRow: { alignItems: "center", marginVertical: 2 },
   chip: {
     fontSize: 11,
     color: color.inkMuted,

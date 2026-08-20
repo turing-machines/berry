@@ -11,7 +11,7 @@ import type { Handler } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "./computer.ts"
-import { INLINE_LIMIT, exitFact, readProgramCall, spawnFailure } from "./computer.ts"
+import { INLINE_LIMIT, exitFact, materializeFiles, readProgramCall, spawnFailure } from "./computer.ts"
 import type { ToolWire } from "../processor/instructions.ts"
 
 /**
@@ -318,6 +318,13 @@ export const SPAWN_WIRE: ToolWire = {
       "input": {
         "type": "string",
         "description": "first bytes written to its stdin; the pipe stays open"
+      },
+      "files": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "tape payloads for the program to read: bytes-descriptor addresses (sha256:…) or bound names — each lands in the workspace as its bare hex name before the program starts"
       }
     },
     "required": [
@@ -339,6 +346,10 @@ export const processSpawn = (
     const gesture = readProgramCall(read, registers, seat.plane, args,
       'spawn { program: address | name | one-line command, args?: ["…"], input?: "first stdin bytes" } starts a standing process')
     if ("refused" in gesture) return gesture.refused
+    // the channel's input side: named payloads land in the workspace
+    // BEFORE the program starts (materializeFiles — one road with run)
+    const landed = materializeFiles(read, registers, seat.plane, seat.computer, args)
+    if ("refused" in landed) return landed.refused
     let outcome: LaunchOutcome
     try {
       outcome = await seat.processes().launch(call, seat.computer, gesture.launch, gesture.argv, gesture.face, watchMs, gesture.note)
@@ -379,6 +390,7 @@ export const processSpawn = (
           value: {
             process: call as string,
             face: gesture.face,
+            ...(landed.placed.length === 0 ? {} : { files: [...landed.placed] }),
             note: "the program stands; its words arrive as inputs wearing process provenance and carrying this id — stdin { process, input } feeds it, stop { process } ends it, and only a recorded exit input proves termination",
           },
         },

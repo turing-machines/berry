@@ -130,6 +130,31 @@ test("run through the machine: echo lands as a pair with the exit fact", async (
   rmSync(workspace, { recursive: true, force: true })
 })
 
+test("the channel's input side: a tape payload lands as its bare hex name and the program reads it", async () => {
+  // the incident: an attached video's payload lived on the plane, the
+  // model spelled disk/workspace/<hex> on pure instinct and met "No
+  // such file or directory" — files makes that very spelling true
+  const { processor, port, plane, run, drop } = rig()
+  try {
+    const payload = utf8.encode("the attached bytes")
+    const blob = plane.write(payload)
+    const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "video/mp4", size: payload.length }, "world")])
+    assert.ok(descriptor !== undefined)
+    const hex = (descriptor.id as string).slice("sha256:".length)
+    const fact = factOf(await run({ program: "cat", args: [hex], files: [descriptor.id as string] }))
+    assert.equal(textOf(fact["stdout"]), "the attached bytes")
+    assert.deepEqual(fact["files"], [hex]) // the pair states the landing
+    // a bound name resolves too; a non-bytes target teaches
+    processor.writeRegisters([{ name: "clip", block: descriptor.id }])
+    const named = factOf(await run({ program: "cat", args: [hex], files: ["clip"] }))
+    assert.equal(textOf(named["stdout"]), "the attached bytes")
+    const wrong = factOf(await run({ program: "true", files: [port.place("just words") as string] }))
+    assert.equal(wrong["fault"], "file_not_bytes")
+  } finally {
+    drop()
+  }
+})
+
 test("args ride $@ on the exec branch; a bare string is the program", async () => {
   const { run, drop } = rig()
   const fact = factOf(await run({ program: "echo", args: ["hi", "there"] }))
@@ -187,6 +212,7 @@ test("a typed descriptor routes by its DECLARED type through the one table", asy
   processor.writeRegisters([{ name: "prog", block: descriptor.id }])
   const seen: { launch?: Launch; args?: readonly string[] } = {}
   const fake: Computer = {
+    place: () => undefined,
     spawn: (launch, args) => {
       seen.launch = launch
       seen.args = args
@@ -306,7 +332,7 @@ test("a launch that fails is ONE named fault, never a fabricated exit", async ()
   // the gesture: the rejection meets the one named fault
   const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
   const port = new Port(processor)
-  const failing: Computer = { spawn: () => Promise.reject(new Error("ETXTBSY: text file busy")) }
+  const failing: Computer = { spawn: () => Promise.reject(new Error("ETXTBSY: text file busy")), place: () => undefined }
   const handler = computerRun({ computer: failing, bytes: new MemoryBytes(), budgetMs: 1000 })
   const call = port.place("call frame")
   const fact = factOf(await handler({ read: processor.read, registers: processor.state().registers, args: "echo hi", call }))

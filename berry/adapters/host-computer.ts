@@ -140,6 +140,16 @@ export class HostComputer implements Computer {
     return new HostProcess(child)
   }
 
+  /** The channel's input side: bytes land in the workspace under a
+   * plain-segment name — a path separator here would be a record
+   * walking out of the ring. */
+  place(name: string, bytes: Uint8Array): void {
+    if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+      throw new Error(`place: ${JSON.stringify(name)} is not a plain segment — a payload lands IN the workspace, never beside it`)
+    }
+    writeFileSync(join(this.workspace, name), bytes)
+  }
+
   /** The copy dies with the LAST process running it; a running process
    * keeps its inode, so the unlink never races an execution. */
   private release(path: string): void {

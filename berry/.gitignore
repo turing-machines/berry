@@ -1,7 +1,6 @@
-# machine-lived state: the tape and the byte plane — never content
+# machine-lived state — one directory is one machine: the tape, the
+# byte plane, the peer key and the DISK born from the seed
 .berry/
-# the computer's sandbox of materialized program copies — machinery
-disk/.run/
 
 # dependencies and build output
 node_modules/

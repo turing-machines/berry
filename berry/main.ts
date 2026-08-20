@@ -4,7 +4,7 @@ import { FileBytes, FileTape } from "./adapters/file-storage.ts"
 import { readerOf } from "./processor/fold.ts"
 import { Processor } from "./processor/processor.ts"
 import { Port } from "./world/port.ts"
-import { mountDisk, remounting } from "./world/disk.ts"
+import { mountDisk, provisionDisk, remounting } from "./world/disk.ts"
 import { loadDotEnv } from "./infra/env.ts"
 import type { Model } from "./model/model.ts"
 import { readCatalog } from "./model/catalog.ts"
@@ -33,15 +33,20 @@ const log = logOf("berry")
  *
  *   npx tsx berry/main.ts
  *
- *   BERRY_DIR     tape directory            (default: berry/.berry)
+ *   BERRY_DIR     the machine's directory   (default: berry/.berry —
+ *                 the tape, the plane, the peer key AND the disk: one
+ *                 directory is one machine)
+ *   BERRY_SEED    the boot image a new machine's disk is born from
+ *                 (default: berry/seed)
  *   BERRY_MODEL   catalog model name        (default: gpt-4o-mini)
  *   BERRY_PORT    HTTP port                 (default: 8787)
  *   BERRY_BIND    bind address              (default: 127.0.0.1; 0.0.0.0 opens the LAN)
  *   BERRY_ORIGINS comma-separated extra allowed Origin values
  *   BERRY_BUDGET  cycles per slice before the supervisor cuts (default: 64)
  *   BERRY_PEERS   comma-separated trusted peer public keys (base64 SPKI)
- *   BERRY_WORKSPACE  the computer's working directory (default: disk/workspace — the ring
- *                 as a MOUNTED sub-partition; the partition root is the operator's)
+ *   BERRY_WORKSPACE  the computer's working directory (default: the
+ *                 machine's own disk/workspace — the ring as a MOUNTED
+ *                 sub-partition; the partition root is the operator's)
  *   BERRY_RUN_MS  wall-clock budget for one run gesture (default: 120000)
  *   BERRY_SPAWN_WATCH_MS  launch watch before a spawn pair settles (default: 1000)
  *   BERRY_BLOB_MAX  the most bytes one poured payload may carry (default: 1 GiB)
@@ -64,7 +69,15 @@ const tape = new WatchableTape(new FileTape(dir))
 // the byte plane (§3): payloads beside the tape, one file per digest
 const bytes = new FileBytes(join(dir, "blobs"))
 
-const diskDir = join(import.meta.dirname, "disk")
+// THE SEED LAW (world/disk.ts): the repo carries the SEED — the boot
+// image; the machine's own disk lives INSIDE its directory, beside the
+// tape and the plane, born from the seed at first power-on. One
+// directory is one machine: erase it (dev:fresh) and the next start is
+// a fresh copy of the seed; keep it and the machine's own edits — its
+// rewritten prompts, its workspace — persist.
+const seedDir = process.env["BERRY_SEED"] ?? join(import.meta.dirname, "seed")
+const diskDir = join(dir, "disk")
+if (provisionDisk(seedDir, diskDir)) console.log(`disk born from the seed at ${diskDir}`)
 
 // the computer's one device instance. The workspace is the RING — the
 // shared memory of both machines — but a SUB-partition of the disk:

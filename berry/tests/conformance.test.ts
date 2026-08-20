@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { canonicalText, mintHash } from "../tape/hash.ts"
@@ -24,7 +24,7 @@ import { readToolWires } from "../world/tools.ts"
 import type { Model } from "../model/model.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { mountDisk } from "../world/disk.ts"
+import { mountDisk, provisionDisk } from "../world/disk.ts"
 import { readTree } from "../world/tree.ts"
 import { evict, workingSet } from "../monitor/evict.ts"
 
@@ -389,6 +389,34 @@ test("extension is additive — a record with an unknown envelope field reads wh
   assert.ok(block !== undefined && block.body.kind === "data")
 })
 
+test("the seed law: a disk is born from the seed, a standing disk is never touched, a fresh start is the seed again", () => {
+  const seed = mkdtempSync(join(tmpdir(), "berry-seed-"))
+  const home = mkdtempSync(join(tmpdir(), "berry-machine-"))
+  try {
+    writeFileSync(join(seed, "system.md"), "the primal declaration\n")
+    mkdirSync(join(seed, "routines"))
+    writeFileSync(join(seed, "routines", "r.md"), "a routine\n")
+    const disk = join(home, "disk")
+    assert.equal(provisionDisk(seed, disk), true) // born
+    assert.equal(readFileSync(join(disk, "system.md"), "utf8"), "the primal declaration\n")
+    assert.equal(readFileSync(join(disk, "routines", "r.md"), "utf8"), "a routine\n")
+    assert.ok(existsSync(join(disk, "workspace"))) // the ring starts empty — droppings are the machine's, never the seed's
+    // the machine rewrites its own disk; the seed stays pristine
+    writeFileSync(join(disk, "system.md"), "the machine's own words\n")
+    assert.equal(provisionDisk(seed, disk), false) // a standing disk is never touched
+    assert.equal(readFileSync(join(disk, "system.md"), "utf8"), "the machine's own words\n")
+    assert.equal(readFileSync(join(seed, "system.md"), "utf8"), "the primal declaration\n")
+    // erasing the machine's directory erases the disk with the tape —
+    // the next power-on is a fresh copy of the seed
+    rmSync(disk, { recursive: true, force: true })
+    assert.equal(provisionDisk(seed, disk), true)
+    assert.equal(readFileSync(join(disk, "system.md"), "utf8"), "the primal declaration\n")
+  } finally {
+    rmSync(seed, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test("wrong bytes cannot be served — a tampered log line loses its address; identity is content", () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-tamper-"))
   try {
@@ -622,9 +650,11 @@ test("control rides the code — resident instruments carry their wire beside th
     assert.ok(wire.description.length > 0, `${wire.name}: a wire without a description teaches nobody`)
   }
   // the ring is content, writable by any run program; a partition file
-  // wearing a resident name would put the control plane in its reach
+  // wearing a resident name would put the control plane in its reach —
+  // the SEED is where every machine's partition is born, so it is the
+  // one place the collision can be pinned ahead of any machine
   const names = new Set(resident.map((held) => held.name))
-  for (const wire of readToolWires(join(import.meta.dirname, "..", "disk", "tools"))) {
+  for (const wire of readToolWires(join(import.meta.dirname, "..", "seed", "tools"))) {
     assert.ok(!names.has(wire.name), `resident instrument ${wire.name} must not read its wire from the partition`)
   }
 })
