@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import type { Notice, TracePage } from "../../../server/wire.ts"
+import type { Notice, TracePage, WireBlock } from "../../../server/wire.ts"
 import { Api, FaultError, faultLine } from "./api.ts"
 import { connectNotices, pump } from "./notices.ts"
+import { recordOf } from "./record.ts"
 
 /**
  * The machine handle: one Api, one notice wire, one trace page. Every tape
@@ -13,6 +14,9 @@ export type MachineHandle = Readonly<{
   api: Api
   live: boolean
   page: TracePage | undefined
+  /** The page's descriptors keyed by address — the one lookup every
+   * gallery and pane draws through, derived here once per page. */
+  descriptors: ReadonlyMap<string, WireBlock>
   lastFault: string | undefined
   teaching: string | undefined
   clearTeaching: () => void
@@ -78,10 +82,8 @@ export const useMachine = (serverUrl: string): MachineHandle => {
         const root = held.records.find((record) => record.id === modelsRoot)
         if (root === undefined || root.body.kind !== "data") return
         for (const part of root.body.content) {
-          if (part.kind !== "json" || typeof part.value !== "object" || part.value === null || Array.isArray(part.value)) continue
-          const tree = (part.value as { tree?: unknown }).tree
-          if (typeof tree !== "object" || tree === null || Array.isArray(tree)) continue
-          const manifest = tree as { [name: string]: string }
+          const manifest = part.kind === "json" ? (recordOf(recordOf(part.value)?.["tree"]) as { [name: string]: string } | undefined) : undefined
+          if (manifest === undefined) continue
           setSeats({
             names: Object.keys(manifest).sort(),
             byLeaf: Object.fromEntries(Object.entries(manifest).map(([name, leaf]) => [leaf, name])),
@@ -94,6 +96,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
       stale = true
     }
   }, [api, modelsRoot])
+  const descriptors = useMemo(() => new Map((page?.descriptors ?? []).map((block) => [block.id, block])), [page])
   const pinned = page?.state.config.model
   const currentModel = pinned !== undefined ? (seats.byLeaf[pinned] ?? pinned.replace("sha256:", "").slice(0, 8)) : (page?.model ?? "…")
 
@@ -105,6 +108,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     api,
     live,
     page,
+    descriptors,
     lastFault,
     teaching,
     clearTeaching: () => setTeaching(undefined),

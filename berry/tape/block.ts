@@ -180,6 +180,17 @@ export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | u
   return undefined
 }
 
+/** The manifest's segment law, spelled once beside its reader: a tree
+ * names children by single path segments — anything else is a record
+ * trying to walk out of its directory. The composer refuses to write
+ * one, the reader refuses to follow one, and every door that lands a
+ * NAME inside a directory (the ring's place, the file door) guards
+ * through here — the filesystem is a different machine's memory, and
+ * a name that walks out of its folder is the one class of name it
+ * must never take. */
+export const plainSegment = (name: string): boolean =>
+  name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
+
 /** The one content reader: what a body offers as content. Every consumer —
  * the compiler, the load instruction — reads through here; a second
  * extraction would drift. */

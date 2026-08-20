@@ -114,7 +114,6 @@ const styles = StyleSheet.create({
   section: { fontSize: 11, fontWeight: "600", color: color.inkSection, letterSpacing: 0.8, paddingTop: 6 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32 },
   rowLabel: { fontSize: 13, color: color.ink },
-  rowValue: { fontSize: 12, color: color.inkMuted, fontFamily: font.mono, flexShrink: 1 },
   rowInput: {
     flex: 1,
     fontSize: 12,

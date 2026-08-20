@@ -1,11 +1,12 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { isJsonRecord, textOr } from "../tape/hash.ts"
+import { digestOf, isJsonRecord, textOr } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Content, Draft } from "../tape/block.ts"
-import { callsOf, draftOf, idOf, recordOfContent } from "../tape/block.ts"
+import { draftOf, idOf, recordOfContent } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader, Chain } from "../processor/fold.ts"
+import { callOf } from "../processor/fold.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
@@ -91,6 +92,27 @@ const coalesce = (frames: readonly Frame[]): readonly Frame[] => {
   }
   return out
 }
+
+/** The exit vocabulary, one composer: { process, exit: { code, signal },
+ * lingers?, note? } — the ONE truth of termination, whoever records it:
+ * the drain at the session's close, or power-on's reconciliation of a
+ * death the power gave no exit. A reader asks for `exit` on a process
+ * input and nothing else. */
+export const exitWord = (
+  id: Hash,
+  exit: Readonly<{ code: number | null; signal: string | null }>,
+  extra: Readonly<{ lingers?: boolean; note?: string }> = {},
+): Content => [
+  {
+    kind: "json",
+    value: {
+      process: id as string,
+      exit: { code: exit.code, signal: exit.signal },
+      ...(extra.lingers === true ? { lingers: true } : {}),
+      ...(extra.note === undefined ? {} : { note: extra.note }),
+    },
+  },
+]
 
 type Session = Readonly<{ child: Process; life: AbortController; face: string }>
 
@@ -240,9 +262,7 @@ export class Processes {
   /** The exit input IS the truth of termination — escapees stated, never
    * settled over. */
   private deliverExit(id: Hash, code: number | null, signal: string | null, lingers: boolean): void {
-    this.quietDeliver([
-      { kind: "json", value: { process: id as string, exit: { code, signal }, ...(lingers ? { lingers: true } : {}) } },
-    ])
+    this.quietDeliver(exitWord(id, { code, signal }, { lingers }))
   }
 
   session(id: Hash): Readonly<{ face: string }> | undefined {
@@ -531,14 +551,13 @@ export const owedSessions = (tape: Pick<Tape, "scan">, read: BlockReader): reado
     const block = read(hash)
     if (block === undefined) continue
     if (block.body.kind === "result") {
-      const call = read(block.body.call)
       // the result's own slot of the bundle names the spawn it answers
-      const spawned = call?.body.kind === "output" ? callsOf(call.body.completion)[block.body.at ?? 0] : undefined
+      const spawned = callOf(read, block.body.call, block.body.at ?? 0)
       if (spawned?.tool !== "spawn") continue
       const value = recordOfContent(block.body.content) ?? {}
       const id = value["process"]
       if (typeof id !== "string") continue // died within the watch: nothing stands
-      standing.set(id, { incarnation: id, args: spawned.args, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
+      standing.set(id, { incarnation: id, args: spawned.args as Json, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
       originOf.set(id, id)
       continue
     }
@@ -581,7 +600,7 @@ export const owedSessions = (tape: Pick<Tape, "scan">, read: BlockReader): reado
  * DEAD id, got refused, and spawned a duplicate). Wire-safe, slash-free:
  * a slash would read as a path walk. */
 const revivalName = (face: string, origin: Hash): string =>
-  `${face.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "process"}-${(origin as string).slice(7, 13)}`
+  `${face.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24) || "process"}-${digestOf(origin).slice(0, 6)}`
 
 export const reviveSessions = async (
   seat: Readonly<{
@@ -602,15 +621,11 @@ export const reviveSessions = async (
   const owed = owedSessions(seat.tape, seat.read)
   const watchMs = seat.watchMs ?? 1000
   for (const session of owed) {
-    seat.port.deliver(
-      [{ kind: "json", value: { process: session.incarnation as string, exit: { code: null, signal: null }, note: "the machine powered off; the session did not survive it" } }],
-      "process",
-    )
+    seat.port.deliver(exitWord(session.incarnation, { code: null, signal: null }, { note: "the machine powered off; the session did not survive it" }), "process")
     const gesture = readProgramCall(seat.read, seat.registers(), seat.plane, session.args, "revival replays the spawn gesture's own args")
     if ("refused" in gesture) {
-      const taught = gesture.refused.content[0]
       seat.port.deliver(
-        [{ kind: "json", value: { revival_failed: session.origin as string, ...(taught?.kind === "json" && isJsonRecord(taught.value) ? taught.value : {}) } }],
+        [{ kind: "json", value: { revival_failed: session.origin as string, ...(recordOfContent(gesture.refused.content) ?? {}) } }],
         "process",
       )
       continue
@@ -619,46 +634,33 @@ export const reviveSessions = async (
     // and the id BINDS under a standing name — the model addresses the
     // session by the register, never by an address it cannot read
     const name = revivalName(gesture.face, session.origin)
-    const moment = seat.chain().inputQueue.at(-1) ?? seat.chain().tip
-    const draft = draftOf(
-      {
-        kind: "input",
-        content: [
-          {
-            kind: "json",
-            value: {
-              revival: { of: session.origin as string, prior: session.incarnation as string },
-              program: gesture.face,
-              register: name,
-              note: `power-on revived the standing program as a FRESH incarnation — its memory did not survive the power. The new session stands in your registers as \`${name}\`: stdin { process: "${name}", input } feeds it, stop { process: "${name}" } ends it.`,
-            },
+    const landed = seat.port.deliver(
+      [
+        {
+          kind: "json",
+          value: {
+            revival: { of: session.origin as string, prior: session.incarnation as string },
+            program: gesture.face,
+            register: name,
+            note: `power-on revived the standing program as a FRESH incarnation — its memory did not survive the power. The new session stands in your registers as \`${name}\`: stdin { process: "${name}", input } feeds it, stop { process: "${name}" } ends it.`,
           },
-        ],
-      },
+        },
+      ],
       "process",
-      ...(moment === undefined ? [] : [moment]),
     )
-    const [landed] = seat.port.land([draft])
-    if (landed === undefined) continue
-    seat.bind(name, landed.id)
+    seat.bind(name, landed)
     let outcome: Awaited<ReturnType<Processes["launch"]>>
     try {
-      outcome = await seat.processes().launch(landed.id, seat.computer, gesture.launch, gesture.argv, gesture.face, watchMs)
+      outcome = await seat.processes().launch(landed, seat.computer, gesture.launch, gesture.argv, gesture.face, watchMs)
     } catch (error) {
-      seat.port.deliver(
-        [{ kind: "json", value: { process: landed.id as string, exit: { code: null, signal: null }, note: `revival could not execute the program: ${String(error).slice(0, 160)}` } }],
-        "process",
-      )
+      seat.port.deliver(exitWord(landed, { code: null, signal: null }, { note: `revival could not execute the program: ${String(error).slice(0, 160)}` }), "process")
       continue
     }
     if ("died" in outcome) {
-      seat.port.deliver(
-        [{ kind: "json", value: { process: landed.id as string, exit: { code: outcome.died.code, signal: outcome.died.signal }, note: "the revived program died within the launch watch" } }],
-        "process",
-      )
+      seat.port.deliver(exitWord(landed, outcome.died, { note: "the revived program died within the launch watch" }), "process")
       continue
     }
-    for (const frame of outcome.live.frames) seat.processes().deliverFrame(landed.id, frame)
+    for (const frame of outcome.live.frames) seat.processes().deliverFrame(landed, frame)
   }
   return owed.length
 }

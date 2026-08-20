@@ -3,7 +3,8 @@ import type { ChildProcessByStdio } from "node:child_process"
 import { chmodSync, linkSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import type { Readable, Writable } from "node:stream"
-import { mintHash } from "../tape/hash.ts"
+import { digestOf, mintHash } from "../tape/hash.ts"
+import { plainSegment } from "../tape/block.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "../world/computer.ts"
 
 /**
@@ -82,7 +83,7 @@ export class HostComputer implements Computer {
     seal(sandbox)
     // the copy's path IS its content address — the digest the tape law
     // already mints; identical programs collapse onto one inode
-    const hex = mintHash(launch.bytes).slice("sha256:".length)
+    const hex = digestOf(mintHash(launch.bytes))
     const path = join(sandbox, hex)
     const argv = launch.interpreter.length === 0 ? [path] : [...launch.interpreter, path]
     // retained BEFORE the write — a concurrent last-process close between
@@ -147,8 +148,7 @@ export class HostComputer implements Computer {
    * land falls back to its own copy rather than to a missing name. */
   place(name: string, bytes: Uint8Array, aliases: readonly string[] = []): void {
     const guard = (held: string): void => {
-      const segments = held.split("/")
-      if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || segment.includes("\\"))) {
+      if (!held.split("/").every(plainSegment)) {
         throw new Error(`place: ${JSON.stringify(held)} does not stay inside the ring — a payload lands IN the workspace, never beside it`)
       }
     }

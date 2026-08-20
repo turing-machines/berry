@@ -58,6 +58,11 @@ export const sizeLabel = (size: number | undefined): string => {
   return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`
 }
 
+/** An entry's one meta line — the type and, when known, the size: the
+ * viewer's header, the pane's header and the identity card read it. */
+export const metaLabel = (entry: Readonly<{ mediaType: string; size?: number }>): string =>
+  `${entry.mediaType}${entry.size === undefined ? "" : ` · ${sizeLabel(entry.size)}`}`
+
 const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
   image: "◻",
   video: "▶",
@@ -356,9 +361,41 @@ export const MediaSurface = ({
       <Text style={[styles.identityName, { color: ink.name }]} numberOfLines={2}>
         {entry.name}
       </Text>
-      <Text style={[styles.identityMeta, { color: ink.meta }]}>{`${entry.mediaType}${entry.size === undefined ? "" : ` · ${sizeLabel(entry.size)}`}`}</Text>
+      <Text style={[styles.identityMeta, { color: ink.meta }]}>{metaLabel(entry)}</Text>
       <Pressable accessibilityLabel={`Open ${entry.name}`} style={styles.openButton} onPress={() => void Linking.openURL(entry.uri)}>
         <Text style={styles.openButtonText}>Open</Text>
+      </Pressable>
+    </View>
+  )
+}
+
+/** The one pager under a multi-entry surface — the viewer's footer and
+ * the side pane's: previous, the count, next; nothing when one entry
+ * stands. `tone` picks the ink, as MediaSurface does. */
+export const Pager = ({ index, count, onIndex, tone }: { index: number; count: number; onIndex: (index: number) => void; tone: "backdrop" | "panel" }) => {
+  if (count <= 1) return null
+  const ink = tone === "backdrop" ? color.overlayInk : color.inkSecondary
+  const size = tone === "backdrop" ? 18 : 16
+  return (
+    <View style={tone === "backdrop" ? styles.viewerFooter : styles.paneFooter}>
+      <Pressable
+        accessibilityLabel="Previous attachment"
+        style={[styles.pagerAction, index === 0 && styles.pagerActionDisabled]}
+        disabled={index === 0}
+        onPress={() => onIndex(index - 1)}
+        hitSlop={6}
+      >
+        <Ionicons name="chevron-back" size={size} color={ink} />
+      </Pressable>
+      <Text style={[styles.pagerCount, { color: tone === "backdrop" ? color.overlayMuted : color.inkMuted }]}>{`${index + 1} / ${count}`}</Text>
+      <Pressable
+        accessibilityLabel="Next attachment"
+        style={[styles.pagerAction, index === count - 1 && styles.pagerActionDisabled]}
+        disabled={index === count - 1}
+        onPress={() => onIndex(index + 1)}
+        hitSlop={6}
+      >
+        <Ionicons name="chevron-forward" size={size} color={ink} />
       </Pressable>
     </View>
   )
@@ -407,7 +444,7 @@ export const Viewer = ({
               {entry.name}
             </Text>
             <Text style={styles.viewerMeta} numberOfLines={1}>
-              {`${entry.mediaType}${entry.size === undefined ? "" : ` · ${sizeLabel(entry.size)}`}`}
+              {metaLabel(entry)}
             </Text>
           </View>
           <Pressable accessibilityLabel="Download" style={styles.viewerAction} onPress={() => void Linking.openURL(entry.uri)} hitSlop={6}>
@@ -420,29 +457,7 @@ export const Viewer = ({
         <View style={styles.viewerBody} pointerEvents="box-none">
           {body}
         </View>
-        {entries.length > 1 && (
-          <View style={styles.viewerFooter}>
-            <Pressable
-              accessibilityLabel="Previous attachment"
-              style={[styles.viewerAction, index === 0 && styles.viewerActionDisabled]}
-              disabled={index === 0}
-              onPress={() => onIndex(index - 1)}
-              hitSlop={6}
-            >
-              <Ionicons name="chevron-back" size={18} color={color.overlayInk} />
-            </Pressable>
-            <Text style={styles.viewerCount}>{`${index + 1} / ${entries.length}`}</Text>
-            <Pressable
-              accessibilityLabel="Next attachment"
-              style={[styles.viewerAction, index === entries.length - 1 && styles.viewerActionDisabled]}
-              disabled={index === entries.length - 1}
-              onPress={() => onIndex(index + 1)}
-              hitSlop={6}
-            >
-              <Ionicons name="chevron-forward" size={18} color={color.overlayInk} />
-            </Pressable>
-          </View>
-        )}
+        <Pager index={index} count={entries.length} onIndex={onIndex} tone="backdrop" />
       </View>
     </View>
   )
@@ -509,7 +524,10 @@ const styles = StyleSheet.create({
   viewerTitle: { color: color.overlayInk, fontSize: 15, fontWeight: "600" },
   viewerMeta: { color: color.overlayMuted, fontSize: 12 },
   viewerAction: { padding: 8, borderRadius: 8 },
-  viewerActionDisabled: { opacity: 0.3 },
+  pagerAction: { padding: 8, borderRadius: 8 },
+  pagerActionDisabled: { opacity: 0.3 },
+  pagerCount: { fontSize: 13, fontVariant: ["tabular-nums"] },
+  paneFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, paddingVertical: 8 },
   // the media slot is BOUNDED by the body's own height, so the DOM
   // element's maxHeight has a real ceiling
   viewerBody: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
@@ -517,7 +535,6 @@ const styles = StyleSheet.create({
   viewerMedia: { flex: 1, minHeight: 0, width: "100%", maxWidth: 860, alignItems: "center", justifyContent: "center" },
   viewerPdf: { flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", borderRadius: 12, overflow: "hidden", marginVertical: 10 },
   viewerFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, paddingVertical: 12 },
-  viewerCount: { color: color.overlayMuted, fontSize: 13, fontVariant: ["tabular-nums"] },
   identity: { alignItems: "center", gap: 6, maxWidth: 420 },
   identityGlyph: { fontSize: 44 },
   identityName: { fontSize: 16, fontWeight: "600", textAlign: "center" },

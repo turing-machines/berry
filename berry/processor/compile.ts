@@ -1,7 +1,8 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import type { Content } from "../tape/block.ts"
+import type { Block, Content } from "../tape/block.ts"
 import { contentOfBody } from "../tape/block.ts"
 import type { BlockReader, State } from "./fold.ts"
+import { projectRegisters } from "./registers.ts"
 
 /**
  * The compiler (§4): microcode. A pure, byte-deterministic function of the
@@ -28,6 +29,47 @@ const contentOf = (read: BlockReader, hash: Hash): Content => {
   return block === undefined ? [] : contentOfBody(block.body)
 }
 
+/** One frame of the window: a chain block and, for an output, the
+ * inputs that cycle consumed — in the parents' own order. */
+export type WindowFrame = Readonly<{ block: Block; drawn: readonly Hash[] }>
+
+/**
+ * THE WINDOW WALK, spelled once: from the tip back until `after` (the
+ * visibility cursor) or the chain's base, newest frame first. An output
+ * continues the chain only through an output/result parent and draws
+ * its input parents; a result continues through its first parent; the
+ * walk ends where the chain reaches non-chain material. The compiler
+ * renders these frames; the eviction program keeps exactly their
+ * bytes (§9) — one walk, so the working set cannot drift from the
+ * window the compile reads.
+ */
+export const walkWindow = (read: BlockReader, tip: Hash | undefined, after: Hash | undefined): readonly WindowFrame[] => {
+  const frames: WindowFrame[] = []
+  let cursor = tip
+  while (cursor !== undefined && cursor !== after) {
+    const block = read(cursor)
+    if (block === undefined) break
+    if (block.body.kind === "output") {
+      let next: Hash | undefined
+      const drawn: Hash[] = []
+      for (const parent of block.parents) {
+        const held = read(parent)
+        if (held === undefined) continue
+        if (next === undefined && (held.body.kind === "output" || held.body.kind === "result")) next = parent
+        else if (held.body.kind === "input") drawn.push(parent)
+      }
+      frames.push({ block, drawn })
+      cursor = next
+    } else if (block.body.kind === "result") {
+      frames.push({ block, drawn: [] })
+      cursor = block.parents[0]
+    } else {
+      break // the chain's base reaches non-chain material: the walk ends
+    }
+  }
+  return frames
+}
+
 export const compile = (read: BlockReader, state: State): Context => {
   const registers = state.registers
   // the standing part: the system declaration's pinned contents
@@ -38,26 +80,16 @@ export const compile = (read: BlockReader, state: State): Context => {
   // §8: the register file projects into the context as a mapped region —
   // the model reads the device's registers by ordinary fetch; data, never
   // instructions.
-  if (registers.bindings.size > 0 || registers.system !== undefined || registers.model !== undefined || registers.after !== undefined || registers.tools !== undefined) {
-    const region = {
-      processor: {
-        bindings: Object.fromEntries([...registers.bindings].map(([name, pin]) => [name, pin as string])),
-        ...(registers.system === undefined ? {} : { system: registers.system as string }),
-        ...(registers.model === undefined ? {} : { model: registers.model as string }),
-        ...(registers.after === undefined ? {} : { after: registers.after as string }),
-        ...(registers.tools === undefined ? {} : { tools: [...registers.tools] }),
-      },
-    }
+  const projected = projectRegisters(registers)
+  if (Object.keys(projected.bindings).length > 0 || Object.keys(projected.pins).length > 0) {
+    const region = { processor: { bindings: projected.bindings, ...projected.pins } }
     system.push([{ kind: "json", value: region }] as unknown as Json)
   }
 
-  // the window: walk the chain tip → back until `after` or the base
+  // the window, rendered newest-first and reversed whole: the inputs an
+  // output drew ride behind it so the global reverse restores their order
   const window: Json[] = []
-  let cursor: Hash | undefined = state.chain.tip
-  while (cursor !== undefined) {
-    if (registers.after !== undefined && cursor === registers.after) break
-    const block = read(cursor)
-    if (block === undefined) break
+  for (const { block, drawn } of walkWindow(read, state.chain.tip, registers.after)) {
     const body = block.body
     if (body.kind === "output") {
       window.push({
@@ -67,37 +99,17 @@ export const compile = (read: BlockReader, state: State): Context => {
         ...(body.completion.call === undefined ? {} : { call: body.completion.call as unknown as Json }),
         ...(body.completion.calls === undefined ? {} : { calls: body.completion.calls as unknown as Json }),
       })
-      // inputs this cycle consumed ride as parents; pushed newest-first so
-      // the global reverse restores their order. The chain continues only
-      // through an output/result parent — the base's parents are inputs.
-      let next: Hash | undefined
-      const drawn: Hash[] = []
-      for (const parent of block.parents) {
-        const held = read(parent)
-        if (held === undefined) continue
-        if (next === undefined && (held.body.kind === "output" || held.body.kind === "result")) {
-          next = parent
-        } else if (held.body.kind === "input") {
-          drawn.push(parent)
-        }
-      }
-      for (const parent of drawn.reverse()) {
+      for (const parent of [...drawn].reverse()) {
         window.push({ role: "user", content: jsonOfContent(contentOf(read, parent)) })
       }
-      cursor = next
-      continue
-    }
-    if (body.kind === "result") {
+    } else if (body.kind === "result") {
       window.push({
         role: "result",
         call: body.call as string,
         content: jsonOfContent(body.content),
         ...(body.at === undefined ? {} : { at: body.at }),
       })
-      cursor = block.parents[0]
-      continue
     }
-    break // the chain's base reaches non-chain material: the walk ends
   }
   window.reverse()
 

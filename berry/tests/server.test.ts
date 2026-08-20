@@ -15,8 +15,9 @@ import type { Block, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import { mintHash } from "../tape/hash.ts"
 import { peerIdentity } from "../world/peer.ts"
-import { readTree, treeOf } from "../world/tree.ts"
+import { DECLARED_TYPES, readTree, treeOf } from "../world/tree.ts"
 import type { BlobReceipt, ClosurePage, Notice, TracePage, WireBlock, WireDraft, WireFault } from "../server/wire.ts"
+import { MEDIA_TYPES } from "../server/wire.ts"
 
 // the compile-time drift witnesses: the record IS the wire view — every
 // Block is assignable to a WireBlock and every Draft to a WireDraft; a
@@ -25,6 +26,10 @@ const _wireHoldsTheRecord: WireBlock = null as unknown as Block
 void _wireHoldsTheRecord
 const _wireHoldsTheDraft: WireDraft = null as unknown as Draft
 void _wireHoldsTheDraft
+
+test("the NAME's declaration is one law — the tree's extension table and the wire's are byte-equal (two spellings only by force of the sealed door)", () => {
+  assert.deepEqual(DECLARED_TYPES, MEDIA_TYPES)
+})
 
 /**
  * Door conformance (§8): plain JSON in one fault envelope, notices that

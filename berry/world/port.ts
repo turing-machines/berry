@@ -46,14 +46,18 @@ export class Port {
    * spoke, and the trace says so. A record is an EVENT (§2.1): the input
    * leads with the edge of the moment it arrived at — the last queued
    * input, else the chain's tip — so the same words at two moments are
-   * two events, never one collapsed block. */
-  deliver(content: Content | string, author: "world" | "process" = "world"): void {
+   * two events, never one collapsed block. The address is the return:
+   * a deliverer that must NAME the event (a revival binds its record
+   * as the session's id) reads it here, never re-spelling the moment. */
+  deliver(content: Content | string, author: "world" | "process" = "world"): Hash {
     const chain = this.processor.state().chain
     if (chain.status !== "open") {
       throw new Error("port: the machine is closed — the trace stays readable but takes no input")
     }
     const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
-    this.processor.commit([draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment]))])
+    const block = this.processor.commit([draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment]))])[0]
+    if (block === undefined) throw new Error("port: the tape returned no address for a delivered input")
+    return block.id
   }
 
   /** The console interrupt (§8): the operator cuts the RUNNING turn — a

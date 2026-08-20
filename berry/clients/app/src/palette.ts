@@ -148,31 +148,6 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
 
 const varName = (key: string): string => `--berry-${key}`
 
-/** §12.5: what a page may borrow — the glass's appearance as a small
- * page-facing vocabulary, resolved to literals per sky (a frame is its
- * own document; var() references cannot cross it). The names are the
- * contract the machine teaching states; a page opts in with
- * `var(--host-<name>, fallback)` and follows the sky it is shown
- * under. Names stay lowercase-kebab — the prelude's gate admits
- * nothing else. */
-export const HOST_TOKENS: Readonly<{ [name: string]: keyof ColorTokens }> = {
-  background: "surface",
-  panel: "panel",
-  ink: "ink",
-  "ink-muted": "inkMuted",
-  border: "border",
-  accent: "accent",
-  "on-accent": "onAccent",
-  ok: "ok",
-  warn: "warn",
-  danger: "danger",
-}
-
-export const hostTokens = (theme: "light" | "dark"): Readonly<{ [name: string]: string }> => {
-  const sky: ColorTokens = theme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
-  return Object.fromEntries(Object.entries(HOST_TOKENS).map(([name, key]) => [name, sky[key]]))
-}
-
 /** The web palette: every token a var() reference, resolved by the
  * one root stylesheet — components never learn which sky is up. */
 export const varTokens = (): ColorTokens =>
@@ -181,10 +156,7 @@ export const varTokens = (): ColorTokens =>
 /** The one root stylesheet: light values on :root, the dark overrides
  * under the system's own media query, and the scrollbars drawn from
  * the same tokens — a themed surface never wears the browser's stock
- * chrome. Screens (iframes) are their own documents: the glass HANDS
- * its appearance in (hostTokens, sent by the frame in screen.tsx) and
- * a page opts in by referencing `--host-*` — nothing is restyled
- * unasked. */
+ * chrome. */
 export const themeCss = (): string => {
   const declarations = (tokens: Readonly<Partial<ColorTokens>>): string =>
     Object.entries(tokens)

@@ -2,7 +2,7 @@ import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
-import { mintHash, mintStream, textOfBytes } from "../tape/hash.ts"
+import { digestOf, mintHash, mintStream, textOfBytes } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import { verifyServed } from "../tape/tape.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -113,7 +113,7 @@ export class FileBytes implements Bytes {
   }
 
   private pathOf(hash: Hash): string {
-    return join(this.dir, (hash as string).slice("sha256:".length))
+    return join(this.dir, digestOf(hash))
   }
 
   /** The staging sibling is unique per landing — concurrent spillers of

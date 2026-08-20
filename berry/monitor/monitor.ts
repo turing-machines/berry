@@ -1,8 +1,9 @@
 import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, readHashText } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
-import { callsOf, draftOf, idOf, recordOfContent } from "../tape/block.ts"
+import { callsOf, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
 import type { RestProgram } from "../processor/processor.ts"
+import { walkWindow } from "../processor/compile.ts"
 import type { Handler, RegisterWrite } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
 import type { ToolWire } from "../processor/instructions.ts"
@@ -215,27 +216,18 @@ export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
   if (after === undefined) return undefined
   const born = read(after)
   if (born?.body.kind !== "output" || !callsOf(born.body.completion).some((held) => held.tool === "switch")) return undefined
-  // walk the resting segment from the tip to the birth call: the pair
-  // that answered it spells the caller's saved frame, and the walk
-  // collects the last words on the way
+  // walk the resting segment from the tip to the birth call — the one
+  // window walk: the pair that answered the call spells the caller's
+  // saved frame, and the walk collects the last words on the way
   let saved: Hash | undefined
   let lastWord = ""
-  let cursor: Hash | undefined = chain.tip
-  while (cursor !== undefined && cursor !== after) {
-    const block = read(cursor)
-    if (block === undefined) return undefined
+  for (const { block } of walkWindow(read, chain.tip, after)) {
     if (block.body.kind === "result" && block.body.call === after) {
       const value = recordOfContent(block.body.content) ?? {}
       if (typeof value[SAVED] === "string") saved = value[SAVED] as Hash
       break
     }
-    if (block.body.kind === "output" && lastWord === "") {
-      lastWord = block.body.completion.content
-        .map((part) => (part.kind === "text" ? part.text : ""))
-        .join(" ")
-        .trim()
-    }
-    cursor = block.parents[0]
+    if (block.body.kind === "output" && lastWord === "") lastWord = textOfBody(block.body).trim()
   }
   if (saved === undefined) return undefined
   const frame = read(saved)

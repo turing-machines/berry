@@ -57,8 +57,10 @@ export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
   }
 }
 
-/** The call a result answers: its slot of the named output's bundle. */
-const callOf = (read: BlockReader, resultCall: Hash, at: number): Readonly<{ tool: Name; args: unknown }> | undefined => {
+/** The call a result answers: its slot of the named output's bundle —
+ * the one reader, for the fold's close check and every program that
+ * asks which gesture a pair answered. */
+export const callOf = (read: BlockReader, resultCall: Hash, at: number): Readonly<{ tool: Name; args: unknown }> | undefined => {
   const output = read(resultCall)
   if (output === undefined || output.body.kind !== "output") return undefined
   return callsOf(output.body.completion)[at]

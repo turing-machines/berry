@@ -1,6 +1,6 @@
 import { isAbsolute, join, relative, sep } from "node:path"
 import { FileBytes, FileTape } from "./adapters/file-storage.ts"
-import { readerOf } from "./processor/fold.ts"
+import type { BlockReader } from "./processor/fold.ts"
 import { Processor } from "./processor/processor.ts"
 import { Port } from "./world/port.ts"
 import { DISK_REGISTER, WORKSPACE_DIR, mirrorRing, mountDisk, provisionDisk, remounting, restoringBytes, ringFallback } from "./world/disk.ts"
@@ -115,6 +115,12 @@ const computer = new HostComputer({ workspace, env: sealedEnv(process.env, consu
 // through the closure, first called long after both exist
 let processes: Processes
 
+// the ring rides every gesture at the computer AND the model's own look:
+// a daemon moves the shared filesystem in ANSWER to a gesture (an MCP
+// screenshot lands after the stdin that asked), so each of these
+// refreshes the partition's closure with its own outcome
+const ringed = (handler: Handler): Handler => remounting(handler, diskDir, bytes)
+
 // resident instruments: the wire lives WITH its handler — control rides
 // the code, never the partition. The ring is content, writable by any
 // run program (one rewrote disk/package.json on a live machine); a
@@ -142,15 +148,12 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
   // outside it. The child's environment is the host's minus every handle
   // the composition consumes — the deny list DERIVES from the catalog
   // (auth_env), never hand-enumerated
-  { wire: RUN_WIRE, seat: () => remounting(computerRun({ computer, bytes, budgetMs: runMs, inlineLimit }), diskDir, bytes) },
+  { wire: RUN_WIRE, seat: () => ringed(computerRun({ computer, bytes, budgetMs: runMs, inlineLimit })) },
   // standing processes: the machine gains atoms, never protocols — an
-  // MCP or ACP client is a program expressed over these three gestures.
-  // Each carries the remount: a daemon moves the shared filesystem in
-  // ANSWER to a gesture (an MCP screenshot lands after the stdin that
-  // asked), so every gesture at the computer refreshes the ring
-  { wire: SPAWN_WIRE, seat: () => remounting(processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: spawnWatchMs }), diskDir, bytes) },
-  { wire: STDIN_WIRE, seat: () => remounting(processStdin({ processes: () => processes, budgetMs: stdinMs }), diskDir, bytes) },
-  { wire: STOP_WIRE, seat: () => remounting(processStop({ processes: () => processes }), diskDir, bytes) },
+  // MCP or ACP client is a program expressed over these three gestures
+  { wire: SPAWN_WIRE, seat: () => ringed(processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: spawnWatchMs })) },
+  { wire: STDIN_WIRE, seat: () => ringed(processStdin({ processes: () => processes, budgetMs: stdinMs })) },
+  { wire: STOP_WIRE, seat: () => ringed(processStop({ processes: () => processes })) },
 ]
 const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 // the model's LOOK at the ring refreshes it too: a file a daemon wrote
@@ -158,7 +161,7 @@ const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 // carries the remount, and the same load once more sees it
 // …and a bare file name falls to the ring's cwd before its fault stands
 const bareLoad = TRAP_TABLE["load"] as Handler
-table["load"] = remounting(ringPath === undefined ? bareLoad : ringFallback(bareLoad, ringPath), diskDir, bytes)
+table["load"] = ringed(ringPath === undefined ? bareLoad : ringFallback(bareLoad, ringPath))
 const toolWires: ToolWire[] = []
 for (const { wire, seat } of instruments) {
   const handler = seat(process.env)
@@ -175,7 +178,12 @@ for (const { wire, seat } of instruments) {
 for (const wire of readToolWires(join(diskDir, "tools"))) {
   log.warn("tool_not_seated", { tool: wire.name, hint: "no executor for this definition" })
 }
-const read = readerOf(tape)
+// the ONE decode memo is the processor's own reader: every organ that
+// reads the tape beside it (the seat's sight, the switchboard, revival)
+// reads through the machine built below — late-bound, first called long
+// after it stands
+let processor: Processor
+const read: BlockReader = (hash) => processor.read(hash)
 // the seat's sight (§4): a model whose catalog entry reads images gets
 // the plane's reader; assembly gates by modality — per seat
 const vision = { read, bytes }
@@ -191,7 +199,6 @@ const seatOf = (name: string): Model | undefined => {
 // the switchboard (§5): the composition's one reader of the model pin —
 // it closes over the machine built one line below; the first completion
 // runs long after both stand
-let processor: Processor
 const model = switchboard({ pin: () => processor.state().registers.model, read, fallback, seat: seatOf })
 // the monitor's rest program rides beside the budget: a called context's
 // rest returns to its caller — the debt along the Wheeler edge (§13)

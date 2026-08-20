@@ -1,5 +1,5 @@
-import type { Json } from "../tape/hash.ts"
-import { isJsonRecord } from "../tape/hash.ts"
+import type { Hash, Json } from "../tape/hash.ts"
+import { digestOf, isJsonRecord } from "../tape/hash.ts"
 import type { Completion, Name } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import type { BlockReader } from "../processor/fold.ts"
@@ -161,7 +161,7 @@ type WireMessage = { [key: string]: Json }
  * never by the wire. A bundle's slots suffix the index over a clipped
  * digest: still unique per output, still inside the cap. */
 const wireCallId = (call: string, at: number, bundled: boolean): string => {
-  const digest = call.slice("sha256:".length)
+  const digest = digestOf(call as Hash)
   return bundled ? `${digest.slice(0, 56)}_${at}` : digest
 }
 

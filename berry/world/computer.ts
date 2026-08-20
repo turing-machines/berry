@@ -1,9 +1,9 @@
 import type { Json } from "../tape/hash.ts"
 import { clipChars, isJsonRecord, textOr } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
-import { draftOf, idOf, textOfBody } from "../tape/block.ts"
+import { idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import { concatBytes, descriptorOf } from "../tape/bytes.ts"
+import { TOMBSTONE, concatBytes, descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader } from "../processor/fold.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler, HandlerOutcome } from "../processor/instructions.ts"
@@ -165,7 +165,7 @@ const resolveProgram = (
     if (block === undefined) return { refused: failure("block_unknown", { observed: target }) }
     if (block.body.kind === "bytes") {
       if (!plane.has(block.body.blob)) {
-        return { refused: failure("blob_shredded", { observed: block.body.blob, hint: "the payload's key is dead; the descriptor stands as its tombstone" }) }
+        return { refused: failure("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
       }
       return { resolved: { program: { bytes: plane.read(block.body.blob), mediaType: block.body.mediaType }, face: block.body.mediaType } }
     }
@@ -251,7 +251,7 @@ export const materializeFiles = (
       return { refused: failure("file_not_bytes", { observed: block.body.kind, hint: "files names bytes descriptors — the payloads attachments and downloads stand as" }) }
     }
     if (!plane.has(block.body.blob)) {
-      return { refused: failure("blob_shredded", { observed: block.body.blob, hint: "the payload's key is dead; the descriptor stands as its tombstone" }) }
+      return { refused: failure("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
     }
     try {
       computer.place(name, plane.read(block.body.blob))

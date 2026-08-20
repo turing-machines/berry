@@ -1,13 +1,13 @@
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
-import { isJsonRecord, mintHash } from "../tape/hash.ts"
+import { mintHash } from "../tape/hash.ts"
 import type { Hash } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Handler } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
 import type { Draft } from "../tape/block.ts"
-import { manifestOf } from "../tape/block.ts"
+import { manifestOf, recordOfContent } from "../tape/block.ts"
 import { treeDrafts } from "./tree.ts"
 
 /**
@@ -93,14 +93,12 @@ export const mirrorRing = (diskDir: string, workspace: string): void => {
 export const ringFallback = (handler: Handler, ring: string): Handler => {
   return async (ctx) => {
     const outcome = await handler(ctx)
-    const record = outcome.content[0]
-    if (record?.kind !== "json" || !isJsonRecord(record.value) || record.value["fault"] !== "name_unknown") return outcome
-    const observed = record.value["observed"]
+    const record = recordOfContent(outcome.content)
+    if (record?.["fault"] !== "name_unknown") return outcome
+    const observed = record["observed"]
     if (typeof observed !== "string" || observed === "" || observed.includes("/") || observed.startsWith("sha256:")) return outcome
     const retry = await handler({ ...ctx, args: { name: `${ring}/${observed}` } })
-    const again = retry.content[0]
-    const failed = again?.kind === "json" && isJsonRecord(again.value) && typeof again.value["fault"] === "string"
-    return failed ? outcome : retry
+    return typeof recordOfContent(retry.content)?.["fault"] === "string" ? outcome : retry
   }
 }
 
@@ -152,14 +150,11 @@ export const restoringBytes = (inner: Bytes): RestoringBytes => {
   }
 }
 
-/** The restorer seam, duck-typed: the ring feeds its recall to a plane
- * that can take it; a plain plane (a grant rig, a test) just stays
- * eagerless — nothing restores, tombstones answer. */
-const recallTo = (plane: Bytes | undefined, map: Readonly<{ [blob: string]: string }>): void => {
-  if (plane !== undefined && typeof (plane as Partial<RestoringBytes>).recall === "function") {
-    ;(plane as RestoringBytes).recall(map)
-  }
-}
+/** The plane a partition lands on: any plane takes the descriptors; one
+ * that can RECALL (the restoring plane) takes the walk's key → path map
+ * too. A plain plane (a grant rig, a test) just stays eagerless —
+ * nothing restores, tombstones answer. */
+type PartitionPlane = Bytes & Partial<Pick<RestoringBytes, "recall">>
 
 /** The partition's one spelling: the closure and its register writes —
  * `system` derives from the root manifest, read from the drafts
@@ -168,19 +163,19 @@ const recallTo = (plane: Bytes | undefined, map: Readonly<{ [blob: string]: stri
  * feed the walk's recall to the restoring plane. */
 export const partitionOf = (
   dir: string,
-  plane?: Bytes,
+  plane?: PartitionPlane,
 ): Readonly<{ root: Hash; system: Hash | undefined; drafts: readonly Draft[] }> => {
   if (!existsSync(dir)) {
     throw new Error(`disk: ${dir} does not exist — the machine's disk is provisioned from the seed at power-on (provisionDisk)`)
   }
   const { root, drafts, recall } = treeDrafts(dir, plane)
-  recallTo(plane, recall)
+  plane?.recall?.(recall)
   const rootDraft = drafts[drafts.length - 1]
   const system = rootDraft === undefined ? undefined : (manifestOf(rootDraft.body)?.["system.md"] as Hash | undefined)
   return { root, system, drafts }
 }
 
-export const mountDisk = (processor: Processor, port: Port, dir: string, plane?: Bytes): Readonly<{ root: Hash }> => {
+export const mountDisk = (processor: Processor, port: Port, dir: string, plane?: PartitionPlane): Readonly<{ root: Hash }> => {
   const { root, system, drafts } = partitionOf(dir, plane)
   port.land(drafts)
   processor.writeRegisters([
@@ -199,7 +194,7 @@ export const mountDisk = (processor: Processor, port: Port, dir: string, plane?:
  * power-on act, and the running context may be a switched-in process
  * whose declaration is not the disk's.
  */
-export const remounting = (handler: Handler, dir: string, plane?: Bytes): Handler => {
+export const remounting = (handler: Handler, dir: string, plane?: PartitionPlane): Handler => {
   return async (ctx) => {
     const outcome = await handler(ctx)
     const { root, drafts } = partitionOf(dir, plane)

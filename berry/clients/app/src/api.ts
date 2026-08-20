@@ -27,15 +27,12 @@ export class Api {
     return `${this.base.replace(/^http/, "ws")}/events`
   }
 
-  /** The blob door's read side: a descriptor's payload, served immutable —
-   * an address is a checksum, so the browser may cache forever. */
-  blobUrl = (descriptor: string): string => `${this.base}/blob?descriptor=${encodeURIComponent(descriptor)}`
-
   /** The one URL for either spelling of "where the payload is": a
-   * `sha256:…` address reads the pinned bytes (/blob), a `disk/…` path
-   * reads the standing file as it is now (/file). */
+   * `sha256:…` address reads the pinned bytes (/blob — served immutable,
+   * an address is a checksum, so the browser may cache forever), a
+   * `disk/…` path reads the standing file as it is now (/file). */
   payloadUrl = (ref: string): string =>
-    ref.startsWith("disk/") ? `${this.base}/file?path=${encodeURIComponent(ref)}` : this.blobUrl(ref)
+    ref.startsWith("disk/") ? `${this.base}/file?path=${encodeURIComponent(ref)}` : `${this.base}/blob?descriptor=${encodeURIComponent(ref)}`
 
   /** The envelope law, spelled once: every non-2xx body is
    * { fault: { code, hint? } } — rethrown as a FaultError. */

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useMemo } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
-import { entriesOf, MediaSurface, sizeLabel } from "./attachments.tsx"
+import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import type { PaneJson } from "./ui-state.ts"
@@ -26,14 +26,9 @@ export const AuxDock = ({
   onClose: () => void
   onIndex: (index: number) => void
 }) => {
-  const descriptors = useMemo(() => {
-    const held = new Map<string, NonNullable<MachineHandle["page"]>["descriptors"][number]>()
-    for (const block of machine.page?.descriptors ?? []) held.set(block.id, block)
-    return held
-  }, [machine.page])
   const entries = useMemo(
-    () => (content.kind === "media" ? entriesOf(content.refs, descriptors, machine.api.payloadUrl) : []),
-    [content, descriptors, machine.api.payloadUrl],
+    () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, machine.api.payloadUrl) : []),
+    [content, machine.descriptors, machine.api.payloadUrl],
   )
   const entry = content.kind === "media" ? entries[content.index] : undefined
   if (content.kind === "media" && entry === undefined) return null
@@ -46,7 +41,7 @@ export const AuxDock = ({
           </Text>
           {entry !== undefined && (
             <Text style={styles.meta} numberOfLines={1}>
-              {`${entry.mediaType}${entry.size === undefined ? "" : ` · ${sizeLabel(entry.size)}`}`}
+              {metaLabel(entry)}
             </Text>
           )}
         </View>
@@ -61,29 +56,7 @@ export const AuxDock = ({
           <MediaSurface entry={entry} tone="panel" />
         </View>
       )}
-      {content.kind === "media" && entries.length > 1 && (
-        <View style={styles.footer}>
-          <Pressable
-            accessibilityLabel="Previous attachment"
-            style={[styles.action, content.index === 0 && styles.disabled]}
-            disabled={content.index === 0}
-            onPress={() => onIndex(content.index - 1)}
-            hitSlop={6}
-          >
-            <Ionicons name="chevron-back" size={16} color={color.inkSecondary} />
-          </Pressable>
-          <Text style={styles.count}>{`${content.index + 1} / ${entries.length}`}</Text>
-          <Pressable
-            accessibilityLabel="Next attachment"
-            style={[styles.action, content.index === entries.length - 1 && styles.disabled]}
-            disabled={content.index === entries.length - 1}
-            onPress={() => onIndex(content.index + 1)}
-            hitSlop={6}
-          >
-            <Ionicons name="chevron-forward" size={16} color={color.inkSecondary} />
-          </Pressable>
-        </View>
-      )}
+      {content.kind === "media" && <Pager index={content.index} count={entries.length} onIndex={onIndex} tone="panel" />}
     </View>
   )
 }
@@ -106,7 +79,4 @@ const styles = StyleSheet.create({
   // bounded like the viewer's body: the media's maxHeight needs a real
   // ceiling or a portrait video renders past the pane
   body: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
-  footer: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, paddingVertical: 8 },
-  count: { fontSize: 12, color: color.inkMuted, fontVariant: ["tabular-nums"] },
-  disabled: { opacity: 0.3 },
 })

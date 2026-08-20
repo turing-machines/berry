@@ -10,7 +10,6 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native"
-import type { WireBlock } from "../../../server/wire.ts"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Viewer } from "./attachments.tsx"
 import { buildFeed } from "./feed.ts"
@@ -43,12 +42,6 @@ export const ChatPane = ({
   const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
   const closed = machine.page?.status === "closed"
   const debt = machine.page?.debt === true
-  // the page's descriptors, keyed for the gallery's one lookup
-  const descriptors = useMemo(() => {
-    const held = new Map<string, WireBlock>()
-    for (const block of machine.page?.descriptors ?? []) held.set(block.id, block)
-    return held
-  }, [machine.page])
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
   const scroll = useRef<ScrollView>(null)
   const followsTail = useRef(true)
@@ -103,7 +96,7 @@ export const ChatPane = ({
                 key={item.id}
                 item={item}
                 blob={machine.api.payloadUrl}
-                descriptors={descriptors}
+                descriptors={machine.descriptors}
                 onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
               />
             ))

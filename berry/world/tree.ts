@@ -2,9 +2,10 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import { mintHash } from "../tape/hash.ts"
-import type { Block, Content, Draft } from "../tape/block.ts"
-import { draftOf, idOf, manifestOf, textOfBody } from "../tape/block.ts"
+import type { Content, Draft } from "../tape/block.ts"
+import { draftOf, idOf, manifestOf, plainSegment, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
+import type { BlockReader } from "../processor/fold.ts"
 
 /**
  * Trees over the tape — the one manifest convention. A tree is a standing
@@ -24,34 +25,39 @@ import type { Bytes } from "../tape/bytes.ts"
  * partition. */
 const NEVER_CONTENT = new Set([".git", "node_modules", ".run"])
 
-/** The NAME is the declaration: a binary leaf's media type derives from
- * its extension — the world's own naming convention, never a content
- * sniff. Unknown extensions stay opaque bytes. Bought live: a screenshot
- * landed as octet-stream and no glass or seat could draw what its own
- * name declared. */
-const DECLARED_TYPES: Readonly<{ [ext: string]: string }> = {
+/** The NAME is the declaration: a payload's media type derives from its
+ * extension — the world's own naming convention, never a content sniff.
+ * Unknown extensions stay opaque bytes. Bought live: a screenshot landed
+ * as octet-stream and no glass or seat could draw what its own name
+ * declared. ONE law, two spellings by force of the sealed door: the
+ * wire (server/wire.ts MEDIA_TYPES) carries the same table for the
+ * glass and the file door and may import nothing, and this layer may
+ * not reach the wire — a witness pins the two tables equal. */
+export const DECLARED_TYPES: Readonly<{ [ext: string]: string }> = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   gif: "image/gif",
   webp: "image/webp",
+  svg: "image/svg+xml",
+  bmp: "image/bmp",
   mp4: "video/mp4",
   webm: "video/webm",
   mov: "video/quicktime",
   mp3: "audio/mpeg",
   wav: "audio/wav",
   ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
   pdf: "application/pdf",
+  txt: "text/plain; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+  json: "application/json",
+  csv: "text/csv; charset=utf-8",
+  html: "text/html; charset=utf-8",
 }
 
-const declaredType = (name: string): string => DECLARED_TYPES[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream"
-
-/** The manifest's segment law, spelled once: a tree names children by
- * single path segments — anything else is a record trying to walk out of
- * its directory. The composer refuses to write one; the reader refuses
- * to follow one. */
-const plainSegment = (name: string): boolean =>
-  name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
+export const declaredType = (name: string): string => DECLARED_TYPES[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream"
 
 const leafDraft = (text: string): Draft => draftOf({ kind: "data", content: [{ kind: "text", text }] }, "world")
 
@@ -163,11 +169,9 @@ export const treeOf = (leaves: Readonly<{ [name: string]: string }>): Readonly<{
   return { root: idOf(root), drafts: [...drafts, root] }
 }
 
-type TreeReader = (hash: Hash) => Block | undefined
-
 /** Read a tree whole: root address → { path: text }. A root that is not a
  * tree record teaches instead of guessing. */
-export const readTree = (read: TreeReader, root: Hash): Readonly<{ [path: string]: string }> => {
+export const readTree = (read: BlockReader, root: Hash): Readonly<{ [path: string]: string }> => {
   const rootBlock = read(root)
   if (rootBlock === undefined) throw new Error(`tree: unknown root ${root}`)
   if (manifestOf(rootBlock.body) === undefined) {

@@ -12,7 +12,7 @@ import { Splitter } from "./src/splitter-view.tsx"
 import { settleWidth } from "./src/splitter.ts"
 import { DARK, LIGHT } from "./src/palette.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
-import { DRAFT_KEY } from "./src/composer.tsx"
+import { draftStore } from "./src/composer.tsx"
 import { DEFAULT_UI_STATE, loadUiState, rebindLine, saveUiState, type PaneJson, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
@@ -99,13 +99,7 @@ export default function App() {
   const line = machine.page?.line
   useEffect(() => {
     if (line === undefined || line === "" || line === ui.line) return
-    if (ui.line !== "") {
-      try {
-        ;(globalThis as { localStorage?: { removeItem: (key: string) => void } }).localStorage?.removeItem(DRAFT_KEY)
-      } catch {
-        /* a glass that cannot persist held no draft to drop */
-      }
-    }
+    if (ui.line !== "") draftStore.flush("")
     setUi((prior) => rebindLine(prior, line))
   }, [line, ui.line])
 

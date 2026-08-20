@@ -41,3 +41,22 @@ export const writeRegister = (registers: Registers, name: string, bound: Hash | 
   if (bound === null) registers.bindings.delete(name)
   else registers.bindings.set(name, bound)
 }
+
+/** The one projection of the register file as plain strings — the
+ * compiler's mapped region (§8) and the door's state view read the same
+ * spelling: the bindings as a name → address map, the pins and the mask
+ * as they stand. Absence stays absent. */
+export const projectRegisters = (
+  registers: Registers,
+): Readonly<{
+  bindings: Readonly<{ [name: string]: string }>
+  pins: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
+}> => ({
+  bindings: Object.fromEntries([...registers.bindings].map(([name, pin]) => [name, pin as string])),
+  pins: {
+    ...(registers.system === undefined ? {} : { system: registers.system as string }),
+    ...(registers.model === undefined ? {} : { model: registers.model as string }),
+    ...(registers.after === undefined ? {} : { after: registers.after as string }),
+    ...(registers.tools === undefined ? {} : { tools: [...registers.tools] }),
+  },
+})

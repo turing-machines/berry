@@ -1,4 +1,5 @@
 import { coalescedStore } from "./coalesced-store.ts"
+import { recordOf } from "./record.ts"
 
 /**
  * GLASS-LOCAL UI STATE, the legacy's law: what the user arranged — the
@@ -60,17 +61,16 @@ export const rebindLine = (state: UiState, line: string): UiState => {
   return { ...state, line, pane: null, aux: { ...state.aux, open: false } }
 }
 
-const isRecord = (value: unknown): value is { readonly [key: string]: unknown } =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
-const readPane = (value: unknown): PaneJson | null => {
-  if (!isRecord(value)) return null
+const readPane = (raw: unknown): PaneJson | null => {
+  const value = recordOf(raw)
+  if (value === undefined) return null
   if (value["kind"] === "state") return { kind: "state" }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
-  const refs = value["refs"].flatMap((held) => {
+  const refs = value["refs"].flatMap((item) => {
     // a ref is either spelling of "where the payload is": a sha256:…
     // address (pinned bytes) or a disk/… path (the standing file)
-    if (!isRecord(held) || typeof held["block"] !== "string" || !(held["block"].startsWith("sha256:") || held["block"].startsWith("disk/"))) return []
+    const held = recordOf(item)
+    if (held === undefined || typeof held["block"] !== "string" || !(held["block"].startsWith("sha256:") || held["block"].startsWith("disk/"))) return []
     return [{ block: held["block"], ...(typeof held["name"] === "string" ? { name: held["name"] } : {}) }]
   })
   if (refs.length === 0) return null
@@ -78,8 +78,9 @@ const readPane = (value: unknown): PaneJson | null => {
   return { kind: "media", refs, index: typeof index === "number" ? Math.min(Math.max(0, Math.round(index)), refs.length - 1) : 0 }
 }
 
-const readDock = (value: unknown, fallback: DockUiState): DockUiState => {
-  if (!isRecord(value)) return fallback
+const readDock = (raw: unknown, fallback: DockUiState): DockUiState => {
+  const value = recordOf(raw)
+  if (value === undefined) return fallback
   const width = value["width"]
   return {
     open: typeof value["open"] === "boolean" ? value["open"] : fallback.open,
@@ -90,13 +91,13 @@ const readDock = (value: unknown, fallback: DockUiState): DockUiState => {
 /** The charitable reader: any text in, a whole UiState out. */
 export const readUiState = (text: string | null): UiState => {
   if (text === null) return DEFAULT_UI_STATE
-  let parsed: unknown
+  let parsed: Readonly<{ [key: string]: unknown }> | undefined
   try {
-    parsed = JSON.parse(text)
+    parsed = recordOf(JSON.parse(text))
   } catch {
     return DEFAULT_UI_STATE
   }
-  if (!isRecord(parsed) || parsed["v"] !== 1) return DEFAULT_UI_STATE
+  if (parsed === undefined || parsed["v"] !== 1) return DEFAULT_UI_STATE
   return {
     aux: readDock(parsed["aux"], DEFAULT_UI_STATE.aux),
     pane: readPane(parsed["pane"]),

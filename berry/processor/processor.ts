@@ -1,11 +1,11 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import type { Block, Completion, Content, Draft } from "../tape/block.ts"
+import type { Block, Completion, Draft } from "../tape/block.ts"
 import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, pairOf } from "../tape/block.ts"
 import type { BlockReader, Chain, State } from "./fold.ts"
 import { advanceFold, burnOf, chainOf, freshFold, readerOf, unansweredTrap } from "./fold.ts"
-import { compile } from "./compile.ts"
-import type { Handler, RegisterWrite } from "./instructions.ts"
+import { compile, walkWindow } from "./compile.ts"
+import type { Handler, HandlerOutcome, RegisterWrite } from "./instructions.ts"
 import { failure, TRAP_TABLE } from "./instructions.ts"
 import type { Registers } from "./registers.ts"
 import { writeRegister } from "./registers.ts"
@@ -161,12 +161,7 @@ export class Processor {
    * alone lays the edge), each slot's appends riding behind its pair.
    * The step, recovery and the close share this composer. `from` names
    * the first slot still owed (recovery pairs a bundle's tail). */
-  private pairTrap(
-    output: Block,
-    outcomes: readonly Readonly<{ content: Content; appends?: readonly Draft[] }>[],
-    from: number,
-    expect?: Readonly<{ tip: Hash | undefined }>,
-  ): void {
+  private pairTrap(output: Block, outcomes: readonly HandlerOutcome[], from: number, expect?: Readonly<{ tip: Hash | undefined }>): void {
     const drafts: Draft[] = []
     let lead = expect?.tip ?? output.id
     for (const [slot, outcome] of outcomes.entries()) {
@@ -186,18 +181,10 @@ export class Processor {
     const dangling = unansweredTrap(this.read, this.state().chain)
     if (dangling === undefined || dangling.output.body.kind !== "output") return
     const owed = Math.max(1, callsOf(dangling.output.body.completion).length) - dangling.answered
-    const teaching: Content = [
-      {
-        kind: "json",
-        value: {
-          fault: "machine_restarted",
-          hint: "the machine restarted before this call settled; verify any external effect before repeating",
-        },
-      },
-    ]
-    this.pairTrap(dangling.output, Array.from({ length: owed }, () => ({ content: teaching })), dangling.answered, {
-      tip: this.state().chain.tip,
+    const teaching = failure("machine_restarted", {
+      hint: "the machine restarted before this call settled; verify any external effect before repeating",
     })
+    this.pairTrap(dangling.output, Array.from({ length: owed }, () => teaching), dangling.answered, { tip: this.state().chain.tip })
   }
 
   /** The debt (§6): queued inputs, or a trap result the model has not yet
@@ -269,12 +256,7 @@ export class Processor {
       if (calls.length === 0) {
         // a malformed trap pairs immediately: the pairing law is total, and
         // the fault teaches the shape at the point of failure
-        this.pairTrap(
-          output,
-          [{ content: [{ kind: "json", value: { fault: "call_missing", hint: "a trap names its instruction: complete with call { tool, args }" } }] }],
-          0,
-          { tip: output.id },
-        )
+        this.pairTrap(output, [failure("call_missing", { hint: "a trap names its instruction: complete with call { tool, args }" })], 0, { tip: output.id })
         return
       }
 
@@ -287,18 +269,14 @@ export class Processor {
         (name) => registers.tools === undefined || registers.tools.includes(name),
       )
       const outcomes = await Promise.all(
-        calls.map(async (call): Promise<Readonly<{ content: Content; appends?: readonly Draft[]; writes?: readonly RegisterWrite[] }>> => {
+        calls.map(async (call): Promise<HandlerOutcome> => {
           const handler = this.table[call.tool]
-          if (handler === undefined) {
-            return { content: [{ kind: "json", value: { fault: "tool_unknown", tool: call.tool, callable } }] }
-          }
-          if (registers.tools !== undefined && !registers.tools.includes(call.tool)) {
-            return { content: [{ kind: "json", value: { fault: "tool_masked", tool: call.tool, callable } }] }
-          }
+          if (handler === undefined) return failure("tool_unknown", { tool: call.tool, callable })
+          if (registers.tools !== undefined && !registers.tools.includes(call.tool)) return failure("tool_masked", { tool: call.tool, callable })
           try {
             return await handler({ read: this.read, registers, args: call.args, call: output.id, signal: life.signal })
           } catch (error) {
-            return { content: [{ kind: "json", value: { fault: "tool_failed", detail: String(error) } }] }
+            return failure("tool_failed", { detail: String(error) })
           }
         }),
       )
@@ -318,14 +296,9 @@ export class Processor {
    * everything: a load by address reaches behind the cursor. Returns
    * false when nothing is left to cut. */
   private overflowCut(state: State): boolean {
-    const walk: Hash[] = []
-    let cursor = state.chain.tip
-    while (cursor !== undefined && cursor !== this.registers.after) {
-      const block = this.read(cursor)
-      if (block === undefined) break
-      walk.push(cursor)
-      cursor = block.parents[0]
-    }
+    // the window IS the compiler's walk: the cut lands on a chain block
+    // the next compile will meet — never on material the walk skips
+    const walk = walkWindow(this.read, state.chain.tip, this.registers.after).map((frame) => frame.block.id)
     const half = walk[Math.floor(walk.length / 2)]
     if (half === undefined || state.chain.tip === undefined) return false // irreducible: the caller backs off
     this.supervisorCut(state, "context_overflow", {

@@ -5,12 +5,14 @@ import { join, sep } from "node:path"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Draft } from "../tape/block.ts"
-import { contentOfBody, decodeBlock, draftOf, encodeDraft } from "../tape/block.ts"
+import { contentOfBody, decodeBlock, draftOf, encodeDraft, plainSegment } from "../tape/block.ts"
 import type { Json } from "../tape/hash.ts"
 import { isCanonicalAddress, isJsonRecord, mintHash } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
+import { TOMBSTONE } from "../tape/bytes.ts"
 import { reach } from "../processor/fold.ts"
 import type { Processor } from "../processor/processor.ts"
+import { projectRegisters } from "../processor/registers.ts"
 import type { Port } from "../world/port.ts"
 import { verifyPeer } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
@@ -74,6 +76,34 @@ const rangeOf = (header: string | undefined, size: number): Readonly<{ start: nu
     end = toRaw === "" ? size : Math.min(size, Number(toRaw) + 1)
   }
   return start >= size || start >= end ? "unsatisfiable" : { start, end }
+}
+
+/** The one pouring of a byte body through the door — the blob door and
+ * the file door answer through here: a Range answers 206 (416 when
+ * unsatisfiable), no Range answers 200 whole, and the body streams
+ * under backpressure. `headers` carries what the two doors spell
+ * differently (the media type, the cache law). */
+const pourBody = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  size: number,
+  headers: Readonly<{ [name: string]: string }>,
+  chunksOf: (start: number, end: number) => AsyncIterable<Uint8Array>,
+): Promise<void> => {
+  const shared = { ...headers, "accept-ranges": "bytes", "access-control-allow-origin": "*" }
+  const asked = rangeOf(req.headers["range"], size)
+  if (asked === "unsatisfiable") {
+    res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
+    res.end()
+    return
+  }
+  const { start, end } = asked ?? { start: 0, end: size }
+  if (asked === undefined) res.writeHead(200, { ...shared, "content-length": size })
+  else res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
+  for await (const chunk of chunksOf(start, end)) {
+    if (!res.write(chunk)) await new Promise((drained) => res.once("drain", drained))
+  }
+  res.end()
 }
 
 /** A served file must BE a file and STAND inside the partition even
@@ -196,16 +226,8 @@ export const serve = (deps: ServerDeps): Server => {
   })
 
   const stateView = (): StateView => {
-    const registers = processor.state().registers
-    return {
-      bindings: Object.fromEntries([...registers.bindings].map(([bound, pin]) => [bound, pin as string])),
-      config: {
-        ...(registers.system === undefined ? {} : { system: registers.system as string }),
-        ...(registers.model === undefined ? {} : { model: registers.model as string }),
-        ...(registers.after === undefined ? {} : { after: registers.after as string }),
-        ...(registers.tools === undefined ? {} : { tools: [...registers.tools] }),
-      },
-    }
+    const { bindings, pins } = projectRegisters(processor.state().registers)
+    return { bindings, config: pins }
   }
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -396,7 +418,7 @@ export const serve = (deps: ServerDeps): Server => {
           const held = processor.read(spelled.address as never)
           if (held === undefined || held.body.kind !== "bytes" || !bytes.has(held.body.blob)) continue
           const name = spelled.name?.replaceAll(/[/\\]/g, "_")
-          if (name === undefined || name === "" || name === "." || name === "..") continue
+          if (name === undefined || !plainSegment(name)) continue
           try {
             deps.computer.place(`${UPLOADS_DIR}/${name}`, bytes.read(held.body.blob))
           } catch (error) {
@@ -472,33 +494,16 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       if (!bytes.has(block.body.blob)) {
-        // §9: erasure is the death of a key — the descriptor stands as its tombstone
-        fault(res, 410, "blob_shredded", "the payload's key is dead; the descriptor stands as its tombstone")
+        fault(res, 410, "blob_shredded", TOMBSTONE) // §9: erasure is the death of a key
         return
       }
       // the payload POURS out — a video never stands whole in memory, and
       // a Range answers 206 so a player can seek; an address is a
       // checksum, so every answer is immutable and cacheable forever
-      const size = block.body.size
-      const shared = {
-        "content-type": block.body.mediaType,
-        "accept-ranges": "bytes",
-        "cache-control": "public, max-age=31536000, immutable",
-        "access-control-allow-origin": "*",
-      }
-      const asked = rangeOf(req.headers["range"], size)
-      if (asked === "unsatisfiable") {
-        res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
-        res.end()
-        return
-      }
-      const { start, end } = asked ?? { start: 0, end: size }
-      if (asked === undefined) res.writeHead(200, { ...shared, "content-length": size })
-      else res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
-      for await (const chunk of bytes.serve(block.body.blob, start, end)) {
-        if (!res.write(Buffer.from(chunk))) await new Promise((drained) => res.once("drain", drained))
-      }
-      res.end()
+      const { blob, mediaType } = block.body
+      await pourBody(req, res, block.body.size, { "content-type": mediaType, "cache-control": "public, max-age=31536000, immutable" }, (start, end) =>
+        bytes.serve(blob, start, end),
+      )
       return
     }
 
@@ -510,36 +515,15 @@ export const serve = (deps: ServerDeps): Server => {
       // shows the file AS IT STANDS — a live answer never caches.
       const spelled = url.searchParams.get("path") ?? ""
       const segments = spelled.split("/")
-      const plain =
-        deps.disk !== undefined &&
-        segments.length > 1 &&
-        segments[0] === DISK_REGISTER &&
-        segments.slice(1).every((held) => held !== "" && held !== "." && held !== ".." && !held.includes("\\"))
+      const plain = deps.disk !== undefined && segments.length > 1 && segments[0] === DISK_REGISTER && segments.slice(1).every(plainSegment)
       const at = plain ? fileInside(deps.disk as string, segments.slice(1)) : undefined
       if (at === undefined) {
         fault(res, 404, "file_unknown", "GET /file?path=disk/… — a standing file's path, the very spelling load walks")
         return
       }
-      const size = at.size
-      const shared = {
-        "content-type": mediaTypeOfPath(spelled),
-        "accept-ranges": "bytes",
-        "cache-control": "no-store",
-        "access-control-allow-origin": "*",
-      }
-      const asked = rangeOf(req.headers["range"], size)
-      if (asked === "unsatisfiable") {
-        res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
-        res.end()
-        return
-      }
-      const { start, end } = asked ?? { start: 0, end: size }
-      if (asked === undefined) res.writeHead(200, { ...shared, "content-length": size })
-      else res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
-      for await (const chunk of createReadStream(at.path, { start, end: end - 1 })) {
-        if (!res.write(chunk)) await new Promise((drained) => res.once("drain", drained))
-      }
-      res.end()
+      await pourBody(req, res, at.size, { "content-type": mediaTypeOfPath(spelled), "cache-control": "no-store" }, (start, end) =>
+        createReadStream(at.path, { start, end: end - 1 }) as AsyncIterable<Uint8Array>,
+      )
       return
     }
 

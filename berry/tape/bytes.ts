@@ -31,6 +31,12 @@ export interface Bytes {
   serve(hash: Hash, start?: number, end?: number): AsyncIterable<Uint8Array>
 }
 
+/** The tombstone (§9): erasure is the death of a key — a descriptor
+ * whose payload no longer answers stands as its grave. One teaching,
+ * wherever a dead key is met: the gestures' fault and the door's 410
+ * speak it alike. */
+export const TOMBSTONE = "the payload's key is dead; the descriptor stands as its tombstone"
+
 /** The plane law's composing half, spelled once (§3): the payload writes
  * FIRST, and the descriptor that names it is drafted from the address —
  * durability before the referencing record, whoever spills. The media

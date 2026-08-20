@@ -25,14 +25,20 @@ export const isJsonRecord = (value: unknown): value is { readonly [key: string]:
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const STRICT = /^sha256:[0-9a-f]{64}$/
-const ANY_CASE = /^sha256:[0-9a-fA-F]{64}$/
-const BARE = /^[0-9a-fA-F]{64}$/
+/** What model-spelled text may mean as an address: the dress optional,
+ * the case free — one relaxed spelling beside the one strict one. */
+const SPELLED = /^(?:sha256:)?([0-9a-fA-F]{64})$/
 
 const utf8 = new TextEncoder()
 const utf8back = new TextDecoder("utf-8", { fatal: true })
 
 export const mintHash = (bytes: Uint8Array): Hash =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}` as Hash
+
+/** The bare hex of an address — the one place the dress is cut: a
+ * payload's file name, a wire call id, a program copy's path all spell
+ * the digest, and none of them learns where the prefix ends. */
+export const digestOf = (hash: Hash): string => hash.slice("sha256:".length)
 
 /** The incremental twin of mintHash — the ONE address law for payloads
  * that never stand whole in memory: update eats chunks, settle mints the
@@ -58,10 +64,8 @@ export const isCanonicalAddress = (text: unknown): text is Hash => typeof text =
  * read as an address instead — the pathological name loses to the
  * unmistakable digest.) */
 export const readHashText = (text: string): Hash | undefined => {
-  if (STRICT.test(text)) return text as Hash
-  if (ANY_CASE.test(text)) return text.toLowerCase() as Hash
-  if (BARE.test(text)) return `sha256:${text.toLowerCase()}` as Hash
-  return undefined
+  const digest = SPELLED.exec(text)?.[1]
+  return digest === undefined ? undefined : (`sha256:${digest.toLowerCase()}` as Hash)
 }
 
 export const canonicalText = (value: Json): string => {

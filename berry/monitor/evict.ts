@@ -3,7 +3,7 @@ import { canonicalText } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { BlockReader, Chain } from "../processor/fold.ts"
 import { foldChain, readerOf } from "../processor/fold.ts"
-import { compile } from "../processor/compile.ts"
+import { compile, walkWindow } from "../processor/compile.ts"
 import type { Registers } from "../processor/registers.ts"
 
 /**
@@ -29,33 +29,18 @@ export type Floor = Readonly<{
 
 /**
  * The working set (§9): the reach of the visibility floor. The window
- * walk mirrors the compiler's — drift between the two cannot hide,
- * because the eviction proof compares the compile itself. The pin walk
- * descends through standing data alone: a pinned chain block keeps its
- * bytes but never resurrects the trace behind the floor.
+ * IS the compiler's walk (walkWindow — one spelling, so the working set
+ * cannot drift from what the compile reads; the eviction proof compares
+ * the compile itself besides). The pin walk descends through standing
+ * data alone: a pinned chain block keeps its bytes but never resurrects
+ * the trace behind the floor.
  */
 export const workingSet = (read: BlockReader, chain: Chain, floor: Floor): ReadonlySet<Hash> => {
   const keep = new Set<Hash>()
   // the window: tip back to the floor, with the inputs its outputs drew
-  let cursor = chain.tip
-  while (cursor !== undefined && cursor !== floor.after) {
-    const block = read(cursor)
-    if (block === undefined) break
-    keep.add(cursor)
-    if (block.body.kind === "output") {
-      let next: Hash | undefined
-      for (const parent of block.parents) {
-        const held = read(parent)
-        if (held === undefined) continue
-        if (next === undefined && (held.body.kind === "output" || held.body.kind === "result")) next = parent
-        else if (held.body.kind === "input") keep.add(parent)
-      }
-      cursor = next
-    } else if (block.body.kind === "result") {
-      cursor = block.parents[0]
-    } else {
-      break // the chain's base reaches non-chain material: the walk ends
-    }
+  for (const { block, drawn } of walkWindow(read, chain.tip, floor.after)) {
+    keep.add(block.id)
+    for (const input of drawn) keep.add(input)
   }
   // the queue: the world's undrawn words, their bytes alone — an input's
   // lead edge points at the moment it arrived, and walking it would

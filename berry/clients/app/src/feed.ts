@@ -1,14 +1,11 @@
-import type { TracePage, WireBlock, WireContent } from "../../../server/wire.ts"
+import type { TracePage, WireContent } from "../../../server/wire.ts"
+import { recordOf } from "./record.ts"
 
 /**
  * The feed: a fold of the trace into rows. A trap output and its result
  * collapse into ONE card, paired by the result's own call address — the
  * machine's topology, no counters. Pending rows are the server's queue.
  */
-
-/** A referenced attachment: the descriptor's address plus the name the
- * input's json part gave it (the descriptor itself never carries one). */
-export type AttachmentRef = Readonly<{ block: string; name?: string }>
 
 /** One stretch of a bubble: words, or a file standing exactly where the
  * message put it — the markdown law: an image renders IN the flow, at
@@ -22,19 +19,16 @@ export type FeedItem =
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   | Readonly<{ kind: "chip"; id: string; label: string }>
 
-/** One reading of content for the glass: words as text, block parts as
- * attachment refs — a typed part DRAWS wherever it stands on the trace
- * (a live result carried a screenshot no bubble could show as prose). */
-const splitParts = (content: WireContent): Readonly<{ text: string; attachments: readonly AttachmentRef[] }> => {
-  const words: string[] = []
-  const attachments: AttachmentRef[] = []
-  for (const part of content) {
-    if (part.kind === "text") words.push(part.text)
-    else if (part.kind === "json") words.push(JSON.stringify(part.value, null, 1))
-    else attachments.push({ block: part.block })
-  }
-  return { text: words.join("\n"), attachments }
-}
+/** A json part as prose, one spelling: the value pretty-printed narrow. */
+const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
+
+/** A content's words alone: text speaks, json spells itself, a block
+ * part says nothing here — the card is work chrome, and a result's
+ * typed parts draw only where the model's own document spells them. */
+const wordsOf = (content: WireContent): string =>
+  content
+    .flatMap((part) => (part.kind === "text" ? [part.text] : part.kind === "json" ? [proseOfJson(part.value)] : []))
+    .join("\n")
 
 /** Markdown image or link over an address or a `disk/…` path, or a
  * bare address — the spellings a text-only wire can put a picture into
@@ -81,16 +75,11 @@ const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>): 
   const out: BubbleSegment[] = []
   for (const part of content) {
     if (part.kind === "text") out.push(...proseSegments(part.text, served))
-    else if (part.kind === "json") out.push({ kind: "text", text: JSON.stringify(part.value, null, 1) })
+    else if (part.kind === "json") out.push({ kind: "text", text: proseOfJson(part.value) })
     else if (!out.some((held) => held.kind === "media" && held.block === part.block)) out.push({ kind: "media", block: part.block })
   }
   return out
 }
-
-/** The json-record test at the glass, spelled once — the wire wall keeps
- * the tape's own spelling out of the bundle. */
-const recordOf = (value: unknown): Readonly<{ [key: string]: unknown }> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as { readonly [key: string]: unknown }) : undefined
 
 const faultOf = (content: WireContent): string | undefined => {
   for (const part of content) {
@@ -130,7 +119,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           if (carried !== undefined) {
             names = { ...names, ...(carried as { readonly [address: string]: string }) }
           } else {
-            words.push(JSON.stringify(part.value, null, 1))
+            words.push(proseOfJson(part.value))
           }
         } else blocks.push(part.block)
       }
@@ -170,7 +159,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // chrome, and SHOWING is the model's deliberate act in the
       // document — a loaded frame once drew twice, on the card and in
       // the answer that spelled it
-      const { text: answer } = splitParts(body.content)
+      const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
       if (card !== undefined) {
         card.tone = fault === undefined ? "ok" : "bad"

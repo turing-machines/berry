@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 import type { BlobReceipt } from "../../../server/wire.ts"
 import { ComposerStrip, type StagedAttachment } from "./attachments.tsx"
+import { coalescedStore } from "./coalesced-store.ts"
 import { color, layout } from "./theme.ts"
 
 /**
@@ -19,15 +20,14 @@ import { color, layout } from "./theme.ts"
  */
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
-/** The draft's home in glass memory — the shell clears it when the
- * record line rebinds (a draft references nobody's record, but a reset
- * machine should not wake wearing yesterday's words). */
-export const DRAFT_KEY = "berry/draft"
+/** The draft's home in glass memory — the one coalesced store, the text
+ * as itself; the shell flushes it empty when the record line rebinds (a
+ * draft references nobody's record, but a reset machine should not wake
+ * wearing yesterday's words). */
+export const draftStore = coalescedStore<string>("berry/draft", (text) => text ?? "", (text) => text)
 
 let stagedSeq = 0
 const web = Platform.OS === "web"
-
-const glassMemory = (globalThis as { localStorage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void } }).localStorage
 
 const objectUrlOf = (file: File): string | undefined => {
   const scope = globalThis as { URL?: { createObjectURL?: (source: File) => string } }
@@ -63,10 +63,10 @@ export const Composer = ({
    * measured height so no message hides beneath it. */
   onHeight: (height: number) => void
 }) => {
-  const [draft, setDraft] = useState(() => glassMemory?.getItem(DRAFT_KEY) ?? "")
+  const [draft, setDraft] = useState(() => draftStore.held())
   const holdDraft = useCallback((text: string) => {
     setDraft(text)
-    glassMemory?.setItem(DRAFT_KEY, text)
+    draftStore.save(text)
   }, [])
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [staged, setStaged] = useState<readonly StagedAttachment[]>([])
@@ -192,7 +192,7 @@ export const Composer = ({
       // alike — without stomping what was typed or staged meanwhile
       setDraft((current) => {
         const kept = current === "" ? text : current
-        glassMemory?.setItem(DRAFT_KEY, kept)
+        draftStore.save(kept)
         return kept
       })
       setStaged((current) => {
