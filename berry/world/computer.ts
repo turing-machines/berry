@@ -3,11 +3,11 @@ import { clipChars, textOr } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import { descriptorOf } from "../tape/bytes.ts"
+import { concatBytes, descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader } from "../processor/fold.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler, HandlerOutcome } from "../processor/instructions.ts"
-import { argsOf, failure, resolve } from "../processor/instructions.ts"
+import { argsOf, failure, resolve, spelledOf } from "../processor/instructions.ts"
 import type { ToolWire } from "../processor/instructions.ts"
 
 /**
@@ -184,8 +184,8 @@ export const readProgramCall = (
   expected: string,
 ): Readonly<{ refused: HandlerOutcome } | { launch: Launch; face: string; argv: readonly string[]; note?: string }> => {
   const input = argsOf(args)
-  const spelled = typeof args === "string" ? args : typeof input["program"] === "string" ? input["program"] : undefined
-  if (spelled === undefined || spelled === "") return { refused: failure("program_missing", { expected }) }
+  const spelled = spelledOf(args, "program")
+  if (spelled === undefined) return { refused: failure("program_missing", { expected }) }
   const argv = Array.isArray(input["args"]) ? input["args"].filter((held): held is string => typeof held === "string") : []
   const road = resolveProgram(read, registers, plane, spelled)
   if ("refused" in road) return road
@@ -204,16 +204,6 @@ export const spawnFailure = (error: unknown): HandlerOutcome =>
     observed: String(error instanceof Error ? error.message : error).slice(0, 200),
     hint: "the program or its interpreter could not be executed on this host",
   })
-
-const concat = (chunks: readonly Uint8Array[]): Uint8Array => {
-  const whole = new Uint8Array(chunks.reduce((sum, held) => sum + held.length, 0))
-  let at = 0
-  for (const held of chunks) {
-    whole.set(held, at)
-    at += held.length
-  }
-  return whole
-}
 
 /**
  * The one telling of a finished program — run's pair and a spawn that
@@ -234,7 +224,7 @@ export const exitFact = (
 ): Readonly<{ value: { readonly [key: string]: Json }; appends: readonly Draft[] }> => {
   const appends: Draft[] = []
   const streamFact = (chunks: readonly Uint8Array[]): Json | undefined => {
-    const whole = concat(chunks)
+    const whole = concatBytes(chunks)
     if (whole.length === 0) return undefined
     const text = textOr(whole)
     if (text !== undefined && whole.length <= inlineLimit) return text

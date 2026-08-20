@@ -1,7 +1,7 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Handler } from "../processor/instructions.ts"
-import { argsOf, failure } from "../processor/instructions.ts"
+import { failure, spelledOf } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
 import type { ToolWire } from "../processor/instructions.ts"
 
@@ -36,9 +36,8 @@ export const WEB_SEARCH_WIRE: ToolWire = {
 export const serperSearch = (seat: Readonly<{ key: string; fetcher?: typeof globalThis.fetch }>): Handler => {
   const fetcher = seat.fetcher ?? globalThis.fetch
   return async ({ args }) => {
-    const input = argsOf(args)
-    const query = typeof args === "string" ? args : typeof input["query"] === "string" ? input["query"] : undefined
-    if (query === undefined || query === "") {
+    const query = spelledOf(args, "query")
+    if (query === undefined) {
       return failure("search_query_missing", { expected: 'call web-search with { query: "…" }' })
     }
     const started = Date.now()

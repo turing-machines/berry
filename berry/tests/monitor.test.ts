@@ -18,7 +18,7 @@ import { monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor
  * send mails a suspended image — one-way, delivered at switch-in.
  */
 
-const TABLE = { ...TRAP_TABLE, switch: monitorSwitch(), send: monitorSend() }
+const TABLE = { ...TRAP_TABLE, switch: monitorSwitch, send: monitorSend }
 
 const resultsOf = (processor: Processor, tape: MemoryTape): string[] => {
   const out: string[] = []
@@ -41,7 +41,7 @@ const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
 const supervisedRig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
-  const processor = new Processor(tape, model, TABLE, 64, monitorReturn())
+  const processor = new Processor(tape, model, TABLE, 64, monitorReturn)
   const port = new Port(processor)
   return { tape, model, processor, port }
 }

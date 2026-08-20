@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { readHashText } from "./tape/hash.ts"
 import { peerIdentity } from "./world/peer.ts"
+import { die, flagOf } from "./infra/cli.ts"
 import type { ClosurePage, WireDraft } from "./server/wire.ts"
 
 /**
@@ -22,16 +23,8 @@ import type { ClosurePage, WireDraft } from "./server/wire.ts"
 
 const args = process.argv.slice(2)
 const verb = args[0]
-const flag = (name: string): string | undefined => {
-  const at = args.indexOf(name)
-  return at >= 0 ? args[at + 1] : undefined
-}
-const die = (teaching: string): never => {
-  console.error(teaching)
-  process.exit(2)
-}
 
-const identity = peerIdentity(flag("--key") ?? join(import.meta.dirname, ".berry"))
+const identity = peerIdentity(flagOf(args, "--key") ?? join(import.meta.dirname, ".berry"))
 
 const post = async (base: string, path: string, body: string): Promise<Response> =>
   fetch(`${base}${path}`, {
@@ -48,7 +41,7 @@ if (verb === "id") {
   if (peerUrl === undefined || text === undefined || text.startsWith("--")) {
     die('usage: peer.ts send <peerUrl> "<text>" [--block sha256:…] [--key <dir>]')
   }
-  const spelled = flag("--block")
+  const spelled = flagOf(args, "--block")
   const block = spelled === undefined ? undefined : readHashText(spelled)
   if (spelled !== undefined && block === undefined) die(`peer: --block ${spelled} is not an address`)
   const body = JSON.stringify({ text, ...(block === undefined ? {} : { block: block as string }) })
@@ -59,7 +52,7 @@ if (verb === "id") {
   const peerUrl = args[1]
   const root = args[2] === undefined ? undefined : readHashText(args[2] as string)
   if (peerUrl === undefined || root === undefined) die("usage: peer.ts land <peerUrl> <root> [--from url] [--key <dir>]")
-  const from = flag("--from") ?? "http://127.0.0.1:8787"
+  const from = flagOf(args, "--from") ?? "http://127.0.0.1:8787"
   const page = await fetch(`${from}/closure?root=${encodeURIComponent(root as string)}`)
   if (!page.ok) die(`read refused: ${await page.text()}`)
   const { records } = (await page.json()) as ClosurePage

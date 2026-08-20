@@ -57,21 +57,19 @@ export const readHashText = (text: string): Hash | undefined => {
   return undefined
 }
 
-const canonical = (value: Json): string => {
+export const canonicalText = (value: Json): string => {
   if (value === null || typeof value === "boolean" || typeof value === "string") return JSON.stringify(value)
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new Error("canonical: non-finite number")
     return JSON.stringify(value)
   }
-  if (Array.isArray(value)) return `[${value.map((held) => canonical(held)).join(",")}]`
+  if (Array.isArray(value)) return `[${value.map((held) => canonicalText(held)).join(",")}]`
   const object = value as { readonly [key: string]: Json }
   const keys = Object.keys(object).sort()
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(object[key] as Json)}`).join(",")}}`
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalText(object[key] as Json)}`).join(",")}}`
 }
 
-export const canonicalText = (value: Json): string => canonical(value)
-
-export const canonicalBytes = (value: Json): Uint8Array => utf8.encode(canonical(value))
+export const canonicalBytes = (value: Json): Uint8Array => utf8.encode(canonicalText(value))
 
 export const textOfBytes = (bytes: Uint8Array): string => utf8back.decode(bytes)
 

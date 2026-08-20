@@ -56,6 +56,7 @@ const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
 const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) => held !== "")
 const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
 const peers = (process.env["BERRY_PEERS"] ?? "").split(",").map((held) => held.trim()).filter((held) => held !== "")
+const spawnWatchMs = Number(process.env["BERRY_SPAWN_WATCH_MS"] ?? 1000)
 
 const catalog = readCatalog(join(import.meta.dirname, "catalog", "models.yaml"))
 
@@ -98,8 +99,8 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
   { wire: WEB_FETCH_WIRE, seat: () => webFetch({ bytes, inlineLimit: INLINE_LIMIT }) },
   // the monitor's services (§13): extracodes — no key, no world; programs
   // over what the machine already hands a handler
-  { wire: SWITCH_WIRE, seat: () => monitorSwitch() },
-  { wire: SEND_WIRE, seat: () => monitorSend() },
+  { wire: SWITCH_WIRE, seat: () => monitorSwitch },
+  { wire: SEND_WIRE, seat: () => monitorSend },
   // the computer (§8): the host as a device of the world. The workspace
   // IS the partition — one filesystem as the shared memory of both
   // machines (the ring: a program writes a file, the remount rides the
@@ -110,7 +111,7 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
   { wire: RUN_WIRE, seat: (env) => remounting(computerRun({ computer, bytes, budgetMs: Number(env["BERRY_RUN_MS"] ?? 120_000) }), diskDir, bytes) },
   // standing processes: the machine gains atoms, never protocols — an
   // MCP or ACP client is a program expressed over these three gestures
-  { wire: SPAWN_WIRE, seat: (env) => processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: Number(env["BERRY_SPAWN_WATCH_MS"] ?? 1000) }) },
+  { wire: SPAWN_WIRE, seat: () => processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: spawnWatchMs }) },
   { wire: STDIN_WIRE, seat: () => processStdin({ processes: () => processes }) },
   { wire: STOP_WIRE, seat: () => processStop({ processes: () => processes }) },
 ]
@@ -151,7 +152,7 @@ let processor: Processor
 const model = switchboard({ pin: () => processor.state().registers.model, read, fallback, seat: seatOf })
 // the monitor's rest program rides beside the budget: a called context's
 // rest returns to its caller — the debt along the Wheeler edge (§13)
-processor = new Processor(tape, model, table, budget, monitorReturn(), { tap: (fault, detail) => log.warn(fault, detail) })
+processor = new Processor(tape, model, table, budget, monitorReturn, { tap: (fault, detail) => log.warn(fault, detail) })
 const berryPort = new Port(processor)
 processes = new Processes({ port: berryPort, plane: bytes })
 
@@ -180,7 +181,7 @@ const revived = await reviveSessions({
   plane: bytes,
   computer,
   processes: () => processes,
-  watchMs: Number(process.env["BERRY_SPAWN_WATCH_MS"] ?? 1000),
+  watchMs: spawnWatchMs,
 })
 if (revived > 0) console.log(`revived ${revived} standing session(s) from the tape`)
 

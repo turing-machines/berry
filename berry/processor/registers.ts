@@ -10,9 +10,12 @@ import type { Name } from "../tape/block.ts"
  */
 
 /** The reserved names: they configure, they never bind. The pins take a
- * block address; `tools` takes a mask of instruction names. One spelling —
- * the instructions and every projection read this set. */
-export const CONFIG_PINS = ["system", "model", "after"] as const
+ * block address; `tools` takes a mask of instruction names. */
+const CONFIG_PINS = ["system", "model", "after"] as const
+
+/** The reserved-name test, spelled once beside the list — the
+ * instructions and every projection ask through here. */
+export const isPin = (name: string): name is (typeof CONFIG_PINS)[number] => (CONFIG_PINS as readonly string[]).includes(name)
 
 export type Registers = {
   system?: Hash
@@ -30,9 +33,9 @@ export const writeRegister = (registers: Registers, name: string, bound: Hash | 
     if (tools !== undefined) registers.tools = [...tools]
     return
   }
-  if ((CONFIG_PINS as readonly string[]).includes(name)) {
-    if (bound === null) delete registers[name as "system" | "model" | "after"]
-    else registers[name as "system" | "model" | "after"] = bound
+  if (isPin(name)) {
+    if (bound === null) delete registers[name]
+    else registers[name] = bound
     return
   }
   if (bound === null) registers.bindings.delete(name)

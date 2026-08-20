@@ -3,6 +3,7 @@ import { dirname, join } from "node:path"
 import type { Hash } from "./tape/hash.ts"
 import type { Block } from "./tape/block.ts"
 import { treeDrafts, readTree } from "./world/tree.ts"
+import { die, flagOf } from "./infra/cli.ts"
 
 /**
  * The closure road, from the shell:
@@ -19,16 +20,7 @@ import { treeDrafts, readTree } from "./world/tree.ts"
 
 const args = process.argv.slice(2)
 const verb = args[0]
-const flag = (name: string): string | undefined => {
-  const at = args.indexOf(name)
-  return at >= 0 ? args[at + 1] : undefined
-}
-const server = flag("--server") ?? "http://127.0.0.1:8787"
-
-const die = (teaching: string): never => {
-  console.error(teaching)
-  process.exit(2)
-}
+const server = flagOf(args, "--server") ?? "http://127.0.0.1:8787"
 
 if (verb === "land") {
   const dir = args[1]

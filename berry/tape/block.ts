@@ -179,6 +179,15 @@ export const contentOfBody = (body: Body): Content => {
   }
 }
 
+/** The record reader, spelled once: the FIRST json part of a content,
+ * when its value is a record — the convention every structured reader
+ * (the fold's close check, the monitor's frames, the session derivation)
+ * follows; a leading non-record json part answers nothing. */
+export const recordOfContent = (content: Content): { readonly [key: string]: Json } | undefined => {
+  const part = content.find((held) => held.kind === "json")
+  return part?.kind === "json" && isJsonRecord(part.value) ? part.value : undefined
+}
+
 /** The one text reader: a body's text parts, joined. Tree leaves and
  * pinned name records read through here — a second joining would drift. */
 export const textOfBody = (body: Body): string =>

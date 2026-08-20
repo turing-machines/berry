@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import type { Hash } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import type { Processor } from "../processor/processor.ts"
-import type { Handler, RegisterWrite } from "../processor/instructions.ts"
+import type { Handler } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
 import type { Draft } from "../tape/block.ts"
 import { manifestOf } from "../tape/block.ts"
@@ -63,11 +63,10 @@ export const remounting = (handler: Handler, dir: string, plane?: Bytes): Handle
   return async (ctx) => {
     const outcome = await handler(ctx)
     const { root, drafts } = partitionOf(dir, plane)
-    const writes: readonly RegisterWrite[] = [{ name: "disk", block: root }]
     return {
       ...outcome,
       appends: [...(outcome.appends ?? []), ...drafts],
-      writes: [...(outcome.writes ?? []), ...writes],
+      writes: [...(outcome.writes ?? []), { name: "disk", block: root }],
     }
   }
 }

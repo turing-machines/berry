@@ -183,11 +183,24 @@ export class Processor {
     // continuation — debt is a live machine's concept (§6). One spelling:
     // no caller re-checks status beside this
     if (state.chain.status !== "open") return false
-    const tip = state.chain.tip === undefined ? undefined : this.read(state.chain.tip)
-    // an unanswered trap is not the model's debt: the pair must come first
-    if (tip?.body.kind === "output" && tip.body.completion.stop === "trap") return false
+    // an unanswered trap is not the model's debt: the pair must come
+    // first — read through the pairing law's one reader
+    if (unansweredTrap(this.read, state.chain) !== undefined) return false
     if (state.chain.inputQueue.length > 0) return true
+    const tip = state.chain.tip === undefined ? undefined : this.read(state.chain.tip)
     return tip?.body.kind === "result"
+  }
+
+  /** The supervisor's own boundary output, spelled once (§4 watchdog: an
+   * external counter expired — the budget's or the window's): a machine-
+   * provenance cut on the tip, consuming nothing. */
+  private supervisorCut(state: State, fault: string, detail: { readonly [key: string]: Json }): void {
+    const cut = draftOf(
+      { kind: "output", completion: { stop: "watchdog", content: failure(fault, detail).content } },
+      "processor",
+      ...(state.chain.tip === undefined ? [] : [state.chain.tip]),
+    )
+    this.commit([cut], { tip: state.chain.tip })
   }
 
   /** One cycle (§4): compile → complete → append; on a trap the handler
@@ -273,21 +286,10 @@ export class Processor {
     }
     const half = walk[Math.floor(walk.length / 2)]
     if (half === undefined || state.chain.tip === undefined) return false // irreducible: the caller backs off
-    const cut = draftOf(
-      {
-        kind: "output",
-        completion: {
-          stop: "watchdog",
-          content: failure("context_overflow", {
-            after: half as string,
-            hint: "the compiled context exceeded the seat's window; the visibility cursor advanced — the window now starts here, the tape keeps everything (a load by address reaches behind the cursor), and bind after moves it further",
-          }).content,
-        },
-      },
-      "processor",
-      state.chain.tip,
-    )
-    this.commit([cut], { tip: state.chain.tip })
+    this.supervisorCut(state, "context_overflow", {
+      after: half as string,
+      hint: "the compiled context exceeded the seat's window; the visibility cursor advanced — the window now starts here, the tape keeps everything (a load by address reaches behind the cursor), and bind after moves it further",
+    })
     this.writeRegisters([{ name: "after", block: half }])
     return true
   }
@@ -316,28 +318,16 @@ export class Processor {
         try {
           const burned = burnOf(this.read, state.chain)
           if (burned >= this.budget) {
-            // the supervisor's cut (§4 watchdog: an external counter
-            // expired): the machine's own output ends the slice — it
-            // consumes nothing, so the world's words stay queued, and it
-            // stands as the next slice's boundary, so standing work buys
-            // a fresh slice while a pure trap loop goes honestly idle.
-            // The model knows nothing at the cut; the trace tells it on
-            // its next compile.
-            const cut = draftOf(
-              {
-                kind: "output",
-                completion: {
-                  stop: "watchdog",
-                  content: failure("budget_exhausted", {
-                    cycles: burned,
-                    hint: "the turn burned its whole slice without a halt; the machine idles until the world writes — next slice, conclude with what stands",
-                  }).content,
-                },
-              },
-              "processor",
-              ...(state.chain.tip === undefined ? [] : [state.chain.tip]),
-            )
-            this.commit([cut], { tip: state.chain.tip })
+            // the budget's cut: the machine's own output ends the slice —
+            // it consumes nothing, so the world's words stay queued, and
+            // it stands as the next slice's boundary, so standing work
+            // buys a fresh slice while a pure trap loop goes honestly
+            // idle. The model knows nothing at the cut; the trace tells
+            // it on its next compile.
+            this.supervisorCut(state, "budget_exhausted", {
+              cycles: burned,
+              hint: "the turn burned its whole slice without a halt; the machine idles until the world writes — next slice, conclude with what stands",
+            })
             continue
           }
           await this.step(state)

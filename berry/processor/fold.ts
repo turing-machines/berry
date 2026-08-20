@@ -1,8 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
-import { isJsonRecord } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Name } from "../tape/block.ts"
-import { decodeBlock } from "../tape/block.ts"
+import { decodeBlock, recordOfContent } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
 
 /**
@@ -84,9 +83,8 @@ export const foldChain = (tape: Pick<Tape, "scan">, read: BlockReader): Chain =>
       if (body.kind === "output") for (const parent of block.parents) consumed.add(parent as string)
       if (body.kind === "result" && callOf(read, body.call)?.tool === "close") {
         // a fault teaches; it closes nothing — only a clean pair is the terminal
-        const record = body.content.find((part) => part.kind === "json")
-        const faulted = record?.kind === "json" && isJsonRecord(record.value) && "fault" in record.value
-        if (!faulted) status = "closed"
+        const record = recordOfContent(body.content)
+        if (record === undefined || !("fault" in record)) status = "closed"
       }
     }
     // data and unknown kinds: inert (§3 forward compatibility)

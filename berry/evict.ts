@@ -8,6 +8,7 @@ import { evict } from "./monitor/evict.ts"
 import { encodeDraft } from "./tape/block.ts"
 import type { Hash } from "./tape/hash.ts"
 import { readHashText } from "./tape/hash.ts"
+import { die, flagOf, flagsOf } from "./infra/cli.ts"
 
 /**
  * The eviction road, from the shell (§9, §13): the medium's program on
@@ -29,19 +30,6 @@ import { readHashText } from "./tape/hash.ts"
  */
 
 const args = process.argv.slice(2)
-const flags = (name: string): string[] => {
-  const out: string[] = []
-  for (let at = 0; at < args.length; at++) {
-    const held = args[at + 1]
-    if (args[at] === name && held !== undefined) out.push(held)
-  }
-  return out
-}
-const flag = (name: string): string | undefined => flags(name)[0]
-const die = (teaching: string): never => {
-  console.error(teaching)
-  process.exit(2)
-}
 
 const dir = args[0]
 if (dir === undefined || dir.startsWith("--")) die("usage: evict.ts <tapeDir> [--disk <dir>] [--after <hash>] [--pin <hash>]... [--dry]")
@@ -52,7 +40,7 @@ const source = new FileTape(dir as string)
 // the floor
 let system: Hash | undefined
 const pins: Hash[] = []
-const diskDir = flag("--disk")
+const diskDir = flagOf(args, "--disk")
 if (diskDir !== undefined) {
   // power-on's own act: land the partition (an unchanged disk costs
   // nothing) so its pins stand on the source before the derivation
@@ -61,12 +49,12 @@ if (diskDir !== undefined) {
   system = partition.system
   pins.push(partition.root)
 }
-for (const spelled of flags("--pin")) {
+for (const spelled of flagsOf(args, "--pin")) {
   const pin = readHashText(spelled)
   if (pin === undefined) die(`evict: --pin ${spelled} is not an address — a pin is spelled sha256:<64 hex>`)
   pins.push(pin as Hash)
 }
-const afterRaw = flag("--after")
+const afterRaw = flagOf(args, "--after")
 const after = afterRaw === undefined ? undefined : readHashText(afterRaw)
 if (afterRaw !== undefined && after === undefined) die(`evict: --after ${afterRaw} is not an address — the floor is spelled sha256:<64 hex>`)
 

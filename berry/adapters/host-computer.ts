@@ -74,11 +74,7 @@ export class HostComputer implements Computer {
     this.graceMs = config.graceMs ?? DEFAULT_GRACE_MS
   }
 
-  spawn(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process> {
-    return this.start(launch, args, signal)
-  }
-
-  private async start(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process> {
+  async spawn(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process> {
     const sandbox = join(this.workspace, ".run")
     mkdirSync(sandbox, { recursive: true })
     // both boundaries sealed before the first byte of any program runs

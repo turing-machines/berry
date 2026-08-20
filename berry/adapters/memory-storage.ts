@@ -3,6 +3,7 @@ import { mintHash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import { verifyServed } from "../tape/tape.ts"
 import type { Bytes } from "../tape/bytes.ts"
+import { concatBytes } from "../tape/bytes.ts"
 
 /** The in-memory medium: the tape and the byte plane held in maps —
  * witnesses and ephemeral machines ride it. */
@@ -43,18 +44,8 @@ export class MemoryBytes implements Bytes {
 
   async pour(chunks: AsyncIterable<Uint8Array>): Promise<Hash> {
     const held: Uint8Array[] = []
-    let size = 0
-    for await (const chunk of chunks) {
-      held.push(chunk)
-      size += chunk.length
-    }
-    const whole = new Uint8Array(size)
-    let at = 0
-    for (const chunk of held) {
-      whole.set(chunk, at)
-      at += chunk.length
-    }
-    return this.write(whole)
+    for await (const chunk of chunks) held.push(chunk)
+    return this.write(concatBytes(held))
   }
 
   read(hash: Hash): Uint8Array {

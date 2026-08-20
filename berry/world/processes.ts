@@ -2,7 +2,7 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord, textOr } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Content, Draft } from "../tape/block.ts"
-import { draftOf, idOf } from "../tape/block.ts"
+import { draftOf, idOf, recordOfContent } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader, Chain } from "../processor/fold.ts"
@@ -232,7 +232,7 @@ export class Processes {
     }
   }
 
-  private deliverFrame(id: Hash, frame: Frame): void {
+  deliverFrame(id: Hash, frame: Frame): void {
     const { content, descriptors } = this.frameParts(id, frame)
     this.quietDeliver(content, descriptors)
   }
@@ -521,8 +521,7 @@ export const owedSessions = (tape: Pick<Tape, "scan">, read: BlockReader): reado
     if (block.body.kind === "result") {
       const call = read(block.body.call)
       if (call?.body.kind !== "output" || call.body.completion.call?.tool !== "spawn") continue
-      const record = block.body.content.find((part) => part.kind === "json")
-      const value = record?.kind === "json" && isJsonRecord(record.value) ? record.value : {}
+      const value = recordOfContent(block.body.content) ?? {}
       const id = value["process"]
       if (typeof id !== "string") continue // died within the watch: nothing stands
       standing.set(id, { incarnation: id, args: call.body.completion.call.args, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
@@ -530,8 +529,7 @@ export const owedSessions = (tape: Pick<Tape, "scan">, read: BlockReader): reado
       continue
     }
     if (block.body.kind !== "input") continue
-    const record = block.body.content.find((part) => part.kind === "json")
-    const value = record?.kind === "json" && isJsonRecord(record.value) ? record.value : undefined
+    const value = recordOfContent(block.body.content)
     if (value === undefined) continue
     const revival = value["revival"]
     if (isJsonRecord(revival) && typeof revival["of"] === "string") {
@@ -646,11 +644,7 @@ export const reviveSessions = async (
       )
       continue
     }
-    for (const frame of outcome.live.frames) {
-      const { content, descriptors } = seat.processes().frameParts(landed.id, frame)
-      if (descriptors.length > 0) seat.port.land(descriptors)
-      seat.port.deliver(content, "process")
-    }
+    for (const frame of outcome.live.frames) seat.processes().deliverFrame(landed.id, frame)
   }
   return owed.length
 }

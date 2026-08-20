@@ -5,10 +5,13 @@ import type { BlobReceipt, TracePage, WireFault } from "../../../server/wire.ts"
 
 export type Fault = Readonly<{ code: string; hint?: string }>
 
+/** A fault's one human line — the error message and the notice bar share it. */
+export const faultLine = (fault: Fault): string => (fault.hint === undefined ? fault.code : `${fault.code} — ${fault.hint}`)
+
 export class FaultError extends Error {
   readonly fault: Fault
   constructor(fault: Fault) {
-    super(fault.hint === undefined ? fault.code : `${fault.code} — ${fault.hint}`)
+    super(faultLine(fault))
     this.fault = fault
   }
 }
@@ -28,14 +31,16 @@ export class Api {
    * an address is a checksum, so the browser may cache forever. */
   blobUrl = (descriptor: string): string => `${this.base}/blob?descriptor=${encodeURIComponent(descriptor)}`
 
-  private async call(path: string, body?: unknown): Promise<unknown> {
-    const res = await fetch(`${this.base}${path}`, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) })
+  /** The envelope law, spelled once: every non-2xx body is
+   * { fault: { code, hint? } } — rethrown as a FaultError. */
+  private async unwrap(res: Response): Promise<unknown> {
     const held = (await res.json()) as unknown
-    if (!res.ok) {
-      const fault = (held as WireFault).fault
-      throw new FaultError(fault ?? { code: `http_${res.status}` })
-    }
+    if (!res.ok) throw new FaultError((held as WireFault).fault ?? { code: `http_${res.status}` })
     return held
+  }
+
+  private async call(path: string, body?: unknown): Promise<unknown> {
+    return this.unwrap(await fetch(`${this.base}${path}`, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }))
   }
 
   trace(): Promise<TracePage> {
@@ -50,9 +55,7 @@ export class Api {
       headers: { "content-type": mediaType === "" ? "application/octet-stream" : mediaType },
       body: payload,
     })
-    const held = (await res.json()) as unknown
-    if (!res.ok) throw new FaultError((held as WireFault).fault ?? { code: `http_${res.status}` })
-    return held as BlobReceipt
+    return (await this.unwrap(res)) as BlobReceipt
   }
 
   async send(text: string, attachments?: readonly Readonly<{ block: string; name?: string }>[]): Promise<void> {

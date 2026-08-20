@@ -4,7 +4,7 @@ import type { Content, Draft, Name, Provenance } from "../tape/block.ts"
 import { contentOfBody, draftOf, idOf, manifestOf, pairOf } from "../tape/block.ts"
 import type { BlockReader } from "./fold.ts"
 import type { Registers } from "./registers.ts"
-import { CONFIG_PINS } from "./registers.ts"
+import { isPin } from "./registers.ts"
 
 /**
  * The trap table (§4, §11): the machine instructions the processor decodes. The model issues a
@@ -75,6 +75,14 @@ export const closeDrafts = (tip: Hash | undefined, provenance: Provenance): read
  * teach from there. Monitor services read theirs through here too. */
 export const argsOf = (args: Json): { readonly [key: string]: Json } => (isJsonRecord(args) ? args : {})
 
+/** The charitable read of a gesture's ONE string operand, spelled once: a
+ * bare string IS the operand, otherwise the named key of the record; an
+ * empty spelling is a missing one — the gesture's own refusal teaches. */
+export const spelledOf = (args: Json, key: string): string | undefined => {
+  const held = typeof args === "string" ? args : argsOf(args)[key]
+  return typeof held === "string" && held !== "" ? held : undefined
+}
+
 /** The addressing law (§2.1/§5), spelled once: a spelled address pins; a
  * name resolves in the registers; a path (`disk/system.md`) resolves its
  * first segment there and walks tree manifests — late at the root, pinned
@@ -85,9 +93,7 @@ export const argsOf = (args: Json): { readonly [key: string]: Json } => (isJsonR
  * the bindings — memory-mapped, PDP-11 style, no special gesture. `tools`
  * is the PSW mask, not an address — it never resolves. */
 const standingOf = (registers: Registers, name: string): Hash | undefined =>
-  (CONFIG_PINS as readonly string[]).includes(name)
-    ? registers[name as "system" | "model" | "after"]
-    : registers.bindings.get(name)
+  isPin(name) ? registers[name] : registers.bindings.get(name)
 
 export const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
   const pinned = readHashText(value)
@@ -211,7 +217,7 @@ const load: Handler = ({ read, registers, args }) => {
   }
   const target = resolve(read, registers, name)
   if (target === undefined) {
-    if ((CONFIG_PINS as readonly string[]).includes(name)) {
+    if (isPin(name)) {
       return failure("register_unset", { register: name, hint: `this control register holds no pin; bind ${name} sets it` })
     }
     return failure("name_unknown", {

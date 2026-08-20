@@ -37,3 +37,15 @@ export interface Bytes {
  * type is the spiller's DECLARATION; the sink never sniffs. */
 export const descriptorOf = (plane: Bytes, payload: Uint8Array, mediaType: string, provenance: Provenance): Draft =>
   draftOf({ kind: "bytes", blob: plane.write(payload), mediaType, size: payload.length }, provenance)
+
+/** One splice of chunked bytes into a whole payload — the drains and the
+ * in-memory pour share this spelling. */
+export const concatBytes = (chunks: readonly Uint8Array[]): Uint8Array => {
+  const whole = new Uint8Array(chunks.reduce((sum, held) => sum + held.length, 0))
+  let at = 0
+  for (const held of chunks) {
+    whole.set(held, at)
+    at += held.length
+  }
+  return whole
+}

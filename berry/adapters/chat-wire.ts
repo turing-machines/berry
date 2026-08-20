@@ -162,10 +162,7 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
 /** The trap table's wire projection, narrowed by the mask — the
  * machine instructions and the seated user tools ride the same law. */
 export const wireTools = (mask?: readonly Name[], extra: readonly ToolWire[] = []): readonly Json[] =>
-  [
-    ...Object.entries(INSTRUCTION_WIRE).map(([name, held]) => ({ name, description: held.description, parameters: held.parameters as unknown })),
-    ...extra,
-  ]
+  [...Object.entries(INSTRUCTION_WIRE).map(([name, held]) => ({ name, ...held })), ...extra]
     .filter((held) => mask === undefined || mask.includes(held.name))
     .map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
 

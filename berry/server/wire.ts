@@ -65,12 +65,9 @@ export type TracePage = Readonly<{
   descriptors: readonly WireBlock[]
 }>
 
-/** A record before the tape mints its identity — the landing form. */
-export type WireDraft = Readonly<{
-  parents: readonly string[]
-  body: WireBody
-  provenance: "model" | "processor" | "monitor" | "world" | "process"
-}>
+/** A record before the tape mints its identity — the landing form: the
+ * block minus its id, the same law the tape's own Draft spells. */
+export type WireDraft = Omit<WireBlock, "id">
 
 /** A closure read back: the reach of one root, in tape order. */
 export type ClosurePage = Readonly<{ root: string; records: readonly WireBlock[] }>

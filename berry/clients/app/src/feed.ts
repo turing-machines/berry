@@ -15,7 +15,7 @@ export type FeedItem =
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   | Readonly<{ kind: "chip"; id: string; label: string }>
 
-export const partText = (content: WireContent): string => {
+const partText = (content: WireContent): string => {
   const out: string[] = []
   for (const part of content) {
     if (part.kind === "text") out.push(part.text)

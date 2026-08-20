@@ -3,6 +3,7 @@ import { join } from "node:path"
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
+import { recordOfContent } from "../tape/block.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
@@ -31,7 +32,7 @@ const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.y
 // the monitor's instruments alone — the seat learns switch and send from
 // the same resident wires production projects
 const wires = [SWITCH_WIRE, SEND_WIRE]
-const TABLE = { ...TRAP_TABLE, switch: monitorSwitch(), send: monitorSend() }
+const TABLE = { ...TRAP_TABLE, switch: monitorSwitch, send: monitorSend }
 const BUDGET = 24
 const SCENARIO_MS = 240_000
 
@@ -55,7 +56,7 @@ const rig = (budget = BUDGET) => {
   const model = assembleModel(catalog, modelName, process.env, wires)
   // the production seating: the rest program beside the table — a called
   // context that drops its return gesture is returned by the monitor
-  const processor = new Processor(tape, model, TABLE, budget, monitorReturn())
+  const processor = new Processor(tape, model, TABLE, budget, monitorReturn)
   const port = new Port(processor)
   return { tape, processor, port }
 }
@@ -124,11 +125,12 @@ const blocksOn = (processor: Processor, tape: MemoryTape): readonly Block[] => {
 
 /** Machine-performed returns: the monitor's rest program fired. */
 const machineReturns = (blocks: readonly Block[]): number =>
-  blocks.filter((block) => {
-    if (block.body.kind !== "input" || block.provenance !== "monitor") return false
-    const record = block.body.content.find((part) => part.kind === "json")
-    return record?.kind === "json" && isJsonRecord(record.value) && typeof record.value["returned"] === "string"
-  }).length
+  blocks.filter(
+    (block) =>
+      block.body.kind === "input" &&
+      block.provenance === "monitor" &&
+      typeof (recordOfContent(block.body.content) ?? {})["returned"] === "string",
+  ).length
 
 const resultsMatching = (blocks: readonly Block[], pattern: RegExp): number =>
   blocks.filter((block) => block.body.kind === "result" && pattern.test(JSON.stringify(block.body.content))).length

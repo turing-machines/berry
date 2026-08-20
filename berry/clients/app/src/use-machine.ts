@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import type { Notice, TracePage } from "../../../server/wire.ts"
-import { Api, FaultError } from "./api.ts"
+import { Api, FaultError, faultLine } from "./api.ts"
 import { connectNotices, pump } from "./notices.ts"
 
 /**
@@ -44,7 +44,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
       api.eventsUrl(),
       (notice: Notice) => {
         if (notice.kind === "tape") refresh()
-        else if (notice.kind === "fault") setLastFault(notice.hint === undefined ? notice.code : `${notice.code} — ${notice.hint}`)
+        else if (notice.kind === "fault") setLastFault(faultLine(notice))
       },
       (isLive) => {
         setLive(isLive)

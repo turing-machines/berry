@@ -4,7 +4,7 @@ import { idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
 import type { Handler } from "../processor/instructions.ts"
-import { argsOf, failure } from "../processor/instructions.ts"
+import { failure, spelledOf } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
 import type { ToolWire } from "../processor/instructions.ts"
 
@@ -44,14 +44,13 @@ export const WEB_FETCH_WIRE: ToolWire = {
 }
 
 export const webFetch = (
-  seat: Readonly<{ bytes: Bytes; inlineLimit: number; budgetMs?: number; fetcher?: typeof globalThis.fetch }>,
+  seat: Readonly<{ bytes: Bytes; inlineLimit: number; fetcher?: typeof globalThis.fetch }>,
 ): Handler => {
   const fetcher = seat.fetcher ?? globalThis.fetch
-  const budgetMs = seat.budgetMs ?? 30_000
+  const budgetMs = 30_000
   return async ({ args }) => {
-    const input = argsOf(args)
-    const spelled = typeof args === "string" ? args : typeof input["url"] === "string" ? input["url"] : undefined
-    if (spelled === undefined || spelled === "") {
+    const spelled = spelledOf(args, "url")
+    if (spelled === undefined) {
       return failure("url_missing", { expected: 'web-fetch { url: "https://…" } — one GET, the page\'s own bytes back' })
     }
     let url: URL

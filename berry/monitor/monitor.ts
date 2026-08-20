@@ -1,7 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, readHashText } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
-import { draftOf, idOf } from "../tape/block.ts"
+import { draftOf, idOf, recordOfContent } from "../tape/block.ts"
 import type { RestProgram } from "../processor/processor.ts"
 import type { Handler, RegisterWrite } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
@@ -102,85 +102,83 @@ export const SWITCH_WIRE: ToolWire = {
  * the target — spawn on a declaration ({system}) with a window starting
  * here, or restore a saved image verbatim ({to}). The pair lands as the
  * new context's first sight, so its content IS the handoff. */
-export const monitorSwitch = (): Handler => {
-  return ({ read, registers, args, call }) => {
-    const input = argsOf(args)
-    const toRaw = typeof input["to"] === "string" ? input["to"] : undefined
-    const systemRaw = typeof input["system"] === "string" ? input["system"] : undefined
-    const spelled = toRaw ?? systemRaw
-    if (spelled === undefined) {
-      return failure("switch_target_missing", {
-        expected: "switch { system: declaration } spawns a fresh context; switch { to: saved-process-address } restores one",
-      })
+export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
+  const input = argsOf(args)
+  const toRaw = typeof input["to"] === "string" ? input["to"] : undefined
+  const systemRaw = typeof input["system"] === "string" ? input["system"] : undefined
+  const spelled = toRaw ?? systemRaw
+  if (spelled === undefined) {
+    return failure("switch_target_missing", {
+      expected: "switch { system: declaration } spawns a fresh context; switch { to: saved-process-address } restores one",
+    })
+  }
+
+  // the target image — one resolve, one read, for both roads
+  const target = resolve(read, registers, spelled)
+  const block = target === undefined ? undefined : read(target)
+  if (target === undefined || block === undefined) {
+    return failure("switch_target_unknown", {
+      observed: spelled.slice(0, 80),
+      expected: toRaw !== undefined ? "the address or name of a saved process record" : "the address, name or path of a declaration",
+    })
+  }
+  let image: Readonly<{ system?: Hash; after?: Hash; mail?: readonly string[] }>
+  if (toRaw !== undefined) {
+    const held = processOf(block.body)
+    if (held === undefined) {
+      return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
     }
+    image = held
+  } else {
+    image = { system: target, after: call } // a fresh context: its window starts at this very call
+  }
 
-    // the target image — one resolve, one read, for both roads
-    const target = resolve(read, registers, spelled)
-    const block = target === undefined ? undefined : read(target)
-    if (target === undefined || block === undefined) {
-      return failure("switch_target_unknown", {
-        observed: spelled.slice(0, 80),
-        expected: toRaw !== undefined ? "the address or name of a saved process record" : "the address, name or path of a declaration",
-      })
-    }
-    let image: Readonly<{ system?: Hash; after?: Hash; mail?: readonly string[] }>
-    if (toRaw !== undefined) {
-      const held = processOf(block.body)
-      if (held === undefined) {
-        return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
-      }
-      image = held
-    } else {
-      image = { system: target, after: call } // a fresh context: its window starts at this very call
-    }
+  // save the caller's image verbatim — the monitor's state is a record
+  const saved = imageDraft({ system: registers.system, after: registers.after })
+  const appends: Draft[] = [saved]
 
-    // save the caller's image verbatim — the monitor's state is a record
-    const saved = imageDraft({ system: registers.system, after: registers.after })
-    const appends: Draft[] = [saved]
+  // the Wheeler return by register: `returned` names the block the
+  // caller stood on, `caller` names the saved image — the way back
+  // lives in the ALWAYS-VISIBLE registers, never only in scrollback
+  // prose (a standing fact belongs to the register region)
+  const returned = read(call)?.parents[0]
+  const writes: RegisterWrite[] = [
+    { name: "system", block: image.system ?? null },
+    { name: "after", block: image.after ?? null },
+    { name: "caller", block: idOf(saved) },
+    ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
+  ]
 
-    // the Wheeler return by register: `returned` names the block the
-    // caller stood on, `caller` names the saved image — the way back
-    // lives in the ALWAYS-VISIBLE registers, never only in scrollback
-    // prose (a standing fact belongs to the register region)
-    const returned = read(call)?.parents[0]
-    const writes: RegisterWrite[] = [
-      { name: "system", block: image.system ?? null },
-      { name: "after", block: image.after ?? null },
-      { name: "caller", block: idOf(saved) },
-      ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
-    ]
+  // activations riding the commit (§13): the restored image's mail
+  // delivers the moment the process takes the machine, then the fresh
+  // call's own input — one composer; each input is an event leading
+  // with the moment before it, so order is arrival's order, and the
+  // drained mail never re-saves (a fresh save writes from the
+  // registers, which carry none)
+  const mail = image.mail ?? []
+  let moment = call
+  const activate = (text: string): void => {
+    const delivered = draftOf({ kind: "input", content: [{ kind: "text", text }] }, "monitor", moment)
+    appends.push(delivered)
+    moment = idOf(delivered)
+  }
+  for (const note of mail) activate(note)
+  if (typeof input["input"] === "string" && input["input"] !== "") activate(input["input"])
 
-    // activations riding the commit (§13): the restored image's mail
-    // delivers the moment the process takes the machine, then the fresh
-    // call's own input — one composer; each input is an event leading
-    // with the moment before it, so order is arrival's order, and the
-    // drained mail never re-saves (a fresh save writes from the
-    // registers, which carry none)
-    const mail = image.mail ?? []
-    let moment = call
-    const activate = (text: string): void => {
-      const delivered = draftOf({ kind: "input", content: [{ kind: "text", text }] }, "monitor", moment)
-      appends.push(delivered)
-      moment = idOf(delivered)
-    }
-    for (const note of mail) activate(note)
-    if (typeof input["input"] === "string" && input["input"] !== "") activate(input["input"])
-
-    return {
-      content: [
-        {
-          kind: "json",
-          value: {
-            switched: target as string,
-            [SAVED]: idOf(saved) as string,
-            ...(mail.length === 0 ? {} : { delivered: mail.length }),
-            note: "this reply is the new context's first sight; your registers now hold `caller` (the saved image — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before)",
-          },
+  return {
+    content: [
+      {
+        kind: "json",
+        value: {
+          switched: target as string,
+          [SAVED]: idOf(saved) as string,
+          ...(mail.length === 0 ? {} : { delivered: mail.length }),
+          note: "this reply is the new context's first sight; your registers now hold `caller` (the saved image — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before)",
         },
-      ],
-      appends,
-      writes,
-    }
+      },
+    ],
+    appends,
+    writes,
   }
 }
 
@@ -211,68 +209,65 @@ const EXCERPT_CHARS = 400
  * and terminates by construction; firing rewrites `after`, so the next
  * look sees the caller's context and a fire cannot repeat.
  */
-export const monitorReturn = (): RestProgram => {
-  return ({ read, registers, chain }) => {
-    if (chain.status !== "open" || chain.tip === undefined) return undefined
-    const after = registers.after
-    if (after === undefined) return undefined
-    const born = read(after)
-    if (born?.body.kind !== "output" || born.body.completion.call?.tool !== "switch") return undefined
-    // walk the resting segment from the tip to the birth call: the pair
-    // that answered it spells the caller's saved frame, and the walk
-    // collects the last words on the way
-    let saved: Hash | undefined
-    let lastWord = ""
-    let cursor: Hash | undefined = chain.tip
-    while (cursor !== undefined && cursor !== after) {
-      const block = read(cursor)
-      if (block === undefined) return undefined
-      if (block.body.kind === "result" && block.body.call === after) {
-        const record = block.body.content.find((part) => part.kind === "json")
-        const value = record?.kind === "json" && isJsonRecord(record.value) ? record.value : {}
-        if (typeof value[SAVED] === "string") saved = value[SAVED] as Hash
-        break
-      }
-      if (block.body.kind === "output" && lastWord === "") {
-        lastWord = block.body.completion.content
-          .map((part) => (part.kind === "text" ? part.text : ""))
-          .join(" ")
-          .trim()
-      }
-      cursor = block.parents[0]
+export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
+  if (chain.status !== "open" || chain.tip === undefined) return undefined
+  const after = registers.after
+  if (after === undefined) return undefined
+  const born = read(after)
+  if (born?.body.kind !== "output" || born.body.completion.call?.tool !== "switch") return undefined
+  // walk the resting segment from the tip to the birth call: the pair
+  // that answered it spells the caller's saved frame, and the walk
+  // collects the last words on the way
+  let saved: Hash | undefined
+  let lastWord = ""
+  let cursor: Hash | undefined = chain.tip
+  while (cursor !== undefined && cursor !== after) {
+    const block = read(cursor)
+    if (block === undefined) return undefined
+    if (block.body.kind === "result" && block.body.call === after) {
+      const value = recordOfContent(block.body.content) ?? {}
+      if (typeof value[SAVED] === "string") saved = value[SAVED] as Hash
+      break
     }
-    if (saved === undefined) return undefined
-    const frame = read(saved)
-    const image = frame === undefined ? undefined : processOf(frame.body)
-    if (image === undefined) return undefined
-    // the resting context saves too: the caller can re-enter it by name
-    const resting = imageDraft({ system: registers.system, after: registers.after })
-    const delivered = draftOf(
-      {
-        kind: "input",
-        content: [
-          {
-            kind: "json",
-            value: {
-              returned: chain.tip as string,
-              note: "the called context came to rest without switching back; the monitor returned control — `returned` names its last block, `caller` its saved image (switch { to: \"caller\" } re-enters it)",
-            },
+    if (block.body.kind === "output" && lastWord === "") {
+      lastWord = block.body.completion.content
+        .map((part) => (part.kind === "text" ? part.text : ""))
+        .join(" ")
+        .trim()
+    }
+    cursor = block.parents[0]
+  }
+  if (saved === undefined) return undefined
+  const frame = read(saved)
+  const image = frame === undefined ? undefined : processOf(frame.body)
+  if (image === undefined) return undefined
+  // the resting context saves too: the caller can re-enter it by name
+  const resting = imageDraft({ system: registers.system, after: registers.after })
+  const delivered = draftOf(
+    {
+      kind: "input",
+      content: [
+        {
+          kind: "json",
+          value: {
+            returned: chain.tip as string,
+            note: "the called context came to rest without switching back; the monitor returned control — `returned` names its last block, `caller` its saved image (switch { to: \"caller\" } re-enters it)",
           },
-          ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.slice(0, EXCERPT_CHARS) }]),
-        ],
-      },
-      "monitor",
-      chain.tip,
-    )
-    return {
-      appends: [resting, delivered],
-      writes: [
-        { name: "system", block: image.system ?? null },
-        { name: "after", block: image.after ?? null },
-        { name: "caller", block: idOf(resting) },
-        { name: "returned", block: chain.tip },
+        },
+        ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.slice(0, EXCERPT_CHARS) }]),
       ],
-    }
+    },
+    "monitor",
+    chain.tip,
+  )
+  return {
+    appends: [resting, delivered],
+    writes: [
+      { name: "system", block: image.system ?? null },
+      { name: "after", block: image.after ?? null },
+      { name: "caller", block: idOf(resting) },
+      { name: "returned", block: chain.tip },
+    ],
   }
 }
 
@@ -311,49 +306,47 @@ export const SEND_WIRE: ToolWire = {
  * The successor's address rides the result as a json string, never a
  * typed block part: the pair commits before the appends, and a typed
  * edge may only point into the past. */
-export const monitorSend = (): Handler => {
-  return ({ read, registers, args }) => {
-    const input = argsOf(args)
-    const to = typeof input["to"] === "string" ? input["to"] : undefined
-    const note = typeof input["input"] === "string" ? input["input"] : undefined
-    if (to === undefined) {
-      return failure("send_target_missing", {
-        expected: 'send { to: process name or address, input: "the note" } mails a suspended context',
-      })
-    }
-    if (note === undefined || note === "") {
-      return failure("send_note_missing", {
-        expected: "input: the note to mail — it delivers as an input when the target is next switched in",
-      })
-    }
-    const target = resolve(read, registers, to)
-    const block = target === undefined ? undefined : read(target)
-    if (target === undefined || block === undefined) {
-      return failure("send_target_unknown", { observed: to.slice(0, 80), expected: "the address or name of a saved process record" })
-    }
-    const image = processOf(block.body)
-    if (image === undefined) {
-      return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
-    }
-    const mailed = imageDraft({ ...image, mail: [...(image.mail ?? []), note] })
-    const successor = idOf(mailed)
-    const named = readHashText(to) === undefined
-    return {
-      content: [
-        {
-          kind: "json",
-          value: {
-            posted: target as string,
-            process: successor as string,
-            mail: (image.mail?.length ?? 0) + 1,
-            note: named
-              ? `the note rides the image; ${to} now names the mailed process, which reads its mail when next switched in`
-              : "the note rides the image at `process`; switch { to: that address } delivers it — bind a name to it to follow further mail",
-          },
+export const monitorSend: Handler = ({ read, registers, args }) => {
+  const input = argsOf(args)
+  const to = typeof input["to"] === "string" ? input["to"] : undefined
+  const note = typeof input["input"] === "string" ? input["input"] : undefined
+  if (to === undefined) {
+    return failure("send_target_missing", {
+      expected: 'send { to: process name or address, input: "the note" } mails a suspended context',
+    })
+  }
+  if (note === undefined || note === "") {
+    return failure("send_note_missing", {
+      expected: "input: the note to mail — it delivers as an input when the target is next switched in",
+    })
+  }
+  const target = resolve(read, registers, to)
+  const block = target === undefined ? undefined : read(target)
+  if (target === undefined || block === undefined) {
+    return failure("send_target_unknown", { observed: to.slice(0, 80), expected: "the address or name of a saved process record" })
+  }
+  const image = processOf(block.body)
+  if (image === undefined) {
+    return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
+  }
+  const mailed = imageDraft({ ...image, mail: [...(image.mail ?? []), note] })
+  const successor = idOf(mailed)
+  const named = readHashText(to) === undefined
+  return {
+    content: [
+      {
+        kind: "json",
+        value: {
+          posted: target as string,
+          process: successor as string,
+          mail: (image.mail?.length ?? 0) + 1,
+          note: named
+            ? `the note rides the image; ${to} now names the mailed process, which reads its mail when next switched in`
+            : "the note rides the image at `process`; switch { to: that address } delivers it — bind a name to it to follow further mail",
         },
-      ],
-      appends: [mailed],
-      ...(named ? { writes: [{ name: to, block: successor }] } : {}),
-    }
+      },
+    ],
+    appends: [mailed],
+    ...(named ? { writes: [{ name: to, block: successor }] } : {}),
   }
 }
