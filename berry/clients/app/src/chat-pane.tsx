@@ -1,5 +1,15 @@
-import { useMemo, useState } from "react"
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native"
+import { Ionicons } from "@expo/vector-icons"
+import { useCallback, useMemo, useRef, useState } from "react"
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Viewer } from "./attachments.tsx"
@@ -7,30 +17,30 @@ import { buildFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
-import type { Palette } from "./theme.ts"
-import { COLUMN } from "./theme.ts"
+import { color, layout } from "./theme.ts"
 
-/** The one chat: the machine's trace as a feed and the composer. The
- * feed is inverted — the edge of the trace sits at the bottom, growth
- * scrolls itself into view. An attachment opens in the dock when the
- * glass offers one (wide), else in the lightbox viewer here. Closing the
- * trace is the operator's door act (POST /close), never a chat button —
- * the model lost the word, and the glass holds no red switch either. */
+/** The air between the last message and the floating composer. */
+const TAIL_GAP = 64
+
+/**
+ * THE ONE CENTER SURFACE, the legacy's anatomy: the record as the feed
+ * in a PLAIN scroll (an inverted list rides a scaleY(-1) transform on
+ * the web and the wheel runs backwards — the live glitch), the
+ * floating status capsule at the head, the floating composer card at
+ * the tail, the notice strip above them all. The one scroll law lives
+ * here: `followsTail` reads whether the eye is at the tail (within
+ * 80px), and only then does new content chase it with animation — a
+ * reader up in history is never yanked down.
+ */
 export const ChatPane = ({
   machine,
-  palette,
-  onState,
   onDock,
-  onSettings,
 }: {
   machine: MachineHandle
-  palette: Palette
-  onState?: () => void
-  /** wide glass hands the dock's opener; without it the viewer serves */
+  /** wide glass hands the aux dock's opener; without it the viewer serves */
   onDock?: (entries: readonly AttachmentEntry[], index: number) => void
-  onSettings: () => void
 }) => {
-  const feed = useMemo(() => (machine.page === undefined ? [] : [...buildFeed(machine.page)].reverse()), [machine.page])
+  const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
   const closed = machine.page?.status === "closed"
   const debt = machine.page?.debt === true
   // the page's descriptors, keyed for the gallery's one lookup
@@ -40,56 +50,91 @@ export const ChatPane = ({
     return held
   }, [machine.page])
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
+  const scroll = useRef<ScrollView>(null)
+  const followsTail = useRef(true)
+  // the ref drives the scroll law (no re-render per wheel tick); the
+  // state only shows and hides the jump-to-tail button
+  const [atTail, setAtTail] = useState(true)
+  // the composer floats; the feed pads by its measured height so
+  // nothing hides beneath the card
+  const [composerHeight, setComposerHeight] = useState(76)
+
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+    const follows = contentSize.height - layoutMeasurement.height - contentOffset.y < 80
+    followsTail.current = follows
+    setAtTail((held) => (held === follows ? held : follows))
+  }, [])
 
   return (
-    <View style={[styles.pane, { backgroundColor: palette.bg }]}>
-      <View style={[styles.header, { borderColor: palette.border }]}>
-        <View style={styles.headerInner}>
-          {onState === undefined ? null : (
-            <Pressable onPress={onState} hitSlop={8}>
-              <Text style={{ color: palette.accent, fontSize: 15 }}>‹ state</Text>
-            </Pressable>
-          )}
-          <Text style={[styles.name, { color: palette.text }]} numberOfLines={1}>
-            machine
+    <View style={styles.fill}>
+      {machine.teaching !== undefined && (
+        <Pressable style={styles.notice} onPress={machine.clearTeaching}>
+          <Text style={styles.noticeText} numberOfLines={2}>
+            {machine.teaching}
           </Text>
-          {debt ? <Text style={{ color: palette.warn, fontSize: 12 }}>owes a cycle…</Text> : null}
-          <View style={{ flex: 1 }} />
-          {closed ? <Text style={{ color: palette.dim, fontSize: 12 }}>closed</Text> : null}
-          <Pressable accessibilityLabel="Glass settings" onPress={onSettings} hitSlop={8}>
-            <Text style={{ color: palette.dim, fontSize: 16 }}>⚙</Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <FlatList
-        inverted
-        data={feed}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <FeedRow
-            item={item}
-            palette={palette}
-            blob={machine.api.blobUrl}
-            descriptors={descriptors}
-            onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
-          />
-        )}
-        style={styles.feed}
-        contentContainerStyle={styles.feedInner}
-      />
-
-      {machine.teaching === undefined ? null : (
-        <Pressable onPress={machine.clearTeaching}>
-          <Text style={[styles.teaching, { color: palette.bad }]}>{machine.teaching}</Text>
         </Pressable>
       )}
-      <Composer palette={palette} closed={closed} busy={debt} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} />
+
+      <View style={styles.feedHost}>
+        <ScrollView
+          ref={scroll}
+          style={styles.feed}
+          contentContainerStyle={[styles.feedContent, { paddingBottom: composerHeight + TAIL_GAP }]}
+          onScroll={onScroll}
+          scrollEventThrottle={64}
+          nestedScrollEnabled
+          onContentSizeChange={() => {
+            if (followsTail.current) scroll.current?.scrollToEnd({ animated: true })
+          }}
+        >
+          {machine.page === undefined ? (
+            <View style={styles.empty}>
+              <ActivityIndicator color={color.accent} />
+              <Text style={styles.emptyText}>{machine.live ? "Loading the record" : "Connecting to berry"}</Text>
+            </View>
+          ) : feed.length === 0 ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyText}>No messages yet — say hello.</Text>
+            </View>
+          ) : (
+            feed.map((item) => (
+              <FeedRow
+                key={item.id}
+                item={item}
+                blob={machine.api.blobUrl}
+                descriptors={descriptors}
+                onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
+              />
+            ))
+          )}
+        </ScrollView>
+
+        {/* the jump to the tail: standing only while the eye is up in
+            history — pressing it resumes the tail-follow */}
+        {!atTail && (
+          <View style={[styles.jumpHost, { bottom: composerHeight + 22 }]} pointerEvents="box-none">
+            <Pressable
+              accessibilityLabel="Jump to the latest"
+              style={styles.jump}
+              onPress={() => {
+                followsTail.current = true
+                setAtTail(true)
+                scroll.current?.scrollToEnd({ animated: true })
+              }}
+            >
+              <Ionicons name="chevron-down" size={18} color={color.inkSecondary} />
+            </Pressable>
+          </View>
+        )}
+
+        <Composer closed={closed} busy={debt} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
+      </View>
+
       {viewing !== undefined && (
         <Viewer
           entries={viewing.entries}
           index={viewing.index}
-          palette={palette}
           onClose={() => setViewing(undefined)}
           onIndex={(index) => setViewing((held) => (held === undefined ? held : { ...held, index }))}
         />
@@ -99,13 +144,33 @@ export const ChatPane = ({
 }
 
 const styles = StyleSheet.create({
-  pane: { flex: 1 },
-  // the reading measure (COLUMN): the bars run full bleed, their content
-  // centers with the feed — one column to follow on any width
-  header: { borderBottomWidth: 1 },
-  headerInner: { width: "100%", maxWidth: COLUMN, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
-  name: { fontSize: 15, fontWeight: "600", maxWidth: 300 },
+  fill: { flex: 1, backgroundColor: color.ground },
+  feedHost: { flex: 1 },
   feed: { flex: 1 },
-  feedInner: { width: "100%", maxWidth: COLUMN, alignSelf: "center", paddingVertical: 10 },
-  teaching: { width: "100%", maxWidth: COLUMN, alignSelf: "center", fontSize: 12, paddingHorizontal: 14, paddingVertical: 6 },
+  feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },
+  empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
+  emptyText: { color: color.inkMuted, fontSize: 14 },
+  jumpHost: { position: "absolute", left: 0, right: 0, alignItems: "center", pointerEvents: "box-none" },
+  // the composer's chrome grammar: a small lifted circle on the surface
+  jump: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: color.surface,
+    borderWidth: 1,
+    borderColor: color.border,
+    alignItems: "center",
+    justifyContent: "center",
+    boxShadow: `0 5px 16px ${color.shadowSoft}`,
+  },
+  notice: { backgroundColor: color.noticeBg, borderBottomWidth: 1, borderBottomColor: color.noticeEdge },
+  noticeText: {
+    width: "100%",
+    maxWidth: layout.contentMaxWidth,
+    alignSelf: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    color: color.noticeText,
+    fontSize: 13,
+  },
 })

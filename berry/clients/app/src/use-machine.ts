@@ -16,6 +16,13 @@ export type MachineHandle = Readonly<{
   lastFault: string | undefined
   teaching: string | undefined
   clearTeaching: () => void
+  /** The seat catalog, read off the tape's own `models` tree. */
+  models: readonly string[]
+  /** The seat answering now: the pinned name, else the operator's default. */
+  currentModel: string
+  /** Ask the machine to move its compute seat — the operator's words,
+   * the machine's own bind: the trace records the act. */
+  pickModel: (name: string) => void
   send: (text: string, attachments?: readonly Readonly<{ block: string; name?: string }>[]) => Promise<boolean>
   interrupt: () => Promise<void>
 }>
@@ -53,6 +60,43 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     return dispose
   }, [api, refresh])
 
+  // the seat catalog: the `models` tree stands on the tape; the glass
+  // reads it through the closure door and inverts the manifest so a
+  // pinned leaf resolves back to its name
+  const [seats, setSeats] = useState<Readonly<{ names: readonly string[]; byLeaf: Readonly<{ [hash: string]: string }> }>>({
+    names: [],
+    byLeaf: {},
+  })
+  const modelsRoot = page?.state.bindings["models"]
+  useEffect(() => {
+    if (modelsRoot === undefined) return
+    let stale = false
+    void api
+      .closure(modelsRoot)
+      .then((held) => {
+        if (stale) return
+        const root = held.records.find((record) => record.id === modelsRoot)
+        if (root === undefined || root.body.kind !== "data") return
+        for (const part of root.body.content) {
+          if (part.kind !== "json" || typeof part.value !== "object" || part.value === null || Array.isArray(part.value)) continue
+          const tree = (part.value as { tree?: unknown }).tree
+          if (typeof tree !== "object" || tree === null || Array.isArray(tree)) continue
+          const manifest = tree as { [name: string]: string }
+          setSeats({
+            names: Object.keys(manifest).sort(),
+            byLeaf: Object.fromEntries(Object.entries(manifest).map(([name, leaf]) => [leaf, name])),
+          })
+          return
+        }
+      })
+      .catch(() => undefined) // the bar shows the default seat; the next page retries
+    return () => {
+      stale = true
+    }
+  }, [api, modelsRoot])
+  const pinned = page?.state.config.model
+  const currentModel = pinned !== undefined ? (seats.byLeaf[pinned] ?? pinned.replace("sha256:", "").slice(0, 8)) : (page?.model ?? "…")
+
   const teach = (error: unknown): void => {
     setTeaching(error instanceof FaultError ? error.message : String(error))
   }
@@ -64,6 +108,11 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     lastFault,
     teaching,
     clearTeaching: () => setTeaching(undefined),
+    models: seats.names,
+    currentModel,
+    pickModel: (name) => {
+      void api.send(`bind model models/${name}`).catch((error: unknown) => teach(error))
+    },
     send: async (text, attachments) => {
       try {
         await api.send(text, attachments)

@@ -4,5 +4,6 @@ directories:
   output: release
 files:
   - main.cjs
+  - preload.cjs
   - renderer/**
 afterPack: ./after-pack.cjs

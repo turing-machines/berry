@@ -1,4 +1,4 @@
-import type { BlobReceipt, TracePage, WireFault } from "../../../server/wire.ts"
+import type { BlobReceipt, ClosurePage, TracePage, WireFault } from "../../../server/wire.ts"
 
 /** The client's side of the door: plain JSON over fetch; every non-2xx is
  * the one fault envelope, rethrown as a Fault the UI can teach with. */
@@ -45,6 +45,12 @@ export class Api {
 
   trace(): Promise<TracePage> {
     return this.call("/trace") as Promise<TracePage>
+  }
+
+  /** The reach of one landed root — how the glass reads standing trees
+   * (the model catalog) without a second door. */
+  closure(root: string): Promise<ClosurePage> {
+    return this.call(`/closure?root=${encodeURIComponent(root)}`) as Promise<ClosurePage>
   }
 
   /** The blob door's write side: the browser streams the file's body —
