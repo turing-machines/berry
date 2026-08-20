@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative, sep } from "node:path"
 import { FileBytes, FileTape } from "./adapters/file-storage.ts"
-import type { BlockReader } from "./processor/fold.ts"
-import { Processor } from "./processor/processor.ts"
+import type { BlockReader } from "./tape/closure.ts"
+import { Processor, restOf } from "./processor/processor.ts"
 import { Port } from "./world/port.ts"
 import { DISK_REGISTER, WORKSPACE_DIR, mirrorRing, mountDisk, provisionDisk, remounting, restoringBytes, ringFallback } from "./world/disk.ts"
 import { loadDotEnv } from "./infra/env.ts"
@@ -12,8 +12,8 @@ import { switchboard } from "./adapters/switchboard.ts"
 import type { ToolWire } from "./processor/instructions.ts"
 import { readToolWires } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
-import { isKeyName } from "./tape/sign.ts"
-import { peerIdentity } from "./world/peer.ts"
+import { DELIVER_WIRE, PEERS_REGISTER, peerDeliver, peerIdentity, peerReturn, rosterOf, rosterRemounting, rosterTree } from "./world/peer.ts"
+import type { PeerSeat } from "./world/peer.ts"
 import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
 import { WEB_SEARCH_WIRE, serperSearch } from "./adapters/serper.ts"
 import { INLINE_LIMIT, RUN_WIRE, computerRun, sealedEnv } from "./world/computer.ts"
@@ -34,8 +34,8 @@ const log = logOf("berry")
  *   npx tsx berry/main.ts
  *
  *   BERRY_DIR     the machine's directory   (default: berry/.berry —
- *                 the tape, the plane, the peer key AND the disk: one
- *                 directory is one machine)
+ *                 the tape, the plane, the peer key, the roster AND the
+ *                 disk: one directory is one machine)
  *   BERRY_SEED    the boot image a new machine's disk is born from
  *                 (default: berry/seed)
  *   BERRY_MODEL   catalog model name        (default: gpt-4o-mini)
@@ -43,7 +43,9 @@ const log = logOf("berry")
  *   BERRY_BIND    bind address              (default: 127.0.0.1; 0.0.0.0 opens the LAN)
  *   BERRY_ORIGINS comma-separated extra allowed Origin values
  *   BERRY_BUDGET  cycles per slice before the supervisor cuts (default: 64)
- *   BERRY_PEERS   comma-separated trusted machine names (ed25519:<64 hex>)
+ *   (the roster — the machines this one knows, by name and place — is
+ *    the file peers.json beside the tape, read live: `peer.ts add`
+ *    takes effect at once; never an env)
  *   BERRY_WORKSPACE  the computer's working directory (default: the
  *                 machine's own disk/workspace — the ring as a MOUNTED
  *                 sub-partition; the partition root is the operator's)
@@ -65,16 +67,12 @@ const port = Number(process.env["BERRY_PORT"] ?? 8787)
 const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
 const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) => held !== "")
 const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
-const peers = (process.env["BERRY_PEERS"] ?? "")
-  .split(",")
-  .map((held) => held.trim())
-  .filter((held) => held !== "")
-  .filter((held) => {
-    // a roster entry IS a machine's name — a misspelled one never matches
-    // a signature's key, so it is refused here, loudly, not silently
-    if (!isKeyName(held)) log.warn("peer_name_invalid", { observed: held.slice(0, 24), expected: "ed25519:<64 hex> — the name `peer.ts id` prints" })
-    return isKeyName(held)
-  })
+// the machine's own name among machines, minted at first power-on and
+// living beside the tape — hand it to a peer's roster; and the ROSTER:
+// the machines this one knows (peers.json beside the tape), read LIVE —
+// the first reading is now, and a malformed roster refuses the boot
+const identity = peerIdentity(dir)
+const roster = rosterOf(dir)
 const spawnWatchMs = Number(process.env["BERRY_SPAWN_WATCH_MS"] ?? 1000)
 const runMs = Number(process.env["BERRY_RUN_MS"] ?? 120_000)
 const httpMs = Number(process.env["BERRY_HTTP_MS"] ?? 30_000)
@@ -129,7 +127,11 @@ let processes: Processes
 // a daemon moves the shared filesystem in ANSWER to a gesture (an MCP
 // screenshot lands after the stdin that asked), so each of these
 // refreshes the partition's closure with its own outcome
-const ringed = (handler: Handler): Handler => remounting(handler, diskDir, bytes)
+const ringed = (handler: Handler): Handler => rosterRemounting(remounting(handler, diskDir, bytes), roster)
+
+// the peer road's seat: identity, roster, plane, ring, clocks — the
+// instrument and the return program read one
+const peerSeat: PeerSeat = { identity, roster, bytes, budgetMs: httpMs, ...(ringPath === undefined ? {} : { ring: ringPath }) }
 
 // resident instruments: the wire lives WITH its handler — control rides
 // the code, never the partition. The ring is content, writable by any
@@ -151,6 +153,9 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
   // over what the machine already hands a handler
   { wire: SWITCH_WIRE, seat: () => monitorSwitch },
   { wire: SEND_WIRE, seat: () => monitorSend },
+  // the peer road (§8): deliver an input to another machine by name —
+  // the port's own act on a far tape, a world instrument like run
+  { wire: DELIVER_WIRE, seat: () => ringed(peerDeliver(peerSeat)) },
   // the computer (§8): the host as a device of the world. The workspace
   // IS the partition — one filesystem as the shared memory of both
   // machines (the ring: a program writes a file, the remount rides the
@@ -212,7 +217,9 @@ const seatOf = (name: string): Model | undefined => {
 const model = switchboard({ pin: () => processor.state().registers.model, read, fallback, seat: seatOf })
 // the monitor's rest program rides beside the budget: a called context's
 // rest returns to its caller — the debt along the Wheeler edge (§13)
-processor = new Processor(tape, model, table, budget, monitorReturn, { tap: (fault, detail) => log.warn(fault, detail) })
+// …and a turn a peer's word woke that rests without answering returns
+// to that peer — the same debt over the federation edge (world/peer.ts)
+processor = new Processor(tape, model, table, budget, restOf(peerReturn(peerSeat), monitorReturn), { tap: (fault, detail) => log.warn(fault, detail) })
 const berryPort = new Port(processor)
 processes = new Processes({ port: berryPort, plane: bytes, inlineLimit })
 
@@ -226,6 +233,14 @@ console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the mo
 const seats = treeOf(Object.fromEntries([...catalog.models.keys()].map((name) => [name, name])))
 berryPort.land(seats.drafts)
 processor.writeRegisters([{ name: "models", block: seats.root }])
+
+// the roster lands as a partition too: `load peers` lists the machines
+// this one knows, `deliver { to: <name> }` speaks to one — the file beside
+// the tape stays the truth (the door admits by it), the register is sight,
+// refreshed with every gesture that looks at the ring
+const known = rosterTree(roster())
+berryPort.land(known.drafts)
+processor.writeRegisters([{ name: PEERS_REGISTER, block: known.root }])
 
 // power-on reconciles the standing sessions the way recovery reconciles
 // the pairs (init's respawn): each power death is recorded in the exit
@@ -249,10 +264,7 @@ if (revived > 0) console.log(`revived ${revived} standing session(s) from the ta
 // debts settle without waiting for the first knock on the door
 void processor.settle().catch((error: unknown) => log.fault("settle_failed", { hint: String(error).slice(0, 300) }))
 
-// the machine's own name among machines: minted at first power-on,
-// living beside the tape — hand it to a peer's BERRY_PEERS
-const identity = peerIdentity(dir)
-console.log(`peer identity ${identity.name}`)
+console.log(`peer identity ${identity.name} — knows ${Object.keys(roster()).length} machine(s)`)
 
 const server = serve({
   processor,
@@ -262,7 +274,7 @@ const server = serve({
   model: modelName,
   line: identity.name, // the record line: the machine's birth identity (§5.13)
   origins,
-  peers,
+  roster, // the roster admits a signed bundle, live
   computer, // an attachment lands in the workspace as it delivers
   disk: diskDir, // GET /file serves a standing file by its disk/… path
 

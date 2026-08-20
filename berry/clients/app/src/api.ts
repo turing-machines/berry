@@ -1,4 +1,5 @@
-import type { BlobReceipt, ClosurePage, TracePage, WireFault } from "../../../server/wire.ts"
+import type { BlobReceipt, TracePage, WireDraft, WireFault } from "../../../server/wire.ts"
+import { recordsOfBundle } from "../../../server/wire.ts"
 
 /** The client's side of the door: plain JSON over fetch; every non-2xx is
  * the one fault envelope, rethrown as a Fault the UI can teach with. */
@@ -55,9 +56,12 @@ export class Api {
   }
 
   /** The reach of one landed root — how the glass reads standing trees
-   * (the model catalog) without a second door. */
-  closure(root: string): Promise<ClosurePage> {
-    return this.call(`/closure?root=${encodeURIComponent(root)}`) as Promise<ClosurePage>
+   * (the model catalog) without a second door: the bundle's record
+   * region, in tape order, the ROOT last. */
+  async closure(root: string): Promise<readonly WireDraft[]> {
+    const res = await fetch(`${this.base}/closure?root=${encodeURIComponent(root)}`)
+    if (!res.ok) await this.unwrap(res)
+    return recordsOfBundle(await res.text())
   }
 
   /** The blob door's write side: the browser streams the file's body —

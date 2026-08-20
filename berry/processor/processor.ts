@@ -2,7 +2,8 @@ import type { Hash, Json } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Completion, Draft } from "../tape/block.ts"
 import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, pairOf } from "../tape/block.ts"
-import type { BlockReader, Chain, State } from "./fold.ts"
+import type { BlockReader } from "../tape/closure.ts"
+import type { Chain, State } from "./fold.ts"
 import { advanceFold, burnOf, chainOf, freshFold, readerOf, unansweredTrap } from "./fold.ts"
 import { compile, walkWindow } from "./compile.ts"
 import type { Handler, HandlerOutcome, RegisterWrite } from "./instructions.ts"
@@ -45,9 +46,21 @@ class TurnAborted extends Error {}
  * off its end. It derives from what the machine already shows and
  * returns one commit's worth of drafts and register writes; undefined
  * is true rest. The machine knows nothing of its reasons. */
-export type RestProgram = (
-  view: Readonly<{ read: BlockReader; registers: Registers; chain: Chain }>,
-) => Readonly<{ appends: readonly Draft[]; writes?: readonly RegisterWrite[] }> | undefined
+export type RestAct = Readonly<{ appends: readonly Draft[]; writes?: readonly RegisterWrite[] }>
+export type RestProgram = (view: Readonly<{ read: BlockReader; registers: Registers; chain: Chain }>) => RestAct | undefined | Promise<RestAct | undefined>
+
+/** Several rest programs, one seam: the first that rules the rest
+ * unearned acts; its commit changes what the next look derives, so the
+ * others get their look then. */
+export const restOf =
+  (...programs: readonly RestProgram[]): RestProgram =>
+  async (view) => {
+    for (const program of programs) {
+      const act = await program(view)
+      if (act !== undefined) return act
+    }
+    return undefined
+  }
 
 export class Processor {
   private readonly tape: Tape
@@ -324,7 +337,7 @@ export class Processor {
           // the supervisor's end-of-task look: a seated rest program may
           // rule the rest unearned and act once — its commit changes what
           // the next look derives, so a fire cannot repeat itself
-          const act = this.rest?.({ read: this.read, registers: this.registers, chain: state.chain })
+          const act = await this.rest?.({ read: this.read, registers: this.registers, chain: state.chain })
           if (act === undefined) return
           this.commit(act.appends, { tip: state.chain.tip })
           this.writeRegisters(act.writes ?? [])

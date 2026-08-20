@@ -2,12 +2,15 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } f
 import { join } from "node:path"
 import { mintHash } from "../tape/hash.ts"
 import type { Hash } from "../tape/hash.ts"
+import { isJsonRecord } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import type { Processor } from "../processor/processor.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { Handler } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
-import type { Draft } from "../tape/block.ts"
-import { manifestOf, recordOfContent } from "../tape/block.ts"
+import type { Computer } from "./computer.ts"
+import type { Block, Content, Draft } from "../tape/block.ts"
+import { manifestOf, plainSegment, recordOfContent, textOfBody } from "../tape/block.ts"
 import { treeDrafts } from "./tree.ts"
 
 /**
@@ -38,6 +41,62 @@ export const WORKSPACE_DIR = "workspace"
  * door places on arrival lands HERE — the workspace root stays the
  * programs' own ground, never littered by the mail. */
 export const UPLOADS_DIR = "uploads"
+
+/** The names an input gives its attached blocks: the json part carrying
+ * { attachments: { address: name } } — wherever it stands in the content
+ * (a peer's word leads with its speaker; the names ride after). */
+export const attachmentNames = (content: Content): Readonly<{ [address: string]: string }> => {
+  for (const part of content) {
+    if (part.kind !== "json" || !isJsonRecord(part.value)) continue
+    const held = part.value["attachments"]
+    if (isJsonRecord(held)) return Object.fromEntries(Object.entries(held).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+  }
+  return {}
+}
+
+const utf8 = new TextEncoder()
+
+/** A tree lands as a folder: leaves as files, payloads as files, subtrees
+ * as folders — the manifest's plain segments are the only names it takes. */
+const placeTree = (read: BlockReader, plane: Bytes, computer: Pick<Computer, "place">, dir: string, root: Block): void => {
+  for (const [name, address] of Object.entries(manifestOf(root.body) ?? {})) {
+    if (!plainSegment(name)) continue
+    const child = read(address as Hash)
+    if (child === undefined) continue
+    const path = `${dir}/${name}`
+    if (manifestOf(child.body) !== undefined) placeTree(read, plane, computer, path, child)
+    else if (child.body.kind === "bytes") {
+      if (plane.has(child.body.blob)) computer.place(path, plane.read(child.body.blob))
+    } else if (child.body.kind === "data") computer.place(path, utf8.encode(textOfBody(child.body)))
+  }
+}
+
+/**
+ * THE ATTACHMENT LAW, one spelling for every door: an input's NAMED
+ * blocks are workspace files from the moment the input arrives — a named
+ * payload lands at uploads/<name>, a named TREE lands as the folder
+ * uploads/<name>/… — BEFORE the input wakes the machine, so the model
+ * reaches for the very name the input's json spells and it is simply
+ * there (a live model reached for an attached video by its name on pure
+ * instinct and met "No such file"). ONE folder holds the mail (the
+ * workspace root stays the programs' own ground), and NAMES only
+ * (separators tamed, plain segments): a sha256 address is the language
+ * processor's memory, never the computer's. A nameless block stays
+ * tape-only; a payload the plane lacks writes nothing — the descriptor
+ * stands as its tombstone. The operator's composer and a peer's word
+ * place through here alike.
+ */
+export const placeAttachments = (read: BlockReader, plane: Bytes, computer: Pick<Computer, "place">, content: Content): void => {
+  for (const [address, spelled] of Object.entries(attachmentNames(content))) {
+    const name = spelled.replaceAll(/[/\\]/g, "_")
+    if (!plainSegment(name)) continue
+    const block = read(address as Hash)
+    if (block === undefined) continue
+    const path = `${UPLOADS_DIR}/${name}`
+    if (manifestOf(block.body) !== undefined) placeTree(read, plane, computer, path, block)
+    else if (block.body.kind === "bytes" && plane.has(block.body.blob)) computer.place(path, plane.read(block.body.blob))
+  }
+}
 
 /**
  * THE SEED LAW: the seed is the boot IMAGE — the primal declaration,

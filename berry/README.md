@@ -14,7 +14,12 @@ never atoms of the machine.
 - `ARCHITECTURE.md` — the canon: five organs, four corrections, the laws,
   the contract (§11), conformance (§12), the monitor roadmap (§13)
 - `tape/` — addresses and the one serializer; the append-only tape (memory
-  and file); the record format with its laws (exposure, the one parent rule)
+  and file); the record format with its laws (exposure, the one parent
+  rule); the closure — the unit of exchange as a graph over records (the
+  reach, its landing order, a bundle's one root, the tape edges); the
+  bundle — the closure's one byte form (record lines, an empty line, the
+  payloads led by their addresses), streamed through the door and kept
+  as a file alike
 - `processor/` — the core the contract freezes: the register file (volatile
   processor state), the chain fold (derived from the tape), the compiler
   (microcode), the trap table (instructions: bind · load · close), the
@@ -29,7 +34,9 @@ never atoms of the machine.
   official libraries; storage media (memory, file) live here too
 - `catalog/` — the model catalog: providers and model entries in YAML; keys
   stay in the environment variables the catalog names
-- `world/` — ports: the world writing onto the tape; trees and the disk
+- `world/` — ports: the world writing onto the tape; trees and the disk;
+  peers (identity, the roster, the word that names its speaker, the far
+  road of `send`)
 - `server/` — the door (§8): plain JSON HTTP for reads and writes, one
   WebSocket for notices that carry no data (a write lands, the client
   re-reads); `wire.ts` is the protocol's one spelling with zero imports
@@ -74,12 +81,48 @@ without its capability is not projected, and the diary says why.
 
 The unit of exchange is the closure (§8): a message is a closure with one
 root, a routine or document tree is a closure whose root is a tree record.
-Landing is quiet and idempotent.
+Landing is quiet and idempotent. A closure travels as a BUNDLE — its one
+byte form: record lines (leaves before roots), an empty line, then the
+payloads led by their addresses — the body of `POST /closure`, the
+answer of `GET /closure?root=`, and a file you can carry.
 
 ```sh
 npx tsx closure.ts land ./routines/research --send   # directory -> tape, root to the machine
-npx tsx closure.ts read sha256:… ./out               # reach of a root -> directory
+npx tsx closure.ts read sha256:… ./out               # a root's bundle -> directory (text leaves and payloads)
 ```
+
+## Peers
+
+A machine's directory holds its identity (`peer.key`, minted at first
+power-on — the public name `ed25519:<64 hex>` is the machine's name
+among machines) and its ROSTER (`peers.json` — the machines it knows,
+by name, with the place of each door when known). The roster is the
+operator's act, and the file is read live — `peer.ts add` takes effect
+at once: its names admit a signed bundle at the door, and it lands as
+the `peers` partition so the
+model can `load peers` and `deliver { to: <name>, input, blocks? }` —
+the port's own act on another machine's tape, a world instrument (the
+monitor's `send` mails a process here; nothing of it is this); `blocks`
+carries a file, a folder or a record along — its reach lands there under
+the same addresses, payloads across the plane, and a named one appears
+in the far workspace at `uploads/<name>`. A peer's word lands as an input leading with `{ peer: <its name> }` — the
+name the door verified against the signing key, readable where the
+words stand (the compile carries content, never provenance).
+
+```sh
+npx tsx peer.ts id                                     # this machine's name — hand it to the other side
+npx tsx peer.ts add ed25519:… --url http://host:8787   # know a machine and its door — admitted at once
+npx tsx peer.ts send ed25519:… "hello"                 # one signed word onto its tape, from the shell
+npx tsx peer.ts land ed25519:… sha256:…                # carry a closure (payloads included) onto its tape
+```
+
+A machine's word is answered by construction: a turn it woke that rests
+without delivering is returned to it by the machine (the return program
+over the federation edge — the last words, with every address they
+spell carried as a named file), and a return wakes no return. A name
+without a place may write here and cannot be written to — the symmetric
+link (a peer behind a wall receiving through a socket it opened) waits
+for its live tape.
 
 ## Server and client
 

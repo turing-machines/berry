@@ -368,7 +368,22 @@ collapse, so re-landing a tree costs exactly its changed path. The landing
 door admits STANDING DATA only — `data` records with world provenance, every
 parent already standing or landing earlier in the bundle, the whole bundle or
 nothing; a trace record enters only through its own gesture, so a forged step
-is unrepresentable at this door.
+is unrepresentable at this door. **The closure has ONE byte form — the
+bundle** (tape/bundle.ts): record lines in landing order, each the
+record's own canonical bytes so its address is the line's hash; one empty
+line; then every payload the sender's plane holds, in first-descriptor
+order, led by its address line and running exactly the size its
+descriptor claims. No header, no count, no manifest — identities from the
+lines, sizes from the descriptors, presence from the plane; a hole, a
+reorder, a flipped byte, a truncation or a trailing byte is undecodable,
+never a smaller bundle; a payload the plane lost travels as its absence
+and stands as a tombstone. The same bytes are the body of the landing
+verb, the answer of the reading verb (roots last, so a closure read back
+ends at its root), a file on a flash drive and a relay's forward (one
+signed root put on top, the rest passing through) — and they stream: the
+plane pours each payload FIRST, hash-verified against its descriptor,
+then the records land whole, and a video never stands whole in memory on
+either side.
 
 **The byte plane has a door.** A payload enters as raw bytes with its
 media type: the plane writes FIRST and the descriptor (`bytes` — blob,
@@ -499,7 +514,56 @@ its causal past). The signature is a record like any other — inert on
 the tape, forwardable, verifiable by a program later — never authority:
 admission is the whole proof-moment, and past the door provenance stays
 what the port knew. What a peer may never land is what nobody may — a
-trace record enters only through its own gesture.
+trace record enters only through its own gesture. A PEER'S WORD NAMES
+ITS SPEAKER: its content leads with `{ peer: <name> }`, spelled by the
+sender (the bundle lands verbatim) and checked at the door against the
+very key that signed the root — the compile carries content, never
+provenance, so a name that rode only in provenance would be a name
+nobody could read; the model and the glass read who spoke where the
+words stand, as a standing program's words say `{ process }`. THE
+ROSTER — the machines this one knows — is data beside the tape, never
+on it (`peers.json`: name → place; the name is identity, the place a
+separate fact, and a machine behind a wall has a name and no place):
+knowing is the operator's act, because a roster the model could re-bind
+would let one peer's word introduce another; the file is read LIVE — its
+names are the door's admission at every bundle, and it lands as the
+`peers` partition for the model to read, refreshed with every gesture.
+The model's road to a machine is `deliver { to: ed25519:…, input }` —
+the port's own act (deliver: an input lands, the write is the
+activation) performed on another machine's tape through its door, a
+world instrument like run and never the monitor's (the post mails a
+process image HERE; nothing of that mechanism is this one): the input
+composed here, led by the far edge the sender reads off that door,
+wearing this machine's name, signed at the root, landed through the far
+door's one verb — one-way, the ack is the pair, and the reply arrives as
+an input naming its peer. What it CARRIES travels first, the way the
+shell road lands a closure: the blocks it names (a file, a folder, a
+record — by name, path or address; standing material only, a trace
+record never travels) go as their reach in landing order, payloads
+across the plane before the descriptors, ONE bundle under the signed
+root — the same records under the same addresses there, re-carrying
+costing exactly the changed path — and the word names them as typed
+parts, so THE ATTACHMENT LAW holds whichever door an input came
+through: a named payload stands in the far workspace at uploads/<name>,
+a named tree as the folder uploads/<name>/, before the machine wakes. **A machine's word is answered by
+construction — the return program over the federation edge** (§13's
+debt along the Wheeler edge, performed between machines): a turn that a
+peer's word woke and that RESTS — a halt, no deliver to that peer — is
+returned to it by the machine, its last words travelling as that peer's
+input leading with `{ peer, returned: <the word it answers> }`, every
+address the words spell carried along as a named block; the
+discriminator is structural and derived from the tape alone (the turn's
+drawn inputs hold a peer's word that is not itself a return; its results
+show no deliver to that peer), a RETURN WAKES NO RETURN, so an exchange
+terminates — ask, answer, rest — and the courtesy loop is
+unrepresentable; the act stands on the chain as the machine's own output
+(`policy`, world provenance) naming what returned where, so a fire
+cannot repeat through power-off. The class this kills was measured live
+twice: a seat answered a machine's question with a halt to its own
+operator, and the asker waited forever — the very class the monitor's
+return program kills for a called context. What waits for its live tape
+is the symmetric link: a peer behind a wall receiving through a socket
+it opened.
 
 **The port is the trust boundary.** Content addressing gives the tape integrity
 — bytes match their address — and deliberately nothing more: `provenance` is a
@@ -709,8 +773,11 @@ old log stands aside whole as cold storage (Atlas's drum beside the
 core); deleting it is the death of a key — a human act behind the floor.
 The disk needs no pinning to survive: every power-on re-mounts it from
 the filesystem, so its records re-land for free; what else should
-outlive the cold belongs to the disk or to an explicit pin. History's
-order is the roadmap's order: the bare machine is 1936–1951; the resident
-monitor (1955) and time-sharing (1961–64) arrive as one organ over it —
-reading the same tape, switching the same one register file, adding zero
-record kinds to the medium.
+outlive the cold belongs to the disk or to an explicit pin. The rest seam holds
+more than one program: the return over the federation edge (§8 — a turn
+a peer's word woke, resting unanswered, returns to that peer) looks
+first, the called context's return second; each fire is a commit that
+changes the next look. History's order is the roadmap's order: the bare
+machine is 1936–1951; the resident monitor (1955) and time-sharing
+(1961–64) arrive as one organ over it — reading the same tape, switching
+the same one register file, adding zero record kinds to the medium.

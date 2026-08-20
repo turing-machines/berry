@@ -77,9 +77,9 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     let stale = false
     void api
       .closure(modelsRoot)
-      .then((held) => {
+      .then((records) => {
         if (stale) return
-        const root = held.records.find((record) => record.id === modelsRoot)
+        const root = records[records.length - 1] // the closure read back ends at its root
         if (root === undefined || root.body.kind !== "data") return
         for (const part of root.body.content) {
           const manifest = part.kind === "json" ? (recordOf(recordOf(part.value)?.["tree"]) as { [name: string]: string } | undefined) : undefined

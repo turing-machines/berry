@@ -2,7 +2,7 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord, readHashText } from "../tape/hash.ts"
 import type { Content, Draft, Name, Provenance } from "../tape/block.ts"
 import { contentOfBody, draftOf, idOf, manifestOf, pairOf } from "../tape/block.ts"
-import type { BlockReader } from "./fold.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
 import { isPin } from "./registers.ts"
 

@@ -16,7 +16,17 @@ export type BubbleSegment =
   | (Readonly<{ kind: "media" }> & MediaRef)
 
 export type FeedItem =
-  | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; segments: readonly BubbleSegment[]; pending?: boolean; warn?: string }>
+  | Readonly<{
+      kind: "bubble"
+      id: string
+      side: "user" | "assistant"
+      segments: readonly BubbleSegment[]
+      pending?: boolean
+      warn?: string
+      /** Another machine's word: the name its leading { peer } spells —
+       * the glass captions the bubble, the way the model reads who spoke. */
+      from?: string
+    }>
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   | Readonly<{ kind: "chip"; id: string; label: string }>
 
@@ -113,12 +123,17 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       const words: string[] = []
       const blocks: string[] = []
       let names: Readonly<{ [address: string]: string }> = {}
+      let from: string | undefined
       for (const part of body.content) {
         if (part.kind === "text") words.push(part.text)
         else if (part.kind === "json") {
-          const carried = recordOf(recordOf(part.value)?.["attachments"])
+          const record = recordOf(part.value)
+          const carried = recordOf(record?.["attachments"])
+          const speaker = record?.["peer"]
           if (carried !== undefined) {
             names = { ...names, ...(carried as { readonly [address: string]: string }) }
+          } else if (typeof speaker === "string" && from === undefined) {
+            from = speaker // a peer's word names its speaker: a caption, not prose
           } else {
             words.push(proseOfJson(part.value))
           }
@@ -128,7 +143,13 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         ...(words.length === 0 ? [] : [{ kind: "text" as const, text: words.join("\n") }]),
         ...blocks.map((held) => ({ kind: "media" as const, block: held, ...(names[held] === undefined ? {} : { name: names[held] }) })),
       ]
-      out.push({ kind: "bubble", id: block.id, side: "user", segments, pending: queued.has(block.id) })
+      out.push({ kind: "bubble", id: block.id, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }) })
+    } else if (body.kind === "output" && body.completion.stop === "policy" && block.provenance === "world") {
+      // the machine's own act on the chain: a turn a peer woke came to
+      // rest and its words returned to that peer (the return program)
+      const returned = recordOf(body.completion.content.find((part) => part.kind === "json")?.kind === "json" ? (body.completion.content.find((part) => part.kind === "json") as { value: unknown }).value : undefined)?.["returned"]
+      const names = Array.isArray(returned) ? returned.map((held) => recordOf(held)?.["to"]).filter((held): held is string => typeof held === "string") : []
+      out.push({ kind: "chip", id: block.id, label: `returned to ${names.map((name) => (name.length > 24 ? `${name.slice(0, 20)}…` : name)).join(", ")}` })
     } else if (body.kind === "output") {
       const completion = body.completion
       const segments = segmentsOf(completion.content, served)

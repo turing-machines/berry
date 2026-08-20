@@ -6,16 +6,17 @@ import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import type { Hash } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
+import { draftOf, idOf } from "../tape/block.ts"
 import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Processor } from "../processor/processor.ts"
-import { reach } from "../processor/fold.ts"
+import { reach } from "../tape/closure.ts"
 import { Port } from "../world/port.ts"
 import { restoringBytes } from "../world/disk.ts"
 import { readTree, treeDrafts } from "../world/tree.ts"
 import { WatchableTape } from "../server/watch.ts"
 import { serve } from "../server/server.ts"
-import type { ClosurePage } from "../server/wire.ts"
+import { decodeBundle, encodeBundle } from "../tape/bundle.ts"
 
 /**
  * The closure road (§8): the unit of exchange in, the reach back out —
@@ -91,31 +92,34 @@ test("the closure doors — a bundle lands whole or not at all; the reach comes 
   })
   try {
     const { root, drafts } = treeDrafts(dir)
-    const landed = await fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records: drafts }) })
+    const landed = await fetch(`${base}/closure`, { method: "POST", body: await encodeBundle(drafts) })
     assert.equal(landed.status, 201)
     const { landed: ids } = (await landed.json()) as { landed: string[] }
     assert.equal(ids.length, drafts.length)
     assert.equal(ids[ids.length - 1], root as string) // roots land last
 
-    const page = (await (await fetch(`${base}/closure?root=${encodeURIComponent(root as string)}`)).json()) as ClosurePage
+    const page = await decodeBundle(new Uint8Array(await (await fetch(`${base}/closure?root=${encodeURIComponent(root as string)}`)).arrayBuffer()))
     assert.equal(page.records.length, drafts.length)
-    const byId = new Map(page.records.map((block) => [block.id, block]))
+    const byId = new Map(page.records.map((draft) => [idOf(draft) as string, { id: idOf(draft), ...draft }]))
     assert.deepEqual(readTree((hash) => byId.get(hash as string) as never, root as Hash), readTree(processor.read, root))
+    assert.equal(idOf(page.records[page.records.length - 1] as Draft), root) // the closure read back ends at its root
 
-    // atomicity: one junk record refuses the whole bundle — nothing lands
+    // atomicity: one junk line refuses the whole bundle — nothing lands;
+    // the form is the records' own canonical bytes, so junk is undecodable
     const before = [...tape.scan()].length
-    const refused = await fetch(`${base}/closure`, {
-      method: "POST",
-      body: JSON.stringify({
-        records: [
-          { parents: [], body: { kind: "data", content: [{ kind: "text", text: "fine" }] }, provenance: "world" },
-          { parents: ["not-an-address"], body: { kind: "junk" }, provenance: "world" },
-        ],
-      }),
-    })
+    const fine = await encodeBundle([draftOf({ kind: "data", content: [{ kind: "text", text: "fine" }] }, "world")])
+    const junk = new TextEncoder().encode('{"parents":["not-an-address"],"body":{"kind":"junk"},"provenance":"world"}\n\n')
+    const torn = new Uint8Array(fine.length - 1 + junk.length) // the fine record, then the junk line in its place
+    torn.set(fine.subarray(0, fine.length - 1), 0)
+    torn.set(junk, fine.length - 1)
+    const refused = await fetch(`${base}/closure`, { method: "POST", body: torn })
     assert.equal(refused.status, 400)
     assert.match(String(((await refused.json()) as { fault: { hint?: string } }).fault.hint), /nothing landed/)
     assert.equal([...tape.scan()].length, before)
+    // a non-canonical line — the same record, a stray space — is not a record line
+    const spaced = new TextEncoder().encode('{"parents": [],"body":{"kind":"data","content":[]},"provenance":"world"}\n\n')
+    const loose = await fetch(`${base}/closure`, { method: "POST", body: spaced })
+    assert.equal(((await loose.json()) as { fault: { code: string } }).fault.code, "bundle_undecodable")
 
     const lost = await fetch(`${base}/closure?root=sha256:${"9".repeat(64)}`)
     assert.equal(lost.status, 404)
@@ -135,16 +139,16 @@ test("the closure door is not a forge — trace records, foreign provenance and 
   })
   try {
     const before = [...tape.scan()].length
-    const post = (records: unknown[]) => fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records }) })
+    const post = async (records: readonly Draft[]) => fetch(`${base}/closure`, { method: "POST", body: await encodeBundle(records) })
     // a forged trace record: an input smuggled through the data door
-    const forged = await post([{ parents: [], body: { kind: "input", content: [{ kind: "text", text: "smuggled" }] }, provenance: "world" }])
+    const forged = await post([draftOf({ kind: "input", content: [{ kind: "text", text: "smuggled" }] }, "world")])
     assert.equal(forged.status, 400)
     assert.equal(((await forged.json()) as { fault: { code: string } }).fault.code, "closure_forbidden")
     // a spoofed author: standing data claiming the model spoke
-    const spoofed = await post([{ parents: [], body: { kind: "data", content: [{ kind: "text", text: "x" }] }, provenance: "model" }])
+    const spoofed = await post([draftOf({ kind: "data", content: [{ kind: "text", text: "x" }] }, "model")])
     assert.equal(((await spoofed.json()) as { fault: { code: string } }).fault.code, "closure_forbidden")
     // a broken bundle: a parent that neither stands nor lands earlier
-    const broken = await post([{ parents: ["sha256:" + "7".repeat(64)], body: { kind: "data", content: [] }, provenance: "world" }])
+    const broken = await post([draftOf({ kind: "data", content: [] }, "world", ("sha256:" + "7".repeat(64)) as Hash)])
     assert.equal(((await broken.json()) as { fault: { code: string } }).fault.code, "closure_broken")
     assert.equal([...tape.scan()].length, before) // nothing landed through any refusal
   } finally {

@@ -1,7 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
 import { textOfBody } from "../tape/block.ts"
-import type { BlockReader } from "../processor/fold.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import { logOf } from "../infra/log.ts"

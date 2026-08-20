@@ -79,8 +79,23 @@ export type TracePage = Readonly<{
  * block minus its id, the same law the tape's own Draft spells. */
 export type WireDraft = Omit<WireBlock, "id">
 
-/** A closure read back: the reach of one root, in tape order. */
-export type ClosurePage = Readonly<{ root: string; records: readonly WireBlock[] }>
+/** The closure's one byte form (tape/bundle.ts): record lines in
+ * landing order, an empty line, then payloads each led by its address
+ * line — the body of POST /closure and the answer of GET /closure alike. */
+export const BUNDLE_TYPE = "application/x-berry-bundle"
+
+/** The record region of a bundle read as text — what a glass needs of a
+ * standing tree (the closure read back ends at its ROOT: the reach in
+ * tape order lands roots last). Payload bytes, if any, follow the empty
+ * line and are not records. */
+export const recordsOfBundle = (text: string): readonly WireDraft[] => {
+  const end = text.indexOf("\n\n")
+  const region = end === -1 ? text : text.slice(0, end)
+  return region
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as WireDraft)
+}
 
 /** The blob door's receipt (§3): the payload stands on the plane, the
  * descriptor on the tape — reference the descriptor from an input. */

@@ -60,6 +60,11 @@ export const FeedRow = ({
     const entries = entriesOf(media, descriptors, blob)
     return (
       <View style={[styles.stackUser, item.pending === true && styles.pending]}>
+        {item.from !== undefined && (
+          <Text style={styles.fromCaption} numberOfLines={1}>
+            {shortName(item.from)}
+          </Text>
+        )}
         {entries.length > 0 && <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />}
         {words.map((part, at) => (
           <View key={at} style={styles.bubbleUser}>
@@ -99,9 +104,14 @@ export const FeedRow = ({
   )
 }
 
+/** A machine's name for the eye: the algorithm and the first hex of the
+ * key — enough to tell two peers apart, never the whole 72 characters. */
+const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)
+
 const styles = StyleSheet.create({
   // the legacy's stacks, measure for measure
   stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
+  fromCaption: { fontFamily: font.mono, fontSize: 11, color: color.inkMuted, marginRight: 4 },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
   pending: { opacity: 0.6 },
   bubbleUser: {

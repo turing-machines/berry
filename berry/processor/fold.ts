@@ -2,6 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Name } from "../tape/block.ts"
 import { callsOf, decodeBlock, recordOfContent } from "../tape/block.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
 
 /**
@@ -24,8 +25,6 @@ export type State = Readonly<{
   chain: Chain
   registers: Registers
 }>
-
-export type BlockReader = (hash: Hash) => Block | undefined
 
 /** The decode memo's bound: enough for any working window; misses re-decode. */
 const DECODED = 4096
@@ -167,29 +166,14 @@ export const burnOf = (read: BlockReader, chain: Chain): number => {
     const block = read(cursor)
     if (block === undefined) break
     if (block.body.kind === "output") {
-      const stop = block.body.completion.stop
-      if (stop === "halt") break
-      if (stop === "watchdog" && block.provenance === "processor") break
+      // a halt, or the machine's own output — a cut, a return: the turn
+      // ended there, and the machine's acts are never the seat's cycles
+      if (block.body.completion.stop === "halt" || block.provenance !== "model") break
       cycles += 1
     }
     cursor = block.parents[0]
   }
   return cycles
-}
-
-/** The reach (§2.1): the transitive closure of one root — every record
- * its subgraph holds. The unit of exchange reads and lands by this set. */
-export const reach = (read: BlockReader, root: Hash): ReadonlySet<Hash> => {
-  const held = new Set<Hash>()
-  const queue: Hash[] = [root]
-  while (queue.length > 0) {
-    const cursor = queue.pop() as Hash
-    if (held.has(cursor)) continue
-    held.add(cursor)
-    const block = read(cursor)
-    if (block !== undefined) for (const parent of block.parents) queue.push(parent)
-  }
-  return held
 }
 
 /**

@@ -5,7 +5,7 @@ import { mintHash } from "../tape/hash.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf, manifestOf, plainSegment, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import type { BlockReader } from "../processor/fold.ts"
+import type { BlockReader } from "../tape/closure.ts"
 
 /**
  * Trees over the tape — the one manifest convention. A tree is a standing
