@@ -3,7 +3,7 @@ import type { Tape } from "../tape/tape.ts"
 import type { Block, Completion, Content, Draft } from "../tape/block.ts"
 import { decodeBlock, draftOf, encodeDraft, pairOf } from "../tape/block.ts"
 import type { BlockReader, Chain, State } from "./fold.ts"
-import { burnOf, foldChain, readerOf, unansweredTrap } from "./fold.ts"
+import { advanceFold, burnOf, chainOf, freshFold, readerOf, unansweredTrap } from "./fold.ts"
 import { compile } from "./compile.ts"
 import type { Handler, RegisterWrite } from "./instructions.ts"
 import { failure, TRAP_TABLE } from "./instructions.ts"
@@ -56,8 +56,11 @@ export class Processor {
   readonly read: BlockReader
   /** The register file: volatile processor state, never a derivation. */
   private registers: Registers
-  /** Cache — erasable by law (§12.2): the fold is the chain's truth. */
-  private cached: Chain | undefined
+  /** The fold's checkpoint — erasable by law (§12.2): a fresh fold from
+   * zero derives the same chain, and a witness pins the two equal. Over
+   * an append-only medium the checkpoint never invalidates, so each look
+   * costs the new records alone. */
+  private fold = freshFold()
 
   /** The in-flight completion's lifetime — the console interrupt's handle. */
   private inflight: AbortController | undefined
@@ -117,15 +120,16 @@ export class Processor {
     for (const write of writes) writeRegister(this.registers, write.name, write.block, write.tools)
   }
 
-  /** The chain's facts, folded and cached, beside the live registers. */
+  /** The chain's facts, advanced to the tape's edge, beside the live
+   * registers — every look reads the whole tape's truth, whoever wrote. */
   state(): State {
-    if (this.cached === undefined) this.cached = foldChain(this.tape, this.read)
-    return { chain: this.cached, registers: this.registers }
+    advanceFold(this.tape, this.read, this.fold)
+    return { chain: chainOf(this.fold), registers: this.registers }
   }
 
   /** Erase every materialization; the next look refolds from the tape. */
   dropCaches(): void {
-    this.cached = undefined
+    this.fold = freshFold()
   }
 
   /**
@@ -145,7 +149,8 @@ export class Processor {
       const block = decodeBlock(id, bytes)
       if (block === undefined) throw new Error("machine: the one serializer produced an unreadable record")
       landed.push(block)
-      this.cached = undefined // the fold is the truth; the cache follows the tape
+      // no cache to drop: the checkpoint advances past this write on the
+      // next look — the fold follows the tape by construction
     }
     return landed
   }

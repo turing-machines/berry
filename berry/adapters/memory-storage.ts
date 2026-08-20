@@ -28,8 +28,8 @@ export class MemoryTape implements Tape {
     return verifyServed(hash, bytes)
   }
 
-  *scan(): Iterable<Hash> {
-    yield* this.order
+  scan(): readonly Hash[] {
+    return this.order
   }
 }
 

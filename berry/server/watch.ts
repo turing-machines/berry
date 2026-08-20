@@ -40,7 +40,7 @@ export class WatchableTape implements Tape {
     return this.inner.read(hash)
   }
 
-  scan(): Iterable<Hash> {
+  scan(): readonly Hash[] {
     return this.inner.scan()
   }
 }

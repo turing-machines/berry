@@ -76,6 +76,25 @@ test("§12.2 the chain refolds bit-for-bit — erase all materializations, fold 
   assert.deepEqual(foldChain(tape, readerOf(tape)), before)
 })
 
+test("§12.2 the checkpoint is lawful — the advancing fold equals the fresh refold at every step, direct appends included", async () => {
+  const { tape, processor, port } = rig([trap("load", { name: "nowhere" }), say("done"), say("later")])
+  const same = (): void => {
+    assert.deepEqual(processor.state().chain, foldChain(tape, readerOf(tape)))
+  }
+  same() // empty tape
+  port.deliver("go")
+  same() // queued, undrawn
+  await processor.settle()
+  same() // a settled trap pair and a halt
+  // writes that bypass the step — junk, a fork — meet the same derivation
+  tape.append(new TextEncoder().encode("not a record"))
+  tape.append(encodeDraft(draftOf({ kind: "output", completion: { stop: "halt", content: [] } }, "model")))
+  same()
+  port.deliver("again")
+  await processor.settle()
+  same()
+})
+
 test("§12.3 compilation is byte-identical — the same tip and registers compile to a byte-equal context, twice", async () => {
   const { processor, port } = rig([say("noted")])
   processor.writeRegisters([{ name: "notes", block: port.place("standing notes") }])

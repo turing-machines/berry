@@ -27,15 +27,33 @@ export type State = Readonly<{
 
 export type BlockReader = (hash: Hash) => Block | undefined
 
+/** The decode memo's bound: enough for any working window; misses re-decode. */
+const DECODED = 4096
+
+/** The reader memoizes decoded blocks freely: the bytes behind an address
+ * are immutable (§2.1), so a cached decode can never be wrong — only
+ * absent. Absence is never cached: an address unknown now may land later. */
 export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
+  const held = new Map<string, Block>()
   return (hash) => {
+    const hit = held.get(hash as string)
+    if (hit !== undefined) {
+      held.delete(hash as string) // recency rides the Map's insertion order
+      held.set(hash as string, hit)
+      return hit
+    }
     let bytes: Uint8Array
     try {
       bytes = tape.read(hash)
     } catch {
       return undefined
     }
-    return decodeBlock(hash, bytes)
+    const block = decodeBlock(hash, bytes)
+    if (block !== undefined) {
+      held.set(hash as string, block)
+      if (held.size > DECODED) held.delete(held.keys().next().value as string)
+    }
+    return block
   }
 }
 
@@ -47,53 +65,84 @@ const callOf = (read: BlockReader, resultCall: Hash): Readonly<{ tool: Name; arg
 }
 
 /**
- * One scan pass over the tape derives the chain whole. The first output
- * starts the chain; outputs and results extend it only from its edge — an
- * unchained or forked write is inert. An answered close-trap is the
- * terminal. Inputs not yet drawn into the trace are the queue; standing
- * data (kind "data") is inert until fetched — it never queues.
+ * The fold's checkpoint: how far the derivation has read and what it
+ * holds. Over an append-only medium a checkpoint never invalidates — the
+ * history behind `position` cannot change (§12.1) — so advancing costs
+ * O(new records), and the full refold from zero stays the proving
+ * derivation (§12.2): a witness pins the two equal at every step.
+ */
+export type FoldState = {
+  /** scan entries already folded — the checkpoint's place in tape order */
+  position: number
+  tip: Hash | undefined
+  status: "open" | "closed"
+  /** the world's undrawn words, in arrival order */
+  pending: Hash[]
+}
+
+export const freshFold = (): FoldState => ({ position: 0, tip: undefined, status: "open", pending: [] })
+
+/** The checkpoint's chain — the same shape the full fold derives. */
+export const chainOf = (state: FoldState): Chain => ({
+  ...(state.tip === undefined ? {} : { tip: state.tip }),
+  status: state.status,
+  inputQueue: [...state.pending],
+})
+
+/**
+ * The one fold law, advancing a checkpoint over the tape. The first
+ * output starts the chain; outputs and results extend it only from its
+ * edge — an unchained or forked write is inert. An answered close-trap
+ * is the terminal. Inputs not yet drawn into the trace are the queue;
+ * standing data (kind "data") is inert until fetched — it never queues.
+ * An edge points only at what is written (§3), so an input always
+ * precedes its consumer and the pending list is the whole consumable set.
  *
  * The fold reads and scans; the writing port is out of its type reach —
  * §10.1 confinement of the one := extends to every derivation.
  */
-export const foldChain = (tape: Pick<Tape, "scan">, read: BlockReader): Chain => {
-  let tip: Hash | undefined
-  let status: "open" | "closed" = "open"
-  const inputs: Hash[] = []
-  const consumed = new Set<string>()
-  for (const hash of tape.scan()) {
-    const block = read(hash)
+export const advanceFold = (tape: Pick<Tape, "scan">, read: BlockReader, state: FoldState): void => {
+  const order = tape.scan()
+  for (let at = state.position; at < order.length; at += 1) {
+    state.position = at + 1
+    const block = read(order[at] as Hash)
     if (block === undefined) continue
     const body = block.body
     if (body.kind === "input") {
-      inputs.push(block.id)
+      state.pending.push(block.id)
       continue
     }
     if (body.kind === "output" || body.kind === "result") {
       // the trajectory is the chain (§5): the first output is the base
       // case; after that a block extends the trace only from its edge
-      if (tip === undefined) {
+      if (state.tip === undefined) {
         if (body.kind !== "output") continue // a result cannot start a chain
-      } else if (block.parents[0] !== tip) {
+      } else if (block.parents[0] !== state.tip) {
         continue
       }
-      tip = block.id
+      state.tip = block.id
       // only an output draws inputs into the turn; a result's parents are
       // its call and data pins — they deliver nothing and consume nothing
-      if (body.kind === "output") for (const parent of block.parents) consumed.add(parent as string)
+      if (body.kind === "output" && state.pending.length > 0) {
+        const drawn = new Set(block.parents as readonly string[])
+        state.pending = state.pending.filter((id) => !drawn.has(id as string))
+      }
       if (body.kind === "result" && callOf(read, body.call)?.tool === "close") {
         // a fault teaches; it closes nothing — only a clean pair is the terminal
         const record = recordOfContent(body.content)
-        if (record === undefined || !("fault" in record)) status = "closed"
+        if (record === undefined || !("fault" in record)) state.status = "closed"
       }
     }
     // data and unknown kinds: inert (§3 forward compatibility)
   }
-  return {
-    ...(tip === undefined ? {} : { tip }),
-    status,
-    inputQueue: inputs.filter((id) => !consumed.has(id as string)),
-  }
+}
+
+/** The full derivation — a fresh checkpoint advanced over the whole tape:
+ * one spelling of the law, whichever road reads it. */
+export const foldChain = (tape: Pick<Tape, "scan">, read: BlockReader): Chain => {
+  const state = freshFold()
+  advanceFold(tape, read, state)
+  return chainOf(state)
 }
 
 /** The slice's burn (§13 budgets): model cycles since the turn's last

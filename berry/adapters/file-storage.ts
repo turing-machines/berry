@@ -1,4 +1,4 @@
-import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
@@ -6,7 +6,6 @@ import { mintHash, mintStream, textOfBytes } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import { verifyServed } from "../tape/tape.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import { MemoryTape } from "./memory-storage.ts"
 
 /** The durable medium: one log file for the tape, one file per payload for
  * the byte plane — both replayed and verified through the same laws. */
@@ -26,50 +25,74 @@ const syncDir = (dir: string): void => {
 /**
  * The durable tape: one log file, one record per line, each line being the
  * canonical text of the record itself — the log rides THE ONE SERIALIZER
- * (§12.8). Reopen replays every line through the same verifying reader.
- * Durability is §3's other half, the same promise the plane keeps: the
- * line fsyncs before append returns — THE TAPE ACTIVATES only what power
- * cannot un-write, and a referencing side that lost its line while the
- * payload survived would reference nothing.
+ * (§12.8). Durability is §3's other half, the same promise the plane
+ * keeps: the line fsyncs before append returns — THE TAPE ACTIVATES only
+ * what power cannot un-write, and a referencing side that lost its line
+ * while the payload survived would reference nothing.
+ *
+ * The process holds an INDEX, never the log: address → byte position,
+ * built by one boot scan and erasable by law (the log alone is the
+ * truth). Records read back from the file by position and re-verify at
+ * the port, so a tape of any length costs its index, not its bytes.
  */
 export class FileTape implements Tape {
-  private readonly memory = new MemoryTape()
-  private readonly seen = new Set<string>()
+  /** address → [offset, size] of the record's line in the log */
+  private readonly held = new Map<string, readonly [number, number]>()
+  private readonly order: Hash[] = []
+  private end = 0
   private readonly fd: number
+  private readonly readFd: number
 
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true })
     const path = join(dir, "tape.log")
     const standing = existsSync(path)
-    if (standing) {
-      const encode = new TextEncoder()
-      for (const line of readFileSync(path, "utf8").split("\n")) {
-        if (line === "") continue
-        this.seen.add(this.memory.append(encode.encode(line)) as string)
-      }
-    }
     this.fd = openSync(path, "a")
     if (!standing) syncDir(dir) // a fresh log's directory entry is durable before its first record
+    this.readFd = openSync(path, "r")
+    if (standing) {
+      // the boot scan: mint each line's address, keep its position, hold
+      // no bytes — a torn or duplicated line keeps its first standing
+      const log = readFileSync(path)
+      let start = 0
+      for (let at = 0; at <= log.length; at += 1) {
+        if (at !== log.length && log[at] !== 0x0a) continue
+        if (at > start) this.index(mintHash(log.subarray(start, at)), start, at - start)
+        start = at + 1
+      }
+      this.end = log.length
+    }
+  }
+
+  private index(hash: Hash, offset: number, size: number): void {
+    if (this.held.has(hash as string)) return // identical content collapses; the first line stands
+    this.held.set(hash as string, [offset, size])
+    this.order.push(hash)
   }
 
   append(bytes: Uint8Array): Hash {
     const line = textOfBytes(bytes)
     if (line.includes("\n")) throw new Error("tape: a record is one line")
-    const hash = this.memory.append(bytes)
-    if (!this.seen.has(hash as string)) {
-      this.seen.add(hash as string)
+    const hash = mintHash(bytes)
+    if (!this.held.has(hash as string)) {
       writeSync(this.fd, `${line}\n`)
       fsyncSync(this.fd)
+      this.index(hash, this.end, bytes.length)
+      this.end += bytes.length + 1
     }
     return hash
   }
 
   read(hash: Hash): Uint8Array {
-    return this.memory.read(hash)
+    const at = this.held.get(hash as string)
+    if (at === undefined) throw new Error(`tape: unknown address ${hash}`)
+    const bytes = new Uint8Array(at[1])
+    readSync(this.readFd, bytes, 0, at[1], at[0])
+    return verifyServed(hash, bytes)
   }
 
-  scan(): Iterable<Hash> {
-    return this.memory.scan()
+  scan(): readonly Hash[] {
+    return this.order
   }
 }
 

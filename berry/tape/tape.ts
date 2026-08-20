@@ -12,7 +12,10 @@ import { mintHash } from "./hash.ts"
 export interface Tape {
   append(bytes: Uint8Array): Hash
   read(hash: Hash): Uint8Array
-  scan(): Iterable<Hash>
+  /** The scan IS the order (§2.4: tape order is machine time), readable
+   * by position — the fold's checkpoint resumes from where it stood
+   * instead of re-walking history it already holds. */
+  scan(): readonly Hash[]
 }
 
 /** The read law, spelled at the port: wrong bytes cannot be served —
