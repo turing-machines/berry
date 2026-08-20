@@ -161,8 +161,20 @@ const bind: Handler = ({ read, registers, args }) => {
       expected: "a sha256:… address, a standing name, or a path through a tree (disk/system.md)",
     })
   }
-  if (read(bound) === undefined) {
+  const held = read(bound)
+  if (held === undefined) {
     return failure("block_unknown", { observed: bound })
+  }
+  // the one pin-specific write rule so far: the visibility cursor names a
+  // CHAIN block — the window walk ends where it stands, and a data block
+  // never meets the walk (the silent-unbounded-window class teaches
+  // instead). The day pins accrete more such rules, the write word
+  // splits by the mask's own criterion; one rule is a rule, not a word.
+  if (name === "after" && held.body.kind !== "output" && held.body.kind !== "result") {
+    return failure("after_not_on_chain", {
+      observed: held.body.kind,
+      hint: "after is the visibility cursor: it names a block of the chain (an output or a result); a data block never meets the window walk",
+    })
   }
   // the typed block part makes the pin a parent of the recorded result:
   // the exposure law carries the bound block into every closure by itself

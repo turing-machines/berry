@@ -247,6 +247,19 @@ test("the visibility cursor — the window begins after the block `after` names;
   assert.match(text, /second/)
 })
 
+test("the visibility cursor refuses to leave the chain — a data block would silently unbound the window", async () => {
+  const { tape, processor, port } = rig([
+    trap("bind", { name: "after", value: "notes" }),
+    say("taught"),
+  ])
+  const notes = port.place("standing data, not a chain block")
+  processor.writeRegisters([{ name: "notes", block: notes }])
+  port.deliver("try it")
+  await processor.settle()
+  assert.equal(processor.state().registers.after, undefined) // nothing moved
+  assert.match(String(resultsOf(processor, tape)[0]), /after_not_on_chain/) // the silence became a teaching
+})
+
 test("junk cannot crash the fold — raw bytes and unknown kinds read inert, the chain holds", async () => {
   const { tape, processor, port } = rig([say("fine")])
   port.deliver("go")
