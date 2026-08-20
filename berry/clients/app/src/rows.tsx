@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
+import type { MediaRef } from "./api.ts"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Gallery, entriesOf } from "./attachments.tsx"
 import type { FeedItem } from "./feed.ts"
@@ -73,7 +74,7 @@ export const FeedRow = ({
       </View>
     )
   }
-  const groups: (Readonly<{ kind: "text"; text: string }> | Readonly<{ kind: "media"; refs: Readonly<{ block: string; name?: string }>[] }>)[] = []
+  const groups: (Readonly<{ kind: "text"; text: string }> | Readonly<{ kind: "media"; refs: MediaRef[] }>)[] = []
   for (const segment of item.segments) {
     const last = groups[groups.length - 1]
     if (segment.kind === "media" && last !== undefined && last.kind === "media") last.refs.push(segment)

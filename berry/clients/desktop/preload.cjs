@@ -7,7 +7,6 @@ const { contextBridge, ipcRenderer } = require("electron")
 
 contextBridge.exposeInMainWorld("berryShell", {
   shell: "berry-desktop",
-  version: "1",
   // The glass HANDS its resolved appearance so the native window
   // chrome — the caption buttons on the hidden title bar — wears the
   // same sky as the page. Fire-and-forget.

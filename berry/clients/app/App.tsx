@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar"
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useEffect, useState } from "react"
+import { createElement, useCallback, useEffect, useState } from "react"
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
 import type { AttachmentEntry } from "./src/attachments.tsx"
@@ -13,7 +13,8 @@ import { settleWidth } from "./src/splitter.ts"
 import { DARK, LIGHT } from "./src/palette.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
 import { draftStore } from "./src/composer.tsx"
-import { DEFAULT_UI_STATE, loadUiState, rebindLine, saveUiState, type PaneJson, type UiState } from "./src/ui-state.ts"
+import { documentOf, useKeydown } from "./src/dom.ts"
+import { DEFAULT_UI_STATE, loadUiState, rebindLine, saveUiState, withPane, withoutPane, type PaneJson, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
 /**
@@ -60,7 +61,7 @@ export default function App() {
   // A pinned sky rides the root attribute; "system" removes it and the
   // media query decides (palette.ts states the resolution order).
   useEffect(() => {
-    const doc = (globalThis as { document?: Document }).document
+    const doc = documentOf()
     if (doc === undefined) return
     if (ui.theme === "system") doc.documentElement.removeAttribute("data-theme")
     else doc.documentElement.setAttribute("data-theme", ui.theme)
@@ -87,7 +88,7 @@ export default function App() {
 
   // the window's own header tells the same truth as the glass
   useEffect(() => {
-    const doc = (globalThis as { document?: Document }).document
+    const doc = documentOf()
     if (doc === undefined) return
     doc.title = `Berry — ${machine.currentModel}${machine.live ? "" : " · offline"}`
   }, [machine.currentModel, machine.live])
@@ -104,29 +105,21 @@ export default function App() {
   }, [line, ui.line])
 
   // ⌘/Ctrl+J toggles the dock, ⌘/Ctrl+, the settings (web).
-  useEffect(() => {
-    const doc = (globalThis as { document?: Document }).document
-    if (doc === undefined) return
-    const onKey = (event: KeyboardEvent): void => {
+  useKeydown(
+    useCallback((event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return
       const key = event.key.toLowerCase()
       if (key === "j") {
         event.preventDefault()
         // the toggle mirrors the ✕: closing removes the content whole
-        setUi((prior) =>
-          prior.aux.open && prior.pane !== null
-            ? { ...prior, pane: null, aux: { ...prior.aux, open: false } }
-            : { ...prior, pane: { kind: "state" }, aux: { ...prior.aux, open: true } },
-        )
+        setUi((prior) => (prior.aux.open && prior.pane !== null ? withoutPane(prior) : withPane(prior, { kind: "state" })))
       }
       if (key === ",") {
         event.preventDefault()
         setSettingsOpen((open) => !open)
       }
-    }
-    doc.addEventListener("keydown", onKey)
-    return () => doc.removeEventListener("keydown", onKey)
-  }, [])
+    }, []),
+  )
 
   const auxWidth = container > 0 ? settleWidth(ui.aux.width, container) : ui.aux.width
   // the pane is the ARRANGEMENT (ui-state, the legacy's law): the slot's
@@ -136,12 +129,11 @@ export default function App() {
   const auxOpen = ui.aux.open && pane !== null
   const stateOpen = auxOpen && pane?.kind === "state"
 
-  const openDock = (content: PaneJson): void => setUi((prior) => ({ ...prior, pane: content, aux: { ...prior.aux, open: true } }))
-  // closing REMOVES the content from the view, never hides it: a
-  // zero-sized living element keeps its video and audio playing — the
-  // legacy's one-mount law served webview guests this glass does not
-  // host, so here silence is the ✕'s own meaning
-  const closeDock = (): void => setUi((prior) => ({ ...prior, pane: null, aux: { ...prior.aux, open: false } }))
+  const openDock = (content: PaneJson): void => setUi((prior) => withPane(prior, content))
+  // closing REMOVES the content from the view, never hides it (ui-state
+  // states the law): the legacy's one-mount law served webview guests
+  // this glass does not host, so here silence is the ✕'s own meaning
+  const closeDock = (): void => setUi(withoutPane)
 
   const auxPane =
     pane === null ? null : (
@@ -212,7 +204,6 @@ export default function App() {
         </View>
         {!narrow && auxOpen && (
           <Splitter
-            dock="after"
             width={auxWidth}
             container={container}
             defaultWidth={DEFAULT_UI_STATE.aux.width}

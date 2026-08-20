@@ -1,6 +1,7 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
 import { PanResponder, Platform, StyleSheet, View } from "react-native"
 
+import { documentOf } from "./dom.ts"
 import { KEYBOARD_STEP_PX, resolveDrag, SPLITTER_HIT_WIDTH } from "./splitter.ts"
 import { color } from "./theme.ts"
 
@@ -17,12 +18,11 @@ import { color } from "./theme.ts"
  * divider (separator role). Native falls back to a PanResponder —
  * same resolution, no capture to manage.
  *
- * `dock` names which side of the divider the dock stands on, so the
- * platform half resolves pointer direction into "toward growing the
- * dock" before the pure logic sees it.
+ * The dock stands on the TRAILING side (the aux dock is the glass's one
+ * dock): leftward motion grows it — the platform half turns pointer
+ * motion into "toward growing the dock" before the pure logic sees it.
  */
 type SplitterProps = {
-  dock: "before" | "after"
   width: number
   container: number
   defaultWidth: number
@@ -36,8 +36,6 @@ const useDragApply = (props: SplitterProps) => {
   widthRef.current = props.width
   const containerRef = useRef(props.container)
   containerRef.current = props.container
-  const growRef = useRef(props.dock === "before" ? 1 : -1)
-  growRef.current = props.dock === "before" ? 1 : -1
   const { onClose, onWidth } = props
   const apply = useCallback(
     (startWidth: number, deltaTowardGrow: number) => {
@@ -47,33 +45,28 @@ const useDragApply = (props: SplitterProps) => {
     },
     [onClose, onWidth],
   )
-  return { widthRef, growRef, apply }
+  return { widthRef, apply }
 }
 
-const releaseBodyCursor = (): void => {
-  const doc = (globalThis as { document?: Document }).document
+/** The body cursor pins to col-resize for the drag's whole life — with
+ * capture the hovered element no longer decides it. */
+const bodyCursor = (held: boolean): void => {
+  const doc = documentOf()
   if (doc === undefined) return
-  doc.body.style.cursor = ""
-  doc.body.style.userSelect = ""
-}
-
-const holdBodyCursor = (): void => {
-  const doc = (globalThis as { document?: Document }).document
-  if (doc === undefined) return
-  doc.body.style.cursor = "col-resize"
-  doc.body.style.userSelect = "none"
+  doc.body.style.cursor = held ? "col-resize" : ""
+  doc.body.style.userSelect = held ? "none" : ""
 }
 
 const WebSplitter = (props: SplitterProps) => {
   const [engaged, setEngaged] = useState(false)
-  const { widthRef, growRef, apply } = useDragApply(props)
+  const { widthRef, apply } = useDragApply(props)
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | undefined>(undefined)
 
   const release = useCallback((pointerId: number) => {
     if (drag.current?.pointerId !== pointerId) return
     drag.current = undefined
     setEngaged(false)
-    releaseBodyCursor()
+    bodyCursor(false)
   }, [])
 
   // A snap-close unmounts the divider MID-DRAG — no pointerup ever
@@ -81,19 +74,19 @@ const WebSplitter = (props: SplitterProps) => {
   // Unmount releases whatever this divider held.
   useEffect(
     () => () => {
-      if (drag.current !== undefined) releaseBodyCursor()
+      if (drag.current !== undefined) bodyCursor(false)
     },
     [],
   )
 
   const onKeyDown = useCallback(
     (event: { key: string; preventDefault?: () => void }) => {
-      const toward = event.key === "ArrowRight" ? growRef.current : event.key === "ArrowLeft" ? -growRef.current : 0
+      const toward = event.key === "ArrowLeft" ? 1 : event.key === "ArrowRight" ? -1 : 0
       if (toward === 0) return
       event.preventDefault?.()
       apply(widthRef.current, toward * KEYBOARD_STEP_PX)
     },
-    [apply, growRef, widthRef],
+    [apply, widthRef],
   )
 
   return createElement(
@@ -107,11 +100,11 @@ const WebSplitter = (props: SplitterProps) => {
         drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: widthRef.current }
         event.currentTarget.setPointerCapture(event.pointerId)
         setEngaged(true)
-        holdBodyCursor()
+        bodyCursor(true)
       },
       onPointerMove: (event: PointerEvent) => {
         if (drag.current === undefined || event.pointerId !== drag.current.pointerId) return
-        apply(drag.current.startWidth, (event.clientX - drag.current.startX) * growRef.current)
+        apply(drag.current.startWidth, drag.current.startX - event.clientX)
       },
       onPointerUp: (event: PointerEvent) => release(event.pointerId),
       onPointerCancel: (event: PointerEvent) => release(event.pointerId),
@@ -144,7 +137,7 @@ const WebSplitter = (props: SplitterProps) => {
 
 const NativeSplitter = (props: SplitterProps) => {
   const [engaged, setEngaged] = useState(false)
-  const { widthRef, growRef, apply } = useDragApply(props)
+  const { widthRef, apply } = useDragApply(props)
   const dragFrom = useRef(props.width)
   const responder = useRef(
     PanResponder.create({
@@ -155,7 +148,7 @@ const NativeSplitter = (props: SplitterProps) => {
         setEngaged(true)
       },
       onPanResponderMove: (_event, gesture) => {
-        apply(dragFrom.current, gesture.dx * growRef.current)
+        apply(dragFrom.current, -gesture.dx)
       },
       onPanResponderRelease: () => setEngaged(false),
       onPanResponderTerminate: () => setEngaged(false),

@@ -1,3 +1,4 @@
+import type { MediaRef } from "./api.ts"
 import { coalescedStore } from "./coalesced-store.ts"
 import { recordOf } from "./record.ts"
 
@@ -19,7 +20,7 @@ export type DockUiState = Readonly<{ open: boolean; width: number }>
  * alone; the fold leaves the content standing for the next raise. */
 export type PaneJson =
   | Readonly<{ kind: "state" }>
-  | Readonly<{ kind: "media"; refs: readonly Readonly<{ block: string; name?: string }>[]; index: number }>
+  | Readonly<{ kind: "media"; refs: readonly MediaRef[]; index: number }>
 
 export type UiState = Readonly<{
   /** The aux dock (trailing side). */
@@ -56,10 +57,15 @@ export const DEFAULT_UI_STATE: UiState = {
  * machine was reset: everything that references the dead line (the
  * pane, its visibility) drops; the eye's own preferences (theme, the
  * width, the address) are nobody's record and stand. */
-export const rebindLine = (state: UiState, line: string): UiState => {
-  if (line === "" || state.line === line) return state
-  return { ...state, line, pane: null, aux: { ...state.aux, open: false } }
-}
+export const rebindLine = (state: UiState, line: string): UiState => (line === "" || state.line === line ? state : withoutPane({ ...state, line }))
+
+/** The slot's two moves, spelled once: content TAKES the slot and the
+ * dock opens on it; the slot EMPTIES and the dock folds — closing removes
+ * the content whole, never hides it (a zero-sized living element keeps
+ * its video playing). The ✕, ⌘J, the header buttons and a rebound line
+ * all move the slot through here. */
+export const withPane = (state: UiState, pane: PaneJson): UiState => ({ ...state, pane, aux: { ...state.aux, open: true } })
+export const withoutPane = (state: UiState): UiState => ({ ...state, pane: null, aux: { ...state.aux, open: false } })
 
 const readPane = (raw: unknown): PaneJson | null => {
   const value = recordOf(raw)

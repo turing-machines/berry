@@ -2,8 +2,10 @@ import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 import type { BlobReceipt } from "../../../server/wire.ts"
+import type { MediaRef } from "./api.ts"
 import { ComposerStrip, type StagedAttachment } from "./attachments.tsx"
 import { coalescedStore } from "./coalesced-store.ts"
+import { documentOf } from "./dom.ts"
 import { color, layout } from "./theme.ts"
 
 /**
@@ -55,7 +57,7 @@ export const Composer = ({
   closed: boolean
   /** the machine owes a cycle — the action button turns into the stop */
   busy: boolean
-  onSend: (text: string, attachments: readonly Readonly<{ block: string; name?: string }>[]) => Promise<boolean>
+  onSend: (text: string, attachments: readonly MediaRef[]) => Promise<boolean>
   /** the console interrupt: cut the running turn */
   onStop: () => Promise<void>
   upload: (payload: Blob, mediaType: string) => Promise<BlobReceipt>
@@ -75,10 +77,10 @@ export const Composer = ({
   stagedRef.current = staged
 
   const beginUpload = useCallback(
-    (id: string, file: File) => {
+    (id: string, file: File, mediaType: string) => {
       void (async () => {
         try {
-          const receipt = await upload(file, file.type !== "" ? file.type : "application/octet-stream")
+          const receipt = await upload(file, mediaType)
           setStaged((prior) =>
             prior.map((item) => (item.id === id ? { ...item, status: "ready", fault: undefined, descriptor: receipt.descriptor, size: receipt.size } : item)),
           )
@@ -96,6 +98,8 @@ export const Composer = ({
     (files: readonly File[]) => {
       for (const file of files) {
         const id = `staged-${(stagedSeq += 1)}`
+        // the media type is the spiller's DECLARATION: the browser's word, or
+        // octet-stream when it has none — spelled here once, never re-guessed
         const mediaType = file.type !== "" ? file.type : "application/octet-stream"
         const face = mediaType.split("/")[0]
         const previewUrl = face === "image" || face === "video" ? objectUrlOf(file) : undefined
@@ -111,7 +115,7 @@ export const Composer = ({
             file,
           },
         ])
-        beginUpload(id, file)
+        beginUpload(id, file, mediaType)
       }
     },
     [beginUpload],
@@ -136,13 +140,13 @@ export const Composer = ({
       const item = stagedRef.current.find((held) => held.id === id)
       if (item === undefined || !(item.file instanceof File)) return
       setStaged((prior) => prior.map((held) => (held.id === id ? { ...held, status: "uploading", fault: undefined } : held)))
-      beginUpload(id, item.file)
+      beginUpload(id, item.file, item.mediaType)
     },
     [beginUpload],
   )
 
   const pick = useCallback(() => {
-    const doc = (globalThis as { document?: Document }).document
+    const doc = documentOf()
     if (doc === undefined) return
     const input = doc.createElement("input")
     input.type = "file"
@@ -154,7 +158,7 @@ export const Composer = ({
   // paste and drop land files into the draft anywhere on the page (web)
   useEffect(() => {
     if (!web || closed) return
-    const doc = (globalThis as { document?: Document }).document
+    const doc = documentOf()
     if (doc === undefined) return
     const onPaste = (event: Event): void => {
       const files = (event as ClipboardEvent).clipboardData?.files

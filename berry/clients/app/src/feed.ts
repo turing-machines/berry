@@ -1,4 +1,5 @@
 import type { TracePage, WireContent } from "../../../server/wire.ts"
+import type { MediaRef } from "./api.ts"
 import { recordOf } from "./record.ts"
 
 /**
@@ -12,7 +13,7 @@ import { recordOf } from "./record.ts"
  * the place its reference stood, never detached beside the text. */
 export type BubbleSegment =
   | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "media"; block: string; name?: string }>
+  | (Readonly<{ kind: "media" }> & MediaRef)
 
 export type FeedItem =
   | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; segments: readonly BubbleSegment[]; pending?: boolean; warn?: string }>

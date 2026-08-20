@@ -61,12 +61,8 @@ export interface Computer {
    * the computer's working directory (every segment plain — no name
    * walks out of the ring) — the road a tape payload takes into a
    * program's reach (the reverse of the ring's remount). Landing the
-   * same name twice overwrites; content-addressed names never collide.
-   * `aliases` are FURTHER names for the same payload, one inode, no
-   * second copy — a live model reached for an attachment by its bare
-   * hex while the file stood under the sender's name: both instincts
-   * are real, so both spellings stand. */
-  place(name: string, bytes: Uint8Array, aliases?: readonly string[]): void
+   * same name twice overwrites: the newest bytes stand. */
+  place(name: string, bytes: Uint8Array): void
 }
 
 /**
@@ -404,27 +400,14 @@ export const computerRun = (
 
     const death = exitFact(seat.bytes, inlineLimit, out, err, exit, child.lingers())
     const fact = { ...death.value, ms: Date.now() - started, ...(landed.placed.length === 0 ? {} : { files: [...landed.placed] }) }
-    if (signal?.aborted) {
-      return {
-        content: failure("run_interrupted", {
-          ...fact,
-          hint: "the operator cut this turn; the machine ended the program's whole group — TERM, then KILL; what stood before the cut is here",
-        }).content,
-        appends: death.appends,
-      }
-    }
-    if (life.signal.aborted) {
-      return {
-        content: failure("run_budget_exhausted", {
-          ...fact,
-          budgetMs,
-          hint: "the program outlived the run budget; the machine ended its whole group — TERM, then KILL; what stood before the cut is here",
-        }).content,
-        appends: death.appends,
-      }
-    }
-    // a non-zero exit is a FACT, never a fault: the machine reports, the
-    // model judges
-    return { content: [{ kind: "json", value: fact }], appends: death.appends }
+    // a cut is a fault naming whose clock expired — the operator's (the
+    // turn's signal) or the budget's (the run's own); a non-zero exit is
+    // a FACT, never a fault: the machine reports, the model judges
+    const cutFault = signal?.aborted
+      ? failure("run_interrupted", { ...fact, hint: "the operator cut this turn; the machine ended the program's whole group — TERM, then KILL; what stood before the cut is here" })
+      : life.signal.aborted
+        ? failure("run_budget_exhausted", { ...fact, budgetMs, hint: "the program outlived the run budget; the machine ended its whole group — TERM, then KILL; what stood before the cut is here" })
+        : undefined
+    return { content: cutFault === undefined ? [{ kind: "json", value: fact }] : cutFault.content, appends: death.appends }
   }
 }

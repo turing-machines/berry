@@ -26,8 +26,8 @@ export type DragResolution = Readonly<{ kind: "size"; width: number }> | Readonl
 export const dockWidthCap = (container: number): number => Math.max(DOCK_MIN_WIDTH, container - CENTER_MIN_WIDTH)
 
 /** One drag step: `delta` is pixels moved toward GROWING the dock —
- * the component resolves pointer direction by which side the dock
- * stands on before calling. */
+ * the component turns pointer motion into it (the dock stands trailing:
+ * leftward grows) before calling. */
 export const resolveDrag = (startWidth: number, delta: number, container: number): DragResolution => {
   const raw = startWidth + delta
   if (raw < DOCK_MIN_WIDTH - SNAP_CLOSE_PX) return { kind: "close" }

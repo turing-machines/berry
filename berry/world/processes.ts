@@ -98,7 +98,7 @@ const coalesce = (frames: readonly Frame[]): readonly Frame[] => {
  * the drain at the session's close, or power-on's reconciliation of a
  * death the power gave no exit. A reader asks for `exit` on a process
  * input and nothing else. */
-export const exitWord = (
+const exitWord = (
   id: Hash,
   exit: Readonly<{ code: number | null; signal: string | null }>,
   extra: Readonly<{ lingers?: boolean; note?: string }> = {},
@@ -185,7 +185,8 @@ export class Processes {
           } else {
             this.live.delete(id as string)
             for (const frame of bridge.finish()) this.deliverFrame(id, frame)
-            this.deliverExit(id, event.code, event.signal, child.lingers())
+            // the exit input IS the truth of termination — escapees stated, never settled over
+            this.quietDeliver(exitWord(id, event, { lingers: child.lingers() }))
           }
           return
         }
@@ -257,12 +258,6 @@ export class Processes {
   deliverFrame(id: Hash, frame: Frame): void {
     const { content, descriptors } = this.frameParts(id, frame)
     this.quietDeliver(content, descriptors)
-  }
-
-  /** The exit input IS the truth of termination — escapees stated, never
-   * settled over. */
-  private deliverExit(id: Hash, code: number | null, signal: string | null, lingers: boolean): void {
-    this.quietDeliver(exitWord(id, { code, signal }, { lingers }))
   }
 
   session(id: Hash): Readonly<{ face: string }> | undefined {

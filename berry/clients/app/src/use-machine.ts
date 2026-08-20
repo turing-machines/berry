@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import type { Notice, TracePage, WireBlock } from "../../../server/wire.ts"
-import { Api, FaultError, faultLine } from "./api.ts"
+import { Api, FaultError, faultLine, type MediaRef } from "./api.ts"
 import { connectNotices, pump } from "./notices.ts"
 import { recordOf } from "./record.ts"
 
@@ -27,7 +27,7 @@ export type MachineHandle = Readonly<{
   /** Ask the machine to move its compute seat — the operator's words,
    * the machine's own bind: the trace records the act. */
   pickModel: (name: string) => void
-  send: (text: string, attachments?: readonly Readonly<{ block: string; name?: string }>[]) => Promise<boolean>
+  send: (text: string, attachments?: readonly MediaRef[]) => Promise<boolean>
   interrupt: () => Promise<void>
 }>
 

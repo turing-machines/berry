@@ -130,16 +130,17 @@ test("run through the machine: echo lands as a pair with the exit fact", async (
   rmSync(workspace, { recursive: true, force: true })
 })
 
-test("a placed payload's aliases share one inode — both spellings read the same bytes", async () => {
-  const workspace = mkdtempSync(join(tmpdir(), "berry-alias-"))
+test("a placed payload lands under the one name the caller gives it — landing the name again overwrites", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-place-"))
   try {
     const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
-    computer.place("It's Friday.mp4", utf8.encode("the clip"), ["a1b2c3"])
+    computer.place("It's Friday.mp4", utf8.encode("the clip"))
     assert.equal(readFileSync(join(workspace, "It's Friday.mp4"), "utf8"), "the clip")
-    assert.equal(readFileSync(join(workspace, "a1b2c3"), "utf8"), "the clip")
-    // re-placing moves both names to the fresh bytes
-    computer.place("It's Friday.mp4", utf8.encode("the newer clip"), ["a1b2c3"])
-    assert.equal(readFileSync(join(workspace, "a1b2c3"), "utf8"), "the newer clip")
+    // the newest bytes stand under the name
+    computer.place("It's Friday.mp4", utf8.encode("the newer clip"))
+    assert.equal(readFileSync(join(workspace, "It's Friday.mp4"), "utf8"), "the newer clip")
+    // NAMES only: nothing else lands beside it — no hex twin, no alias
+    assert.deepEqual(readdirSync(workspace), ["It's Friday.mp4"])
   } finally {
     rmSync(workspace, { recursive: true, force: true })
   }
@@ -150,9 +151,8 @@ test("place lands at a relative path INSIDE the ring — the folder is born with
   try {
     const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
     // the door's road: the mail lands in one folder under its own name
-    computer.place("uploads/It's Friday.mp4", utf8.encode("the clip"), ["uploads/a1b2c3"])
+    computer.place("uploads/It's Friday.mp4", utf8.encode("the clip"))
     assert.equal(readFileSync(join(workspace, "uploads", "It's Friday.mp4"), "utf8"), "the clip")
-    assert.equal(readFileSync(join(workspace, "uploads", "a1b2c3"), "utf8"), "the clip")
     // the ring wall: a dotted segment anywhere refuses whole
     assert.throws(() => computer.place("../escape", utf8.encode("x")), /never beside it/)
     assert.throws(() => computer.place("uploads/../../escape", utf8.encode("x")), /never beside it/)

@@ -105,8 +105,7 @@ const mediaOf = (part: Json, vision: Vision): Readonly<{ media: Json } | { skip:
  * part becomes the dialect's image part at its own place among the
  * words; a stated skip takes the address's place in the words. */
 const userContent = (content: Json, vision: Vision | undefined): Json => {
-  const spelled = textOfParts(content)
-  if (vision === undefined || !Array.isArray(content)) return spelled
+  if (vision === undefined || !Array.isArray(content)) return textOfParts(content)
   const out: Json[] = []
   const words: string[] = []
   const flush = (): void => {

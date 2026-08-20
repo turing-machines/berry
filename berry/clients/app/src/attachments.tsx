@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useEffect, useState } from "react"
+import { createElement, useCallback, useState } from "react"
 import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import { mediaTypeOfPath } from "../../../server/wire.ts"
+import type { MediaRef } from "./api.ts"
+import { useKeydown } from "./dom.ts"
 import { color } from "./theme.ts"
 
 /**
@@ -18,7 +20,6 @@ import { color } from "./theme.ts"
 export type AttachmentKind = "image" | "video" | "audio" | "pdf" | "doc"
 
 export type AttachmentEntry = Readonly<{
-  key: string
   block: string
   kind: AttachmentKind
   mediaType: string
@@ -77,7 +78,7 @@ const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
  * forever) or a `disk/…` path (the kind reads off the name, the file
  * rides /file as it stands now) — the uri builder resolves both. */
 export const entriesOf = (
-  refs: readonly Readonly<{ block: string; name?: string }>[],
+  refs: readonly MediaRef[],
   descriptors: ReadonlyMap<string, WireBlock>,
   payloadUrl: (ref: string) => string,
 ): readonly AttachmentEntry[] =>
@@ -90,7 +91,6 @@ export const entriesOf = (
     const size = held !== undefined && held.body.kind === "bytes" ? held.body.size : undefined
     const kind = kindOf(mediaType)
     return {
-      key: ref.block,
       block: ref.block,
       kind,
       mediaType,
@@ -244,10 +244,10 @@ export const Gallery = ({ entries, onOpen }: { entries: readonly AttachmentEntry
     <View style={single ? styles.gallerySingle : styles.galleryGrid}>
       {entries.map((entry, at) => {
         const media = entry.kind === "image" || entry.kind === "video"
-        const box = single ? [styles.tileSingleMedia, singleBox(fitted[entry.key])] : media ? [styles.tileGrid, gridBox(fitted[entry.key])] : styles.tileGrid
+        const box = single ? [styles.tileSingleMedia, singleBox(fitted[entry.block])] : media ? [styles.tileGrid, gridBox(fitted[entry.block])] : styles.tileGrid
         return (
-          <Pressable key={entry.key} accessibilityLabel={`Open ${entry.name}`} onPress={() => onOpen(at)} style={box}>
-            <TileBody entry={entry} large={single} onRatio={media ? (ratio) => setFitted((held) => ({ ...held, [entry.key]: ratio })) : undefined} />
+          <Pressable key={entry.block} accessibilityLabel={`Open ${entry.name}`} onPress={() => onOpen(at)} style={box}>
+            <TileBody entry={entry} large={single} onRatio={media ? (ratio) => setFitted((held) => ({ ...held, [entry.block]: ratio })) : undefined} />
           </Pressable>
         )
       })}
@@ -380,7 +380,7 @@ export const Pager = ({ index, count, onIndex, tone }: { index: number; count: n
     <View style={tone === "backdrop" ? styles.viewerFooter : styles.paneFooter}>
       <Pressable
         accessibilityLabel="Previous attachment"
-        style={[styles.pagerAction, index === 0 && styles.pagerActionDisabled]}
+        style={[styles.action, index === 0 && styles.actionDisabled]}
         disabled={index === 0}
         onPress={() => onIndex(index - 1)}
         hitSlop={6}
@@ -390,7 +390,7 @@ export const Pager = ({ index, count, onIndex, tone }: { index: number; count: n
       <Text style={[styles.pagerCount, { color: tone === "backdrop" ? color.overlayMuted : color.inkMuted }]}>{`${index + 1} / ${count}`}</Text>
       <Pressable
         accessibilityLabel="Next attachment"
-        style={[styles.pagerAction, index === count - 1 && styles.pagerActionDisabled]}
+        style={[styles.action, index === count - 1 && styles.actionDisabled]}
         disabled={index === count - 1}
         onPress={() => onIndex(index + 1)}
         hitSlop={6}
@@ -418,17 +418,16 @@ export const Viewer = ({
   onClose: () => void
   onIndex: (index: number) => void
 }) => {
-  useEffect(() => {
-    const doc = (globalThis as { document?: Document }).document
-    if (doc === undefined) return
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onClose()
-      if (event.key === "ArrowRight" && index < entries.length - 1) onIndex(index + 1)
-      if (event.key === "ArrowLeft" && index > 0) onIndex(index - 1)
-    }
-    doc.addEventListener("keydown", onKey)
-    return () => doc.removeEventListener("keydown", onKey)
-  }, [index, entries.length, onClose, onIndex])
+  useKeydown(
+    useCallback(
+      (event: KeyboardEvent) => {
+        if (event.key === "Escape") onClose()
+        if (event.key === "ArrowRight" && index < entries.length - 1) onIndex(index + 1)
+        if (event.key === "ArrowLeft" && index > 0) onIndex(index - 1)
+      },
+      [index, entries.length, onClose, onIndex],
+    ),
+  )
 
   const entry = entries[index]
   if (entry === undefined) return null
@@ -447,10 +446,10 @@ export const Viewer = ({
               {metaLabel(entry)}
             </Text>
           </View>
-          <Pressable accessibilityLabel="Download" style={styles.viewerAction} onPress={() => void Linking.openURL(entry.uri)} hitSlop={6}>
+          <Pressable accessibilityLabel="Download" style={styles.action} onPress={() => void Linking.openURL(entry.uri)} hitSlop={6}>
             <Ionicons name="download-outline" size={18} color={color.overlayInk} />
           </Pressable>
-          <Pressable accessibilityLabel="Close viewer" style={styles.viewerAction} onPress={onClose} hitSlop={6}>
+          <Pressable accessibilityLabel="Close viewer" style={styles.action} onPress={onClose} hitSlop={6}>
             <Ionicons name="close" size={18} color={color.overlayInk} />
           </Pressable>
         </View>
@@ -523,9 +522,9 @@ const styles = StyleSheet.create({
   viewerTitleBlock: { flex: 1, gap: 1 },
   viewerTitle: { color: color.overlayInk, fontSize: 15, fontWeight: "600" },
   viewerMeta: { color: color.overlayMuted, fontSize: 12 },
-  viewerAction: { padding: 8, borderRadius: 8 },
-  pagerAction: { padding: 8, borderRadius: 8 },
-  pagerActionDisabled: { opacity: 0.3 },
+  /** The one overlay action: the viewer's header buttons and the pager's. */
+  action: { padding: 8, borderRadius: 8 },
+  actionDisabled: { opacity: 0.3 },
   pagerCount: { fontSize: 13, fontVariant: ["tabular-nums"] },
   paneFooter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 16, paddingVertical: 8 },
   // the media slot is BOUNDED by the body's own height, so the DOM

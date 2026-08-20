@@ -5,6 +5,10 @@ import type { BlobReceipt, ClosurePage, TracePage, WireFault } from "../../../se
 
 export type Fault = Readonly<{ code: string; hint?: string }>
 
+/** A payload reference as the glass carries it — where the payload is
+ * (a `sha256:…` address, or a `disk/…` path) and the name it wore. */
+export type MediaRef = Readonly<{ block: string; name?: string }>
+
 /** A fault's one human line — the error message and the notice bar share it. */
 export const faultLine = (fault: Fault): string => (fault.hint === undefined ? fault.code : `${fault.code} — ${fault.hint}`)
 
@@ -57,17 +61,14 @@ export class Api {
   }
 
   /** The blob door's write side: the browser streams the file's body —
-   * the plane pours, a video never stands whole in this process. */
+   * the plane pours, a video never stands whole in this process. The
+   * media type is the spiller's DECLARATION (the composer names it). */
   async upload(payload: Blob | ArrayBuffer, mediaType: string): Promise<BlobReceipt> {
-    const res = await fetch(`${this.base}/blob`, {
-      method: "POST",
-      headers: { "content-type": mediaType === "" ? "application/octet-stream" : mediaType },
-      body: payload,
-    })
+    const res = await fetch(`${this.base}/blob`, { method: "POST", headers: { "content-type": mediaType }, body: payload })
     return (await this.unwrap(res)) as BlobReceipt
   }
 
-  async send(text: string, attachments?: readonly Readonly<{ block: string; name?: string }>[]): Promise<void> {
+  async send(text: string, attachments?: readonly MediaRef[]): Promise<void> {
     await this.call("/send", {
       ...(text === "" ? {} : { text }),
       ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),

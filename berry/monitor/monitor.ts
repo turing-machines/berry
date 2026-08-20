@@ -54,6 +54,17 @@ const PROCESS_HINT = "a process record is standing data with { process: { system
  * read by the return program: one spelling. */
 const SAVED = "saved"
 
+/** The register writes that TAKE a context, spelled once — switch and
+ * the return program enter an image the same way: its system and after,
+ * `caller` naming the frame just filed, `returned` the block left
+ * behind (when one stands). Absence in the image unbinds the pin. */
+const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash }>, caller: Hash, returned: Hash | undefined): readonly RegisterWrite[] => [
+  { name: "system", block: image.system ?? null },
+  { name: "after", block: image.after ?? null },
+  { name: "caller", block: caller },
+  ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
+]
+
 /** The image as a standing record: json for the reader, typed block parts
  * for the exposure law — the record's closure carries the declaration.
  * Absence lives here alone: the caller hands its registers as they stand. */
@@ -142,13 +153,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   // caller stood on, `caller` names the saved image — the way back
   // lives in the ALWAYS-VISIBLE registers, never only in scrollback
   // prose (a standing fact belongs to the register region)
-  const returned = read(call)?.parents[0]
-  const writes: RegisterWrite[] = [
-    { name: "system", block: image.system ?? null },
-    { name: "after", block: image.after ?? null },
-    { name: "caller", block: idOf(saved) },
-    ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
-  ]
+  const writes = enterWrites(image, idOf(saved), read(call)?.parents[0])
 
   // activations riding the commit (§13): the restored image's mail
   // delivers the moment the process takes the machine, then the fresh
@@ -254,12 +259,7 @@ export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
   )
   return {
     appends: [resting, delivered],
-    writes: [
-      { name: "system", block: image.system ?? null },
-      { name: "after", block: image.after ?? null },
-      { name: "caller", block: idOf(resting) },
-      { name: "returned", block: chain.tip },
-    ],
+    writes: enterWrites(image, idOf(resting), chain.tip),
   }
 }
 

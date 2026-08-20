@@ -4,7 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { join, sep } from "node:path"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
-import type { Draft } from "../tape/block.ts"
+import type { Block, Draft } from "../tape/block.ts"
 import { contentOfBody, decodeBlock, draftOf, encodeDraft, plainSegment } from "../tape/block.ts"
 import type { Json } from "../tape/hash.ts"
 import { isCanonicalAddress, isJsonRecord, mintHash } from "../tape/hash.ts"
@@ -476,11 +476,7 @@ export const serve = (deps: ServerDeps): Server => {
         fault(res, 400, "blob_invalid", "an empty body is not a payload")
         return
       }
-      const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType, size }, "world")])
-      if (descriptor === undefined) {
-        fault(res, 500, "blob_invalid", "the tape returned no address for the descriptor")
-        return
-      }
+      const descriptor = port.land([draftOf({ kind: "bytes", blob, mediaType, size }, "world")])[0] as Block
       log.info("blob_landed", { mediaType, size })
       answer(res, 201, { descriptor: descriptor.id as string, blob: blob as string, mediaType, size } satisfies BlobReceipt)
       return

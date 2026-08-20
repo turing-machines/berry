@@ -43,7 +43,7 @@ const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readon
   const port = new Port(processor)
   const bytes = new MemoryBytes()
   /** the computer's input side, captured: what /send placed and as what */
-  const placed: { name: string; bytes: Uint8Array; aliases: readonly string[] }[] = []
+  const placed: { name: string; bytes: Uint8Array }[] = []
   const server = serve({
     processor,
     port,
@@ -52,7 +52,7 @@ const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readon
     model: "scripted",
     line: "line-of-this-rig",
     peers,
-    computer: { place: (name, held, aliases = []) => placed.push({ name, bytes: held, aliases }) },
+    computer: { place: (name, held) => placed.push({ name, bytes: held }) },
     ...(blobCap === undefined ? {} : { blobCap }),
     ...(disk === undefined ? {} : { disk }),
   })
@@ -246,9 +246,8 @@ test("an attachment IS a workspace file from the moment it arrives — placed in
     assert.equal(placed[0]?.name, "uploads/clips_It's Friday! 😺.mp4")
     assert.deepEqual([...(placed[0]?.bytes ?? [])], [9, 8, 7])
     // NAMES only — an address is the processor's memory, never the
-    // computer's: no hex twin lands, and a nameless payload stays
-    // tape-only (the gesture's files can land it under a chosen name)
-    assert.deepEqual(placed[0]?.aliases, [])
+    // computer's: a nameless payload stays tape-only (the gesture's
+    // files can land it under a chosen name)
     const bare = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "again", block: receipt.descriptor }) })
     assert.equal(bare.status, 202)
     assert.equal(placed.length, 1)

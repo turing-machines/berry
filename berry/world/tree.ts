@@ -57,7 +57,7 @@ export const DECLARED_TYPES: Readonly<{ [ext: string]: string }> = {
   html: "text/html; charset=utf-8",
 }
 
-export const declaredType = (name: string): string => DECLARED_TYPES[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream"
+const declaredType = (name: string): string => DECLARED_TYPES[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream"
 
 const leafDraft = (text: string): Draft => draftOf({ kind: "data", content: [{ kind: "text", text }] }, "world")
 

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import type { ChildProcessByStdio } from "node:child_process"
-import { chmodSync, linkSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { digestOf, mintHash } from "../tape/hash.ts"
@@ -144,34 +144,14 @@ export class HostComputer implements Computer {
   /** The channel's input side: bytes land at a relative path INSIDE
    * the workspace — every segment is guarded plain, so no name can
    * walk a record out of the ring; a parent folder is born with its
-   * first file. Aliases hardlink the one inode; a link that cannot
-   * land falls back to its own copy rather than to a missing name. */
-  place(name: string, bytes: Uint8Array, aliases: readonly string[] = []): void {
-    const guard = (held: string): void => {
-      if (!held.split("/").every(plainSegment)) {
-        throw new Error(`place: ${JSON.stringify(held)} does not stay inside the ring — a payload lands IN the workspace, never beside it`)
-      }
+   * first file. */
+  place(name: string, bytes: Uint8Array): void {
+    if (!name.split("/").every(plainSegment)) {
+      throw new Error(`place: ${JSON.stringify(name)} does not stay inside the ring — a payload lands IN the workspace, never beside it`)
     }
-    guard(name)
     const path = join(this.workspace, name)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, bytes)
-    for (const alias of aliases) {
-      guard(alias)
-      if (alias === name) continue
-      const at = join(this.workspace, alias)
-      mkdirSync(dirname(at), { recursive: true })
-      try {
-        unlinkSync(at)
-      } catch {
-        /* nothing stood there */
-      }
-      try {
-        linkSync(path, at)
-      } catch {
-        writeFileSync(at, bytes)
-      }
-    }
   }
 
   /** The copy dies with the LAST process running it; a running process

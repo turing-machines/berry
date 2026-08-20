@@ -27,9 +27,14 @@ export class Port {
    * queues nowhere — inert until fetched, readable by address, referenced
    * by pins; landing twice is one block (§2.1). The address is the return. */
   place(content: Content | string): Hash {
-    const block = this.land([draftOf({ kind: "data", content: partsOf(content) }, "world")])[0]
-    if (block === undefined) throw new Error("port: the tape returned no address for a landed record")
-    return block.id
+    return this.landOne(draftOf({ kind: "data", content: partsOf(content) }, "world"))
+  }
+
+  /** One record's landing, its address the return: the tape mints exactly
+   * one block per draft (commit throws otherwise) — place and deliver
+   * read their address here, never re-checking the arbiter's own law. */
+  private landOne(draft: Draft): Hash {
+    return (this.land([draft])[0] as Block).id
   }
 
   /** Land a closure bundle: pre-composed records, leaves before roots (an
@@ -55,9 +60,7 @@ export class Port {
       throw new Error("port: the machine is closed — the trace stays readable but takes no input")
     }
     const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
-    const block = this.processor.commit([draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment]))])[0]
-    if (block === undefined) throw new Error("port: the tape returned no address for a delivered input")
-    return block.id
+    return this.landOne(draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment])))
   }
 
   /** The console interrupt (§8): the operator cuts the RUNNING turn — a
