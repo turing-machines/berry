@@ -5,7 +5,7 @@ import { Port } from "./world/port.ts"
 import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./adapters/assemble.ts"
 import { textOfParts } from "./adapters/chat-wire.ts"
-import { loadDotEnv } from "./world/env.ts"
+import { loadDotEnv } from "./infra/env.ts"
 import type { Json } from "./tape/hash.ts"
 
 /**

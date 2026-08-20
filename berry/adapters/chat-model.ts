@@ -106,7 +106,7 @@ export class ChatModel implements Model {
     })
   }
 
-  async complete(context: Context): Promise<Completion> {
+  async complete(context: Context, signal?: AbortSignal): Promise<Completion> {
     const seat = this.seat
     const dialect = DIALECTS[seat.protocol]
     const tools = wireTools(context.tools, seat.tools)
@@ -120,7 +120,7 @@ export class ChatModel implements Model {
     }
     const started = Date.now()
     try {
-      const response = await this.client.chat.completions.create(request as never)
+      const response = await this.client.chat.completions.create(request as never, signal === undefined ? undefined : { signal })
       log.info("complete", {
         vendor: seat.protocol,
         model: seat.wire,

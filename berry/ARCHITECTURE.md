@@ -259,6 +259,31 @@ cannot move the edge, and the captured queue prefix stays immutable while the
 new input goes honestly to the next cycle. The discriminator is structural: a
 write breaks a cycle exactly when it extends the chain the cycle stands on.
 
+**The write word and the translation table.** The volatile plane is ONE
+plane, and `bind` is its one write word — the PDP-11 road: where memory
+and registers share a plane, the ISA gives one MOV and the address
+discriminates. A reserved name sets a control register (LCTL's road);
+any other name enters the **translation table** — the machine's own
+virtual memory: a NAME follows re-bind, a sha256 ADDRESS pins forever
+(virtual against physical), and a path resolves by walking manifests the
+way a page walk descends tables. The table is processor-resident, not
+memory-resident — it lives beside the pins because it dies with them —
+so writing it is lawfully an instruction (MIPS's software-managed TLB,
+never Intel's store-into-memory). The mask alone is NOT this plane: its
+operand is a set, not an address, and its law is monotone narrowing
+(S/360 STNSM: store-then-AND) — so `mask` is its own instruction, and an
+overloaded slot is unrepresentable in the wire.
+
+**The register file derives from nothing.** A fold that restored the
+registers would have to read every register-writing instrument's results
+— the monitor's included — so derivation is walled off, not omitted: the
+tape carries content, the registers carry configuration, and power-on
+writes them from the disk. Persistence of ASSOCIATIONS is never the
+medium's concern: it is the disk's (the operator's names) and the
+monitor's (a standing-record convention, the way a process image already
+persists a frame). The values a name points at are eternal on the tape;
+only the pointing is volatile.
+
 ## 6. Time, Activation, Debt
 
 **THE TAPE ACTIVATES:** every write moves the fold the loop's next look derives
@@ -377,6 +402,15 @@ the code, beside its handler. A binary file in the partition rides the
 byte plane and mounts as its descriptor; the tape and the plane
 themselves stay outside the workspace.
 
+**The console interrupt.** The operator cuts the RUNNING turn: a
+world-authored watchdog output lands consuming the queue — the cut is the
+answer to those words, and they stand drawn on the tape — while the
+in-flight completion aborts and its late commit loses the arbiter race.
+An idle machine, a closed trace and an unanswered trap refuse: there is
+nothing to cut, and a handler is bounded by its own clocks. Three hands
+may cut a turn, and provenance tells them apart: the vendor's (model),
+the supervisor's (processor), the operator's (world).
+
 **Standing processes and their revival.** A program that must outlive one
 invocation stands through `spawn`: the id the pair teaches is the spawn
 call's own address — an event minted by the tape, never reused — its
@@ -475,7 +509,7 @@ free.
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the exposure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape spellings `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
-| machine instructions | **bind** (write a register: a name to a block; null unbinds) · **load** (read a name's block into context; applies nothing, restores nothing) · **close** (end the trace with a terminal, forever; the tape stays readable); everything else is `tools/*` |
+| machine instructions | **bind** (the one write word over the volatile plane: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing) · **close** (end the trace with a terminal, forever; the tape stays readable); everything else is `tools/*` |
 | registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also exposed as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 
@@ -587,6 +621,19 @@ a fire cannot repeat. The class this kills was measured live: a seat
 that spelled its return gesture as prose inside a halt, and one that
 announced the switch and halted — each strand was a dropped return, and
 falling off the end now returns, as a subroutine always has.
+
+**A named future organ: the projection namespace.** The compile already
+projects one tape block forever — the `system` declaration — and the
+register region beside it. The derived extension, waiting on evidence (a
+live tape showing the model re-loading the same standing block every
+turn): a reserved namespace in the one translation table (`open/…`)
+whose entries project their CONTENT into every compile — the zero page
+of the language machine, MIPS's wired entries for meaning. Zero new
+atoms: `bind open/manual <address>` pins it open, re-bind revises,
+unbind releases; the register region already shows what stands
+projected, and the §9 economics must count what burns in every window.
+The direction of flow is the law: tape INTO the processor's sight —
+never processor state derived back off the tape.
 
 **The eviction program stands (Atlas, 1962)** — the medium's compaction
 behind the visibility floor (§9), run on the monitor's policy and never

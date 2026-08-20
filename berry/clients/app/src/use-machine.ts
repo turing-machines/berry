@@ -17,6 +17,7 @@ export type MachineHandle = Readonly<{
   teaching: string | undefined
   clearTeaching: () => void
   send: (text: string, attachments?: readonly Readonly<{ block: string; name?: string }>[]) => Promise<boolean>
+  interrupt: () => Promise<void>
   close: () => Promise<void>
 }>
 
@@ -71,6 +72,13 @@ export const useMachine = (serverUrl: string): MachineHandle => {
       } catch (error) {
         teach(error)
         return false
+      }
+    },
+    interrupt: async () => {
+      try {
+        await api.interrupt()
+      } catch {
+        /* 409: nothing runs — the stop of an idle machine is a quiet no-op */
       }
     },
     close: async () => {

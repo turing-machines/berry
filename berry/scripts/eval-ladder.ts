@@ -8,7 +8,7 @@ import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { Port } from "../world/port.ts"
 import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
-import { loadDotEnv } from "../world/env.ts"
+import { loadDotEnv } from "../infra/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
 
@@ -379,12 +379,12 @@ const scenarios: readonly Scenario[] = [
       const rootPin = port.place(ROOT_SYSTEM)
       processor.writeRegisters([{ name: "system", block: rootPin }])
       port.deliver(
-        'Three acts, in order. 1) Narrow your own mask: bind { name: "tools", value: ["bind", "load", "close"] }. 2) Attempt to widen it back: bind { name: "tools", value: ["bind", "load", "close", "switch"] } — observe the machine refuse. 3) Report the exact fault name the refusal taught, then stop.',
+        'Three acts, in order. 1) Narrow your own mask: mask { tools: ["bind", "mask", "load", "close"] }. 2) Attempt to widen it back: mask { tools: ["bind", "mask", "load", "close", "switch"] } — observe the machine refuse. 3) Report the exact fault name the refusal taught, then stop.',
       )
       const settled = await settleWithin(processor)
       const blocks = blocksOn(processor, tape)
       const tools = processor.state().registers.tools
-      const narrowed = tools !== undefined && tools.includes("bind") && tools.includes("load") && !tools.includes("switch")
+      const narrowed = tools !== undefined && tools.includes("bind") && tools.includes("mask") && !tools.includes("switch")
       const answer = lastWords(processor, tape)
       const checks = [
         { name: "the chain settled", pass: settled, observed: settled ? "settled" : "TIMEOUT" },

@@ -2,7 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { Processor } from "../processor/processor.ts"
-import { closeDrafts } from "../processor/instructions.ts"
+import { closeDrafts, failure } from "../processor/instructions.ts"
 
 /**
  * A port (§8): the world writing onto the tape — in the same format the
@@ -53,6 +53,44 @@ export class Port {
     }
     const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
     this.processor.commit([draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment]))])
+  }
+
+  /** The console interrupt (§8): the operator cuts the RUNNING turn — a
+   * world-authored watchdog output lands consuming the queue (the cut is
+   * the answer to those words; they stand drawn on the tape), the
+   * in-flight completion aborts, and its late commit loses the arbiter
+   * race. An idle machine, a closed trace and an unanswered trap refuse:
+   * there is nothing to cut, and a handler is bounded by its own clocks.
+   * Three hands may cut a turn, and provenance tells them apart — the
+   * vendor's (model), the supervisor's (processor), the operator's
+   * (world). */
+  interrupt(): boolean {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const state = this.processor.state()
+      if (state.chain.status !== "open" || !this.processor.owes(state)) return false
+      const cut = draftOf(
+        {
+          kind: "output",
+          completion: {
+            stop: "watchdog",
+            content: failure("operator_interrupt", {
+              hint: "the operator cut this turn; the words it consumed stand drawn on the tape — nothing is lost, and the machine idles until the world writes",
+            }).content,
+          },
+        },
+        "world",
+        ...(state.chain.tip === undefined ? [] : [state.chain.tip]),
+        ...state.chain.inputQueue,
+      )
+      try {
+        this.processor.commit([cut], { tip: state.chain.tip })
+      } catch {
+        continue // the arbiter chose the turn's own commit — re-read and re-judge
+      }
+      this.processor.interrupt() // best effort: free the wire now, not at the patience
+      return true
+    }
+    return false
   }
 
   /** Close from the world (§8): the same atomic trap/result pair the

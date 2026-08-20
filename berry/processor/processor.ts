@@ -1,6 +1,6 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import type { Block, Content, Draft } from "../tape/block.ts"
+import type { Block, Completion, Content, Draft } from "../tape/block.ts"
 import { decodeBlock, draftOf, encodeDraft, pairOf } from "../tape/block.ts"
 import type { BlockReader, Chain, State } from "./fold.ts"
 import { burnOf, foldChain, readerOf, unansweredTrap } from "./fold.ts"
@@ -34,6 +34,11 @@ export class AdvanceRace extends Error {
  * loop with the visibility cut. */
 export class ContextOverflow extends Error {}
 
+/** The console interrupt's mark: the operator aborted the in-flight
+ * completion — the loop discards the turn and re-reads; never a carrier
+ * fault, never a backoff. */
+class TurnAborted extends Error {}
+
 /** The supervisor's rest program (§13; OS/360 end-of-task, 1964): when
  * the loop finds no debt, the seated program may rule the rest unearned
  * and act — the classical exit routine that runs when a program falls
@@ -53,6 +58,9 @@ export class Processor {
   private registers: Registers
   /** Cache — erasable by law (§12.2): the fold is the chain's truth. */
   private cached: Chain | undefined
+
+  /** The in-flight completion's lifetime — the console interrupt's handle. */
+  private inflight: AbortController | undefined
   private running = false
 
   /** The supervisor's slice (§13, 1964): the most cycles one turn may
@@ -92,6 +100,13 @@ export class Processor {
     this.read = readerOf(tape)
     this.registers = { bindings: new Map() }
     this.recover()
+  }
+
+  /** The console interrupt's hand: abort the in-flight completion, if
+   * any — best effort; the record the port lands is the truth, and a
+   * late commit loses the arbiter race either way. */
+  interrupt(): void {
+    this.inflight?.abort()
   }
 
   /** Write the register file — the power-on act and nothing more.
@@ -182,7 +197,17 @@ export class Processor {
    * re-checks the debt its one caller just read. */
   private async step(state: State): Promise<void> {
     const context = compile(this.read, state)
-    const completion = await this.model.complete(context)
+    const life = new AbortController()
+    this.inflight = life
+    let completion: Completion
+    try {
+      completion = await this.model.complete(context, life.signal)
+    } catch (error) {
+      if (life.signal.aborted) throw new TurnAborted()
+      throw error
+    } finally {
+      if (this.inflight === life) this.inflight = undefined
+    }
     // §4: watchdog and policy are faults, not halts — a faulted turn does
     // NOT consume the queue; the debt stays owed and readable
     const settled = completion.stop === "halt" || completion.stop === "trap"
@@ -321,6 +346,12 @@ export class Processor {
           // §5 advancement law: the arbiter chose another writer — the
           // loser re-reads the tape, and this look is the re-read
           if (error instanceof AdvanceRace) continue
+          // the console interrupt: the operator pulled the wire — the
+          // turn is discarded, the next look reads the cut the port landed
+          if (error instanceof TurnAborted) {
+            this.tap?.("turn_interrupted", {})
+            continue
+          }
           // the page fault: answered with the visibility cut; an
           // irreducible overflow falls through to the carrier backoff so
           // nothing hot-loops

@@ -40,7 +40,7 @@ npx tsx scripts/arch-check.ts
 repo_dir="$PWD"
 for pid in $(lsof -ti:"$PORT" -sTCP:LISTEN 2>/dev/null || true); do
   cmd="$(ps -o args= -p "$pid" 2>/dev/null || true)"
-  if [[ "$cmd" == *"$repo_dir"* || "$cmd" == *"server/main.ts"* ]]; then
+  if [[ "$cmd" == *"$repo_dir"* || "$cmd" == *"main.ts"* ]]; then
     kill "$pid" 2>/dev/null || true
   else
     echo "port ${PORT} is held by pid ${pid} (${cmd:-unknown}), not this dev stack — stop it or set BERRY_PORT." >&2
@@ -81,7 +81,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-BERRY_DIR="$DIR" npx tsx server/main.ts &
+BERRY_DIR="$DIR" npx tsx main.ts &
 if [[ "$WEB" != off ]]; then
   # Expo's stdin is DETACHED: with a TTY it flips the terminal into raw
   # mode and a killed child never restores it. The app is driven from the

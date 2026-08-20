@@ -116,8 +116,8 @@ test("§12.5 the write activates — delivery activates the machine without a ha
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
 
-test("§11 the contract: the trap table holds exactly bind, load, close", () => {
-  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "close", "load"])
+test("§11 the contract: the trap table holds exactly bind, mask, load, close", () => {
+  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "close", "load", "mask"])
 })
 
 test("bind writes a register and the pair records the act — the step applies, the tape explains", async () => {
@@ -145,32 +145,32 @@ test("registers are volatile — a new machine over the same tape starts with a 
 
 test("attenuation (§7): the mask narrows, never widens, never clears, never loses bind", async () => {
   const { processor, port } = rig([
-    trap("bind", { name: "tools", value: ["bind", "load"] }), // narrows
+    trap("mask", { tools: ["bind", "mask", "load"] }), // narrows
     say("narrowed"),
-    trap("bind", { name: "tools", value: ["bind", "load", "close"] }), // widening refused
+    trap("mask", { tools: ["bind", "mask", "load", "close"] }), // widening refused
     say("held"),
-    trap("bind", { name: "tools", value: null }), // clearing refused
+    trap("bind", { name: "tools", value: null }), // the mask is not bindable — its own word rules
     say("held again"),
-    trap("bind", { name: "tools", value: ["load"] }), // losing bind refused
+    trap("mask", { tools: ["load", "mask"] }), // losing bind refused
     say("done"),
   ])
   port.deliver("narrow")
   await processor.settle()
-  assert.deepEqual(processor.state().registers.tools, ["bind", "load"])
+  assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"])
   port.deliver("widen")
   await processor.settle()
-  assert.deepEqual(processor.state().registers.tools, ["bind", "load"]) // unmoved
+  assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"]) // unmoved
   port.deliver("clear")
   await processor.settle()
-  assert.deepEqual(processor.state().registers.tools, ["bind", "load"]) // unmoved
+  assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"]) // unmoved — and bind tools taught its own word
   port.deliver("lock out")
   await processor.settle()
-  assert.deepEqual(processor.state().registers.tools, ["bind", "load"]) // bind survives every road
+  assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"]) // bind survives every road
 })
 
 test("the mask enforces and the faults teach — tool_masked and tool_unknown carry what is callable", async () => {
   const { tape, processor, port } = rig([
-    trap("bind", { name: "tools", value: ["bind", "load"] }),
+    trap("mask", { tools: ["bind", "mask", "load"] }),
     say("masked"),
     trap("close", {}), // masked off
     say("refused"),
@@ -185,7 +185,7 @@ test("the mask enforces and the faults teach — tool_masked and tool_unknown ca
   await processor.settle()
   const results = resultsOf(processor, tape)
   assert.match(String(results[1]), /tool_masked/)
-  assert.match(String(results[1]), /"callable":\["bind","load"\]/)
+  assert.match(String(results[1]), /"callable":\["bind","mask","load"\]/)
   assert.match(String(results[2]), /tool_unknown/)
   assert.equal(processor.state().chain.status, "open") // the masked close closed nothing
 })
@@ -639,5 +639,71 @@ test("the page fault: an overflowing context cuts the window visibly and the tur
   const tip = processor.read(processor.state().chain.tip as Hash)
   assert.match(JSON.stringify(tip?.body), /fits/) // the turn served after the cut
   assert.equal(processor.state().chain.inputQueue.length, 0)
+})
+
+test("the console interrupt: the cut answers the queued words and the machine idles; idle and trap-held machines refuse", async () => {
+  const tape = new MemoryTape()
+  let calls = 0
+  const seat: Model = {
+    complete: async () => {
+      calls += 1
+      return { stop: "halt", content: [{ kind: "text", text: "served" }] }
+    },
+  }
+  const processor = new Processor(tape, seat, TRAP_TABLE, 64, undefined, { patienceMs: 5 })
+  const port = new Port(processor)
+  // nothing owed: the interrupt refuses — there is nothing to cut
+  assert.equal(port.interrupt(), false)
+  // words arrive but the loop has not run: the operator cuts FIRST — the
+  // cut consumes the queue as its answer, and the model is never called
+  port.deliver("do the long thing")
+  assert.equal(port.interrupt(), true)
+  await processor.settle()
+  assert.equal(calls, 0)
+  assert.equal(processor.state().chain.inputQueue.length, 0)
+  const tip = processor.read(processor.state().chain.tip as Hash)
+  assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "watchdog")
+  assert.equal(tip.provenance, "world") // the operator's hand, told apart by provenance
+  assert.match(JSON.stringify(tip.body), /operator_interrupt/)
+  // the machine idles honestly after the cut
+  assert.equal(processor.owes(processor.state()), false)
+  // the next knock serves normally — the cut ended a turn, not the trace
+  port.deliver("carry on")
+  await processor.settle()
+  assert.equal(calls, 1)
+})
+
+test("the console interrupt aborts the in-flight completion — the turn discards without a carrier backoff", async () => {
+  const tape = new MemoryTape()
+  const taps: string[] = []
+  let calls = 0
+  const seat: Model = {
+    complete: (_context, signal) =>
+      new Promise((resolve, reject) => {
+        calls += 1
+        if (calls > 1) {
+          resolve({ stop: "halt", content: [{ kind: "text", text: "after the cut" }] })
+          return
+        }
+        // the first turn hangs on the wire until the operator pulls it
+        signal?.addEventListener("abort", () => reject(new Error("aborted")))
+      }),
+  }
+  const processor = new Processor(tape, seat, TRAP_TABLE, 64, undefined, { patienceMs: 5, tap: (fault) => taps.push(fault) })
+  const port = new Port(processor)
+  port.deliver("hang on this one")
+  const settling = processor.settle()
+  await new Promise((wake) => setTimeout(wake, 20)) // the wire is in flight
+  assert.equal(port.interrupt(), true)
+  await settling
+  // the hung turn died as an interrupt, never as a carrier fault
+  assert.deepEqual(taps, ["turn_interrupted"])
+  const tip = processor.read(processor.state().chain.tip as Hash)
+  assert.match(JSON.stringify(tip?.body), /operator_interrupt/)
+  assert.equal(processor.owes(processor.state()), false)
+  // the machine lives on: the next knock is served by the freed wire
+  port.deliver("carry on")
+  await processor.settle()
+  assert.match(JSON.stringify(processor.read(processor.state().chain.tip as Hash)?.body), /after the cut/)
 })
 

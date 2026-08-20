@@ -1,37 +1,37 @@
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
-import { FileBytes, FileTape } from "../adapters/file-storage.ts"
-import { readerOf } from "../processor/fold.ts"
-import { Processor } from "../processor/processor.ts"
-import { Port } from "../world/port.ts"
-import { mountDisk, remounting } from "../world/disk.ts"
-import { loadDotEnv } from "../world/env.ts"
-import type { Model } from "../model/model.ts"
-import { readCatalog } from "../model/catalog.ts"
-import { assembleModel } from "../adapters/assemble.ts"
-import { switchboard } from "../adapters/switchboard.ts"
-import type { ToolWire } from "../processor/instructions.ts"
-import { readToolWires } from "../world/tools.ts"
-import { treeOf } from "../world/tree.ts"
-import { peerIdentity } from "../world/peer.ts"
-import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "../monitor/monitor.ts"
-import { WEB_SEARCH_WIRE, serperSearch } from "../adapters/serper.ts"
-import { INLINE_LIMIT, RUN_WIRE, computerRun, sealedEnv } from "../world/computer.ts"
-import { WEB_FETCH_WIRE, webFetch } from "../adapters/web-fetch.ts"
-import { Processes, SPAWN_WIRE, STDIN_WIRE, STOP_WIRE, processSpawn, processStdin, processStop, reviveSessions } from "../world/processes.ts"
-import { HostComputer } from "../adapters/host-computer.ts"
-import type { Handler } from "../processor/instructions.ts"
-import { TRAP_TABLE } from "../processor/instructions.ts"
-import { logOf } from "../infra/log.ts"
-import { WatchableTape } from "./watch.ts"
-import { serve } from "./server.ts"
+import { FileBytes, FileTape } from "./adapters/file-storage.ts"
+import { readerOf } from "./processor/fold.ts"
+import { Processor } from "./processor/processor.ts"
+import { Port } from "./world/port.ts"
+import { mountDisk, remounting } from "./world/disk.ts"
+import { loadDotEnv } from "./infra/env.ts"
+import type { Model } from "./model/model.ts"
+import { readCatalog } from "./model/catalog.ts"
+import { assembleModel } from "./adapters/assemble.ts"
+import { switchboard } from "./adapters/switchboard.ts"
+import type { ToolWire } from "./processor/instructions.ts"
+import { readToolWires } from "./world/tools.ts"
+import { treeOf } from "./world/tree.ts"
+import { peerIdentity } from "./world/peer.ts"
+import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
+import { WEB_SEARCH_WIRE, serperSearch } from "./adapters/serper.ts"
+import { INLINE_LIMIT, RUN_WIRE, computerRun, sealedEnv } from "./world/computer.ts"
+import { WEB_FETCH_WIRE, webFetch } from "./adapters/web-fetch.ts"
+import { Processes, SPAWN_WIRE, STDIN_WIRE, STOP_WIRE, processSpawn, processStdin, processStop, reviveSessions } from "./world/processes.ts"
+import { HostComputer } from "./adapters/host-computer.ts"
+import type { Handler } from "./processor/instructions.ts"
+import { TRAP_TABLE } from "./processor/instructions.ts"
+import { logOf } from "./infra/log.ts"
+import { WatchableTape } from "./server/watch.ts"
+import { serve } from "./server/server.ts"
 
 const log = logOf("berry")
 
 /**
  * The composition root: env in, machine up, door open.
  *
- *   npx tsx berry/server/main.ts
+ *   npx tsx berry/main.ts
  *
  *   BERRY_DIR     tape directory            (default: berry/.berry)
  *   BERRY_MODEL   catalog model name        (default: gpt-4o-mini)
@@ -47,9 +47,9 @@ const log = logOf("berry")
  *   BERRY_BLOB_MAX  the most bytes one poured payload may carry (default: 1 GiB)
  */
 
-loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
+loadDotEnv(join(import.meta.dirname, "..", ".env"))
 
-const dir = process.env["BERRY_DIR"] ?? join(import.meta.dirname, "..", ".berry")
+const dir = process.env["BERRY_DIR"] ?? join(import.meta.dirname, ".berry")
 const modelName = process.env["BERRY_MODEL"] ?? "gpt-4o-mini"
 const port = Number(process.env["BERRY_PORT"] ?? 8787)
 const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
@@ -57,13 +57,13 @@ const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) =>
 const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
 const peers = (process.env["BERRY_PEERS"] ?? "").split(",").map((held) => held.trim()).filter((held) => held !== "")
 
-const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
+const catalog = readCatalog(join(import.meta.dirname, "catalog", "models.yaml"))
 
 const tape = new WatchableTape(new FileTape(dir))
 // the byte plane (§3): payloads beside the tape, one file per digest
 const bytes = new FileBytes(join(dir, "blobs"))
 
-const diskDir = join(import.meta.dirname, "..", "disk")
+const diskDir = join(import.meta.dirname, "disk")
 
 // the computer's one device instance. The workspace is the RING — the
 // shared memory of both machines — but a SUB-partition of the disk:

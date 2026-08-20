@@ -95,7 +95,7 @@ test("the trap table projects whole and the wire never drifts from it — one wi
 test("the compiler projects the mask — a masked head's context names exactly its tools", async () => {
   const tape = new MemoryTape()
   const model = new ScriptedModel([
-    trap("bind", { name: "tools", value: ["bind", "load"] }),
+    trap("mask", { tools: ["bind", "mask", "load"] }),
     say("narrowed"),
     say("after mask"),
   ])
@@ -106,7 +106,7 @@ test("the compiler projects the mask — a masked head's context names exactly i
   port.deliver("again")
   await processor.settle()
   const last = model.contexts[model.contexts.length - 1]
-  assert.deepEqual(last?.tools, ["bind", "load"])
+  assert.deepEqual(last?.tools, ["bind", "mask", "load"])
   assert.equal(model.contexts[0]?.tools, undefined) // unmasked: the whole table projects
 })
 

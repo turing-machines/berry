@@ -144,7 +144,7 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
 
 test("the mask never crosses a switch — attenuation is monotone through the monitor", async () => {
   const { processor, port } = rig([
-    trap("bind", { name: "tools", value: ["bind", "load", "close"] }), // switch masked off
+    trap("mask", { tools: ["bind", "mask", "load", "close"] }), // switch masked off
     say("narrowed"),
     trap("switch", { system: "somewhere" }),
     say("held"),
@@ -157,7 +157,7 @@ test("the mask never crosses a switch — attenuation is monotone through the mo
   await processor.settle()
   const registers = processor.state().registers
   assert.equal(registers.system, pin) // the masked switch switched nothing
-  assert.deepEqual(registers.tools, ["bind", "load", "close"]) // the sandbox held
+  assert.deepEqual(registers.tools, ["bind", "mask", "load", "close"]) // the sandbox held
 })
 
 test("send mails a suspended image — the successor lands, the name follows, and switch-in delivers", async () => {

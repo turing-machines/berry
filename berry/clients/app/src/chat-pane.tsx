@@ -76,7 +76,7 @@ export const ChatPane = ({
           <Text style={[styles.teaching, { color: palette.bad }]}>{machine.teaching}</Text>
         </Pressable>
       )}
-      <Composer palette={palette} closed={closed} onSend={machine.send} upload={machine.api.upload.bind(machine.api)} />
+      <Composer palette={palette} closed={closed} busy={debt} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} />
       {viewing !== undefined && (
         <Viewer
           entries={viewing.entries}

@@ -43,12 +43,18 @@ const revokeObjectUrl = (url: string | undefined): void => {
 export const Composer = ({
   palette,
   closed,
+  busy,
   onSend,
+  onStop,
   upload,
 }: {
   palette: Palette
   closed: boolean
+  /** the machine owes a cycle — the action button turns into the stop */
+  busy: boolean
   onSend: (text: string, attachments: readonly Readonly<{ block: string; name?: string }>[]) => Promise<boolean>
+  /** the console interrupt: cut the running turn */
+  onStop: () => Promise<void>
   upload: (payload: Blob, mediaType: string) => Promise<BlobReceipt>
 }) => {
   const [draft, setDraft] = useState(() => glassMemory?.getItem(DRAFT_KEY) ?? "")
@@ -58,6 +64,7 @@ export const Composer = ({
   }, [])
   const [height, setHeight] = useState(MIN_HEIGHT)
   const [staged, setStaged] = useState<readonly StagedAttachment[]>([])
+  const [stopping, setStopping] = useState(false)
   const stagedRef = useRef(staged)
   stagedRef.current = staged
   const [dropping, setDropping] = useState(false)
@@ -215,6 +222,9 @@ export const Composer = ({
   const hasContent = draft.trim() !== "" || staged.length > 0
   const uploading = staged.some((item) => item.status === "uploading")
   const failed = staged.some((item) => item.status === "failed")
+  // the legacy law: while the machine works and nothing is drafted, the
+  // action button IS the stop — typing flips it back to send
+  const stopMode = busy && !hasContent
   const canSend = hasContent && !uploading && !failed
 
   return (
@@ -249,18 +259,42 @@ export const Composer = ({
             }}
             style={[styles.input, { color: palette.text, height, backgroundColor: palette.panel, borderColor: palette.border }]}
           />
-          <Pressable
-            accessibilityLabel="Send"
-            onPress={() => void submit()}
-            disabled={!canSend}
-            style={({ pressed }) => [styles.send, { backgroundColor: palette.accent, opacity: !canSend ? 0.4 : pressed ? 0.8 : 1 }]}
-          >
-            {uploading ? (
-              <ActivityIndicator size="small" color={palette.accentText} />
-            ) : (
-              <Text style={{ color: palette.accentText, fontWeight: "600" }}>Send</Text>
-            )}
-          </Pressable>
+          {stopMode ? (
+            <Pressable
+              accessibilityLabel="Stop"
+              onPress={() => {
+                setStopping(true)
+                void (async () => {
+                  try {
+                    await onStop()
+                  } finally {
+                    setStopping(false)
+                  }
+                })()
+              }}
+              disabled={stopping}
+              style={({ pressed }) => [styles.send, { backgroundColor: palette.bad, opacity: pressed || stopping ? 0.8 : 1 }]}
+            >
+              {stopping ? (
+                <ActivityIndicator size="small" color={palette.accentText} />
+              ) : (
+                <Text style={{ color: palette.accentText, fontWeight: "600" }}>■ Stop</Text>
+              )}
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityLabel="Send"
+              onPress={() => void submit()}
+              disabled={!canSend}
+              style={({ pressed }) => [styles.send, { backgroundColor: palette.accent, opacity: !canSend ? 0.4 : pressed ? 0.8 : 1 }]}
+            >
+              {uploading ? (
+                <ActivityIndicator size="small" color={palette.accentText} />
+              ) : (
+                <Text style={{ color: palette.accentText, fontWeight: "600" }}>Send</Text>
+              )}
+            </Pressable>
+          )}
         </View>
       </View>
     </View>

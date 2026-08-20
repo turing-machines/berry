@@ -113,7 +113,7 @@ export const resolve = (read: BlockReader, registers: Registers, value: string):
  * standing mask. */
 const narrowMask = (value: Json, standing: readonly Name[] | undefined): Readonly<{ mask?: readonly Name[]; refused?: HandlerOutcome }> => {
   if (!Array.isArray(value) || value.some((held) => typeof held !== "string")) {
-    return { refused: failure("tools_mask_invalid", { expected: "value: an array of instruction names" }) }
+    return { refused: failure("tools_mask_invalid", { expected: "tools: an array of instruction names" }) }
   }
   const names = value as Name[]
   if (!names.includes("bind")) {
@@ -142,20 +142,14 @@ const bind: Handler = ({ read, registers, args }) => {
   if (typeof name !== "string" || name === "") {
     return failure("bind_name_invalid", { expected: "name: the name to bind", observed: typeof name })
   }
+  // the mask is not an address: it has its own instruction with its own
+  // law — one write word covers ONE plane (pins and names), never two laws
+  if (name === "tools") {
+    return failure("mask_not_bindable", { hint: 'the mask is not an address — narrow it with its own instruction: mask { tools: ["…"] }' })
+  }
   const value = input["value"]
   if (value === null) {
-    if (name === "tools" && registers.tools !== undefined) {
-      return failure("attenuation_monotone", { expected: "a standing tools mask narrows; it is never cleared" })
-    }
     return { content: [{ kind: "json", value: { name, block: null } }], writes: [{ name, block: null }] }
-  }
-  if (name === "tools") {
-    const narrowed = narrowMask(value ?? null, registers.tools)
-    if (narrowed.refused !== undefined) return narrowed.refused
-    return {
-      content: [{ kind: "json", value: { name, block: null, tools: narrowed.mask as string[] } }],
-      writes: [{ name, block: null, tools: narrowed.mask as readonly Name[] }],
-    }
   }
   if (typeof value !== "string") {
     return failure("bind_value_invalid", { expected: "value: a sha256:… address, or null to unbind", observed: typeof value })
@@ -175,6 +169,21 @@ const bind: Handler = ({ read, registers, args }) => {
   return {
     content: [{ kind: "json", value: { name, block: bound as string } }, { kind: "block", block: bound }],
     writes: [{ name, block: bound }],
+  }
+}
+
+/** mask: narrow the PSW — the one monotone write (S/360 STNSM's road:
+ * store-then-AND). The operand is a set of instruction names, never an
+ * address — which is why the mask is its own instruction and not a bind.
+ * It only ever narrows, and it never loses `bind` (§7): lockout is
+ * unrepresentable; the wider mask lives with the caller. */
+const mask: Handler = ({ registers, args }) => {
+  const input = argsOf(args)
+  const narrowed = narrowMask(input["tools"] ?? null, registers.tools)
+  if (narrowed.refused !== undefined) return narrowed.refused
+  return {
+    content: [{ kind: "json", value: { tools: narrowed.mask as string[] } }],
+    writes: [{ name: "tools", block: null, tools: narrowed.mask as readonly Name[] }],
   }
 }
 
@@ -214,19 +223,25 @@ const close: Handler = () => ({ content: CLOSED })
 export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description: string; parameters: Json }> }> = {
   bind: {
     description:
-      "Bind a name to a block address; value null unbinds. Reserved names system/model/after/tools configure the machine. The recorded result IS the effect.",
+      "Bind a name to a block address; value null unbinds. One write word for the whole volatile plane: a reserved name (system/model/after) configures the machine, any other name enters your translation table — a name follows re-bind, a sha256:… address pins forever. The recorded result IS the effect.",
     parameters: {
       type: "object",
       properties: {
         name: { type: "string", description: "the name to bind" },
-        value: {
-          // an untyped slot invites husks: a live seat wrapped the mask
-          // array in {"item": [...]} until the shape was declared
-          anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }, { type: "null" }],
-          description: "a sha256:… address, a standing name, an array of instruction names (for tools), or null to unbind",
-        },
+        value: { type: ["string", "null"], description: "a sha256:… address or a standing name; null unbinds" },
       },
       required: ["name"],
+    },
+  },
+  mask: {
+    description:
+      "Narrow your instruction mask — the one monotone write: the mask only ever narrows, never widens, never clears, and never loses bind. The wider mask lives with your caller; a masked instrument does not exist for this context.",
+    parameters: {
+      type: "object",
+      properties: {
+        tools: { type: "array", items: { type: "string" }, description: "the full set of instruction names to KEEP — a subset of the standing mask" },
+      },
+      required: ["tools"],
     },
   },
   load: {
@@ -245,4 +260,4 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
   },
 }
 
-export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, load, close }
+export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, mask, load, close }

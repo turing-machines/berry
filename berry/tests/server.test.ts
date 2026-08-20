@@ -391,3 +391,16 @@ test("a send carries attachments — names ride one json part, the trace page se
     close()
   }
 })
+
+test("the console interrupt door: an idle machine answers 409 — nothing to cut", async () => {
+  const { base, close } = await rig([])
+  try {
+    const refused = await fetch(`${base}/interrupt`, { method: "POST" })
+    assert.equal(refused.status, 409)
+    const body = (await refused.json()) as { fault?: { code?: string } }
+    assert.equal(body.fault?.code, "nothing_to_interrupt")
+  } finally {
+    close()
+  }
+})
+

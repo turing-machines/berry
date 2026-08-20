@@ -437,6 +437,15 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
+    if (route === "POST /interrupt") {
+      if (!port.interrupt()) {
+        fault(res, 409, "nothing_to_interrupt", "the machine owes no cycle — an idle machine, a closed trace or an unanswered trap cannot be cut")
+        return
+      }
+      answer(res, 200, { interrupted: true })
+      return
+    }
+
     if (route === "POST /close") {
       if (processor.state().chain.status !== "open") {
         answer(res, 200, { status: "already-closed" })
@@ -453,7 +462,7 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
-    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= · POST /closure · POST /send · POST /blob · GET /blob?descriptor= · POST /close · WS /events")
+    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= · POST /closure · POST /send · POST /blob · GET /blob?descriptor= · POST /interrupt · POST /close · WS /events")
   }
 
   const server = createServer((req, res) => {

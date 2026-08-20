@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "tsx server/main.ts",
+    "start": "tsx main.ts",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh",
     "test": "LOG=off tsx --test tests/*.test.ts",

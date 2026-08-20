@@ -12,5 +12,8 @@ import type { Context } from "../processor/compile.ts"
  */
 
 export interface Model {
-  complete(context: Context): Promise<Completion>
+  /** The optional signal is the console interrupt's hand: an aborted
+   * completion throws, and the loop discards the turn — the seat honors
+   * it or ignores it; the arbiter race stays the correctness fence. */
+  complete(context: Context, signal?: AbortSignal): Promise<Completion>
 }

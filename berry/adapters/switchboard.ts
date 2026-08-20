@@ -31,25 +31,25 @@ export const switchboard = (
 ): Model => {
   const seated = new Map<string, Model>()
   return {
-    complete(context: Context): Promise<Completion> {
+    complete(context: Context, signal?: AbortSignal): Promise<Completion> {
       const pin = board.pin()
-      if (pin === undefined) return board.fallback.complete(context)
+      if (pin === undefined) return board.fallback.complete(context, signal)
       const block = board.read(pin)
       const name = block === undefined ? "" : textOfBody(block.body).trim()
       if (name === "") {
         log.warn("seat_unnamed", { pin: pin as string, hint: "the model pin's record carries no text name; the default seat runs" })
-        return board.fallback.complete(context)
+        return board.fallback.complete(context, signal)
       }
       let model = seated.get(name)
       if (model === undefined) {
         model = board.seat(name)
         if (model === undefined) {
           log.warn("seat_unknown", { name, hint: "no seat answers this name; the default seat runs" })
-          return board.fallback.complete(context)
+          return board.fallback.complete(context, signal)
         }
         seated.set(name, model)
       }
-      return model.complete(context)
+      return model.complete(context, signal)
     },
   }
 }

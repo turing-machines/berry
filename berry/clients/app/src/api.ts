@@ -62,6 +62,12 @@ export class Api {
     })
   }
 
+  /** The console interrupt: cut the running turn. The door answers 409
+   * when nothing runs — the caller treats that as a quiet no-op. */
+  async interrupt(): Promise<void> {
+    await this.call("/interrupt", {})
+  }
+
   async close(): Promise<void> {
     await this.call("/close", {})
   }
