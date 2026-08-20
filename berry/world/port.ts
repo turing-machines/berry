@@ -2,7 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { Processor } from "../processor/processor.ts"
-import { unansweredTrap } from "../processor/fold.ts"
+import { momentOf, unansweredTrap } from "../processor/fold.ts"
 import { closeDrafts, failure } from "../processor/instructions.ts"
 
 /**
@@ -38,10 +38,15 @@ export class Port {
   }
 
   /** Land a closure bundle: pre-composed records, leaves before roots (an
-   * edge can only point at what is written). Landing is QUIET — standing
-   * data activates nothing; activation stays with the input that will
-   * reference the root. Idempotent: identical records collapse. */
+   * edge can only point at what is written). Standing data lands QUIET —
+   * it activates nothing; an input among the drafts activates (§6), and
+   * a CLOSED trace takes no input, whoever composed it — the one
+   * spelling of that law: the local composer (deliver) and the door's
+   * bundles refuse through here. Idempotent: identical records collapse. */
   land(drafts: readonly Draft[]): readonly Block[] {
+    if (drafts.some((draft) => draft.body.kind === "input") && this.processor.state().chain.status !== "open") {
+      throw new Error("port: the machine is closed — the trace stays readable but takes no input")
+    }
     return this.processor.commit(drafts)
   }
 
@@ -55,11 +60,7 @@ export class Port {
    * a deliverer that must NAME the event (a revival binds its record
    * as the session's id) reads it here, never re-spelling the moment. */
   deliver(content: Content | string, author: "world" | "process" = "world"): Hash {
-    const chain = this.processor.state().chain
-    if (chain.status !== "open") {
-      throw new Error("port: the machine is closed — the trace stays readable but takes no input")
-    }
-    const moment = chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
+    const moment = momentOf(this.processor.state().chain)
     return this.landOne(draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment])))
   }
 

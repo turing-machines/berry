@@ -252,3 +252,23 @@ export const pairOf = (call: Hash, content: Content, slot?: Readonly<{ at: numbe
  * mints before it lands — closures and atomic pairs spell themselves
  * ahead of the tape. */
 export const idOf = (draft: Draft): Hash => mintHash(encodeDraft(draft))
+
+/** The closure law, spelled once (§8): a bundle is ONE closure — one
+ * root, the record no other record in the bundle names as a parent; the
+ * rest stand beneath it. The door refuses any other shape, and a peer's
+ * root is the signature record that attests the bundle. Answers the
+ * roots' positions, so a refusal can name them. */
+export const rootsOf = (drafts: readonly Draft[]): readonly number[] => {
+  const named = new Set<string>()
+  for (const draft of drafts) for (const parent of draft.parents) named.add(parent as string)
+  return drafts.flatMap((draft, at) => (named.has(idOf(draft) as string) ? [] : [at]))
+}
+
+/** The edges a record lays onto the TAPE: every parent but a
+ * descriptor's blob, which points into the byte plane — a payload
+ * present, or dead (§9: the descriptor stands as its tombstone). A
+ * landing requires exactly these to stand. */
+export const tapeEdges = (draft: Draft): readonly Hash[] => {
+  const body = draft.body
+  return body.kind === "bytes" ? draft.parents.filter((parent) => parent !== body.blob) : draft.parents
+}

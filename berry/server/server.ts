@@ -5,16 +5,16 @@ import { join, sep } from "node:path"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Block, Draft } from "../tape/block.ts"
-import { contentOfBody, decodeBlock, draftOf, encodeDraft, plainSegment } from "../tape/block.ts"
+import { contentOfBody, decodeBlock, draftOf, encodeDraft, idOf, plainSegment, rootsOf, tapeEdges } from "../tape/block.ts"
 import type { Json } from "../tape/hash.ts"
-import { isCanonicalAddress, isJsonRecord, mintHash } from "../tape/hash.ts"
+import { isCanonicalAddress, isJsonRecord } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { TOMBSTONE } from "../tape/bytes.ts"
 import { reach } from "../processor/fold.ts"
 import type { Processor } from "../processor/processor.ts"
 import { projectRegisters } from "../processor/registers.ts"
 import type { Port } from "../world/port.ts"
-import { verifyPeer } from "../world/peer.ts"
+import { signatureOf, verifySignature } from "../tape/sign.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, UPLOADS_DIR } from "../world/disk.ts"
 import type { WatchableTape } from "./watch.ts"
@@ -43,7 +43,7 @@ export type ServerDeps = Readonly<{
   line: string
   /** Extra allowed Origin values beside loopback; native clients send none. */
   origins?: readonly string[]
-  /** Trusted peer machines, each named by its public key (base64 SPKI). */
+  /** Trusted peer machines, each named by its key (`ed25519:<64 hex>`). */
   peers?: readonly string[]
   /** The most bytes one poured payload may carry (default 1 GiB). */
   blobCap?: number
@@ -177,32 +177,6 @@ export const serve = (deps: ServerDeps): Server => {
   const peers = deps.peers ?? []
   const sockets = new Set<WebSocket>()
 
-  /** The peer gate, one spelling for every door that takes a body: no
-   * headers — the local world; both headers, a known key, a signature
-   * over the exact bytes — a peer, whose words wear `process`. Anything
-   * between refuses with the mending act, and the refusal leaves no tape
-   * record — only the diary sees it. */
-  const admit = (req: IncomingMessage, raw: Buffer, res: ServerResponse): "world" | "process" | undefined => {
-    const spelled = req.headers["x-berry-peer"]
-    const signature = req.headers["x-berry-signature"]
-    if (spelled === undefined && signature === undefined) return "world"
-    if (typeof spelled !== "string" || typeof signature !== "string") {
-      fault(res, 400, "peer_invalid", "a peer request carries both x-berry-peer (public key) and x-berry-signature (over the exact body bytes)")
-      return undefined
-    }
-    if (!peers.includes(spelled)) {
-      log.warn("peer_unknown", { peer: spelled.slice(0, 16) })
-      fault(res, 403, "peer_unknown", "this door holds no such peer key — BERRY_PEERS lists the machines it trusts")
-      return undefined
-    }
-    if (!verifyPeer(spelled, signature, raw)) {
-      log.warn("peer_signature_invalid", { peer: spelled.slice(0, 16) })
-      fault(res, 403, "peer_signature_invalid", "the signature does not cover these exact bytes — sign the body you send")
-      return undefined
-    }
-    return "process"
-  }
-
   const broadcast = (notice: Notice): void => {
     const text = JSON.stringify(notice)
     for (const socket of sockets) if (socket.readyState === socket.OPEN) socket.send(text)
@@ -224,6 +198,14 @@ export const serve = (deps: ServerDeps): Server => {
     broadcast({ kind: "tape", tip: hash as string })
     queueMicrotask(kick)
   })
+
+  /** A closed trace takes no input (§8) — the door's one teaching of the
+   * port's law, given before anything lands or places. */
+  const closed = (res: ServerResponse): boolean => {
+    if (processor.state().chain.status === "open") return false
+    fault(res, 409, "machine_closed", "the trace stays readable but takes no input")
+    return true
+  }
 
   const stateView = (): StateView => {
     const { bindings, pins } = projectRegisters(processor.state().registers)
@@ -281,55 +263,96 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /closure") {
+      // THE ONE LANDING VERB (§8): records in landing order, leaves before
+      // roots — ONE closure, one root (tape/block.ts rootsOf). The local
+      // world lands its standing material (world provenance; its WORDS ride
+      // POST /send, where the port spells their moment); a PEER'S bundle is
+      // rooted in THE SIGNED ROOT — the one signature value (tape/sign.ts)
+      // over the root's address, by a known key — and lands verbatim
+      // beneath it: data and descriptors with their own provenance (the
+      // same bytes, the same address on every machine), its words wearing
+      // `process`. What nobody may land is a trace record: an output or
+      // result enters only through its own gesture. The bundle lands whole
+      // or not at all.
       const raw = await readRaw(req, JSON_CAP)
-      const author = admit(req, raw, res)
-      if (author === undefined) return
       const body = jsonOf(raw)
       const records = isJsonRecord(body) ? body["records"] : undefined
       if (!Array.isArray(records) || records.length === 0) {
-        fault(res, 400, "closure_invalid", "POST /closure { records: [...] } — leaves before roots, 1MB per bundle")
+        fault(res, 400, "closure_invalid", "POST /closure { records: [...] } — one closure, leaves before roots, 1MB per bundle")
         return
       }
-      // the bundle lands whole or not at all: every record must read back
-      // as itself before the first append
+      // every record reads back as itself before the first append
       const drafts: Draft[] = []
-      const landing = new Set<string>()
-      const provenances: readonly string[] = author === "process" ? ["world", "process"] : ["world"]
       for (const [index, held] of records.entries()) {
         const draft = held as unknown as Draft
         // decodeBlock validates the record's shape; the id is carried, not
         // checked, so a placeholder address serves the validation
-        const bytes = encodeDraft(draft)
-        if (decodeBlock(("sha256:" + "0".repeat(64)) as never, bytes) === undefined) {
+        if (decodeBlock(("sha256:" + "0".repeat(64)) as never, encodeDraft(draft)) === undefined) {
           fault(res, 400, "closure_invalid", `record #${index} is not a record — nothing landed`)
           return
         }
-        // the closure door lands STANDING DATA only: a trace record forged
-        // here would fold as truth — inputs enter through /send (§8: the
-        // port is the trust boundary). A verified peer lands its records
-        // verbatim, provenance and all — the same bytes, the same address
-        // on every machine
-        if (draft.body.kind !== "data" || !provenances.includes(draft.provenance)) {
-          fault(
-            res,
-            400,
-            "closure_forbidden",
-            `record #${index}: this door lands standing data only — world provenance from the local world; world or process from a signed peer — nothing landed`,
-          )
+        drafts.push(draft)
+      }
+      // ONE closure: one root — the record nothing else in the bundle names
+      const roots = rootsOf(drafts)
+      if (roots.length !== 1) {
+        fault(res, 400, "closure_invalid", `a bundle is one closure with one root — records #${roots.join(", #")} stand apart; nothing landed`)
+        return
+      }
+      const top = drafts[roots[0] as number] as Draft
+      const signed = signatureOf(top.body)
+      if (signed !== undefined) {
+        if (!peers.includes(signed.key)) {
+          log.warn("peer_unknown", { peer: signed.key.slice(0, 24) }) // a refusal leaves no tape record — only the diary sees it
+          fault(res, 403, "peer_unknown", "this door holds no such peer key — BERRY_PEERS lists the machines it trusts")
           return
         }
-        // leaves before roots, enforced: every edge points at what stands
-        for (const parent of draft.parents) {
+        if (!verifySignature(signed)) {
+          log.warn("peer_signature_invalid", { peer: signed.key.slice(0, 24) })
+          fault(res, 403, "peer_signature_invalid", "the signature does not cover the root's address — sign the root you send")
+          return
+        }
+      }
+      const landing = new Set<string>()
+      for (const [index, draft] of drafts.entries()) {
+        const kind = draft.body.kind
+        if (kind === "output" || kind === "result") {
+          fault(res, 400, "closure_forbidden", `record #${index}: a trace record enters only through its own gesture — nothing landed`)
+          return
+        }
+        if (signed === undefined) {
+          // the moment is spelled by whoever is NOT here: a peer's word
+          // leads with the edge it saw; the local world's causal past IS the
+          // tape's edge, so its words enter through the port's composer
+          if (kind === "input") {
+            fault(res, 400, "closure_forbidden", `record #${index}: the local world's words enter through POST /send — the port spells their moment; a peer's words ride a bundle signed at its root — nothing landed`)
+            return
+          }
+          if (draft.provenance !== "world") {
+            fault(res, 400, "closure_forbidden", `record #${index}: the local world lands world provenance — a peer's records ride a bundle signed at its root — nothing landed`)
+            return
+          }
+        } else if (kind === "input" && draft.provenance !== "process") {
+          fault(res, 400, "closure_forbidden", `record #${index}: a peer's words wear process provenance — the trace says an external machine spoke — nothing landed`)
+          return
+        }
+        // leaves before roots, enforced: every tape edge points at what
+        // stands — so a word's MOMENT (its lead) is a block that stands,
+        // and order rides in the record itself: the second word cannot
+        // land before the first it leads with
+        for (const parent of tapeEdges(draft)) {
           if (!landing.has(parent as string) && processor.read(parent) === undefined) {
             fault(res, 400, "closure_broken", `record #${index} references ${parent} which neither stands nor lands earlier — nothing landed`)
             return
           }
         }
-        landing.add(mintHash(bytes) as string)
-        drafts.push(draft)
+        landing.add(idOf(draft) as string)
       }
+      if (drafts.some((draft) => draft.body.kind === "input") && closed(res)) return
+      // a repeat of a landed bundle is the same records: the tape collapses
+      // identical content, so delivery is idempotent with no ledger at the door
       const landed = port.land(drafts)
-      log.info("closure_landed", { records: landed.length })
+      log.info("closure_landed", { records: landed.length, ...(signed === undefined ? {} : { peer: true }) })
       answer(res, 201, { landed: landed.map((block) => block.id as string) })
       return
     }
@@ -353,26 +376,20 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /send") {
+      // THE LOCAL WORLD'S COMPOSER over the one landing: words and the
+      // payloads they attach become one input, led by the moment the PORT
+      // reads — the local world's causal past is the tape's own edge. A
+      // peer composes its own input, spells its own moment, and lands it
+      // signed through POST /closure.
       const raw = await readRaw(req, JSON_CAP)
-      const author = admit(req, raw, res)
-      if (author === undefined) return
       const body = jsonOf(raw)
       const held = isJsonRecord(body) ? body : {}
       const spoken = held["text"]
       const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
-      // the referenced blocks: a lone `block`, or `attachments` — each an
-      // address with the name the bytes wore in the sender's world (the
-      // descriptor itself never carries a name: two senders may name one
-      // payload differently)
+      // the attached blocks: each an address with the name the bytes wore
+      // in the sender's world (the descriptor itself never carries a name:
+      // two senders may name one payload differently)
       const spelledBlocks: { address: string; name?: string }[] = []
-      const named = held["block"]
-      if (named !== undefined) {
-        if (!isCanonicalAddress(named)) {
-          fault(res, 400, "send_invalid", "block must be a canonical sha256:… address")
-          return
-        }
-        spelledBlocks.push({ address: named as string })
-      }
       const attached = held["attachments"]
       if (attached !== undefined) {
         if (!Array.isArray(attached)) {
@@ -389,7 +406,7 @@ export const serve = (deps: ServerDeps): Server => {
         }
       }
       if (text === undefined && spelledBlocks.length === 0) {
-        fault(res, 400, "send_invalid", "POST /send { text?, block?, attachments? } — words, landed blocks, or both")
+        fault(res, 400, "send_invalid", "POST /send { text?, attachments? } — words, landed payloads, or both")
         return
       }
       for (const spelled of spelledBlocks) {
@@ -398,10 +415,7 @@ export const serve = (deps: ServerDeps): Server => {
           return
         }
       }
-      if (processor.state().chain.status !== "open") {
-        fault(res, 409, "machine_closed", "the trace stays readable but takes no input")
-        return
-      }
+      if (closed(res)) return
       // an attachment IS a workspace file from the moment it arrives:
       // each referenced payload lands in the uploads folder under the
       // name the sender gave it (separators tamed), BEFORE the delivery
@@ -430,15 +444,12 @@ export const serve = (deps: ServerDeps): Server => {
       // parent; the names ride one json part — readable to the model and
       // the glass alike
       const names = Object.fromEntries(spelledBlocks.filter((spelled) => spelled.name !== undefined).map((spelled) => [spelled.address, spelled.name as string]))
-      port.deliver(
-        [
-          ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
-          ...(Object.keys(names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: names } }]),
-          ...spelledBlocks.map((spelled) => ({ kind: "block" as const, block: spelled.address as never })),
-        ],
-        author,
-      )
-      log.info("send", author === "process" ? { peer: true } : {})
+      port.deliver([
+        ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
+        ...(Object.keys(names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: names } }]),
+        ...spelledBlocks.map((spelled) => ({ kind: "block" as const, block: spelled.address as never })),
+      ])
+      log.info("send", {})
       answer(res, 202, { enqueued: true })
       return
     }

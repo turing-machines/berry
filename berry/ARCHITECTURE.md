@@ -469,18 +469,37 @@ a derivation off the tape.
 
 **Machines federate by closure.** A peer is another machine, named by
 its public key: identity mints at first power-on and lives beside the
-tape, never on it. A peer request signs the exact bytes of its body and
-the door verifies at admission — the same doors, authenticated: a signed
-closure lands the peer's standing data verbatim, provenance and all,
-and a signed send delivers the peer's words as an input wearing
-`process` provenance, so the trace says an external machine spoke. The
-signature is one line over the body; content addressing extends the
-proof to every record beneath a root — the same records land under the
-same addresses on every machine, so federation deduplicates by
-construction and re-landing costs exactly the changed path. Admission is
-the whole proof-moment: past the door, provenance stays a record of
-what the port knew, never authority, and what a peer may never land is
-what nobody may — a trace record enters only through its own gesture.
+tape, never on it; the name IS the key, spelled like an address with
+the algorithm first — `ed25519:<64 hex>`. A SIGNATURE is content, one
+value wherever it stands: `{ over, key, sig }` — the address attested,
+the signer's name, the signature (tape/sign.ts; the signed bytes carry a
+domain tag so a key that attests addresses can never be made to sign
+another scheme's bytes). There is no signature block type: the value
+rides a data record's json part, the record naming `over` as a typed
+block part, and ONE pure reader verifies it wherever it lands — the
+door at its threshold, a program over the record later, a tool's pair
+before it lands. The door has ONE landing verb — records in landing
+order, leaves before roots, one closure — and a peer's bundle is SIGNED
+AT THE ROOT: its top record carries the signature over the root's
+ADDRESS, never a transport body — content addressing extends the proof
+to every record beneath the root, so the signature travels with the
+data through any hop: a relay, a file, a third machine. The door
+verifies at admission — a known key, a signature over exactly that
+address, every record inside the signed reach — and lands the bundle
+whole: standing data and descriptors verbatim, provenance and all (the
+same bytes, the same address on every machine, so federation
+deduplicates by construction and re-landing costs exactly the changed
+path), and the peer's words as an input wearing `process` provenance,
+so the trace says an external machine spoke. A word LEADS with the
+moment its SENDER spells — the far edge it last saw, or its own prior
+word: an edge points only at what stands, so order rides in the record,
+a repeat is the same record, and the door keeps no ledger (the local
+world's words ride the port's own composer, led by the tape's edge —
+its causal past). The signature is a record like any other — inert on
+the tape, forwardable, verifiable by a program later — never authority:
+admission is the whole proof-moment, and past the door provenance stays
+what the port knew. What a peer may never land is what nobody may — a
+trace record enters only through its own gesture.
 
 **The port is the trust boundary.** Content addressing gives the tape integrity
 — bytes match their address — and deliberately nothing more: `provenance` is a

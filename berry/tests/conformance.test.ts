@@ -27,6 +27,8 @@ import { Port } from "../world/port.ts"
 import { mountDisk, provisionDisk } from "../world/disk.ts"
 import { readTree } from "../world/tree.ts"
 import { evict, workingSet } from "../monitor/evict.ts"
+import { readSignature, signatureOf, signedDraft, verifySignature } from "../tape/sign.ts"
+import { peerIdentity } from "../world/peer.ts"
 
 /**
  * Conformance (ARCHITECTURE.md §12): the witnesses. One machine, one
@@ -869,3 +871,29 @@ test("the console interrupt aborts the in-flight completion — the turn discard
   assert.match(JSON.stringify(processor.read(processor.state().chain.tip as Hash)?.body), /after the cut/)
 })
 
+
+test("the one signature value — a machine's name is its key, the reader is strict, the verdict is total, and the record carries the value unchanged", () => {
+  const keyDir = mkdtempSync(join(tmpdir(), "berry-sign-"))
+  try {
+    const identity = peerIdentity(keyDir)
+    assert.match(identity.name, /^ed25519:[0-9a-f]{64}$/) // the algorithm spelled in the name, as sha256: in an address
+    const over = mintHash(new TextEncoder().encode("what is attested"))
+    const value = identity.sign(over)
+    assert.equal(value.key, identity.name)
+    assert.equal(verifySignature(value), true)
+    // the value survives the wire as plain json and reads back strictly
+    assert.deepEqual(readSignature(JSON.parse(JSON.stringify(value))), value)
+    assert.equal(readSignature({ ...value, extra: 1 }), undefined) // exactly three fields, one shape everywhere
+    assert.equal(readSignature({ ...value, key: "ed25519:short" }), undefined)
+    // the verdict is total: a moved address, a foreign key, junk — false, never a throw
+    assert.equal(verifySignature({ ...value, over: mintHash(new TextEncoder().encode("another")) }), false)
+    assert.equal(verifySignature({ ...value, key: `ed25519:${"0".repeat(64)}` }), false)
+    assert.equal(verifySignature({ ...value, sig: "f".repeat(128) }), false)
+    // the record: the value in the json part, `over` a typed parent — what was signed rides the closure
+    const record = signedDraft(value, "world")
+    assert.deepEqual(signatureOf(record.body), value)
+    assert.ok(record.parents.includes(over))
+  } finally {
+    rmSync(keyDir, { recursive: true, force: true })
+  }
+})

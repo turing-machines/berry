@@ -12,6 +12,7 @@ import { switchboard } from "./adapters/switchboard.ts"
 import type { ToolWire } from "./processor/instructions.ts"
 import { readToolWires } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
+import { isKeyName } from "./tape/sign.ts"
 import { peerIdentity } from "./world/peer.ts"
 import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
 import { WEB_SEARCH_WIRE, serperSearch } from "./adapters/serper.ts"
@@ -42,7 +43,7 @@ const log = logOf("berry")
  *   BERRY_BIND    bind address              (default: 127.0.0.1; 0.0.0.0 opens the LAN)
  *   BERRY_ORIGINS comma-separated extra allowed Origin values
  *   BERRY_BUDGET  cycles per slice before the supervisor cuts (default: 64)
- *   BERRY_PEERS   comma-separated trusted peer public keys (base64 SPKI)
+ *   BERRY_PEERS   comma-separated trusted machine names (ed25519:<64 hex>)
  *   BERRY_WORKSPACE  the computer's working directory (default: the
  *                 machine's own disk/workspace — the ring as a MOUNTED
  *                 sub-partition; the partition root is the operator's)
@@ -64,7 +65,16 @@ const port = Number(process.env["BERRY_PORT"] ?? 8787)
 const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
 const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) => held !== "")
 const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
-const peers = (process.env["BERRY_PEERS"] ?? "").split(",").map((held) => held.trim()).filter((held) => held !== "")
+const peers = (process.env["BERRY_PEERS"] ?? "")
+  .split(",")
+  .map((held) => held.trim())
+  .filter((held) => held !== "")
+  .filter((held) => {
+    // a roster entry IS a machine's name — a misspelled one never matches
+    // a signature's key, so it is refused here, loudly, not silently
+    if (!isKeyName(held)) log.warn("peer_name_invalid", { observed: held.slice(0, 24), expected: "ed25519:<64 hex> — the name `peer.ts id` prints" })
+    return isKeyName(held)
+  })
 const spawnWatchMs = Number(process.env["BERRY_SPAWN_WATCH_MS"] ?? 1000)
 const runMs = Number(process.env["BERRY_RUN_MS"] ?? 120_000)
 const httpMs = Number(process.env["BERRY_HTTP_MS"] ?? 30_000)
@@ -242,7 +252,7 @@ void processor.settle().catch((error: unknown) => log.fault("settle_failed", { h
 // the machine's own name among machines: minted at first power-on,
 // living beside the tape — hand it to a peer's BERRY_PEERS
 const identity = peerIdentity(dir)
-console.log(`peer identity ${identity.spki}`)
+console.log(`peer identity ${identity.name}`)
 
 const server = serve({
   processor,
@@ -250,7 +260,7 @@ const server = serve({
   tape,
   bytes,
   model: modelName,
-  line: identity.spki, // the record line: the machine's birth identity (§5.13)
+  line: identity.name, // the record line: the machine's birth identity (§5.13)
   origins,
   peers,
   computer, // an attachment lands in the workspace as it delivers

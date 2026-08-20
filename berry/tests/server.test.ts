@@ -12,8 +12,10 @@ import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../server/watch.ts"
 import { serve } from "../server/server.ts"
 import type { Block, Draft } from "../tape/block.ts"
-import { draftOf } from "../tape/block.ts"
+import { draftOf, idOf } from "../tape/block.ts"
+import type { Hash } from "../tape/hash.ts"
 import { mintHash } from "../tape/hash.ts"
+import { signatureOf, signedDraft } from "../tape/sign.ts"
 import { peerIdentity } from "../world/peer.ts"
 import { DECLARED_TYPES, readTree, treeOf } from "../world/tree.ts"
 import type { BlobReceipt, ClosurePage, Notice, TracePage, WireBlock, WireDraft, WireFault } from "../server/wire.ts"
@@ -207,7 +209,7 @@ test("an input carries the image — /send references the descriptor and the exp
     const receipt = (await (
       await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "image/jpeg" }, body: payload })
     ).json()) as BlobReceipt
-    const sent = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "look at this", block: receipt.descriptor }) })
+    const sent = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "look at this", attachments: [{ block: receipt.descriptor }] }) })
     assert.equal(sent.status, 202)
     const page = await until(async () => {
       const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
@@ -218,7 +220,7 @@ test("an input carries the image — /send references the descriptor and the exp
     assert.ok(input.body.content.some((part) => part.kind === "block" && part.block === receipt.descriptor))
     assert.ok(input.parents.includes(receipt.descriptor)) // the exposure law laid the edge
     // a dangling block refuses with the mending act
-    const dangling = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ block: `sha256:${"7".repeat(64)}` }) })
+    const dangling = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ attachments: [{ block: `sha256:${"7".repeat(64)}` }] }) })
     assert.equal(dangling.status, 404)
     assert.equal(((await dangling.json()) as WireFault).fault.code, "block_unknown")
   } finally {
@@ -248,7 +250,7 @@ test("an attachment IS a workspace file from the moment it arrives — placed in
     // NAMES only — an address is the processor's memory, never the
     // computer's: a nameless payload stays tape-only (the gesture's
     // files can land it under a chosen name)
-    const bare = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "again", block: receipt.descriptor }) })
+    const bare = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "again", attachments: [{ block: receipt.descriptor }] }) })
     assert.equal(bare.status, 202)
     assert.equal(placed.length, 1)
   } finally {
@@ -299,47 +301,93 @@ test("a dead key serves a tombstone — a descriptor without its payload answers
   }
 })
 
-test("a peer speaks by key — the signed send lands an input wearing process provenance; wrong keys and torn signatures refuse", async () => {
+test("a peer speaks by a signed bundle — its input lands wearing process provenance, led by the moment it spelled, and a repeat is the same block", async () => {
+  const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
+  let closeDoor: (() => void) | undefined
+  try {
+    const identity = peerIdentity(keyDir)
+    const { base, close } = await rig([say("heard"), say("heard again")], [identity.name])
+    closeDoor = close
+    // the sender composes its own input: an empty far tape leads with nothing
+    const first = draftOf({ kind: "input", content: [{ kind: "text", text: "hello from a peer machine" }] }, "process")
+    const bundle = (drafts: readonly Draft[], root: Hash) => JSON.stringify({ records: [...drafts, signedDraft(identity.sign(root), "process")] })
+    const sent = await fetch(`${base}/closure`, { method: "POST", body: bundle([first], idOf(first)) })
+    assert.equal(sent.status, 201)
+    const page = await until(async () => {
+      const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
+      return held.trace.some((block) => block.body.kind === "output") ? held : undefined
+    })
+    const inputs = page.trace.filter((block) => block.body.kind === "input")
+    assert.equal(inputs.length, 1)
+    assert.equal(inputs[0]?.provenance, "process") // an external machine spoke, and the trace says so
+    assert.equal(inputs[0]?.id, idOf(first) as string) // the same address the sender minted
+    // a repeat of the landed bundle is the same record — the tape collapses
+    // it; the door keeps no ledger and the machine owes nothing new
+    const again = await fetch(`${base}/closure`, { method: "POST", body: bundle([first], idOf(first)) })
+    assert.equal(again.status, 201)
+    assert.equal(((await again.json()) as { landed: string[] }).landed[0], idOf(first) as string)
+    // the second word LEADS with the first: order rides in the record, and
+    // the moment it spells is the far edge as the sender saw it
+    const second = draftOf({ kind: "input", content: [{ kind: "text", text: "and again" }] }, "process", page.tip as Hash)
+    const next = await fetch(`${base}/closure`, { method: "POST", body: bundle([second], idOf(second)) })
+    assert.equal(next.status, 201)
+    const after = await until(async () => {
+      const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
+      return held.trace.filter((block) => block.body.kind === "output").length === 2 ? held : undefined
+    })
+    assert.equal(after.trace.filter((block) => block.body.kind === "input").length, 2)
+    // identity is durable: the key file re-opens to the same public name
+    assert.equal(peerIdentity(keyDir).name, identity.name)
+  } finally {
+    closeDoor?.()
+    rmSync(keyDir, { recursive: true, force: true })
+  }
+})
+
+test("the signed root refuses what it must — an unknown key, a torn signature, a second root, a word whose moment does not stand, a forwarded world input", async () => {
   const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
   const strangerDir = mkdtempSync(join(tmpdir(), "berry-stranger-"))
   let closeDoor: (() => void) | undefined
   try {
     const identity = peerIdentity(keyDir)
     const stranger = peerIdentity(strangerDir)
-    const { base, close } = await rig([say("heard")], [identity.spki])
+    const { base, close } = await rig([], [identity.name])
     closeDoor = close
-    const body = JSON.stringify({ text: "hello from a peer machine" })
-    const sent = await fetch(`${base}/send`, {
-      method: "POST",
-      body,
-      headers: { "x-berry-peer": identity.spki, "x-berry-signature": identity.sign(Buffer.from(body)) },
-    })
-    assert.equal(sent.status, 202)
-    const page = await until(async () => {
-      const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
-      return held.trace.some((block) => block.body.kind === "output") ? held : undefined
-    })
-    const input = page.trace.find((block) => block.body.kind === "input")
-    assert.ok(input !== undefined)
-    assert.equal(input.provenance, "process") // an external machine spoke, and the trace says so
+    const word = draftOf({ kind: "input", content: [{ kind: "text", text: "hello" }] }, "process")
+    const refused = async (records: readonly Draft[]): Promise<WireFault["fault"] & { status: number }> => {
+      const res = await fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records }) })
+      return { status: res.status, ...((await res.json()) as WireFault).fault }
+    }
     // an unknown key refuses in the one envelope
-    const unknown = await fetch(`${base}/send`, {
-      method: "POST",
-      body,
-      headers: { "x-berry-peer": stranger.spki, "x-berry-signature": stranger.sign(Buffer.from(body)) },
-    })
+    const unknown = await refused([word, signedDraft(stranger.sign(idOf(word)), "process")])
     assert.equal(unknown.status, 403)
-    assert.equal(((await unknown.json()) as WireFault).fault.code, "peer_unknown")
-    // a known key over different bytes refuses
-    const torn = await fetch(`${base}/send`, {
-      method: "POST",
-      body: JSON.stringify({ text: "tampered" }),
-      headers: { "x-berry-peer": identity.spki, "x-berry-signature": identity.sign(Buffer.from(body)) },
-    })
-    assert.equal(torn.status, 403)
-    assert.equal(((await torn.json()) as WireFault).fault.code, "peer_signature_invalid")
-    // identity is durable: the key file re-opens to the same public name
-    assert.equal(peerIdentity(keyDir).spki, identity.spki)
+    assert.equal(unknown.code, "peer_unknown")
+    // a known key whose signature covers a DIFFERENT address refuses
+    const other = draftOf({ kind: "input", content: [{ kind: "text", text: "tampered" }] }, "process")
+    const torn = signedDraft({ over: idOf(other), key: identity.name, sig: identity.sign(idOf(word)).sig }, "process")
+    const tornFault = await refused([other, torn])
+    assert.equal(tornFault.status, 403)
+    assert.equal(tornFault.code, "peer_signature_invalid")
+    // a bundle is ONE closure: a record standing apart from the signed root
+    // is a second root, and the bundle refuses whole
+    const outside = await refused([other, word, signedDraft(identity.sign(idOf(word)), "process")])
+    assert.equal(outside.status, 400)
+    assert.equal(outside.code, "closure_invalid")
+    // a word leading with a moment that does not stand refuses: the second
+    // word cannot land before the first it leads with
+    const early = draftOf({ kind: "input", content: [{ kind: "text", text: "too soon" }] }, "process", `sha256:${"7".repeat(64)}` as Hash)
+    const broken = await refused([early, signedDraft(identity.sign(idOf(early)), "process")])
+    assert.equal(broken.status, 400)
+    assert.equal(broken.code, "closure_broken")
+    // a peer's words wear process: a forwarded WORLD input would activate
+    // this machine as if its own operator spoke
+    const forged = draftOf({ kind: "input", content: [{ kind: "text", text: "as if yours" }] }, "world")
+    const forgedFault = await refused([forged, signedDraft(identity.sign(idOf(forged)), "process")])
+    assert.equal(forgedFault.status, 400)
+    assert.equal(forgedFault.code, "closure_forbidden")
+    // nothing of the above landed
+    const page = (await (await fetch(`${base}/trace`)).json()) as TracePage
+    assert.equal(page.trace.length, 0)
   } finally {
     closeDoor?.()
     rmSync(keyDir, { recursive: true, force: true })
@@ -347,35 +395,75 @@ test("a peer speaks by key — the signed send lands an input wearing process pr
   }
 })
 
-test("machines federate by closure — a signed bundle lands verbatim under the same addresses; unsigned, the gate refuses it whole", async () => {
+test("machines federate by closure — a signed bundle lands verbatim under the same addresses, the signature is a record a third machine verifies unchanged; unsigned, the gate refuses it whole", async () => {
   const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
   let closeDoor: (() => void) | undefined
+  let closeThird: (() => void) | undefined
   try {
     const identity = peerIdentity(keyDir)
-    const { base, close } = await rig([], [identity.spki])
+    const { base, close, bytes } = await rig([], [identity.name])
     closeDoor = close
-    // composed on another machine: a tree and an already-federated record
+    // composed on another machine: a tree, an already-federated record, and
+    // two descriptors — one whose payload crosses the plane first, one
+    // whose payload died at the source
     const { root, drafts } = treeOf({ "note.md": "hello from another machine" })
     const foreign = draftOf({ kind: "data", content: [{ kind: "text", text: "an already-federated record" }] }, "process")
-    const body = JSON.stringify({ records: [foreign, ...drafts] })
-    // unsigned, the process record refuses the bundle whole
-    const refused = await fetch(`${base}/closure`, { method: "POST", body })
+    const payload = new Uint8Array([9, 9, 9])
+    const alive = draftOf({ kind: "bytes", blob: mintHash(payload), mediaType: "image/png", size: 3 }, "world")
+    const dead = draftOf({ kind: "bytes", blob: mintHash(new Uint8Array([1])), mediaType: "image/png", size: 1 }, "world")
+    // unsigned, a process record refuses: the local world lands world provenance
+    const refused = await fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records: [foreign] }) })
     assert.equal(refused.status, 400)
     assert.equal(((await refused.json()) as WireFault).fault.code, "closure_forbidden")
-    // signed by a known peer, it lands verbatim — provenance and all
-    const landed = await fetch(`${base}/closure`, {
-      method: "POST",
-      body,
-      headers: { "x-berry-peer": identity.spki, "x-berry-signature": identity.sign(Buffer.from(body)) },
-    })
+    // the payload rides the plane before the descriptor that names it
+    assert.equal((await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "image/png" }, body: payload })).status, 201)
+    // signed at the root, it lands verbatim — provenance and all; a bundle
+    // is ONE closure, so everything stands beneath one carrier root the
+    // sender signs; a descriptor's blob edge points into the plane, so the
+    // dead payload's descriptor lands as its tombstone
+    const carrier = draftOf(
+      {
+        kind: "data",
+        content: [
+          { kind: "json", value: { tree: { "note.md": root as string, "shot.png": idOf(alive) as string, "lost.png": idOf(dead) as string } } },
+          { kind: "block", block: root },
+          { kind: "block", block: idOf(foreign) },
+          { kind: "block", block: idOf(alive) },
+          { kind: "block", block: idOf(dead) },
+        ],
+      },
+      "process",
+    )
+    const top = signedDraft(identity.sign(idOf(carrier)), "process")
+    const landed = await fetch(`${base}/closure`, { method: "POST", body: JSON.stringify({ records: [foreign, ...drafts, alive, dead, carrier, top] }) })
     assert.equal(landed.status, 201)
     const { landed: ids } = (await landed.json()) as { landed: string[] }
-    assert.equal(ids[ids.length - 1], root as string) // the same address there as here
+    assert.ok(ids.includes(root as string)) // the same address there as here
+    assert.ok(bytes.has(mintHash(payload)))
+    assert.equal((await fetch(`${base}/blob?descriptor=${encodeURIComponent(idOf(alive) as string)}`)).status, 200)
+    assert.equal((await fetch(`${base}/blob?descriptor=${encodeURIComponent(idOf(dead) as string)}`)).status, 410) // the tombstone
     const page = (await (await fetch(`${base}/closure?root=${encodeURIComponent(root as string)}`)).json()) as ClosurePage
     const byId = new Map(page.records.map((block) => [block.id, block]))
     assert.deepEqual(readTree((hash) => byId.get(hash as string) as never, root), { "note.md": "hello from another machine" })
+    // the signature is a record: it stands on the tape, reads back, and a
+    // THIRD machine trusting the same key takes the reach of the signed top
+    // verbatim — no re-signing, the proof travelled with the data
+    const topId = ids[ids.length - 1] as string
+    const whole = (await (await fetch(`${base}/closure?root=${encodeURIComponent(topId)}`)).json()) as ClosurePage
+    const signedRecord = whole.records.find((block) => block.id === topId)
+    assert.ok(signedRecord !== undefined)
+    assert.equal(signatureOf(signedRecord.body as never)?.key, identity.name)
+    const third = await rig([], [identity.name])
+    closeThird = third.close
+    const forwarded = await fetch(`${third.base}/closure`, {
+      method: "POST",
+      body: JSON.stringify({ records: whole.records.map(({ parents, body, provenance }) => ({ parents, body, provenance })) }),
+    })
+    assert.equal(forwarded.status, 201)
+    assert.deepEqual(((await forwarded.json()) as { landed: string[] }).landed.slice(-1), [topId])
   } finally {
     closeDoor?.()
+    closeThird?.()
     rmSync(keyDir, { recursive: true, force: true })
   }
 })

@@ -139,6 +139,15 @@ export const advanceFold = (tape: Pick<Tape, "scan">, read: BlockReader, state: 
   }
 }
 
+/** THE MOMENT (§2.1): the edge a word arrives at — the last queued
+ * input, else the chain's tip; nothing on an empty tape. A record is an
+ * event: the port leads the local world's input with this, and a peer
+ * spells the same law from the edge it last saw (its causal past), so
+ * the same words at two moments are two events and a repeat at one
+ * moment is one record. */
+export const momentOf = (chain: Pick<Chain, "tip" | "inputQueue">): Hash | undefined =>
+  chain.inputQueue[chain.inputQueue.length - 1] ?? chain.tip
+
 /** The full derivation — a fresh checkpoint advanced over the whole tape:
  * one spelling of the law, whichever road reads it. */
 export const foldChain = (tape: Pick<Tape, "scan">, read: BlockReader): Chain => {
