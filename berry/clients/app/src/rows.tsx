@@ -29,6 +29,7 @@ export const FeedRow = ({
   }
   if (item.kind === "card") {
     const tone = item.tone === "ok" ? palette.ok : item.tone === "bad" ? palette.bad : palette.dim
+    const held = item.attachments === undefined ? [] : entriesOf(item.attachments, descriptors, blob)
     return (
       <View style={[styles.card, { backgroundColor: palette.panel, borderColor: palette.border }]}>
         <View style={styles.cardTitleRow}>
@@ -40,6 +41,11 @@ export const FeedRow = ({
           <Text style={[styles.cardBody, { color: palette.dim }]} numberOfLines={12}>
             {item.body}
           </Text>
+        )}
+        {held.length > 0 && (
+          <View style={styles.cardGallery}>
+            <Gallery entries={held} palette={palette} onOpen={(index) => onOpen(held, index)} />
+          </View>
         )}
       </View>
     )
@@ -91,6 +97,7 @@ const styles = StyleSheet.create({
     maxWidth: 640,
   },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  cardGallery: { marginTop: 6 },
   cardTitle: { fontWeight: "600", fontSize: 13 },
   cardBody: { fontFamily: "monospace" as never, fontSize: 12, marginTop: 5, lineHeight: 17 },
   dot: { width: 7, height: 7, borderRadius: 4 },

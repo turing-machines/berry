@@ -196,6 +196,15 @@ export class Processor {
     return tip?.body.kind === "result"
   }
 
+  /** The door's busyness (§8): a cycle is in flight — the model's debt,
+   * or a trap standing unanswered while its handler runs. The loop never
+   * reads this: the pair must come first (owes), and the chooser cannot
+   * step a held trap. A live 120s run once drew as an idle machine while
+   * the operator shouted — the glass reads busyness through here. */
+  busy(state: State): boolean {
+    return state.chain.status === "open" && (this.owes(state) || unansweredTrap(this.read, state.chain) !== undefined)
+  }
+
   /** The supervisor's own boundary output, spelled once (§4 watchdog: an
    * external counter expired — the budget's or the window's): a machine-
    * provenance cut on the tip, consuming nothing. */
@@ -215,61 +224,66 @@ export class Processor {
    * re-checks the debt its one caller just read. */
   private async step(state: State): Promise<void> {
     const context = compile(this.read, state)
+    // the turn's lifetime spans the completion AND the handler: the
+    // console interrupt reaches whichever is in flight — a discarded
+    // completion throws, a cut handler pairs its own taught fault
     const life = new AbortController()
     this.inflight = life
-    let completion: Completion
     try {
-      completion = await this.model.complete(context, life.signal)
-    } catch (error) {
-      if (life.signal.aborted) throw new TurnAborted()
-      throw error
+      let completion: Completion
+      try {
+        completion = await this.model.complete(context, life.signal)
+      } catch (error) {
+        if (life.signal.aborted) throw new TurnAborted()
+        throw error
+      }
+      // §4: watchdog and policy are faults, not halts — a faulted turn does
+      // NOT consume the queue; the debt stays owed and readable
+      const settled = completion.stop === "halt" || completion.stop === "trap"
+      const consumed = settled ? state.chain.inputQueue : []
+      const leads = state.chain.tip === undefined ? consumed : [state.chain.tip, ...consumed]
+      const outputDraft = draftOf({ kind: "output", completion }, "model", ...leads)
+      const [output] = this.commit([outputDraft], { tip: state.chain.tip })
+      if (completion.stop !== "trap" || output === undefined) return
+      if (completion.call === undefined) {
+        // a malformed trap pairs immediately: the pairing law is total, and
+        // the fault teaches the shape at the point of failure
+        this.pairTrap(
+          output,
+          [{ kind: "json", value: { fault: "call_missing", hint: "a trap names its instruction: complete with call { tool, args }" } }],
+          [],
+          { tip: output.id },
+        )
+        return
+      }
+
+      const handler = this.table[completion.call.tool]
+      const registers = this.registers
+      let content: Content
+      let appends: readonly Draft[] = []
+      let writes: readonly RegisterWrite[] = []
+      const callable = Object.keys(this.table).filter(
+        (name) => registers.tools === undefined || registers.tools.includes(name),
+      )
+      if (handler === undefined) {
+        content = [{ kind: "json", value: { fault: "tool_unknown", tool: completion.call.tool, callable } }]
+      } else if (registers.tools !== undefined && !registers.tools.includes(completion.call.tool)) {
+        content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool, callable } }]
+      } else {
+        try {
+          const outcome = await handler({ read: this.read, registers, args: completion.call.args, call: output.id, signal: life.signal })
+          content = outcome.content
+          appends = outcome.appends ?? []
+          writes = outcome.writes ?? []
+        } catch (error) {
+          content = [{ kind: "json", value: { fault: "tool_failed", detail: String(error) } }]
+        }
+      }
+      this.pairTrap(output, content, appends, { tip: output.id })
+      this.writeRegisters(writes)
     } finally {
       if (this.inflight === life) this.inflight = undefined
     }
-    // §4: watchdog and policy are faults, not halts — a faulted turn does
-    // NOT consume the queue; the debt stays owed and readable
-    const settled = completion.stop === "halt" || completion.stop === "trap"
-    const consumed = settled ? state.chain.inputQueue : []
-    const leads = state.chain.tip === undefined ? consumed : [state.chain.tip, ...consumed]
-    const outputDraft = draftOf({ kind: "output", completion }, "model", ...leads)
-    const [output] = this.commit([outputDraft], { tip: state.chain.tip })
-    if (completion.stop !== "trap" || output === undefined) return
-    if (completion.call === undefined) {
-      // a malformed trap pairs immediately: the pairing law is total, and
-      // the fault teaches the shape at the point of failure
-      this.pairTrap(
-        output,
-        [{ kind: "json", value: { fault: "call_missing", hint: "a trap names its instruction: complete with call { tool, args }" } }],
-        [],
-        { tip: output.id },
-      )
-      return
-    }
-
-    const handler = this.table[completion.call.tool]
-    const registers = this.registers
-    let content: Content
-    let appends: readonly Draft[] = []
-    let writes: readonly RegisterWrite[] = []
-    const callable = Object.keys(this.table).filter(
-      (name) => registers.tools === undefined || registers.tools.includes(name),
-    )
-    if (handler === undefined) {
-      content = [{ kind: "json", value: { fault: "tool_unknown", tool: completion.call.tool, callable } }]
-    } else if (registers.tools !== undefined && !registers.tools.includes(completion.call.tool)) {
-      content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool, callable } }]
-    } else {
-      try {
-        const outcome = await handler({ read: this.read, registers, args: completion.call.args, call: output.id })
-        content = outcome.content
-        appends = outcome.appends ?? []
-        writes = outcome.writes ?? []
-      } catch (error) {
-        content = [{ kind: "json", value: { fault: "tool_failed", detail: String(error) } }]
-      }
-    }
-    this.pairTrap(output, content, appends, { tip: output.id })
-    this.writeRegisters(writes)
   }
 
   /** The page fault's answer (§4 family): the seat refused the compiled

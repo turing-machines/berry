@@ -86,6 +86,30 @@ test("the fault clip cuts by characters, never bytes", () => {
 
 // ── the run gesture over the real host ─────────────────────────────────
 
+test("run is cuttable from the console — the turn's signal ends the group and the fault names the operator", async () => {
+  const { workspace, processor, port, run, drop } = rig({ budgetMs: 10_000, graceMs: 200 })
+  try {
+    const life = new AbortController()
+    const handler = computerRun({
+      computer: new HostComputer({ workspace, env: sealedEnv(process.env, []), graceMs: 200 }),
+      bytes: new MemoryBytes(),
+      budgetMs: 10_000,
+    })
+    const call = port.place("call frame")
+    const running = Promise.resolve(
+      handler({ read: processor.read, registers: processor.state().registers, args: "sleep 30", call, signal: life.signal }),
+    )
+    setTimeout(() => life.abort(), 150)
+    const outcome = await running
+    const fact = factOf(outcome)
+    assert.equal(fact["fault"], "run_interrupted") // the operator's cut, never a fabricated budget
+    assert.ok((fact["ms"] as number) < 5000) // the group died at the cut, not at the budget
+    void run
+  } finally {
+    drop()
+  }
+})
+
 test("run through the machine: echo lands as a pair with the exit fact", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-computer-"))
   const model = new ScriptedModel([trap("run", { program: "echo hello" }), say("ran")])

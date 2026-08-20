@@ -287,7 +287,7 @@ export const computerRun = (
 ): Handler => {
   const budgetMs = seat.budgetMs ?? 120_000
   const inlineLimit = seat.inlineLimit ?? INLINE_LIMIT
-  return async ({ read, registers, args }) => {
+  return async ({ read, registers, args, signal }) => {
     const gesture = readProgramCall(read, registers, seat.bytes, args,
       'run { program: address | name | one-line command, args?: ["…"], input?: "fed to stdin" }')
     if ("refused" in gesture) return gesture.refused
@@ -295,11 +295,19 @@ export const computerRun = (
     const started = Date.now()
     const life = new AbortController()
     const cut = setTimeout(() => life.abort(), budgetMs)
+    // the operator's cut rides the turn's lifetime signal beside the
+    // budget — a bounded gesture must still be cuttable from the console
+    const onCut = (): void => life.abort()
+    signal?.addEventListener("abort", onCut, { once: true })
+    const release = (): void => {
+      clearTimeout(cut)
+      signal?.removeEventListener("abort", onCut)
+    }
     let child: Process
     try {
       child = await seat.computer.spawn(gesture.launch, gesture.argv, life.signal)
     } catch (error) {
-      clearTimeout(cut)
+      release()
       return spawnFailure(error)
     }
 
@@ -323,10 +331,19 @@ export const computerRun = (
       else if (event.kind === "stderr") err.push(event.bytes)
       else exit = event
     }
-    clearTimeout(cut)
+    release()
 
     const death = exitFact(seat.bytes, inlineLimit, out, err, exit, child.lingers())
     const fact = { ...death.value, ms: Date.now() - started }
+    if (signal?.aborted) {
+      return {
+        content: failure("run_interrupted", {
+          ...fact,
+          hint: "the operator cut this turn; the machine ended the program's whole group — TERM, then KILL; what stood before the cut is here",
+        }).content,
+        appends: death.appends,
+      }
+    }
     if (life.signal.aborted) {
       return {
         content: failure("run_budget_exhausted", {

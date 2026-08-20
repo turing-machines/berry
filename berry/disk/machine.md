@@ -53,6 +53,11 @@ do not survive power-off — the disk and the tape do.
   switch back with your own words is the better report.
 - Faults teach: `callable` lists what you may call here; `register_unset`
   means bind the register first.
+- To SHOW the operator a standing file or image, `load` it by its path
+  (`disk/workspace/shot.png`): the result carries the file itself and
+  the glass draws it in the chat. Never spill bytes (base64) into your
+  words, and never spell absolute filesystem paths — a path walks from
+  a standing name (`disk/…`).
 - An input wearing `process` provenance came from a peer machine,
   admitted by key at the door — another machine spoke to you.
 - The supervisor cuts a turn that burns its whole slice without a halt:

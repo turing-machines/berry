@@ -55,8 +55,9 @@ export type TracePage = Readonly<{
   trace: readonly WireBlock[]
   /** Addresses of inputs delivered but not yet drawn into the trace. */
   queue: readonly string[]
-  /** The debt (§6): the machine owes a cycle — queued inputs or an
-   * unanswered continuation. "Busy" seen from the tape, not a register. */
+  /** Busyness seen from the tape, not a register: queued inputs, an
+   * unanswered continuation, or a trap standing under its running
+   * handler — a cycle is in flight and the stop can reach it. */
   debt: boolean
   state: StateView
   /** The bytes descriptors the trace's parts reference — served with the

@@ -2,6 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { Processor } from "../processor/processor.ts"
+import { unansweredTrap } from "../processor/fold.ts"
 import { closeDrafts, failure } from "../processor/instructions.ts"
 
 /**
@@ -59,15 +60,22 @@ export class Port {
    * world-authored watchdog output lands consuming the queue (the cut is
    * the answer to those words; they stand drawn on the tape), the
    * in-flight completion aborts, and its late commit loses the arbiter
-   * race. An idle machine, a closed trace and an unanswered trap refuse:
-   * there is nothing to cut, and a handler is bounded by its own clocks.
-   * Three hands may cut a turn, and provenance tells them apart — the
-   * vendor's (model), the supervisor's (processor), the operator's
-   * (world). */
+   * race. A trap held unanswered is a HANDLER in flight: the cut reaches
+   * it through the turn's lifetime signal and the step pairs the taught
+   * fault — the pairing law stays total, the port lands nothing (a live
+   * 120s run once held the machine mute and uncuttable). An idle machine
+   * and a closed trace refuse: there is nothing to cut. Three hands may
+   * cut a turn, and provenance tells them apart — the vendor's (model),
+   * the supervisor's (processor), the operator's (world). */
   interrupt(): boolean {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const state = this.processor.state()
-      if (state.chain.status !== "open" || !this.processor.owes(state)) return false
+      if (state.chain.status !== "open") return false
+      if (unansweredTrap(this.processor.read, state.chain) !== undefined) {
+        this.processor.interrupt() // best effort: the ack is the ask — the step's pair is the truth
+        return true
+      }
+      if (!this.processor.owes(state)) return false
       const cut = draftOf(
         {
           kind: "output",

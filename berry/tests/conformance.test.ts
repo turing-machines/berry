@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { canonicalText } from "../tape/hash.ts"
+import { canonicalText, mintHash } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import { FileTape } from "../adapters/file-storage.ts"
@@ -13,6 +13,7 @@ import { draftOf, encodeDraft, idOf } from "../tape/block.ts"
 import { AdvanceRace, ContextOverflow, Processor } from "../processor/processor.ts"
 import { foldChain, readerOf, reach, unansweredTrap } from "../processor/fold.ts"
 import { compile } from "../processor/compile.ts"
+import type { Handler } from "../processor/instructions.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { SEND_WIRE, SWITCH_WIRE } from "../monitor/monitor.ts"
 import { SPAWN_WIRE, STDIN_WIRE, STOP_WIRE } from "../world/processes.ts"
@@ -277,6 +278,30 @@ test("the visibility cursor refuses to leave the chain — a data block would si
   await processor.settle()
   assert.equal(processor.state().registers.after, undefined) // nothing moved
   assert.match(String(resultsOf(processor, tape)[0]), /after_not_on_chain/) // the silence became a teaching
+})
+
+test("load of a bytes descriptor carries the file itself — the descriptor rides the result as a typed part", async () => {
+  const { tape, processor, port } = rig([trap("load", { name: "shot" }), say("shown")])
+  const blob = mintHash(new Uint8Array([1, 2, 3]))
+  const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")])
+  assert.ok(descriptor !== undefined)
+  processor.writeRegisters([{ name: "shot", block: descriptor.id }])
+  port.deliver("show it")
+  await processor.settle()
+  const pair = [...tape.scan()].map((hash) => processor.read(hash)).find((held) => held?.body.kind === "result")
+  assert.ok(pair !== undefined && pair.body.kind === "result")
+  assert.match(JSON.stringify(pair.body.content), /image\/png/) // the facts speak
+  assert.ok(pair.body.content.some((part) => part.kind === "block" && part.block === descriptor.id)) // the file rides typed
+  assert.ok(pair.parents.includes(descriptor.id)) // the exposure law carries it into every closure
+})
+
+test("an absolute filesystem path teaches its class — the walk starts at a standing name", async () => {
+  const { tape, processor, port } = rig([trap("load", { name: "/home/user/disk/workspace/shot.png" }), say("taught")])
+  port.deliver("go")
+  await processor.settle()
+  const taught = String(resultsOf(processor, tape)[0])
+  assert.match(taught, /name_unknown/)
+  assert.match(taught, /STANDING NAME/)
 })
 
 test("junk cannot crash the fold — raw bytes and unknown kinds read inert, the chain holds", async () => {
@@ -676,7 +701,7 @@ test("the page fault: an overflowing context cuts the window visibly and the tur
   assert.equal(processor.state().chain.inputQueue.length, 0)
 })
 
-test("the console interrupt: the cut answers the queued words and the machine idles; idle and trap-held machines refuse", async () => {
+test("the console interrupt: the cut answers the queued words and the machine idles; an idle machine refuses", async () => {
   const tape = new MemoryTape()
   let calls = 0
   const seat: Model = {
@@ -706,6 +731,27 @@ test("the console interrupt: the cut answers the queued words and the machine id
   port.deliver("carry on")
   await processor.settle()
   assert.equal(calls, 1)
+})
+
+test("the console interrupt reaches a RUNNING handler — busy shows the held trap, the cut pairs the taught fault", async () => {
+  const tape = new MemoryTape()
+  const slow: Handler = async ({ signal }) => {
+    await new Promise<void>((wake) => signal?.addEventListener("abort", () => wake(), { once: true }))
+    return { content: [{ kind: "json", value: { fault: "slow_interrupted", hint: "the operator cut the turn" } }] }
+  }
+  const model = new ScriptedModel([trap("slow", {}), say("after the cut")])
+  const processor = new Processor(tape, model, { ...TRAP_TABLE, slow })
+  const port = new Port(processor)
+  port.deliver("do the long thing")
+  const settling = processor.settle()
+  await new Promise((wake) => setTimeout(wake, 20)) // the handler holds the trap
+  const held = processor.state()
+  assert.equal(processor.owes(held), false) // not the model's debt: the pair must come first
+  assert.equal(processor.busy(held), true) // but a cycle IS in flight — the glass sees it
+  assert.equal(port.interrupt(), true) // the operator's cut reaches the handler
+  await settling
+  assert.match(String(resultsOf(processor, tape)[0]), /slow_interrupted/) // the pairing law stayed total
+  assert.equal(processor.busy(processor.state()), false) // honestly idle after the cut
 })
 
 test("the console interrupt aborts the in-flight completion — the turn discards without a carrier backoff", async () => {

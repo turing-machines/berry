@@ -28,6 +28,11 @@ export type HandlerContext = Readonly<{
    * SVC handler holds where it was entered. A monitor service saves
    * "where the caller stopped" from here; most handlers never look. */
   call: Hash
+  /** The turn's lifetime: the operator's cut reaches a RUNNING handler
+   * through here (a live 120s run once held the machine mute and
+   * uncuttable while the operator shouted) — a long gesture races it
+   * beside its own clocks; instant handlers never look. */
+  signal?: AbortSignal
 }>
 
 /** A register write the step applies: a reserved name configures, any
@@ -82,6 +87,19 @@ export const spelledOf = (args: Json, key: string): string | undefined => {
   const held = typeof args === "string" ? args : argsOf(args)[key]
   return typeof held === "string" && held !== "" ? held : undefined
 }
+
+/** The addressing law's refusal, spelled once for bind and load — with
+ * the absolute-path teaching bought by a live incident: a model spelled
+ * /home/…/workspace/shot.png, read name_unknown, and concluded the file
+ * was unreachable, when disk/workspace/shot.png stood one walk away. */
+const nameUnknown = (value: string, expected: string): HandlerOutcome =>
+  failure("name_unknown", {
+    observed: value.slice(0, 80),
+    expected,
+    ...(value.startsWith("/")
+      ? { hint: "an absolute filesystem path never resolves — a path walks from a STANDING NAME at its first segment (see your registers region), e.g. disk/workspace/…" }
+      : {}),
+  })
 
 /** The addressing law (§2.1/§5), spelled once: a spelled address pins; a
  * name resolves in the registers; a path (`disk/system.md`) resolves its
@@ -162,10 +180,7 @@ const bind: Handler = ({ read, registers, args }) => {
   }
   const bound = resolve(read, registers, value)
   if (bound === undefined) {
-    return failure("name_unknown", {
-      observed: value.slice(0, 80),
-      expected: "a sha256:… address, a standing name, or a path through a tree (disk/system.md)",
-    })
+    return nameUnknown(value, "a sha256:… address, a standing name, or a path through a tree (disk/system.md)")
   }
   const held = read(bound)
   if (held === undefined) {
@@ -220,13 +235,22 @@ const load: Handler = ({ read, registers, args }) => {
     if (isPin(name)) {
       return failure("register_unset", { register: name, hint: `this control register holds no pin; bind ${name} sets it` })
     }
-    return failure("name_unknown", {
-      observed: name.slice(0, 80),
-      expected: "a standing name, a sha256:… address, a register (system), or a path through a tree (disk/system.md)",
-    })
+    return nameUnknown(name, "a standing name, a sha256:… address, a register (system), or a path through a tree (disk/system.md)")
   }
   const block = read(target)
   if (block === undefined) return failure("block_unknown", { observed: target })
+  if (block.body.kind === "bytes") {
+    // the payload lives on the plane; the descriptor rides the result as
+    // a typed part, so the closure — and the glass — carry the file
+    // itself (a live model base64'd a PNG into prose for want of this
+    // road, then gave up on showing it at all)
+    return {
+      content: [
+        { kind: "json", value: { loaded: target as string, kind: "bytes", mediaType: block.body.mediaType, size: block.body.size } },
+        { kind: "block", block: target },
+      ],
+    }
+  }
   return { content: [{ kind: "json", value: { loaded: target as string, kind: block.body.kind } }, ...contentOfBody(block.body)] }
 }
 
@@ -260,7 +284,7 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
   },
   load: {
     description:
-      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Applies nothing, restores nothing.",
+      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Loading a bytes descriptor (a file, an image) carries the file itself into the conversation — the road to SHOW the operator a standing file; never spill bytes into your words. Applies nothing, restores nothing.",
     parameters: {
       type: "object",
       properties: { name: { type: "string", description: "a standing name, a register (system), a sha256:… address, or a path like disk/system.md" } },

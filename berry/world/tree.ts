@@ -23,6 +23,28 @@ import type { Bytes } from "../tape/bytes.ts"
  * partition. */
 const NEVER_CONTENT = new Set([".git", "node_modules", ".run"])
 
+/** The NAME is the declaration: a binary leaf's media type derives from
+ * its extension — the world's own naming convention, never a content
+ * sniff. Unknown extensions stay opaque bytes. Bought live: a screenshot
+ * landed as octet-stream and no glass or seat could draw what its own
+ * name declared. */
+const DECLARED_TYPES: Readonly<{ [ext: string]: string }> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  pdf: "application/pdf",
+}
+
+const declaredType = (name: string): string => DECLARED_TYPES[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream"
+
 /** The manifest's segment law, spelled once: a tree names children by
  * single path segments — anything else is a record trying to walk out of
  * its directory. The composer refuses to write one; the reader refuses
@@ -48,9 +70,9 @@ const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
  *
  * A binary file rides the byte plane, never a tree leaf: given a plane,
  * the payload writes there and the leaf is its `bytes` descriptor — the
- * media type stays undeclared (application/octet-stream), because the
- * sink never sniffs; without a plane a binary file refuses, teaching
- * where the payload belongs.
+ * media type is the file NAME's declaration (extension), never a content
+ * sniff; without a plane a binary file refuses, teaching where the
+ * payload belongs.
  */
 export const treeDrafts = (dir: string, plane?: Bytes): Readonly<{ root: Hash; drafts: readonly Draft[] }> => {
   const drafts: Draft[] = []
@@ -78,7 +100,7 @@ export const treeDrafts = (dir: string, plane?: Bytes): Readonly<{ root: Hash; d
             throw new Error(`tree: ${path} is not UTF-8 text — binary payloads ride the byte plane, not tree leaves`)
           }
           const blob = plane.write(new Uint8Array(bytes))
-          entries[name] = push(draftOf({ kind: "bytes", blob, mediaType: "application/octet-stream", size: bytes.length }, "world"))
+          entries[name] = push(draftOf({ kind: "bytes", blob, mediaType: declaredType(name), size: bytes.length }, "world"))
         } else {
           entries[name] = push(leafDraft(text))
         }

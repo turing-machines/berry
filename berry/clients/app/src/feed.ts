@@ -12,17 +12,21 @@ export type AttachmentRef = Readonly<{ block: string; name?: string }>
 
 export type FeedItem =
   | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; text: string; pending?: boolean; warn?: string; attachments?: readonly AttachmentRef[] }>
-  | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
+  | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad"; attachments?: readonly AttachmentRef[] }
   | Readonly<{ kind: "chip"; id: string; label: string }>
 
-const partText = (content: WireContent): string => {
-  const out: string[] = []
+/** One reading of content for the glass: words as text, block parts as
+ * attachment refs — a typed part DRAWS wherever it stands on the trace
+ * (a live result carried a screenshot no bubble could show as prose). */
+const splitParts = (content: WireContent): Readonly<{ text: string; attachments: readonly AttachmentRef[] }> => {
+  const words: string[] = []
+  const attachments: AttachmentRef[] = []
   for (const part of content) {
-    if (part.kind === "text") out.push(part.text)
-    else if (part.kind === "json") out.push(JSON.stringify(part.value, null, 1))
-    else out.push(part.block)
+    if (part.kind === "text") words.push(part.text)
+    else if (part.kind === "json") words.push(JSON.stringify(part.value, null, 1))
+    else attachments.push({ block: part.block })
   }
-  return out.join("\n")
+  return { text: words.join("\n"), attachments }
 }
 
 /** The json-record test at the glass, spelled once — the wire wall keeps
@@ -74,7 +78,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       })
     } else if (body.kind === "output") {
       const completion = body.completion
-      const text = partText(completion.content)
+      const { text, attachments } = splitParts(completion.content)
       if (completion.stop === "trap") {
         if (text !== "") out.push({ kind: "bubble", id: `${block.id}-said`, side: "assistant", text })
         const card: FeedItem & { kind: "card" } = {
@@ -87,17 +91,20 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         cards.set(block.id, card)
         out.push(card)
       } else if (completion.stop === "halt") {
-        if (text !== "") out.push({ kind: "bubble", id: block.id, side: "assistant", text })
+        if (text !== "" || attachments.length > 0) {
+          out.push({ kind: "bubble", id: block.id, side: "assistant", text, ...(attachments.length === 0 ? {} : { attachments }) })
+        }
       } else {
-        out.push({ kind: "bubble", id: block.id, side: "assistant", text, warn: completion.stop })
+        out.push({ kind: "bubble", id: block.id, side: "assistant", text, warn: completion.stop, ...(attachments.length === 0 ? {} : { attachments }) })
       }
     } else if (body.kind === "result") {
       const card = cards.get(body.call)
-      const answer = partText(body.content)
+      const { text: answer, attachments } = splitParts(body.content)
       const fault = faultOf(body.content)
       if (card !== undefined) {
         card.tone = fault === undefined ? "ok" : "bad"
         card.body = card.body === "" ? answer : `${card.body}\n→ ${answer}`
+        if (attachments.length > 0) card.attachments = [...(card.attachments ?? []), ...attachments]
       } else {
         out.push({ kind: "chip", id: block.id, label: fault === undefined ? "result" : `result · ${fault}` })
       }

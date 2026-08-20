@@ -200,7 +200,7 @@ export const serve = (deps: ServerDeps): Server => {
         ...(state.chain.tip === undefined ? {} : { tip: state.chain.tip as string }),
         trace,
         queue: state.chain.inputQueue.map((held) => held as string),
-        debt: processor.owes(state),
+        debt: processor.busy(state),
         state: stateView(),
         descriptors: [...descriptors.values()],
       } satisfies TracePage)

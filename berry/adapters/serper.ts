@@ -41,12 +41,24 @@ export const serperSearch = (seat: Readonly<{ key: string; fetcher?: typeof glob
       return failure("search_query_missing", { expected: 'call web-search with { query: "…" }' })
     }
     const started = Date.now()
-    const response = await fetcher("https://google.serper.dev/search", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": seat.key },
-      body: JSON.stringify({ q: query }),
-    })
-    const text = await response.text()
+    // bounded like every trap: a hung wire would wedge the step forever
+    let response: Response
+    let text: string
+    try {
+      response = await fetcher("https://google.serper.dev/search", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": seat.key },
+        body: JSON.stringify({ q: query }),
+        signal: AbortSignal.timeout(30_000),
+      })
+      text = await response.text()
+    } catch (error) {
+      log.fault("search_failed", { ms: Date.now() - started })
+      return failure("search_failed", {
+        observed: String(error instanceof Error ? error.message : error).slice(0, 200),
+        hint: "the search wire refused or outlived its budget; retry or rephrase",
+      })
+    }
     if (!response.ok) {
       log.fault("search_failed", { status: response.status, ms: Date.now() - started })
       return failure("search_failed", { status: response.status, hint: "the search wire refused; retry or rephrase" })

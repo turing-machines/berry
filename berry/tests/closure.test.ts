@@ -178,16 +178,20 @@ test("a leaf is text or it is refused — binary never lands garbled", () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-bin-"))
   try {
     writeFileSync(join(dir, "blob.bin"), Buffer.from([0xff, 0x00, 0xc3, 0x28]))
+    writeFileSync(join(dir, "shot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d]))
     // without a plane the refusal teaches where the payload belongs
     assert.throws(() => treeDrafts(dir), /not UTF-8 text — binary payloads ride the byte plane/)
     // with a plane the payload rides it and the leaf is its descriptor —
-    // the type stays undeclared: the sink never sniffs
+    // the type is the NAME's declaration (extension), never a content
+    // sniff; an unknown extension stays opaque bytes
     const plane = new MemoryBytes()
     const { drafts } = treeDrafts(dir, plane)
-    const descriptor = drafts.find((held) => held.body.kind === "bytes")
-    assert.ok(descriptor !== undefined && descriptor.body.kind === "bytes")
-    assert.equal(descriptor.body.mediaType, "application/octet-stream")
-    assert.deepEqual([...plane.read(descriptor.body.blob)], [0xff, 0x00, 0xc3, 0x28])
+    const descriptors = drafts.filter((held) => held.body.kind === "bytes")
+    const types = descriptors.map((held) => (held.body.kind === "bytes" ? held.body.mediaType : "")).sort()
+    assert.deepEqual(types, ["application/octet-stream", "image/png"])
+    const bin = descriptors.find((held) => held.body.kind === "bytes" && held.body.mediaType === "application/octet-stream")
+    assert.ok(bin !== undefined && bin.body.kind === "bytes")
+    assert.deepEqual([...plane.read(bin.body.blob)], [0xff, 0x00, 0xc3, 0x28])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
