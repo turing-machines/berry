@@ -1,5 +1,5 @@
 import type { Json } from "../tape/hash.ts"
-import { clipChars, textOr } from "../tape/hash.ts"
+import { clipChars, isJsonRecord, textOr } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -57,12 +57,16 @@ export interface Computer {
   /** Aborting `signal` ends the child's whole group — TERM, then KILL
    * after a grace: one stop mechanism, the lifetime signal. */
   spawn(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process>
-  /** The channel's INPUT side: land bytes in the computer's working
-   * directory under a plain-segment name — the road a tape payload
-   * takes into a program's reach (the reverse of the ring's remount).
-   * Landing the same name twice overwrites; content-addressed names
-   * never collide. */
-  place(name: string, bytes: Uint8Array): void
+  /** The channel's INPUT side: land bytes at a relative path INSIDE
+   * the computer's working directory (every segment plain — no name
+   * walks out of the ring) — the road a tape payload takes into a
+   * program's reach (the reverse of the ring's remount). Landing the
+   * same name twice overwrites; content-addressed names never collide.
+   * `aliases` are FURTHER names for the same payload, one inode, no
+   * second copy — a live model reached for an attachment by its bare
+   * hex while the file stood under the sender's name: both instincts
+   * are real, so both spellings stand. */
+  place(name: string, bytes: Uint8Array, aliases?: readonly string[]): void
 }
 
 /**
@@ -214,13 +218,14 @@ export const spawnFailure = (error: unknown): HandlerOutcome =>
 /**
  * The channel's input side, read once for run and spawn: `files` names
  * tape payloads (bytes descriptors — an attachment's address, a bound
- * name) and each lands in the workspace under its BARE HEX name before
- * the program runs — deterministic, so the gesture spells the very
- * path in its own command line (a live model wrote
- * disk/workspace/<hex> for an attached video on pure instinct and met
- * "No such file or directory": the payload lived on the plane, and no
- * road carried it into the computer's world). Returns the landed
- * names; a refusal teaches per file.
+ * name), each landing in the workspace under the FILE NAME the caller
+ * gives it, before the program runs. The map's shape IS the law: a
+ * `sha256:…` address is the language processor's own memory address —
+ * the tape's and the plane's — and the computer's filesystem is a
+ * DIFFERENT machine's memory, speaking file names; an address never
+ * crosses as a name (a hex-named twin once taught a live model to
+ * spell /tmp/<hex>.mp4 at the computer and hunt the filesystem for
+ * it). Returns the landed names; a refusal teaches per file.
  */
 export const materializeFiles = (
   read: BlockReader,
@@ -231,15 +236,16 @@ export const materializeFiles = (
 ): Readonly<{ refused: HandlerOutcome } | { placed: readonly string[] }> => {
   const spelled = argsOf(args)["files"]
   if (spelled === undefined) return { placed: [] }
-  if (!Array.isArray(spelled) || spelled.some((held) => typeof held !== "string")) {
-    return { refused: failure("files_invalid", { expected: 'files: ["sha256:… or a bound name", …] — tape payloads for the program to read' }) }
+  const FILES_EXPECTED = 'files: { "clip.mp4": "sha256:… or a bound name", … } — each tape payload lands under the file name you give it'
+  if (!isJsonRecord(spelled) || Object.values(spelled).some((held) => typeof held !== "string")) {
+    return { refused: failure("files_invalid", { expected: FILES_EXPECTED }) }
   }
   const placed: string[] = []
-  for (const name of spelled as readonly string[]) {
-    const target = resolve(read, registers, name)
+  for (const [name, address] of Object.entries(spelled as { readonly [name: string]: string })) {
+    const target = resolve(read, registers, address)
     const block = target === undefined ? undefined : read(target)
     if (target === undefined || block === undefined) {
-      return { refused: failure("file_unknown", { observed: name.slice(0, 80), expected: "the address or bound name of a bytes descriptor (an attachment)" }) }
+      return { refused: failure("file_unknown", { observed: address.slice(0, 80), expected: "the address or bound name of a bytes descriptor (an attachment)" }) }
     }
     if (block.body.kind !== "bytes") {
       return { refused: failure("file_not_bytes", { observed: block.body.kind, hint: "files names bytes descriptors — the payloads attachments and downloads stand as" }) }
@@ -247,9 +253,12 @@ export const materializeFiles = (
     if (!plane.has(block.body.blob)) {
       return { refused: failure("blob_shredded", { observed: block.body.blob, hint: "the payload's key is dead; the descriptor stands as its tombstone" }) }
     }
-    const hex = (target as string).slice("sha256:".length)
-    computer.place(hex, plane.read(block.body.blob))
-    placed.push(hex)
+    try {
+      computer.place(name, plane.read(block.body.blob))
+    } catch {
+      return { refused: failure("files_invalid", { observed: name.slice(0, 80), expected: FILES_EXPECTED }) }
+    }
+    placed.push(name)
   }
   return { placed }
 }
@@ -305,7 +314,7 @@ export const exitFact = (
  * code, never the partition (the ring is content, writable by programs). */
 export const RUN_WIRE: ToolWire = {
   "name": "run",
-  "description": "Run a program on the host computer, bounded: spawn, feed input to stdin, drain to exit, one result. program is the address or name of a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), a #! text — a multi-line program runs AS SENT when its first line is #! (e.g. #!/usr/bin/env python3), the simplest road for any script — or ONE shell command line (args ride as $1…; a line with ; & | < > ( ) runs as a shell script). Programs run in the machine's workspace (the disk/workspace partition): files they write appear in the tree with this gesture's own outcome — load them by path (disk/workspace/…), never hunt the filesystem for them. A TAPE payload (an attachment, a downloaded record) reaches the program through files: each named bytes descriptor lands in the workspace under its BARE HEX name (the sha256 address minus the prefix) before the program runs — spell exactly that name as the program's file argument. Multi-line text without #! is never guessed into a program. The result is { exit: { code, signal }, ms, stdout?, stderr?, files?, lingers? }: a non-zero exit is a fact, not a fault; output beyond the inline ceiling lands on the byte plane and the field carries { record, size, head } instead of text. A program that outlives the run budget is ended (TERM then KILL) and the result teaches run_budget_exhausted with what stood.",
+  "description": "Run a program on the host computer, bounded: spawn, feed input to stdin, drain to exit, one result. program is the address or name of a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), a #! text — a multi-line program runs AS SENT when its first line is #! (e.g. #!/usr/bin/env python3), the simplest road for any script — or ONE shell command line (args ride as $1…; a line with ; & | < > ( ) runs as a shell script). Programs run in the machine's workspace (the disk/workspace partition): files they write appear in the tree with this gesture's own outcome — load them by path (disk/workspace/…), never hunt the filesystem for them. A TAPE payload (an attachment, a downloaded record) reaches the program through files: { \"clip.mp4\": \"sha256:…\" } — each bytes descriptor lands in the workspace under the file name YOU give it, before the program runs; spell exactly that name as the program's file argument. A sha256 address is tape memory, never a file name — the computer's filesystem speaks file names only. Multi-line text without #! is never guessed into a program. The result is { exit: { code, signal }, ms, stdout?, stderr?, files?, lingers? }: a non-zero exit is a fact, not a fault; output beyond the inline ceiling lands on the byte plane and the field carries { record, size, head } instead of text. A program that outlives the run budget is ended (TERM then KILL) and the result teaches run_budget_exhausted with what stood.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -325,11 +334,11 @@ export const RUN_WIRE: ToolWire = {
         "description": "fed to the program's stdin, then stdin closes"
       },
       "files": {
-        "type": "array",
-        "items": {
+        "type": "object",
+        "additionalProperties": {
           "type": "string"
         },
-        "description": "tape payloads for the program to read: bytes-descriptor addresses (sha256:…) or bound names — each lands in the workspace as its bare hex name before the program runs"
+        "description": "tape payloads for the program to read, as { \"file name\": \"sha256:… or bound name\" } — each lands in the workspace under the file name you give it before the program runs"
       }
     },
     "required": [

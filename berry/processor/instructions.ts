@@ -284,7 +284,7 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
   },
   load: {
     description:
-      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Loading a bytes descriptor (a file, an image) carries the file itself into the conversation — the road to SHOW the operator a standing file; never spill bytes into your words. Applies nothing, restores nothing.",
+      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Loading a bytes descriptor (a file, an image) pins the file into the trace — to SHOW it to the operator, spell its sha256:… address in your prose after the load and it draws at that spot; never spill bytes into your words. Applies nothing, restores nothing.",
     parameters: {
       type: "object",
       properties: { name: { type: "string", description: "a standing name, a register (system), a sha256:… address, or a path like disk/system.md" } },

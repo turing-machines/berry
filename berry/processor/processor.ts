@@ -1,7 +1,7 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Completion, Content, Draft } from "../tape/block.ts"
-import { decodeBlock, draftOf, encodeDraft, pairOf } from "../tape/block.ts"
+import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, pairOf } from "../tape/block.ts"
 import type { BlockReader, Chain, State } from "./fold.ts"
 import { advanceFold, burnOf, chainOf, freshFold, readerOf, unansweredTrap } from "./fold.ts"
 import { compile } from "./compile.ts"
@@ -155,21 +155,38 @@ export class Processor {
     return landed
   }
 
-  /** The §3 pairing law's one road: compose the result through the one
-   * parent rule (the call rides first, so parents[0] extends the trace with
-   * no second rule) and commit it — the step, recovery and the close share
-   * this composer and this committer. */
-  private pairTrap(output: Block, content: Content, appends: readonly Draft[] = [], expect?: Readonly<{ tip: Hash | undefined }>): readonly Block[] {
-    return this.commit([pairOf(output.id, content), ...appends], expect)
+  /** The §3 pairing law's one road, total over BUNDLES: pairs land in
+   * ISSUE ORDER as one atomic commit — result@k leads with the pair
+   * before it (the first with the output itself, where the exposure law
+   * alone lays the edge), each slot's appends riding behind its pair.
+   * The step, recovery and the close share this composer. `from` names
+   * the first slot still owed (recovery pairs a bundle's tail). */
+  private pairTrap(
+    output: Block,
+    outcomes: readonly Readonly<{ content: Content; appends?: readonly Draft[] }>[],
+    from: number,
+    expect?: Readonly<{ tip: Hash | undefined }>,
+  ): void {
+    const drafts: Draft[] = []
+    let lead = expect?.tip ?? output.id
+    for (const [slot, outcome] of outcomes.entries()) {
+      const at = from + slot
+      const pair = at === 0 ? pairOf(output.id, outcome.content) : pairOf(output.id, outcome.content, { at, lead })
+      drafts.push(pair, ...(outcome.appends ?? []))
+      lead = idOf(pair)
+    }
+    this.commit(drafts, expect)
   }
 
   /** Recovery (§3 pairing law): every started call gets exactly one result —
-   * read forward off the tape after any interruption. The pairing law is
+   * read forward off the tape after any interruption; a bundle's already-
+   * answered slots stand and only the tail is owed. The pairing law is
    * total: a closed trace heals too. */
   private recover(): void {
     const dangling = unansweredTrap(this.read, this.state().chain)
-    if (dangling === undefined) return
-    this.pairTrap(dangling, [
+    if (dangling === undefined || dangling.output.body.kind !== "output") return
+    const owed = Math.max(1, callsOf(dangling.output.body.completion).length) - dangling.answered
+    const teaching: Content = [
       {
         kind: "json",
         value: {
@@ -177,7 +194,10 @@ export class Processor {
           hint: "the machine restarted before this call settled; verify any external effect before repeating",
         },
       },
-    ])
+    ]
+    this.pairTrap(dangling.output, Array.from({ length: owed }, () => ({ content: teaching })), dangling.answered, {
+      tip: this.state().chain.tip,
+    })
   }
 
   /** The debt (§6): queued inputs, or a trap result the model has not yet
@@ -245,42 +265,45 @@ export class Processor {
       const outputDraft = draftOf({ kind: "output", completion }, "model", ...leads)
       const [output] = this.commit([outputDraft], { tip: state.chain.tip })
       if (completion.stop !== "trap" || output === undefined) return
-      if (completion.call === undefined) {
+      const calls = callsOf(completion)
+      if (calls.length === 0) {
         // a malformed trap pairs immediately: the pairing law is total, and
         // the fault teaches the shape at the point of failure
         this.pairTrap(
           output,
-          [{ kind: "json", value: { fault: "call_missing", hint: "a trap names its instruction: complete with call { tool, args }" } }],
-          [],
+          [{ content: [{ kind: "json", value: { fault: "call_missing", hint: "a trap names its instruction: complete with call { tool, args }" } }] }],
+          0,
           { tip: output.id },
         )
         return
       }
 
-      const handler = this.table[completion.call.tool]
+      // THE BUNDLE (§4): the seat declared the calls; handlers only READ
+      // (§10.5), so they run overlapped — and everything RETIRES in
+      // issue order: the pairs land as one atomic commit in the bundle's
+      // own order, the register writes apply slot by slot after them.
       const registers = this.registers
-      let content: Content
-      let appends: readonly Draft[] = []
-      let writes: readonly RegisterWrite[] = []
       const callable = Object.keys(this.table).filter(
         (name) => registers.tools === undefined || registers.tools.includes(name),
       )
-      if (handler === undefined) {
-        content = [{ kind: "json", value: { fault: "tool_unknown", tool: completion.call.tool, callable } }]
-      } else if (registers.tools !== undefined && !registers.tools.includes(completion.call.tool)) {
-        content = [{ kind: "json", value: { fault: "tool_masked", tool: completion.call.tool, callable } }]
-      } else {
-        try {
-          const outcome = await handler({ read: this.read, registers, args: completion.call.args, call: output.id, signal: life.signal })
-          content = outcome.content
-          appends = outcome.appends ?? []
-          writes = outcome.writes ?? []
-        } catch (error) {
-          content = [{ kind: "json", value: { fault: "tool_failed", detail: String(error) } }]
-        }
-      }
-      this.pairTrap(output, content, appends, { tip: output.id })
-      this.writeRegisters(writes)
+      const outcomes = await Promise.all(
+        calls.map(async (call): Promise<Readonly<{ content: Content; appends?: readonly Draft[]; writes?: readonly RegisterWrite[] }>> => {
+          const handler = this.table[call.tool]
+          if (handler === undefined) {
+            return { content: [{ kind: "json", value: { fault: "tool_unknown", tool: call.tool, callable } }] }
+          }
+          if (registers.tools !== undefined && !registers.tools.includes(call.tool)) {
+            return { content: [{ kind: "json", value: { fault: "tool_masked", tool: call.tool, callable } }] }
+          }
+          try {
+            return await handler({ read: this.read, registers, args: call.args, call: output.id, signal: life.signal })
+          } catch (error) {
+            return { content: [{ kind: "json", value: { fault: "tool_failed", detail: String(error) } }] }
+          }
+        }),
+      )
+      this.pairTrap(output, outcomes, 0, { tip: output.id })
+      for (const outcome of outcomes) this.writeRegisters(outcome.writes ?? [])
     } finally {
       if (this.inflight === life) this.inflight = undefined
     }

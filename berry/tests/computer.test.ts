@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Json } from "../tape/hash.ts"
@@ -15,7 +15,7 @@ import { Port } from "../world/port.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "../world/computer.ts"
 import { clipChars } from "../tape/hash.ts"
 import { commandProgram, computerRun, launchOf, sealedEnv } from "../world/computer.ts"
-import { mountDisk, remounting } from "../world/disk.ts"
+import { mirrorRing, mountDisk, remounting, ringFallback } from "../world/disk.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 
 /**
@@ -130,26 +130,63 @@ test("run through the machine: echo lands as a pair with the exit fact", async (
   rmSync(workspace, { recursive: true, force: true })
 })
 
-test("the channel's input side: a tape payload lands as its bare hex name and the program reads it", async () => {
-  // the incident: an attached video's payload lived on the plane, the
-  // model spelled disk/workspace/<hex> on pure instinct and met "No
-  // such file or directory" — files makes that very spelling true
+test("a placed payload's aliases share one inode — both spellings read the same bytes", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-alias-"))
+  try {
+    const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
+    computer.place("It's Friday.mp4", utf8.encode("the clip"), ["a1b2c3"])
+    assert.equal(readFileSync(join(workspace, "It's Friday.mp4"), "utf8"), "the clip")
+    assert.equal(readFileSync(join(workspace, "a1b2c3"), "utf8"), "the clip")
+    // re-placing moves both names to the fresh bytes
+    computer.place("It's Friday.mp4", utf8.encode("the newer clip"), ["a1b2c3"])
+    assert.equal(readFileSync(join(workspace, "a1b2c3"), "utf8"), "the newer clip")
+  } finally {
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("place lands at a relative path INSIDE the ring — the folder is born with its first file, and no name walks out", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-uploads-"))
+  try {
+    const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
+    // the door's road: the mail lands in one folder under its own name
+    computer.place("uploads/It's Friday.mp4", utf8.encode("the clip"), ["uploads/a1b2c3"])
+    assert.equal(readFileSync(join(workspace, "uploads", "It's Friday.mp4"), "utf8"), "the clip")
+    assert.equal(readFileSync(join(workspace, "uploads", "a1b2c3"), "utf8"), "the clip")
+    // the ring wall: a dotted segment anywhere refuses whole
+    assert.throws(() => computer.place("../escape", utf8.encode("x")), /never beside it/)
+    assert.throws(() => computer.place("uploads/../../escape", utf8.encode("x")), /never beside it/)
+  } finally {
+    rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test("the channel's input side: a tape payload lands under the name the caller gives it and the program reads it", async () => {
+  // the incident, second lesson: a hex-named twin taught a live model
+  // to speak hex paths at the computer — an address is the language
+  // processor's memory, so files maps NAME → address and only the
+  // name touches the filesystem
   const { processor, port, plane, run, drop } = rig()
   try {
     const payload = utf8.encode("the attached bytes")
     const blob = plane.write(payload)
     const [descriptor] = port.land([draftOf({ kind: "bytes", blob, mediaType: "video/mp4", size: payload.length }, "world")])
     assert.ok(descriptor !== undefined)
-    const hex = (descriptor.id as string).slice("sha256:".length)
-    const fact = factOf(await run({ program: "cat", args: [hex], files: [descriptor.id as string] }))
+    const fact = factOf(await run({ program: "cat", args: ["clip.mp4"], files: { "clip.mp4": descriptor.id as string } }))
     assert.equal(textOf(fact["stdout"]), "the attached bytes")
-    assert.deepEqual(fact["files"], [hex]) // the pair states the landing
+    assert.deepEqual(fact["files"], ["clip.mp4"]) // the pair states the landing
     // a bound name resolves too; a non-bytes target teaches
     processor.writeRegisters([{ name: "clip", block: descriptor.id }])
-    const named = factOf(await run({ program: "cat", args: [hex], files: ["clip"] }))
+    const named = factOf(await run({ program: "cat", args: ["also.mp4"], files: { "also.mp4": "clip" } }))
     assert.equal(textOf(named["stdout"]), "the attached bytes")
-    const wrong = factOf(await run({ program: "true", files: [port.place("just words") as string] }))
+    const wrong = factOf(await run({ program: "true", files: { "words.txt": port.place("just words") as string } }))
     assert.equal(wrong["fault"], "file_not_bytes")
+    // the dead spelling teaches the map — an address list names no files
+    const listed = factOf(await run({ program: "true", files: [descriptor.id as string] }))
+    assert.equal(listed["fault"], "files_invalid")
+    // the ring wall holds through the channel too
+    const walked = factOf(await run({ program: "true", files: { "../escape": descriptor.id as string } }))
+    assert.equal(walked["fault"], "files_invalid")
   } finally {
     drop()
   }
@@ -338,6 +375,60 @@ test("a launch that fails is ONE named fault, never a fabricated exit", async ()
   const fact = factOf(await handler({ read: processor.read, registers: processor.state().registers, args: "echo hi", call }))
   assert.equal(fact["fault"], "process_spawn_failed")
   assert.match(textOf(fact["observed"]), /ETXTBSY/)
+})
+
+test("the ring's mirror: disk/… spells the same files inside a shell command, and the tree never follows the loop", async () => {
+  const disk = mkdtempSync(join(tmpdir(), "berry-mirror-"))
+  try {
+    writeFileSync(join(disk, "system.md"), "mirror witness\n")
+    const workspace = join(disk, "workspace")
+    mirrorRing(disk, workspace)
+    mirrorRing(disk, workspace) // idempotent: whatever stands, stands
+    // the machine's own spelling is valid in the shell: cwd is the
+    // workspace, so disk/workspace/<file> IS <file>
+    const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []) })
+    const handler = computerRun({ computer, bytes: new MemoryBytes(), budgetMs: 10_000 })
+    const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+    const port = new Port(processor)
+    const call = port.place("call frame")
+    const fact = factOf(
+      await handler({
+        read: processor.read,
+        registers: processor.state().registers,
+        args: { program: "echo mirrored > disk/workspace/note.txt && cat note.txt" },
+        call,
+      }),
+    )
+    assert.equal(textOf(fact["stdout"]), "mirrored\n")
+    // the walk survives the loop the mirror creates on the filesystem:
+    // a symlink is machinery, never content
+    const { drafts } = (await import("../world/tree.ts")).treeDrafts(disk)
+    const spelled = JSON.stringify(drafts)
+    assert.match(spelled, /note\.txt/)
+    assert.ok(!spelled.includes('"disk":'), "the mirror must stay out of the tree")
+  } finally {
+    rmSync(disk, { recursive: true, force: true })
+  }
+})
+
+test("the ring's cwd for the look — a bare file name falls to the workspace before its fault stands", async () => {
+  const disk = mkdtempSync(join(tmpdir(), "berry-cwd-"))
+  try {
+    writeFileSync(join(disk, "system.md"), "cwd witness\n")
+    mkdirSync(join(disk, "workspace"), { recursive: true })
+    writeFileSync(join(disk, "workspace", "frame.md"), "the frame's words\n")
+    const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+    const port = new Port(processor)
+    mountDisk(processor, port, disk)
+    const load = ringFallback(TRAP_TABLE["load"] as NonNullable<(typeof TRAP_TABLE)["load"]>, "disk/workspace")
+    const call = port.place("call frame")
+    const hit = await load({ read: processor.read, registers: processor.state().registers, args: { name: "frame.md" }, call })
+    assert.match(JSON.stringify(hit.content), /the frame's words/) // the bare name found its ring home
+    const miss = await load({ read: processor.read, registers: processor.state().registers, args: { name: "nowhere.md" }, call })
+    assert.match(JSON.stringify(miss.content), /"observed":"nowhere.md"/) // both misses keep the original teaching
+  } finally {
+    rmSync(disk, { recursive: true, force: true })
+  }
 })
 
 test("the ring refreshes on the look — a daemon's fresh file reads name_unknown once, then loads", async () => {

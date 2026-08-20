@@ -29,6 +29,9 @@ export type UiState = Readonly<{
   theme: "system" | "light" | "dark"
   /** The machine's door this glass speaks to; "" means the default. */
   server: string
+  /** §5.13: the record line this arrangement references — "" until the
+   * first page binds it. */
+  line: string
 }>
 
 /** Dock width bounds for STORAGE sanity: a persisted width outside
@@ -44,6 +47,17 @@ export const DEFAULT_UI_STATE: UiState = {
   pane: null,
   theme: "system",
   server: "",
+  line: "",
+}
+
+/** §5.13: the machine is the SSOT of what is shown — the page BINDS the
+ * arrangement to its record line, and a DIFFERENT line means the
+ * machine was reset: everything that references the dead line (the
+ * pane, its visibility) drops; the eye's own preferences (theme, the
+ * width, the address) are nobody's record and stand. */
+export const rebindLine = (state: UiState, line: string): UiState => {
+  if (line === "" || state.line === line) return state
+  return { ...state, line, pane: null, aux: { ...state.aux, open: false } }
 }
 
 const isRecord = (value: unknown): value is { readonly [key: string]: unknown } =>
@@ -54,7 +68,9 @@ const readPane = (value: unknown): PaneJson | null => {
   if (value["kind"] === "state") return { kind: "state" }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((held) => {
-    if (!isRecord(held) || typeof held["block"] !== "string" || !held["block"].startsWith("sha256:")) return []
+    // a ref is either spelling of "where the payload is": a sha256:…
+    // address (pinned bytes) or a disk/… path (the standing file)
+    if (!isRecord(held) || typeof held["block"] !== "string" || !(held["block"].startsWith("sha256:") || held["block"].startsWith("disk/"))) return []
     return [{ block: held["block"], ...(typeof held["name"] === "string" ? { name: held["name"] } : {}) }]
   })
   if (refs.length === 0) return null
@@ -86,6 +102,7 @@ export const readUiState = (text: string | null): UiState => {
     pane: readPane(parsed["pane"]),
     theme: parsed["theme"] === "light" || parsed["theme"] === "dark" ? parsed["theme"] : DEFAULT_UI_STATE.theme,
     server: typeof parsed["server"] === "string" ? parsed["server"] : DEFAULT_UI_STATE.server,
+    line: typeof parsed["line"] === "string" ? parsed["line"] : DEFAULT_UI_STATE.line,
   }
 }
 

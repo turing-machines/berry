@@ -44,10 +44,10 @@ export const WEB_FETCH_WIRE: ToolWire = {
 }
 
 export const webFetch = (
-  seat: Readonly<{ bytes: Bytes; inlineLimit: number; fetcher?: typeof globalThis.fetch }>,
+  seat: Readonly<{ bytes: Bytes; inlineLimit: number; budgetMs?: number; fetcher?: typeof globalThis.fetch }>,
 ): Handler => {
   const fetcher = seat.fetcher ?? globalThis.fetch
-  const budgetMs = 30_000
+  const budgetMs = seat.budgetMs ?? 30_000
   return async ({ args }) => {
     const spelled = spelledOf(args, "url")
     if (spelled === undefined) {

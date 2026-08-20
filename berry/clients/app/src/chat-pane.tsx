@@ -102,7 +102,7 @@ export const ChatPane = ({
               <FeedRow
                 key={item.id}
                 item={item}
-                blob={machine.api.blobUrl}
+                blob={machine.api.payloadUrl}
                 descriptors={descriptors}
                 onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
               />

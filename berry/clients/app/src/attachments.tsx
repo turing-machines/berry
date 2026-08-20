@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { createElement, useEffect, useState } from "react"
 import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
+import { mediaTypeOfPath } from "../../../server/wire.ts"
 import { color } from "./theme.ts"
 
 /**
@@ -65,17 +66,22 @@ const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
   doc: "▣",
 }
 
-/** The trace's descriptors into display entries: the descriptor gives
- * the kind and size, the ref carries the name the bytes wore in the
- * sender's world (the feed already paired them). */
+/** The trace's references into display entries. A ref's block is either
+ * spelling of "where the payload is": a `sha256:…` address (the
+ * descriptor gives kind and size, the payload rides /blob, pinned
+ * forever) or a `disk/…` path (the kind reads off the name, the file
+ * rides /file as it stands now) — the uri builder resolves both. */
 export const entriesOf = (
   refs: readonly Readonly<{ block: string; name?: string }>[],
   descriptors: ReadonlyMap<string, WireBlock>,
-  blobUrl: (descriptor: string) => string,
+  payloadUrl: (ref: string) => string,
 ): readonly AttachmentEntry[] =>
   refs.map((ref) => {
     const held = descriptors.get(ref.block)
-    const mediaType = held !== undefined && held.body.kind === "bytes" ? held.body.mediaType : "application/octet-stream"
+    const mediaType =
+      held !== undefined && held.body.kind === "bytes" ? held.body.mediaType
+      : ref.block.startsWith("disk/") ? mediaTypeOfPath(ref.block)
+      : "application/octet-stream"
     const size = held !== undefined && held.body.kind === "bytes" ? held.body.size : undefined
     const kind = kindOf(mediaType)
     return {
@@ -85,7 +91,7 @@ export const entriesOf = (
       mediaType,
       ...(size === undefined ? {} : { size }),
       name: ref.name ?? `${kind} · ${mediaType.split(";")[0]}`,
-      uri: blobUrl(ref.block),
+      uri: payloadUrl(ref.block),
     }
   })
 

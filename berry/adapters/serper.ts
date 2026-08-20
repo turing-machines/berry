@@ -33,8 +33,9 @@ export const WEB_SEARCH_WIRE: ToolWire = {
   }
 }
 
-export const serperSearch = (seat: Readonly<{ key: string; fetcher?: typeof globalThis.fetch }>): Handler => {
+export const serperSearch = (seat: Readonly<{ key: string; budgetMs?: number; fetcher?: typeof globalThis.fetch }>): Handler => {
   const fetcher = seat.fetcher ?? globalThis.fetch
+  const budgetMs = seat.budgetMs ?? 30_000
   return async ({ args }) => {
     const query = spelledOf(args, "query")
     if (query === undefined) {
@@ -49,7 +50,7 @@ export const serperSearch = (seat: Readonly<{ key: string; fetcher?: typeof glob
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": seat.key },
         body: JSON.stringify({ q: query }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(budgetMs),
       })
       text = await response.text()
     } catch (error) {

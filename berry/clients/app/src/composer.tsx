@@ -19,7 +19,10 @@ import { color, layout } from "./theme.ts"
  */
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
-const DRAFT_KEY = "berry/draft"
+/** The draft's home in glass memory — the shell clears it when the
+ * record line rebinds (a draft references nobody's record, but a reset
+ * machine should not wake wearing yesterday's words). */
+export const DRAFT_KEY = "berry/draft"
 
 let stagedSeq = 0
 const web = Platform.OS === "web"

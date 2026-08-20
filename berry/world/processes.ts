@@ -2,7 +2,7 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord, textOr } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Content, Draft } from "../tape/block.ts"
-import { draftOf, idOf, recordOfContent } from "../tape/block.ts"
+import { callsOf, draftOf, idOf, recordOfContent } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader, Chain } from "../processor/fold.ts"
@@ -320,11 +320,11 @@ export const SPAWN_WIRE: ToolWire = {
         "description": "first bytes written to its stdin; the pipe stays open"
       },
       "files": {
-        "type": "array",
-        "items": {
+        "type": "object",
+        "additionalProperties": {
           "type": "string"
         },
-        "description": "tape payloads for the program to read: bytes-descriptor addresses (sha256:…) or bound names — each lands in the workspace as its bare hex name before the program starts"
+        "description": "tape payloads for the program to read, as { \"file name\": \"sha256:… or bound name\" } — each lands in the workspace under the file name you give it before the program starts"
       }
     },
     "required": [
@@ -532,11 +532,13 @@ export const owedSessions = (tape: Pick<Tape, "scan">, read: BlockReader): reado
     if (block === undefined) continue
     if (block.body.kind === "result") {
       const call = read(block.body.call)
-      if (call?.body.kind !== "output" || call.body.completion.call?.tool !== "spawn") continue
+      // the result's own slot of the bundle names the spawn it answers
+      const spawned = call?.body.kind === "output" ? callsOf(call.body.completion)[block.body.at ?? 0] : undefined
+      if (spawned?.tool !== "spawn") continue
       const value = recordOfContent(block.body.content) ?? {}
       const id = value["process"]
       if (typeof id !== "string") continue // died within the watch: nothing stands
-      standing.set(id, { incarnation: id, args: call.body.completion.call.args, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
+      standing.set(id, { incarnation: id, args: spawned.args, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
       originOf.set(id, id)
       continue
     }

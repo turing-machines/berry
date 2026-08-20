@@ -22,13 +22,17 @@ export type WireCompletion = Readonly<{
   stop: "halt" | "trap" | "watchdog" | "policy"
   content: WireContent
   call?: Readonly<{ tool: string; args: WireJson }>
+  /** The BUNDLE: several requests issued in one turn; arity one keeps
+   * the `call` spelling. */
+  calls?: readonly Readonly<{ tool: string; args: WireJson }>[]
 }>
 
 export type WireBody =
   | Readonly<{ kind: "input"; content: WireContent }>
   | Readonly<{ kind: "data"; content: WireContent }>
   | Readonly<{ kind: "output"; completion: WireCompletion }>
-  | Readonly<{ kind: "result"; call: string; content: WireContent }>
+  /** `at` names the answered slot of a bundle (absent = 0). */
+  | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number }>
   | Readonly<{ kind: "bytes"; blob: string; mediaType: string; size: number }>
 
 export type WireBlock = Readonly<{
@@ -47,6 +51,11 @@ export type StateView = Readonly<{
 
 export type TracePage = Readonly<{
   model: string
+  /** The record LINE this page belongs to (§5.13): the machine's own
+   * identity, minted at its birth and dying with its directory — a
+   * DIFFERENT line means the machine was reset, and a glass drops
+   * everything that references the dead one. */
+  line: string
   status: "open" | "closed"
   /** The chain's edge; absent until the first output starts the chain. */
   tip?: string
@@ -85,6 +94,35 @@ export type Notice =
   | Readonly<{ kind: "tape"; tip: string }>
   | Readonly<{ kind: "fault"; code: string; hint?: string }>
   | Readonly<{ kind: "beat" }>
+
+/** The one extension → media type table: the door serving a standing
+ * file by path and the glass drawing a path the model spelled must
+ * agree on what a name means — one spelling, both worlds. */
+export const MEDIA_TYPES: Readonly<{ [ext: string]: string }> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  bmp: "image/bmp",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  pdf: "application/pdf",
+  txt: "text/plain; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+  json: "application/json",
+  csv: "text/csv; charset=utf-8",
+  html: "text/html; charset=utf-8",
+}
+
+export const mediaTypeOfPath = (path: string): string => MEDIA_TYPES[(path.split(".").pop() ?? "").toLowerCase()] ?? "application/octet-stream"
 
 export const BEAT_MS = 25000
 /** Silence past this = a torn wire: tear down and reconnect. */

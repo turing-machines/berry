@@ -19,7 +19,7 @@ export type BubbleSegment =
 
 export type FeedItem =
   | Readonly<{ kind: "bubble"; id: string; side: "user" | "assistant"; segments: readonly BubbleSegment[]; pending?: boolean; warn?: string }>
-  | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad"; attachments?: readonly AttachmentRef[] }
+  | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   | Readonly<{ kind: "chip"; id: string; label: string }>
 
 /** One reading of content for the glass: words as text, block parts as
@@ -36,19 +36,25 @@ const splitParts = (content: WireContent): Readonly<{ text: string; attachments:
   return { text: words.join("\n"), attachments }
 }
 
-/** Markdown-image over an address, or a bare address — the two spellings
- * a text-only wire can put a picture into prose with. */
-const PROSE_MEDIA = /!\[[^\]]*\]\((sha256:[0-9a-f]{64})\)|sha256:[0-9a-f]{64}/g
+/** Markdown image or link over an address or a `disk/…` path, or a
+ * bare address — the spellings a text-only wire can put a picture into
+ * prose with; the bracket text rides as the drawn file's name. */
+const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha256:[0-9a-f]{64}/g
 
-/** The charitable read of model-spelled addresses (Postel at the glass):
- * the model's wire is text-only, so its one spelling of a picture IS the
- * address — an address in assistant prose that names a descriptor the
- * page serves becomes a media segment AT ITS OWN PLACE in the flow, the
- * way markdown renders (a live seat wrote ![](sha256:…) mid-sentence and
- * the picture hung detached beside the text). An address the page does
- * NOT serve stays prose: no typed edge carries it, so nothing promises
- * its payload — durability belongs to the exposure law, never to words. */
-const proseSegments = (text: string, served: ReadonlySet<string>): readonly BubbleSegment[] => {
+/** The charitable read of model-spelled references (Postel at the
+ * glass): the model's wire is text-only, so its one spelling of a
+ * picture IS the reference — one in assistant prose becomes a media
+ * segment AT ITS OWN PLACE in the flow, the way markdown renders (a
+ * live seat wrote ![](sha256:…) mid-sentence and the picture hung
+ * detached beside the text). An ADDRESS draws when the page serves it —
+ * as a descriptor's own id OR as its payload key (the file's content
+ * hash, so the address a program's sha256sum prints resolves to the
+ * loaded frame it names); unserved, it stays prose — no typed edge
+ * promises its payload. A PATH in markdown draws unconditionally: it
+ * names the standing file the /file door serves as it is now (a live
+ * seat spelled ![frame](disk/workspace/frame_01.png) and the paths
+ * were true — the mechanism grew onto the prior's road). */
+const proseSegments = (text: string, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const pushText = (piece: string): void => {
     const held = piece.replace(/^\n+|\n+$/g, "")
@@ -56,10 +62,13 @@ const proseSegments = (text: string, served: ReadonlySet<string>): readonly Bubb
   }
   let at = 0
   for (const match of text.matchAll(PROSE_MEDIA)) {
-    const address = match[1] ?? match[0]
-    if (!served.has(address)) continue
+    const target = match[2] ?? match[0]
+    const block = target.startsWith("disk/") ? target : served.get(target)
+    if (block === undefined) continue
     pushText(text.slice(at, match.index))
-    out.push({ kind: "media", block: address })
+    const spelled = match[1]
+    const name = spelled !== undefined && spelled !== "" ? spelled : target.startsWith("disk/") ? target.split("/").pop() : undefined
+    out.push({ kind: "media", block, ...(name === undefined ? {} : { name }) })
     at = match.index + match[0].length
   }
   pushText(text.slice(at))
@@ -68,7 +77,7 @@ const proseSegments = (text: string, served: ReadonlySet<string>): readonly Bubb
 
 /** A content's segments in source order: prose splits around its drawn
  * addresses, a typed block part IS a media segment where it stands. */
-const segmentsOf = (content: WireContent, served: ReadonlySet<string>): readonly BubbleSegment[] => {
+const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   for (const part of content) {
     if (part.kind === "text") out.push(...proseSegments(part.text, served))
@@ -95,8 +104,14 @@ const faultOf = (content: WireContent): string | undefined => {
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
   // what the page serves: descriptors some typed part on the trace
-  // carries — the prose charity draws these and only these
-  const served = new Set(page.descriptors.map((held) => held.id))
+  // carries — the prose charity draws these and only these, reachable
+  // by the descriptor's id or by its payload key (the content hash a
+  // program can compute for itself)
+  const served = new Map<string, string>()
+  for (const held of page.descriptors) {
+    served.set(held.id, held.id)
+    if (held.body.kind === "bytes") served.set(held.body.blob, held.id)
+  }
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
 
@@ -129,28 +144,37 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       const segments = segmentsOf(completion.content, served)
       if (completion.stop === "trap") {
         if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, side: "assistant", segments })
-        const card: FeedItem & { kind: "card" } = {
-          kind: "card",
-          id: block.id,
-          title: completion.call?.tool ?? "trap",
-          body: completion.call === undefined ? "" : JSON.stringify(completion.call.args, null, 1),
-          tone: "pending",
-        }
-        cards.set(block.id, card)
-        out.push(card)
+        // one card per SLOT of the bundle (arity one is a one-slot
+        // bundle); each result routes to its own card by `at`
+        const bundle = completion.calls ?? (completion.call === undefined ? [] : [completion.call])
+        const slots = bundle.length === 0 ? [undefined] : bundle
+        slots.forEach((held, at) => {
+          const card: FeedItem & { kind: "card" } = {
+            kind: "card",
+            id: `${block.id}#${at}`,
+            title: held?.tool ?? "trap",
+            body: held === undefined ? "" : JSON.stringify(held.args, null, 1),
+            tone: "pending",
+          }
+          cards.set(card.id, card)
+          out.push(card)
+        })
       } else if (completion.stop === "halt") {
         if (segments.length > 0) out.push({ kind: "bubble", id: block.id, side: "assistant", segments })
       } else {
         out.push({ kind: "bubble", id: block.id, side: "assistant", segments, warn: completion.stop })
       }
     } else if (body.kind === "result") {
-      const card = cards.get(body.call)
-      const { text: answer, attachments } = splitParts(body.content)
+      const card = cards.get(`${body.call}#${body.at ?? 0}`)
+      // a result's typed parts stay OFF the card: the card is work
+      // chrome, and SHOWING is the model's deliberate act in the
+      // document — a loaded frame once drew twice, on the card and in
+      // the answer that spelled it
+      const { text: answer } = splitParts(body.content)
       const fault = faultOf(body.content)
       if (card !== undefined) {
         card.tone = fault === undefined ? "ok" : "bad"
         card.body = card.body === "" ? answer : `${card.body}\n→ ${answer}`
-        if (attachments.length > 0) card.attachments = [...(card.attachments ?? []), ...attachments]
       } else {
         out.push({ kind: "chip", id: block.id, label: fault === undefined ? "result" : `result · ${fault}` })
       }

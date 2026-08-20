@@ -26,6 +26,7 @@ export const isJsonRecord = (value: unknown): value is { readonly [key: string]:
 
 const STRICT = /^sha256:[0-9a-f]{64}$/
 const ANY_CASE = /^sha256:[0-9a-fA-F]{64}$/
+const BARE = /^[0-9a-fA-F]{64}$/
 
 const utf8 = new TextEncoder()
 const utf8back = new TextDecoder("utf-8", { fatal: true })
@@ -50,10 +51,16 @@ export const mintStream = (): Readonly<{ update: (bytes: Uint8Array) => void; se
  * readHashText instead, where wrong case restores. */
 export const isCanonicalAddress = (text: unknown): text is Hash => typeof text === "string" && STRICT.test(text)
 
-/** The reader of a model-spelled address; wrong-case restores, prose stays prose. */
+/** The reader of a model-spelled address: wrong case restores, and a
+ * BARE 64-hex digest restores its dress too — nothing else looks like
+ * one, and a live seat spelled the hex without the prefix four faults
+ * in a row. Prose stays prose. (A binding NAMED as bare 64 hex would
+ * read as an address instead — the pathological name loses to the
+ * unmistakable digest.) */
 export const readHashText = (text: string): Hash | undefined => {
   if (STRICT.test(text)) return text as Hash
   if (ANY_CASE.test(text)) return text.toLowerCase() as Hash
+  if (BARE.test(text)) return `sha256:${text.toLowerCase()}` as Hash
   return undefined
 }
 

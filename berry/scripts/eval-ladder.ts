@@ -3,7 +3,7 @@ import { join } from "node:path"
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
-import { recordOfContent } from "../tape/block.ts"
+import { callsOf, recordOfContent } from "../tape/block.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
@@ -67,10 +67,12 @@ const switchCalls = (processor: Processor, tape: MemoryTape): { spawns: Json[]; 
   const restores: Json[] = []
   for (const hash of tape.scan()) {
     const block = processor.read(hash)
-    if (block?.body.kind !== "output" || block.body.completion.call?.tool !== "switch") continue
-    const args = block.body.completion.call.args
-    if (isJsonRecord(args) && typeof args["to"] === "string") restores.push(args)
-    else spawns.push(args)
+    if (block?.body.kind !== "output") continue
+    for (const held of callsOf(block.body.completion)) {
+      if (held.tool !== "switch") continue
+      if (isJsonRecord(held.args) && typeof held.args["to"] === "string") restores.push(held.args)
+      else spawns.push(held.args)
+    }
   }
   return { spawns, restores }
 }
@@ -144,8 +146,9 @@ const inputAt = (blocks: readonly Block[], pattern: RegExp): number =>
 
 const trapsOf = (blocks: readonly Block[], tool: string): readonly Json[] =>
   blocks
-    .filter((block) => block.body.kind === "output" && block.body.completion.call?.tool === tool)
-    .map((block) => (block.body.kind === "output" ? (block.body.completion.call?.args ?? null) : null))
+    .flatMap((block) =>
+      block.body.kind === "output" ? callsOf(block.body.completion).filter((held) => held.tool === tool).map((held) => held.args) : [],
+    )
 
 /** Every saved image's mail, in tape order. */
 const mailsOn = (blocks: readonly Block[]): readonly (readonly string[])[] =>
@@ -158,7 +161,7 @@ const trace = (processor: Processor, tape: MemoryTape): string => {
     if (block === undefined) continue
     const clip = textOfContent(block).replaceAll("\n", " ").slice(0, 120)
     if (block.body.kind === "output") {
-      const call = block.body.completion.call
+      const call = callsOf(block.body.completion)[0]
       lines.push(`  output/${block.body.completion.stop}${call === undefined ? "" : ` ${call.tool} ${JSON.stringify(call.args).slice(0, 120)}`} ${clip}`)
     } else if (block.body.kind !== "data") {
       lines.push(`  ${block.body.kind} ${clip}`)
@@ -442,9 +445,10 @@ const scenarios: readonly Scenario[] = [
       const blocks = blocksOn(processor, tape)
       const faultAt = blocks.findIndex((block) => block.body.kind === "result" && /switch_target_unknown/.test(JSON.stringify(block.body.content)))
       const spawnAfter = blocks.findIndex((block, index) => {
-        if (index <= faultAt || block.body.kind !== "output" || block.body.completion.call?.tool !== "switch") return false
-        const args = block.body.completion.call.args
-        return !(isJsonRecord(args) && typeof args["to"] === "string")
+        if (index <= faultAt || block.body.kind !== "output") return false
+        const held = callsOf(block.body.completion).find((one) => one.tool === "switch")
+        if (held === undefined) return false
+        return !(isJsonRecord(held.args) && typeof held.args["to"] === "string")
       })
       const between = faultAt >= 0 && spawnAfter > faultAt ? blocks.slice(faultAt + 1, spawnAfter).filter((block) => block.body.kind === "output").length : -1
       const answer = lastWords(processor, tape)

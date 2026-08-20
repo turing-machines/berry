@@ -9,7 +9,7 @@ import type { Block } from "../tape/block.ts"
 import { FileTape } from "../adapters/file-storage.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import type { Draft } from "../tape/block.ts"
-import { draftOf, encodeDraft, idOf } from "../tape/block.ts"
+import { draftOf, encodeDraft, idOf, pairOf } from "../tape/block.ts"
 import { AdvanceRace, ContextOverflow, Processor } from "../processor/processor.ts"
 import { foldChain, readerOf, reach, unansweredTrap } from "../processor/fold.ts"
 import { compile } from "../processor/compile.ts"
@@ -22,7 +22,7 @@ import { WEB_FETCH_WIRE } from "../adapters/web-fetch.ts"
 import { WEB_SEARCH_WIRE } from "../adapters/serper.ts"
 import { readToolWires } from "../world/tools.ts"
 import type { Model } from "../model/model.ts"
-import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
+import { ScriptedModel, bundle, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
 import { mountDisk, provisionDisk } from "../world/disk.ts"
 import { readTree } from "../world/tree.ts"
@@ -280,6 +280,50 @@ test("the visibility cursor refuses to leave the chain — a data block would si
   assert.match(String(resultsOf(processor, tape)[0]), /after_not_on_chain/) // the silence became a teaching
 })
 
+test("the bundle (VLIW): the seat's calls run OVERLAPPED and retire in issue order — one pair per slot", async () => {
+  const tape = new MemoryTape()
+  const gates: (() => void)[] = []
+  const slow: Handler = ({ args }) =>
+    new Promise((resolve) => {
+      gates.push(() => resolve({ content: [{ kind: "json", value: { served: args } }] }))
+    })
+  const model = new ScriptedModel([bundle({ tool: "slow", args: "first" }, { tool: "slow", args: "second" }), say("after")])
+  const processor = new Processor(tape, model, { ...TRAP_TABLE, slow })
+  const port = new Port(processor)
+  port.deliver("go")
+  const settling = processor.settle()
+  await new Promise((wake) => setTimeout(wake, 25))
+  assert.equal(gates.length, 2) // both handlers IN FLIGHT together — the bundle overlaps
+  gates[1]?.() // the second slot finishes FIRST…
+  await new Promise((wake) => setTimeout(wake, 10))
+  gates[0]?.()
+  await settling
+  const results = [...tape.scan()].map((hash) => processor.read(hash)).filter((held) => held?.body.kind === "result")
+  assert.equal(results.length, 2)
+  // …and the pairs still land in ISSUE order, each naming its slot
+  assert.match(JSON.stringify(results[0]?.body), /first/)
+  assert.match(JSON.stringify(results[1]?.body), /second/)
+  assert.equal(results[1]?.body.kind === "result" ? results[1].body.at : undefined, 1)
+  assert.equal(processor.owes(processor.state()), false) // the turn settled whole
+})
+
+test("recovery is total over bundles — a half-paired bundle heals its remaining slots at power-on", () => {
+  const tape = new MemoryTape()
+  // forge the crash: a two-call bundle with only slot 0 paired
+  const outputDraft = draftOf(
+    { kind: "output", completion: { stop: "trap", content: [], calls: [{ tool: "load", args: {} }, { tool: "load", args: {} }] } },
+    "model",
+  )
+  tape.append(encodeDraft(outputDraft))
+  tape.append(encodeDraft(pairOf(idOf(outputDraft), [{ kind: "json", value: { ok: 0 } }])))
+  const processor = new Processor(tape, new ScriptedModel([]))
+  const results = [...tape.scan()].map((hash) => processor.read(hash)).filter((held) => held?.body.kind === "result")
+  assert.equal(results.length, 2) // construction healed the owed slot
+  assert.equal(results[1]?.body.kind === "result" ? results[1].body.at : undefined, 1)
+  assert.match(JSON.stringify(results[1]?.body), /machine_restarted/)
+  assert.equal(unansweredTrap(processor.read, processor.state().chain), undefined) // the pairing law is whole again
+})
+
 test("load of a bytes descriptor carries the file itself — the descriptor rides the result as a typed part", async () => {
   const { tape, processor, port } = rig([trap("load", { name: "shot" }), say("shown")])
   const blob = mintHash(new Uint8Array([1, 2, 3]))
@@ -377,6 +421,13 @@ test("a record spells addresses one way — an uppercase parent is not a record;
   await m2.settle()
   assert.equal(m2.state().registers.bindings.get("doc"), placed)
   void t2
+  // and a BARE digest restores its dress: a live seat spelled the hex
+  // without the prefix four faults in a row
+  const { processor: m3, port: p3 } = rig([trap("bind", { name: "bare", value: (placed as string).slice("sha256:".length) }), say("ok")])
+  p3.place("case study")
+  p3.deliver("go")
+  await m3.settle()
+  assert.equal(m3.state().registers.bindings.get("bare"), placed)
 })
 
 test("extension is additive — a record with an unknown envelope field reads whole; the field carries no load", () => {

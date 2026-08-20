@@ -89,10 +89,19 @@ def well_formed(body):
         if not is_content(completion.get("content")):
             return False
         call = completion.get("call")
-        return call is None or (isinstance(call, dict) and isinstance(call.get("tool"), str))
+        if call is not None and not (isinstance(call, dict) and isinstance(call.get("tool"), str)):
+            return False
+        calls = completion.get("calls")
+        return calls is None or (
+            isinstance(calls, list) and all(isinstance(held, dict) and isinstance(held.get("tool"), str) for held in calls)
+        )
     if kind == "result":
         held = body.get("call")
-        return isinstance(held, str) and bool(ADDRESS.match(held)) and is_content(body.get("content"))
+        at = body.get("at")
+        return (
+            isinstance(held, str) and bool(ADDRESS.match(held)) and is_content(body.get("content"))
+            and (at is None or isinstance(at, (int, float)))
+        )
     if kind == "bytes":
         blob = body.get("blob")
         return (
@@ -181,7 +190,15 @@ def fold(order, records):
                 call = read(body.get("call"))
                 tool = None
                 if call is not None and call["body"].get("kind") == "output":
-                    named = call["body"].get("completion", {}).get("call")
+                    completion = call["body"].get("completion", {})
+                    # the bundle's one reader: `calls`, else the lone `call`
+                    bundle = completion.get("calls")
+                    if not isinstance(bundle, list):
+                        named = completion.get("call")
+                        bundle = [named] if isinstance(named, dict) else []
+                    slot = body.get("at")
+                    index = int(slot) if isinstance(slot, (int, float)) else 0
+                    named = bundle[index] if 0 <= index < len(bundle) else None
                     if isinstance(named, dict):
                         tool = named.get("tool")
                 if tool == "close":
@@ -231,6 +248,8 @@ def compile_context(records, chain, registers):
             message = {"role": "assistant", "stop": completion["stop"], "content": completion["content"]}
             if completion.get("call") is not None:
                 message["call"] = completion["call"]
+            if completion.get("calls") is not None:
+                message["calls"] = completion["calls"]
             window.append(message)
             nxt = None
             drawn = []
@@ -249,7 +268,10 @@ def compile_context(records, chain, registers):
             cursor = nxt
             continue
         if body.get("kind") == "result":
-            window.append({"role": "result", "call": body["call"], "content": body["content"]})
+            message = {"role": "result", "call": body["call"], "content": body["content"]}
+            if body.get("at") is not None:
+                message["at"] = body["at"]
+            window.append(message)
             cursor = block["parents"][0] if block["parents"] else None
             continue
         break

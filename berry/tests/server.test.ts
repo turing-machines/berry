@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AddressInfo } from "node:net"
@@ -32,18 +32,33 @@ void _wireHoldsTheDraft
  * itself — the tape's own pump settles.
  */
 
-const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = [], blobCap?: number) => {
+const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = [], blobCap?: number, disk?: string) => {
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel(reel))
   const port = new Port(processor)
   const bytes = new MemoryBytes()
-  const server = serve({ processor, port, tape, bytes, model: "scripted", peers, ...(blobCap === undefined ? {} : { blobCap }) })
-  return new Promise<{ base: string; close: () => void; tape: WatchableTape; processor: Processor; port: Port; bytes: MemoryBytes }>((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
-      const at = server.address() as AddressInfo
-      resolve({ base: `http://127.0.0.1:${at.port}`, close: () => server.close(), tape, processor, port, bytes })
-    })
+  /** the computer's input side, captured: what /send placed and as what */
+  const placed: { name: string; bytes: Uint8Array; aliases: readonly string[] }[] = []
+  const server = serve({
+    processor,
+    port,
+    tape,
+    bytes,
+    model: "scripted",
+    line: "line-of-this-rig",
+    peers,
+    computer: { place: (name, held, aliases = []) => placed.push({ name, bytes: held, aliases }) },
+    ...(blobCap === undefined ? {} : { blobCap }),
+    ...(disk === undefined ? {} : { disk }),
   })
+  return new Promise<{ base: string; close: () => void; tape: WatchableTape; processor: Processor; port: Port; bytes: MemoryBytes; placed: typeof placed }>(
+    (resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        const at = server.address() as AddressInfo
+        resolve({ base: `http://127.0.0.1:${at.port}`, close: () => server.close(), tape, processor, port, bytes, placed })
+      })
+    },
+  )
 }
 
 const until = async <T>(read: () => Promise<T | undefined>): Promise<T> => {
@@ -203,6 +218,66 @@ test("an input carries the image — /send references the descriptor and the exp
     assert.equal(((await dangling.json()) as WireFault).fault.code, "block_unknown")
   } finally {
     close()
+  }
+})
+
+test("an attachment IS a workspace file from the moment it arrives — placed in uploads/ under the sender's own name", async () => {
+  const { base, close, placed } = await rig([say("seen")])
+  try {
+    const payload = new Uint8Array([9, 8, 7])
+    const receipt = (await (
+      await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "video/mp4" }, body: payload })
+    ).json()) as BlobReceipt
+    const sent = await fetch(`${base}/send`, {
+      method: "POST",
+      // the name carries the sender's world, separators and all — the
+      // door tames the separators and keeps the rest
+      body: JSON.stringify({ text: "here", attachments: [{ block: receipt.descriptor, name: "clips/It's Friday! 😺.mp4" }] }),
+    })
+    assert.equal(sent.status, 202)
+    assert.equal(placed.length, 1)
+    // ONE folder holds the mail — the workspace root stays the
+    // programs' own ground
+    assert.equal(placed[0]?.name, "uploads/clips_It's Friday! 😺.mp4")
+    assert.deepEqual([...(placed[0]?.bytes ?? [])], [9, 8, 7])
+    // NAMES only — an address is the processor's memory, never the
+    // computer's: no hex twin lands, and a nameless payload stays
+    // tape-only (the gesture's files can land it under a chosen name)
+    assert.deepEqual(placed[0]?.aliases, [])
+    const bare = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "again", block: receipt.descriptor }) })
+    assert.equal(bare.status, 202)
+    assert.equal(placed.length, 1)
+  } finally {
+    close()
+  }
+})
+
+test("the file door serves a standing file by its disk/… path — and only from inside the partition", async () => {
+  // the priors' road grown into a mechanism: a live model spelled
+  // ![frame](disk/workspace/frame_01.png) and the paths were true
+  const disk = mkdtempSync(join(tmpdir(), "berry-file-door-"))
+  const { base, close } = await rig([], [], undefined, disk)
+  try {
+    mkdirSync(join(disk, "workspace"), { recursive: true })
+    writeFileSync(join(disk, "workspace", "frame_01.png"), new Uint8Array([1, 2, 3]))
+    const served = await fetch(`${base}/file?path=${encodeURIComponent("disk/workspace/frame_01.png")}`)
+    assert.equal(served.status, 200)
+    // the kind reads off the name — the one extension table both worlds share
+    assert.equal(served.headers.get("content-type"), "image/png")
+    // the file is LIVE, so the answer never caches
+    assert.equal(served.headers.get("cache-control"), "no-store")
+    assert.deepEqual([...new Uint8Array(await served.arrayBuffer())], [1, 2, 3])
+    // the walls: a missing file, a walk out of the partition, a foreign
+    // register, and a symlink pointing out of the ring all answer 404
+    for (const path of ["disk/workspace/missing.png", "disk/../server.test.ts", "elsewhere/frame_01.png", "disk"]) {
+      assert.equal((await fetch(`${base}/file?path=${encodeURIComponent(path)}`)).status, 404, path)
+    }
+    symlinkSync(tmpdir(), join(disk, "workspace", "outside"))
+    const walked = await fetch(`${base}/file?path=${encodeURIComponent("disk/workspace/outside/anything")}`)
+    assert.equal(walked.status, 404)
+  } finally {
+    close()
+    rmSync(disk, { recursive: true, force: true })
   }
 })
 

@@ -12,7 +12,8 @@ import { Splitter } from "./src/splitter-view.tsx"
 import { settleWidth } from "./src/splitter.ts"
 import { DARK, LIGHT } from "./src/palette.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
-import { DEFAULT_UI_STATE, loadUiState, saveUiState, type PaneJson, type UiState } from "./src/ui-state.ts"
+import { DRAFT_KEY } from "./src/composer.tsx"
+import { DEFAULT_UI_STATE, loadUiState, rebindLine, saveUiState, type PaneJson, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
 /**
@@ -91,6 +92,23 @@ export default function App() {
     doc.title = `Berry — ${machine.currentModel}${machine.live ? "" : " · offline"}`
   }, [machine.currentModel, machine.live])
 
+  // §5.13: the page BINDS the arrangement to its record line — a
+  // different line means the machine was reset, and everything that
+  // references the dead line drops (the pane, the draft); the eye's own
+  // preferences stand
+  const line = machine.page?.line
+  useEffect(() => {
+    if (line === undefined || line === "" || line === ui.line) return
+    if (ui.line !== "") {
+      try {
+        ;(globalThis as { localStorage?: { removeItem: (key: string) => void } }).localStorage?.removeItem(DRAFT_KEY)
+      } catch {
+        /* a glass that cannot persist held no draft to drop */
+      }
+    }
+    setUi((prior) => rebindLine(prior, line))
+  }, [line, ui.line])
+
   // ⌘/Ctrl+J toggles the dock, ⌘/Ctrl+, the settings (web).
   useEffect(() => {
     const doc = (globalThis as { document?: Document }).document
@@ -100,7 +118,12 @@ export default function App() {
       const key = event.key.toLowerCase()
       if (key === "j") {
         event.preventDefault()
-        setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: !prior.aux.open } }))
+        // the toggle mirrors the ✕: closing removes the content whole
+        setUi((prior) =>
+          prior.aux.open && prior.pane !== null
+            ? { ...prior, pane: null, aux: { ...prior.aux, open: false } }
+            : { ...prior, pane: { kind: "state" }, aux: { ...prior.aux, open: true } },
+        )
       }
       if (key === ",") {
         event.preventDefault()
@@ -120,7 +143,11 @@ export default function App() {
   const stateOpen = auxOpen && pane?.kind === "state"
 
   const openDock = (content: PaneJson): void => setUi((prior) => ({ ...prior, pane: content, aux: { ...prior.aux, open: true } }))
-  const closeDock = (): void => setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: false } }))
+  // closing REMOVES the content from the view, never hides it: a
+  // zero-sized living element keeps its video and audio playing — the
+  // legacy's one-mount law served webview guests this glass does not
+  // host, so here silence is the ✕'s own meaning
+  const closeDock = (): void => setUi((prior) => ({ ...prior, pane: null, aux: { ...prior.aux, open: false } }))
 
   const auxPane =
     pane === null ? null : (
@@ -158,8 +185,8 @@ export default function App() {
             </Pressable>
             <Pressable
               role="button"
-              accessibilityLabel={auxOpen ? "hide side dock" : "show side dock"}
-              onPress={() => (auxOpen ? closeDock() : pane !== null ? setUi((prior) => ({ ...prior, aux: { ...prior.aux, open: true } })) : openDock({ kind: "state" }))}
+              accessibilityLabel={auxOpen ? "close side dock" : "show side dock"}
+              onPress={() => (auxOpen ? closeDock() : openDock({ kind: "state" }))}
               hitSlop={8}
             >
               <Ionicons name="albums-outline" size={18} color={auxOpen ? color.accent : color.inkSecondary} />
@@ -178,7 +205,11 @@ export default function App() {
       )}
       <View style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
         <View style={styles.center}>
+          {/* keyed by the line: a reset machine remounts the surface
+              whole — the composer re-reads the (cleared) draft, the
+              feed starts fresh */}
           <ChatPane
+            key={ui.line}
             machine={machine}
             onDock={(entries: readonly AttachmentEntry[], index: number) =>
               openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
@@ -197,21 +228,11 @@ export default function App() {
           />
         )}
         {narrow && auxOpen && <Pressable accessibilityLabel="dismiss side dock" style={styles.backdrop} onPress={closeDock} />}
-        {/* THE DOCK LIVES: one element whatever the presentation —
-            split, overlay, or folded away to zero size (the legacy's
-            one-mount law: presentation is style; identity is this one
-            mount). */}
-        <View
-          style={
-            auxOpen
-              ? narrow
-                ? [styles.overlay, styles.overlayRight, { width: Math.min(380, container - 44) }]
-                : [styles.auxDock, { width: auxWidth }]
-              : styles.auxDockFolded
-          }
-        >
-          {auxPane}
-        </View>
+        {auxOpen && (
+          <View style={narrow ? [styles.overlay, styles.overlayRight, { width: Math.min(380, container - 44) }] : [styles.auxDock, { width: auxWidth }]}>
+            {auxPane}
+          </View>
+        )}
       </View>
       <ModelBar machine={machine} />
     </SafeAreaView>
@@ -238,9 +259,6 @@ const styles = StyleSheet.create({
   row: { flex: 1, flexDirection: "row", alignItems: "stretch" },
   center: { flex: 1, minWidth: 0 },
   auxDock: { backgroundColor: color.panel },
-  // The folded dock is a zero-sized LIVING element: its guests keep
-  // their content and audio.
-  auxDockFolded: { position: "absolute", width: 0, height: 0, overflow: "hidden" },
   backdrop: { ...(StyleSheet.absoluteFill as object), backgroundColor: color.scrim },
   overlay: {
     position: "absolute",

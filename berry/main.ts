@@ -1,10 +1,9 @@
-import { mkdirSync } from "node:fs"
-import { join } from "node:path"
+import { isAbsolute, join, relative, sep } from "node:path"
 import { FileBytes, FileTape } from "./adapters/file-storage.ts"
 import { readerOf } from "./processor/fold.ts"
 import { Processor } from "./processor/processor.ts"
 import { Port } from "./world/port.ts"
-import { mountDisk, provisionDisk, remounting } from "./world/disk.ts"
+import { DISK_REGISTER, WORKSPACE_DIR, mirrorRing, mountDisk, provisionDisk, remounting, restoringBytes, ringFallback } from "./world/disk.ts"
 import { loadDotEnv } from "./infra/env.ts"
 import type { Model } from "./model/model.ts"
 import { readCatalog } from "./model/catalog.ts"
@@ -48,6 +47,11 @@ const log = logOf("berry")
  *                 machine's own disk/workspace — the ring as a MOUNTED
  *                 sub-partition; the partition root is the operator's)
  *   BERRY_RUN_MS  wall-clock budget for one run gesture (default: 120000)
+ *   BERRY_HTTP_MS wall-clock budget for one web-fetch/web-search (default: 30000)
+ *   BERRY_STDIN_MS  budget for one stdin write into a standing process (default: 5000)
+ *   BERRY_GRACE_MS  the TERM→KILL grace when a program is stopped (default: 2000)
+ *   BERRY_INLINE_LIMIT  the inline ceiling in bytes — output beyond it rides the
+ *                 byte plane as a descriptor (default: 65536)
  *   BERRY_SPAWN_WATCH_MS  launch watch before a spawn pair settles (default: 1000)
  *   BERRY_BLOB_MAX  the most bytes one poured payload may carry (default: 1 GiB)
  */
@@ -62,12 +66,19 @@ const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) =>
 const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
 const peers = (process.env["BERRY_PEERS"] ?? "").split(",").map((held) => held.trim()).filter((held) => held !== "")
 const spawnWatchMs = Number(process.env["BERRY_SPAWN_WATCH_MS"] ?? 1000)
+const runMs = Number(process.env["BERRY_RUN_MS"] ?? 120_000)
+const httpMs = Number(process.env["BERRY_HTTP_MS"] ?? 30_000)
+const stdinMs = Number(process.env["BERRY_STDIN_MS"] ?? 5000)
+const graceMs = Number(process.env["BERRY_GRACE_MS"] ?? 2000)
+const inlineLimit = Number(process.env["BERRY_INLINE_LIMIT"] ?? INLINE_LIMIT)
 
 const catalog = readCatalog(join(import.meta.dirname, "catalog", "models.yaml"))
 
 const tape = new WatchableTape(new FileTape(dir))
 // the byte plane (§3): payloads beside the tape, one file per digest
-const bytes = new FileBytes(join(dir, "blobs"))
+// the lazy ring's plane: workspace payloads restore from the disk on
+// first read by address — the eager mirror died of 102 ffmpeg frames
+const bytes = restoringBytes(new FileBytes(join(dir, "blobs")))
 
 // THE SEED LAW (world/disk.ts): the repo carries the SEED — the boot
 // image; the machine's own disk lives INSIDE its directory, beside the
@@ -86,10 +97,20 @@ if (provisionDisk(seedDir, diskDir)) console.log(`disk born from the seed at ${d
 // program's droppings (a live one once wrote package.json into the boot
 // partition) land in the ring, never beside system.md. Environment is
 // sealed with the catalog-derived deny list.
-const workspace = process.env["BERRY_WORKSPACE"] ?? join(diskDir, "workspace")
-mkdirSync(workspace, { recursive: true })
+const workspace = process.env["BERRY_WORKSPACE"] ?? join(diskDir, WORKSPACE_DIR)
+// the ring's mirror: `disk/…` spells the same files inside any shell
+// command — one addressing vocabulary across both worlds
+mirrorRing(diskDir, workspace)
+// the ring's machine-side path, DERIVED from where the workspace really
+// stands (never a spelled literal): a workspace outside the partition
+// has no machine path, so the bare-name fallback simply does not seat
+const ringRelative = relative(diskDir, workspace)
+const ringPath =
+  ringRelative !== "" && !ringRelative.startsWith("..") && !isAbsolute(ringRelative)
+    ? [DISK_REGISTER, ...ringRelative.split(sep)].join("/")
+    : undefined
 const consumed = [...new Set([...catalog.providers.values()].map((held) => held.authEnv)), "SERPER_API_KEY"]
-const computer = new HostComputer({ workspace, env: sealedEnv(process.env, consumed) })
+const computer = new HostComputer({ workspace, env: sealedEnv(process.env, consumed), graceMs })
 // the session manager seats after the port stands; the gestures reach it
 // through the closure, first called long after both exist
 let processes: Processes
@@ -105,11 +126,11 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
     wire: WEB_SEARCH_WIRE,
     seat: (env) => {
       const key = env["SERPER_API_KEY"]
-      return key === undefined || key === "" ? undefined : serperSearch({ key })
+      return key === undefined || key === "" ? undefined : serperSearch({ key, budgetMs: httpMs })
     },
   },
   // one GET, the page's own bytes — search finds, fetch reads; no key
-  { wire: WEB_FETCH_WIRE, seat: () => webFetch({ bytes, inlineLimit: INLINE_LIMIT }) },
+  { wire: WEB_FETCH_WIRE, seat: () => webFetch({ bytes, inlineLimit, budgetMs: httpMs }) },
   // the monitor's services (§13): extracodes — no key, no world; programs
   // over what the machine already hands a handler
   { wire: SWITCH_WIRE, seat: () => monitorSwitch },
@@ -121,21 +142,23 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
   // outside it. The child's environment is the host's minus every handle
   // the composition consumes — the deny list DERIVES from the catalog
   // (auth_env), never hand-enumerated
-  { wire: RUN_WIRE, seat: (env) => remounting(computerRun({ computer, bytes, budgetMs: Number(env["BERRY_RUN_MS"] ?? 120_000) }), diskDir, bytes) },
+  { wire: RUN_WIRE, seat: () => remounting(computerRun({ computer, bytes, budgetMs: runMs, inlineLimit }), diskDir, bytes) },
   // standing processes: the machine gains atoms, never protocols — an
   // MCP or ACP client is a program expressed over these three gestures.
   // Each carries the remount: a daemon moves the shared filesystem in
   // ANSWER to a gesture (an MCP screenshot lands after the stdin that
   // asked), so every gesture at the computer refreshes the ring
   { wire: SPAWN_WIRE, seat: () => remounting(processSpawn({ computer, plane: bytes, processes: () => processes, watchMs: spawnWatchMs }), diskDir, bytes) },
-  { wire: STDIN_WIRE, seat: () => remounting(processStdin({ processes: () => processes }), diskDir, bytes) },
+  { wire: STDIN_WIRE, seat: () => remounting(processStdin({ processes: () => processes, budgetMs: stdinMs }), diskDir, bytes) },
   { wire: STOP_WIRE, seat: () => remounting(processStop({ processes: () => processes }), diskDir, bytes) },
 ]
 const table: { [tool: string]: Handler } = { ...TRAP_TABLE }
 // the model's LOOK at the ring refreshes it too: a file a daemon wrote
 // asynchronously reads name_unknown ONCE — the failed look's own outcome
 // carries the remount, and the same load once more sees it
-table["load"] = remounting(TRAP_TABLE["load"] as Handler, diskDir, bytes)
+// …and a bare file name falls to the ring's cwd before its fault stands
+const bareLoad = TRAP_TABLE["load"] as Handler
+table["load"] = remounting(ringPath === undefined ? bareLoad : ringFallback(bareLoad, ringPath), diskDir, bytes)
 const toolWires: ToolWire[] = []
 for (const { wire, seat } of instruments) {
   const handler = seat(process.env)
@@ -174,7 +197,7 @@ const model = switchboard({ pin: () => processor.state().registers.model, read, 
 // rest returns to its caller — the debt along the Wheeler edge (§13)
 processor = new Processor(tape, model, table, budget, monitorReturn, { tap: (fault, detail) => log.warn(fault, detail) })
 const berryPort = new Port(processor)
-processes = new Processes({ port: berryPort, plane: bytes })
+processes = new Processes({ port: berryPort, plane: bytes, inlineLimit })
 
 // power-on mounts the disk — the exchange is a closure (an unchanged
 // disk costs nothing) and the registers write from its pins
@@ -220,8 +243,12 @@ const server = serve({
   tape,
   bytes,
   model: modelName,
+  line: identity.spki, // the record line: the machine's birth identity (§5.13)
   origins,
   peers,
+  computer, // an attachment lands in the workspace as it delivers
+  disk: diskDir, // GET /file serves a standing file by its disk/… path
+
   // the cap's default lives with the door; only an operator's word overrides
   ...(process.env["BERRY_BLOB_MAX"] === undefined ? {} : { blobCap: Number(process.env["BERRY_BLOB_MAX"]) }),
 })

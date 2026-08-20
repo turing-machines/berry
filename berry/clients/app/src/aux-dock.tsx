@@ -32,8 +32,8 @@ export const AuxDock = ({
     return held
   }, [machine.page])
   const entries = useMemo(
-    () => (content.kind === "media" ? entriesOf(content.refs, descriptors, machine.api.blobUrl) : []),
-    [content, descriptors, machine.api.blobUrl],
+    () => (content.kind === "media" ? entriesOf(content.refs, descriptors, machine.api.payloadUrl) : []),
+    [content, descriptors, machine.api.payloadUrl],
   )
   const entry = content.kind === "media" ? entries[content.index] : undefined
   if (content.kind === "media" && entry === undefined) return null

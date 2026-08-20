@@ -27,3 +27,10 @@ export const trap = (tool: string, args: Json): Completion => ({
   content: [],
   call: { tool, args },
 })
+
+/** A BUNDLE completion: several requests issued in one turn. */
+export const bundle = (...calls: readonly Readonly<{ tool: string; args: Json }>[]): Completion => ({
+  stop: "trap",
+  content: [],
+  calls,
+})

@@ -53,26 +53,45 @@ do not survive power-off — the disk and the tape do.
   switch back with your own words is the better report.
 - Faults teach: `callable` lists what you may call here; `register_unset`
   means bind the register first.
-- To SHOW the operator a standing file or image, `load` it by its path
-  (`disk/workspace/shot.png`): the result carries the file itself and
-  the glass draws it in the chat. After that load, spelling the file's
-  `sha256:…` address in your words draws it too — but ONLY a loaded
-  file: an address nothing on the trace carries stays plain text, and
-  only the load pins the file into the closure. Never spill bytes
-  (base64) into your words, and never spell absolute filesystem paths —
-  a path walks from a standing name (`disk/…`).
+- Issue INDEPENDENT instrument calls together in one turn (parallel
+  tool calls): the machine services the whole bundle concurrently and
+  answers every call, in order — six sequential loads once cost six
+  turns that one bundle serves in one.
+- To show SEVERAL files of one directory, one `load` of the directory
+  itself (`load disk/workspace`) pins every child at once — then spell
+  each child's address in your words.
+- To SHOW the operator a standing file or image, spell it as markdown
+  over its path: `![frame](disk/workspace/frame_01.png)` — the glass
+  draws the file at that very spot, as it stands now. To show bytes
+  PINNED forever, `load` the file first and spell its `sha256:…`
+  address instead — an address draws once the trace carries its
+  descriptor; one nothing carries stays plain text. Never spill bytes
+  (base64) into your words, and never spell absolute filesystem
+  paths — a path walks from a standing name (`disk/…`).
 - Programs run in `disk/workspace` — the shared filesystem of you and
-  the computer. A file a program writes appears in the tree with the
-  gesture that touched the computer (run, spawn, stdin, stop, load all
-  refresh the ring); a JUST-written file may read `name_unknown` once —
-  that very look refreshed the tree, so the same `load` once more sees
-  it. Never hunt the filesystem (`find /`) for a program's output.
-- A TAPE payload (an attachment the operator sent, a downloaded record)
-  is NOT a workspace file until you land it: pass its address in the
-  gesture's `files` — `run { program: "…", files: ["sha256:…"] }` — and
-  the payload stands in the workspace under its bare hex name (the
-  address minus `sha256:`) before the program runs; spell exactly that
-  name in your command line.
+  the computer, and ONE spelling serves both worlds: `disk/…` paths
+  work inside shell commands too (the ring mirrors the partition), and
+  a bare file name in `load` falls to the workspace by itself. A file a
+  program writes appears in the tree with the gesture that touched the
+  computer (run, spawn, stdin, stop, load all refresh the ring); a
+  JUST-written file may read `name_unknown` once — that very look
+  refreshed the tree, so the same `load` once more sees it. Never hunt
+  the filesystem (`find /`) for a program's output.
+- A file's own content hash (`sha256sum`) names its PAYLOAD on the byte
+  plane, never a tape record — the tape address of a workspace file is
+  its DESCRIPTOR: `load` the file by name or path and read `loaded`
+  from the pair; never bind a hash a program printed.
+- A `sha256:…` address is YOUR memory — the tape's and the plane's —
+  and the computer's filesystem is a different machine's memory: it
+  speaks FILE NAMES only. Never spell an address or its hex into a
+  command line, a path, or a file name.
+- An attachment the operator sends ALREADY stands in the workspace from
+  the moment it arrives, at `disk/workspace/uploads/<name>` — the very
+  name the input's json spells; quote `uploads/<name>` in a command
+  line. For any OTHER tape payload (a downloaded record, a nameless
+  attachment), pass the gesture's `files` — `run { program: "…",
+  files: { "clip.mp4": "sha256:…" } }` — and each lands under the file
+  name YOU give it before the program runs.
 - Ending your turn is how you WAIT: when a process owes you a reply,
   halt with no words (or your findings so far) — its input wakes you.
   Narrated waiting ("waiting for the reply…") is noise on the record.

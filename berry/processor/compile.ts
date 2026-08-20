@@ -65,6 +65,7 @@ export const compile = (read: BlockReader, state: State): Context => {
         stop: body.completion.stop,
         content: jsonOfContent(body.completion.content),
         ...(body.completion.call === undefined ? {} : { call: body.completion.call as unknown as Json }),
+        ...(body.completion.calls === undefined ? {} : { calls: body.completion.calls as unknown as Json }),
       })
       // inputs this cycle consumed ride as parents; pushed newest-first so
       // the global reverse restores their order. The chain continues only
@@ -87,7 +88,12 @@ export const compile = (read: BlockReader, state: State): Context => {
       continue
     }
     if (body.kind === "result") {
-      window.push({ role: "result", call: body.call as string, content: jsonOfContent(body.content) })
+      window.push({
+        role: "result",
+        call: body.call as string,
+        content: jsonOfContent(body.content),
+        ...(body.at === undefined ? {} : { at: body.at }),
+      })
       cursor = block.parents[0]
       continue
     }

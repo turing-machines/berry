@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync, statSync } from "node:fs"
+import { lstatSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
+import { mintHash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf, manifestOf, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
@@ -63,20 +64,42 @@ const treeDraft = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
   return draftOf({ kind: "data", content }, "world")
 }
 
+/** A text leaf's ceiling: a SMALL text IS a tree leaf (teachings,
+ * manifests, code — context material); a bigger text is a PAYLOAD like
+ * any binary — a leaf's whole content rides the tape, and no context
+ * wants a megabyte of CSV (the same law that keeps a build log off the
+ * record). */
+const LEAF_CEILING = 65536
+
+/** The refresh's read bond, keyed by absolute path: an unchanged big
+ * file (same mtime and size) keeps its minted key without re-reading —
+ * the ring re-walks on EVERY gesture, and re-hashing the whole
+ * workspace each time is the quadratic cost this kills. Small files
+ * stay uncached: their read is the cheap part. */
+const minted = new Map<string, Readonly<{ mtimeMs: number; size: number; blob: Hash }>>()
+
 /**
  * Compose a directory into a closure bundle: drafts in landing order
  * (leaves before roots) with pre-minted cross-references — an address is a
  * function of content alone, so the tree can be spelled before it lands.
  *
- * A binary file rides the byte plane, never a tree leaf: given a plane,
- * the payload writes there and the leaf is its `bytes` descriptor — the
- * media type is the file NAME's declaration (extension), never a content
- * sniff; without a plane a binary file refuses, teaching where the
- * payload belongs.
- */
-export const treeDrafts = (dir: string, plane?: Bytes): Readonly<{ root: Hash; drafts: readonly Draft[] }> => {
+ * A binary — or over-ceiling — file rides the byte plane, never a tree
+ * leaf: its child is a `bytes` descriptor whose media type is the file
+ * NAME's declaration (extension), never a content sniff; without a
+ * plane such a file refuses, teaching where the payload belongs. THE
+ * LAZY RING: given a plane, the descriptor lands but the payload does
+ * NOT — the disk already holds the standing bytes, and `recall` maps
+ * each key to its path so the plane can restore the payload on first
+ * read BY ADDRESS (a botched ffmpeg once minted 102 frames and the
+ * eager mirror copied every one into the plane forever; 96 were never
+ * read). A file that dies unread answers as a tombstone — §9's word. */
+export const treeDrafts = (
+  dir: string,
+  plane?: Bytes,
+): Readonly<{ root: Hash; drafts: readonly Draft[]; recall: Readonly<{ [blob: string]: string }> }> => {
   const drafts: Draft[] = []
   const seen = new Set<string>()
+  const recall: { [blob: string]: string } = {}
   const push = (draft: Draft): Hash => {
     const id = idOf(draft)
     if (!seen.has(id as string)) {
@@ -85,31 +108,41 @@ export const treeDrafts = (dir: string, plane?: Bytes): Readonly<{ root: Hash; d
     }
     return id
   }
+  const payload = (path: string, name: string, blob: Hash, size: number): Hash => {
+    if (plane === undefined) {
+      throw new Error(`tree: ${path} is not a small UTF-8 text — payloads ride the byte plane, not tree leaves`)
+    }
+    recall[blob as string] = path
+    return push(draftOf({ kind: "bytes", blob, mediaType: declaredType(name), size }, "world"))
+  }
   const walk = (at: string): Hash => {
     const entries: { [name: string]: Hash } = {}
     for (const name of readdirSync(at).sort()) {
       if (NEVER_CONTENT.has(name)) continue
       const path = join(at, name)
-      if (statSync(path).isDirectory()) {
+      const stat = lstatSync(path)
+      // a symlink is machinery, never content: the ring's own mirror
+      // (workspace/disk pointing back at the partition) would loop the
+      // walk, and an aliased tree is not this tree's content
+      if (stat.isSymbolicLink()) continue
+      if (stat.isDirectory()) {
         entries[name] = walk(path)
+      } else if (stat.size > LEAF_CEILING) {
+        const held = minted.get(path)
+        const blob =
+          held !== undefined && held.mtimeMs === stat.mtimeMs && held.size === stat.size ? held.blob : mintHash(new Uint8Array(readFileSync(path)))
+        minted.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, blob })
+        entries[name] = payload(path, name, blob, stat.size)
       } else {
         const bytes = readFileSync(path)
         const text = bytes.toString("utf8")
-        if (!Buffer.from(text, "utf8").equals(bytes)) {
-          if (plane === undefined) {
-            throw new Error(`tree: ${path} is not UTF-8 text — binary payloads ride the byte plane, not tree leaves`)
-          }
-          const blob = plane.write(new Uint8Array(bytes))
-          entries[name] = push(draftOf({ kind: "bytes", blob, mediaType: declaredType(name), size: bytes.length }, "world"))
-        } else {
-          entries[name] = push(leafDraft(text))
-        }
+        entries[name] = Buffer.from(text, "utf8").equals(bytes) ? push(leafDraft(text)) : payload(path, name, mintHash(new Uint8Array(bytes)), bytes.length)
       }
     }
     return push(treeDraft(entries))
   }
   const root = walk(dir)
-  return { root, drafts }
+  return { root, drafts, recall }
 }
 
 /**

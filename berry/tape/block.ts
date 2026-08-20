@@ -21,17 +21,33 @@ export type Content = readonly Part[]
  * through a port, or an external process. */
 export type Provenance = "model" | "processor" | "monitor" | "world" | "process"
 
+export type Call = Readonly<{ tool: Name; args: Json }>
+
+/** THE BUNDLE (VLIW, not superscalar): the SEAT declares parallel
+ * service requests — the machine never invents parallelism. Arity one
+ * spells `call` (the standing grammar); arity above one spells `calls`,
+ * and ISSUE ORDER IS THE LAW: pairs land on the chain in the bundle's
+ * own order, each result naming its slot by `at`. Handlers only read
+ * (§10.5), so execution may overlap; effects retire in order. */
 export type Completion = Readonly<{
   stop: "halt" | "trap" | "watchdog" | "policy"
   content: Content
-  call?: Readonly<{ tool: Name; args: Json }>
+  call?: Call
+  calls?: readonly Call[]
 }>
+
+/** The one reader of a completion's service requests — single `call`
+ * and bundle `calls` meet here; no consumer branches on the spelling. */
+export const callsOf = (completion: Completion): readonly Call[] =>
+  completion.calls ?? (completion.call === undefined ? [] : [completion.call])
 
 export type Body =
   | Readonly<{ kind: "input"; content: Content }> // the world spoke — the activation
   | Readonly<{ kind: "data"; content: Content }> // standing data — inert until fetched
   | Readonly<{ kind: "output"; completion: Completion }>
-  | Readonly<{ kind: "result"; call: Hash; content: Content }>
+  /** `at` names the answered slot of a BUNDLE (absent = 0): additive —
+   * old readers pass it through whole (§3 forward compatibility). */
+  | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number }>
   | Readonly<{ kind: "bytes"; blob: Hash; mediaType: string; size: number }>
 
 export type Block = Readonly<{
@@ -76,10 +92,12 @@ const wellFormed = (body: { [key: string]: Json }): boolean => {
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
       if (!isContent(completion["content"])) return false
       const call = completion["call"]
-      return call === undefined || (isJsonRecord(call) && typeof call["tool"] === "string")
+      if (call !== undefined && !(isJsonRecord(call) && typeof call["tool"] === "string")) return false
+      const calls = completion["calls"]
+      return calls === undefined || (Array.isArray(calls) && calls.every((held) => isJsonRecord(held) && typeof held["tool"] === "string"))
     }
     case "result":
-      return isCanonicalAddress(body["call"]) && isContent(body["content"])
+      return isCanonicalAddress(body["call"]) && isContent(body["content"]) && (body["at"] === undefined || typeof body["at"] === "number")
     case "bytes":
       return isCanonicalAddress(body["blob"]) && typeof body["mediaType"] === "string" && typeof body["size"] === "number"
     default:
@@ -209,11 +227,15 @@ export const draftOf = (body: Body, provenance: Provenance, ...leads: readonly H
   return { parents, body, provenance }
 }
 
-/** The §3 pair of a call, spelled once: a result draft whose first parent
- * IS the call (the exposure law lays it), whoever pairs — the step or a
- * close. */
-export const pairOf = (call: Hash, content: Content): Draft =>
-  draftOf({ kind: "result", call, content }, "processor")
+/** The §3 pair of a call, spelled once: a result draft whose first
+ * parent extends the trace — the call itself for a lone pair (the
+ * exposure law lays it), or the bundle's prior pair when `lead` names
+ * one; `at` marks the answered slot of a bundle. One composer, whoever
+ * pairs — the step, recovery, or a close. */
+export const pairOf = (call: Hash, content: Content, slot?: Readonly<{ at: number; lead: Hash }>): Draft =>
+  slot === undefined
+    ? draftOf({ kind: "result", call, content }, "processor")
+    : draftOf({ kind: "result", call, content, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
 
 /** An address is a function of content alone (§2.1): a draft's identity
  * mints before it lands — closures and atomic pairs spell themselves

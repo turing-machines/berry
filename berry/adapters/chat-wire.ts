@@ -111,8 +111,13 @@ type WireMessage = { [key: string]: Json }
 
 /** The dialect caps a call id at 64 characters; a call is a tape address
  * (the decode law spells it sha256:<64 hex>), so the bare digest IS the
- * address inside the cap — still minted by our own tape, never by the wire. */
-const wireCallId = (call: string): string => call.slice("sha256:".length)
+ * address inside the cap for a lone call — still minted by our own tape,
+ * never by the wire. A bundle's slots suffix the index over a clipped
+ * digest: still unique per output, still inside the cap. */
+const wireCallId = (call: string, at: number, bundled: boolean): string => {
+  const digest = call.slice("sha256:".length)
+  return bundled ? `${digest.slice(0, 56)}_${at}` : digest
+}
 
 /** Render the canonical context onto the wire. A trap output and its result
  * always ride the trace in the same breath (§3 pairing law), so pairing is
@@ -124,35 +129,50 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
   const standing = context.system.map((held) => textOfParts(held)).filter((held) => held !== "")
   if (standing.length > 0) out.push({ role: "system", content: standing.join("\n\n") })
 
-  let pending: { at: number; call: Readonly<{ tool: string; args: Json }> } | undefined
+  // the standing bundle: the assistant message's calls, attached to the
+  // wire the moment its FIRST pair arrives, each later pair consuming
+  // its own slot by `at`
+  let pending: { at: number; calls: readonly { tool: string; args: Json }[]; served: number } | undefined
   for (const message of context.messages) {
     if (!isJsonRecord(message)) continue
     const role = message["role"]
     if (role === "user") {
       out.push({ role: "user", content: userContent(message["content"] ?? null, vision) })
+      pending = undefined
     } else if (role === "assistant") {
       const text = textOfParts(message["content"] ?? null)
       out.push({ role: "assistant", content: text === "" ? null : text })
-      const call = message["call"]
-      pending = isJsonRecord(call) ? { at: out.length - 1, call: call as { tool: string; args: Json } } : undefined
+      const lone = message["call"]
+      const bundle = message["calls"]
+      const calls = Array.isArray(bundle)
+        ? (bundle.filter(isJsonRecord) as { tool: string; args: Json }[])
+        : isJsonRecord(lone)
+          ? [lone as { tool: string; args: Json }]
+          : []
+      pending = calls.length === 0 ? undefined : { at: out.length - 1, calls, served: 0 }
     } else if (role === "result") {
       const call = typeof message["call"] === "string" ? message["call"] : ""
       const text = textOfParts(message["content"] ?? null)
       if (pending !== undefined && call !== "") {
+        const bundled = pending.calls.length > 1
         const assistant = out[pending.at] as WireMessage
-        const id = wireCallId(call)
-        assistant["tool_calls"] = [
-          {
-            id,
-            type: "function",
-            function: { name: pending.call.tool, arguments: JSON.stringify(pending.call.args ?? {}) },
-          },
-        ]
-        out.push({ role: "tool", tool_call_id: id, content: text })
+        if (assistant["tool_calls"] === undefined) {
+          assistant["tool_calls"] = pending.calls.map(
+            (held, at): Json => ({
+              id: wireCallId(call, at, bundled),
+              type: "function",
+              function: { name: held.tool, arguments: JSON.stringify(held.args ?? {}) },
+            }),
+          ) as unknown as Json
+        }
+        const slot = typeof message["at"] === "number" ? message["at"] : pending.served
+        pending.served += 1
+        out.push({ role: "tool", tool_call_id: wireCallId(call, slot, bundled), content: text })
+        if (pending.served >= pending.calls.length) pending = undefined
       } else {
         out.push({ role: "user", content: text }) // the window begins mid-pair: delivered information, not a wire pair
+        pending = undefined
       }
-      pending = undefined
     }
   }
   return out
@@ -183,25 +203,29 @@ export const readCompletion = (payload: Json): Completion => {
     content.push({ kind: "text", text: message["content"] })
   }
 
-  const calls = message["tool_calls"]
-  if (Array.isArray(calls) && calls.length > 0) {
-    const first = calls[0]
-    const call = isJsonRecord(first) ? first : {}
-    const fn = isJsonRecord(call["function"]) ? call["function"] : {}
-    const spelled = typeof fn["name"] === "string" ? fn["name"] : ""
-    const tool = spelled.replace(/^(functions?[./]|tools[./])/, "") // tools/<name> and <name> are the same tool
-    let args: Json = null
-    const raw = fn["arguments"]
-    if (typeof raw === "string") {
-      try {
-        args = JSON.parse(raw) as Json
-      } catch {
-        args = raw // the services read charitably and teach on the fault
+  const spelledCalls = message["tool_calls"]
+  if (Array.isArray(spelledCalls) && spelledCalls.length > 0) {
+    // THE BUNDLE: every tool call the seat issued, in its own order —
+    // one reads as the standing `call` grammar, several as `calls`
+    const bundle = spelledCalls.map((held): Readonly<{ tool: string; args: Json }> => {
+      const call = isJsonRecord(held) ? held : {}
+      const fn = isJsonRecord(call["function"]) ? call["function"] : {}
+      const spelled = typeof fn["name"] === "string" ? fn["name"] : ""
+      const tool = spelled.replace(/^(functions?[./]|tools[./])/, "") // tools/<name> and <name> are the same tool
+      let args: Json = null
+      const raw = fn["arguments"]
+      if (typeof raw === "string") {
+        try {
+          args = JSON.parse(raw) as Json
+        } catch {
+          args = raw // the services read charitably and teach on the fault
+        }
+      } else if (raw !== undefined) {
+        args = raw
       }
-    } else if (raw !== undefined) {
-      args = raw
-    }
-    return { stop: "trap", content, call: { tool, args } }
+      return { tool, args }
+    })
+    return bundle.length === 1 ? { stop: "trap", content, call: bundle[0] as { tool: string; args: Json } } : { stop: "trap", content, calls: bundle }
   }
 
   const reason = held["finish_reason"]

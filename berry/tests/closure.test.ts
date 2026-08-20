@@ -11,6 +11,7 @@ import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Processor } from "../processor/processor.ts"
 import { reach } from "../processor/fold.ts"
 import { Port } from "../world/port.ts"
+import { restoringBytes } from "../world/disk.ts"
 import { readTree, treeDrafts } from "../world/tree.ts"
 import { WatchableTape } from "../server/watch.ts"
 import { serve } from "../server/server.ts"
@@ -84,7 +85,7 @@ test("the closure doors — a bundle lands whole or not at all; the reach comes 
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  const server = serve({ processor, port, tape, bytes: new MemoryBytes(), model: "scripted" })
+  const server = serve({ processor, port, tape, bytes: new MemoryBytes(), model: "scripted", line: "line-of-this-rig" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -128,7 +129,7 @@ test("the closure door is not a forge — trace records, foreign provenance and 
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  const server = serve({ processor, port, tape, bytes: new MemoryBytes(), model: "scripted" })
+  const server = serve({ processor, port, tape, bytes: new MemoryBytes(), model: "scripted", line: "line-of-this-rig" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -180,18 +181,35 @@ test("a leaf is text or it is refused — binary never lands garbled", () => {
     writeFileSync(join(dir, "blob.bin"), Buffer.from([0xff, 0x00, 0xc3, 0x28]))
     writeFileSync(join(dir, "shot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d]))
     // without a plane the refusal teaches where the payload belongs
-    assert.throws(() => treeDrafts(dir), /not UTF-8 text — binary payloads ride the byte plane/)
-    // with a plane the payload rides it and the leaf is its descriptor —
-    // the type is the NAME's declaration (extension), never a content
-    // sniff; an unknown extension stays opaque bytes
+    assert.throws(() => treeDrafts(dir), /not a small UTF-8 text — payloads ride the byte plane/)
+    // with a plane the leaf is a descriptor — the type is the NAME's
+    // declaration (extension), never a content sniff; an unknown
+    // extension stays opaque bytes. THE LAZY RING: the payload does
+    // NOT enter the plane at the walk — the disk already holds it —
+    // and the restorer pulls it in, hash-verified, on first read by
+    // address
     const plane = new MemoryBytes()
-    const { drafts } = treeDrafts(dir, plane)
+    const restoring = restoringBytes(plane)
+    const { drafts, recall } = treeDrafts(dir, restoring)
     const descriptors = drafts.filter((held) => held.body.kind === "bytes")
     const types = descriptors.map((held) => (held.body.kind === "bytes" ? held.body.mediaType : "")).sort()
     assert.deepEqual(types, ["application/octet-stream", "image/png"])
     const bin = descriptors.find((held) => held.body.kind === "bytes" && held.body.mediaType === "application/octet-stream")
     assert.ok(bin !== undefined && bin.body.kind === "bytes")
-    assert.deepEqual([...plane.read(bin.body.blob)], [0xff, 0x00, 0xc3, 0x28])
+    assert.equal(plane.has(bin.body.blob), false) // nothing copied at the walk
+    restoring.recall(recall)
+    assert.deepEqual([...restoring.read(bin.body.blob)], [0xff, 0x00, 0xc3, 0x28]) // the read restores
+    assert.equal(plane.has(bin.body.blob), true) // and the payload now stands
+    // a file that dies before its first read answers as a tombstone
+    const png = descriptors.find((held) => held.body.kind === "bytes" && held.body.mediaType === "image/png")
+    assert.ok(png !== undefined && png.body.kind === "bytes")
+    rmSync(join(dir, "shot.png"))
+    assert.equal(restoring.has(png.body.blob), false)
+    // a changed file cannot answer for the OLD key — the address law
+    writeFileSync(join(dir, "blob.bin"), Buffer.from([1, 2, 3]))
+    const stale = restoringBytes(new MemoryBytes())
+    stale.recall(recall)
+    assert.equal(stale.has(bin.body.blob), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

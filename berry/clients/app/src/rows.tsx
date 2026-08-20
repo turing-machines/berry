@@ -30,7 +30,6 @@ export const FeedRow = ({
   }
   if (item.kind === "card") {
     const tone = item.tone === "ok" ? color.okDot : item.tone === "bad" ? color.danger : color.inkMuted
-    const held = item.attachments === undefined ? [] : entriesOf(item.attachments, descriptors, blob)
     return (
       <View style={styles.card}>
         <View style={styles.cardTitleRow}>
@@ -42,11 +41,6 @@ export const FeedRow = ({
           <Text style={styles.cardBody} numberOfLines={12}>
             {item.body}
           </Text>
-        )}
-        {held.length > 0 && (
-          <View style={styles.cardGallery}>
-            <Gallery entries={held} onOpen={(index) => onOpen(held, index)} />
-          </View>
         )}
       </View>
     )
@@ -130,7 +124,6 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
   },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  cardGallery: { marginTop: 6 },
   cardTitle: { fontWeight: "600", fontSize: 13, color: color.ink },
   cardPending: { color: color.inkMuted, fontSize: 12 },
   cardBody: { fontFamily: font.mono, fontSize: 12, marginTop: 5, lineHeight: 17, color: color.inkSecondary },

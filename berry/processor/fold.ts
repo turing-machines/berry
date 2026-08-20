@@ -1,7 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Name } from "../tape/block.ts"
-import { decodeBlock, recordOfContent } from "../tape/block.ts"
+import { callsOf, decodeBlock, recordOfContent } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
 
 /**
@@ -57,11 +57,11 @@ export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
   }
 }
 
-/** The trap a result answers: read through its own output block. */
-const callOf = (read: BlockReader, resultCall: Hash): Readonly<{ tool: Name; args: unknown }> | undefined => {
+/** The call a result answers: its slot of the named output's bundle. */
+const callOf = (read: BlockReader, resultCall: Hash, at: number): Readonly<{ tool: Name; args: unknown }> | undefined => {
   const output = read(resultCall)
   if (output === undefined || output.body.kind !== "output") return undefined
-  return output.body.completion.call
+  return callsOf(output.body.completion)[at]
 }
 
 /**
@@ -127,7 +127,7 @@ export const advanceFold = (tape: Pick<Tape, "scan">, read: BlockReader, state: 
         const drawn = new Set(block.parents as readonly string[])
         state.pending = state.pending.filter((id) => !drawn.has(id as string))
       }
-      if (body.kind === "result" && callOf(read, body.call)?.tool === "close") {
+      if (body.kind === "result" && callOf(read, body.call, body.at ?? 0)?.tool === "close") {
         // a fault teaches; it closes nothing — only a clean pair is the terminal
         const record = recordOfContent(body.content)
         if (record === undefined || !("fault" in record)) state.status = "closed"
@@ -182,13 +182,34 @@ export const reach = (read: BlockReader, root: Hash): ReadonlySet<Hash> => {
 }
 
 /**
- * The pairing law's reader (§3): the trace ends on an unanswered trap when
- * its tip is an output whose completion traps and no result names it —
- * the dangling output itself comes back, ready to pair.
+ * The pairing law's reader (§3), total over BUNDLES: the trace ends on
+ * an unanswered trap when the edge is a trap output with fewer standing
+ * results than calls — the dangling output comes back with how many
+ * slots are already answered, ready to pair the rest. A fully paired
+ * bundle answers undefined, exactly as a paired lone call always has.
  */
-export const unansweredTrap = (read: BlockReader, chain: Chain): Block | undefined => {
+export const unansweredTrap = (read: BlockReader, chain: Chain): Readonly<{ output: Block; answered: number }> | undefined => {
   if (chain.tip === undefined) return undefined
-  const tip = read(chain.tip)
-  if (tip === undefined || tip.body.kind !== "output") return undefined
-  return tip.body.completion.stop === "trap" ? tip : undefined
+  // walk the leading pairs back to their output: results at the edge
+  // all name the same bundle (pairs follow their output on the chain)
+  let answered = 0
+  let cursor: Hash | undefined = chain.tip
+  let named: Hash | undefined
+  while (cursor !== undefined) {
+    const block = read(cursor)
+    if (block === undefined) return undefined
+    if (block.body.kind === "result") {
+      if (named !== undefined && block.body.call !== named) return undefined // a different call's pair: not this bundle
+      named = block.body.call
+      answered += 1
+      cursor = block.parents[0]
+      continue
+    }
+    if (block.body.kind !== "output" || block.body.completion.stop !== "trap") return undefined
+    if (named !== undefined && named !== block.id) return undefined // the pairs answered someone else
+    // a malformed trap (no call at all) still owes its ONE teaching pair
+    const size = Math.max(1, callsOf(block.body.completion).length)
+    return answered < size ? { output: block, answered } : undefined
+  }
+  return undefined
 }

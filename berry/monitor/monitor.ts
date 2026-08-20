@@ -1,7 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, readHashText } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
-import { draftOf, idOf, recordOfContent } from "../tape/block.ts"
+import { callsOf, draftOf, idOf, recordOfContent } from "../tape/block.ts"
 import type { RestProgram } from "../processor/processor.ts"
 import type { Handler, RegisterWrite } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
@@ -214,7 +214,7 @@ export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
   const after = registers.after
   if (after === undefined) return undefined
   const born = read(after)
-  if (born?.body.kind !== "output" || born.body.completion.call?.tool !== "switch") return undefined
+  if (born?.body.kind !== "output" || !callsOf(born.body.completion).some((held) => held.tool === "switch")) return undefined
   // walk the resting segment from the tip to the birth call: the pair
   // that answered it spells the caller's saved frame, and the walk
   // collects the last words on the way

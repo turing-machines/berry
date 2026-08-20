@@ -1,5 +1,7 @@
+import { createReadStream, realpathSync, statSync } from "node:fs"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
+import { join, sep } from "node:path"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Draft } from "../tape/block.ts"
@@ -11,9 +13,11 @@ import { reach } from "../processor/fold.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Port } from "../world/port.ts"
 import { verifyPeer } from "../world/peer.ts"
+import type { Computer } from "../world/computer.ts"
+import { DISK_REGISTER, UPLOADS_DIR } from "../world/disk.ts"
 import type { WatchableTape } from "./watch.ts"
 import type { BlobReceipt, ClosurePage, Notice, StateView, TracePage, WireBlock } from "./wire.ts"
-import { BEAT_MS } from "./wire.ts"
+import { BEAT_MS, mediaTypeOfPath } from "./wire.ts"
 import { logOf } from "../infra/log.ts"
 
 const log = logOf("door")
@@ -32,13 +36,59 @@ export type ServerDeps = Readonly<{
   /** The byte plane (§3): payloads beside the tape, served by descriptor. */
   bytes: Bytes
   model: string
+  /** The record line (§5.13): the machine's birth identity — the peer
+   * key's public face already carries exactly this lifetime. */
+  line: string
   /** Extra allowed Origin values beside loopback; native clients send none. */
   origins?: readonly string[]
   /** Trusted peer machines, each named by its public key (base64 SPKI). */
   peers?: readonly string[]
   /** The most bytes one poured payload may carry (default 1 GiB). */
   blobCap?: number
+  /** The computer's input side: when seated, an input's attached
+   * payloads LAND in the workspace as they deliver — an attachment IS a
+   * workspace file from the moment it arrives (a live model reached for
+   * an attached video by its name on pure instinct and met "No such
+   * file": the manual files road asked it to remember a gesture no
+   * instinct carries). */
+  computer?: Pick<Computer, "place">
+  /** The partition's directory: when set, GET /file serves a standing
+   * file by its `disk/…` path — the very spelling the model's prose
+   * and `load` both walk (a live model drew markdown over workspace
+   * paths, and the paths were TRUE — the door grew to serve them). */
+  disk?: string
 }>
+
+/** The one Range reading (single range): undefined = whole body,
+ * "unsatisfiable" = answer 416 — the blob door and the file door pour
+ * through the same law. */
+const rangeOf = (header: string | undefined, size: number): Readonly<{ start: number; end: number }> | "unsatisfiable" | undefined => {
+  const asked = /^bytes=(\d*)-(\d*)$/.exec(header ?? "")
+  if (asked === null) return undefined
+  const [, fromRaw, toRaw] = asked
+  let start = 0
+  let end = size
+  if (fromRaw === "" && toRaw !== "") start = Math.max(0, size - Number(toRaw))
+  else {
+    start = Number(fromRaw === "" ? 0 : fromRaw)
+    end = toRaw === "" ? size : Math.min(size, Number(toRaw) + 1)
+  }
+  return start >= size || start >= end ? "unsatisfiable" : { start, end }
+}
+
+/** A served file must BE a file and STAND inside the partition even
+ * through symlinks — a program-made link pointing out of the ring must
+ * not turn the file door into a window on the host. */
+const fileInside = (disk: string, segments: readonly string[]): Readonly<{ path: string; size: number }> | undefined => {
+  try {
+    const real = realpathSync(join(disk, ...segments))
+    if (!real.startsWith(realpathSync(disk) + sep)) return undefined
+    const held = statSync(real)
+    return held.isFile() ? { path: real, size: held.size } : undefined
+  } catch {
+    return undefined
+  }
+}
 
 const loopback = (origin: string): boolean => {
   try {
@@ -196,6 +246,7 @@ export const serve = (deps: ServerDeps): Server => {
       }
       answer(res, 200, {
         model,
+        line: deps.line,
         status: state.chain.status,
         ...(state.chain.tip === undefined ? {} : { tip: state.chain.tip as string }),
         trace,
@@ -329,6 +380,30 @@ export const serve = (deps: ServerDeps): Server => {
         fault(res, 409, "machine_closed", "the trace stays readable but takes no input")
         return
       }
+      // an attachment IS a workspace file from the moment it arrives:
+      // each referenced payload lands in the uploads folder under the
+      // name the sender gave it (separators tamed), BEFORE the delivery
+      // wakes the machine — the model reaches for the very name the
+      // input's json spells, and it is simply there. ONE folder holds
+      // the mail (the workspace root stays the programs' own ground),
+      // and NAMES only: a sha256 address is the language processor's
+      // memory, never the computer's — a hex-named twin once taught a
+      // live model to speak hex paths at the computer. A nameless
+      // payload stays tape-only; the gesture's `files` lands it under
+      // any name the model chooses.
+      if (deps.computer !== undefined) {
+        for (const spelled of spelledBlocks) {
+          const held = processor.read(spelled.address as never)
+          if (held === undefined || held.body.kind !== "bytes" || !bytes.has(held.body.blob)) continue
+          const name = spelled.name?.replaceAll(/[/\\]/g, "_")
+          if (name === undefined || name === "" || name === "." || name === "..") continue
+          try {
+            deps.computer.place(`${UPLOADS_DIR}/${name}`, bytes.read(held.body.blob))
+          } catch (error) {
+            log.warn("attachment_not_placed", { name, hint: String(error).slice(0, 120) })
+          }
+        }
+      }
       // the exposure law carries every referenced block as the input's
       // parent; the names ride one json part — readable to the model and
       // the glass alike
@@ -411,27 +486,58 @@ export const serve = (deps: ServerDeps): Server => {
         "cache-control": "public, max-age=31536000, immutable",
         "access-control-allow-origin": "*",
       }
-      const asked = /^bytes=(\d*)-(\d*)$/.exec(req.headers["range"] ?? "")
-      let start = 0
-      let end = size
-      if (asked !== null) {
-        const [, fromRaw, toRaw] = asked
-        if (fromRaw === "" && toRaw !== "") start = Math.max(0, size - Number(toRaw))
-        else {
-          start = Number(fromRaw === "" ? 0 : fromRaw)
-          end = toRaw === "" ? size : Math.min(size, Number(toRaw) + 1)
-        }
-        if (start >= size || start >= end) {
-          res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
-          res.end()
-          return
-        }
-        res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
-      } else {
-        res.writeHead(200, { ...shared, "content-length": size })
+      const asked = rangeOf(req.headers["range"], size)
+      if (asked === "unsatisfiable") {
+        res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
+        res.end()
+        return
       }
+      const { start, end } = asked ?? { start: 0, end: size }
+      if (asked === undefined) res.writeHead(200, { ...shared, "content-length": size })
+      else res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
       for await (const chunk of bytes.serve(block.body.blob, start, end)) {
         if (!res.write(Buffer.from(chunk))) await new Promise((drained) => res.once("drain", drained))
+      }
+      res.end()
+      return
+    }
+
+    if (route === "GET /file") {
+      // the path road: the model's prose spells disk/… paths on pure
+      // instinct, and the paths are TRUE — the door serves the standing
+      // file behind one (the priors' road grown into a mechanism). The
+      // address road (GET /blob) shows pinned bytes forever; this one
+      // shows the file AS IT STANDS — a live answer never caches.
+      const spelled = url.searchParams.get("path") ?? ""
+      const segments = spelled.split("/")
+      const plain =
+        deps.disk !== undefined &&
+        segments.length > 1 &&
+        segments[0] === DISK_REGISTER &&
+        segments.slice(1).every((held) => held !== "" && held !== "." && held !== ".." && !held.includes("\\"))
+      const at = plain ? fileInside(deps.disk as string, segments.slice(1)) : undefined
+      if (at === undefined) {
+        fault(res, 404, "file_unknown", "GET /file?path=disk/… — a standing file's path, the very spelling load walks")
+        return
+      }
+      const size = at.size
+      const shared = {
+        "content-type": mediaTypeOfPath(spelled),
+        "accept-ranges": "bytes",
+        "cache-control": "no-store",
+        "access-control-allow-origin": "*",
+      }
+      const asked = rangeOf(req.headers["range"], size)
+      if (asked === "unsatisfiable") {
+        res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
+        res.end()
+        return
+      }
+      const { start, end } = asked ?? { start: 0, end: size }
+      if (asked === undefined) res.writeHead(200, { ...shared, "content-length": size })
+      else res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
+      for await (const chunk of createReadStream(at.path, { start, end: end - 1 })) {
+        if (!res.write(chunk)) await new Promise((drained) => res.once("drain", drained))
       }
       res.end()
       return
@@ -462,7 +568,7 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
-    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= · POST /closure · POST /send · POST /blob · GET /blob?descriptor= · POST /interrupt · POST /close · WS /events")
+    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= · POST /closure · POST /send · POST /blob · GET /blob?descriptor= · GET /file?path= · POST /interrupt · POST /close · WS /events")
   }
 
   const server = createServer((req, res) => {

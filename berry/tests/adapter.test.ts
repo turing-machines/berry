@@ -132,6 +132,58 @@ test("pairing rides the machine's own topology — the wire call id is the trap 
   assert.equal(toolMessage["tool_call_id"], id) // both sides carry the same address
 })
 
+test("the wire carries the BUNDLE both ways — every issued call reads in, every slot pairs by its own id", () => {
+  // in: several vendor tool_calls become `calls` in issue order (one
+  // stays the standing `call` grammar — witnessed above)
+  const issued = readCompletion(
+    vendorSays(
+      {
+        tool_calls: [
+          { id: "a", function: { name: "load", arguments: '{"name":"one"}' } },
+          { id: "b", function: { name: "load", arguments: '{"name":"two"}' } },
+        ],
+      },
+      "tool_calls",
+    ),
+  )
+  assert.equal(issued.stop, "trap")
+  assert.equal(issued.call, undefined)
+  assert.deepEqual(issued.calls, [
+    { tool: "load", args: { name: "one" } },
+    { tool: "load", args: { name: "two" } },
+  ])
+  // out: the assistant message carries BOTH tool_calls, and each result
+  // message pairs its own slot by `at`
+  const address = "sha256:" + "c".repeat(64)
+  const context: Context = {
+    system: [],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: "go" }] },
+      {
+        role: "assistant",
+        stop: "trap",
+        content: [],
+        calls: [
+          { tool: "load", args: { name: "one" } },
+          { tool: "load", args: { name: "two" } },
+        ],
+      },
+      { role: "result", call: address, content: [{ kind: "json", value: { loaded: "one" } }] },
+      { role: "result", call: address, content: [{ kind: "json", value: { loaded: "two" } }], at: 1 },
+    ] as unknown as Json[],
+  }
+  const wire = wireMessages(context) as readonly { [key: string]: Json }[]
+  const assistant = wire.find((held) => held["role"] === "assistant" && held["tool_calls"] !== undefined)
+  assert.ok(assistant !== undefined)
+  const calls = assistant["tool_calls"] as readonly { [key: string]: Json }[]
+  assert.equal(calls.length, 2)
+  assert.notEqual(calls[0]?.["id"], calls[1]?.["id"]) // one id per slot, unique inside the cap
+  const tools = wire.filter((held) => held["role"] === "tool")
+  assert.equal(tools.length, 2)
+  assert.equal(tools[0]?.["tool_call_id"], calls[0]?.["id"])
+  assert.equal(tools[1]?.["tool_call_id"], calls[1]?.["id"])
+})
+
 test("a result whose trap fell outside the window renders as delivered information, never a broken wire pair", () => {
   const context: Context = {
     system: [],
