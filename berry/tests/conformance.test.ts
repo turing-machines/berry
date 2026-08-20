@@ -116,8 +116,8 @@ test("§12.5 the write activates — delivery activates the machine without a ha
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
 
-test("§11 the contract: the trap table holds exactly bind, mask, load, close", () => {
-  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "close", "load", "mask"])
+test("§11 the contract: the trap table holds exactly bind, mask, load — ending is the operator's", () => {
+  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "load", "mask"])
 })
 
 test("bind writes a register and the pair records the act — the step applies, the tape explains", async () => {
@@ -170,9 +170,9 @@ test("attenuation (§7): the mask narrows, never widens, never clears, never los
 
 test("the mask enforces and the faults teach — tool_masked and tool_unknown carry what is callable", async () => {
   const { tape, processor, port } = rig([
-    trap("mask", { tools: ["bind", "mask", "load"] }),
+    trap("mask", { tools: ["bind", "mask"] }),
     say("masked"),
-    trap("close", {}), // masked off
+    trap("load", { name: "system" }), // masked off
     say("refused"),
     trap("ghost", {}), // unknown
     say("done"),
@@ -185,7 +185,7 @@ test("the mask enforces and the faults teach — tool_masked and tool_unknown ca
   await processor.settle()
   const results = resultsOf(processor, tape)
   assert.match(String(results[1]), /tool_masked/)
-  assert.match(String(results[1]), /"callable":\["bind","mask","load"\]/)
+  assert.match(String(results[1]), /"callable":\["bind","mask"\]/)
   assert.match(String(results[2]), /tool_unknown/)
   assert.equal(processor.state().chain.status, "open") // the masked close closed nothing
 })
@@ -348,10 +348,13 @@ test("wrong bytes cannot be served — a tampered log line loses its address; id
   }
 })
 
-test("close is atomic on both roads — a closed machine with an unanswered call is unrepresentable", async () => {
-  const { processor, port } = rig([trap("close", {})])
+test("close is atomic and the operator's alone — a closed machine with an unanswered call is unrepresentable", async () => {
+  // the model's table holds no close: a hallucinated close teaches
+  const { processor, port } = rig([trap("close", {}), say("taught")])
   port.deliver("enough")
   await processor.settle()
+  assert.equal(processor.state().chain.status, "open") // the model cannot shut the machine down
+  port.close()
   const state = processor.state()
   assert.equal(state.chain.status, "closed")
   assert.equal(unansweredTrap(processor.read, state.chain), undefined)

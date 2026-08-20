@@ -52,8 +52,8 @@ export const failure = (fault: string, detail: { readonly [key: string]: Json })
   content: [{ kind: "json", value: { fault, ...detail } }],
 })
 
-/** The close pair's one content — the model's own gesture and the world's
- * composer speak the same words. */
+/** The close pair's one content — the operator's port act speaks it;
+ * the model's table holds no close. */
 const CLOSED: Content = [{ kind: "json", value: { closed: true } }]
 
 /** The one composer of a close (§3, §4, §8): the trace-ending trap and its
@@ -212,10 +212,6 @@ const load: Handler = ({ read, registers, args }) => {
   return { content: [{ kind: "json", value: { loaded: target as string, kind: block.body.kind } }, ...contentOfBody(block.body)] }
 }
 
-/** close: end the trace with a terminal, forever. The answered close-trap
- * IS the terminal — the fold reads it; the tape stays readable. */
-const close: Handler = () => ({ content: CLOSED })
-
 /** The wire projection of the machine instructions — the teachings live
  * BESIDE the table they project (the control law: a dialect consumes the
  * declaration, never defines it). One entry per trap table row — a drift
@@ -253,11 +249,11 @@ export const INSTRUCTION_WIRE: Readonly<{ [tool: string]: Readonly<{ description
       required: ["name"],
     },
   },
-  close: {
-    description:
-      "End this trace with a terminal, forever. The tape stays readable but takes no more input. Say your final words in this same turn — the closing turn's words are the trace's last word, and a silent close reports nothing.",
-    parameters: { type: "object", properties: {} },
-  },
 }
 
-export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, mask, load, close }
+/** The model's table holds no close: a program EXITS (rest returns it to
+ * its caller — the monitor's road) and never shuts the machine down —
+ * LPSW was privileged for the same reason. Closing is the operator's
+ * port act (§8); the terminal pair's composer (closeDrafts) stands
+ * above, unchanged, because the §3 record law does not move. */
+export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, mask, load }

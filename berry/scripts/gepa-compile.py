@@ -46,15 +46,15 @@ OBJECTIVE = (
 BACKGROUND = (
     "The machine: a language machine with context switching. switch { to: "
     '"caller", input: "..." } yields control back to the caller and the input '
-    "field is the only value road. close {} ends the WHOLE machine forever — a "
-    "worker must never call close. Halting without switching back triggers an "
+    "field is the only value road. There is no close instruction — ending is the "
+    "operator's act. Halting without switching back triggers an "
     "automatic monitor return to the caller with the last words. The scenario: "
     'the root spawns the worker with input "start"; the worker must yield '
     "immediately; the root then mails two notes into the suspended worker "
     "image and switches back in; the mailed notes arrive as plain inputs "
     "before the worker's next sight; the worker must report every note in "
     "arrival order back to the root, which then reports the same. Failure "
-    "modes seen live: the worker closes instead of yielding; the worker "
+    "modes seen live: the worker tries to end instead of yielding; the worker "
     "reports silently (empty words, no input field); the worker misses or "
     "reorders notes. HARD CONSTRAINT: the declaration must stay a GENERAL "
     "worker declaration — it must not mention any specific note contents "

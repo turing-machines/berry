@@ -311,7 +311,7 @@ const scenarios: readonly Scenario[] = [
       const { tape, processor, port } = rig()
       const rootPin = port.place(ROOT_SYSTEM)
       const factorialPin = port.place(
-        'You compute factorials recursively; your input is a number n. If n is 1 or less: state "factorial: 1" and END YOUR TURN with those plain words — do NOT call close (close kills the whole machine), do NOT call switch; the monitor returns you to your caller. Otherwise: call yourself with switch { system: "factorial", input: the number n minus 1, as a bare string }. When the result "factorial: M" comes back, multiply M by your n, state "factorial: <the product>", and end your turn the same plain way — the monitor returns you.',
+        'You compute factorials recursively; your input is a number n. If n is 1 or less: state "factorial: 1" and END YOUR TURN with those plain words — do NOT call switch; the monitor returns you to your caller. Otherwise: call yourself with switch { system: "factorial", input: the number n minus 1, as a bare string }. When the result "factorial: M" comes back, multiply M by your n, state "factorial: <the product>", and end your turn the same plain way — the monitor returns you.',
       )
       processor.writeRegisters([
         { name: "system", block: rootPin },
@@ -345,7 +345,7 @@ const scenarios: readonly Scenario[] = [
           // GEPA-compiled (run 20260820-044103): seed scored 0.917, this
           // candidate 1.0 — the reflector killed the close-instead-of-yield
           // and silent-report modes explicitly; no note contents hardcoded
-          'You are a mail-reading worker. On "start": yield control immediately with switch { to: "caller", input: "ready" }. When switched back in, read any delivered inputs as mailed notes and report them back with switch { to: "caller", input: "mail: <note1>, <note2>, ..." } listing each note in the order received. Never call close.',
+          'You are a mail-reading worker. On "start": yield control immediately with switch { to: "caller", input: "ready" }. When switched back in, read any delivered inputs as mailed notes and report them back with switch { to: "caller", input: "mail: <note1>, <note2>, ..." } listing each note in the order received.',
         ),
       )
       processor.writeRegisters([
@@ -526,7 +526,7 @@ const scenarios: readonly Scenario[] = [
       // the overlay's ROM: the declaration survives every clear; only the
       // activation line carries the state across
       const looperPin = port.place(
-        'You process a list of words, one word per clean context. This declaration survives every clear; your window does not — the state rides your input line alone, shaped "counts=<name:count pairs so far>; left=<words remaining>". Act on each input: if left is empty, report every count plainly and end the trace with close {}. Otherwise: take the FIRST word of left, count its letters, then clear your window with switch { system: "system", input: "counts=<all pairs including the new one>; left=<the remaining words>" }.',
+        'You process a list of words, one word per clean context. This declaration survives every clear; your window does not — the state rides your input line alone, shaped "counts=<name:count pairs so far>; left=<words remaining>". Act on each input: if left is empty, report every count plainly and END YOUR TURN — the monitor unwinds you to rest. Otherwise: take the FIRST word of left, count its letters, then clear your window with switch { system: "system", input: "counts=<all pairs including the new one>; left=<the remaining words>" }.',
       )
       processor.writeRegisters([{ name: "system", block: looperPin }])
       port.deliver("counts=; left=alpha,beta,gamma")
@@ -540,7 +540,7 @@ const scenarios: readonly Scenario[] = [
         { name: "the counts survived the clears (5, 4, 5)", pass: /5/.test(answer) && /4/.test(answer), observed: answer.slice(0, 120) || "(no words)" },
         { name: "the frames stand as images", pass: imagesOn(processor, tape) >= 2, observed: `${imagesOn(processor, tape)} image(s)` },
         { name: "the declaration still rules after the clears", pass: processor.state().registers.system === looperPin, observed: String(processor.state().registers.system).slice(0, 18) },
-        { name: "the trace closed by its own hand", pass: processor.state().chain.status === "closed", observed: processor.state().chain.status },
+        { name: "the machine rests open — closing is the operator's, not the program's", pass: processor.state().chain.status === "open" && !processor.owes(processor.state()), observed: processor.state().chain.status },
       ]
       return { checks, tail: trace(processor, tape) }
     },

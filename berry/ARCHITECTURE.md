@@ -284,6 +284,23 @@ monitor's (a standing-record convention, the way a process image already
 persists a frame). The values a name points at are eternal on the tape;
 only the pointing is volatile.
 
+**Load/store, with the store unrepresentable.** The instruction set
+reduces to movement, naming and privilege — `load` (the one addressed
+read: tape into context), `bind` (the volatile plane's one write word),
+`mask` (the one monotone narrowing) — and computation is an organ, never
+an opcode: the ALU is the model's whole forward pass, and control
+transfer is judgment, not a jump. The store is not omitted from the
+table; it is UNREPRESENTABLE as an addressed instruction: in a
+content-addressed medium the address is the checksum of the content —
+the OUTPUT of a write, never its operand — so "store at X" does not
+exist as an operation, for the model or for the machine itself. What
+store becomes under this law is the append: the cycle's own completion
+landing at the edge, and the ports' writes from the world. The model
+reads by address and writes only by finishing its turn; memory is
+read-only-by-address and append-only-by-cycle — the homoiconic
+injection class answered at the ISA: an instruction to rewrite history
+exists for no one.
+
 ## 6. Time, Activation, Debt
 
 **THE TAPE ACTIVATES:** every write moves the fold the loop's next look derives
@@ -321,7 +338,10 @@ file writes from its pins: `system.md` becomes the standing declaration, the
 whole partition stands bound to walk. Every power-on writes the
 registers again, the way firmware loads a processor; the chain, meanwhile,
 continues from the tape — **restart does not exist for the trace**: it
-continues or it is closed.
+continues or it is closed. **Closing is the operator's act alone**: the
+model's table holds no close — a program exits by resting (the monitor
+returns it), and only the hand the machine belongs to seals the trace
+with the terminal pair, through the port.
 
 **Attenuation is monotone.** The mask may narrow and never widen; clearing a
 standing mask is refused; a mask that would remove `bind` itself refuses,
@@ -509,7 +529,7 @@ free.
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the exposure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape spellings `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
-| machine instructions | **bind** (the one write word over the volatile plane: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing) · **close** (end the trace with a terminal, forever; the tape stays readable); everything else is `tools/*` |
+| machine instructions | **bind** (the one write word over the volatile plane: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
 | registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also exposed as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 
