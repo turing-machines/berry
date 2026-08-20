@@ -389,8 +389,28 @@ images unfolds such a part into the dialect's image at the wire (§4:
 vendor encodings die at the adapter) — the bytes resolve through their
 checksum address, so the rendered request is as deterministic as the
 compile that named it; every other seat sees the address spelled, the
-skeleton readable to the blind. A descriptor whose payload's key died
-(§9) answers as a tombstone, never as garbage.
+skeleton readable to the blind. A result's typed part unfolds by the
+same law — a loaded frame, a screenshot the seat's own program took —
+and since the dialect's tool message carries text alone, the pictures
+ride one user message after the bundle's last pair, each captioned by
+the address the tool message spelled: the seat SEES what it loaded
+(bought live: a sighted seat loaded six frames, met six addresses, and
+described pictures it had never been shown). Sight is the LIVE
+region's, derived and never a flag: bytes unfold only behind the last
+assistant message — for the results of the bundle this completion
+continues and the inputs it answers; everything older spells its
+address and carries nothing, so a video answered three turns ago rides
+no further request (a 2.6 MB clip once rode, base64, in every cycle of
+its context), and `load` of the address is the look-again. One unit
+unfolds up to a sight ceiling (20 MiB, roughly a provider's request
+wall; the plane admits a gibibyte). A media unit the seat CANNOT take —
+a modality its catalog entry never granted, a size past the ceiling —
+is a STATED skip where the address stands: the reason and the transform
+road beside it, never a bare descriptor the seat cannot tell from one
+whose bytes rode with it (the legacy's image-only seat, handed a pdf in
+silence, text-mined garbled watermark prose while pages-as-images stood
+one program away). A descriptor whose payload's key died (§9) answers
+as a tombstone, never as garbage.
 
 **The computer is a device of the world.** A von Neumann host hangs off a
 port the way a channel hung off a 1958 mainframe — and the polarity of

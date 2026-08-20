@@ -66,12 +66,44 @@ const MEDIA_PARTS: readonly Readonly<{ prefix: string; modality: string; type: s
  * by THIS list, never by a hand-enumerated twin. */
 export const MEDIA_MODALITIES: readonly string[] = MEDIA_PARTS.map((held) => held.modality)
 
+/** The most bytes one media unit unfolds into a request — roughly a
+ * provider's request ceiling; past it the descriptor stays compact with
+ * the skip stated. The plane itself admits a gibibyte. */
+export const SIGHT_CEILING_BYTES = 20 * 1024 * 1024
+
+/** The one unfold: a block part naming a media descriptor the seat reads
+ * becomes the dialect's media part, its bytes resolved through the
+ * checksum address. A media unit the seat CANNOT take — a modality the
+ * catalog never granted, a size past the ceiling — is a stated skip:
+ * the address with the reason and the transform road beside it, because
+ * a spelled descriptor looks the same whether or not bytes rode with it
+ * (the legacy's image-only seat, handed a pdf in silence, text-mined
+ * garbled watermark prose while pages-as-images stood one program
+ * away). Anything else — a non-media block, a payload whose key died —
+ * stays unspelled here and spells its bare address on the text wire. */
+const mediaOf = (part: Json, vision: Vision): Readonly<{ media: Json } | { skip: string }> | undefined => {
+  if (!isJsonRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return undefined
+  const address = part["block"]
+  const held = vision.read(address as never)
+  if (held === undefined || held.body.kind !== "bytes") return undefined
+  const body = held.body
+  const row = MEDIA_PARTS.find((media) => body.mediaType.startsWith(media.prefix))
+  if (row === undefined || !vision.bytes.has(body.blob)) return undefined
+  if (!vision.reads.includes(row.modality)) {
+    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — ${row.modality} is not a modality this seat reads [${vision.reads.join(", ")}]; a program can transform it into one it reads, frames or pages as images)` }
+  }
+  if (body.size > SIGHT_CEILING_BYTES) {
+    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — past the ${SIGHT_CEILING_BYTES}-byte sight ceiling; a program can cut, scale or transcode it)` }
+  }
+  const url = `data:${body.mediaType};base64,${Buffer.from(vision.bytes.read(body.blob)).toString("base64")}`
+  return { media: { type: row.type, [row.key]: { url } } }
+}
+
 /** A user message's wire content. Without vision — or without any image
  * standing — the plain string it always was: the wire (and its cache
  * prefix) never moves for text. With vision, an image descriptor's block
- * part becomes the dialect's image part; a descriptor whose payload's
- * key died spells its address instead — the skeleton readable to the
- * blind and the sighted alike. */
+ * part becomes the dialect's image part at its own place among the
+ * words; a stated skip takes the address's place in the words. */
 const userContent = (content: Json, vision: Vision | undefined): Json => {
   const spelled = textOfParts(content)
   if (vision === undefined || !Array.isArray(content)) return spelled
@@ -85,26 +117,40 @@ const userContent = (content: Json, vision: Vision | undefined): Json => {
   }
   let saw = false
   for (const part of content) {
-    if (isJsonRecord(part) && part["kind"] === "block" && typeof part["block"] === "string") {
-      const held = vision.read(part["block"] as never)
-      if (held !== undefined && held.body.kind === "bytes") {
-        const body = held.body
-        const row = MEDIA_PARTS.find((media) => body.mediaType.startsWith(media.prefix) && vision.reads.includes(media.modality))
-        if (row !== undefined && vision.bytes.has(body.blob)) {
-          flush()
-          const url = `data:${body.mediaType};base64,${Buffer.from(vision.bytes.read(body.blob)).toString("base64")}`
-          out.push({ type: row.type, [row.key]: { url } })
-          saw = true
-          continue
-        }
-      }
+    const unfolded = mediaOf(part, vision)
+    if (unfolded !== undefined && "media" in unfolded) {
+      flush()
+      out.push(unfolded.media)
+      saw = true
+      continue
     }
-    const word = spellPart(part)
+    const word = unfolded === undefined ? spellPart(part) : unfolded.skip
     if (word !== undefined) words.push(word)
   }
-  if (!saw) return spelled
+  if (!saw) return words.join("\n") // no picture rode: the plain string, a stated skip standing where its address stood
   flush()
   return out as unknown as Json
+}
+
+/** A result's sight: the media a sighted seat sees behind the parts a
+ * handler returned (a loaded frame, a screenshot its own program took).
+ * The dialect's tool message carries text alone, so the pictures ride a
+ * user message the moment the bundle's last pair lands — each captioned
+ * by the very address the tool message spelled, so picture and result
+ * pair by the machine's own spelling; a stated skip rides as its words.
+ * Bought live: a seat that reads images loaded six frames and saw six
+ * addresses — it described pictures it had never been shown. Blind, or
+ * nothing to see: nothing rides. */
+const sightOf = (content: Json, vision: Vision | undefined): Json[] => {
+  if (vision === undefined || !Array.isArray(content)) return []
+  const out: Json[] = []
+  for (const part of content) {
+    const unfolded = mediaOf(part, vision)
+    if (unfolded === undefined) continue
+    if ("media" in unfolded) out.push({ type: "text", text: (part as { block: string })["block"] }, unfolded.media)
+    else out.push({ type: "text", text: unfolded.skip })
+  }
+  return out
 }
 
 type WireMessage = { [key: string]: Json }
@@ -131,13 +177,23 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
 
   // the standing bundle: the assistant message's calls, attached to the
   // wire the moment its FIRST pair arrives, each later pair consuming
-  // its own slot by `at`
-  let pending: { at: number; calls: readonly { tool: string; args: Json }[]; served: number } | undefined
-  for (const message of context.messages) {
+  // its own slot by `at`; the sight its results carry rides once, after
+  // the last pair — the dialect admits no other role between the pairs
+  let pending: { at: number; calls: readonly { tool: string; args: Json }[]; served: number; sight: Json[] } | undefined
+  // THE LIVE REGION — sight is derived, never a flag: bytes unfold only
+  // behind the last assistant message, for the results of the bundle
+  // this completion continues and the inputs it answers. Everything
+  // older spells its address and carries nothing — a video answered
+  // three turns ago rides no further request (the legacy's law: after
+  // the next assistant settles, a read returns to compact form); `load`
+  // the address to look again.
+  const live = context.messages.reduce<number>((at, message, index) => (isJsonRecord(message) && message["role"] === "assistant" ? index : at), -1)
+  for (const [index, message] of context.messages.entries()) {
     if (!isJsonRecord(message)) continue
+    const eyes = index > live ? vision : undefined
     const role = message["role"]
     if (role === "user") {
-      out.push({ role: "user", content: userContent(message["content"] ?? null, vision) })
+      out.push({ role: "user", content: userContent(message["content"] ?? null, eyes) })
       pending = undefined
     } else if (role === "assistant") {
       const text = textOfParts(message["content"] ?? null)
@@ -149,10 +205,11 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
         : isJsonRecord(lone)
           ? [lone as { tool: string; args: Json }]
           : []
-      pending = calls.length === 0 ? undefined : { at: out.length - 1, calls, served: 0 }
+      pending = calls.length === 0 ? undefined : { at: out.length - 1, calls, served: 0, sight: [] }
     } else if (role === "result") {
       const call = typeof message["call"] === "string" ? message["call"] : ""
       const text = textOfParts(message["content"] ?? null)
+      const sight = sightOf(message["content"] ?? null, eyes)
       if (pending !== undefined && call !== "") {
         const bundled = pending.calls.length > 1
         const assistant = out[pending.at] as WireMessage
@@ -168,9 +225,14 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
         const slot = typeof message["at"] === "number" ? message["at"] : pending.served
         pending.served += 1
         out.push({ role: "tool", tool_call_id: wireCallId(call, slot, bundled), content: text })
-        if (pending.served >= pending.calls.length) pending = undefined
+        pending.sight.push(...sight)
+        if (pending.served >= pending.calls.length) {
+          if (pending.sight.length > 0) out.push({ role: "user", content: pending.sight })
+          pending = undefined
+        }
       } else {
-        out.push({ role: "user", content: text }) // the window begins mid-pair: delivered information, not a wire pair
+        // the window begins mid-pair: delivered information, not a wire pair
+        out.push({ role: "user", content: sight.length === 0 ? text : [{ type: "text", text }, ...sight] })
         pending = undefined
       }
     }

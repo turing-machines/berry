@@ -15,7 +15,7 @@ import { MemoryBytes, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
-import { readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
+import { SIGHT_CEILING_BYTES, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
 import { INSTRUCTION_WIRE } from "../processor/instructions.ts"
 import { ChatModel } from "../adapters/chat-model.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
@@ -347,6 +347,61 @@ test("vision at the seam — a sighted seat unfolds the image descriptor; text a
   assert.equal(unseen[1]?.["content"], `look\n${descriptor}`) // no sight granted: the address spells as it always did
 })
 
+test("a sighted seat SEES what it loaded — a result's picture rides one user message after the bundle's last pair, captioned by its address; the tool wire stays text; blind stays plain", async () => {
+  const tape = new MemoryTape()
+  const plane = new MemoryBytes()
+  const payload = new Uint8Array([4, 5, 6])
+  const blob = plane.write(payload)
+  const descriptor = tape.append(encodeDraft(draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")))
+  const bodies: { [key: string]: Json }[] = []
+  const fetcher: typeof globalThis.fetch = async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as { [key: string]: Json })
+    return new Response(JSON.stringify(vendorSays({ content: "seen" }, "stop")), { status: 200, headers: { "content-type": "application/json" } })
+  }
+  const call = `sha256:${"a".repeat(64)}`
+  const loaded = { kind: "json", value: { loaded: descriptor as string, kind: "bytes", mediaType: "image/png", size: 3 } }
+  const picture = { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(payload).toString("base64")}` } }
+  // a two-slot bundle: the picture lands in slot 0, words in slot 1 — the
+  // sight must wait for the LAST pair, the dialect admits no other role
+  // between an assistant's calls and its tool messages
+  const context: Context = {
+    system: [],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: "show me" }] },
+      { role: "assistant", stop: "trap", content: [], calls: [{ tool: "load", args: { name: "disk/workspace/a.png" } }, { tool: "load", args: { name: "disk/system.md" } }] },
+      { role: "result", call, content: [loaded, { kind: "block", block: descriptor as string }] },
+      { role: "result", call, at: 1, content: [{ kind: "text", text: "words" }] },
+    ] as unknown as Json[],
+  }
+  const sighted = new ChatModel({
+    protocol: "openai",
+    key: "k",
+    wire: "m",
+    baseUrl: "https://example.test/v1",
+    fetch: fetcher,
+    vision: { read: readerOf(tape), bytes: plane, reads: ["text", "image"] },
+  })
+  await sighted.complete(context)
+  const seen = bodies[0]?.["messages"] as { [key: string]: Json }[]
+  assert.deepEqual(
+    seen.map((held) => held["role"]),
+    ["user", "assistant", "tool", "tool", "user"],
+  )
+  assert.equal(seen[2]?.["content"], `${JSON.stringify(loaded.value)}\n${descriptor}`) // the tool wire stays text: the skeleton
+  assert.deepEqual(seen[4]?.["content"], [{ type: "text", text: descriptor as string }, picture]) // the sight, captioned by the address
+  // the window that begins mid-pair: the delivered information carries its sight too
+  await sighted.complete({ system: [], messages: [{ role: "result", call, content: [loaded, { kind: "block", block: descriptor as string }] }] as unknown as Json[] })
+  const cut = bodies[1]?.["messages"] as { [key: string]: Json }[]
+  assert.deepEqual(cut[0]?.["content"], [{ type: "text", text: `${JSON.stringify(loaded.value)}\n${descriptor}` }, { type: "text", text: descriptor as string }, picture])
+  const blind = new ChatModel({ protocol: "openai", key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
+  await blind.complete(context)
+  const unseen = bodies[2]?.["messages"] as { [key: string]: Json }[]
+  assert.deepEqual(
+    unseen.map((held) => held["role"]),
+    ["user", "assistant", "tool", "tool"],
+  ) // no sight granted: nothing rides, the wire never moves
+})
+
 test("modality is granted per seat — a video-reading seat unfolds video_url, an image-only seat spells the address", async () => {
   const bodies: { [key: string]: Json }[] = []
   const fetcher: typeof globalThis.fetch = async (_input, init) => {
@@ -392,7 +447,85 @@ test("modality is granted per seat — a video-reading seat unfolds video_url, a
   })
   await imageOnly.complete(context)
   const unseen = bodies[1]?.["messages"] as { [key: string]: Json }[]
-  assert.equal(unseen[0]?.["content"], `watch\n${held.id}`) // video is not granted: the address spells
+  // video is not granted: the skip STATES itself where the address stood —
+  // the seat's own modalities and the transform road, never a silent
+  // descriptor the seat cannot tell from one whose bytes rode beside it
+  assert.equal(
+    unseen[0]?.["content"],
+    `watch\n${held.id} (video/mp4, 8 bytes — video is not a modality this seat reads [text, image]; a program can transform it into one it reads, frames or pages as images)`,
+  )
+})
+
+test("sight is the LIVE region's — bytes unfold only behind the last assistant message; an answered input and a settled result spell their addresses, a fresh load looks again, and a unit past the ceiling states its skip", async () => {
+  const tape = new MemoryTape()
+  const plane = new MemoryBytes()
+  const payload = new Uint8Array([7, 8, 9])
+  const blob = plane.write(payload)
+  const descriptor = tape.append(encodeDraft(draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")))
+  const picture = { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(payload).toString("base64")}` } }
+  // a descriptor whose stated size is past the ceiling: the bytes stand
+  // on the plane (the size is the record's word), the unfold refuses
+  const huge = tape.append(encodeDraft(draftOf({ kind: "bytes", blob, mediaType: "image/png", size: SIGHT_CEILING_BYTES + 1 }, "world")))
+  const bodies: { [key: string]: Json }[] = []
+  const fetcher: typeof globalThis.fetch = async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as { [key: string]: Json })
+    return new Response(JSON.stringify(vendorSays({ content: "seen" }, "stop")), { status: 200, headers: { "content-type": "application/json" } })
+  }
+  const sighted = new ChatModel({
+    protocol: "openai",
+    key: "k",
+    wire: "m",
+    baseUrl: "https://example.test/v1",
+    fetch: fetcher,
+    vision: { read: readerOf(tape), bytes: plane, reads: ["text", "image"] },
+  })
+  const call = `sha256:${"b".repeat(64)}`
+  const image = { kind: "block", block: descriptor as string }
+  const loaded = { kind: "json", value: { loaded: descriptor as string, kind: "bytes", mediaType: "image/png", size: 3 } }
+  // the input that showed the picture was answered (an assistant stands
+  // behind it) and the load that looked at it settled (another assistant
+  // behind that): both are history — addresses, no bytes; only the
+  // pending input and the fresh load behind the LAST assistant unfold
+  await sighted.complete({
+    system: [],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: "look" }, image] },
+      { role: "assistant", stop: "trap", content: [], call: { tool: "load", args: { name: descriptor as string } } },
+      { role: "result", call, content: [loaded, image] },
+      { role: "assistant", stop: "halt", content: [{ kind: "text", text: "a cat" }] },
+      { role: "user", content: [{ kind: "text", text: "and this one?" }, { kind: "block", block: huge as string }] },
+    ] as unknown as Json[],
+  })
+  const history = bodies[0]?.["messages"] as { [key: string]: Json }[]
+  assert.deepEqual(
+    history.map((held) => held["role"]),
+    ["user", "assistant", "tool", "assistant", "user"],
+  ) // no sight message after the settled load: history carries nothing
+  assert.equal(history[0]?.["content"], `look\n${descriptor}`) // the answered input: its address, not its bytes
+  assert.equal(history[2]?.["content"], `${JSON.stringify(loaded.value)}\n${descriptor}`)
+  assert.equal(
+    history[4]?.["content"],
+    `and this one?\n${huge} (image/png, ${SIGHT_CEILING_BYTES + 1} bytes — past the ${SIGHT_CEILING_BYTES}-byte sight ceiling; a program can cut, scale or transcode it)`,
+  ) // live, granted, too big: the skip states itself
+  // the same picture loaded again behind the last assistant: the seat
+  // looks again — the bundle's sight rides after its pair
+  await sighted.complete({
+    system: [],
+    messages: [
+      { role: "user", content: [{ kind: "text", text: "look" }, image] },
+      { role: "assistant", stop: "halt", content: [{ kind: "text", text: "a cat" }] },
+      { role: "user", content: [{ kind: "text", text: "which corner?" }] },
+      { role: "assistant", stop: "trap", content: [], call: { tool: "load", args: { name: descriptor as string } } },
+      { role: "result", call, content: [loaded, image] },
+    ] as unknown as Json[],
+  })
+  const again = bodies[1]?.["messages"] as { [key: string]: Json }[]
+  assert.deepEqual(
+    again.map((held) => held["role"]),
+    ["user", "assistant", "user", "assistant", "tool", "user"],
+  )
+  assert.equal(again[0]?.["content"], `look\n${descriptor}`) // still history
+  assert.deepEqual(again[5]?.["content"], [{ type: "text", text: descriptor as string }, picture]) // the fresh look
 })
 
 test("a user tool projects beside the machine instructions and narrows under the same mask", () => {
