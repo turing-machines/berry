@@ -4,13 +4,13 @@ import type { Tape } from "../tape/tape.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { draftOf, idOf, recordOfContent } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
-import { descriptorOf } from "../tape/bytes.ts"
+import { concatBytes, descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Chain } from "../processor/fold.ts"
 import { callOf } from "../processor/fold.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler } from "../processor/instructions.ts"
-import { argsOf, failure, resolve } from "../processor/instructions.ts"
+import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "./computer.ts"
 import { INLINE_LIMIT, exitFact, materializeFiles, readProgramCall, spawnFailure } from "./computer.ts"
@@ -46,10 +46,7 @@ export class LineBridge {
   private readonly buffers = new Map<"stdout" | "stderr", Uint8Array>()
 
   accept(event: Extract<ProcessEvent, Readonly<{ kind: "stdout" | "stderr" }>>): readonly Frame[] {
-    const held = this.buffers.get(event.kind) ?? new Uint8Array(0)
-    const joined = new Uint8Array(held.length + event.bytes.length)
-    joined.set(held, 0)
-    joined.set(event.bytes, held.length)
+    const joined = concatBytes([this.buffers.get(event.kind) ?? new Uint8Array(0), event.bytes])
     const frames: Frame[] = []
     let start = 0
     for (let i = 0; i < joined.length; i += 1) {
@@ -469,7 +466,7 @@ export const processStdin = (seat: Readonly<{ processes: () => Processes; budget
       return { content: [{ kind: "json", value: { process: target as string, written, ...(end ? { closed: true } : {}) } }] }
     } catch (error) {
       return failure("stdin_refused", {
-        observed: String(error instanceof Error ? error.message : error).slice(0, 120),
+        observed: messageOf(error).slice(0, 120),
         hint: PROCESS_HINT,
       })
     }
@@ -553,7 +550,7 @@ export const owedSessions = (tape: Pick<Tape, "scan">, read: BlockReader): reado
       const value = recordOfContent(block.body.content) ?? {}
       const id = value["process"]
       if (typeof id !== "string") continue // died within the watch: nothing stands
-      standing.set(id, { incarnation: id, args: spawned.args as Json, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
+      standing.set(id, { incarnation: id, args: spawned.args, face: typeof value["face"] === "string" ? value["face"] : "?", settled: false })
       originOf.set(id, id)
       continue
     }

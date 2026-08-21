@@ -234,7 +234,7 @@ test("an input carries the image — /send references the descriptor and the exp
 })
 
 test("an attachment IS a workspace file from the moment it arrives — placed in uploads/ under the sender's own name", async () => {
-  const { base, close, placed } = await rig([say("seen")])
+  const { base, close, placed, port } = await rig([say("seen")])
   try {
     const payload = new Uint8Array([9, 8, 7])
     const receipt = (await (
@@ -258,6 +258,13 @@ test("an attachment IS a workspace file from the moment it arrives — placed in
     const bare = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "again", attachments: [{ block: receipt.descriptor }] }) })
     assert.equal(bare.status, 202)
     assert.equal(placed.length, 1)
+    // a named text LEAF is a file like any leaf of a tree — ONE placing
+    // law for a payload, a tree and a leaf, whichever record wears the name
+    const leaf = port.place("hello from a leaf")
+    const note = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "note", attachments: [{ block: leaf, name: "note.md" }] }) })
+    assert.equal(note.status, 202)
+    assert.equal(placed[1]?.name, "uploads/note.md")
+    assert.equal(new TextDecoder().decode(placed[1]?.bytes), "hello from a leaf")
   } finally {
     close()
   }

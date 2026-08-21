@@ -3,8 +3,8 @@ import { canonicalText } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Chain } from "../processor/fold.ts"
-import { foldChain, readerOf } from "../processor/fold.ts"
-import { compile, walkWindow } from "../processor/compile.ts"
+import { foldChain, readerOf, walkWindow } from "../processor/fold.ts"
+import { compile } from "../processor/compile.ts"
 import type { Registers } from "../processor/registers.ts"
 
 /**

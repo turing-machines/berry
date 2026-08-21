@@ -1,12 +1,12 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Block, Completion, Draft } from "../tape/block.ts"
-import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, pairOf } from "../tape/block.ts"
+import { callsOf, draftOf, encodeDraft, idOf, pairOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { tapeEdges } from "../tape/closure.ts"
 import type { Chain, State } from "./fold.ts"
-import { advanceFold, burnOf, chainOf, freshFold, readerOf, unansweredTrap } from "./fold.ts"
-import { compile, walkWindow } from "./compile.ts"
+import { advanceFold, burnOf, chainOf, freshFold, readerOf, unansweredTrap, walkWindow } from "./fold.ts"
+import { compile } from "./compile.ts"
 import type { Handler, HandlerOutcome, RegisterWrite } from "./instructions.ts"
 import { failure, TRAP_TABLE } from "./instructions.ts"
 import type { Registers } from "./registers.ts"
@@ -169,12 +169,10 @@ export class Processor {
           throw new Error(`machine: a record names ${parent} which neither stands nor lands earlier — an edge points only at what is written`)
         }
       }
-      const bytes = encodeDraft(draft)
-      const id = this.tape.append(bytes)
+      // the block IS the draft plus the identity the write minted (§2.1)
+      const id = this.tape.append(encodeDraft(draft))
       landing.add(id as string)
-      const block = decodeBlock(id, bytes)
-      if (block === undefined) throw new Error("machine: the one serializer produced an unreadable record")
-      landed.push(block)
+      landed.push({ id, parents: draft.parents, body: draft.body, provenance: draft.provenance })
       // no cache to drop: the checkpoint advances past this write on the
       // next look — the fold follows the tape by construction
     }
@@ -205,12 +203,11 @@ export class Processor {
    * total: a closed trace heals too. */
   private recover(): void {
     const dangling = unansweredTrap(this.read, this.state().chain)
-    if (dangling === undefined || dangling.output.body.kind !== "output") return
-    const owed = Math.max(1, callsOf(dangling.output.body.completion).length) - dangling.answered
+    if (dangling === undefined) return
     const teaching = failure("machine_restarted", {
       hint: "the machine restarted before this call settled; verify any external effect before repeating",
     })
-    this.pairTrap(dangling.output, Array.from({ length: owed }, () => teaching), dangling.answered, { tip: this.state().chain.tip })
+    this.pairTrap(dangling.output, Array.from({ length: dangling.owed }, () => teaching), dangling.answered, { tip: this.state().chain.tip })
   }
 
   /** The debt (§6): queued inputs, or a trap result the model has not yet
@@ -324,7 +321,7 @@ export class Processor {
   private overflowCut(state: State): boolean {
     // the window IS the compiler's walk: the cut lands on a chain block
     // the next compile will meet — never on material the walk skips
-    const walk = walkWindow(this.read, state.chain.tip, this.registers.after).map((frame) => frame.block.id)
+    const walk = [...walkWindow(this.read, state.chain.tip, this.registers.after)].map((frame) => frame.block.id)
     const half = walk[Math.floor(walk.length / 2)]
     if (half === undefined || state.chain.tip === undefined) return false // irreducible: the caller backs off
     this.supervisorCut(state, "context_overflow", {

@@ -239,7 +239,6 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
   return out
 }
 
-
 /** The trap table's wire projection, narrowed by the mask — the
  * machine instructions and the seated user tools ride the same law. */
 export const wireTools = (mask?: readonly Name[], extra: readonly ToolWire[] = []): readonly Json[] =>

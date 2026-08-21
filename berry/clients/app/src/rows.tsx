@@ -4,6 +4,7 @@ import type { MediaRef } from "./api.ts"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Gallery, entriesOf } from "./attachments.tsx"
 import type { FeedItem } from "./feed.ts"
+import { shortName } from "./feed.ts"
 import { color, font } from "./theme.ts"
 
 /** One row of the feed: a bubble (its media IN the flow, the markdown
@@ -103,10 +104,6 @@ export const FeedRow = ({
     </View>
   )
 }
-
-/** A machine's name for the eye: the algorithm and the first hex of the
- * key — enough to tell two peers apart, never the whole 72 characters. */
-const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)
 
 const styles = StyleSheet.create({
   // the legacy's stacks, measure for measure

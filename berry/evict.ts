@@ -8,6 +8,7 @@ import { evict } from "./monitor/evict.ts"
 import { encodeDraft } from "./tape/block.ts"
 import type { Hash } from "./tape/hash.ts"
 import { readHashText } from "./tape/hash.ts"
+import { messageOf } from "./processor/instructions.ts"
 import { die, flagOf, flagsOf } from "./infra/cli.ts"
 
 /**
@@ -79,5 +80,5 @@ try {
     console.log(`compacted: kept ${report.kept}, evicted ${report.evicted}; the old log stands cold at tape.cold.${stamp}.log`)
   }
 } catch (error) {
-  die(String(error instanceof Error ? error.message : error))
+  die(messageOf(error))
 }

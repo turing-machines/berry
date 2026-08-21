@@ -33,6 +33,17 @@ export type FeedItem =
 /** A json part as prose, one spelling: the value pretty-printed narrow. */
 const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
 
+/** The record reader, the glass's twin of the tape's: the FIRST json
+ * part of a content when its value is a record, or nothing. */
+const recordOfContent = (content: WireContent): Readonly<{ [key: string]: unknown }> | undefined => {
+  const part = content.find((held) => held.kind === "json")
+  return part?.kind === "json" ? recordOf(part.value) : undefined
+}
+
+/** A machine's name for the eye: the algorithm and the first hex of the
+ * key — enough to tell two peers apart, never the whole 72 characters. */
+export const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)
+
 /** A content's words alone: text speaks, json spells itself, a block
  * part says nothing here — the card is work chrome, and a result's
  * typed parts draw only where the model's own document spells them. */
@@ -147,9 +158,9 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     } else if (body.kind === "output" && body.completion.stop === "policy" && block.provenance === "world") {
       // the machine's own act on the chain: a turn a peer woke came to
       // rest and its words returned to that peer (the return program)
-      const returned = recordOf(body.completion.content.find((part) => part.kind === "json")?.kind === "json" ? (body.completion.content.find((part) => part.kind === "json") as { value: unknown }).value : undefined)?.["returned"]
+      const returned = recordOfContent(body.completion.content)?.["returned"]
       const names = Array.isArray(returned) ? returned.map((held) => recordOf(held)?.["to"]).filter((held): held is string => typeof held === "string") : []
-      out.push({ kind: "chip", id: block.id, label: `returned to ${names.map((name) => (name.length > 24 ? `${name.slice(0, 20)}…` : name)).join(", ")}` })
+      out.push({ kind: "chip", id: block.id, label: `returned to ${names.map(shortName).join(", ")}` })
     } else if (body.kind === "output") {
       const completion = body.completion
       const segments = segmentsOf(completion.content, served)

@@ -7,7 +7,7 @@ import { TOMBSTONE, concatBytes, descriptorOf } from "../tape/bytes.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler, HandlerOutcome } from "../processor/instructions.ts"
-import { argsOf, failure, resolve, spelledOf } from "../processor/instructions.ts"
+import { argsOf, failure, messageOf, resolve, spelledOf } from "../processor/instructions.ts"
 import type { ToolWire } from "../processor/instructions.ts"
 
 /**
@@ -207,7 +207,7 @@ export const readProgramCall = (
  * error took — never a fabricated exit. */
 export const spawnFailure = (error: unknown): HandlerOutcome =>
   failure("process_spawn_failed", {
-    observed: String(error instanceof Error ? error.message : error).slice(0, 200),
+    observed: messageOf(error).slice(0, 200),
     hint: "the program or its interpreter could not be executed on this host",
   })
 

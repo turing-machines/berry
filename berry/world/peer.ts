@@ -4,19 +4,20 @@ import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, readHashText } from "../tape/hash.ts"
 import type { Block, Body, Content, Draft, Part } from "../tape/block.ts"
-import { draftOf, idOf, manifestOf, recordOfContent } from "../tape/block.ts"
+import { TRACE_KINDS, draftOf, idOf, manifestOf, recordOfContent, textOfBody } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import type { Signature } from "../tape/sign.ts"
 import { isKeyName, preimageOf, signedDraft } from "../tape/sign.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { closureOf } from "../tape/closure.ts"
 import { bundleOf } from "../tape/bundle.ts"
-import { momentOf } from "../processor/fold.ts"
+import { callOf, momentOf, walkWindow } from "../processor/fold.ts"
 import type { Handler, HandlerOutcome, ToolWire } from "../processor/instructions.ts"
-import type { RestProgram } from "../processor/processor.ts"
-import { argsOf, failure, resolve } from "../processor/instructions.ts"
+import type { Processor, RestProgram } from "../processor/processor.ts"
+import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
 import type { Registers } from "../processor/registers.ts"
 import { DISK_REGISTER } from "./disk.ts"
+import type { Port } from "./port.ts"
 import { treeOf } from "./tree.ts"
 
 /**
@@ -106,10 +107,10 @@ export const readRoster = (dir: string): Roster => {
   try {
     value = JSON.parse(readFileSync(path, "utf8"))
   } catch (error) {
-    throw new Error(`roster: ${path} is not JSON — ${String(error instanceof Error ? error.message : error).slice(0, 120)}`)
+    throw new Error(`roster: ${path} is not JSON — ${messageOf(error).slice(0, 120)}`)
   }
-  if (!isJsonRecord(value)) throw new Error(`roster: ${path} must be { "<ed25519:…>": { url?, note? } } — one entry per machine this one knows`)
-  const out: { [name: string]: { url?: string; note?: string } } = {}
+  if (!isJsonRecord(value)) throw new Error(`roster: ${path} must be { "<ed25519:…>": { url?, via?, note? } } — one entry per machine this one knows`)
+  const out: { [name: string]: Roster[string] } = {}
   for (const [name, entry] of Object.entries(value)) {
     if (!isKeyName(name)) {
       throw new Error(`roster: ${JSON.stringify(name.slice(0, 24))} is not a machine's name — ed25519:<64 hex>, the name \`peer.ts id\` prints on that machine`)
@@ -172,6 +173,16 @@ export const writeRoster = (dir: string, roster: Roster): void => {
  * one; `send { to: <name> }` speaks to it. */
 export const rosterTree = (roster: Roster): Readonly<{ root: Hash; drafts: readonly Draft[] }> =>
   treeOf(Object.fromEntries(Object.entries(roster).map(([name, entry]) => [name, JSON.stringify(entry)])))
+
+/** The partition's one landing: the roster tree lands (idempotent — an
+ * unchanged roster appends nothing) and the register moves. Power-on
+ * and the door's remount speak through here; a gesture's outcome speaks
+ * the same act as appends and writes (rosterRemounting). */
+export const mountRoster = (processor: Pick<Processor, "writeRegisters">, port: Pick<Port, "land">, roster: Roster): void => {
+  const { root, drafts } = rosterTree(roster)
+  port.land(drafts)
+  processor.writeRegisters([{ name: PEERS_REGISTER, block: root }])
+}
 
 /**
  * A PEER'S WORD NAMES ITS SPEAKER: the input's first json part carries
@@ -236,8 +247,6 @@ export const DELIVER_WIRE: ToolWire = {
   }
 }
 
-const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
-
 /** What the partition knows of a spelled address: the entry of the first
  * manifest in the `disk` tree that names it — by the RECORD's address
  * (a leaf, a descriptor, a subtree) or by a payload's KEY (a file's own
@@ -289,8 +298,8 @@ const carriedOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; ring
   for (const word of spelled) {
     // a bare file name falls to the ring's cwd, as it does for load: the
     // model stands beside its programs and names their files bare
-    const bare = ctx.ring !== undefined && !word.includes("/") && readHashText(word) === undefined
     const spelledAddress = readHashText(word)
+    const bare = ctx.ring !== undefined && !word.includes("/") && spelledAddress === undefined
     // a spelled address that is no record here may be a payload's KEY the
     // partition knows — the file it names travels as its descriptor
     const known = spelledAddress === undefined || ctx.read(spelledAddress) !== undefined ? undefined : inDisk(ctx.read, ctx.registers, spelledAddress)
@@ -329,30 +338,17 @@ const carriedOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; ring
  * collapse into one record), and order rides in the record: the second
  * cannot land before the first it leads with. */
 const priorWordTo = (read: BlockReader, from: Hash | undefined, to: string): Hash | undefined => {
-  let cursor = from
-  while (cursor !== undefined) {
-    const block = read(cursor)
-    if (block === undefined) return undefined
+  for (const { block } of walkWindow(read, from, undefined)) {
     if (block.body.kind === "result") {
       const record = recordOfContent(block.body.content)
-      const posted = record?.["posted"]
       const input = record?.["input"]
-      if (posted === to && typeof input === "string") return readHashText(input)
-      cursor = block.parents[0]
-    } else if (block.body.kind === "output") {
-      if (block.body.completion.stop === "policy" && block.provenance === "world") {
-        const returned = recordOfContent(block.body.completion.content)?.["returned"]
-        if (Array.isArray(returned)) {
-          for (const act of [...returned].reverse()) {
-            if (isJsonRecord(act) && act["to"] === to && typeof act["input"] === "string") return readHashText(act["input"])
-          }
-        }
+      if (record?.["posted"] === to && typeof input === "string") return readHashText(input)
+    } else if (block.body.kind === "output" && block.body.completion.stop === "policy" && block.provenance === "world") {
+      const returned = recordOfContent(block.body.completion.content)?.["returned"]
+      for (const act of Array.isArray(returned) ? [...returned].reverse() : []) {
+        if (isJsonRecord(act) && act["to"] === to && typeof act["input"] === "string") return readHashText(act["input"])
       }
-      cursor = block.parents.find((parent) => {
-        const held = read(parent)
-        return held?.body.kind === "output" || held?.body.kind === "result"
-      })
-    } else return undefined
+    }
   }
   return undefined
 }
@@ -431,7 +427,7 @@ const landWord = async (
     ]
     const word = peerWord(seat.identity.name, content, moment, returned)
     const top = signedDraft(seat.identity.sign(idOf(word)), "process")
-    const records: Draft[] = [...closure.map(({ parents, body, provenance }) => ({ parents, body, provenance })), word, top]
+    const records: readonly Draft[] = [...closure, word, top] // a block is its draft plus the id the tape minted; the one serializer reads the draft alone
     const door = entry.url !== undefined ? `${entry.url}/closure` : `${mailbox as string}/mail?to=${encodeURIComponent(to)}`
     const landed = await fetcher(door, {
       method: "POST",
@@ -445,7 +441,7 @@ const landWord = async (
     return {
       fault: failure("peer_unreachable", {
         peer: to,
-        observed: String(error instanceof Error ? error.message : error).slice(0, 200),
+        observed: messageOf(error).slice(0, 200),
         hint: "the far door did not answer within the budget — its place may be down, or behind a wall this road cannot cross",
       }),
     }
@@ -547,50 +543,25 @@ export const peerReturn = (seat: PeerSeat): RestProgram => {
     const halt = read(chain.tip)
     if (halt?.body.kind !== "output" || halt.body.completion.stop !== "halt" || halt.provenance !== "model") return undefined
     // the turn: from the halt back to the previous boundary — the words
-    // it drew, the peers it delivered to
+    // it drew, the peers it delivered to (the one chain walk)
     const asked = new Map<string, Hash>()
     const answered = new Set<string>()
-    const calls = new Map<string, string>() // a deliver output's address → its `to`
-    let cursor: Hash | undefined = chain.tip
-    while (cursor !== undefined) {
-      const block = read(cursor)
-      if (block === undefined) break
-      if (block.body.kind === "output") {
-        if (cursor !== chain.tip && isBoundary(block)) break
-        let next: Hash | undefined
-        for (const parent of block.parents) {
-          const held = read(parent)
-          if (held === undefined) continue
-          if (next === undefined && (held.body.kind === "output" || held.body.kind === "result")) next = parent
-          else if (held.body.kind === "input") {
-            const speaker = speakerOf(held.body)
-            if (speaker !== undefined && returnedOf(held.body) === undefined && !asked.has(speaker)) asked.set(speaker, parent)
-          }
-        }
-        for (const call of block.body.completion.calls ?? (block.body.completion.call === undefined ? [] : [block.body.completion.call])) {
-          const to = call.tool === "deliver" ? argsOf(call.args)["to"] : undefined
-          if (typeof to === "string") calls.set(cursor as string, to)
-        }
-        cursor = next
-      } else if (block.body.kind === "result") {
-        const to = calls.get(block.body.call as string) ?? (() => {
-          const output = read(block.body.call)
-          if (output?.body.kind !== "output") return undefined
-          const held = output.body.completion.calls?.[block.body.at ?? 0] ?? output.body.completion.call
-          const spelled = held?.tool === "deliver" ? argsOf(held.args)["to"] : undefined
-          return typeof spelled === "string" ? spelled : undefined
-        })()
-        if (to !== undefined && typeof recordOfContent(block.body.content)?.["posted"] === "string") answered.add(to)
-        cursor = block.parents[0]
-      } else break
+    for (const { block, drawn } of walkWindow(read, chain.tip, undefined)) {
+      if (block.id !== chain.tip && isBoundary(block)) break
+      for (const parent of drawn) {
+        const word = read(parent)
+        const speaker = word === undefined ? undefined : speakerOf(word.body)
+        if (word !== undefined && speaker !== undefined && returnedOf(word.body) === undefined && !asked.has(speaker)) asked.set(speaker, parent)
+      }
+      if (block.body.kind !== "result") continue
+      const call = callOf(read, block.body.call, block.body.at ?? 0)
+      const to = call?.tool === "deliver" ? argsOf(call.args)["to"] : undefined
+      if (typeof to === "string" && typeof recordOfContent(block.body.content)?.["posted"] === "string") answered.add(to)
     }
     const owed = [...asked].filter(([peer]) => !answered.has(peer))
     if (owed.length === 0) return undefined
     // the rest's words, and every address they spell — carried as blocks
-    const text = halt.body.completion.content
-      .filter((part): part is Extract<Part, { kind: "text" }> => part.kind === "text")
-      .map((part) => part.text)
-      .join("")
+    const text = textOfBody(halt.body)
     const spelled = [...new Set(text.match(ADDRESS_IN_PROSE) ?? [])].filter((address) => {
       const block = read(address as Hash)
       if (block !== undefined) return !TRACE_KINDS.includes(block.body.kind)

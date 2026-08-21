@@ -4,7 +4,7 @@ import { idOf } from "../tape/block.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { descriptorOf } from "../tape/bytes.ts"
 import type { Handler } from "../processor/instructions.ts"
-import { failure, spelledOf } from "../processor/instructions.ts"
+import { failure, messageOf, spelledOf } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
 import type { ToolWire } from "../processor/instructions.ts"
 
@@ -74,7 +74,7 @@ export const webFetch = (
     } catch (error) {
       log.fault("fetch_failed", { url: url.href.slice(0, 120), ms: Date.now() - started })
       return failure("fetch_failed", {
-        observed: String(error instanceof Error ? error.message : error).slice(0, 200),
+        observed: messageOf(error).slice(0, 200),
         hint: "the wire refused or the fetch outlived its budget; check the address or retry",
       })
     }

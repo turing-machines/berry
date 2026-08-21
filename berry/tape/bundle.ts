@@ -1,8 +1,9 @@
 import type { Hash } from "./hash.ts"
 import { isCanonicalAddress, mintHash, textOfBytes } from "./hash.ts"
 import type { Draft } from "./block.ts"
-import { decodeBlock, encodeDraft } from "./block.ts"
+import { decodeBlock, encodeDraft, idOf } from "./block.ts"
 import type { Bytes } from "./bytes.ts"
+import { concatBytes } from "./bytes.ts"
 import { tapeEdges } from "./closure.ts"
 
 /**
@@ -26,18 +27,25 @@ const NL = 0x0a
 const NEWLINE = new Uint8Array([NL])
 const utf8 = new TextEncoder()
 
+/** The payloads a record set names, each at the size its FIRST
+ * descriptor claims — the one table both the writer and the reader of
+ * the form frame payloads by. */
+const payloadSizes = (records: readonly Draft[]): ReadonlyMap<string, number> => {
+  const sized = new Map<string, number>()
+  for (const { body } of records) if (body.kind === "bytes" && !sized.has(body.blob as string)) sized.set(body.blob as string, body.size)
+  return sized
+}
+
 /** The bundle, streamed: records, the empty line, the present payloads.
  * Without a plane, the record region alone (a text tree, a word). */
 export async function* bundleOf(records: readonly Draft[], plane?: Pick<Bytes, "has" | "serve">): AsyncIterable<Uint8Array> {
-  const sized = new Map<string, number>()
   for (const record of records) {
     yield encodeDraft(record)
     yield NEWLINE
-    if (record.body.kind === "bytes" && !sized.has(record.body.blob as string)) sized.set(record.body.blob as string, record.body.size)
   }
   yield NEWLINE
   if (plane === undefined) return
-  for (const [blob, size] of sized) {
+  for (const [blob, size] of payloadSizes(records)) {
     if (!plane.has(blob as Hash)) continue
     yield utf8.encode(`${blob}\n`)
     let served = 0
@@ -54,24 +62,14 @@ export async function* bundleOf(records: readonly Draft[], plane?: Pick<Bytes, "
 /** The bundle whole, in memory — the shell roads and the witnesses. */
 export const encodeBundle = async (records: readonly Draft[], plane?: Pick<Bytes, "has" | "serve">): Promise<Uint8Array> => {
   const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of bundleOf(records, plane)) {
-    chunks.push(chunk)
-    size += chunk.length
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const chunk of chunks) {
-    out.set(chunk, at)
-    at += chunk.length
-  }
-  return out
+  for await (const chunk of bundleOf(records, plane)) chunks.push(chunk)
+  return concatBytes(chunks)
 }
 
 /** A byte stream read by lines and by exact counts — the bundle's two
  * framings, over chunks of any size, holding only what is unconsumed. */
 class ByteReader {
-  private buffer = new Uint8Array(0)
+  private buffer: Uint8Array = new Uint8Array(0)
   private at = 0
   private ended = false
   private readonly source: AsyncIterator<Uint8Array>
@@ -90,11 +88,7 @@ class ByteReader {
     }
     const chunk = next.value
     if (chunk.length === 0) return true
-    const rest = this.buffer.subarray(this.at)
-    const merged = new Uint8Array(rest.length + chunk.length)
-    merged.set(rest, 0)
-    merged.set(chunk, rest.length)
-    this.buffer = merged
+    this.buffer = concatBytes([this.buffer.subarray(this.at), chunk])
     this.at = 0
     return true
   }
@@ -155,7 +149,6 @@ export type Bundle = Readonly<{ records: readonly Draft[]; payloads: () => Async
 export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: number): Promise<Bundle> => {
   const reader = new ByteReader(chunks)
   const records: Draft[] = []
-  const sized = new Map<string, number>()
   const position = new Map<string, number>() // id → index: each record once, parents earlier
   let spent = 0
   for (;;) {
@@ -171,11 +164,10 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     const block = decodeBlock(id, line)
     if (block === undefined) throw new Error(`bundle: line ${records.length + 1} is not a record`)
     const draft: Draft = { parents: block.parents, body: block.body, provenance: block.provenance }
-    if (mintHash(encodeDraft(draft)) !== id) throw new Error(`bundle: line ${records.length + 1} is not the record's canonical bytes`)
+    if (idOf(draft) !== id) throw new Error(`bundle: line ${records.length + 1} is not the record's canonical bytes`)
     if (position.has(id as string)) throw new Error(`bundle: line ${records.length + 1} repeats a record — each record once`)
     position.set(id as string, records.length)
     records.push(draft)
-    if (draft.body.kind === "bytes" && !sized.has(draft.body.blob as string)) sized.set(draft.body.blob as string, draft.body.size)
   }
   if (records.length === 0) throw new Error("bundle: no records — a closure holds at least one")
   // LANDING ORDER is the form: a parent that travels in this bundle travels
@@ -187,6 +179,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
       if (earlier !== undefined && earlier > at) throw new Error(`bundle: line ${at + 1} names a record that travels after it — leaves before roots`)
     }
   }
+  const sized = payloadSizes(records)
   const seen = new Set<string>()
   const payloads = async function* (): AsyncIterable<Payload> {
     for (;;) {
@@ -220,13 +213,7 @@ export const decodeBundle = async (
   for await (const payload of bundle.payloads()) {
     const held: Uint8Array[] = []
     for await (const chunk of payload.bytes) held.push(chunk)
-    const whole = new Uint8Array(payload.size)
-    let at = 0
-    for (const chunk of held) {
-      whole.set(chunk, at)
-      at += chunk.length
-    }
-    payloads[payload.blob as string] = whole
+    payloads[payload.blob as string] = concatBytes(held)
   }
   return { records: bundle.records, payloads }
 }

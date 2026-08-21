@@ -1,8 +1,9 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import type { Block, Content } from "../tape/block.ts"
+import type { Content } from "../tape/block.ts"
 import { contentOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { State } from "./fold.ts"
+import { walkWindow } from "./fold.ts"
 import { projectRegisters } from "./registers.ts"
 
 /**
@@ -28,47 +29,6 @@ const jsonOfContent = (content: Content): Json => content as unknown as Json
 const contentOf = (read: BlockReader, hash: Hash): Content => {
   const block = read(hash)
   return block === undefined ? [] : contentOfBody(block.body)
-}
-
-/** One frame of the window: a chain block and, for an output, the
- * inputs that cycle consumed — in the parents' own order. */
-export type WindowFrame = Readonly<{ block: Block; drawn: readonly Hash[] }>
-
-/**
- * THE WINDOW WALK, spelled once: from the tip back until `after` (the
- * visibility cursor) or the chain's base, newest frame first. An output
- * continues the chain only through an output/result parent and draws
- * its input parents; a result continues through its first parent; the
- * walk ends where the chain reaches non-chain material. The compiler
- * renders these frames; the eviction program keeps exactly their
- * bytes (§9) — one walk, so the working set cannot drift from the
- * window the compile reads.
- */
-export const walkWindow = (read: BlockReader, tip: Hash | undefined, after: Hash | undefined): readonly WindowFrame[] => {
-  const frames: WindowFrame[] = []
-  let cursor = tip
-  while (cursor !== undefined && cursor !== after) {
-    const block = read(cursor)
-    if (block === undefined) break
-    if (block.body.kind === "output") {
-      let next: Hash | undefined
-      const drawn: Hash[] = []
-      for (const parent of block.parents) {
-        const held = read(parent)
-        if (held === undefined) continue
-        if (next === undefined && (held.body.kind === "output" || held.body.kind === "result")) next = parent
-        else if (held.body.kind === "input") drawn.push(parent)
-      }
-      frames.push({ block, drawn })
-      cursor = next
-    } else if (block.body.kind === "result") {
-      frames.push({ block, drawn: [] })
-      cursor = block.parents[0]
-    } else {
-      break // the chain's base reaches non-chain material: the walk ends
-    }
-  }
-  return frames
 }
 
 export const compile = (read: BlockReader, state: State): Context => {

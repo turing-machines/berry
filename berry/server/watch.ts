@@ -1,5 +1,4 @@
 import type { Hash } from "../tape/hash.ts"
-import { mintHash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 
 /**
@@ -24,15 +23,10 @@ export class WatchableTape implements Tape {
   }
 
   append(bytes: Uint8Array): Hash {
-    const hash = mintHash(bytes)
-    let known = true
-    try {
-      this.inner.read(hash)
-    } catch {
-      known = false
-    }
+    // the scan IS the order: a new write lengthens it, a repeat does not
+    const before = this.inner.scan().length
     const landed = this.inner.append(bytes)
-    if (!known) for (const watcher of this.watchers) watcher(landed)
+    if (this.inner.scan().length !== before) for (const watcher of this.watchers) watcher(landed)
     return landed
   }
 

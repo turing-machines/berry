@@ -1,7 +1,7 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Handler } from "../processor/instructions.ts"
-import { failure, spelledOf } from "../processor/instructions.ts"
+import { failure, messageOf, spelledOf } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
 import type { ToolWire } from "../processor/instructions.ts"
 
@@ -56,7 +56,7 @@ export const serperSearch = (seat: Readonly<{ key: string; budgetMs?: number; fe
     } catch (error) {
       log.fault("search_failed", { ms: Date.now() - started })
       return failure("search_failed", {
-        observed: String(error instanceof Error ? error.message : error).slice(0, 200),
+        observed: messageOf(error).slice(0, 200),
         hint: "the search wire refused or outlived its budget; retry or rephrase",
       })
     }

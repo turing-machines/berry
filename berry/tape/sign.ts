@@ -3,6 +3,7 @@ import type { Hash } from "./hash.ts"
 import { isCanonicalAddress, isJsonRecord } from "./hash.ts"
 import type { Body, Draft, Provenance } from "./block.ts"
 import { draftOf, recordOfContent } from "./block.ts"
+import { concatBytes } from "./bytes.ts"
 
 /**
  * THE ONE SIGNATURE VALUE (§8): `{ over, key, sig }` — `over` the address
@@ -57,7 +58,7 @@ export const readSignature = (value: unknown): Signature | undefined => {
   const over = value["over"]
   const key = value["key"]
   const sig = value["sig"]
-  if (!isCanonicalAddress(over) || typeof key !== "string" || !KEY.test(key) || typeof sig !== "string" || !SIG.test(sig)) return undefined
+  if (!isCanonicalAddress(over) || typeof key !== "string" || !isKeyName(key) || typeof sig !== "string" || !SIG.test(sig)) return undefined
   return { over, key, sig }
 }
 
@@ -66,10 +67,7 @@ export const readSignature = (value: unknown): Signature | undefined => {
  * verifier that crashes is a door held open. */
 export const verifySignature = (value: Signature): boolean => {
   try {
-    const raw = bytesOfHex(value.key.slice("ed25519:".length))
-    const spki = new Uint8Array(SPKI_PREFIX.length + raw.length)
-    spki.set(SPKI_PREFIX, 0)
-    spki.set(raw, SPKI_PREFIX.length)
+    const spki = concatBytes([SPKI_PREFIX, bytesOfHex(value.key.slice("ed25519:".length))])
     // node reads any TypedArray as DER at runtime; only the typing spells Buffer
     const key = createPublicKey({ key: spki as unknown as Buffer, format: "der", type: "spki" })
     return verify(null, preimageOf(value.over), key, bytesOfHex(value.sig))

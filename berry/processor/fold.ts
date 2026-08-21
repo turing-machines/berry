@@ -1,6 +1,6 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import type { Block, Name } from "../tape/block.ts"
+import type { Block, Call } from "../tape/block.ts"
 import { callsOf, decodeBlock, recordOfContent } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
@@ -56,10 +56,50 @@ export const readerOf = (tape: Pick<Tape, "read">): BlockReader => {
   }
 }
 
+/** One frame of the window: a chain block and, for an output, the
+ * inputs that cycle consumed — in the parents' own order. */
+export type WindowFrame = Readonly<{ block: Block; drawn: readonly Hash[] }>
+
+/**
+ * THE CHAIN WALK, spelled once: from `tip` back until `after` (the
+ * visibility cursor) or the chain's base, newest frame first. An output
+ * continues the chain only through an output/result parent and draws
+ * its input parents; a result continues through its first parent; the
+ * walk ends where the chain reaches non-chain material. Lazy — a reader
+ * that stops at a boundary (the burn, a return program) walks only its
+ * turn; the compiler renders every frame to the cursor, and the
+ * eviction program keeps exactly their bytes (§9) — one walk, so no
+ * derivation can drift from the window the compile reads.
+ */
+export function* walkWindow(read: BlockReader, tip: Hash | undefined, after: Hash | undefined): IterableIterator<WindowFrame> {
+  let cursor = tip
+  while (cursor !== undefined && cursor !== after) {
+    const block = read(cursor)
+    if (block === undefined) return
+    if (block.body.kind === "output") {
+      let next: Hash | undefined
+      const drawn: Hash[] = []
+      for (const parent of block.parents) {
+        const held = read(parent)
+        if (held === undefined) continue
+        if (next === undefined && (held.body.kind === "output" || held.body.kind === "result")) next = parent
+        else if (held.body.kind === "input") drawn.push(parent)
+      }
+      yield { block, drawn }
+      cursor = next
+    } else if (block.body.kind === "result") {
+      yield { block, drawn: [] }
+      cursor = block.parents[0]
+    } else {
+      return // the chain's base reaches non-chain material: the walk ends
+    }
+  }
+}
+
 /** The call a result answers: its slot of the named output's bundle —
  * the one reader, for the fold's close check and every program that
  * asks which gesture a pair answered. */
-export const callOf = (read: BlockReader, resultCall: Hash, at: number): Readonly<{ tool: Name; args: unknown }> | undefined => {
+export const callOf = (read: BlockReader, resultCall: Hash, at: number): Call | undefined => {
   const output = read(resultCall)
   if (output === undefined || output.body.kind !== "output") return undefined
   return callsOf(output.body.completion)[at]
@@ -161,17 +201,12 @@ export const foldChain = (tape: Pick<Tape, "scan">, read: BlockReader): Chain =>
  * never counted: the supervisor's clock is the tape. */
 export const burnOf = (read: BlockReader, chain: Chain): number => {
   let cycles = 0
-  let cursor = chain.tip
-  while (cursor !== undefined) {
-    const block = read(cursor)
-    if (block === undefined) break
-    if (block.body.kind === "output") {
-      // a halt, or the machine's own output — a cut, a return: the turn
-      // ended there, and the machine's acts are never the seat's cycles
-      if (block.body.completion.stop === "halt" || block.provenance !== "model") break
-      cycles += 1
-    }
-    cursor = block.parents[0]
+  for (const { block } of walkWindow(read, chain.tip, undefined)) {
+    if (block.body.kind !== "output") continue
+    // a halt, or the machine's own output — a cut, a return: the turn
+    // ended there, and the machine's acts are never the seat's cycles
+    if (block.body.completion.stop === "halt" || block.provenance !== "model") break
+    cycles += 1
   }
   return cycles
 }
@@ -180,10 +215,11 @@ export const burnOf = (read: BlockReader, chain: Chain): number => {
  * The pairing law's reader (§3), total over BUNDLES: the trace ends on
  * an unanswered trap when the edge is a trap output with fewer standing
  * results than calls — the dangling output comes back with how many
- * slots are already answered, ready to pair the rest. A fully paired
- * bundle answers undefined, exactly as a paired lone call always has.
+ * slots are already answered and how many are still owed, ready to pair
+ * the rest. A fully paired bundle answers undefined, exactly as a paired
+ * lone call always has.
  */
-export const unansweredTrap = (read: BlockReader, chain: Chain): Readonly<{ output: Block; answered: number }> | undefined => {
+export const unansweredTrap = (read: BlockReader, chain: Chain): Readonly<{ output: Block; answered: number; owed: number }> | undefined => {
   if (chain.tip === undefined) return undefined
   // walk the leading pairs back to their output: results at the edge
   // all name the same bundle (pairs follow their output on the chain)
@@ -203,8 +239,8 @@ export const unansweredTrap = (read: BlockReader, chain: Chain): Readonly<{ outp
     if (block.body.kind !== "output" || block.body.completion.stop !== "trap") return undefined
     if (named !== undefined && named !== block.id) return undefined // the pairs answered someone else
     // a malformed trap (no call at all) still owes its ONE teaching pair
-    const size = Math.max(1, callsOf(block.body.completion).length)
-    return answered < size ? { output: block, answered } : undefined
+    const owed = Math.max(1, callsOf(block.body.completion).length) - answered
+    return owed > 0 ? { output: block, answered, owed } : undefined
   }
   return undefined
 }

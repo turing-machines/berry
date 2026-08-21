@@ -12,7 +12,7 @@ import { switchboard } from "./adapters/switchboard.ts"
 import type { ToolWire } from "./processor/instructions.ts"
 import { readToolWires } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
-import { DELIVER_WIRE, PEERS_REGISTER, peerDeliver, peerIdentity, peerReturn, pullMail, rosterOf, rosterRemounting, rosterTree } from "./world/peer.ts"
+import { DELIVER_WIRE, mountRoster, peerDeliver, peerIdentity, peerReturn, pullMail, rosterOf, rosterRemounting } from "./world/peer.ts"
 import type { PeerSeat } from "./world/peer.ts"
 import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
 import { WEB_SEARCH_WIRE, serperSearch } from "./adapters/serper.ts"
@@ -249,9 +249,7 @@ processor.writeRegisters([{ name: "models", block: seats.root }])
 // this one knows, `deliver { to: <name> }` speaks to one — the file beside
 // the tape stays the truth (the door admits by it), the register is sight,
 // refreshed with every gesture that looks at the ring
-const known = rosterTree(roster())
-berryPort.land(known.drafts)
-processor.writeRegisters([{ name: PEERS_REGISTER, block: known.root }])
+mountRoster(processor, berryPort, roster())
 
 // power-on reconciles the standing sessions the way recovery reconciles
 // the pairs (init's respawn): each power death is recorded in the exit

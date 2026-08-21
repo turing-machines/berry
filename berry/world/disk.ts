@@ -56,19 +56,21 @@ export const attachmentNames = (content: Content): Readonly<{ [address: string]:
 
 const utf8 = new TextEncoder()
 
-/** A tree lands as a folder: leaves as files, payloads as files, subtrees
- * as folders — the manifest's plain segments are the only names it takes. */
-const placeTree = (read: BlockReader, plane: Bytes, computer: Pick<Computer, "place">, dir: string, root: Block): void => {
-  for (const [name, address] of Object.entries(manifestOf(root.body) ?? {})) {
-    if (!plainSegment(name)) continue
-    const child = read(address as Hash)
-    if (child === undefined) continue
-    const path = `${dir}/${name}`
-    if (manifestOf(child.body) !== undefined) placeTree(read, plane, computer, path, child)
-    else if (child.body.kind === "bytes") {
-      if (plane.has(child.body.blob)) computer.place(path, plane.read(child.body.blob))
-    } else if (child.body.kind === "data") computer.place(path, utf8.encode(textOfBody(child.body)))
-  }
+/** A record lands at a path, one law for every door: a TREE as a folder
+ * (its children under the manifest's plain segments — the only names it
+ * takes — each landing through here again), a PAYLOAD as a file (a
+ * payload the plane lacks writes nothing — the descriptor stands as its
+ * tombstone), a text LEAF as a file; a trace record lands nothing. */
+export const placeBlock = (read: BlockReader, plane: Pick<Bytes, "has" | "read">, computer: Pick<Computer, "place">, path: string, block: Block): void => {
+  const manifest = manifestOf(block.body)
+  if (manifest !== undefined) {
+    for (const [name, address] of Object.entries(manifest)) {
+      const child = read(address as Hash)
+      if (plainSegment(name) && child !== undefined) placeBlock(read, plane, computer, `${path}/${name}`, child)
+    }
+  } else if (block.body.kind === "bytes") {
+    if (plane.has(block.body.blob)) computer.place(path, plane.read(block.body.blob))
+  } else if (block.body.kind === "data") computer.place(path, utf8.encode(textOfBody(block.body)))
 }
 
 /**
@@ -82,19 +84,16 @@ const placeTree = (read: BlockReader, plane: Bytes, computer: Pick<Computer, "pl
  * workspace root stays the programs' own ground), and NAMES only
  * (separators tamed, plain segments): a sha256 address is the language
  * processor's memory, never the computer's. A nameless block stays
- * tape-only; a payload the plane lacks writes nothing — the descriptor
- * stands as its tombstone. The operator's composer and a peer's word
- * place through here alike.
+ * tape-only; a named text leaf is a file like any leaf of a tree; a
+ * payload the plane lacks writes nothing — the descriptor stands as its
+ * tombstone. The operator's composer and a peer's word place through
+ * here alike.
  */
 export const placeAttachments = (read: BlockReader, plane: Bytes, computer: Pick<Computer, "place">, content: Content): void => {
   for (const [address, spelled] of Object.entries(attachmentNames(content))) {
     const name = spelled.replaceAll(/[/\\]/g, "_")
-    if (!plainSegment(name)) continue
     const block = read(address as Hash)
-    if (block === undefined) continue
-    const path = `${UPLOADS_DIR}/${name}`
-    if (manifestOf(block.body) !== undefined) placeTree(read, plane, computer, path, block)
-    else if (block.body.kind === "bytes" && plane.has(block.body.blob)) computer.place(path, plane.read(block.body.blob))
+    if (plainSegment(name) && block !== undefined) placeBlock(read, plane, computer, `${UPLOADS_DIR}/${name}`, block)
   }
 }
 
@@ -182,7 +181,7 @@ export const restoringBytes = (inner: Bytes): RestoringBytes => {
     if (at === undefined) return false
     try {
       const bytes = new Uint8Array(readFileSync(at))
-      if ((mintHash(bytes) as string) !== (hash as string)) return false
+      if (mintHash(bytes) !== hash) return false
       inner.write(bytes)
       return true
     } catch {

@@ -57,6 +57,10 @@ export const failure = (fault: string, detail: { readonly [key: string]: Json })
   content: [{ kind: "json", value: { fault, ...detail } }],
 })
 
+/** A host error's own words for a teaching, spelled once: the message
+ * alone — never a stack, never a class name — the teaching bounds it. */
+export const messageOf = (error: unknown): string => String(error instanceof Error ? error.message : error)
+
 /** The close pair's one content — the operator's port act speaks it;
  * the model's table holds no close. */
 const CLOSED: Content = [{ kind: "json", value: { closed: true } }]

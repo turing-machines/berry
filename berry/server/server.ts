@@ -5,8 +5,8 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { join, sep } from "node:path"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
-import type { Block, Body, Draft } from "../tape/block.ts"
-import { contentOfBody, draftOf, idOf, plainSegment, recordOfContent } from "../tape/block.ts"
+import type { Block, Body, Content, Draft } from "../tape/block.ts"
+import { TRACE_KINDS, contentOfBody, draftOf, idOf, plainSegment, recordOfContent } from "../tape/block.ts"
 import type { Hash } from "../tape/hash.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { reach, rootsOf, tapeEdges } from "../tape/closure.ts"
@@ -15,11 +15,13 @@ import { isCanonicalAddress, isJsonRecord } from "../tape/hash.ts"
 import type { Bytes } from "../tape/bytes.ts"
 import { TOMBSTONE } from "../tape/bytes.ts"
 import type { Processor } from "../processor/processor.ts"
+import { messageOf } from "../processor/instructions.ts"
 import { projectRegisters } from "../processor/registers.ts"
 import type { Port } from "../world/port.ts"
+import type { Signature } from "../tape/sign.ts"
 import { isKeyName, signatureOf, verifySignature } from "../tape/sign.ts"
 import type { Roster } from "../world/peer.ts"
-import { PEERS_REGISTER, rosterTree, speakerOf } from "../world/peer.ts"
+import { mountRoster, speakerOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, placeAttachments } from "../world/disk.ts"
 import type { WatchableTape } from "./watch.ts"
@@ -184,10 +186,6 @@ const mailOf = (body: Body): Readonly<{ to: string; from: string; bundle: Hash }
   return typeof to === "string" && typeof from === "string" && isCanonicalAddress(bundle) ? { to, from, bundle } : undefined
 }
 
-/** Trace-bearing kinds: what the conversation page shows. Standing data
- * and byte-plane records stay off — the closure door reads them by root. */
-const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
-
 /** The one cap over a JSON body — both record doors read it. */
 const JSON_CAP = 1_000_000
 
@@ -195,6 +193,9 @@ export const serve = (deps: ServerDeps): Server => {
   const { processor, port, tape, bytes, model } = deps
   const extra = deps.origins ?? []
   const roster: () => Roster = deps.roster ?? (() => ({}))
+  /** The most bytes one poured payload may carry — the blob door and the
+   * landing verb read one cap. */
+  const blobCap = deps.blobCap ?? 1_073_741_824
   const sockets = new Set<WebSocket>()
 
   const broadcast = (notice: Notice): void => {
@@ -228,12 +229,11 @@ export const serve = (deps: ServerDeps): Server => {
    * deliver_block_unknown against a stale ring, then load read
    * name_unknown once, and it gave up). An unchanged partition appends
    * nothing; a door without a partition places without remounting. */
-  const placeAndRemount = (read: BlockReader, drafts: readonly Draft[]): void => {
+  const placeAndRemount = (read: BlockReader, inputs: readonly Content[]): void => {
     if (deps.computer === undefined) return
-    for (const draft of drafts) {
-      if (draft.body.kind !== "input") continue
+    for (const content of inputs) {
       try {
-        placeAttachments(read, bytes, deps.computer, draft.body.content)
+        placeAttachments(read, bytes, deps.computer, content)
       } catch (error) {
         log.warn("attachment_not_placed", { hint: String(error).slice(0, 120) })
       }
@@ -243,11 +243,24 @@ export const serve = (deps: ServerDeps): Server => {
     port.land(partition)
     processor.writeRegisters([{ name: DISK_REGISTER, block: root }])
     // …and the roster partition, as the file stands now
-    if (deps.roster !== undefined) {
-      const known = rosterTree(roster())
-      port.land(known.drafts)
-      processor.writeRegisters([{ name: PEERS_REGISTER, block: known.root }])
+    if (deps.roster !== undefined) mountRoster(processor, port, roster())
+  }
+
+  /** THE PRICE OF A WRITE IS A RELATION (§8), one spelling for the landing
+   * verb and the mailbox: a signed root is admitted under a name the
+   * roster holds and a signature that verifies over the root's address —
+   * anything else is the refusal, and only the diary sees it (a refusal
+   * leaves no tape record). */
+  const refusalOf = (signed: Signature): Readonly<{ code: string; hint: string }> | undefined => {
+    if (roster()[signed.key] === undefined) {
+      log.warn("peer_unknown", { peer: signed.key.slice(0, 24) })
+      return { code: "peer_unknown", hint: "this door knows no such machine — the roster (peers.json beside the tape) lists the names it admits" }
     }
+    if (!verifySignature(signed)) {
+      log.warn("peer_signature_invalid", { peer: signed.key.slice(0, 24) })
+      return { code: "peer_signature_invalid", hint: "the signature does not cover the root's address — sign the root you send" }
+    }
+    return undefined
   }
 
   /** A closed trace takes no input (§8) — the door's one teaching of the
@@ -332,7 +345,7 @@ export const serve = (deps: ServerDeps): Server => {
       try {
         bundle = await openBundle(req as AsyncIterable<Uint8Array>, JSON_CAP)
       } catch (error) {
-        fault(res, 400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error).slice(0, 200)} — POST /closure takes a bundle: record lines (leaves before roots), an empty line, then payloads led by their addresses; nothing landed`)
+        fault(res, 400, "bundle_undecodable", `${messageOf(error).slice(0, 200)} — POST /closure takes a bundle: record lines (leaves before roots), an empty line, then payloads led by their addresses; nothing landed`)
         return
       }
       const drafts: Draft[] = [...bundle.records]
@@ -344,17 +357,10 @@ export const serve = (deps: ServerDeps): Server => {
       }
       const top = drafts[roots[0] as number] as Draft
       const signed = signatureOf(top.body)
-      if (signed !== undefined) {
-        if (roster()[signed.key] === undefined) {
-          log.warn("peer_unknown", { peer: signed.key.slice(0, 24) }) // a refusal leaves no tape record — only the diary sees it
-          fault(res, 403, "peer_unknown", "this door knows no such machine — the roster (peers.json beside the tape) lists the names it admits")
-          return
-        }
-        if (!verifySignature(signed)) {
-          log.warn("peer_signature_invalid", { peer: signed.key.slice(0, 24) })
-          fault(res, 403, "peer_signature_invalid", "the signature does not cover the root's address — sign the root you send")
-          return
-        }
+      const refused = signed === undefined ? undefined : refusalOf(signed)
+      if (refused !== undefined) {
+        fault(res, 403, refused.code, refused.hint)
+        return
       }
       // the bundle's own records read beside the tape's: the attachment
       // law reads a tree's leaves that land in this very bundle
@@ -410,11 +416,10 @@ export const serve = (deps: ServerDeps): Server => {
       // decide, and they must agree — before any record lands; a payload
       // past the cap or off its address refuses the bundle whole (what
       // poured stands on the plane under its own true address, harmless)
-      const cap = deps.blobCap ?? 1_073_741_824
       try {
         for await (const payload of bundle.payloads()) {
-          if (payload.size > cap) {
-            fault(res, 413, "blob_over_cap", `payload ${payload.blob} claims ${payload.size} bytes; the plane's cap is ${cap} — nothing landed`)
+          if (payload.size > blobCap) {
+            fault(res, 413, "blob_over_cap", `payload ${payload.blob} claims ${payload.size} bytes; the plane's cap is ${blobCap} — nothing landed`)
             return
           }
           const minted = await bytes.pour(payload.bytes)
@@ -424,13 +429,13 @@ export const serve = (deps: ServerDeps): Server => {
           }
         }
       } catch (error) {
-        fault(res, 400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error).slice(0, 200)} — nothing landed`)
+        fault(res, 400, "bundle_undecodable", `${messageOf(error).slice(0, 200)} — nothing landed`)
         return
       }
       // a peer's word places its named blocks in the workspace and the
       // ring remounts BEFORE the word wakes the machine — the attachment
       // law, whichever door the input came through
-      placeAndRemount(readAny, drafts)
+      placeAndRemount(readAny, drafts.flatMap((draft) => (draft.body.kind === "input" ? [draft.body.content] : [])))
       // a repeat of a landed bundle is the same records: the tape collapses
       // identical content, so delivery is idempotent with no ledger at the door
       const landed = port.land(drafts)
@@ -486,7 +491,7 @@ export const serve = (deps: ServerDeps): Server => {
       try {
         bundle = await openBundle(parse as AsyncIterable<Uint8Array>, JSON_CAP)
       } catch (error) {
-        await refuse(400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error).slice(0, 200)} — a letter is a bundle; nothing held`)
+        await refuse(400, "bundle_undecodable", `${messageOf(error).slice(0, 200)} — a letter is a bundle; nothing held`)
         return
       }
       const roots = rootsOf(bundle.records)
@@ -496,14 +501,9 @@ export const serve = (deps: ServerDeps): Server => {
         await refuse(403, "mail_unsigned", "a letter is a bundle signed at its root — sign the root you leave")
         return
       }
-      if (roster()[signed.key] === undefined) {
-        log.warn("peer_unknown", { peer: signed.key.slice(0, 24) })
-        await refuse(403, "peer_unknown", "this door knows no such machine — the roster (peers.json beside the tape) lists the names it admits")
-        return
-      }
-      if (!verifySignature(signed)) {
-        log.warn("peer_signature_invalid", { peer: signed.key.slice(0, 24) })
-        await refuse(403, "peer_signature_invalid", "the signature does not cover the root's address — sign the root you leave")
+      const refused = refusalOf(signed)
+      if (refused !== undefined) {
+        await refuse(403, refused.code, refused.hint)
         return
       }
       // the rest of the letter flows through: the payloads are the
@@ -511,14 +511,14 @@ export const serve = (deps: ServerDeps): Server => {
       try {
         for await (const payload of bundle.payloads()) for await (const _chunk of payload.bytes) void _chunk
       } catch (error) {
-        await refuse(400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error).slice(0, 200)} — nothing held`)
+        await refuse(400, "bundle_undecodable", `${messageOf(error).slice(0, 200)} — nothing held`)
         return
       }
       let key: Hash
       try {
         key = await poured
       } catch (error) {
-        fault(res, 400, "mail_torn", `the letter's bytes did not arrive whole: ${String(error instanceof Error ? error.message : error).slice(0, 120)}`)
+        fault(res, 400, "mail_torn", `the letter's bytes did not arrive whole: ${messageOf(error).slice(0, 120)}`)
         return
       }
       const descriptor = draftOf({ kind: "bytes", blob: key, mediaType: BUNDLE_TYPE, size }, "world")
@@ -579,9 +579,8 @@ export const serve = (deps: ServerDeps): Server => {
       const held = reach(processor.read, root as never)
       const records: Draft[] = []
       for (const hash of tape.scan()) {
-        if (!held.has(hash)) continue
-        const block = processor.read(hash)
-        if (block !== undefined) records.push({ parents: block.parents, body: block.body, provenance: block.provenance })
+        const block = held.has(hash) ? processor.read(hash) : undefined
+        if (block !== undefined) records.push(block) // a block is its draft plus the minted id; the serializer reads the draft alone
       }
       res.writeHead(200, { "content-type": BUNDLE_TYPE, "cache-control": "no-store", "access-control-allow-origin": "*" })
       for await (const chunk of bundleOf(records, bytes)) {
@@ -644,7 +643,7 @@ export const serve = (deps: ServerDeps): Server => {
       // an attachment IS a workspace file from the moment it arrives, and
       // the ring already shows it — placed and remounted BEFORE the
       // delivery wakes the machine
-      placeAndRemount(processor.read, [{ parents: [], body: { kind: "input", content }, provenance: "world" }])
+      placeAndRemount(processor.read, [content])
       port.deliver(content)
       log.info("send", {})
       answer(res, 202, { enqueued: true })
@@ -661,12 +660,11 @@ export const serve = (deps: ServerDeps): Server => {
         fault(res, 400, "blob_invalid", "POST /blob with the payload as the raw body and its media type in content-type")
         return
       }
-      const cap = deps.blobCap ?? 1_073_741_824
       let size = 0
       const counted = async function* (): AsyncIterable<Uint8Array> {
         for await (const chunk of req) {
           size += (chunk as Buffer).length
-          if (size > cap) throw new Error("blob_over_cap")
+          if (size > blobCap) throw new Error("blob_over_cap")
           yield new Uint8Array(chunk as Buffer)
         }
       }
@@ -675,7 +673,7 @@ export const serve = (deps: ServerDeps): Server => {
         blob = await bytes.pour(counted())
       } catch (error) {
         if (error instanceof Error && error.message === "blob_over_cap") {
-          fault(res, 413, "blob_over_cap", `the payload exceeds the plane's cap of ${cap} bytes`)
+          fault(res, 413, "blob_over_cap", `the payload exceeds the plane's cap of ${blobCap} bytes`)
           return
         }
         throw error

@@ -57,6 +57,12 @@ export type Block = Readonly<{
   provenance: Provenance
 }>
 
+/** The trace-bearing kinds, one spelling (§3, §8): what the door's page
+ * shows, and what never travels to another machine — a trace record
+ * enters a tape only through its own gesture; standing data and
+ * descriptors are the exchangeable rest. */
+export const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
+
 /** A block before the tape mints its identity — the same shape, minus id. */
 export type Draft = Omit<Block, "id">
 

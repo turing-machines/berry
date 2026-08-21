@@ -4,7 +4,8 @@ import type { Hash } from "./tape/hash.ts"
 import type { Block } from "./tape/block.ts"
 import { idOf, manifestOf } from "./tape/block.ts"
 import { decodeBundle, encodeBundle } from "./tape/bundle.ts"
-import { treeDrafts, readTree } from "./world/tree.ts"
+import { placeBlock } from "./world/disk.ts"
+import { treeDrafts } from "./world/tree.ts"
 import { die, flagOf } from "./infra/cli.ts"
 
 /**
@@ -50,30 +51,22 @@ if (verb === "land") {
   const { records, payloads } = await decodeBundle(new Uint8Array(await page.arrayBuffer()))
   const byId = new Map<string, Block>(records.map((draft) => [idOf(draft) as string, { id: idOf(draft), ...draft }]))
   const read = (hash: Hash): Block | undefined => byId.get(hash as string)
-  const files = readTree(read, root as Hash)
-  for (const [path, text] of Object.entries(files)) {
-    const target = join(out as string, path)
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, text, "utf8")
-  }
-  // a payload in the tree is a file too — written where its descriptor stands
+  const tree = read(root as Hash)
+  if (tree === undefined || manifestOf(tree.body) === undefined) die(`read: ${root} is not a tree record — a tree carries a json part { tree: { name: address } }`)
+  // the tree lands as a folder — the one law a named tree lands by at any
+  // door (world/disk.ts): leaves and payloads as files, subtrees as folders
   let written = 0
-  const walk = (at: Hash, prefix: string): void => {
-    for (const [name, address] of Object.entries(manifestOf(read(at)?.body ?? { kind: "data", content: [] }) ?? {})) {
-      const child = read(address as Hash)
-      const path = prefix === "" ? name : `${prefix}/${name}`
-      if (child === undefined) continue
-      if (manifestOf(child.body) !== undefined) walk(address as Hash, path)
-      else if (child.body.kind === "bytes" && payloads[child.body.blob as string] !== undefined) {
-        const target = join(out as string, path)
-        mkdirSync(dirname(target), { recursive: true })
-        writeFileSync(target, payloads[child.body.blob as string] as Uint8Array)
-        written += 1
-      }
-    }
+  const plane = { has: (blob: Hash) => payloads[blob as string] !== undefined, read: (blob: Hash) => payloads[blob as string] as Uint8Array }
+  const folder = {
+    place: (name: string, bytes: Uint8Array): void => {
+      const target = join(out as string, name)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, bytes)
+      written += 1
+    },
   }
-  walk(root as Hash, "")
-  console.log(`read ${Object.keys(files).length} text files and ${written} payloads from ${root} into ${out}`)
+  placeBlock(read, plane, folder, "", tree as Block)
+  console.log(`read ${written} files from ${root} into ${out}`)
 } else {
   die("usage: closure.ts land <dir> | closure.ts read <root> <outDir>")
 }
