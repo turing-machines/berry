@@ -32,8 +32,9 @@ never atoms of the machine.
   its loop), the loop (`loop.ts` — the agent loop: it looks and steps,
   preempts past the slice, answers the page fault, backs off the carrier,
   reschedules on a wake; it drives the datapath through its operations
-  alone), the policy (`policy.ts` — the supervisor's decisions installed by
-  the composition: the slice, the idle act, the backoff, the diagnostics tap),
+  alone), the policy (`policy.ts` — installed by the composition: the
+  supervisor's decisions — the slice, the idle act, the backoff — and its
+  ear, the telemetry),
   the architectural state (`state.ts`) and the exceptions (`exceptions.ts`
   — the write conflict, the page fault, the interrupt)
 - `monitor/` — the resident software over the processor (§13): the switch

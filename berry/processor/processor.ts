@@ -68,14 +68,14 @@ export class Processor {
     // THE TAPE ACTIVATES (§6, §12.5): over a watchable tape the processor
     // takes its look from every committed write — deferred a microtask so a
     // multi-record act commits whole before the loop looks; a drain
-    // that throws reports through the tap. No writer, no route, no
+    // that throws reports through the telemetry. No writer, no route, no
     // composition remembers to wake the machine: the wire is the
     // construction. Over a bare tape (a test's, the kit's) the machine is
     // driven by hand.
     if ("watch" in tape) {
       ;(tape as Pick<WatchableTape, "watch">).watch(() => {
         queueMicrotask(() => {
-          this.drain().catch((error: unknown) => policy.tap?.("drain_failed", { hint: String(error).slice(0, 300) }))
+          this.drain().catch((error: unknown) => policy.telemetry?.("drain_failed", { hint: String(error).slice(0, 300) }))
         })
       })
     }

@@ -243,16 +243,16 @@ const model = switchboard({ register: () => processor.state().registers.model, r
 // …and a turn a peer's message woke that idles without answering returns
 // to that peer — the same pending work over the federation edge (world/peer.ts)
 // THE POLICY (§6, §13; processor/policy.ts): the supervisor's slice, the
-// idle acts (the monitor's return, the peer's reply) and the diagnostics
-// tap — installed into the processor by the composition, the way OS/360
-// installed its vectors and timer values. The tap fans out: the log hears
+// idle acts (the monitor's return, the peer's reply) and its ear, the
+// telemetry — installed into the processor by the composition, the way OS/360
+// installed its vectors and timer values. The telemetry fans out: the log hears
 // every fault (a drain that threw at fault level, the rest as warnings) and
 // the transient carries it to whoever watches — a carrier backoff is what
 // the machine is doing now
 processor = new Processor(tape, model, table, {
   budget,
   idle: idleHooks(peerReply(peerDeps), monitorReturn),
-  tap: (fault, detail) => {
+  telemetry: (fault, detail) => {
     ;(fault === "drain_failed" ? log.fault : log.warn)(fault, detail)
     stream.emit({ kind: "fault", fault, detail })
   },

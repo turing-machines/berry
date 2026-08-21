@@ -723,7 +723,7 @@ test("control rides the code — resident tools carry their wire beside the hand
 test("the machine check: a failed carrier backs off and retries — the tape stays clean of transport noise", async () => {
   const tape = new MemoryTape()
   let calls = 0
-  const taps: string[] = []
+  const heard: string[] = []
   const flaky: Model = {
     complete: async () => {
       calls += 1
@@ -731,12 +731,12 @@ test("the machine check: a failed carrier backs off and retries — the tape sta
       return { stop: "halt", content: [{ kind: "text", text: "through" }] }
     },
   }
-  const processor = new Processor(tape, flaky, TRAP_TABLE, { backoffMs: 5, tap: (fault) => taps.push(fault) })
+  const processor = new Processor(tape, flaky, TRAP_TABLE, { backoffMs: 5, telemetry: (fault) => heard.push(fault) })
   const port = new Port(processor)
   port.deliver("go")
   await processor.drain()
   assert.equal(calls, 3) // two refusals, one served cycle
-  assert.deepEqual(taps, ["carrier_fault", "carrier_fault"]) // the log heard both
+  assert.deepEqual(heard, ["carrier_fault", "carrier_fault"]) // the log heard both
   // the tape carries ONE output and no trace of the transport noise
   let outputs = 0
   for (const hash of tape.scan()) {
@@ -844,7 +844,7 @@ test("the console interrupt reaches a RUNNING handler — busy shows the held tr
 
 test("the console interrupt aborts the in-flight completion — the turn discards without a carrier backoff", async () => {
   const tape = new MemoryTape()
-  const taps: string[] = []
+  const heard: string[] = []
   let calls = 0
   const model: Model = {
     complete: (_context, signal) =>
@@ -858,7 +858,7 @@ test("the console interrupt aborts the in-flight completion — the turn discard
         signal?.addEventListener("abort", () => reject(new Error("aborted")))
       }),
   }
-  const processor = new Processor(tape, model, TRAP_TABLE, { backoffMs: 5, tap: (fault) => taps.push(fault) })
+  const processor = new Processor(tape, model, TRAP_TABLE, { backoffMs: 5, telemetry: (fault) => heard.push(fault) })
   const port = new Port(processor)
   port.deliver("hang on this one")
   const settling = processor.drain()
@@ -866,7 +866,7 @@ test("the console interrupt aborts the in-flight completion — the turn discard
   assert.equal(port.interrupt(), true)
   await settling
   // the hung turn died as an interrupt, never as a carrier fault
-  assert.deepEqual(taps, ["turn_interrupted"])
+  assert.deepEqual(heard, ["turn_interrupted"])
   const tip = processor.read(processor.state().chain.tip as Hash)
   assert.match(JSON.stringify(tip?.body), /operator_interrupt/)
   assert.equal(processor.runnable(processor.state()), false)

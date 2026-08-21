@@ -161,7 +161,8 @@ freezes is the framing and these extension rules, never the field count.
 
 ```
 compile   fold the chain from tip down to its base (or `after`) → context
-          (pure, byte-deterministic given the registers: this is microcode)
+          (pure, byte-deterministic given the registers: this is microcode —
+          the era's context engineering, mechanized)
 complete  one pass of the model — the cycle's only designed stochasticity
 append    the output goes onto the tape; memory assigns the address
 tip:=hash the instruction pointer is the result of the write, not an increment;
@@ -173,12 +174,19 @@ The stop vocabulary is **conceptual**: the set of stop causes is fixed; vendor
 dialects are absorbed by adapters, which map them into the tape's canonical
 notations:
 
-| Concept | Machine semantics | Tape notation |
-|---|---|---|
-| halt | the stream itself said "no more work" — the machine goes idle; only a foreign write activates it | `halt` |
-| trap | a synchronous service request from within the stream: the machine stops, the privileged layer executes by the table, resumption carries the result on the tape | `trap` |
-| watchdog | an external counter expired — the model knows nothing of it *at the cut*; the trace tells it after, on the next compile | `watchdog` |
-| policy interrupt | a stop by policy — recorded like everything else | `policy` |
+| Concept | Machine semantics | Tape notation | The era's wire, absorbed at adapters |
+|---|---|---|---|
+| halt | the stream itself said "no more work" — the machine goes idle; only a foreign write activates it | `halt` | `stop` · `end_turn` |
+| trap | a synchronous service request from within the stream: the machine stops, the privileged layer executes by the table, resumption carries the result on the tape | `trap` | `tool_calls` · `tool_use` |
+| watchdog | an external counter expired — the model knows nothing of it *at the cut*; the trace tells it after, on the next compile | `watchdog` | `length` · `max_tokens`; the supervisor's cut is the era's turn limit — there an exception that dies with the run, here a record |
+| policy interrupt | a stop by policy — recorded like everything else | `policy` | `content_filter` · `refusal` |
+
+The vocabulary is the minimal closure of the era's stop reasons: the four
+concepts cover the wire's words exactly, and where the era cuts without a
+record — its turn limit raises an exception and the run dies with it — the
+tape records the cut and the model reads it on the next compile. The
+compiled context speaks the same canonical tongue: its `result` role is the
+era's `tool_result`, and the adapter renders the dialect.
 
 Faults are precise: every fault names the violated law and the fix at the
 point of failure, and is recorded. A faulted turn does not drain the pending work: the
@@ -193,7 +201,10 @@ only at the tip of the tape; replay is a theorem, not an engine feature.
 
 The machine's formal shape: one tape, one chain, one register file, one finite
 control. The **chain** is the recorded trace: outputs and results linked along
-`parents[0]`; the first output is its base. The **registers** are the
+`parents[0]`; the first output is its base. In the era's words the chain is
+the transcript — a session is a growing transcript — and, exported across
+harnesses, a trajectory; the window the compile walks (the tip back to
+`after`) is the era's context window. The **registers** are the
 processor's own state — what a cycle is configured by, never a derivation of the
 medium. There is no second carrier of chain state: the tip, the terminal and
 the queue fold out of the tape; there is no persistent carrier of register
@@ -274,7 +285,7 @@ memory-resident — it lives beside the control registers because it dies with t
 so writing it is lawfully an instruction (MIPS's software-managed TLB,
 never Intel's store-into-memory). The mask alone is NOT this blob store: its
 operand is a set, not an address, and its law is monotone narrowing
-(S/360 STNSM: store-then-AND) — so `mask` is its own instruction, and an
+(S/370 STNSM: store-then-AND) — so `mask` is its own instruction, and an
 overloaded slot is unrepresentable in the wire.
 
 **The register file derives from nothing.** A fold that restored the
@@ -331,7 +342,7 @@ machine with no pending work is inactive, and this is visible.
 fails or hangs produces no completion, so nothing commits on the tape —
 transport noise never pollutes the record; the loop retries with a
 doubling backoff to a cap, a served cycle resets it, and the log hears
-the why through the composition's tap. The page fault: a model that
+the why through the composition's telemetry. The page fault: a model that
 refuses the compiled context as larger than its window raises the one
 typed fault at the vendor boundary — only the model knows its tokenizer —
 and the loop answers with the window truncation: `after` advances to the
@@ -524,8 +535,8 @@ start (the request on the wire and no token yet — the pre-flow window,
 the one stretch the tape cannot tell from idle), words as they come, the
 volume of reasoning while no words come, the end, the cut (model/model.ts);
 the loop's word on a pass that could not run — a carrier backoff, the
-interrupt — rides the same channel (the composition fans the diagnostics
-tap into it). The endpoint forwards it (`GET /stream`, server-sent
+interrupt — rides the same channel (the composition fans the telemetry
+into it). The endpoint forwards it (`GET /stream`, server-sent
 events) tagged with the tip the cycle stands on, and a reader draws it
 as a ghost and REPLACES it with the record the tape notification brings — the
 tape is the one truth, the transient is what it cannot see, like the

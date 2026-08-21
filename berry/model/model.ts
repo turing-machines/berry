@@ -51,7 +51,7 @@ export type StreamEvent =
   /** The loop's word on a pass that could not run or was cut — a carrier
    * backoff, the operator's interrupt, an irreducible overflow: nothing
    * commits, and the watch hears why (the composition fans the loop's
-   * diagnostics tap into the transient). */
+   * telemetry into the transient). */
   | Readonly<{ kind: "fault"; fault: string; detail: Readonly<{ [key: string]: Json }> }>
 
 export type Listener = (event: StreamEvent) => void

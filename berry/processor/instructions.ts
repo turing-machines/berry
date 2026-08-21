@@ -123,7 +123,7 @@ const bind: Handler = ({ read, registers, args }) => {
   }
 }
 
-/** mask: narrow the PSW — the one monotone write (S/360 STNSM's road:
+/** mask: narrow the PSW — the one monotone write (S/370 STNSM's road:
  * store-then-AND). The operand is a set of instruction names, never an
  * address — which is why the mask is its own instruction and not a bind.
  * It only ever narrows, and it never loses `bind` (§7): lockout is

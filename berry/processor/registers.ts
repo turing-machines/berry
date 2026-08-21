@@ -9,7 +9,7 @@ import type { Name } from "../tape/block.ts"
  * medium's — the tape carries content, the registers carry configuration.
  *
  * Three parts, three laws: the CONTROL REGISTERS (`system`, `model`,
- * `after` — S/360 LCTL's road: each holds one block address and answers
+ * `after` — S/370 LCTL's road: each holds one block address and answers
  * name resolution), the MASK (`tools` — the PSW's system mask: instruction
  * names, narrowing only), and the BINDINGS (the translation table: free
  * names → addresses).

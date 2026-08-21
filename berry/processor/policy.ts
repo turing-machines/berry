@@ -5,14 +5,14 @@ import type { Chain } from "./chain.ts"
 import type { Registers, RegisterWrite } from "./registers.ts"
 
 /**
- * THE POLICY (§6, §13; Hydra 1975: policy apart from mechanism) — the
- * supervisor's decisions at the processor's points of choice, installed
- * into the processor by the composition the way OS/360 installed its
- * vectors and timer values into the machine: the slice (STIMER — how many
+ * THE POLICY (§6, §13; Hydra 1975: policy apart from mechanism) — what
+ * the composition installs into the processor, the way OS/360 installed
+ * its vectors and timer values into the machine: the supervisor's
+ * decisions at the points of choice — the slice (STIMER — how many
  * cycles a turn may spend before the supervisor preempts it), the idle
  * act (the end-of-task exit routine — what runs when nothing is runnable),
- * the backoff (how the machine retries a carrier that failed), the
- * diagnostics tap (where the faults the tape must not carry are heard).
+ * the backoff (how the machine retries a carrier that failed) — and its
+ * ear, the telemetry (where the faults the tape must not carry are heard).
  * The MECHANISM stays the processor's: the loop that looks and steps,
  * the preemption it commits, the page fault it answers by truncating the
  * window, the wake the tape's append gives it. A processor
@@ -42,10 +42,12 @@ export const idleHooks =
     return undefined
   }
 
-/** The diagnostics tap: what the tape must not carry (transport noise,
+/** The telemetry (the era's word — the SDKs' trace processors, OTel's
+ * GenAI spans): what the tape must not carry (transport noise,
  * irreducible faults, a drain that threw) still reaches the log — the
- * composition hands a logger here, and may fan it into the transient. */
-export type Tap = (fault: string, detail: { readonly [key: string]: Json }) => void
+ * composition hands a logger here, and may fan it into the transient.
+ * Never a decision: the supervisor's ear, not its choice. */
+export type Telemetry = (fault: string, detail: { readonly [key: string]: Json }) => void
 
 export type Policy = Readonly<{
   /** The supervisor's slice (§13, 1964): the most cycles one turn may
@@ -53,7 +55,7 @@ export type Policy = Readonly<{
   budget?: number
   /** The idle act — the monitor's, the world's, or none. */
   idle?: IdleHook
-  tap?: Tap
+  telemetry?: Telemetry
   /** The carrier backoff's floor (the legacy failure ladder's redo rung):
    * doubles to a cap, resets on a served cycle (default 1000 ms). */
   backoffMs?: number

@@ -141,7 +141,7 @@ export class Loop {
           // the console interrupt: the operator pulled the wire — the
           // turn is discarded, the next look reads the watchdog the port committed
           if (error instanceof TurnAborted) {
-            this.policy.tap?.("turn_interrupted", {})
+            this.policy.telemetry?.("turn_interrupted", {})
             continue
           }
           // the page fault: answered with the window truncation; an
@@ -152,7 +152,7 @@ export class Loop {
           // exists, so nothing commits on the tape (transport noise never
           // pollutes the record); the machine always runs — the retry
           // backs off to a cap and the log says why
-          this.policy.tap?.(error instanceof ContextOverflow ? "context_overflow_irreducible" : "carrier_fault", {
+          this.policy.telemetry?.(error instanceof ContextOverflow ? "context_overflow_irreducible" : "carrier_fault", {
             hint: String(error).slice(0, 200),
             backoffMs: this.backoff,
           })
