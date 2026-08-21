@@ -284,7 +284,7 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
             returned: chain.tip as string,
             idled: idOf(idled) as string,
             restored: saved as string,
-            note: "the called context went idle without switching back; the monitor returned control — the words riding this input are only an excerpt of its last output (an ellipsis marks a cut): the full text already stands in your window and `returned` names its block, so nothing needs re-entering to finish; `caller` names its saved image (switch { to: \"caller\" } re-enters it for further work)",
+            note: "the called context went idle without switching back; the monitor returned control — the words riding this input are only an excerpt of its last output (an ellipsis marks a cut): the full text already stands in your window and `returned` names its block, so nothing needs re-entering to finish. The window is YOURS alone — whoever asked reads only the words you write next, so deliver the answer itself, never a pointer to it. `caller` names its saved image (switch { to: \"caller\" } re-enters it for further work)",
           },
         },
         ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.length > EXCERPT_CHARS ? `${lastWord.slice(0, EXCERPT_CHARS)}…` : lastWord }]),
