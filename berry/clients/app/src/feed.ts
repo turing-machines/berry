@@ -37,7 +37,23 @@ export type FeedItem =
     }>
   | { kind: "card"; id: string; context: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   /** `busy` draws the spinner beside the label — the activity in flight. */
-  | Readonly<{ kind: "chip"; id: string; context: string; label: string; busy?: boolean }>
+  | Readonly<{
+      kind: "chip"
+      id: string
+      context: string
+      label: string
+      busy?: boolean
+      /** A context HANDLE: the seam where this context was entered — the
+       * collapsed document folds the whole stretch behind this chip
+       * (NLS's collapse, the debugger's step-over), and a tap opens the
+       * context's own pane. `key` is the entered context, `target` the
+       * model's own word for it. */
+      enter?: Readonly<{ key: string; target: string }>
+      /** The seam where a context's stretch ended (its return) — the key
+       * of the context that idled; folds into its handle in the
+       * collapsed document. */
+      exit?: string
+    }>
   /** The typographic break between two of the machine's answers that
    * stand with nothing between them — the assistant's words are the
    * document, flat on the ground, so two answers in a row would read as
@@ -154,13 +170,16 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   for (const block of page.trace) {
     const body = block.body
     if (body.kind === "input") {
+      const prior = current
       const entered = boundaries[block.id]
       if (entered !== undefined) current = keyOf(entered) // the return's input is the restored context's own
       // the return program's word is chrome, never the document: its
       // excerpt duplicates the guest's own bubble above and its json is
-      // the monitor's ride — one chip marks the boundary back
+      // the monitor's ride — one chip marks the boundary back; `exit`
+      // names the context that idled, so the collapsed document folds
+      // the chip into that context's handle
       if (block.provenance === "monitor" && typeof recordOfContent(body.content)?.["returned"] === "string") {
-        out.push({ kind: "chip", id: block.id, context: current, label: "context returned", ...(queued.has(block.id) ? { busy: true } : {}) })
+        out.push({ kind: "chip", id: block.id, context: current, label: "context returned", exit: prior, ...(queued.has(block.id) ? { busy: true } : {}) })
         continue
       }
       // the operator's post is chrome too: one chip names the act — the
@@ -266,7 +285,16 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           const switched = recordOfContent(body.content)?.["switched"]
           const label = target !== "" ? target : typeof switched === "string" ? shortName(switched) : "context"
           const held = out.indexOf(card)
-          if (held >= 0) out[held] = { kind: "chip", id: card.id, context: card.context, label: `context → ${label}` }
+          const entered = boundaries[block.id]
+          if (held >= 0) {
+            out[held] = {
+              kind: "chip",
+              id: card.id,
+              context: card.context,
+              label: `context → ${label}`,
+              ...(entered === undefined ? {} : { enter: { key: keyOf(entered), target: label } }),
+            }
+          }
         }
       } else {
         out.push({ kind: "chip", id: block.id, context: current, label: fault === undefined ? "result" : `result · ${fault}` })
@@ -287,3 +315,39 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   }
   return separated
 }
+
+/**
+ * THE COLLAPSED DOCUMENT — one context's thread, the call tree's reading
+ * of the one chain (NLS's collapse, 1968; the debugger's step-over; the
+ * era's threads): the context's own items stand, a child's whole stretch
+ * folds behind its handle — the entering seam, rewritten with the
+ * summary (the record count off the attribution, the state and mail off
+ * the table, the spinner when the child holds the machine and it runs)
+ * — and the child's return seam folds into the same handle. A return
+ * seam whose context IS this view's own stays (an unattributed page
+ * keeps its flat reading). Presentation, never the truth: the flat
+ * record in tape order stands one toggle away.
+ */
+export const collapsedFeed = (
+  feed: readonly FeedItem[],
+  key: string,
+  processes: readonly Readonly<{ spawn?: string; state: string; mail: number }>[],
+  busy: boolean,
+): readonly FeedItem[] =>
+  feed.flatMap((item): readonly FeedItem[] => {
+    if (item.context !== key) return []
+    if (item.kind !== "chip") return [item]
+    if (item.exit !== undefined && item.exit !== key) return [] // folds into its handle
+    if (item.enter === undefined) return [item]
+    const child = item.enter.key
+    const count = feed.filter((held) => held.context === child).length
+    const row = processes.find((held) => (held.spawn ?? "base") === child)
+    const running = row?.state === "current"
+    const label = [
+      item.enter.target,
+      `${count} record${count === 1 ? "" : "s"}`,
+      ...(row === undefined ? [] : [row.state]),
+      ...(row !== undefined && row.mail > 0 ? [`mail ${row.mail}`] : []),
+    ].join(" · ")
+    return [{ ...item, label, ...(running && busy ? { busy: true } : {}) }]
+  })

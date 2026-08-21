@@ -52,12 +52,15 @@ export default function App() {
   const [ui, setUi] = useState<UiState>(loadUiState)
   const [container, setContainer] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  // THE VIEW — the context lens over the feed (MVC: a projection, the
-  // truth stays one): set by a tap on a process row, released by a
-  // second tap or the bar's ✕. The eye's own moment — React state, never
-  // ui-state: a persisted lens could outlive its context and lie.
-  const [view, setView] = useState<Readonly<{ key: string; label: string }>>()
-  const pickView = useCallback((key: string, label: string) => setView((prior) => (prior?.key === key ? undefined : { key, label })), [])
+  // THE CONTEXT PANE opener — a handle chip in the document and a
+  // process row in the panel are the same act (the era's threads beside
+  // the document; the shell's law holds: contextual content never takes
+  // the document away). Tapping the open context's own key closes it.
+  const openContext = useCallback(
+    (key: string, label: string) =>
+      setUi((prior) => (prior.pane?.kind === "context" && prior.pane.key === key && prior.aux.open ? withoutPane(prior) : withPane(prior, { kind: "context", key, label }))),
+    [],
+  )
   const narrow = container > 0 && container < NARROW_BREAKPOINT
   const serverUrl = ui.server === "" ? DEFAULT_URL : ui.server
   const machine = useMachine(serverUrl)
@@ -107,7 +110,6 @@ export default function App() {
   useEffect(() => {
     if (machineId === undefined || machineId === "" || machineId === ui.machineId) return
     if (ui.machineId !== "") draftStore.flush("")
-    setView(undefined) // the lens references the dead line's contexts
     setUi((prior) => rebindMachine(prior, machineId))
   }, [machineId, ui.machineId])
 
@@ -137,6 +139,10 @@ export default function App() {
   const stateOpen = auxOpen && pane?.kind === "state"
 
   const openDock = (content: PaneJson): void => setUi((prior) => withPane(prior, content))
+  // one media opener for the document and the context pane alike:
+  // different content takes the slot
+  const mediaDock = (entries: readonly AttachmentEntry[], index: number): void =>
+    openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
   // closing REMOVES the content from the view, never hides it (ui-state
   // states the law): the legacy's one-mount law served webview guests
   // this client does not host, so here silence is the ✕'s own meaning
@@ -149,9 +155,11 @@ export default function App() {
         machine={machine}
         onClose={closeDock}
         onIndex={(index) => setUi((prior) => (prior.pane?.kind === "media" ? { ...prior, pane: { ...prior.pane, index } } : prior))}
-        {...(view === undefined ? {} : { view: view.key })}
-        onView={pickView}
+        {...(pane?.kind === "context" ? { view: pane.key } : {})}
+        onView={openContext}
         onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
+        onContext={openContext}
+        onMedia={mediaDock}
       />
     )
 
@@ -204,15 +212,7 @@ export default function App() {
           {/* keyed by the line: a reset machine remounts the surface
               whole — the composer re-reads the (cleared) draft, the
               feed starts fresh */}
-          <ChatPane
-            key={ui.machineId}
-            machine={machine}
-            onDock={(entries: readonly AttachmentEntry[], index: number) =>
-              openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
-            }
-            {...(view === undefined ? {} : { view })}
-            onCloseView={() => setView(undefined)}
-          />
+          <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onContext={openContext} />
         </View>
         {!narrow && auxOpen && (
           <Splitter

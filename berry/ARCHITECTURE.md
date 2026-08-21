@@ -906,7 +906,14 @@ declaration, the restore road the saved image — the service's own
 discrimination) and the return's input (it enters the restored caller)
 — and rides the page beside the table, so every feed item attributes
 to its context and a glass filters one context's thread the way the
-6600's operator read one control point. The reading law: a result
+6600's operator read one control point. The default reading is the
+call tree (NLS's collapse, 1968; the debugger's step-over; the era's
+threads): a guest's whole stretch folds behind the seam that entered
+it — the handle wears the count, the state, the mail and the run's
+spinner — and opens beside the document, because the shell's own law
+holds: contextual content never takes the document away; the flat
+record in tape order stays one toggle from the eye — the fold is
+presentation, never the truth. The reading law: a result
 boundary speaks for the blocks after it (the pair is the seam), an
 input boundary from its own block on (the return's input is the
 restored context's first sight). The lens itself is the eye's own —

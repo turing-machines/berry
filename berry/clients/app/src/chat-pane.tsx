@@ -12,8 +12,7 @@ import {
 } from "react-native"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Viewer } from "./attachments.tsx"
-import type { MediaRef } from "./api.ts"
-import { buildFeed } from "./feed.ts"
+import { buildFeed, collapsedFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
@@ -36,47 +35,33 @@ const TAIL_GAP = 64
 export const ChatPane = ({
   machine,
   onDock,
-  view,
-  onCloseView,
+  onContext,
 }: {
   machine: MachineHandle
   /** wide client hands the aux dock's opener; without it the viewer serves */
   onDock?: (entries: readonly AttachmentEntry[], index: number) => void
-  /** THE VIEW (MVC: a projection over the one feed) — the context lens:
-   * items filter by their attribution key; undefined shows the whole
-   * record. The lens is the eye's own — never a record, never persisted. */
-  view?: Readonly<{ key: string; label: string }>
-  onCloseView?: () => void
+  /** open a context's pane beside the document — a handle chip's tap */
+  onContext?: (key: string, label: string) => void
 }) => {
-  const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
-  const items = useMemo(() => (view === undefined ? feed : feed.filter((held) => held.context === view.key)), [feed, view])
-  // the running context's key: the table's current row — the tail's
-  // activity belongs to it, so another context's view stays a still
-  const currentKey = machine.page?.processes[0]?.spawn ?? "base"
-  const liveView = view === undefined || view.key === currentKey
-  // the view's row off the live table: a standing image takes the
-  // operator's mail through the composer (POST /post) — always the
-  // LATEST image, so the mail follows the successors by re-read
-  const postTarget = useMemo(() => {
-    if (view === undefined) return undefined
-    const row = machine.page?.processes.find((held) => (held.spawn ?? "base") === view.key)
-    return row !== undefined && row.state !== "current" ? row.image : undefined
-  }, [machine.page, view])
-  const send = useCallback(
-    async (text: string, attachments: readonly MediaRef[]): Promise<boolean> => {
-      if (postTarget === undefined) return machine.send(text, attachments)
-      if (text === "" || attachments.length > 0) return false // mail is words alone — the image's mail is strings
-      try {
-        await machine.api.post(postTarget, text)
-        return true
-      } catch {
-        return false // the draft stands; the next page states the table's truth
-      }
-    },
-    [machine, postTarget],
-  )
-  const closed = machine.page?.status === "closed"
   const busy = machine.page?.busy === true
+  const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
+  // THE DOCUMENT (default): the base context's thread — a guest's whole
+  // stretch folds behind its handle (the call tree's reading of the one
+  // chain); THE RECORD (the toggle): the flat trace in tape order — the
+  // truth stays one tap away, because the fold is presentation, never
+  // the truth
+  const [flat, setFlat] = useState(false)
+  const document = useMemo(
+    () => (machine.page === undefined ? [] : collapsedFeed(feed, "base", machine.page.processes, machine.page.busy)),
+    [feed, machine.page],
+  )
+  const items = flat ? feed : document
+  const folded = feed.length !== document.length
+  // the running context's key: the table's current row — in the folded
+  // document a running guest spins on its handle, not at the tail
+  const currentKey = machine.page?.processes[0]?.spawn ?? "base"
+  const liveTail = flat || currentKey === "base"
+  const closed = machine.page?.status === "closed"
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
   const scroll = useRef<ScrollView>(null)
   const followsTail = useRef(true)
@@ -106,16 +91,18 @@ export const ChatPane = ({
         </Pressable>
       )}
 
-      {view !== undefined && (
-        <View style={styles.viewBar}>
+      {(flat || folded) && (
+        <Pressable
+          style={styles.viewBar}
+          role="button"
+          accessibilityLabel={flat ? "back to the document" : "show the flat record"}
+          onPress={() => setFlat((held) => !held)}
+        >
           <Text style={styles.viewLabel} numberOfLines={1}>
-            view · {view.label}
-            {liveView ? "" : postTarget === undefined ? " · suspended" : " · suspended — words post as mail"}
+            {flat ? "record · tape order — back to the document" : "document · contexts folded — show the record"}
           </Text>
-          <Pressable role="button" accessibilityLabel="close the view" onPress={onCloseView} hitSlop={8}>
-            <Ionicons name="close" size={14} color={color.inkSecondary} />
-          </Pressable>
-        </View>
+          <Ionicons name={flat ? "contract-outline" : "expand-outline"} size={14} color={color.inkSecondary} />
+        </Pressable>
       )}
 
       <View style={styles.feedHost}>
@@ -137,11 +124,18 @@ export const ChatPane = ({
             </View>
           ) : items.length === 0 ? (
             <View style={styles.empty}>
-              <Text style={styles.emptyText}>{view === undefined ? "No messages yet — say hello." : "Nothing ran under this context yet."}</Text>
+              <Text style={styles.emptyText}>No messages yet — say hello.</Text>
             </View>
           ) : (
             items.map((item) => (
-              <FeedRow key={item.id} item={item} blob={machine.api.payloadUrl} descriptors={machine.descriptors} onOpen={open} />
+              <FeedRow
+                key={item.id}
+                item={item}
+                blob={machine.api.payloadUrl}
+                descriptors={machine.descriptors}
+                onOpen={open}
+                {...(onContext === undefined ? {} : { onContext })}
+              />
             ))
           )}
           {/* THE TAIL: what the machine is doing now (activity.ts) — the
@@ -150,7 +144,7 @@ export const ChatPane = ({
               a cut withdraws it), else a spinning chip naming the phase:
               waiting for the model, thinking, running the trap's tools, a
               carrier fault and its retry */}
-          {!liveView ? null : machine.activity.kind === "answer" ? (
+          {!liveTail ? null : machine.activity.kind === "answer" ? (
             <FeedRow
               item={{ kind: "bubble", id: "activity", context: currentKey, side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
               blob={machine.api.payloadUrl}
@@ -191,7 +185,7 @@ export const ChatPane = ({
           </View>
         )}
 
-        <Composer closed={closed} busy={busy} onSend={send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
+        <Composer closed={closed} busy={busy} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
       </View>
 
       {viewing !== undefined && (

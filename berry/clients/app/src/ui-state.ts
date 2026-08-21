@@ -26,6 +26,12 @@ export type PaneJson =
    * is the eye's caption. The image may be consumed by a reload's time:
    * the panel states the miss, the arrangement stands. */
   | Readonly<{ kind: "sight"; process?: string; label: string }>
+  /** THE CONTEXT PANE: one context's thread beside the document (the
+   * era's threads over the one chain) — `key` is the context's
+   * attribution key (its spawn call's address, or "base"), `label` the
+   * eye's caption. A dead key renders an empty thread; the arrangement
+   * stands. */
+  | Readonly<{ kind: "context"; key: string; label: string }>
 
 export type UiState = Readonly<{
   /** The aux dock (trailing side). */
@@ -82,6 +88,12 @@ const readPane = (raw: unknown): PaneJson | null => {
     if (typeof label !== "string" || label === "") return null
     if (process !== undefined && (typeof process !== "string" || !process.startsWith("sha256:"))) return null
     return { kind: "sight", ...(process === undefined ? {} : { process }), label }
+  }
+  if (value["kind"] === "context") {
+    const key = value["key"]
+    const label = value["label"]
+    if (typeof key !== "string" || key === "" || typeof label !== "string" || label === "") return null
+    return { kind: "context", key, label }
   }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((item) => {

@@ -2,6 +2,8 @@ import { Ionicons } from "@expo/vector-icons"
 import { useMemo } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
+import type { AttachmentEntry } from "./attachments.tsx"
+import { ContextPane } from "./context-pane.tsx"
 import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import type { MachineHandle } from "./use-machine.ts"
@@ -24,6 +26,8 @@ export const AuxDock = ({
   view,
   onView,
   onSight,
+  onContext,
+  onMedia,
 }: {
   content: PaneJson
   machine: MachineHandle
@@ -34,6 +38,10 @@ export const AuxDock = ({
   onView?: (key: string, label: string) => void
   /** open a context's sight — handed through to the state panel's rows */
   onSight?: (process: string | undefined, label: string) => void
+  /** open a context's pane — the state panel's rows and a thread's nested handles */
+  onContext?: (key: string, label: string) => void
+  /** media out of a thread: different content takes the slot */
+  onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
 }) => {
   const entries = useMemo(
     () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, machine.api.payloadUrl) : []),
@@ -46,11 +54,15 @@ export const AuxDock = ({
       <View style={styles.header}>
         <View style={styles.titleBlock}>
           <Text style={styles.title} numberOfLines={1}>
-            {content.kind === "sight" ? content.label : entry === undefined ? "state" : entry.name}
+            {content.kind === "sight" || content.kind === "context" ? content.label : entry === undefined ? "state" : entry.name}
           </Text>
           {content.kind === "sight" ? (
             <Text style={styles.meta} numberOfLines={1}>
               sight — what this context sees when it next runs
+            </Text>
+          ) : content.kind === "context" ? (
+            <Text style={styles.meta} numberOfLines={1}>
+              context — its stretch of the record
             </Text>
           ) : entry !== undefined ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -64,6 +76,8 @@ export const AuxDock = ({
       </View>
       {content.kind === "sight" ? (
         <SightPanel machine={machine} {...(content.process === undefined ? {} : { process: content.process })} />
+      ) : content.kind === "context" ? (
+        <ContextPane machine={machine} holdKey={content.key} onContext={onContext ?? (() => undefined)} onOpen={onMedia ?? (() => undefined)} />
       ) : entry === undefined ? (
         <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} />
       ) : (

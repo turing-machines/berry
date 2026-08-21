@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { TracePage, WireBlock } from "../server/wire.ts"
 import { pump } from "../clients/app/src/notifications.ts"
-import { buildFeed } from "../clients/app/src/feed.ts"
+import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
 
 /**
  * The client's pure folds, pinned from outside the client: the pump —
@@ -119,7 +119,63 @@ test("the return program's input folds into a chip — its excerpt and json neve
       ["in1"],
     ),
   )
-  assert.deepEqual(items, [{ kind: "chip", id: "in1", context: "base", label: "context returned", busy: true }])
+  assert.deepEqual(items, [{ kind: "chip", id: "in1", context: "base", label: "context returned", exit: "base", busy: true }])
+})
+
+test("the collapsed document folds a guest behind its handle — count, state and mail on the seam, the return folded in", () => {
+  const page = pageOf(
+    [
+      { id: "in0", parents: [], provenance: "world", body: { kind: "input", content: [{ kind: "text", text: "spawn the worker" }] } },
+      {
+        id: "out1",
+        parents: [],
+        provenance: "model",
+        body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { system: "worker" } } } },
+      },
+      {
+        id: "res1",
+        parents: ["out1"],
+        provenance: "processor",
+        body: { kind: "result", call: "out1", content: [{ kind: "json", value: { switched: SWITCHED, saved: SAVED } }] },
+      },
+      { id: "out2", parents: ["res1"], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the worker's word" }] } } },
+      {
+        id: "in2",
+        parents: [],
+        provenance: "monitor",
+        body: { kind: "input", content: [{ kind: "json", value: { returned: "sha256:x", idled: SAVED, restored: SAVED } }] },
+      },
+      { id: "out3", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the base speaks again" }] } } },
+    ],
+    [],
+    { res1: { spawn: "out1", system: SWITCHED }, in2: {} },
+  )
+  const feed = buildFeed(page)
+  const rows = [
+    { state: "current", mail: 0 },
+    { spawn: "out1", state: "returned", mail: 2 },
+  ]
+  const document = collapsedFeed(feed, "base", rows, false)
+  // the word, the handle, the base again — the guest's stretch and its
+  // return seam stand folded behind the one handle
+  assert.deepEqual(
+    document.map((held) => held.kind),
+    ["bubble", "chip", "bubble"],
+  )
+  const handle = document[1]
+  assert.ok(handle?.kind === "chip")
+  assert.equal(handle.label, "worker · 1 record · returned · mail 2")
+  assert.notEqual(handle.busy, true)
+  // the guest's own thread: its stretch alone
+  assert.deepEqual(
+    collapsedFeed(feed, "out1", rows, false).map((held) => held.kind),
+    ["bubble"],
+  )
+  // a running guest spins on its handle when the machine runs
+  const live = collapsedFeed(feed, "base", [{ spawn: "out1", state: "current", mail: 0 }], true)
+  const spinning = live.find((held) => held.kind === "chip")
+  assert.ok(spinning?.kind === "chip" && spinning.busy === true)
+  assert.match(spinning.label, /worker · 1 record · current/)
 })
 
 test("the attribution follows the boundaries — a result boundary speaks after its block, an input boundary from its own", () => {

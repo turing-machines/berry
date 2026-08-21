@@ -1,4 +1,4 @@
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native"
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AttachmentEntry } from "./attachments.tsx"
@@ -17,19 +17,30 @@ export const FeedRow = ({
   blob,
   descriptors,
   onOpen,
+  onContext,
 }: {
   item: FeedItem
   blob: (descriptor: string) => string
   descriptors: ReadonlyMap<string, WireBlock>
   onOpen: (entries: readonly AttachmentEntry[], index: number) => void
+  /** open a context's pane — hands the handle chip its tap; without it a
+   * handle draws as any chip */
+  onContext?: (key: string, label: string) => void
 }) => {
   if (item.kind === "chip") {
+    const enter = item.enter
+    const open = enter !== undefined && onContext !== undefined ? () => onContext(enter.key, enter.target) : undefined
     return (
       <View style={styles.chipRow}>
-        <View style={styles.chip}>
+        <Pressable
+          style={styles.chip}
+          disabled={open === undefined}
+          onPress={open}
+          {...(enter === undefined ? {} : { accessibilityLabel: `open the ${enter.target} context` })}
+        >
           {item.busy === true ? <ActivityIndicator size={10} color={color.inkMuted} style={styles.chipSpinner} /> : null}
           <Text style={styles.chipText}>{item.label}</Text>
-        </View>
+        </Pressable>
       </View>
     )
   }
