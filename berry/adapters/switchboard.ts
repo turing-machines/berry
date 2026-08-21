@@ -10,18 +10,18 @@ const log = logOf("model")
 
 /**
  * The switchboard (§5): the composition's one reader of the `model`
- * register — the heterogeneous ALU. Each call it reads the pin, reads
- * the pinned record's text as a catalog name, and routes the completion
+ * register — the heterogeneous ALU. Each call it reads the register, reads
+ * the bound record's text as a catalog name, and routes the completion
  * through that model, configuring a name once and holding it. The machine
- * always runs: an unset pin, an unreadable record or an unconfigurable name
+ * always runs: an unset register, an unreadable record or an unconfigurable name
  * falls back to the operator's default model, and the log says why.
  * Selection is sampling-side (§2.3): the same tip and registers compile
  * to the same bytes whoever answers.
  */
 export const switchboard = (
   board: Readonly<{
-    /** the current model pin — the machine's own register, read late */
-    pin: () => Hash | undefined
+    /** the model register — the machine's own, read late */
+    register: () => Hash | undefined
     read: BlockReader
     /** the operator's default model */
     fallback: Model
@@ -32,12 +32,12 @@ export const switchboard = (
   const backends = new Map<string, Model>()
   return {
     complete(context: Context, signal?: AbortSignal): Promise<Completion> {
-      const pin = board.pin()
-      if (pin === undefined) return board.fallback.complete(context, signal)
-      const block = board.read(pin)
+      const bound = board.register()
+      if (bound === undefined) return board.fallback.complete(context, signal)
+      const block = board.read(bound)
       const name = block === undefined ? "" : textOfBody(block.body).trim()
       if (name === "") {
-        log.warn("backend_unnamed", { pin: pin as string, hint: "the model pin's record carries no text name; the default model runs" })
+        log.warn("backend_unnamed", { register: bound as string, hint: "the model register's record carries no text name; the default model runs" })
         return board.fallback.complete(context, signal)
       }
       let model = backends.get(name)

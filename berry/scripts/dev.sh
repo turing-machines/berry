@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Dev stack: the berry door and the Expo web client in one terminal.
+# Dev stack: the berry server and the Expo web client in one terminal.
 # `npm run dev` starts both; `npm run dev:fresh` erases the tape first.
 # The web client is a DIAL: `BERRY_WEB=off npm run dev` (or --no-web)
-# starts the door alone — the flag wins over the environment.
+# starts the server alone — the flag wins over the environment.
 # Every child dies with this script — a rerun never meets a busy port.
 # Keys load inside the server (repo-root .env as fallback, never printed).
 set -euo pipefail
@@ -31,7 +31,7 @@ fi
 
 export LOG="${LOG:-info}" # development runs loud; the caller's LOG still wins
 
-# the walls are the architecture: a dev stack refuses to start over a breach
+# the layer rules are the architecture: a dev stack refuses to start over a breach
 npx tsx scripts/arch-check.ts
 
 # A previous run that died without cleanup may still hold the port — but

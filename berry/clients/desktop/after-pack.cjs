@@ -13,7 +13,7 @@ exports.default = async (context) => {
   // The deploy owns the target: a running Berry holds locks under it, so
   // the pack evicts the process first (Windows' own taskkill through the
   // interop). Not-running is taskkill's error and the good case; a lock
-  // that still survives fails the copy with its teaching below.
+  // that still survives fails the copy with its diagnostic below.
   try {
     execFileSync("/mnt/c/Windows/System32/taskkill.exe", ["/IM", "Berry.exe", "/F"], { stdio: "ignore" })
     console.log("[deploy] Berry.exe was running — killed for the deploy")

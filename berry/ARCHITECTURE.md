@@ -65,7 +65,7 @@ of a block carries everything the block points to. Deduplication is scoped by
 identity on purpose: a record's identity includes its parents — a record is an
 *event*, and an input leads with the predecessor it arrived after (the last
 queued input, else the chain's tip), so the same words at two moments are two
-events. An event has a second face: the clock's reading, which the same hand
+events. An event has a second coordinate: the clock's reading, which the same hand
 writes into the message's leading record (`{ at }`, §8) — the predecessor orders the
 event, the timestamp dates it, both are content and neither is the processor's.
 *Values* deduplicate as stored data and in the blob store, where
@@ -181,7 +181,7 @@ notations:
 | policy interrupt | a stop by policy — recorded like everything else | `policy` |
 
 Faults are precise: every fault names the violated law and the fix at the
-point of failure, and is recorded. A faulted turn does not settle the pending work: the
+point of failure, and is recorded. A faulted turn does not drain the pending work: the
 inputs it would have drawn stay queued, and the truncated output stays readable
 on the trace. A trap that names no instruction is itself a fault, paired
 immediately — the pairing discipline is total against malformed completions.
@@ -205,20 +205,20 @@ it stands at its tip and moves only by growth. Each cycle the machine draws
 the visible trace through the model and grows the tip. The claim is about the
 write position alone: *visibility* moves freely in both directions — `after` is
 a projection choice over the past, not a seek, and moving it never moves the
-edge.
+tip.
 
 | Register | Contents | Sole reader |
 |---|---|---|
 | `tip` | the chain's tip — a growth mark, not a cursor (derived, cached) | the step |
-| `system` | the system declaration's pin | the compiler; the control registers also answer name resolution — memory-mapped (`bind system` writes the register, so `load system` reads it) |
-| `model` | compute selection pin | the composition's model |
+| `system` | the system declaration's address | the compiler; the control registers also answer name resolution — memory-mapped (`bind system` writes the register, so `load system` reads it) |
+| `model` | the compute selection | the composition's model |
 | `after` | visibility cursor: context begins after this block (§9) | the compiler |
 | `tools` | the mask: which trap-table entries project; narrows monotonically | enforcement's operand |
 | bindings | name → address; free names and paths (`disk/system.md` resolves its first segment here, then walks tree manifests — late at the root, pinned below; the exact bound word always wins over a walk) | name resolution |
 
 ```ts
 type Chain = Readonly<{
-  tip?: Hash                         // edge of the trace; absent until the first output
+  tip?: Hash                         // tip of the trace; absent until the first output
   status: "open" | "closed"          // does the trace accept writes
   inputQueue: readonly Hash[]        // inputs delivered, not yet drawn into the trace
 }>
@@ -234,9 +234,9 @@ type Registers = {                   // volatile: written, never derived
 
 **The compute model is a register.** `bind model` pins a record whose
 text names a catalog entry, and the NEXT cycle's completion runs through
-that model: the switchboard — the composition's one reader of the pin —
+that model: the switchboard — the composition's one reader of the register —
 resolves name → model at each call, configures a name once and holds it, and
-falls back to the operator's default whenever the pin is unset,
+falls back to the operator's default whenever the register is unset,
 unreadable or names nothing configurable — the machine always runs, and the
 log says why the default ran. Power-on commits the catalog as a tree
 bound `models`, so `load models` lists the models and `bind model
@@ -248,7 +248,7 @@ bytes whoever answers.
 **Refold law.** A chain fold from a snapshot equals a fold from scratch —
 otherwise the snapshot lies. Erase every materialization and the chain's facts
 are restored bit-for-bit from the surviving tape; a medium pruned behind the
-visibility floor (§9) folds to the same facts, because the readers are total
+watermark (§9) folds to the same facts, because the readers are total
 against the holes. Registers are excluded by declaration: they are volatile,
 and their restoration road is the disk (§7), not the fold.
 
@@ -283,7 +283,7 @@ registers would have to read every register-writing tool's results
 tape carries content, the registers carry configuration, and power-on
 writes them from the disk. Persistence of ASSOCIATIONS is never the
 medium's concern: it is the disk's (the operator's names) and the
-monitor's (a standing-record convention, the way a process image already
+monitor's (a stored-record convention, the way a process image already
 persists a frame). The values a name points at are eternal on the tape;
 only the pointing is volatile.
 
@@ -309,7 +309,7 @@ exists for no one.
 **THE TAPE ACTIVATES:** every write moves the fold the loop's next look derives
 from; a hand-written "wake" call does not exist — there is nothing to forget.
 The loop (policy: when to step) is separate from the step (mechanics: one
-cycle): the step never chooses, the chooser never steps. The pending work is a
+cycle): the step never chooses, the scheduler never steps. The pending work is a
 derivation, never state: each look refolds whether the machine has a runnable cycle —
 queued inputs, or a trap result the model has not yet answered — so power-on
 resumption is simply a fact the first look reads. A closed trace has nothing runnable:
@@ -323,9 +323,9 @@ doubling backoff to a cap, a served cycle resets it, and the log hears
 the why through the composition's tap. The page fault: a model that
 refuses the compiled context as larger than its window raises the one
 typed fault at the vendor boundary — only the model knows its tokenizer —
-and the loop answers with the visibility cut: `after` advances to the
+and the loop answers with the window truncation: `after` advances to the
 middle of the window and a machine watchdog output records the act (the
-window was the external counter that expired). The cut consumes nothing,
+window was the external counter that expired). The truncation consumes nothing,
 the turn retries smaller, repeated overflows halve again, and an
 irreducible overflow falls to the carrier backoff. The tape keeps
 everything: a load by address reaches behind the cursor.
@@ -409,21 +409,21 @@ parent of the words that showed it. A model whose catalog entry reads
 images unfolds such a part into the dialect's image at the wire (§4:
 vendor encodings die at the adapter) — the bytes resolve through their
 checksum address, so the rendered request is as deterministic as the
-compile that named it; every other model sees the address written, the
+compile that named it; every other model sees the written address, the
 skeleton readable to the blind. A result's typed part unfolds by the
 same law — a loaded frame, a screenshot the model's own program took —
 and since the dialect's tool message carries text alone, the pictures
 ride one user message after the bundle's last pair, each captioned by
-the address the tool message written: the model SEES what it loaded
-(bought live: a sighted model loaded six frames, met six addresses, and
-described pictures it had never been shown). Sight is the LIVE
+the address the tool message wrote: the model SEES what it loaded
+(bought live: a vision model loaded six frames, met six addresses, and
+described pictures it had never been shown). Vision is the LIVE
 region's, derived and never a flag: bytes unfold only behind the last
 assistant message — for the results of the bundle this completion
 continues and the inputs it answers; everything older writes its
 address and carries nothing, so a video answered three turns ago rides
 no further request (a 2.6 MB clip once rode, base64, in every cycle of
 its context), and `load` of the address is the look-again. One unit
-unfolds up to a sight ceiling (20 MiB, roughly a provider's request
+unfolds up to a vision limit (20 MiB, roughly a provider's request
 wall; the blob store admits a gibibyte). A media unit the model CANNOT take —
 a modality its catalog entry never granted, a size past the ceiling —
 is a STATED skip where the address stands: the reason and the transform
@@ -443,7 +443,7 @@ composition and the model never sees them. A program is bytes plus a
 DECLARED media type — a `bytes` descriptor routed through one interpreter
 table, a `#!` text, or ONE command line projected as the shell script it
 is; nothing is sniffed, and prose is never guessed into a program. The
-child runs sealed: a neutral manifest at the boundary, an environment
+child runs sandboxed: a neutral manifest at the boundary, an environment
 composed minus every handle the composition itself consumes, its own
 session and process group — and a FILESYSTEM in which the machine's own
 directory does not exist: the tape, the blob store, the private key and the
@@ -451,11 +451,11 @@ roster stand behind a mount namespace (bubblewrap), the partition bound
 back in as the program's one window on the machine (a live model's
 program ran `ls ../..`, copied a payload out of the blob store, and stood one
 `cat` from the private half that signs for the machine); a host without
-the seal runs programs unsealed and the log says so. The bounded tool call drains to exit under the
-one wall-clock budget; large output goes to the blob store and the pair
+the sandbox runs programs unsandboxed and the log says so. The bounded tool call drains to exit under the
+one wall-clock budget; large output goes to the blob store and the result
 carries the descriptor. A non-zero exit is a fact, a failed launch is a
 named fault, and group members alive after the exit are stated
-(`lingers`), never settled over with a silent ok. The computer's working
+(`orphans`), never settled over with a silent ok. The computer's working
 directory is the WORKSPACE — `disk/workspace`, a mounted sub-partition of the
 disk: one filesystem as the shared memory of both machines — a program
 writes a file, the partition's closure rides the tool call's own outcome
@@ -479,8 +479,8 @@ is TOLD to a machine, never assigned by it; a test passes a fixed reading;
 an unwired clock is a lawful machine with no time sense). One reading — the
 epoch instant and the host's offset at that instant — and one statement, RFC
 3339 with the offset, pure over the reading (world/clock.ts). Three roads,
-none of them a register. THE TIMESTAMP — the event's second face (§2.1): a
-world's word leads with `{ at }`, written by the hand nearest the event
+none of them a register. THE TIMESTAMP — the event's second coordinate (§2.1): a
+world's message leads with `{ at }`, written by the hand nearest the event
 (the port for the local world's words; the sender for a peer's, once as the
 word is composed, so it commits verbatim on every machine like a message's
 Date:; the session manager for a program's frames), so every world event on
@@ -488,14 +488,14 @@ the tape is dated as a console log dates it, "yesterday" is readable, and
 the newest word says now where the model looks for it; the monitor's own
 words carry no clock (it stands over the tape alone) and stored data
 never does (two fresh boots of one seed stay byte-identical). THE READ —
-`clock`, a world tool like any: STORE CLOCK's road, the reading
-committing on the tape as the tool call's own pair (`{ now, weekday }`); `run
+`date`, a world tool like any: STORE CLOCK's road, the reading
+committing on the tape as the tool call's own result (`{ now, weekday }`); `run
 date` is the same road through a computer. THE ALARM — a wake at an
 ABSOLUTE moment, the clock comparator's road: today a spawned program that
 sleeps to its target (respawn relaunches it with the same args, so an
 absolute target holds where a relative sleep would drift by the downtime);
 the alarm program beside the endpoint — armed alarms derived from the tape,
-timers volatile, an overrun fire committing at once and stamped late — is the
+timers volatile, an overrun fire committing at once and timestamped late — is the
 named organ waiting on a live tape that asks for it. The interval is
 already the tape's: the supervisor's slice counts cycles (§13, CPU time,
 never wall time) and the one wall clock belongs to the device (the run
@@ -510,8 +510,8 @@ would have been, and the step receives one completion — a stream torn
 after its first event is the carrier's fault whole, never spliced or
 restarted inside the pass), and a configured watch hears it form: words as
 they come, the volume of reasoning while no words come, the end, the cut
-(model/model.ts). The endpoint forwards it (`GET /transient`, server-sent
-events) stamped with the tip the cycle stands on, and a reader draws it
+(model/model.ts). The endpoint forwards it (`GET /stream`, server-sent
+events) tagged with the tip the cycle stands on, and a reader draws it
 as a ghost and REPLACES it with the record the tape notification brings — the
 tape is the one truth, the transient is what it cannot see, like the
 log; the notification wire itself stays data-free. No bytes of it ride a
@@ -530,7 +530,7 @@ may cut a turn, and provenance tells them apart: the vendor's (model),
 the supervisor's (processor), the operator's (world).
 
 **Running processes and their respawn.** A program that must outlive one
-invocation stands through `spawn`: the id the pair states is the spawn
+invocation stands through `spawn`: the id the result states is the spawn
 call's own address — an event assigned by the tape, never reused — its
 words arrive as inputs wearing `process` provenance, and ONLY a recorded
 exit input proves termination. Power-off ends every session's group so
@@ -568,9 +568,9 @@ whole: stored data and descriptors verbatim, provenance and all (the
 same bytes, the same address on every machine, so federation
 deduplicates by construction and re-committing costs exactly the changed
 path), and the peer's words as an input wearing `process` provenance,
-so the trace says an external machine spoke. A word LEADS with the
+so the trace says an external machine spoke. A message LEADS with the
 predecessor its SENDER writes — the far tip it last saw, or its own prior
-word: an edge points only at what stands, so order rides in the record,
+message: an edge points only at what stands, so order rides in the record,
 a repeat is the same record, and the endpoint keeps no ledger (the local
 world's words ride the port's own composer, led by the tape's tip —
 its causal past). The signature is a record like any other — inert on
@@ -588,7 +588,7 @@ ROSTER — the machines this one knows — is data beside the tape, never
 on it (`peers.json`: name → place; the name is identity, the place a
 separate fact, and a machine behind a wall has a name and no place):
 knowing is the operator's act, because a roster the model could re-bind
-would let one peer's word introduce another; the file is read LIVE — its
+would let one peer's message introduce another; the file is read LIVE — its
 names are the endpoint's admission at every bundle, and it commits as the
 `peers` partition for the model to read, refreshed with every tool call.
 The model's road to a machine is `deliver { to: ed25519:…, input }` —
@@ -598,7 +598,7 @@ world tool like run and never the monitor's (the post mails a
 process image HERE; nothing of that mechanism is this one): the input
 composed here, led by the far tip the sender reads off that endpoint,
 wearing this machine's name, signed at the root, committed through the far
-endpoint's one verb — one-way, the ack is the pair, and the reply arrives as
+endpoint's one verb — one-way, the ack is the result, and the reply arrives as
 an input naming its peer. What it CARRIES travels first, the way the
 shell road commits a closure: the blocks it names (a file, a folder, a
 record — by name, path or address; stored material only, a trace
@@ -611,10 +611,10 @@ through: a named payload stands in the far workspace at uploads/<name>,
 a named tree as the folder uploads/<name>/, before the machine wakes. **A machine's message is answered by
 construction — the return program over the federation edge** (§13's
 pending work along the Wheeler edge, performed between machines): a turn that a
-peer's word woke and that IDLES — a halt, no deliver to that peer — is
+peer's message woke and that IDLES — a halt, no deliver to that peer — is
 returned to it by the machine, its last words travelling as that peer's
-input leading with `{ peer, returned: <the message it answers> }`, every
-address the words write carried along as a named block; the
+input leading with `{ peer, inReplyTo: <the message it answers> }`, every
+address the words write attached as a named block; the
 discriminator is structural and derived from the tape alone (the turn's
 drawn inputs hold a peer's message that is not itself a return; its results
 show no deliver to that peer), a RETURN WAKES NO RETURN, so an exchange
@@ -666,7 +666,7 @@ the boundary — is the correct design under any window size, not a workaround.
 
 The tape grows, and every medium is finite — so erasure exists, with a law.
 Content addressing makes the tape a logical entity over tiers: the reach of
-the **visibility floor** — `after`, the control registers, the queue — is the
+the **watermark** — `after`, the control registers, the queue — is the
 working set; everything outside it can move to cold storage, and what the
 machine can never see again a finite medium may EVICT. **Erasure is lawful
 exactly when no future compile changes by a byte.** A cut needs no splice:
@@ -675,13 +675,13 @@ subsequence of the total order — stays consistent with causality (§2.4), the
 pruned addresses survive as names inside the surviving records (the graph's
 skeleton outlives its flesh), and every reader is total against the holes:
 the fold starts its chain at the first surviving output, the compile walk
-ends at the floor, the reach returns the surviving subgraph. Where a copy
+ends at the watermark, the reach returns the surviving subgraph. Where a copy
 lives beyond the medium's reach — federation, caches — erasure is the death
 of a key: the blob store's payloads shred cryptographically, their
 descriptors standing as tombstones by construction. Eviction itself is
 never a machine operation: it is the medium's program, run by the monitor's
 policy (§13). Forgetting is unrepresentable within the visible machine;
-distance and erasure live behind its floor.
+distance and erasure live behind its watermark.
 
 ## 10. Five Invariants — By Construction
 
@@ -693,7 +693,7 @@ distance and erasure live behind its floor.
 3. **History is never executed** — the model is called only at the tape's tip;
    replay is a theorem. (A completion on the tape is data forever.)
 4. **Step ⊥ loop** — mechanics receives operands; policy reads folds. (The step
-   never chooses, the chooser never steps.)
+   never chooses, the scheduler never steps.)
 5. **A trap does not write** — a handler returns content, drafts and register
    writes; the step appends and applies. (Confinement by types: a handler is
    handed only `read`.)
@@ -730,7 +730,7 @@ not as claims. Each is a one-line check; together they are the machine.
 1. **Overwrite is unrepresentable** — the tape has no write-at-address
    operation; the attempt does not compile or does not exist in the API.
 2. **Refold bit-for-bit** — erase all materializations, fold the one tape: the
-   same edge, terminal and queue — deep-equal, not "similar".
+   same tip, terminal and queue — deep-equal, not "similar".
 3. **Compilation is byte-identical** — the same tip and registers compile to a
    byte-equal context, twice.
 4. **One writer** — trap handlers receive read access only; the architecture
@@ -745,7 +745,7 @@ not as claims. Each is a one-line check; together they are the machine.
    fresh file; the chain's facts refold whole.
 8. **One serializer** — a log line equals, byte for byte, the canonical text of
    the same record; second framings of durable bytes do not exist.
-9. **Erasure is invisible** — prune a tape behind the visibility floor: every
+9. **Erasure is invisible** — prune a tape behind the watermark: every
    future compile is byte-identical, the fold's facts are unchanged, and the
    readers stay total over the holes.
 
@@ -756,7 +756,7 @@ never as atoms of the machine: processes (named contexts with their own
 register images), spawn and send between them, waiting on another's terminal,
 the return of a terminated context's answer (the pending work program along the
 Wheeler edge), budgets and policies — including the eviction program (§9):
-the medium's compaction behind the visibility floor, run on the monitor's
+the medium's compaction behind the watermark, run on the monitor's
 budget, never by the machine's own hand.
 
 **The first service stands: `switch`** — an extracode configured by the
@@ -779,26 +779,26 @@ attenuation for free.
 mail into a suspended image. The note joins the target's mail and a
 SUCCESSOR image commits: an address is a function of content, so mailing a
 process assigns a new process value, and a *name* used as the target follows
-the successor by re-bind (a raw address pins; the recorded pair writes the
+the successor by re-bind (a raw address pins; the recorded result writes the
 successor for the sender to file). Delivery is the switch-in's act: the
 mail drafts as inputs the moment the process next takes the machine, and
 the drained mail never re-saves — a fresh image writes from the registers,
-which carry none. Send activates nothing: the ack is the recorded pair —
-enqueued, never answered — and the machine stays honestly idle until a
-write it owes arrives.
+which carry none. Send activates nothing: the ack is the recorded result —
+enqueued, never answered — and the machine stays honestly idle until the
+write it waits for arrives.
 
 **The supervisor's budget stands (1964)** — the roadmap's STIMER, enforced
-by the chooser: a turn may burn at most a configured number of cycles before
-the loop refuses the next slice. The burn is a derivation, never a
+by the scheduler: a turn may spend at most a configured number of cycles before
+the loop refuses the next slice. The count is a derivation, never a
 counter — model cycles since the turn's last boundary (a halt, or a
-previous cut), read off the chain: the supervisor's clock is the tape.
-The cut is the machine's own watchdog output (§4: an external counter
-expired; provenance tells it from a vendor's cut) and it consumes
+previous preemption), read off the chain: the supervisor's clock is the tape.
+The preemption is the machine's own watchdog output (§4: an external counter
+expired; provenance tells it from a vendor's) and it consumes
 nothing — the world's messages stay queued — while standing as the next
 slice's boundary, so outstanding work buys a fresh slice and a pure trap
-loop goes honestly idle with the cut on the trace. The eternal callee is
+loop goes honestly idle with the preemption on the trace. The eternal callee is
 thereby bounded: infinite is now distinguishable from waiting — it reads
-as a recorded cut and an idle machine, and the fix (conclude, or
+as a recorded preemption and an idle machine, and the fix (conclude, or
 switch back to the caller) rides the diagnostic.
 
 **The return program stands (the pending work along the Wheeler edge; OS/360
@@ -818,7 +818,7 @@ the last words — the window carries the whole guest segment, so the
 input is the activation, not the report. Unwinding pops frame by frame
 to the base and terminates by construction; firing rewrites `after`, so
 a fire cannot repeat. The class this kills was measured live: a model
-that written its return tool call as prose inside a halt, and one that
+that wrote its return tool call as prose inside a halt, and one that
 announced the switch and halted — each strand was a dropped return, and
 falling off the end now returns, as a subroutine always has.
 
@@ -832,25 +832,25 @@ of the language machine, MIPS's wired entries for meaning. Zero new
 atoms: `bind open/manual <address>` pins it open, re-bind revises,
 unbind releases; the register region already shows what stands
 projected, and the §9 economics must count what burns in every window.
-The direction of flow is the law: tape INTO the processor's sight —
+The direction of flow is the law: tape INTO the processor's view —
 never processor state derived back off the tape.
 
 **The eviction program stands (Atlas, 1962)** — the medium's compaction
-behind the visibility floor (§9), run on the monitor's policy and never
+behind the watermark (§9), run on the monitor's policy and never
 as a machine operation: derive the working set — the control registers with their
 stored closure (the walk descends through data records alone, so a
 pinned chain block keeps its bytes without resurrecting the trace), the
-window from the tip to the floor with its drawn inputs, the queue's own
+window from the tip to the watermark with its drawn inputs, the queue's own
 words — and copy the survivors onto a FRESH medium as a subsequence of
 the tape's order, proving §12.9 before the medium believes it: the
 fold's facts must deep-equal and the compile must return byte-identical,
 or the program refuses and nothing is swapped — unlawful erasure is
 unconstructible through this road, and the source is never written. The
 old log stands aside whole as cold storage (Atlas's drum beside the
-core); deleting it is the death of a key — a human act behind the floor.
+core); deleting it is the death of a key — a human act behind the watermark.
 The disk needs no pinning to survive: every power-on re-mounts it from
 the filesystem, so its records re-commit for free; what else should
-outlive the cold belongs to the disk or to an explicit pin. The rest seam holds
+outlive the cold belongs to the disk or to an explicit pin. The idle seam holds
 more than one program: the return over the federation edge (§8 — a turn
 a peer's message woke, idling unanswered, returns to that peer) looks
 first, the called context's return second; each fire is a commit that

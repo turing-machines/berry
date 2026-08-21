@@ -18,7 +18,7 @@ import { die, flagOf } from "./infra/cli.ts"
  * cross-reference pre-assigned — an address is a function of content) and
  * commits it through the endpoint as a BUNDLE (tape/bundle.ts, the closure's
  * byte form); the root address is the result. `--send` delivers the
- * root to the processor as an input — target itself is quiet. `read`
+ * root to the processor as an input — the commit itself is quiet. `read`
  * pulls a root's bundle and lays the tree back onto disk — text leaves
  * and the payloads the blob store still held.
  */

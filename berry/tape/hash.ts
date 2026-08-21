@@ -14,7 +14,7 @@ import { createHash } from "node:crypto"
  * bytes does not exist (§12.8).
  */
 
-export type Hash = string & { readonly __mint: "tape" }
+export type Hash = string & { readonly __brand: "hash" }
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
 
@@ -59,7 +59,7 @@ export const isCanonicalAddress = (text: unknown): text is Hash => typeof text =
 
 /** The reader of a model-written address: wrong case restores, and a
  * BARE 64-hex digest restores its dress too — nothing else looks like
- * one, and a live model written the hex without the prefix four faults
+ * one, and a live model wrote the hex without the prefix four faults
  * in a row. Prose stays prose. (A binding NAMED as bare 64 hex would
  * read as an address instead — the pathological name loses to the
  * unmistakable digest.) */

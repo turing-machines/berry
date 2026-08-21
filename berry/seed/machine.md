@@ -13,7 +13,7 @@ do not survive power-off — the disk and the tape do.
 
 - `system` — the address of your system declaration; it opens every
   context.
-- `model` — the compute model pin. `load models` lists the models;
+- `model` — the compute model register. `load models` lists the models;
   `bind model models/<name>` runs your next cycle on that model (an
   expensive model can plan and bind a cheap one to execute); null
   unbinds. Unset means the operator's default model runs you.
@@ -83,7 +83,7 @@ do not survive power-off — the disk and the tape do.
 - A file's own content hash (`sha256sum`) names its PAYLOAD on the byte
   blob store, never a tape record — the tape address of a workspace file is
   its DESCRIPTOR: `load` the file by name or path and read `loaded`
-  from the pair; never bind a hash a program printed.
+  from the result; never bind a hash a program printed.
 - A `sha256:…` address is YOUR memory — the tape's and the blob store's —
   and the computer's filesystem is a different machine's memory: it
   speaks FILE NAMES only. Never write an address or its hex into a

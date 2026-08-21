@@ -29,7 +29,7 @@ const utf8back = new TextDecoder()
 
 const factOf = (outcome: HandlerOutcome): { readonly [key: string]: Json } => {
   const part = outcome.content[0]
-  assert.ok(part !== undefined && part.kind === "json" && isJsonRecord(part.value), "the pair leads with one json fact")
+  assert.ok(part !== undefined && part.kind === "json" && isJsonRecord(part.value), "the result leads with one json fact")
   return part.value
 }
 
@@ -38,9 +38,9 @@ const textOf = (value: Json | undefined): string => {
   return value
 }
 
-/** A rig over the real host: a machine for the addressing law, a blob store
+/** A fixture over the real host: a machine for the addressing law, a blob store
  * for spill, a tmp workspace that dies with the test. */
-const rig = (opts?: Readonly<{ budgetMs?: number; inlineLimit?: number; graceMs?: number; env?: Readonly<{ [name: string]: string }> }>) => {
+const fixture = (opts?: Readonly<{ budgetMs?: number; inlineLimit?: number; graceMs?: number; env?: Readonly<{ [name: string]: string }> }>) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-computer-"))
   const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
   const port = new Port(processor)
@@ -87,7 +87,7 @@ test("the fault clip cuts by characters, never bytes", () => {
 // ── the run tool call over the real host ─────────────────────────────────
 
 test("run is cuttable from the console — the turn's signal ends the group and the fault names the operator", async () => {
-  const { workspace, processor, port, run, drop } = rig({ budgetMs: 10_000, graceMs: 200 })
+  const { workspace, processor, port, run, drop } = fixture({ budgetMs: 10_000, graceMs: 200 })
   try {
     const life = new AbortController()
     const handler = computerRun({
@@ -166,7 +166,7 @@ test("the channel's input side: a tape payload is written under the name the cal
   // to speak hex paths at the computer — an address is the language
   // processor's memory, so files maps NAME → address and only the
   // name touches the filesystem
-  const { processor, port, blobs, run, drop } = rig()
+  const { processor, port, blobs, run, drop } = fixture()
   try {
     const payload = utf8.encode("the attached bytes")
     const blob = blobs.write(payload)
@@ -174,8 +174,8 @@ test("the channel's input side: a tape payload is written under the name the cal
     assert.ok(descriptor !== undefined)
     const fact = factOf(await run({ program: "cat", args: ["clip.mp4"], files: { "clip.mp4": descriptor.id as string } }))
     assert.equal(textOf(fact["stdout"]), "the attached bytes")
-    assert.deepEqual(fact["files"], ["clip.mp4"]) // the pair states the target
-    // a bound name resolves too; a non-bytes target states
+    assert.deepEqual(fact["files"], ["clip.mp4"]) // the result states the placement
+    // a bound name resolves too; a non-bytes block states
     processor.writeRegisters([{ name: "clip", block: descriptor.id }])
     const named = factOf(await run({ program: "cat", args: ["also.mp4"], files: { "also.mp4": "clip" } }))
     assert.equal(textOf(named["stdout"]), "the attached bytes")
@@ -193,7 +193,7 @@ test("the channel's input side: a tape payload is written under the name the cal
 })
 
 test("args ride $@ on the exec branch; a bare string is the program", async () => {
-  const { run, drop } = rig()
+  const { run, drop } = fixture()
   const fact = factOf(await run({ program: "echo", args: ["hi", "there"] }))
   assert.equal(textOf(fact["stdout"]), "hi there\n")
   const bare = factOf(await run("echo bare"))
@@ -202,14 +202,14 @@ test("args ride $@ on the exec branch; a bare string is the program", async () =
 })
 
 test("an operator line runs whole — the incident's other half", async () => {
-  const { run, drop } = rig()
+  const { run, drop } = fixture()
   const fact = factOf(await run({ program: "echo a && echo b" }))
   assert.equal(textOf(fact["stdout"]), "a\nb\n")
   drop()
 })
 
 test("stdin reaches the program; a non-zero exit is a fact, never a fault", async () => {
-  const { run, drop } = rig()
+  const { run, drop } = fixture()
   const fed = factOf(await run({ program: "cat", input: "ping" }))
   assert.equal(textOf(fed["stdout"]), "ping")
   const failed = factOf(await run({ program: "false" }))
@@ -219,7 +219,7 @@ test("stdin reaches the program; a non-zero exit is a fact, never a fault", asyn
 })
 
 test("multi-line prose faults with the diagnostic — never guessed into a program", async () => {
-  const { run, drop } = rig()
+  const { run, drop } = fixture()
   const fact = factOf(await run({ program: "install the server\nthen run it" }))
   assert.equal(fact["fault"], "program_not_executable")
   assert.match(textOf(fact["hint"]), /never guessed/)
@@ -227,7 +227,7 @@ test("multi-line prose faults with the diagnostic — never guessed into a progr
 })
 
 test("a #! record runs by name — the bytes are the program", async () => {
-  const { processor, port, run, drop } = rig()
+  const { processor, port, run, drop } = fixture()
   const record = port.put("#!/bin/sh\necho from-record\n")
   processor.writeRegisters([{ name: "script", block: record }])
   const fact = factOf(await run({ program: "script" }))
@@ -276,8 +276,8 @@ test("a typed descriptor routes by its DECLARED type through the one table", asy
 })
 
 test("a descriptor whose payload's key died answers as its tombstone", async () => {
-  const { processor, port, blobs, run, drop } = rig()
-  const gone = new MemoryBlobStore().write(utf8.encode("shredded")) // an address the rig's blob store never held
+  const { processor, port, blobs, run, drop } = fixture()
+  const gone = new MemoryBlobStore().write(utf8.encode("shredded")) // an address the fixture's blob store never held
   assert.ok(!blobs.has(gone))
   const [descriptor] = port.commit([draftOf({ kind: "bytes", blob: gone, mediaType: "text/x-python", size: 8 }, "world")])
   assert.ok(descriptor !== undefined)
@@ -290,7 +290,7 @@ test("a descriptor whose payload's key died answers as its tombstone", async () 
 test("the manifest sandbox: an ESM program survives a commonjs workspace manifest", async () => {
   // the incident: npm wrote `"type": "commonjs"` into the workspace and
   // every ESM daemon died silently with exit 0
-  const { workspace, processor, port, blobs, run, drop } = rig()
+  const { workspace, processor, port, blobs, run, drop } = fixture()
   writeFileSync(join(workspace, "package.json"), '{"type":"commonjs"}\n')
   const source = utf8.encode('import { basename } from "node:path"\nconsole.log("esm", basename("/x/ok"))\n')
   const blob = blobs.write(source)
@@ -307,12 +307,12 @@ test("the manifest sandbox: an ESM program survives a commonjs workspace manifes
 })
 
 test("the environment sandbox: the child sees no machine handle, no provider key", async () => {
-  const sealed = scrubbedEnv(
+  const scrubbed = scrubbedEnv(
     { PATH: process.env["PATH"], BERRY_PORT: "8787", LOG: "debug", OPENAI_API_KEY: "sk-x", KEEP: "yes" },
     ["OPENAI_API_KEY"],
   )
-  assert.deepEqual(Object.keys(sealed).sort(), ["KEEP", "PATH"])
-  const { run, drop } = rig({ env: sealed })
+  assert.deepEqual(Object.keys(scrubbed).sort(), ["KEEP", "PATH"])
+  const { run, drop } = fixture({ env: scrubbed })
   const fact = factOf(
     await run({ program: "printenv BERRY_PORT || echo NO-PORT; printenv OPENAI_API_KEY || echo NO-KEY; printenv KEEP" }),
   )
@@ -321,7 +321,7 @@ test("the environment sandbox: the child sees no machine handle, no provider key
 })
 
 test("the filesystem sandbox: the machine's own directory does not exist from inside a program — the key is unreadable, the partition and the workspace stand, the host's tools keep working", async (t) => {
-  // the sealed line, stated once
+  // the sandboxed line, stated once
   assert.deepEqual(sandboxedArgv({ hide: "/m", show: ["/m/disk"] }, "/m/disk/workspace", ["sh", "-c", "ls"]), [
     "bwrap", "--dev-bind", "/", "/", "--tmpfs", "/m", "--bind", "/m/disk", "/m/disk", "--chdir", "/m/disk/workspace", "--die-with-parent", "--", "sh", "-c", "ls",
   ])
@@ -372,8 +372,8 @@ test("the filesystem sandbox: the machine's own directory does not exist from in
   }
 })
 
-test("output beyond the inline ceiling goes to the blob store; the pair writes the descriptor", async () => {
-  const { blobs, run, drop } = rig({ inlineLimit: 8 })
+test("output beyond the inline ceiling goes to the blob store; the result writes the descriptor", async () => {
+  const { blobs, run, drop } = fixture({ inlineLimit: 8 })
   const outcome = await run({ program: "echo 0123456789abcdef" })
   const fact = factOf(outcome)
   const stdout = fact["stdout"]
@@ -381,15 +381,15 @@ test("output beyond the inline ceiling goes to the blob store; the pair writes t
   assert.equal(stdout["size"], 17)
   assert.match(textOf(stdout["head"]), /^0123456789abcdef/)
   // the descriptor rides appends and its json-written address matches —
-  // the pair commits before the appends, so the address is a string
+  // the result commits before the appends, so the address is a string
   const descriptor = (outcome.appends ?? [])[0]
   assert.ok(descriptor !== undefined && descriptor.body.kind === "bytes")
   assert.equal(utf8back.decode(blobs.read(descriptor.body.blob)), "0123456789abcdef\n")
   drop()
 })
 
-test("the budget ends an eternal program — TERM, then KILL, and the pair states", async () => {
-  const { run, drop } = rig({ budgetMs: 250, graceMs: 200 })
+test("the budget ends an eternal program — TERM, then KILL, and the result states", async () => {
+  const { run, drop } = fixture({ budgetMs: 250, graceMs: 200 })
   const started = Date.now()
   const fact = factOf(await run({ program: "sleep 30" }))
   assert.equal(fact["fault"], "run_budget_exhausted")
@@ -400,7 +400,7 @@ test("the budget ends an eternal program — TERM, then KILL, and the pair state
 })
 
 test("orphans: a shell that backgrounded a child and died leaves the fact, never a silent ok", async () => {
-  const { run, drop } = rig()
+  const { run, drop } = fixture()
   const fact = factOf(await run({ program: "sleep 2 >/dev/null 2>&1 & echo bg" }))
   assert.equal(textOf(fact["stdout"]), "bg\n")
   assert.equal(fact["orphans"], true)
@@ -550,7 +550,7 @@ test("the workspace: a program writes a file into the partition and the model lo
 })
 
 test("run without a program states the tool call's shape", async () => {
-  const { run, drop } = rig()
+  const { run, drop } = fixture()
   const fact = factOf(await run({}))
   assert.equal(fact["fault"], "program_missing")
   assert.match(textOf(fact["expected"]), /^run /) // the diagnostic is the tool call's own

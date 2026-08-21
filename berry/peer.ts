@@ -3,7 +3,7 @@ import type { Hash } from "./tape/hash.ts"
 import { parseAddress } from "./tape/hash.ts"
 import { idOf } from "./tape/block.ts"
 import { isKeyName, signedDraft } from "./tape/sign.ts"
-import { predecessorOf } from "./processor/fold.ts"
+import { predecessorOf } from "./processor/chain.ts"
 import type { Draft } from "./tape/block.ts"
 import { encodeBundle, withRoot } from "./tape/bundle.ts"
 import { peerIdentity, peerMessage, readRoster, writeRoster } from "./world/peer.ts"
@@ -35,7 +35,7 @@ import type { TracePage } from "./server/wire.ts"
  * re-target costs exactly the changed path. `send` composes the input
  * itself — its words, the blocks it names — NAMING ITS SENDER (the
  * leading { peer } the far endpoint checks against the signing key) and
- * notation the MOMENT it leads with (the far tip as this sender last
+ * writing the PREDECESSOR it leads with (the far tip as this sender last
  * saw it): an edge points only at what stands, so order rides in the
  * record and a repeat is the same block. `commit` reads a root's bundle
  * off this machine's endpoint — records and payloads, one stream — puts
@@ -100,7 +100,7 @@ if (verb === "id") {
     if (block === undefined) die(`peer: --block ${written} is not an address`)
     return block as Hash
   })
-  // the moment this message leads with: the far tip as the sender sees it —
+  // the predecessor this message leads with: the far tip as the sender sees it —
   // THE PREDECESSOR's one law (predecessorOf), read off the far trace page; through
   // a relay no tip is seen, and the message leads with nothing
   let predecessor: Hash | undefined

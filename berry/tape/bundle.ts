@@ -37,7 +37,7 @@ const payloadSizes = (records: readonly Draft[]): ReadonlyMap<string, number> =>
 }
 
 /** The bundle, streamed: records, the empty line, the present payloads.
- * Without a blob store, the record region alone (a text tree, a word). */
+ * Without a blob store, the record region alone (a text tree, a message). */
 export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "readRange">): AsyncIterable<Uint8Array> {
   for (const record of records) {
     yield encodeDraft(record)

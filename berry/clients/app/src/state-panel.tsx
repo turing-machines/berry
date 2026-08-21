@@ -5,7 +5,7 @@ import { color, font } from "./theme.ts"
 const short = (address: string): string => address.replace("sha256:", "").slice(0, 10)
 
 /** The state panel: the machine's register file, folded straight from the
- * tape — tip, status, queue, pins, mask, bindings. The machine is the only
+ * tape — tip, status, queue, control registers, mask, bindings. The machine is the only
  * truth; this panel renders it and edits nothing. Chrome belongs to
  * whoever hosts it (the aux dock, the narrow overlay). */
 export const StatePanel = ({ machine }: { machine: MachineHandle }) => {

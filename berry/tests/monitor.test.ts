@@ -29,7 +29,7 @@ const resultsOf = (processor: Processor, tape: MemoryTape): string[] => {
   return out
 }
 
-const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
+const fixture = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
   const processor = new Processor(tape, model, TABLE)
@@ -37,7 +37,7 @@ const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   return { tape, model, processor, port }
 }
 
-/** The production rig: the monitor's idle hook configured beside the table. */
+/** The production fixture: the monitor's idle hook configured beside the table. */
 const supervisedRig = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
@@ -60,7 +60,7 @@ const returnsOn = (processor: Processor, tape: MemoryTape): number => {
 
 test("switch spawns a fresh context — the window starts at the call, the handoff is its first sight", async () => {
   // reel: root chats, then spawns; the worker answers in its own window
-  const { processor: m, model: mm, port: p } = rig([
+  const { processor: m, model: mm, port: p } = fixture([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "solve 6*7" }),
     say("42 — solved in a clean window"),
@@ -94,7 +94,7 @@ test("switch spawns a fresh context — the window starts at the call, the hando
 
 test("switch restores a saved image verbatim and `returned` carries the Wheeler register", async () => {
   const declarationText = "You are the root persona."
-  const { processor, model, port } = rig([
+  const { processor, model, port } = fixture([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "work" }),
     say("worker done"),
@@ -107,7 +107,7 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
     { name: "system", block: rootPin },
     { name: "worker-pin", block: workerPin },
   ])
-  // the saved root image is deterministic — premint its address and hand
+  // the saved root image is deterministic — derive its address ahead and hand
   // it to the reel through a binding, the model's own road
   const savedRoot = idOf({
     parents: [rootPin],
@@ -143,7 +143,7 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
 })
 
 test("the mask never crosses a switch — attenuation is monotone through the monitor", async () => {
-  const { processor, port } = rig([
+  const { processor, port } = fixture([
     trap("mask", { tools: ["bind", "mask", "load", "close"] }), // switch masked off
     say("narrowed"),
     trap("switch", { system: "somewhere" }),
@@ -161,7 +161,7 @@ test("the mask never crosses a switch — attenuation is monotone through the mo
 })
 
 test("send mails a suspended image — the successor commits, the name follows, and switch-in delivers", async () => {
-  const { tape, processor, model, port } = rig([
+  const { tape, processor, model, port } = fixture([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("send", { to: "caller", input: "progress: half done" }),
@@ -197,7 +197,7 @@ test("send mails a suspended image — the successor commits, the name follows, 
 })
 
 test("send activates nothing — the mail waits for the target's slice, the machine goes honestly idle", async () => {
-  const { processor, model, port } = rig([
+  const { processor, model, port } = fixture([
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("send", { to: "caller", input: "for later" }),
     say("noted, still working"),
@@ -212,7 +212,7 @@ test("send activates nothing — the mail waits for the target's slice, the mach
   ])
   port.deliver("go")
   await processor.drain()
-  // the send acked and the worker halted: nothing owed, nothing delivered
+  // the send acked and the worker halted: nothing outstanding, nothing delivered
   const state = processor.state()
   assert.equal(processor.runnable(state), false)
   assert.equal(state.chain.inputQueue.length, 0)
@@ -226,7 +226,7 @@ test("send activates nothing — the mail waits for the target's slice, the mach
 })
 
 test("send states its shape — missing fields, unknown targets and non-process pins refuse with the fix", async () => {
-  const { tape, processor, port } = rig([
+  const { tape, processor, port } = fixture([
     trap("send", {}),
     trap("send", { to: "caller" }),
     trap("send", { to: "ghost", input: "x" }),
@@ -244,8 +244,8 @@ test("send states its shape — missing fields, unknown targets and non-process 
   assert.match(String(results[3]), /process_invalid/)
 })
 
-test("a raw address pins — send to a written image rebinds nothing and the pair writes the successor", async () => {
-  // an address is a function of content: premint the image, hand it to the reel
+test("a raw address pins — send to a written image rebinds nothing and the result writes the successor", async () => {
+  // an address is a function of content: derive the image's address ahead, hand it to the reel
   const declaration = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "the program" }] }, "world"))
   const image = idOf(
     draftOf(
@@ -253,7 +253,7 @@ test("a raw address pins — send to a written image rebinds nothing and the pai
       "world",
     ),
   )
-  const { tape, processor, port } = rig([trap("send", { to: image as string, input: "pinned note" }), say("ok")])
+  const { tape, processor, port } = fixture([trap("send", { to: image as string, input: "pinned note" }), say("ok")])
   port.put("the program")
   port.put([{ kind: "json", value: { process: { system: declaration as string } } }, { kind: "block", block: declaration }])
   port.deliver("go")
@@ -273,7 +273,7 @@ test("a raw address pins — send to a written image rebinds nothing and the pai
 })
 
 test("the monitor's state derives from the tape — a saved process survives power-off", async () => {
-  const { tape, processor, port } = rig([trap("switch", { system: "worker-pin" }), say("switched")])
+  const { tape, processor, port } = fixture([trap("switch", { system: "worker-pin" }), say("switched")])
   const rootPin = port.put("root declaration")
   const workerPin = port.put("worker declaration")
   processor.writeRegisters([

@@ -11,7 +11,7 @@ import { isKeyName, preimageOf, signedDraft } from "../tape/sign.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { closureOf } from "../tape/closure.ts"
 import { bundleOf } from "../tape/bundle.ts"
-import { callOf, predecessorOf, walkWindow } from "../processor/fold.ts"
+import { callOf, predecessorOf, walkWindow } from "../processor/chain.ts"
 import type { Handler, HandlerOutcome, ToolDefinition } from "../processor/instructions.ts"
 import type { Processor, IdleHook } from "../processor/processor.ts"
 import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
@@ -72,13 +72,13 @@ export const peerIdentity = (dir: string): PeerIdentity => {
 /**
  * THE ROSTER: the machines this one KNOWS — data beside the tape, never
  * on it. Knowing is the operator's act (the price of a write is a
- * relation): a roster the model could re-bind would let one peer's word
+ * relation): a roster the model could re-bind would let one peer's message
  * introduce another — so the file is the truth, and the `peers`
  * partition the model reads is its projection. One file, `peers.json`:
  * `{ "<name>": { url?, note? } }` — the NAME is the key (identity), the
  * PLACE is a separate fact: a machine behind a wall has a name and no
  * place — it may write here, and nothing can be sent there until a
- * link it opens itself carries the word. THE FILE IS READ LIVE: the
+ * link it opens itself carries the message. THE FILE IS READ LIVE: the
  * endpoint admits by it at every bundle, deliver and the return program
  * read it at every use, and its entries commit as the `peers` partition
  * (`load peers` lists the machines this one knows) whenever a tool call
@@ -194,10 +194,10 @@ export const mountRoster = (processor: Pick<Processor, "writeRegisters">, port: 
  * where the words stand: the compile carries content, never
  * provenance, so a name that rode only in provenance would be a name
  * nobody could read — a running program's messages say `{ process }`
- * the same way. The moment it leads with is the sender's (§8) — both
- * faces: the edge, and the reading of the sender's own clock, timestamped
+ * the same way. What it leads with is the sender's (§8) — both
+ * coordinates: the predecessor, and the reading of the sender's own clock, timestamped
  * here once as the message is composed (a message's Date: is the sender's)
- * and target verbatim on every machine.
+ * and committed verbatim on every machine.
  */
 export const peerMessage = (sender: string, content: Content, lead: Readonly<{ predecessor?: Hash; inReplyTo?: Hash; clock?: Clock }> = {}): Draft =>
   draftOf(
@@ -209,7 +209,7 @@ export const peerMessage = (sender: string, content: Content, lead: Readonly<{ p
     ...(lead.predecessor === undefined ? [] : [lead.predecessor]),
   )
 
-/** The one reader of a word's sender: a machine's name in the leading
+/** The one reader of a message's sender: a machine's name in the leading
  * json part, or nothing. */
 export const senderOf = (body: Body): string | undefined => {
   if (body.kind !== "input") return undefined
@@ -263,7 +263,7 @@ export const DELIVER_TOOL: ToolDefinition = {
  * wears there, the last segment of its path. Two priors the live tapes
  * keep showing meet their mechanism here: a block the model writes by
  * address (the way `load` answered it) still commits on the far side under
- * its name (a live sender carried a video by its address, the word
+ * its name (a live sender carried a video by its address, the message
  * promised uploads/<name>, and nothing stood there), and a frame the
  * model names by the hash a program printed still travels as the file
  * it is (a live model inReplyTo three `sha256sum` lines and the asker
@@ -339,9 +339,9 @@ const attachmentsOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; 
 /** The sender's PRIOR MESSAGE to a machine, derived from its own chain —
  * walked back from `from` (the trap frame's own address, or the tip):
  * the last deliver pair that posted to that name, or the last return act
- * that inReplyTo to it — the address of the message as it stands on the far
+ * that replied to it — the address of the message as it stands on the far
  * tape. THE PREDECESSOR's second statement (§8): through a relay the far tip
- * is not seen, so a word leads with the sender's own prior message — the
+ * is not seen, so a message leads with the sender's own prior message — the
  * same words at two moments stay two events (led by nothing they would
  * collapse into one record), and order rides in the record: the second
  * cannot commit before the first it leads with. */
@@ -363,13 +363,13 @@ const lastMessageTo = (read: BlockReader, from: Hash | undefined, to: string): H
 
 /** What the tool and the return program share: this machine's
  * identity, its roster, its blob store, its workspace, its clocks — the wall clock
- * of the world (the word's timestamp) and the budget. */
+ * of the world (the message's timestamp) and the budget. */
 export type PeerDeps = Readonly<{ identity: PeerIdentity; roster: () => Roster; bytes: BlobStore; cwd?: string; budgetMs?: number; clock?: Clock; fetcher?: typeof globalThis.fetch }>
 
 /** THE ONE COMMITTING on a far machine, shared by the tool and the
- * return program: the moment read off the far endpoint (predecessorOf's one law),
+ * return program: the predecessor read off the far endpoint (predecessorOf's one law),
  * the message wearing this machine's name, the signed root, ONE bundle —
- * the carried records in target order, the word, the root, then every
+ * the attached records in commit order, the message, the root, then every
  * payload the blob store holds — streamed through the far endpoint's one verb.
  * The outcome is a fact (the far address, what travelled) or the fault
  * that states. */
@@ -378,7 +378,7 @@ const sendMessage = async (
   read: BlockReader,
   to: string,
   parts: readonly Part[],
-  carried: Attachments,
+  attachments: Attachments,
   inReplyTo: Hash | undefined,
   from: Hash | undefined,
 ): Promise<Readonly<{ input: Hash; carried: number; payloads: number } | { fault: HandlerOutcome }>> => {
@@ -408,10 +408,10 @@ const sendMessage = async (
     }
   }
   try {
-    // the moment this message leads with: the far tip as this sender sees
+    // the predecessor this message leads with: the far tip as this sender sees
     // it now — an edge points only at what stands there; through a relay
     // no tip is seen, and the message leads with the sender's own prior
-    // word to that machine (nothing, for the first)
+    // message to that machine (nothing, for the first)
     let predecessor: Hash | undefined = lastMessageTo(read, from, to)
     if (entry.url !== undefined) {
       const far = await fetcher(`${entry.url}/trace`, { signal: AbortSignal.timeout(budgetMs) })
@@ -419,11 +419,11 @@ const sendMessage = async (
       const page = (await far.json()) as Readonly<{ tip?: string; queue?: readonly string[] }>
       predecessor = predecessorOf({ ...(page.tip === undefined ? {} : { tip: page.tip as Hash }), inputQueue: (page.queue ?? []) as readonly Hash[] })
     }
-    // what travels: the reach of every carried block, leaves before
+    // what travels: the reach of every attached block, leaves before
     // roots; its payloads cross inside the bundle (a descriptor whose
     // payload is dead here travels as its absence and stands there as a
     // tombstone)
-    const closure = closureOf(read, carried.blocks)
+    const closure = closureOf(read, attachments.blocks)
     const trace = closure.find((block) => TRACE_KINDS.includes(block.body.kind))
     if (trace !== undefined) {
       return { fault: failure("deliver_block_invalid", { observed: trace.id as string, hint: "the carried material reaches a trace record — a machine's thinking never travels; carry stored material alone" }) }
@@ -431,8 +431,8 @@ const sendMessage = async (
     const payloads = new Set(closure.filter((block) => block.body.kind === "bytes" && deps.bytes.has(block.body.blob)).map((block) => (block.body as { blob: Hash }).blob as string)).size
     const content: Part[] = [
       ...parts,
-      ...(Object.keys(carried.names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: carried.names } }]),
-      ...carried.blocks.map((block) => ({ kind: "block" as const, block })),
+      ...(Object.keys(attachments.names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: attachments.names } }]),
+      ...attachments.blocks.map((block) => ({ kind: "block" as const, block })),
     ]
     const message = peerMessage(deps.identity.name, content, {
       ...(predecessor === undefined ? {} : { predecessor }),
@@ -489,9 +489,9 @@ export const peerDeliver = (deps: PeerDeps): Handler => {
     if (writtenBlocks !== undefined && (!Array.isArray(writtenBlocks) || writtenBlocks.some((held) => typeof held !== "string"))) {
       return failure("deliver_blocks_invalid", { expected: 'blocks: ["disk/workspace/trip", "sha256:…"] — names, paths or addresses of stored records' })
     }
-    const carried = attachmentsOf({ read, registers, ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }) }, (writtenBlocks ?? []) as readonly string[])
-    if ("refused" in carried) return carried.refused
-    const committed = await sendMessage(deps, read, to, [{ kind: "text", text: note }], carried, undefined, call)
+    const attachments = attachmentsOf({ read, registers, ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }) }, (writtenBlocks ?? []) as readonly string[])
+    if ("refused" in attachments) return attachments.refused
+    const committed = await sendMessage(deps, read, to, [{ kind: "text", text: note }], attachments, undefined, call)
     if ("fault" in committed) return committed.fault
     return {
       content: [
@@ -521,7 +521,7 @@ export const rosterRemounting = (handler: Handler, roster: () => Roster): Handle
   }
 }
 
-/** A turn's boundary on the chain: a halt, or a cut / a return — any
+/** A turn's boundary on the chain: a halt, or a preemption / a return — any
  * output that is not a model's trap. */
 const isBoundary = (block: Block): boolean => block.body.kind === "output" && block.body.completion.stop !== "trap"
 
@@ -530,22 +530,22 @@ const ADDRESS_IN_PROSE = /sha256:[0-9a-f]{64}/g
 /**
  * THE RETURN PROGRAM FOR A MACHINE'S MESSAGE (§8, §13's pending work along the
  * Wheeler edge, over the federation edge): a turn that a peer's message
- * woke and that IDLES — a halt, no deliver to that peer — is inReplyTo to
+ * woke and that IDLES — a halt, no deliver to that peer — is returned to
  * it by the machine: the halt's words travel as that peer's input,
  * leading with `{ peer, inReplyTo: <the message it answers> }`, every
- * address the words write carried along as a block (named by the
+ * address the words write attached as a block (named by the
  * partition). The class this kills was measured live twice on one
  * afternoon: a model answered a machine's question with a halt to its
  * own operator, and the asker waited forever — the very class the
  * monitor's return program kills for a called context (a model that
- * written its return as prose inside a halt). The discriminator is
+ * wrote its return as prose inside a halt). The discriminator is
  * structural and derived from the tape alone: the turn's drawn inputs
  * include a peer's message that is NOT itself a return, and the turn's
  * results show no deliver to that peer; a RETURN WAKES NO RETURN, so
  * the exchange terminates by construction — ask, answer, rest — and the
  * courtesy loop is unrepresentable. The act commits on the chain as the
  * machine's own output (`policy`, world provenance — the world's program
- * spoke, never the deps) naming what was inReplyTo where, so the next
+ * spoke, never the model) naming what was replied where, so the next
  * look finds a boundary and a fire cannot repeat, through power-off and
  * back; a far endpoint that refuses is recorded the same way, once, and the
  * model sees it on its next compile.
@@ -571,19 +571,19 @@ export const peerReply = (deps: PeerDeps): IdleHook => {
       const to = call?.tool === "deliver" ? argsOf(call.args)["to"] : undefined
       if (typeof to === "string" && typeof recordOfContent(block.body.content)?.["posted"] === "string") answered.add(to)
     }
-    const owed = [...asked].filter(([peer]) => !answered.has(peer))
-    if (owed.length === 0) return undefined
-    // the rest's words, and every address they write — carried as blocks
+    const outstanding = [...asked].filter(([peer]) => !answered.has(peer))
+    if (outstanding.length === 0) return undefined
+    // the idle turn's words, and every address they write — attached as blocks
     const text = textOfBody(halt.body)
     const written = [...new Set(text.match(ADDRESS_IN_PROSE) ?? [])].filter((address) => {
       const block = read(address as Hash)
       if (block !== undefined) return !TRACE_KINDS.includes(block.body.kind)
       return inDisk(read, registers, address as Hash) !== undefined // a payload's key the partition names
     })
-    const carried = attachmentsOf({ read, registers }, written)
-    const blocks: Attachments = "refused" in carried ? { blocks: [], names: {} } : carried
+    const attachments = attachmentsOf({ read, registers }, written)
+    const blocks: Attachments = "refused" in attachments ? { blocks: [], names: {} } : attachments
     const replied: { to: string; over: string; input?: string; fault?: string }[] = []
-    for (const [peer, message] of owed) {
+    for (const [peer, message] of outstanding) {
       const committed = await sendMessage(deps, read, peer, text === "" ? [] : [{ kind: "text", text }], blocks, message, chain.tip)
       replied.push({ to: peer, over: message as string, ...("fault" in committed ? { fault: String(recordOfContent(committed.fault.content)?.["fault"] ?? "peer_unreachable") } : { input: committed.input as string }) })
     }
@@ -600,7 +600,7 @@ export const peerReply = (deps: PeerDeps): IdleHook => {
  * relay's endpoint (the notifications that carry no data) and, on each notification and
  * on each connect, pulls its mail — the bundles other machines left for
  * it — and streams each into its OWN endpoint: the sender's signature is
- * verified here, admission is by this machine's roster, the moment and
+ * verified here, admission is by this machine's roster, the predecessor and
  * the order ride in the records, a repeat is the same record (a restart
  * re-pulls everything, idempotent). The relay is trusted for
  * availability alone — it reads what it holds, and sealing the messages

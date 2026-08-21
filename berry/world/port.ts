@@ -2,7 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { Processor } from "../processor/processor.ts"
-import { predecessorOf, unansweredTrap } from "../processor/fold.ts"
+import { predecessorOf, unansweredTrap } from "../processor/chain.ts"
 import { closeDrafts, failure } from "../processor/instructions.ts"
 import type { Clock } from "./clock.ts"
 import { timestamped } from "./clock.ts"
@@ -21,7 +21,7 @@ const partsOf = (content: Content | string): Content =>
 export class Port {
   private readonly processor: Processor
   /** The world's clock (world/clock.ts), configured by the composition: the
-   * port timestamps the local world's words with the moment's second command;
+   * port timestamps the local world's messages with the event's second coordinate;
    * unwired, it timestamps nothing — a lawful machine with no time sense. */
   private readonly clock: Clock | undefined
 
@@ -30,21 +30,21 @@ export class Port {
     this.clock = clock
   }
 
-  /** Land stored data on the tape: a data record belongs to no trace and
+  /** Commit stored data on the tape: a data record belongs to no trace and
    * queues nowhere — inert until fetched, readable by address, referenced
-   * by pins; target twice is one block (§2.1). The address is the return. */
+   * by registers; committed twice is one block (§2.1). The address is the return. */
   put(content: Content | string): Hash {
     return this.commitOne(draftOf({ kind: "data", content: partsOf(content) }, "world"))
   }
 
-  /** One record's target, its address the return: the tape assigns exactly
-   * one block per draft (commit throws otherwise) — place and deliver
+  /** One record's commit, its address the return: the tape assigns exactly
+   * one block per draft (commit throws otherwise) — put and deliver
    * read their address here, never re-checking the arbiter's own law. */
   private commitOne(draft: Draft): Hash {
     return (this.commit([draft])[0] as Block).id
   }
 
-  /** Land a closure bundle: pre-composed records, leaves before roots (an
+  /** Commit a closure bundle: pre-composed records, leaves before roots (an
    * edge can only point at what is written). Stored data commits QUIET —
    * it activates nothing; an input among the drafts activates (§6), and
    * a CLOSED trace takes no input, whoever composed it — the one
@@ -63,8 +63,8 @@ export class Port {
    * spoke, and the trace says so. A record is an EVENT (§2.1): the input
    * leads with the predecessor it arrived after — the last queued
    * input, else the chain's tip — so the same words at two moments are
-   * two events, never one collapsed block — and CARRIES the moment's
-   * second command, the clock's reading, as its leading `{ at }` when a
+   * two events, never one collapsed block — and CARRIES the event's
+   * second coordinate, the clock's reading, as its leading `{ at }` when a
    * clock is configured (world/clock.ts: the port is the hand nearest the
    * local world's event). The address is the return: a deliverer that
    * must NAME the event (a respawn binds its record as the session's id)

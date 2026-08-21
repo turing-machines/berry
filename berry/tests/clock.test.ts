@@ -15,7 +15,7 @@ import { Processes } from "../world/processes.ts"
 /**
  * The clock (§8): a device of the world, never a part of the processor
  * — time enters the machine as content alone: the timestamp a world's message
- * carries, the pair of the date tool call. A test passes a FIXED
+ * carries, the result of the date tool call. A test passes a FIXED
  * reading; the notation is pure over it.
  */
 
@@ -35,22 +35,22 @@ test("the one statement: a fixed reading pins its RFC 3339 text on any host — 
   assert.equal(reading.offsetMinutes, -new Date().getTimezoneOffset())
 })
 
-test("the timestamp is the moment's second command: the port leads the local world's word with { at }, joins a leading record, never overwrites a timestamp already there — and an unwired port timestamps nothing", () => {
+test("the timestamp is the event's second coordinate: the port leads the local world's message with { at }, joins a leading record, never overwrites a timestamp already there — and an unwired port timestamps nothing", () => {
   const processor = new Processor(new MemoryTape(), new ScriptedModel([]))
   const port = new Port(processor, fixed(180))
   const bare = processor.read(port.deliver("hello"))
   assert.ok(bare?.body.kind === "input")
   assert.deepEqual(bare.body.content, [{ kind: "json", value: { at: "2026-08-21T06:15:03+03:00" } }, { kind: "text", text: "hello" }])
-  // a word that leads with its record (the names' ride) takes the timestamp INTO that record — one leading record: what it carries, when it was spoken
+  // a message that leads with its record (the names' ride) takes the timestamp INTO that record — one leading record: what it carries, when it was spoken
   const led = processor.read(port.deliver([{ kind: "json", value: { attachments: { "sha256:x": "clip.mp4" } } }, { kind: "text", text: "watch" }]))
   assert.ok(led?.body.kind === "input")
   assert.deepEqual(recordOfContent(led.body.content), { at: "2026-08-21T06:15:03+03:00", attachments: { "sha256:x": "clip.mp4" } })
   assert.equal(led.body.content.length, 2)
-  // a timestamp already written by the hand nearest the event stands — a later hand never re-dates a word
+  // a timestamp already written by the hand nearest the event stands — a later hand never re-dates a message
   const dated = processor.read(port.deliver([{ kind: "json", value: { at: "2026-01-01T00:00:00+00:00", peer: "someone" } }]))
   assert.ok(dated?.body.kind === "input")
   assert.equal(recordOfContent(dated.body.content)?.["at"], "2026-01-01T00:00:00+00:00")
-  // no clock, no timestamp: the embedded rig and the spec kit are lawful machines without a time sense
+  // no clock, no timestamp: the embedded fixture and the spec kit are lawful machines without a time sense
   const timeless = new Processor(new MemoryTape(), new ScriptedModel([]))
   const mute = timeless.read(new Port(timeless).deliver("hello"))
   assert.ok(mute?.body.kind === "input")

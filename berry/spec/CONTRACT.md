@@ -109,7 +109,7 @@ against junk, holes and forks:
 
 1. Walk the tape in scan order; skip undecodable records.
 2. An `input` joins the candidate queue.
-3. An `output` or `result` extends the chain only from its edge: the
+3. An `output` or `result` extends the chain only from its tip: the
    first `output` seen is the base (a `result` cannot start a chain);
    after that a record extends only if `parents[0]` equals the current
    tip. Anything else is inert.
@@ -131,7 +131,7 @@ not a chain record and never moves the tip.
 ## 7. The registers
 
 Volatile processor state, never derived from the tape and never stored
-on it: `system`, `model`, `after` (pins — each holds one address),
+on it: `system`, `model`, `after` (control registers — each holds one address),
 `tools` (a mask — instruction names), and free `bindings`
 (name → address). One write road: a reserved name configures, any other
 name binds, `null` unbinds. The `tools` mask only ever narrows, is never
@@ -139,7 +139,7 @@ cleared while standing, and can never lose `bind` — lockout is
 unrepresentable.
 
 **Resolution** (one law): a written address pins; an exact bound name
-(pin or binding) wins next; a name containing `/` resolves its first
+(control register or binding) wins next; a name containing `/` resolves its first
 segment and walks tree manifests — late at the root, pinned below.
 
 **The tree manifest** (frozen convention): a `data` record whose json
@@ -171,10 +171,10 @@ registers compile to byte-identical output, always:
    `tools` present exactly when the mask is set.
 
 The stop vocabulary: `halt` (idle until a foreign write), `trap` (a
-synchronous service request; the pair carries the result), `watchdog`
-(an external counter expired — the machine's own supervisor cut wears
+synchronous service request; a result record answers it), `watchdog`
+(an external counter expired — the supervisor's own preemption wears
 `machine` provenance), `policy` (stopped by policy). A faulted turn
-(watchdog/policy) consumes nothing: the queue stays owed.
+(watchdog/policy) consumes nothing: the queue stays outstanding.
 
 ## 9. The instructions
 

@@ -20,7 +20,7 @@ import type { Listener } from "../model/model.ts"
 
 /** One part's wire notation: text speaks, json writes itself, a block
  * part writes its address (bind or load reads it back). */
-const spellPart = (part: Json): string | undefined => {
+const textOfPart = (part: Json): string | undefined => {
   if (!isJsonRecord(part)) return undefined
   if (part["kind"] === "text" && typeof part["text"] === "string") return part["text"]
   if (part["kind"] === "json") return JSON.stringify(part["value"])
@@ -29,18 +29,18 @@ const spellPart = (part: Json): string | undefined => {
 }
 
 /** Flatten canonical content parts into wire text — every part through
- * the one speller. */
+ * the one writer. */
 export const textOfParts = (content: Json): string => {
   if (!Array.isArray(content)) return ""
   const out: string[] = []
   for (const part of content) {
-    const held = spellPart(part)
+    const held = textOfPart(part)
     if (held !== undefined) out.push(held)
   }
   return out.join("\n")
 }
 
-/** Vision (§4): the model's sight of the blob store, configured at composition
+/** Vision (§4): the model's view of the blob store, configured at composition
  * for a model whose catalog entry reads images. A block part naming an
  * image descriptor unfolds into the dialect's image at the wire — the
  * bytes resolve through their checksum address, so the rendered request
@@ -63,7 +63,7 @@ const MEDIA_PARTS: readonly Readonly<{ prefix: string; modality: string; type: s
   { prefix: "video/", modality: "video", type: "video_url", key: "video_url" },
 ]
 
-/** The modalities the table grants — the composition gates a model's sight
+/** The modalities the table grants — the composition gates a model's vision
  * by THIS list, never by a hand-enumerated twin. */
 export const MEDIA_MODALITIES: readonly string[] = MEDIA_PARTS.map((held) => held.modality)
 
@@ -81,7 +81,7 @@ export const VISION_LIMIT_BYTES = 20 * 1024 * 1024
  * (the legacy's image-only model, handed a pdf in silence, text-mined
  * garbled watermark prose while pages-as-images stood one program
  * away). Anything else — a non-media block, a payload whose key died —
- * stays unspelled here and writes its bare address on the text wire. */
+ * stays unrendered here and writes its bare address on the text wire. */
 const mediaOf = (part: Json, vision: Vision): Readonly<{ media: Json } | { skip: string }> | undefined => {
   if (!isJsonRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return undefined
   const address = part["block"]
@@ -94,7 +94,7 @@ const mediaOf = (part: Json, vision: Vision): Readonly<{ media: Json } | { skip:
     return { skip: `${address} (${body.mediaType}, ${body.size} bytes — ${row.modality} is not a modality this model reads [${vision.reads.join(", ")}]; a program can transform it into one it reads, frames or pages as images)` }
   }
   if (body.size > VISION_LIMIT_BYTES) {
-    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — past the ${VISION_LIMIT_BYTES}-byte sight ceiling; a program can cut, scale or transcode it)` }
+    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — past the ${VISION_LIMIT_BYTES}-byte vision limit; a program can cut, scale or transcode it)` }
   }
   const url = `data:${body.mediaType};base64,${Buffer.from(vision.bytes.read(body.blob)).toString("base64")}`
   return { media: { type: row.type, [row.key]: { url } } }
@@ -124,7 +124,7 @@ const userContent = (content: Json, vision: Vision | undefined): Json => {
       saw = true
       continue
     }
-    const message = unfolded === undefined ? spellPart(part) : unfolded.skip
+    const message = unfolded === undefined ? textOfPart(part) : unfolded.skip
     if (message !== undefined) words.push(message)
   }
   if (!saw) return words.join("\n") // no picture rode: the plain string, a stated skip standing where its address stood
@@ -132,11 +132,11 @@ const userContent = (content: Json, vision: Vision | undefined): Json => {
   return out as unknown as Json
 }
 
-/** A result's sight: the media a withVision model sees behind the parts a
+/** A result's media: what a vision model sees behind the parts a
  * handler returned (a loaded frame, a screenshot its own program took).
  * The dialect's tool message carries text alone, so the pictures ride a
  * user message the moment the bundle's last pair commits — each captioned
- * by the very address the tool message written, so picture and result
+ * by the very address the tool message wrote, so picture and result
  * pair by the machine's own notation; a stated skip rides as its words.
  * Bought live: a model that reads images loaded six frames and saw six
  * addresses — it described pictures it had never been shown. Blind, or
@@ -172,15 +172,15 @@ const wireCallId = (call: string, at: number, bundled: boolean): string => {
  * window (the after cursor cut it) renders as delivered information. */
 export const wireMessages = (context: Context, vision?: Vision): readonly WireMessage[] => {
   const out: WireMessage[] = []
-  const standing = context.system.map((held) => textOfParts(held)).filter((held) => held !== "")
-  if (standing.length > 0) out.push({ role: "system", content: standing.join("\n\n") })
+  const system = context.system.map((held) => textOfParts(held)).filter((held) => held !== "")
+  if (system.length > 0) out.push({ role: "system", content: system.join("\n\n") })
 
-  // the standing bundle: the assistant message's calls, attached to the
-  // wire the moment its FIRST pair arrives, each later pair consuming
-  // its own slot by `at`; the sight its results carry rides once, after
-  // the last pair — the dialect admits no other role between the pairs
-  let pending: { at: number; calls: readonly { tool: string; args: Json }[]; served: number; sight: Json[] } | undefined
-  // THE LIVE REGION — sight is derived, never a flag: bytes unfold only
+  // the pending bundle: the assistant message's calls, attached to the
+  // wire the moment its FIRST result arrives, each later result consuming
+  // its own slot by `at`; the media its results carry ride once, after
+  // the last result — the dialect admits no other role between the pairs
+  let pending: { at: number; calls: readonly { tool: string; args: Json }[]; served: number; media: Json[] } | undefined
+  // THE LIVE REGION — vision is derived, never a flag: bytes unfold only
   // behind the last assistant message, for the results of the bundle
   // this completion continues and the inputs it answers. Everything
   // older writes its address and carries nothing — a video answered
@@ -205,11 +205,11 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
         : isJsonRecord(lone)
           ? [lone as { tool: string; args: Json }]
           : []
-      pending = calls.length === 0 ? undefined : { at: out.length - 1, calls, served: 0, sight: [] }
+      pending = calls.length === 0 ? undefined : { at: out.length - 1, calls, served: 0, media: [] }
     } else if (role === "result") {
       const call = typeof message["call"] === "string" ? message["call"] : ""
       const text = textOfParts(message["content"] ?? null)
-      const sight = visionOf(message["content"] ?? null, eyes)
+      const media = visionOf(message["content"] ?? null, eyes)
       if (pending !== undefined && call !== "") {
         const bundled = pending.calls.length > 1
         const assistant = out[pending.at] as WireMessage
@@ -225,14 +225,14 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
         const slot = typeof message["at"] === "number" ? message["at"] : pending.served
         pending.served += 1
         out.push({ role: "tool", tool_call_id: wireCallId(call, slot, bundled), content: text })
-        pending.sight.push(...sight)
+        pending.media.push(...media)
         if (pending.served >= pending.calls.length) {
-          if (pending.sight.length > 0) out.push({ role: "user", content: pending.sight })
+          if (pending.media.length > 0) out.push({ role: "user", content: pending.media })
           pending = undefined
         }
       } else {
         // the window begins mid-pair: delivered information, not a wire pair
-        out.push({ role: "user", content: sight.length === 0 ? text : [{ type: "text", text }, ...sight] })
+        out.push({ role: "user", content: media.length === 0 ? text : [{ type: "text", text }, ...media] })
         pending = undefined
       }
     }
@@ -330,11 +330,11 @@ export const readCompletion = (payload: Json): Completion => {
     content.push({ kind: "text", text: message["content"] })
   }
 
-  const spelledCalls = message["tool_calls"]
-  if (Array.isArray(spelledCalls) && spelledCalls.length > 0) {
+  const wireCalls = message["tool_calls"]
+  if (Array.isArray(wireCalls) && wireCalls.length > 0) {
     // THE BUNDLE: every tool call the model issued, in its own order —
-    // one reads as the standing `call` grammar, several as `calls`
-    const bundle = spelledCalls.map((held): Readonly<{ tool: string; args: Json }> => {
+    // one reads as the lone `call` grammar, several as `calls`
+    const bundle = wireCalls.map((held): Readonly<{ tool: string; args: Json }> => {
       const call = isJsonRecord(held) ? held : {}
       const fn = isJsonRecord(call["function"]) ? call["function"] : {}
       const written = typeof fn["name"] === "string" ? fn["name"] : ""

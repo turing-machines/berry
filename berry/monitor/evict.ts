@@ -2,8 +2,9 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { canonicalText } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { Chain } from "../processor/fold.ts"
-import { foldChain, readerOf, walkWindow } from "../processor/fold.ts"
+import { readerOf } from "../tape/closure.ts"
+import type { Chain } from "../processor/chain.ts"
+import { foldChain, walkWindow } from "../processor/chain.ts"
 import { compile } from "../processor/compile.ts"
 import type { Registers } from "../processor/registers.ts"
 
@@ -32,7 +33,7 @@ export type Watermark = Readonly<{
  * The working set (§9): the reach of the visibility watermark. The window
  * IS the compiler's walk (walkWindow — one statement, so the working set
  * cannot drift from what the compile reads; the eviction proof compares
- * the compile itself besides). The pin walk descends through standing
+ * the compile itself besides). The pin walk descends through stored
  * data alone: a pinned chain block keeps its bytes but never resurrects
  * the trace behind the watermark.
  */
@@ -44,10 +45,10 @@ export const workingSet = (read: BlockReader, chain: Chain, watermark: Watermark
     for (const input of drawn) keep.add(input)
   }
   // the queue: the world's undrawn words, their bytes alone — an input's
-  // lead edge points at the moment it arrived, and walking it would
+  // lead edge points at the predecessor it arrived after, and walking it would
   // resurrect the trace
   for (const id of chain.inputQueue) keep.add(id)
-  // the control registers: the standing reach
+  // the control registers: the pinned reach
   const stack: Hash[] = [...(watermark.system === undefined ? [] : [watermark.system]), ...(watermark.pins ?? [])]
   while (stack.length > 0) {
     const at = stack.pop() as Hash

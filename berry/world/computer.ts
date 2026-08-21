@@ -115,7 +115,7 @@ export const commandProgram = (line: string): Program => ({
 })
 
 /**
- * The seal over the environment, composed once by the composition: the
+ * The scrub of the environment, composed once by the composition: the
  * host's environment minus every handle the composition itself consumes —
  * `BERRY_*` and `LOG*` by prefix, the provider keys by their catalog
  * names (derived, never hand-enumerated). A live model wrote the
@@ -137,7 +137,7 @@ export const scrubbedEnv = (
   return out
 }
 
-/** The fault dictates the deterministic mend (a hint the machine could
+/** The fault dictates the deterministic fix (a hint the machine could
  * perform it must write exactly): a live smoke burned two passes quoting
  * multi-line `python3 -c` payloads before finding the #! road unaided. */
 const PROGRAM_HINT =
@@ -214,7 +214,7 @@ export const spawnFailure = (error: unknown): HandlerOutcome =>
 /**
  * The channel's input side, read once for run and spawn: `files` names
  * tape payloads (bytes descriptors — an attachment's address, a bound
- * name), each target in the workspace under the FILE NAME the caller
+ * name), each placed in the workspace under the FILE NAME the caller
  * gives it, before the program runs. The map's shape IS the law: a
  * `sha256:…` address is the language processor's own memory address —
  * the tape's and the blob store's — and the computer's filesystem is a
@@ -264,7 +264,7 @@ export const materializeFiles = (
  * died within its watch speak through here, so the two tool calls cannot
  * disagree on how an exit reads. Inline text is context material; large
  * or binary output goes to the BLOB STORE and the fact writes the
- * descriptor's address as a json string — the pair commits before the
+ * descriptor's address as a json string — the result commits before the
  * appends, so a typed edge could only point at what is not yet written.
  * Escapees are stated, never settled over with a silent ok.
  */
@@ -359,14 +359,14 @@ export const computerRun = (
 
     const started = Date.now()
     const life = new AbortController()
-    const cut = setTimeout(() => life.abort(), budgetMs)
-    // the operator's cut rides the turn's lifetime signal beside the
-    // budget — a bounded tool call must still be cuttable from the console
-    const onCut = (): void => life.abort()
-    signal?.addEventListener("abort", onCut, { once: true })
+    const timer = setTimeout(() => life.abort(), budgetMs)
+    // the operator's interrupt rides the turn's lifetime signal beside the
+    // budget — a bounded tool call must still be interruptible from the console
+    const onAbort = (): void => life.abort()
+    signal?.addEventListener("abort", onAbort, { once: true })
     const release = (): void => {
-      clearTimeout(cut)
-      signal?.removeEventListener("abort", onCut)
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
     }
     let child: Process
     try {
@@ -400,14 +400,14 @@ export const computerRun = (
 
     const death = exitReport(deps.bytes, inlineLimit, out, err, exit, child.orphans())
     const fact = { ...death.value, ms: Date.now() - started, ...(committed.placed.length === 0 ? {} : { files: [...committed.placed] }) }
-    // a cut is a fault naming whose clock expired — the operator's (the
+    // an abort is a fault naming whose clock expired — the operator's (the
     // turn's signal) or the budget's (the run's own); a non-zero exit is
     // a FACT, never a fault: the machine reports, the model judges
-    const cutFault = signal?.aborted
+    const abortFault = signal?.aborted
       ? failure("run_interrupted", { ...fact, hint: "the operator cut this turn; the machine ended the program's whole group — TERM, then KILL; what stood before the cut is here" })
       : life.signal.aborted
         ? failure("run_budget_exhausted", { ...fact, budgetMs, hint: "the program outlived the run budget; the machine ended its whole group — TERM, then KILL; what stood before the cut is here" })
         : undefined
-    return { content: cutFault === undefined ? [{ kind: "json", value: fact }] : cutFault.content, appends: death.appends }
+    return { content: abortFault === undefined ? [{ kind: "json", value: fact }] : abortFault.content, appends: death.appends }
   }
 }

@@ -42,7 +42,7 @@ export type WireBlock = Readonly<{
   provenance: "model" | "processor" | "monitor" | "world" | "process"
 }>
 
-/** The machine's register file (§5): the processor's own state — pins,
+/** The machine's register file (§5): the processor's own state — control registers,
  * mask and bindings, projected as plain strings. */
 export type StateView = Readonly<{
   bindings: Readonly<{ [name: string]: string }>
@@ -75,12 +75,12 @@ export type TracePage = Readonly<{
   descriptors: readonly WireBlock[]
 }>
 
-/** A record before the tape assigns its identity — the target form: the
+/** A record before the tape assigns its identity — the draft form: the
  * block minus its id, the same law the tape's own Draft writes. */
 export type WireDraft = Omit<WireBlock, "id">
 
 /** The closure's one byte form (tape/bundle.ts): record lines in
- * target order, an empty line, then payloads each led by its address
+ * commit order, an empty line, then payloads each led by its address
  * line — the body of POST /closure and the answer of GET /closure alike. */
 export const BUNDLE_TYPE = "application/x-berry-bundle"
 
@@ -127,8 +127,8 @@ export type Notification =
   | Readonly<{ kind: "fault"; code: string; hint?: string }>
   | Readonly<{ kind: "heartbeat" }>
 
-/** The one extension → media type table: the endpoint serving a standing
- * file by path and the client drawing a path the model written must
+/** The one extension → media type table: the endpoint serving a stored
+ * file by path and the client drawing a path the model wrote must
  * agree on what a name means — one statement, both worlds. */
 export const MEDIA_TYPES: Readonly<{ [ext: string]: string }> = {
   png: "image/png",

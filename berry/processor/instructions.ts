@@ -14,9 +14,9 @@ import { isControlRegister } from "./registers.ts"
  * writes — the step appends and applies (§10.5: a trap does not write).
  */
 
-/** An tool's wire: the model-facing declaration the table projects —
+/** A tool's definition: the model-facing declaration the table projects —
  * the name, the diagnostic, the schema. Declared beside the Handler because
- * an tool IS the pair; dialects consume it, never define it. */
+ * a tool IS the pair (definition, handler); dialects consume it, never define it. */
 export type ToolDefinition = Readonly<{ name: string; description: string; parameters: unknown }>
 
 export type HandlerContext = Readonly<{
@@ -93,7 +93,7 @@ export const operandOf = (args: Json, key: string): string | undefined => {
 }
 
 /** The addressing law's refusal, stated once for bind and load — with
- * the absolute-path diagnostic bought by a live incident: a model written
+ * the absolute-path diagnostic bought by a live incident: a model wrote
  * /home/…/workspace/shot.png, read name_unknown, and concluded the file
  * was unreachable, when disk/workspace/shot.png stood one walk away. */
 const nameUnknown = (value: string, expected: string): HandlerOutcome =>
@@ -111,22 +111,22 @@ const nameUnknown = (value: string, expected: string): HandlerOutcome =>
  * below. The exact bound word always wins over a walk. Termination is
  * by construction: manifest values address earlier records, so a walk can
  * only descend into the past. */
-/** One standing namespace, read side: the control registers answer resolution beside
+/** One namespace, read side: the control registers answer resolution beside
  * the bindings — memory-mapped, PDP-11 style, no special tool call. `tools`
  * is the PSW mask, not an address — it never resolves. */
-const standingOf = (registers: Registers, name: string): Hash | undefined =>
+const registerOf = (registers: Registers, name: string): Hash | undefined =>
   isControlRegister(name) ? registers[name] : registers.bindings.get(name)
 
 export const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
   const pinned = parseAddress(value)
   if (pinned !== undefined) return pinned
-  const exact = standingOf(registers, value)
+  const exact = registerOf(registers, value)
   if (exact !== undefined) return exact
   if (!value.includes("/")) return undefined
   const [root, ...restRaw] = value.split("/")
   const rest = restRaw.filter((held) => held !== "")
   if (root === undefined || rest.length === 0) return undefined
-  let cursor = standingOf(registers, root)
+  let cursor = registerOf(registers, root)
   for (const segment of rest) {
     if (cursor === undefined) return undefined
     const block = read(cursor)
@@ -139,7 +139,7 @@ export const resolve = (read: BlockReader, registers: Registers, value: string):
 /** The attenuation law (§7), stated once: a mask is instruction names,
  * never loses `bind` (lockout is unrepresentable), and can only narrow a
  * current mask. */
-const narrowMask = (value: Json, standing: readonly Name[] | undefined): Readonly<{ mask?: readonly Name[]; refused?: HandlerOutcome }> => {
+const narrowMask = (value: Json, current: readonly Name[] | undefined): Readonly<{ mask?: readonly Name[]; refused?: HandlerOutcome }> => {
   if (!Array.isArray(value) || value.some((held) => typeof held !== "string")) {
     return { refused: failure("tools_mask_invalid", { expected: "tools: an array of instruction names" }) }
   }
@@ -151,8 +151,8 @@ const narrowMask = (value: Json, standing: readonly Name[] | undefined): Readonl
       }),
     }
   }
-  if (standing !== undefined) {
-    const wide = new Set(standing)
+  if (current !== undefined) {
+    const wide = new Set(current)
     const escapees = names.filter((held) => !wide.has(held))
     if (escapees.length > 0) {
       return { refused: failure("attenuation_monotone", { observed: escapees, expected: "the mask can only narrow" }) }
@@ -171,7 +171,7 @@ const bind: Handler = ({ read, registers, args }) => {
     return failure("bind_name_invalid", { expected: "name: the name to bind", observed: typeof name })
   }
   // the mask is not an address: it has its own instruction with its own
-  // law — one write word covers ONE blob store (pins and names), never two laws
+  // law — one write word covers ONE blob store (control registers and names), never two laws
   if (name === "tools") {
     return failure("mask_not_bindable", { hint: 'the mask is not an address — narrow it with its own instruction: mask { tools: ["…"] }' })
   }
@@ -190,10 +190,10 @@ const bind: Handler = ({ read, registers, args }) => {
   if (held === undefined) {
     return failure("block_unknown", { observed: bound })
   }
-  // the one pin-specific write rule so far: the visibility cursor names a
+  // the one register-specific write rule so far: the visibility cursor names a
   // CHAIN block — the window walk ends where it stands, and a data block
   // never meets the walk (the silent-unbounded-window class states
-  // instead). The day pins accrete more such rules, the write word
+  // instead). The day control registers accrete more such rules, the write word
   // splits by the mask's own criterion; one rule is a rule, not a word.
   if (name === "after" && held.body.kind !== "output" && held.body.kind !== "result") {
     return failure("after_not_on_chain", {
@@ -201,7 +201,7 @@ const bind: Handler = ({ read, registers, args }) => {
       hint: "after is the visibility cursor: it names a block of the chain (an output or a result); a data block never meets the window walk",
     })
   }
-  // the typed block part makes the pin a parent of the recorded result:
+  // the typed block part makes the bound block a parent of the recorded result:
   // the referential closure law carries the bound block into every closure by itself
   return {
     content: [{ kind: "json", value: { name, block: bound as string } }, { kind: "block", block: bound }],
@@ -237,7 +237,7 @@ const load: Handler = ({ read, registers, args }) => {
   const target = resolve(read, registers, name)
   if (target === undefined) {
     if (isControlRegister(name)) {
-      return failure("register_unset", { register: name, hint: `this control register holds no pin; bind ${name} sets it` })
+      return failure("register_unset", { register: name, hint: `this control register holds no address; bind ${name} sets it` })
     }
     return nameUnknown(name, "a bound name, a sha256:… address, a register (system), or a path through a tree (disk/system.md)")
   }
@@ -297,7 +297,7 @@ export const INSTRUCTION_TOOL: Readonly<{ [tool: string]: Readonly<{ description
   },
 }
 
-/** The model's table holds no close: a program EXITS (rest returns it to
+/** The model's table holds no close: a program EXITS (idling returns it to
  * its caller — the monitor's road) and never shuts the machine down —
  * LPSW was privileged for the same reason. Closing is the operator's
  * port act (§8); the terminal pair's composer (closeDrafts) stands

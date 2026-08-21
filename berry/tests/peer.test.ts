@@ -100,7 +100,7 @@ test("the roster is data beside the tape — absent is empty, a written roster r
 test("the roster is read live — a machine introduced while the endpoint stands is admitted at once, the reader follows the file's mtime, and a torn file keeps the last good reading", async () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-roster-"))
   const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
-  let closeDoor: (() => void) | undefined
+  let closeServer: (() => void) | undefined
   try {
     const identity = peerIdentity(keyDir)
     // the reader: empty, then the file appears, then it changes, then it tears
@@ -118,7 +118,7 @@ test("the roster is read live — a machine introduced while the endpoint stands
     // the endpoint: a name added after the endpoint opened is admitted without a restart
     const known: { [name: string]: {} } = {}
     const far = await machine([say("heard")], () => TRAP_TABLE, [], undefined)
-    closeDoor = far.close
+    closeServer = far.close
     const target = serve({
       processor: far.processor,
       port: far.port,
@@ -131,7 +131,7 @@ test("the roster is read live — a machine introduced while the endpoint stands
     void target
     const message = peerMessage(identity.name, [{ kind: "text", text: "hello" }])
     const bundle = await encodeBundle([message, signedDraft(identity.sign(idOf(message)), "process")])
-    // the far rig's own endpoint reads an EMPTY roster (peers: []) — use a fresh endpoint over the same machine with the live map
+    // the far fixture's own endpoint reads an EMPTY roster (peers: []) — use a fresh endpoint over the same machine with the live map
     const live = await new Promise<string>((resolve) => {
       target.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(target.address() as AddressInfo).port}`))
     })
@@ -145,13 +145,13 @@ test("the roster is read live — a machine introduced while the endpoint stands
       target.close()
     }
   } finally {
-    closeDoor?.()
+    closeServer?.()
     rmSync(dir, { recursive: true, force: true })
     rmSync(keyDir, { recursive: true, force: true })
   }
 })
 
-test("a peer's message names its sender — the leading json part writes the name, and a word without one has no sender", () => {
+test("a peer's message names its sender — the leading json part writes the name, and a message without one has no sender", () => {
   const name = peerIdentity(mkdtempSync(join(tmpdir(), "berry-sender-"))).name
   const message = peerMessage(name, [{ kind: "text", text: "hello" }])
   assert.equal(message.provenance, "process")
@@ -162,7 +162,7 @@ test("a peer's message names its sender — the leading json part writes the nam
   assert.equal(senderOf(draftOf({ kind: "data", content: [{ kind: "json", value: { peer: name } }] }, "process").body), undefined)
 })
 
-test("deliver to a machine — the message commits on the far tape wearing the sender's name, led by the far tip, and the far machine answers; the ack is the pair", async () => {
+test("deliver to a machine — the message commits on the far tape wearing the sender's name, led by the far tip, and the far machine answers; the ack is the result", async () => {
   const nearDir = mkdtempSync(join(tmpdir(), "berry-near-"))
   const farDir = mkdtempSync(join(tmpdir(), "berry-far-"))
   let closeNear: (() => void) | undefined
@@ -171,7 +171,7 @@ test("deliver to a machine — the message commits on the far tape wearing the s
     const near = peerIdentity(nearDir)
     const farIdentity = peerIdentity(farDir)
     // the far machine knows the near one (its endpoint admits the name) and
-    // has already spoken once, so the word must lead with ITS edge
+    // has already spoken once, so the message must lead with ITS tip
     const far = await machine([say("first word"), say("heard you")], () => TRAP_TABLE, [near.name])
     closeFar = far.close
     far.port.deliver("warm up")
@@ -193,14 +193,14 @@ test("deliver to a machine — the message commits on the far tape wearing the s
       const held = await pageOf(nearMachine.base)
       return held.trace.filter((block) => block.body.kind === "output").length === 2 ? held : undefined
     })
-    // the ack: the pair writes the far address of the word
+    // the ack: the result writes the far address of the message
     const ack = nearPage.trace.find((block) => block.body.kind === "result")
     assert.ok(ack !== undefined && ack.body.kind === "result")
     const written = ack.body.content[0]
     assert.ok(written?.kind === "json")
     const value = written.value as { posted: string; input: string }
     assert.equal(value.posted, farIdentity.name)
-    // the far tape: the word committed wearing the sender's name, process
+    // the far tape: the message committed wearing the sender's name, process
     // provenance, led by the far tip the sender saw — and the far
     // machine answered it
     const answered = await until(async () => {
@@ -211,7 +211,7 @@ test("deliver to a machine — the message commits on the far tape wearing the s
     assert.ok(message !== undefined && message.body.kind === "input")
     assert.equal(message.provenance, "process")
     assert.deepEqual(message.body.content, [{ kind: "json", value: { peer: near.name } }, { kind: "text", text: "hello over the wire" }])
-    assert.equal(message.parents[0], farPage.tip) // the moment: the far tip as the sender saw it
+    assert.equal(message.parents[0], farPage.tip) // the predecessor: the far tip as the sender saw it
     assert.match(JSON.stringify(answered.trace[answered.trace.length - 1]), /heard you/)
   } finally {
     closeNear?.()
@@ -263,7 +263,7 @@ test("deliver states — a target that is no machine's name, missing words, an u
   }
 })
 
-test("deliver carries a closure — a folder and a file travel with the word: payloads cross the blob store first, the same addresses stand on the far tape, the message names them, and the far workspace holds them by name", async () => {
+test("deliver carries a closure — a folder and a file travel with the message: payloads cross the blob store first, the same addresses stand on the far tape, the message names them, and the far workspace holds them by name", async () => {
   const nearDir = mkdtempSync(join(tmpdir(), "berry-near-"))
   const farDir = mkdtempSync(join(tmpdir(), "berry-far-"))
   let closeNear: (() => void) | undefined
@@ -357,7 +357,7 @@ test("deliver carries a closure — a folder and a file travel with the word: pa
   }
 })
 
-test("the return program for a machine's message — a turn a peer woke that idles without delivering is returned to it: the halt's words arrive leading with { peer, inReplyTo }, the addresses it written ride as named blocks, a return wakes no return, and the act stands on the chain", async () => {
+test("the return program for a machine's message — a turn a peer woke that idles without delivering is returned to it: the halt's words arrive leading with { peer, inReplyTo }, the addresses it wrote ride as named blocks, a return wakes no return, and the act stands on the chain", async () => {
   const nearDir = mkdtempSync(join(tmpdir(), "berry-near-"))
   const farDir = mkdtempSync(join(tmpdir(), "berry-far-"))
   let closeNear: (() => void) | undefined
@@ -500,7 +500,7 @@ test("the return program stays out of a turn that delivered — the pending work
   }
 })
 
-test("the symmetric link — a machine behind a wall reads a relay: the word waits as mail a known key left, the walled machine pulls it through the socket it opened and answers through the same relay, and the relay's machine never wakes", async () => {
+test("the symmetric link — a machine behind a wall reads a relay: the message waits as mail a known key left, the walled machine pulls it through the socket it opened and answers through the same relay, and the relay's machine never wakes", async () => {
   const dirs = ["a", "b", "c"].map((name) => mkdtempSync(join(tmpdir(), `berry-${name}-`)))
   const closers: (() => void)[] = []
   try {
@@ -606,7 +606,7 @@ test("the relay refuses what it must — mail for a machine it does not know, an
   }
 })
 
-test("through a relay a word leads with the sender's own prior message — the same words at two moments stay two events, and the second cannot commit before the first", async () => {
+test("through a relay a message leads with the sender's own prior message — the same words at two moments stay two events, and the second cannot commit before the first", async () => {
   const dirs = ["a", "b", "c"].map((name) => mkdtempSync(join(tmpdir(), `berry-${name}-`)))
   const closers: (() => void)[] = []
   try {
@@ -637,7 +637,7 @@ test("through a relay a word leads with the sender's own prior message — the s
     const first = wordOf(messages[0]?.records ?? [])
     const second = wordOf(messages[1]?.records ?? [])
     assert.notEqual(idOf(first), idOf(second))
-    assert.deepEqual(first.parents, []) // the first word leads with nothing — no edge seen through a relay
+    assert.deepEqual(first.parents, []) // the first message leads with nothing — no tip seen through a relay
     assert.equal(second.parents[0], idOf(first)) // the second leads with the first: order rides in the record
   } finally {
     for (const close of closers.reverse()) close()

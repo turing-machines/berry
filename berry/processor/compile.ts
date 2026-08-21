@@ -2,8 +2,8 @@ import type { Hash, Json } from "../tape/hash.ts"
 import type { Content } from "../tape/block.ts"
 import { contentOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { State } from "./fold.ts"
-import { walkWindow } from "./fold.ts"
+import type { State } from "./chain.ts"
+import { walkWindow } from "./chain.ts"
 import { projectRegisters } from "./registers.ts"
 
 /**

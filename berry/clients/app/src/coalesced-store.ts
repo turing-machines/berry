@@ -43,11 +43,11 @@ const textStore = (key: string): TextStore => {
 const SAVE_DELAY_MS = 300
 
 export type CoalescedStore<T> = Readonly<{
-  /** The standing value: the latest unsaved save, else the decoded storage. */
+  /** The current value: the latest unsaved save, else the decoded storage. */
   held: () => T
-  /** Replace the standing value; ONE write commits after the settle. */
+  /** Replace the current value; ONE write commits after the settle. */
   save: (value: T) => void
-  /** Replace the standing value and write NOW — for a bind that must
+  /** Replace the current value and write NOW — for a bind that must
    * not lose a race to a reload. */
   flush: (value: T) => void
 }>

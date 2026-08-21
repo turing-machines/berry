@@ -3,9 +3,9 @@ import type { Tape } from "../tape/tape.ts"
 import type { Block, Completion, Draft } from "../tape/block.ts"
 import { callsOf, draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import { tapeEdges } from "../tape/closure.ts"
-import type { Chain, State } from "./fold.ts"
-import { advanceFold, cyclesOf, chainOf, freshFold, readerOf, unansweredTrap, walkWindow } from "./fold.ts"
+import { readerOf, tapeEdges } from "../tape/closure.ts"
+import type { Chain, State } from "./chain.ts"
+import { advanceFold, cyclesOf, chainOf, freshFold, unansweredTrap, walkWindow } from "./chain.ts"
 import { compile } from "./compile.ts"
 import type { Handler, HandlerOutcome, RegisterWrite } from "./instructions.ts"
 import { failure, TRAP_TABLE } from "./instructions.ts"
@@ -33,7 +33,7 @@ export class WriteConflict extends Error {
 /** The page fault of the language processor: the model refused the
  * compiled context as larger than its window. Raised at the vendor
  * boundary — only the model knows its tokenizer — and answered by the
- * loop with the visibility cut. */
+ * loop with the window truncation. */
 export class ContextOverflow extends Error {}
 
 /** The console interrupt's mark: the operator aborted the in-flight
@@ -42,7 +42,7 @@ export class ContextOverflow extends Error {}
 class TurnAborted extends Error {}
 
 /** The supervisor's idle hook (§13; OS/360 end-of-task, 1964): when
- * the loop finds no pending work, the configured program may rule the rest unearned
+ * the loop finds no pending work, the configured program may rule the idle unearned
  * and act — the classical exit routine that runs when a program falls
  * off its end. It derives from what the machine already shows and
  * returns one commit's worth of drafts and register writes; undefined
@@ -50,7 +50,7 @@ class TurnAborted extends Error {}
 export type IdleAct = Readonly<{ appends: readonly Draft[]; writes?: readonly RegisterWrite[] }>
 export type IdleHook = (view: Readonly<{ read: BlockReader; registers: Registers; chain: Chain }>) => IdleAct | undefined | Promise<IdleAct | undefined>
 
-/** Several idle hooks, one seam: the first that rules the rest
+/** Several idle hooks, one seam: the first that rules the idle
  * unearned acts; its commit changes what the next look derives, so the
  * others get their look then. */
 export const idleHooks =
@@ -81,7 +81,7 @@ export class Processor {
   private running = false
 
   /** The supervisor's slice (§13, 1964): the most cycles one turn may
-   * burn before the loop cuts it. Seated by the composition — the
+   * spend before the loop preempts it. Configured by the composition — the
    * monitor's policy as a number; the loop enforces. */
   private readonly budget: number
 
@@ -163,7 +163,7 @@ export class Processor {
       // law, not a writer's discipline: every tape edge stands already
       // or commits earlier in this very commit, so the tape's order is
       // parents-first by construction and every closure read back in
-      // tape order is in target order
+      // tape order is commit order
       for (const parent of tapeEdges(draft)) {
         if (!target.has(parent as string) && this.read(parent) === undefined) {
           throw new Error(`machine: a record names ${parent} which neither stands nor commits earlier — an edge points only at what is written`)
@@ -180,9 +180,9 @@ export class Processor {
   }
 
   /** The §3 pairing law's one road, total over BUNDLES: pairs commit in
-   * ISSUE ORDER as one atomic commit — result@k leads with the pair
+   * ISSUE ORDER as one atomic commit — result@k leads with the result
    * before it (the first with the output itself, where the referential closure law
-   * alone lays the edge), each slot's appends riding behind its pair.
+   * alone lays the tip), each slot's appends riding behind its result.
    * The step, recovery and the close share this composer. `from` names
    * the first slot still outstanding (recovery pairs a bundle's tail). */
   private pairTrap(output: Block, outcomes: readonly HandlerOutcome[], from: number, expect?: Readonly<{ tip: Hash | undefined }>): void {
@@ -207,7 +207,7 @@ export class Processor {
     const diagnostic = failure("machine_restarted", {
       hint: "the machine restarted before this call settled; verify any external effect before repeating",
     })
-    this.pairTrap(dangling.output, Array.from({ length: dangling.owed }, () => diagnostic), dangling.answered, { tip: this.state().chain.tip })
+    this.pairTrap(dangling.output, Array.from({ length: dangling.outstanding }, () => diagnostic), dangling.answered, { tip: this.state().chain.tip })
   }
 
   /** The pending work (§6): queued inputs, or a trap result the model has not yet
@@ -218,7 +218,7 @@ export class Processor {
     // continuation — pending work is a live machine's concept (§6). One notation:
     // no caller re-checks status beside this
     if (state.chain.status !== "open") return false
-    // an unanswered trap is not the model's pending work: the pair must come
+    // an unanswered trap is not the model's pending work: the result must come
     // first — read through the pairing law's one reader
     if (unansweredTrap(this.read, state.chain) !== undefined) return false
     if (state.chain.inputQueue.length > 0) return true
@@ -228,7 +228,7 @@ export class Processor {
 
   /** The endpoint's busyness (§8): a cycle is in flight — the model's pending work,
    * or a trap standing unanswered while its handler runs. The loop never
-   * reads this: the pair must come first (owes), and the chooser cannot
+   * reads this: the result must come first (runnable), and the scheduler cannot
    * step a held trap. A live 120s run once drew as an idle machine while
    * the operator shouted — the client reads busyness through here. */
   busy(state: State): boolean {
@@ -237,7 +237,7 @@ export class Processor {
 
   /** The supervisor's own boundary output, stated once (§4 watchdog: an
    * external counter expired — the budget's or the window's): a machine-
-   * provenance cut on the tip, consuming nothing. */
+   * provenance preemption on the tip, consuming nothing. */
   private preempt(state: State, fault: string, detail: { readonly [key: string]: Json }): void {
     const cut = draftOf(
       { kind: "output", completion: { stop: "watchdog", content: failure(fault, detail).content } },
@@ -268,7 +268,7 @@ export class Processor {
         throw error
       }
       // §4: watchdog and policy are faults, not halts — a faulted turn does
-      // NOT consume the queue; the pending work stays owed and readable
+      // NOT consume the queue; the pending work stays outstanding and readable
       const settled = completion.stop === "halt" || completion.stop === "trap"
       const consumed = settled ? state.chain.inputQueue : []
       const leads = state.chain.tip === undefined ? consumed : [state.chain.tip, ...consumed]
@@ -335,8 +335,8 @@ export class Processor {
   /** The loop (§6): policy. The pending work is a DERIVATION — each look refolds
    * whether the machine has a runnable cycle; no worklist exists, so power-on
    * resumption is simply a fact the first look reads. The step never
-   * chooses; the chooser never steps. The supervisor rides here too
-   * (§13, 1964): the chooser is the one who can refuse a slice. */
+   * chooses; the scheduler never steps. The supervisor rides here too
+   * (§13, 1964): the scheduler is the one who can refuse a slice. */
   async drain(): Promise<void> {
     if (this.running) return
     this.running = true
@@ -345,7 +345,7 @@ export class Processor {
         const state = this.state()
         if (!this.runnable(state)) {
           // the supervisor's end-of-task look: a configured idle hook may
-          // rule the rest unearned and act once — its commit changes what
+          // rule the idle unearned and act once — its commit changes what
           // the next look derives, so a fire cannot repeat itself
           const act = await this.idle?.({ read: this.read, registers: this.registers, chain: state.chain })
           if (act === undefined) return
@@ -380,7 +380,7 @@ export class Processor {
             this.tap?.("turn_interrupted", {})
             continue
           }
-          // the page fault: answered with the visibility cut; an
+          // the page fault: answered with the window truncation; an
           // irreducible overflow falls through to the carrier backoff so
           // nothing hot-loops
           if (error instanceof ContextOverflow && this.truncateWindow(state)) continue

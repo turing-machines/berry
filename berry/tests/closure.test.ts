@@ -86,7 +86,7 @@ test("the closure endpoints — a bundle commits whole or not at all; the reach 
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-rig" })
+  const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-fixture" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -133,7 +133,7 @@ test("the closure endpoint is not a forge — trace records, foreign provenance 
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-rig" })
+  const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-fixture" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -174,7 +174,7 @@ test("the bundle form refuses a repeated record and a child before its parent �
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-rig" })
+  const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-fixture" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
   })
@@ -233,14 +233,14 @@ test("a leaf is text or it is refused — binary never commits garbled", () => {
     // address
     const blobs = new MemoryBlobStore()
     const restoring = lazyBlobStore(blobs)
-    const { drafts, recall } = treeDrafts(dir, restoring)
+    const { drafts, index } = treeDrafts(dir, restoring)
     const descriptors = drafts.filter((held) => held.body.kind === "bytes")
     const types = descriptors.map((held) => (held.body.kind === "bytes" ? held.body.mediaType : "")).sort()
     assert.deepEqual(types, ["application/octet-stream", "image/png"])
     const bin = descriptors.find((held) => held.body.kind === "bytes" && held.body.mediaType === "application/octet-stream")
     assert.ok(bin !== undefined && bin.body.kind === "bytes")
     assert.equal(blobs.has(bin.body.blob), false) // nothing copied at the walk
-    restoring.recall(recall)
+    restoring.index(index)
     assert.deepEqual([...restoring.read(bin.body.blob)], [0xff, 0x00, 0xc3, 0x28]) // the read restores
     assert.equal(blobs.has(bin.body.blob), true) // and the payload now stands
     // a file that dies before its first read answers as a tombstone
@@ -251,7 +251,7 @@ test("a leaf is text or it is refused — binary never commits garbled", () => {
     // a changed file cannot answer for the OLD key — the address law
     writeFileSync(join(dir, "blob.bin"), Buffer.from([1, 2, 3]))
     const stale = lazyBlobStore(new MemoryBlobStore())
-    stale.recall(recall)
+    stale.index(index)
     assert.equal(stale.has(bin.body.blob), false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -318,15 +318,15 @@ test("the exact bound word wins over a walk, and a re-bound root moves every pat
     const processor = new Processor(tape, model)
     const port = new Port(processor)
     port.commit(drafts)
-    const [landedDecoy] = port.commit([decoy])
-    assert.ok(landedDecoy !== undefined)
+    const [committedDecoy] = port.commit([decoy])
+    assert.ok(committedDecoy !== undefined)
     // revised grove: the same path resolves differently under a new root
     writeFileSync(join(dir, "steps", "two.md"), "step two, revised", "utf8")
     const revised = treeDrafts(dir)
     port.commit(revised.drafts)
     processor.writeRegisters([
       { name: "tree", block: revised.root },
-      { name: "tree/ROUTINE.md", block: landedDecoy.id },
+      { name: "tree/ROUTINE.md", block: committedDecoy.id },
     ])
     port.deliver("go")
     await processor.drain()

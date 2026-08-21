@@ -107,7 +107,7 @@ export const checkoutAttachments = (read: BlockReader, blobs: BlobStore, compute
  * prompts, programs write the workspace — and the seed stays pristine.
  * Erasing the machine's directory erases the disk with the tape, so a
  * fresh start is ALWAYS a fresh copy of the seed. Returns whether it
- * provisioned (a standing disk is never touched).
+ * provisioned (an existing disk is never touched).
  */
 export const provisionDisk = (seedDir: string, diskDir: string): boolean => {
   if (existsSync(diskDir)) return false
@@ -165,13 +165,13 @@ export const cwdFallback = (handler: Handler, cwd: string): Handler => {
  * and commits its descriptor, but the payload enters the blob store on first
  * read BY ADDRESS — the disk already holds the stored bytes, and an
  * eager mirror once copied 102 botched ffmpeg frames into the blob store
- * forever (96 never read; `npm install` would be fatal). `recall`
+ * forever (96 never read; `npm install` would be fatal). `index`
  * remembers key → path; a restore verifies the content against its key
  * (the address law: wrong bytes cannot be served), so a changed file
  * simply fails to answer for the OLD key, and a file that died unread
  * answers as a tombstone — §9's own word.
  */
-export type LazyBlobStore = BlobStore & { recall: (map: Readonly<{ [blob: string]: string }>) => void }
+export type LazyBlobStore = BlobStore & { index: (map: Readonly<{ [blob: string]: string }>) => void }
 
 export const lazyBlobStore = (inner: BlobStore): LazyBlobStore => {
   let paths: Readonly<{ [blob: string]: string }> = {}
@@ -202,23 +202,23 @@ export const lazyBlobStore = (inner: BlobStore): LazyBlobStore => {
     },
     // merge, never replace: a stale path fails its verify harmlessly,
     // while the newest walk always wins the key it re-writes
-    recall: (map) => {
+    index: (map) => {
       paths = { ...paths, ...map }
     },
   }
 }
 
 /** The blob store a partition commits on: any blob store takes the descriptors; one
- * that can RECALL (the restoring blob store) takes the walk's key → path map
- * too. A plain blob store (a grant rig, a test) just stays eagerless —
+ * that can INDEX (the lazy blob store) takes the walk's key → path map
+ * too. A plain blob store (a grant fixture, a test) just stays eagerless —
  * nothing restores, tombstones answer. */
-type PartitionBlobStore = BlobStore & Partial<Pick<LazyBlobStore, "recall">>
+type PartitionBlobStore = BlobStore & Partial<Pick<LazyBlobStore, "index">>
 
 /** The partition's one statement: the closure and its register writes —
  * `system` derives from the root manifest, read from the drafts
  * themselves (an address is a function of content; nothing need commit
  * first). Mounting and remounting both speak through here, and both
- * feed the walk's recall to the restoring blob store. */
+ * feed the walk's index to the lazy blob store. */
 export const partitionOf = (
   dir: string,
   blobs?: PartitionBlobStore,
@@ -226,8 +226,8 @@ export const partitionOf = (
   if (!existsSync(dir)) {
     throw new Error(`disk: ${dir} does not exist — the machine's disk is provisioned from the seed at power-on (provisionDisk)`)
   }
-  const { root, drafts, recall } = treeDrafts(dir, blobs)
-  blobs?.recall?.(recall)
+  const { root, drafts, index } = treeDrafts(dir, blobs)
+  blobs?.index?.(index)
   const rootDraft = drafts[drafts.length - 1]
   const system = rootDraft === undefined ? undefined : (manifestOf(rootDraft.body)?.["system.md"] as Hash | undefined)
   return { root, system, drafts }

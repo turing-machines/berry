@@ -25,7 +25,7 @@ export type Call = Readonly<{ tool: Name; args: Json }>
 
 /** THE BUNDLE (VLIW, not superscalar): the MODEL declares parallel
  * service requests — the machine never invents parallelism. Arity one
- * writes `call` (the standing grammar); arity above one writes `calls`,
+ * writes `call` (the lone-call grammar); arity above one writes `calls`,
  * and ISSUE ORDER IS THE LAW: pairs commit on the chain in the bundle's
  * own order, each result naming its slot by `at`. Handlers only read
  * (§10.5), so execution may overlap; effects retire in order. */
@@ -127,15 +127,15 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   if (!Array.isArray(parents) || !isJsonRecord(body)) return undefined
   if (typeof provenance !== "string" || !PROVENANCES.includes(provenance)) return undefined
   if (typeof body["kind"] !== "string" || !wellFormed(body)) return undefined
-  const pins: Hash[] = []
+  const edges: Hash[] = []
   for (const parent of parents) {
     // a record writes its addresses canonically or it is not a record
     if (!isCanonicalAddress(parent)) return undefined
-    pins.push(parent)
+    edges.push(parent)
   }
   return {
     id,
-    parents: pins,
+    parents: edges,
     body: body as unknown as Body,
     provenance: provenance as Provenance,
   }

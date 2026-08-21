@@ -8,7 +8,7 @@ import type { BlobStore } from "../tape/blob-store.ts"
 import type { BlockReader } from "../tape/closure.ts"
 
 /**
- * Trees over the tape — the one manifest convention. A tree is a standing
+ * Trees over the tape — the one manifest convention. A tree is a stored
  * data record: a json part `{ tree: { name: address } }` naming the
  * children, each address also written as a typed block part so the
  * referential closure law alone carries the subtree into the closure. A leaf is a
@@ -94,7 +94,7 @@ const hashed = new Map<string, Readonly<{ mtimeMs: number; size: number; blob: H
  * NAME's declaration (extension), never a content sniff; without a
  * blob store such a file refuses, diagnostic where the payload belongs. THE
  * LAZY WORKSPACE: given a blob store, the descriptor commits but the payload does
- * NOT — the disk already holds the stored bytes, and `recall` maps
+ * NOT — the disk already holds the stored bytes, and `index` maps
  * each key to its path so the blob store can restore the payload on first
  * read BY ADDRESS (a botched ffmpeg once assigned 102 frames and the
  * eager mirror copied every one into the blob store forever; 96 were never
@@ -102,10 +102,10 @@ const hashed = new Map<string, Readonly<{ mtimeMs: number; size: number; blob: H
 export const treeDrafts = (
   dir: string,
   blobs?: BlobStore,
-): Readonly<{ root: Hash; drafts: readonly Draft[]; recall: Readonly<{ [blob: string]: string }> }> => {
+): Readonly<{ root: Hash; drafts: readonly Draft[]; index: Readonly<{ [blob: string]: string }> }> => {
   const drafts: Draft[] = []
   const seen = new Set<string>()
-  const recall: { [blob: string]: string } = {}
+  const index: { [blob: string]: string } = {}
   const push = (draft: Draft): Hash => {
     const id = idOf(draft)
     if (!seen.has(id as string)) {
@@ -118,7 +118,7 @@ export const treeDrafts = (
     if (blobs === undefined) {
       throw new Error(`tree: ${path} is not a small UTF-8 text — payloads ride the blob store, not tree leaves`)
     }
-    recall[blob as string] = path
+    index[blob as string] = path
     return push(draftOf({ kind: "bytes", blob, mediaType: declaredType(name), size }, "world"))
   }
   const walk = (at: string): Hash => {
@@ -148,7 +148,7 @@ export const treeDrafts = (
     return push(treeDraft(entries))
   }
   const root = walk(dir)
-  return { root, drafts, recall }
+  return { root, drafts, index }
 }
 
 /**

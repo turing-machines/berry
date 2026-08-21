@@ -3,7 +3,7 @@ import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
 import { callsOf, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
 import type { IdleHook } from "../processor/processor.ts"
-import { walkWindow } from "../processor/fold.ts"
+import { walkWindow } from "../processor/chain.ts"
 import type { Handler, RegisterWrite } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
 import type { ToolDefinition } from "../processor/instructions.ts"
@@ -57,7 +57,7 @@ const SAVED = "saved"
 /** The register writes that TAKE a context, stated once — switch and
  * the return program enter an image the same way: its system and after,
  * `caller` naming the frame just filed, `returned` the block left
- * behind (when one stands). Absence in the image unbinds the pin. */
+ * behind (when one stands). Absence in the image unbinds the register. */
 const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash }>, caller: Hash, returned: Hash | undefined): readonly RegisterWrite[] => [
   { name: "system", block: image.system ?? null },
   { name: "after", block: image.after ?? null },
@@ -158,7 +158,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   // activations riding the commit (§13): the restored image's mail
   // delivers the moment the process takes the machine, then the fresh
   // call's own input — one composer; each input is an event leading
-  // with the moment before it, so order is arrival's order, and the
+  // with the predecessor before it, so order is arrival's order, and the
   // drained mail never re-saves (a fresh save writes from the
   // registers, which carry none)
   const mail = image.mail ?? []
@@ -222,7 +222,7 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   const born = read(after)
   if (born?.body.kind !== "output" || !callsOf(born.body.completion).some((held) => held.tool === "switch")) return undefined
   // walk the idling segment from the tip to the birth call — the one
-  // window walk: the pair that answered the call writes the caller's
+  // window walk: the result that answered the call writes the caller's
   // saved frame, and the walk collects the last words on the way
   let saved: Hash | undefined
   let lastWord = ""
@@ -239,7 +239,7 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   const image = frame === undefined ? undefined : processOf(frame.body)
   if (image === undefined) return undefined
   // the idling context saves too: the caller can re-enter it by name
-  const resting = imageDraft({ system: registers.system, after: registers.after })
+  const idled = imageDraft({ system: registers.system, after: registers.after })
   const delivered = draftOf(
     {
       kind: "input",
@@ -258,8 +258,8 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
     chain.tip,
   )
   return {
-    appends: [resting, delivered],
-    writes: enterWrites(image, idOf(resting), chain.tip),
+    appends: [idled, delivered],
+    writes: enterWrites(image, idOf(idled), chain.tip),
   }
 }
 
@@ -291,12 +291,12 @@ export const SEND_TOOL: ToolDefinition = {
  * image commits (an address is a function of content, so mailing a process
  * assigns a new process value); delivery is the switch-in's act. A name
  * used as the target follows the successor by re-bind; a raw address
- * pins, so the pair writes the successor for the sender to file. The ack
- * is the recorded pair — enqueued, never answered: send activates
+ * pins, so the result writes the successor for the sender to file. The ack
+ * is the recorded result — enqueued, never answered: send activates
  * nothing, and the target reads its mail on its next slice.
  *
  * The successor's address rides the result as a json string, never a
- * typed block part: the pair commits before the appends, and a typed
+ * typed block part: the result commits before the appends, and a typed
  * edge may only point into the past. */
 export const monitorSend: Handler = ({ read, registers, args }) => {
   const input = argsOf(args)

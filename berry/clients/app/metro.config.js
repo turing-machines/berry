@@ -1,5 +1,5 @@
 // Shared sources: the client imports the wire (types + consts) straight
-// from the server tree — one spelling of the protocol, no copies.
+// from the server tree — one statement of the protocol, no copies.
 const { getDefaultConfig } = require("expo/metro-config")
 const path = require("path")
 

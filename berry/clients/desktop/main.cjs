@@ -2,11 +2,11 @@
 // web client and nothing more — one codebase serves web, mobile and
 // this window; the shell gives it a native frame and a clean origin.
 //
-// THE THIN FRAME: the OS title bar hides, the glass's own header
+// THE THIN FRAME: the OS title bar hides, the client's own header
 // (marked as the drag region in the bundle) stands as the top, and only
 // the native caption buttons remain — painted with the appearance the
-// glass REPORTS over chrome:theme. The colors are NOT the shell's to
-// know: the glass hands its resolved appearance (scheme + chrome colors
+// client REPORTS over chrome:theme. The colors are NOT the shell's to
+// know: the client hands its resolved appearance (scheme + chrome colors
 // from the one palette) and the shell paints verbatim — until the first
 // report it wears its two BOOT literals, guessed by the system.
 const { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, screen, shell } = require("electron")
@@ -14,7 +14,7 @@ const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
 
-// berry://app is an origin no web page can bear, so the server's door can
+// berry://app is an origin no web page can bear, so the server's endpoint can
 // grant it structurally instead of by list.
 protocol.registerSchemesAsPrivileged([
   { scheme: "berry", privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -22,11 +22,11 @@ protocol.registerSchemesAsPrivileged([
 
 const RENDERER = path.join(__dirname, "renderer")
 
-/** The glass header stands ~38 CSS px; the caption strip matches so the
+/** The client header stands ~38 CSS px; the caption strip matches so the
  * buttons sit on the header. */
 const OVERLAY_HEIGHT = 38
 
-/** The shell's boot guess before the glass reports — boot colors, NOT a
+/** The shell's boot guess before the client reports — boot colors, NOT a
  * design system: the reported appearance replaces them, never derives here. */
 const BOOT_CHROME = {
   light: { scheme: "light", background: "#ffffff", ink: "#5b6270" },
@@ -35,7 +35,7 @@ const BOOT_CHROME = {
 
 const overlayColors = (appearance) => ({ color: appearance.background, symbolColor: appearance.ink, height: OVERLAY_HEIGHT })
 
-/** The charitable ipc reader: a real sky and two plausible color strings
+/** The tolerant ipc reader: a real color scheme and two plausible color strings
  * cross — junk has no representation. */
 const chromeAppearanceOf = (raw) => {
   if (typeof raw !== "object" || raw === null) return undefined
@@ -45,7 +45,7 @@ const chromeAppearanceOf = (raw) => {
   return color(held.background) && color(held.ink) ? { scheme: held.scheme, background: held.background, ink: held.ink } : undefined
 }
 
-// WINDOW STATE: where the window stood — an eye preference, charitable
+// WINDOW STATE: where the window stood — an eye preference, tolerant
 // and BOUNDED on the way back (a garbage rectangle must not open the
 // window off every display; the restore clamps against the real screen).
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json")
@@ -105,7 +105,7 @@ app.whenReady().then(() => {
   })
   if (stored.maximized) win.maximize()
 
-  // The glass reports its RESOLVED appearance (the pinned theme, or the
+  // The client reports its RESOLVED appearance (the pinned theme, or the
   // system's under "system") and the caption strip is painted verbatim —
   // the window's native chrome never contradicts the page it frames.
   // macOS has no overlay to recolor (the traffic lights are the

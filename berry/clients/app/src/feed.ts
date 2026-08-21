@@ -26,7 +26,7 @@ export type FeedItem =
       /** Another machine's word: the name its leading { peer } writes —
        * the client captions the bubble, the way the model reads who spoke. */
       from?: string
-      /** The moment the word was spoken, by its sender's clock — the
+      /** The moment the message was spoken, by its sender's clock — the
        * leading { at } (RFC 3339); a caption, never prose. */
       at?: string
     }>
@@ -76,7 +76,7 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha25
  * loaded frame it names); unserved, it stays prose — no typed edge
  * promises its payload. A PATH in markdown draws unconditionally: it
  * names the stored file the /file endpoint serves as it is now (a live
- * model written ![frame](disk/workspace/frame_01.png) and the paths
+ * model wrote ![frame](disk/workspace/frame_01.png) and the paths
  * were true — the mechanism grew onto the prior's road). */
 const proseSegments = (text: string, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
@@ -155,8 +155,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
             words.push(proseOfJson(part.value))
             continue
           }
-          const { attachments: carried, peer: sender, inReplyTo: _inReplyTo, at: when, ...rest } = record
-          const held = recordOf(carried)
+          const { attachments, peer: sender, inReplyTo: _inReplyTo, at: when, ...rest } = record
+          const held = recordOf(attachments)
           if (held !== undefined) names = { ...names, ...(held as { readonly [address: string]: string }) }
           if (typeof sender === "string" && from === undefined) from = sender
           if (typeof when === "string" && at === undefined) at = when
@@ -169,8 +169,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       ]
       out.push({ kind: "bubble", id: block.id, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
     } else if (body.kind === "output" && body.completion.stop === "policy" && block.provenance === "world") {
-      // the machine's own act on the chain: a turn a peer woke came to
-      // rest and its words returned to that peer (the return program)
+      // the machine's own act on the chain: a turn a peer woke idled
+      // and its words returned to that peer (the return program)
       const replied = recordOfContent(body.completion.content)?.["replied"]
       const names = Array.isArray(replied) ? replied.map((held) => recordOf(held)?.["to"]).filter((held): held is string => typeof held === "string") : []
       out.push({ kind: "chip", id: block.id, label: `returned to ${names.map(shortName).join(", ")}` })
@@ -204,7 +204,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // a result's typed parts stay OFF the card: the card is work
       // chrome, and SHOWING is the model's deliberate act in the
       // document — a loaded frame once drew twice, on the card and in
-      // the answer that written it
+      // the answer that wrote it
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
       if (card !== undefined) {

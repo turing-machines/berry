@@ -9,7 +9,7 @@ import type { Computer, Launch, Process, ProcessEvent } from "../world/computer.
 
 /**
  * The host adapter: the world/computer port driven by this host's
- * child_process. Every seal below is atomic safety bought by a named
+ * child_process. Every guard below is atomic safety bought by a named
  * incident on a live predecessor tape — none is a feature for later.
  */
 
@@ -19,14 +19,14 @@ type Child = ChildProcessByStdio<Writable, Readable, Readable>
  * child that ignores the polite ask. */
 const DEFAULT_GRACE_MS = 2000
 
-/** The manifest seal: an empty package.json at the boundary, written only
+/** The manifest guard: an empty package.json at the boundary, written only
  * when absent, BEFORE the first byte of any program runs. A lawful
  * CommonJS server died "require is not defined in ES module scope" when
  * Node walked up into the machine repo's `type: module`; later a model
  * ran `npm init -y`, npm wrote `"type": "commonjs"` into the workspace
  * manifest, and every ESM daemon died SILENTLY with exit 0 — the model
  * confabulated a stdin theory and rebuilt on escaped nohup orphans. The
- * `{}` seal keeps the dialect read from the program's own bytes. */
+ * `{}` guard keeps the dialect read from the program's own bytes. */
 const neutralManifest = (dir: string): void => {
   try {
     writeFileSync(join(dir, "package.json"), "{}\n", { flag: "wx" })
@@ -36,7 +36,7 @@ const neutralManifest = (dir: string): void => {
 }
 
 /**
- * THE FILESYSTEM SEAL — the legacy's sixth seal ("the workspace beside
+ * THE FILESYSTEM SANDBOX — the legacy's sixth guard ("the workspace beside
  * the tape, never inside it"), made a wall instead of a distance: a
  * program's ONE window on the machine is the workspace — the partition it
  * stands in — and the machine's own directory (the tape, the blob store, the
@@ -44,12 +44,12 @@ const neutralManifest = (dir: string): void => {
  * model's program ran `ls ../..`, found the blob store's keys and copied a
  * payload out of it — and `peer.key`, the private half that signs for
  * this machine, stood one `cat` away; `peers.json`, the operator's trust,
- * one append away. The seal is a mount namespace (bubblewrap): the host
+ * one append away. The sandbox is a mount namespace (bubblewrap): the host
  * filesystem as it is — the programs' tools, caches and /tmp keep
  * working — the machine directory replaced by an empty tmpfs, the
  * partition bound back into place; the child keeps its cwd and its own
  * process group (the stop still ends the whole tree), and dies with the
- * machine. What the seal does not do: hide OTHER machines of the same
+ * machine. What the sandbox does not do: hide OTHER machines of the same
  * user on one host (a test setup; in the world one device is one
  * machine), or cut the network (a program's tools need it).
  */
@@ -57,21 +57,21 @@ export type Sandbox = Readonly<{ hide: string; show: readonly string[] }>
 
 const BWRAP = "bwrap"
 
-/** The sealed command line, stated once: bubblewrap around the program. */
-export const sandboxedArgv = (seal: Sandbox, cwd: string, line: readonly string[]): readonly string[] => [
+/** The sandboxed command line, stated once: bubblewrap around the program. */
+export const sandboxedArgv = (sandbox: Sandbox, cwd: string, line: readonly string[]): readonly string[] => [
   BWRAP,
   "--dev-bind", "/", "/", // the host as it is, devices included: /dev/null is a program's right
 
-  "--tmpfs", seal.hide,
-  ...seal.show.flatMap((dir) => ["--bind", dir, dir]),
+  "--tmpfs", sandbox.hide,
+  ...sandbox.show.flatMap((dir) => ["--bind", dir, dir]),
   "--chdir", cwd,
   "--die-with-parent",
   "--",
   ...line,
 ]
 
-/** Whether this host can lay the seal: bubblewrap present and able to
- * bind the root — a host without it runs programs unsealed, and the
+/** Whether this host can lay the sandbox: bubblewrap present and able to
+ * bind the root — a host without it runs programs unsandboxed, and the
  * composition says so loudly. */
 export const sandboxAvailable = (): boolean => {
   try {
@@ -103,11 +103,11 @@ export class HostComputer implements Computer {
    * machine look for the program inside itself — a mute ENOENT. The
    * workspace stands BESIDE the tape, never inside it. */
   private readonly workspace: string
-  /** The environment seal: every child receives exactly the composed
+  /** The environment scrub: every child receives exactly the composed
    * environment, never this process's own (composed via scrubbedEnv). */
   private readonly env: Readonly<{ [name: string]: string }>
   private readonly graceMs: number
-  /** The filesystem seal, when the host can lay it. */
+  /** The filesystem sandbox, when the host can lay it. */
   private readonly sandbox: Sandbox | undefined
   /** A copy lives exactly as long as a process runs it — plumbing with a
    * lifetime, so the workspace never accumulates dead `.run/` droppings.
@@ -127,7 +127,7 @@ export class HostComputer implements Computer {
   async spawn(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process> {
     const runDir = join(this.workspace, ".run")
     mkdirSync(runDir, { recursive: true })
-    // both boundaries sealed before the first byte of any program runs
+    // both guards laid before the first byte of any program runs
     neutralManifest(this.workspace)
     neutralManifest(runDir)
     // the copy's path IS its content address — the digest the tape law
@@ -155,7 +155,7 @@ export class HostComputer implements Computer {
       // and its password prompt surfaced in the OPERATOR's terminal); and
       // the child leads its own process group, so the stop ends the WHOLE
       // tree instead of orphaning grandchildren as escapees
-      // the filesystem seal wraps the whole line: the program, its args
+      // the filesystem sandbox wraps the whole line: the program, its args
       const line = [...argv, ...args]
       const exec = this.sandbox === undefined ? line : sandboxedArgv(this.sandbox, this.workspace, line)
       child = spawn(exec[0] as string, exec.slice(1), {

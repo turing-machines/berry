@@ -61,7 +61,7 @@ const TIMEOUT_MS = 240_000
 
 /** The page fault's vendor notations: each dialect words its window
  * refusal its own way; the signs map them all onto the ONE typed fault
- * the loop answers with the visibility cut. */
+ * the loop answers with the window truncation. */
 const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
 
 const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; scrub?: (payload: Json) => Json }> }> = {

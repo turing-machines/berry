@@ -6,8 +6,8 @@ import { draftOf, idOf, recordOfContent } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { concatBytes, descriptorOf } from "../tape/blob-store.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { Chain } from "../processor/fold.ts"
-import { callOf } from "../processor/fold.ts"
+import type { Chain } from "../processor/chain.ts"
+import { callOf } from "../processor/chain.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler } from "../processor/instructions.ts"
 import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
@@ -140,7 +140,7 @@ export class Processes {
   private readonly inlineLimit: number
   /** The world's clock: a program's message is timestamped by the hand nearest
    * it — the manager, the one composer of a frame (the watch's frames
-   * ride the pair's own commit and never meet the port). */
+   * ride the result's own commit and never meet the port). */
   private readonly clock: Clock | undefined
   private readonly live = new Map<string, Session>()
 
@@ -253,9 +253,9 @@ export class Processes {
     }
   }
 
-  /** The one target of a session's message — the descriptor commits BEFORE
+  /** The one commit of a session's message — the descriptor commits BEFORE
    * the input that references it (an edge points only at what is written),
-   * and a closed trace takes no input: the word dies with the session,
+   * and a closed trace takes no input: the message dies with the session,
    * never crashing the drain. */
   private tryDeliver(content: Content, descriptors: readonly Draft[] = []): void {
     try {
@@ -362,7 +362,7 @@ export const SPAWN_TOOL: ToolDefinition = {
 /**
  * spawn: a program that must outlive one invocation — the persistent
  * tool call beside the bounded run. The program resolves through the ONE
- * road run uses; the id the pair states is the call's own address.
+ * road run uses; the id the result states is the call's own address.
  */
 export const processSpawn = (
   deps: Readonly<{ computer: Computer; blobs: BlobStore; processes: () => Processes; watchMs?: number }>,
@@ -397,9 +397,9 @@ export const processSpawn = (
         ...(death.appends.length === 0 ? {} : { appends: death.appends }),
       }
     }
-    // the watch's early words ride the pair's own commit as inputs BEHIND
+    // the watch's early words ride the result's own commit as inputs BEHIND
     // it — the frame+enqueue atomicity, by construction (each input an
-    // event leading with the moment before it, the monitor's pattern)
+    // event leading with the predecessor before it, the monitor's pattern)
     const appends: Draft[] = []
     let predecessor: Hash = call
     for (const frame of outcome.live.frames) {
@@ -551,7 +551,7 @@ export const outstandingSessions = (tape: Pick<Tape, "scan">, read: BlockReader)
   // the power-on act records the death and THEN the respawn, so a
   // respawn must re-stand a settled origin — the two records commit in
   // that order by construction
-  const standing = new Map<string, { incarnation: string; args: Json; command: string; settled: boolean }>()
+  const sessions = new Map<string, { incarnation: string; args: Json; command: string; settled: boolean }>()
   const originOf = new Map<string, string>()
   for (const hash of tape.scan()) {
     const block = read(hash)
@@ -563,7 +563,7 @@ export const outstandingSessions = (tape: Pick<Tape, "scan">, read: BlockReader)
       const value = recordOfContent(block.body.content) ?? {}
       const id = value["process"]
       if (typeof id !== "string") continue // died within the watch: nothing stands
-      standing.set(id, { incarnation: id, args: spawned.args, command: typeof value["command"] === "string" ? value["command"] : "?", settled: false })
+      sessions.set(id, { incarnation: id, args: spawned.args, command: typeof value["command"] === "string" ? value["command"] : "?", settled: false })
       originOf.set(id, id)
       continue
     }
@@ -572,7 +572,7 @@ export const outstandingSessions = (tape: Pick<Tape, "scan">, read: BlockReader)
     if (value === undefined) continue
     const respawn = value["respawn"]
     if (isJsonRecord(respawn) && typeof respawn["of"] === "string") {
-      const held = standing.get(respawn["of"])
+      const held = sessions.get(respawn["of"])
       if (held !== undefined) { // a respawn record for an unknown origin is inert
         held.incarnation = block.id as string
         held.settled = false
@@ -583,11 +583,11 @@ export const outstandingSessions = (tape: Pick<Tape, "scan">, read: BlockReader)
     const pid = value["process"]
     if (typeof pid === "string" && value["exit"] !== undefined) {
       const origin = originOf.get(pid)
-      const held = origin === undefined ? undefined : standing.get(origin)
+      const held = origin === undefined ? undefined : sessions.get(origin)
       if (held !== undefined && held.incarnation === pid) held.settled = true
     }
   }
-  return [...standing.entries()].filter(([, held]) => !held.settled).map(([origin, held]) => ({
+  return [...sessions.entries()].filter(([, held]) => !held.settled).map(([origin, held]) => ({
     origin: origin as Hash,
     incarnation: held.incarnation as Hash,
     args: held.args,
@@ -595,7 +595,7 @@ export const outstandingSessions = (tape: Pick<Tape, "scan">, read: BlockReader)
   }))
 }
 
-/** The power-on act: for every owed session, the death record commits in
+/** The power-on act: for every outstanding session, the death record commits in
  * the exit vocabulary (the one truth of termination — the power gave it
  * no exit, and the record says so), then the new incarnation launches
  * through the ONE program road the spawn tool call used. */
@@ -624,9 +624,9 @@ export const respawnSessions = async (
   }>,
 ): Promise<number> => {
   if (deps.chain().status !== "open") return 0 // a closed trace takes no input; its daemons stay down
-  const owed = outstandingSessions(deps.tape, deps.read)
+  const outstanding = outstandingSessions(deps.tape, deps.read)
   const watchMs = deps.watchMs ?? 1000
-  for (const session of owed) {
+  for (const session of outstanding) {
     deps.port.deliver(exitRecord(session.incarnation, { code: null, signal: null }, { note: "the machine powered off; the session did not survive it" }), "process")
     const request = readProgramCall(deps.read, deps.registers(), deps.blobs, session.args, "respawn replays the spawn tool call's own args")
     if ("refused" in request) {
@@ -668,5 +668,5 @@ export const respawnSessions = async (
     }
     for (const frame of outcome.live.frames) deps.processes().deliverFrame(committed, frame)
   }
-  return owed.length
+  return outstanding.length
 }

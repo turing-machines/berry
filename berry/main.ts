@@ -60,7 +60,7 @@ const log = logOf("berry")
  *                 blob store as a descriptor (default: 65536)
  *   BERRY_SPAWN_WATCH_MS  launch watch before a spawn pair settles (default: 1000)
  *   BERRY_BLOB_MAX  the most bytes one streamed payload may carry (default: 1 GiB)
- *   BERRY_SANDBOX    off refuses the filesystem seal knowingly (default: sealed
+ *   BERRY_SANDBOX    off refuses the filesystem sandbox knowingly (default: sandboxed
  *                 through bubblewrap when the host has it; a host without
  *                 it runs programs unsealed and the log says so)
  */
@@ -110,7 +110,7 @@ if (provisionDisk(seedDir, diskDir)) console.log(`disk born from the seed at ${d
 // model loads it by path; the partition ROOT stays the operator's, so a
 // program's droppings (a live one once wrote package.json into the boot
 // partition) commit in the workspace, never beside system.md. Environment is
-// sealed with the catalog-derived deny list.
+// scrubbed with the catalog-derived deny list.
 const workspace = process.env["BERRY_WORKSPACE"] ?? join(diskDir, WORKSPACE_DIR)
 // the workspace's mirror: `disk/…` writes the same files inside any shell
 // command — one addressing vocabulary across both worlds
@@ -164,7 +164,7 @@ const tools: readonly Readonly<{ tool: ToolDefinition; handler: (env: Readonly<{
   // one GET, the page's own bytes — search finds, fetch reads; no key
   { tool: WEB_FETCH_TOOL, handler: () => webFetch({ bytes, inlineLimit, budgetMs: httpMs }) },
   // the clock (§8): a device of the world — the time of day read by
-  // tool call, the reading target as the pair (STORE CLOCK's road); the
+  // tool call, the reading returns as the result (STORE CLOCK's road); the
   // same host clock timestamps every message the world speaks through the port
   { tool: DATE_TOOL, handler: () => dateRead({ clock: hostClock }) },
   // the monitor's services (§13): extracodes — no key, no world; programs
@@ -212,12 +212,12 @@ for (const tool of readToolDefinitions(join(diskDir, "tools"))) {
   log.warn("tool_not_configured", { tool: tool.name, hint: "no executor for this definition" })
 }
 // the ONE decode memo is the processor's own reader: every organ that
-// reads the tape beside it (the model's sight, the switchboard, respawn)
+// reads the tape beside it (the model's vision, the switchboard, respawn)
 // reads through the machine built below — late-bound, first called long
 // after it stands
 let processor: Processor
 const read: BlockReader = (hash) => processor.read(hash)
-// the model's sight (§4): a model whose catalog entry reads images gets
+// the model's vision (§4): a model whose catalog entry reads images gets
 // the blob store's reader; assembly gates by modality — per model
 const vision = { read, bytes }
 // THE TRANSIENT: every model's pass in flight fans out to the endpoint
@@ -233,12 +233,12 @@ const backendOf = (name: string): Model | undefined => {
     return undefined
   }
 }
-// the switchboard (§5): the composition's one reader of the model pin —
+// the switchboard (§5): the composition's one reader of the model register —
 // it closes over the machine built one line below; the first completion
 // runs long after both stand
-const model = switchboard({ pin: () => processor.state().registers.model, read, fallback, backend: backendOf })
+const model = switchboard({ register: () => processor.state().registers.model, read, fallback, backend: backendOf })
 // the monitor's idle hook rides beside the budget: a called context's
-// rest returns to its caller — the pending work along the Wheeler edge (§13)
+// idling returns it to its caller — the pending work along the Wheeler edge (§13)
 // …and a turn a peer's message woke that idles without answering returns
 // to that peer — the same pending work over the federation edge (world/peer.ts)
 processor = new Processor(tape, model, table, budget, idleHooks(peerReply(peerDeps), monitorReturn), { tap: (fault, detail) => log.warn(fault, detail) })
@@ -258,12 +258,12 @@ processor.writeRegisters([{ name: "models", block: catalogTree.root }])
 
 // the roster commits as a partition too: `load peers` lists the machines
 // this one knows, `deliver { to: <name> }` speaks to one — the file beside
-// the tape stays the truth (the endpoint admits by it), the register is sight,
+// the tape stays the truth (the endpoint admits by it), the register is a view,
 // refreshed with every tool call that looks at the workspace
 mountRoster(processor, berryPort, roster())
 
 // power-on reconciles the running sessions the way recovery reconciles
-// the pairs (init's respawn): each power death is recorded in the exit
+// the results (init's respawn): each power death is recorded in the exit
 // vocabulary and the program relaunches as a new incarnation whose id is
 // the respawn record's own address
 const respawned = await respawnSessions({
@@ -280,9 +280,9 @@ const respawned = await respawnSessions({
 })
 if (respawned > 0) console.log(`respawned ${respawned} running session(s) from the tape`)
 
-// power-on continues what the tape owes — recovery pairs and resumed
-// debts settle without waiting for the first knock on the endpoint
-void processor.drain().catch((error: unknown) => log.fault("settle_failed", { hint: String(error).slice(0, 300) }))
+// power-on continues the outstanding work — recovery results and resumed
+// turns drain without waiting for the first knock on the endpoint
+void processor.drain().catch((error: unknown) => log.fault("drain_failed", { hint: String(error).slice(0, 300) }))
 
 console.log(`peer identity ${identity.name} — knows ${Object.keys(roster()).length} machine(s)`)
 

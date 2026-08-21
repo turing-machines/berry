@@ -44,7 +44,7 @@ test("the NAME's declaration is one law — the tree's extension table and the w
  * itself — the tape's own pump settles.
  */
 
-const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = [], blobCap?: number, disk?: string, stream?: ServerDeps["stream"]) => {
+const fixture = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readonly string[] = [], blobCap?: number, disk?: string, stream?: ServerDeps["stream"]) => {
   // the roster, as the endpoint reads it: every name it admits, no place needed
   const roster = () => Object.fromEntries(peers.map((name) => [name, {}]))
   const tape = new WatchableTape(new MemoryTape())
@@ -59,7 +59,7 @@ const rig = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: readon
     tape,
     bytes,
     model: "scripted",
-    machineId: "line-of-this-rig",
+    machineId: "line-of-this-fixture",
     roster,
     computer: { writeFile: (name, held) => placed.push({ name, bytes: held }) },
     ...(blobCap === undefined ? {} : { blobCap }),
@@ -87,7 +87,7 @@ const until = async <T>(read: () => Promise<T | undefined>): Promise<T> => {
 }
 
 test("an endpoint write settles by the pump alone — no route kicks, the tape wakes the loop", async () => {
-  const { base, close } = await rig([say("hello there")])
+  const { base, close } = await fixture([say("hello there")])
   try {
     const sent = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "hi" }) })
     assert.equal(sent.status, 202)
@@ -107,7 +107,7 @@ test("an endpoint write settles by the pump alone — no route kicks, the tape w
 })
 
 test("faults wear the one envelope and state — bad send, unknown route, a closed machine refuses input", async () => {
-  const { base, close } = await rig([])
+  const { base, close } = await fixture([])
   try {
     const bad = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({}) })
     assert.equal(bad.status, 400)
@@ -130,7 +130,7 @@ test("faults wear the one envelope and state — bad send, unknown route, a clos
 })
 
 test("the tape notifies the wire — every committed write is a notification; notifications carry no payload", async () => {
-  const { base, close } = await rig([say("noticed")])
+  const { base, close } = await fixture([say("noticed")])
   try {
     const socket = new WebSocket(`${base.replace("http", "ws")}/events`)
     const notifications: Notification[] = []
@@ -151,7 +151,7 @@ test("the tape notifies the wire — every committed write is a notification; no
 })
 
 test("the origin wall — a foreign Origin is refused, loopback and the originless native client pass", async () => {
-  const { base, close } = await rig([])
+  const { base, close } = await fixture([])
   try {
     const foreign = await fetch(`${base}/trace`, { headers: { origin: "https://evil.example" } })
     assert.equal(foreign.status, 403)
@@ -177,7 +177,7 @@ test("a deduplicated append notifies nobody — identical content is not a new w
 })
 
 test("the blob endpoint — the blob store writes first, the descriptor commits after, and the payload reads back byte-exact", async () => {
-  const { base, close, processor, bytes } = await rig([])
+  const { base, close, processor, bytes } = await fixture([])
   try {
     const payload = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])
     const posted = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "image/png" }, body: payload })
@@ -211,7 +211,7 @@ test("the blob endpoint — the blob store writes first, the descriptor commits 
 })
 
 test("an input carries the image — /send references the descriptor and the referential closure law makes it a parent", async () => {
-  const { base, close } = await rig([say("seen")])
+  const { base, close } = await fixture([say("seen")])
   try {
     const payload = new Uint8Array([1, 2, 3, 4])
     const receipt = (await (
@@ -237,7 +237,7 @@ test("an input carries the image — /send references the descriptor and the ref
 })
 
 test("an attachment IS a workspace file from the moment it arrives — placed in uploads/ under the sender's own name", async () => {
-  const { base, close, placed, port } = await rig([say("seen")])
+  const { base, close, placed, port } = await fixture([say("seen")])
   try {
     const payload = new Uint8Array([9, 8, 7])
     const receipt = (await (
@@ -321,10 +321,10 @@ test("an attachment remounts the workspace as it arrives — the disk register m
 })
 
 test("the file endpoint serves a stored file by its disk/… path — and only from inside the partition", async () => {
-  // the priors' road grown into a mechanism: a live model written
+  // the priors' road grown into a mechanism: a live model wrote
   // ![frame](disk/workspace/frame_01.png) and the paths were true
   const disk = mkdtempSync(join(tmpdir(), "berry-file-endpoint-"))
-  const { base, close } = await rig([], [], undefined, disk)
+  const { base, close } = await fixture([], [], undefined, disk)
   try {
     mkdirSync(join(disk, "workspace"), { recursive: true })
     writeFileSync(join(disk, "workspace", "frame_01.png"), new Uint8Array([1, 2, 3]))
@@ -350,7 +350,7 @@ test("the file endpoint serves a stored file by its disk/… path — and only f
 })
 
 test("a dead key serves a tombstone — a descriptor without its payload answers as a grave, never as garbage", async () => {
-  const { base, close, port } = await rig([])
+  const { base, close, port } = await fixture([])
   try {
     const blob = addressOf(new Uint8Array([9, 9, 9]))
     const [descriptor] = port.commit([draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")])
@@ -363,15 +363,15 @@ test("a dead key serves a tombstone — a descriptor without its payload answers
   }
 })
 
-test("a peer speaks by a signed bundle — its input commits wearing process provenance, led by the moment it written, and a repeat is the same block", async () => {
+test("a peer speaks by a signed bundle — its input commits wearing process provenance, led by the predecessor it names, and a repeat is the same block", async () => {
   const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
-  let closeDoor: (() => void) | undefined
+  let closeServer: (() => void) | undefined
   try {
     const identity = peerIdentity(keyDir)
-    const { base, close } = await rig([say("heard"), say("heard again")], [identity.name])
-    closeDoor = close
+    const { base, close } = await fixture([say("heard"), say("heard again")], [identity.name])
+    closeServer = close
     // the sender composes its own input — naming its sender, led by
-    // the moment it saw: an empty far tape leads with nothing
+    // the predecessor it saw: an empty far tape leads with nothing
     const first = peerMessage(identity.name, [{ kind: "text", text: "hello from a peer machine" }])
     const bundle = (drafts: readonly Draft[], root: Hash) => encodeBundle([...drafts, signedDraft(identity.sign(root), "process")])
     const sent = await fetch(`${base}/closure`, { method: "POST", body: await bundle([first], idOf(first)) })
@@ -393,7 +393,7 @@ test("a peer speaks by a signed bundle — its input commits wearing process pro
     assert.equal(again.status, 201)
     assert.equal(((await again.json()) as { committed: string[] }).committed[0], idOf(first) as string)
     // the second word LEADS with the first: order rides in the record, and
-    // the moment it writes is the far tip as the sender saw it
+    // the predecessor it writes is the far tip as the sender saw it
     const second = peerMessage(identity.name, [{ kind: "text", text: "and again" }], { predecessor: page.tip as Hash })
     const next = await fetch(`${base}/closure`, { method: "POST", body: await bundle([second], idOf(second)) })
     assert.equal(next.status, 201)
@@ -405,7 +405,7 @@ test("a peer speaks by a signed bundle — its input commits wearing process pro
     // identity is durable: the key file re-opens to the same public name
     assert.equal(peerIdentity(keyDir).name, identity.name)
   } finally {
-    closeDoor?.()
+    closeServer?.()
     rmSync(keyDir, { recursive: true, force: true })
   }
 })
@@ -413,12 +413,12 @@ test("a peer speaks by a signed bundle — its input commits wearing process pro
 test("the signed root refuses what it must — an unknown key, a torn signature, a second root, a message whose predecessor does not stand, a forwarded world input, a message naming another sender", async () => {
   const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
   const strangerDir = mkdtempSync(join(tmpdir(), "berry-stranger-"))
-  let closeDoor: (() => void) | undefined
+  let closeServer: (() => void) | undefined
   try {
     const identity = peerIdentity(keyDir)
     const stranger = peerIdentity(strangerDir)
-    const { base, close } = await rig([], [identity.name])
-    closeDoor = close
+    const { base, close } = await fixture([], [identity.name])
+    closeServer = close
     const message = peerMessage(identity.name, [{ kind: "text", text: "hello" }])
     const refused = async (records: readonly Draft[]): Promise<WireFault["fault"] & { status: number }> => {
       const res = await fetch(`${base}/closure`, { method: "POST", body: await encodeBundle(records) })
@@ -451,7 +451,7 @@ test("the signed root refuses what it must — an unknown key, a torn signature,
     const forgedFault = await refused([forged, signedDraft(identity.sign(idOf(forged)), "process")])
     assert.equal(forgedFault.status, 400)
     assert.equal(forgedFault.code, "closure_forbidden")
-    // a word NAMES ITS SENDER, and the name is the signing key: a word
+    // a message NAMES ITS SENDER, and the name is the signing key: a message
     // naming nobody, or another machine, refuses — the signer cannot
     // put words in a third machine's mouth, and the model never reads
     // a name the endpoint did not verify
@@ -467,7 +467,7 @@ test("the signed root refuses what it must — an unknown key, a torn signature,
     const page = (await (await fetch(`${base}/trace`)).json()) as TracePage
     assert.equal(page.trace.length, 0)
   } finally {
-    closeDoor?.()
+    closeServer?.()
     rmSync(keyDir, { recursive: true, force: true })
     rmSync(strangerDir, { recursive: true, force: true })
   }
@@ -475,12 +475,12 @@ test("the signed root refuses what it must — an unknown key, a torn signature,
 
 test("machines federate by bundle — ONE byte form carries records and payloads, commits verbatim under the same addresses, reads back as the very bytes, and a third machine takes them unchanged; unsigned, the gate refuses whole", async () => {
   const keyDir = mkdtempSync(join(tmpdir(), "berry-key-"))
-  let closeDoor: (() => void) | undefined
+  let closeServer: (() => void) | undefined
   let closeThird: (() => void) | undefined
   try {
     const identity = peerIdentity(keyDir)
-    const { base, close, bytes } = await rig([], [identity.name])
-    closeDoor = close
+    const { base, close, bytes } = await fixture([], [identity.name])
+    closeServer = close
     // composed on another machine: a tree, an already-federated record, and
     // two descriptors — one whose payload rides IN the bundle, one whose
     // payload died at the source (absent from the bundle: the tombstone)
@@ -538,21 +538,21 @@ test("machines federate by bundle — ONE byte form carries records and payloads
     assert.ok(signedRecord !== undefined)
     assert.equal(signatureOf(signedRecord.body)?.key, identity.name)
     assert.deepEqual(Object.keys(whole.payloads), [addressOf(payload) as string]) // the living payload rides; the dead one is absence
-    const third = await rig([], [identity.name])
+    const third = await fixture([], [identity.name])
     closeThird = third.close
     const forwarded = await fetch(`${third.base}/closure`, { method: "POST", body: wholeBytes })
     assert.equal(forwarded.status, 201)
     assert.deepEqual(((await forwarded.json()) as { committed: string[] }).committed.slice(-1), [topId])
     assert.ok(third.bytes.has(addressOf(payload)))
   } finally {
-    closeDoor?.()
+    closeServer?.()
     closeThird?.()
     rmSync(keyDir, { recursive: true, force: true })
   }
 })
 
 test("the trap cycle crosses the endpoint whole — a scripted trap commits its pair and the machine goes quiet", async () => {
-  const { base, close } = await rig([trap("load", { name: "notes" }), say("done")])
+  const { base, close } = await fixture([trap("load", { name: "notes" }), say("done")])
   try {
     await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "go" }) })
     const page = await until(async () => {
@@ -571,7 +571,7 @@ test("the trap cycle crosses the endpoint whole — a scripted trap commits its 
 })
 
 test("the blob endpoint streams both ways — a body streams in, a Range streams out, so a player can seek", async () => {
-  const { base, close } = await rig([])
+  const { base, close } = await fixture([])
   try {
     const payload = "0123456789abcdef".repeat(64) // 1 KiB
     const committed = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: payload })
@@ -598,7 +598,7 @@ test("the blob endpoint streams both ways — a body streams in, a Range streams
 })
 
 test("the blob store's cap states at 413 and the tape holds no descriptor for the refused payload", async () => {
-  const { base, close, tape } = await rig([], [], 64)
+  const { base, close, tape } = await fixture([], [], 64)
   try {
     const refused = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "text/plain" }, body: "x".repeat(100) })
     assert.equal(refused.status, 413)
@@ -613,7 +613,7 @@ test("the blob store's cap states at 413 and the tape holds no descriptor for th
 })
 
 test("a send carries attachments — names ride one json part, the trace page serves the referenced descriptors", async () => {
-  const { base, close } = await rig([])
+  const { base, close } = await fixture([])
   try {
     const posted = await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "video/mp4" }, body: "not-really-a-video" })
     const receipt = (await posted.json()) as BlobReceipt
@@ -642,9 +642,9 @@ test("a send carries attachments — names ride one json part, the trace page se
   }
 })
 
-test("the stream endpoint streams a pass in flight — deltas under the turn's edge, then the end — and nothing of it commits on the tape", async () => {
+test("the stream endpoint streams a pass in flight — deltas under the turn's tip, then the end — and nothing of it commits on the tape", async () => {
   const watching = emitter()
-  const { base, close, tape } = await rig([], [], undefined, undefined, watching)
+  const { base, close, tape } = await fixture([], [], undefined, undefined, watching)
   try {
     const res = await fetch(`${base}/stream`)
     assert.equal(res.status, 200)
@@ -660,7 +660,7 @@ test("the stream endpoint streams a pass in flight — deltas under the turn's e
       }
     }
     await until(": watching")
-    // the model speaks — the endpoint forwards as it hears, the turn timestamped (an empty chain has no edge: no turn)
+    // the model speaks — the endpoint forwards as it hears, the turn timestamped (an empty chain has no tip: no turn)
     watching.emit({ kind: "delta", text: "Hel" })
     watching.emit({ kind: "reasoning", chars: 7 })
     watching.emit({ kind: "delta", text: "lo" })
@@ -684,7 +684,7 @@ test("the stream endpoint streams a pass in flight — deltas under the turn's e
 })
 
 test("the console interrupt endpoint: an idle machine answers 409 — nothing to cut", async () => {
-  const { base, close } = await rig([])
+  const { base, close } = await fixture([])
   try {
     const refused = await fetch(`${base}/interrupt`, { method: "POST" })
     assert.equal(refused.status, 409)

@@ -9,8 +9,8 @@ import type { Handler, ToolDefinition } from "../processor/instructions.ts"
  * clock (§5), and a reading in the constant prefix would churn every
  * cached cycle (§9). So the time of day enters the machine the one way
  * the world enters — as CONTENT: the timestamp a world's message carries (the
- * moment's second command, beside the edge it leads with), the pair of the
- * `clock` tool call, an alarm's fire. The device stands beside the tape,
+ * event's second coordinate, beside the predecessor it leads with), the result of the
+ * `date` tool call, an alarm's fire. The device stands beside the tape,
  * configured by the composition — SET CLOCK was the operator's act on the
  * 370, and the operator typed the date at IPL on the 360: time is TOLD
  * to a machine, never assigned by it; a test passes a fixed reading; an
@@ -27,7 +27,7 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
 
 const two = (n: number): string => String(n).padStart(2, "0")
 
-/** The reading as the host's own civil instant: UTC getters over the
+/** The reading as the host's own local instant: UTC getters over the
  * shifted instant, never the host's time zone, so the same reading
  * writes the same text on any machine. */
 const shiftedOf = (at: OffsetDateTime): Date => new Date(at.epochMs + at.offsetMinutes * 60_000)
@@ -44,18 +44,18 @@ export const rfc3339 = (at: OffsetDateTime): string => {
   return `${date}T${time}${sign}${two(Math.trunc(abs / 60))}:${two(abs % 60)}`
 }
 
-/** The weekday of a reading, the host's own — the tool call's pair writes
+/** The weekday of a reading, the host's own — the tool call's result writes
  * it beside the instant, where a model would otherwise have to count. */
 export const weekdayOf = (at: OffsetDateTime): string => WEEKDAYS[shiftedOf(at).getUTCDay()] as string
 
 /**
- * THE TIMESTAMP — the moment's second command (§2.1). A word leads with the
- * edge of the predecessor it arrived after; the same hand writes the clock's
- * reading into the word's LEADING json record — `{ at }` beside
+ * THE TIMESTAMP — the event's second coordinate (§2.1). A message leads with
+ * the predecessor it arrived after; the same hand writes the clock's
+ * reading into the message's LEADING json record — `{ at }` beside
  * `{ peer }`, `{ process, stream }`, `{ attachments }`, or as the one
  * record when none leads. The hand nearest the event timestamps (the port
  * for the local world, the sender for a peer's message, the session manager
- * for a program's frames), once, when the word is COMPOSED — so a repeat
+ * for a program's frames), once, when the message is COMPOSED — so a repeat
  * of the same record stays the same record — and a later hand never
  * overwrites a timestamp already there. No clock, no timestamp. Stored data is
  * never timestamped: time enters EVENTS alone, so two fresh boots of one seed

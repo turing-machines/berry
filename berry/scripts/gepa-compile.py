@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The build floor's compiler (GEPA): evolve one declaration against the
-eval ladder. The seat under test stays the baseline model; the reflector
+eval ladder. The model under test stays the baseline; the reflector
 is the compiler and may be stronger — a compiler may outclass its target
 CPU. Single-task mode: the candidate IS the declaration; the ladder is
 the metric; the tape's trace tails are the reflection material.
@@ -39,7 +39,7 @@ SEED = (
 
 OBJECTIVE = (
     "Maximize the fraction of passing criteria when the mailbox eval scenario "
-    "runs against a live model seat. The candidate text is the standing "
+    "runs against a live model. The candidate text is the stored "
     "declaration (system prompt) of the worker context in that scenario."
 )
 
@@ -94,7 +94,7 @@ def evaluate(candidate: str):
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=1500,
         )
     except subprocess.TimeoutExpired:
-        oa.log("the eval harness timed out — the candidate likely drove the seat into a loop")
+        oa.log("the eval harness timed out — the candidate likely drove the model into a loop")
         return 0.0, {"error": "harness timeout"}
     report = None
     if report_path.exists():
@@ -144,7 +144,7 @@ def openrouter_reflector(model: str):
                 with urllib.request.urlopen(req, timeout=300) as resp:
                     payload = json.load(resp)
                 return payload["choices"][0]["message"]["content"]
-            except Exception as error:  # noqa: BLE001 — the retry reports the last teaching
+            except Exception as error:  # noqa: BLE001 — the retry reports the last diagnostic
                 last = error
                 time.sleep(5)
         raise RuntimeError(f"reflector refused three times: {last}")

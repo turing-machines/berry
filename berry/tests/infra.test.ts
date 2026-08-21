@@ -62,13 +62,13 @@ test("the streaming intake assigns the same address as write; the outlet serves 
       return new Uint8Array(out)
     }
     assert.deepEqual(await collect(blobs.readRange(streamed, 6, 11)), encode.encode("beta-")) // half-open [start, end)
-    assert.deepEqual(await collect(blobs.readRange(streamed)), whole) // a full serve equals the read
+    assert.deepEqual(await collect(blobs.readRange(streamed)), whole) // a full range equals the read
     // a torn stream leaves no half-payload behind
     await assert.rejects(
       blobs.writeStream((async function* (): AsyncGenerator<Uint8Array> { yield chunks[0] as Uint8Array; throw new Error("torn wire") })()),
       /torn wire/,
     )
-    assert.deepEqual(readdirSync(dir).filter((held) => held.startsWith(".target")), [])
+    assert.deepEqual(readdirSync(dir).filter((held) => held.startsWith(".staging")), [])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -80,7 +80,7 @@ test("the durable blob store survives reopen and refuses tampered bytes", () => 
     const blobs = new FileBlobStore(dir)
     const payload = new TextEncoder().encode("durable bytes")
     const address = blobs.write(payload)
-    blobs.write(payload) // target twice is the same file
+    blobs.write(payload) // written twice is the same file
     const respawned = new FileBlobStore(dir)
     assert.deepEqual(respawned.read(address), payload)
     // tamper: wrong bytes cannot be served

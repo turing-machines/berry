@@ -46,11 +46,11 @@ export class FileTape implements Tape {
   constructor(dir: string) {
     mkdirSync(dir, { recursive: true })
     const path = join(dir, "tape.log")
-    const standing = existsSync(path)
+    const exists = existsSync(path)
     this.fd = openSync(path, "a")
-    if (!standing) syncDir(dir) // a fresh log's directory entry is durable before its first record
+    if (!exists) syncDir(dir) // a fresh log's directory entry is durable before its first record
     this.readFd = openSync(path, "r")
-    if (standing) {
+    if (exists) {
       // the boot scan: assign each line's address, keep its position, hold
       // no bytes — a torn or duplicated line keeps its first standing
       const log = readFileSync(path)

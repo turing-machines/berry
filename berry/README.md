@@ -35,7 +35,7 @@ never atoms of the machine.
 - `catalog/` — the model catalog: providers and model entries in YAML; keys
   stay in the environment variables the catalog names
 - `world/` — ports: the world writing onto the tape; trees and the disk;
-  peers (identity, the roster, the word that names its sender, the far
+  peers (identity, the roster, the message that names its sender, the far
   road of `send`)
 - `server/` — the endpoint (§8): plain JSON HTTP for reads and writes, one
   WebSocket for notifications that carry no data (a write commits, the client
@@ -64,7 +64,7 @@ npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trac
 
 `disk/` is the machine's disk: power-on mounts it — the exchange between
 disk and memory rides closures (a tree commits onto the tape) and the
-register file writes from its control registers — `system.md` becomes the standing
+register file writes from its control registers — `system.md` becomes the system
 declaration, the whole partition stands bound as `disk`. Registers are
 volatile: every power-on writes them again, the way firmware loads a
 processor; an unchanged disk costs nothing (identical records collapse)
@@ -77,16 +77,16 @@ the capability is a service the composition configures by name (the first:
 `web-search` over Serper, keyed by `SERPER_API_KEY`) — a definition
 without its capability is not projected, and the log says why.
 
-## The computer's seals
+## The computer's sandbox
 
-A program runs sealed: an empty manifest at the boundary, an environment
+A program runs sandboxed: an empty manifest at the boundary, an environment
 minus every handle the machine itself consumes, its own session and
 process group, and — through bubblewrap — a filesystem in which the
 machine's own directory (tape, blob store, private key, roster) does not
 exist; the partition is bound back in as the program's one window, the
 host's tools and caches stay as they are. `apt install bubblewrap` (or
 a `bwrap` on PATH); without it the machine starts, runs programs
-unsealed and says so in the log; `BERRY_SEAL=off` refuses the seal
+unsandboxed and says so in the log; `BERRY_SANDBOX=off` refuses the sandbox
 knowingly.
 
 ## Time
@@ -98,8 +98,8 @@ clock in `adapters/host-clock.ts`, configured by the composition) and enters
 the machine as content alone: every message the world speaks leads with
 `{ at: "<RFC 3339>" }` — the moment it was spoken, by its sender's clock
 (the endpoint timestamps the operator's words, a machine timestamps its own before
-they travel, the session manager timestamps a program's frames); `clock` reads
-the time now as the tool call's pair; a wake at an absolute moment is a
+they travel, the session manager timestamps a program's frames); `date` reads
+the time now as the tool call's result; a wake at an absolute moment is a
 spawned program sleeping to its target. A machine without a clock timestamps
 nothing and is lawful — the spec kit and the tests run on fixed
 readings.
@@ -147,7 +147,7 @@ npx tsx peer.ts commit ed25519:… sha256:…                # carry a closure (
 A machine's message is answered by construction: a turn it woke that idles
 without delivering is returned to it by the machine (the return program
 over the federation edge — the last words, with every address they
-write carried as a named file), and a return wakes no return. A machine
+write attached as a named file), and a return wakes no return. A machine
 behind a wall (a phone, a laptop behind NAT) has a name and no place: its
 roster names a relay (`peer.ts add <name> --via <relay>`) whose endpoint
 holds mail for it (`POST /mail?to=`, a bundle left by a known key, the
@@ -158,7 +158,7 @@ that road when the roster says `via`.
 ## Server and client
 
 The endpoint speaks plain JSON; one WebSocket carries notifications that hold no data
-(the tape moved — re-read your endpoints); `GET /transient` streams the pass
+(the tape moved — re-read your endpoints); `GET /stream` streams the pass
 in flight as server-sent events — the model's words as they form, provisional
 by definition: the client draws them as a ghost and replaces it with the
 record the tape notification brings. Every model streams (one road); the record is

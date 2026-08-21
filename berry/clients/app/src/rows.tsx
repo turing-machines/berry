@@ -67,7 +67,7 @@ export const FeedRow = ({
     const words = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "text" }> => held.kind === "text")
     const entries = entriesOf(media, descriptors, blob)
     // the captions, the messenger's grammar: who spoke (a machine's name)
-    // ABOVE the bubble, when it was spoken BELOW it — the word's own timestamp,
+    // ABOVE the bubble, when it was spoken BELOW it — the message's own timestamp,
     // the sender's wall clock as HH:MM of its RFC 3339
     const when = item.at?.slice(11, 16)
     return (

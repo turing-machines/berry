@@ -28,7 +28,7 @@ STOPS = ("halt", "trap", "watchdog", "policy")
 
 def canonical(value):
     """Sorted keys, no whitespace, UTF-8; numbers finite. Byte-identical
-    to the reference serializer (the kit prefers integers; float spelling
+    to the reference serializer (the kit prefers integers; float notation
     follows the ECMAScript rules per the contract)."""
     if value is None or value is True or value is False or isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
@@ -48,7 +48,7 @@ def canonical(value):
     raise ValueError("canonical: not a json value")
 
 
-def mint(data: bytes) -> str:
+def address_of(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
@@ -153,7 +153,7 @@ def read_tape(path: str):
         for raw in held.read().split(b"\n"):
             if raw == b"":
                 continue
-            record_id = mint(raw)
+            record_id = address_of(raw)
             order.append((record_id, raw))
             decoded = decode(record_id, raw.decode("utf-8", errors="replace"))
             if decoded is not None:
@@ -225,11 +225,11 @@ def compile_context(records, chain, registers):
     if registers.get("system") is not None:
         block = read(registers["system"])
         system.append(content_of(block["body"]) if block is not None else [])
-    if bindings or any(registers.get(pin) is not None for pin in ("system", "model", "after", "tools")):
+    if bindings or any(registers.get(register) is not None for register in ("system", "model", "after", "tools")):
         region = {"processor": {"bindings": dict(bindings)}}
-        for pin in ("system", "model", "after"):
-            if registers.get(pin) is not None:
-                region["processor"][pin] = registers[pin]
+        for register in ("system", "model", "after"):
+            if registers.get(register) is not None:
+                region["processor"][register] = registers[register]
         if registers.get("tools") is not None:
             region["processor"]["tools"] = list(registers["tools"])
         system.append([{"kind": "json", "value": region}])
@@ -293,9 +293,9 @@ def compile_context(records, chain, registers):
 def check(kit_dir: str) -> int:
     failures = 0
 
-    def report(name, ok, teaching=""):
+    def report(name, ok, diagnostic=""):
         nonlocal failures
-        print(("ok  " if ok else "FAIL") + " " + name + ("" if ok else " — " + teaching))
+        print(("ok  " if ok else "FAIL") + " " + name + ("" if ok else " — " + diagnostic))
         if not ok:
             failures += 1
 

@@ -42,9 +42,9 @@ const SHELL_CHROME_CSS = [
 
 const DEFAULT_URL = "http://localhost:8787" // native clients edit this to the server's LAN address
 
-type BerryShellFace = Readonly<{ shell: string; theme?: (appearance: Readonly<{ scheme: "light" | "dark"; background: string; ink: string }>) => void }>
-const shellOf = (): BerryShellFace | undefined => {
-  const held = (globalThis as { berryShell?: BerryShellFace }).berryShell
+type BerryShellApi = Readonly<{ shell: string; theme?: (appearance: Readonly<{ scheme: "light" | "dark"; background: string; ink: string }>) => void }>
+const shellOf = (): BerryShellApi | undefined => {
+  const held = (globalThis as { berryShell?: BerryShellApi }).berryShell
   return held !== undefined && held.shell === "berry-desktop" ? held : undefined
 }
 

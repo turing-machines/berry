@@ -72,7 +72,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   // the model catalog: the `models` tree stands on the tape; the client
   // reads it through the closure endpoint and inverts the manifest so a
   // pinned leaf resolves back to its name
-  const [catalogTree, setSeats] = useState<Readonly<{ names: readonly string[]; byLeaf: Readonly<{ [hash: string]: string }> }>>({
+  const [catalogTree, setCatalogTree] = useState<Readonly<{ names: readonly string[]; byLeaf: Readonly<{ [hash: string]: string }> }>>({
     names: [],
     byLeaf: {},
   })
@@ -89,7 +89,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
         for (const part of root.body.content) {
           const manifest = part.kind === "json" ? (recordOf(recordOf(part.value)?.["tree"]) as { [name: string]: string } | undefined) : undefined
           if (manifest === undefined) continue
-          setSeats({
+          setCatalogTree({
             names: Object.keys(manifest).sort(),
             byLeaf: Object.fromEntries(Object.entries(manifest).map(([name, leaf]) => [leaf, name])),
           })
@@ -126,7 +126,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     }
     return () => source.close()
   }, [api])
-  // the ghost dies with the record: a page whose edge moved past the
+  // the ghost dies with the record: a page whose tip moved past the
   // ghost's turn carries the words themselves
   useEffect(() => {
     if (page !== undefined && stream !== undefined && page.tip !== stream.turn) setStream(undefined)

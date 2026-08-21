@@ -9,8 +9,8 @@ import type { Name } from "../tape/block.ts"
  * medium's — the tape carries content, the registers carry configuration.
  */
 
-/** The reserved names: they configure, they never bind. The pins take a
- * block address; `tools` takes a mask of instruction names. */
+/** The reserved names: they configure, they never bind. The control registers
+ * take a block address; `tools` takes a mask of instruction names. */
 const CONTROL_REGISTERS = ["system", "model", "after"] as const
 
 /** The reserved-name test, stated once beside the list — the

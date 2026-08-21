@@ -7,7 +7,7 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { canonicalText, addressOf } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
-import { readerOf } from "../processor/fold.ts"
+import { readerOf } from "../tape/closure.ts"
 import { switchboard } from "../adapters/switchboard.ts"
 import { treeOf } from "../world/tree.ts"
 import type { Context } from "../processor/compile.ts"
@@ -150,7 +150,7 @@ test("pairing rides the machine's own topology — the wire call id is the trap 
 
 test("the wire carries the BUNDLE both ways — every issued call reads in, every slot pairs by its own id", () => {
   // in: several vendor tool_calls become `calls` in issue order (one
-  // stays the standing `call` grammar — observed above)
+  // stays the lone `call` grammar — observed above)
   const issued = readCompletion(
     vendorSays(
       {
@@ -403,7 +403,7 @@ test("vision at the seam — a withVision model unfolds the image descriptor; te
   const blind = new ChatModel({ protocol: "openai", key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher })
   await blind.complete(context)
   const unseen = bodies[1]?.["messages"] as { [key: string]: Json }[]
-  assert.equal(unseen[1]?.["content"], `look\n${descriptor}`) // no sight granted: the address writes as it always did
+  assert.equal(unseen[1]?.["content"], `look\n${descriptor}`) // no vision granted: the address writes as it always did
 })
 
 test("a withVision model SEES what it loaded — a result's picture rides one user message after the bundle's last pair, captioned by its address; the tool wire stays text; blind stays plain", async () => {
@@ -421,7 +421,7 @@ test("a withVision model SEES what it loaded — a result's picture rides one us
   const loaded = { kind: "json", value: { loaded: descriptor as string, kind: "bytes", mediaType: "image/png", size: 3 } }
   const picture = { type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(payload).toString("base64")}` } }
   // a two-slot bundle: the picture commits in slot 0, words in slot 1 — the
-  // sight must wait for the LAST pair, the dialect admits no other role
+  // the media must wait for the LAST result, the dialect admits no other role
   // between an assistant's calls and its tool messages
   const context: Context = {
     system: [],
@@ -447,8 +447,8 @@ test("a withVision model SEES what it loaded — a result's picture rides one us
     ["user", "assistant", "tool", "tool", "user"],
   )
   assert.equal(seen[2]?.["content"], `${JSON.stringify(loaded.value)}\n${descriptor}`) // the tool wire stays text: the skeleton
-  assert.deepEqual(seen[4]?.["content"], [{ type: "text", text: descriptor as string }, picture]) // the sight, captioned by the address
-  // the window that begins mid-pair: the delivered information carries its sight too
+  assert.deepEqual(seen[4]?.["content"], [{ type: "text", text: descriptor as string }, picture]) // the media, captioned by the address
+  // the window that begins mid-pair: the delivered information carries its media too
   await withVision.complete({ system: [], messages: [{ role: "result", call, content: [loaded, { kind: "block", block: descriptor as string }] }] as unknown as Json[] })
   const cut = bodies[1]?.["messages"] as { [key: string]: Json }[]
   assert.deepEqual(cut[0]?.["content"], [{ type: "text", text: `${JSON.stringify(loaded.value)}\n${descriptor}` }, { type: "text", text: descriptor as string }, picture])
@@ -458,7 +458,7 @@ test("a withVision model SEES what it loaded — a result's picture rides one us
   assert.deepEqual(
     unseen.map((held) => held["role"]),
     ["user", "assistant", "tool", "tool"],
-  ) // no sight granted: nothing rides, the wire never moves
+  ) // no vision granted: nothing rides, the wire never moves
 })
 
 test("modality is granted per model — a video-reading model unfolds video_url, an image-only model writes the address", async () => {
@@ -512,7 +512,7 @@ test("modality is granted per model — a video-reading model unfolds video_url,
   )
 })
 
-test("sight is the LIVE region's — bytes unfold only behind the last assistant message; an answered input and a settled result write their addresses, a fresh load looks again, and a unit past the ceiling states its skip", async () => {
+test("vision is the LIVE region's — bytes unfold only behind the last assistant message; an answered input and a settled result write their addresses, a fresh load looks again, and a unit past the ceiling states its skip", async () => {
   const tape = new MemoryTape()
   const blobs = new MemoryBlobStore()
   const payload = new Uint8Array([7, 8, 9])
@@ -556,15 +556,15 @@ test("sight is the LIVE region's — bytes unfold only behind the last assistant
   assert.deepEqual(
     history.map((held) => held["role"]),
     ["user", "assistant", "tool", "assistant", "user"],
-  ) // no sight message after the settled load: history carries nothing
+  ) // no media message after the settled load: history carries nothing
   assert.equal(history[0]?.["content"], `look\n${descriptor}`) // the answered input: its address, not its bytes
   assert.equal(history[2]?.["content"], `${JSON.stringify(loaded.value)}\n${descriptor}`)
   assert.equal(
     history[4]?.["content"],
-    `and this one?\n${huge} (image/png, ${VISION_LIMIT_BYTES + 1} bytes — past the ${VISION_LIMIT_BYTES}-byte sight ceiling; a program can cut, scale or transcode it)`,
+    `and this one?\n${huge} (image/png, ${VISION_LIMIT_BYTES + 1} bytes — past the ${VISION_LIMIT_BYTES}-byte vision limit; a program can cut, scale or transcode it)`,
   ) // live, granted, too big: the skip states itself
   // the same picture loaded again behind the last assistant: the model
-  // looks again — the bundle's sight rides after its pair
+  // looks again — the bundle's media ride after its result
   await withVision.complete({
     system: [],
     messages: [
@@ -639,7 +639,7 @@ test("the serper model searches through the privileged layer — tolerant args, 
   assert.match(JSON.stringify(refused.content), /search_failed/)
 })
 
-test("the switchboard routes by the model pin — the named model runs, unset or unknown falls back, a model assembles once", async () => {
+test("the switchboard routes by the model register — the named model runs, unset or unknown falls back, a model assembles once", async () => {
   const tape = new MemoryTape()
   const read = readerOf(tape)
   const cheapPin = tape.append(encodeDraft(draftOf({ kind: "data", content: [{ kind: "text", text: "cheap" }] }, "world")))
@@ -649,7 +649,7 @@ test("the switchboard routes by the model pin — the named model runs, unset or
   const cheap = new ScriptedModel([say("B1"), say("B2")])
   let backendCalls = 0
   const board = switchboard({
-    pin: () => pin,
+    register: () => pin,
     read,
     fallback,
     backend: (name) => {
@@ -673,7 +673,7 @@ test("bind model moves the compute organ next cycle — the expensive model plan
   const cheap = new ScriptedModel([say("cheap executes"), trap("bind", { name: "model", value: null })])
   let processor: Processor
   const board = switchboard({
-    pin: () => processor.state().registers.model,
+    register: () => processor.state().registers.model,
     read: readerOf(tape),
     fallback: expensive,
     backend: (name) => (name === "cheap" ? cheap : undefined),
@@ -704,7 +704,7 @@ test("bind model moves the compute organ next cycle — the expensive model plan
   assert.match(canonicalText(tip2.body.kind === "output" ? (tip2.body.completion.content as unknown as Json) : null), /expensive concludes/)
 })
 
-test("an async user tool runs the whole trap cycle — the privileged layer awaits and the pair commits", async () => {
+test("an async user tool runs the whole trap cycle — the privileged layer awaits and the result commits", async () => {
   const fetcher: typeof globalThis.fetch = async () =>
     new Response(JSON.stringify({ organic: [{ title: "T", link: "L", snippet: "S" }] }), {
       status: 200,

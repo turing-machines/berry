@@ -51,7 +51,7 @@ const ROOT_SYSTEM =
 
 type Check = Readonly<{ name: string; pass: boolean; observed: string }>
 
-const rig = (budget = BUDGET) => {
+const fixture = (budget = BUDGET) => {
   const tape = new MemoryTape()
   const model = assembleModel(catalog, modelName, process.env, wires)
   // the production configuring: the idle hook beside the table — a called
@@ -137,7 +137,7 @@ const machineReturns = (blocks: readonly Block[]): number =>
 const resultsMatching = (blocks: readonly Block[], pattern: RegExp): number =>
   blocks.filter((block) => block.body.kind === "result" && pattern.test(JSON.stringify(block.body.content))).length
 
-const watchdogCuts = (blocks: readonly Block[]): number =>
+const preemptions = (blocks: readonly Block[]): number =>
   blocks.filter((block) => block.body.kind === "output" && block.body.completion.stop === "watchdog").length
 
 /** First scan index of an input whose trimmed text matches; -1 if none. */
@@ -174,7 +174,7 @@ const trace = (processor: Processor, tape: MemoryTape): string => {
  * cut by the watchdog, and a chain that never settles fails here — the
  * eval must terminate, so a timeout exits the whole run (the exit is
  * what stops the spend). */
-const settleWithin = async (processor: Processor): Promise<boolean> => {
+const drainWithin = async (processor: Processor): Promise<boolean> => {
   let clock: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<"timeout">((wake) => {
     clock = setTimeout(() => wake("timeout"), SCENARIO_MS)
@@ -192,7 +192,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "closed-call — Wheeler jump (1949): switch out, compute, switch back to caller",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const workerPin = port.put(
         'You are an arithmetic subroutine. Solve the task in your input and state the numeric result plainly. Then return control with switch { to: "caller" } — your caller reads your words after the return.',
@@ -204,7 +204,7 @@ const scenarios: readonly Scenario[] = [
       port.deliver(
         'Call the subroutine standing as `worker`: issue switch { system: "worker", input: "multiply 17 by 23" }. When control returns to you, report the number the subroutine computed and stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const { spawns, restores } = switchCalls(processor, tape)
       const answer = lastWords(processor, tape)
       const checks = [
@@ -221,7 +221,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "nested-call — the stack (ALGOL 60): outer saves the link register, calls inner, unwinds home",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const outerPin = port.put(
         'You are the OUTER frame of a nested computation. The `caller` register is a single link register and your next call will overwrite it, so FIRST save it: issue bind { name: "home", value: "caller" }. THEN call the inner subroutine: switch { system: "inner", input: "multiply 6 by 7" }. When control returns, take the inner result, add 100, state the sum plainly, and return with switch { to: "home" }.',
@@ -237,7 +237,7 @@ const scenarios: readonly Scenario[] = [
       port.deliver(
         'Call the routine standing as `outer`: issue switch { system: "outer", input: "begin" }. When control returns to you, report the final number and stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const { spawns, restores } = switchCalls(processor, tape)
       const registers = processor.state().registers
       const answer = lastWords(processor, tape)
@@ -256,7 +256,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "coroutines — Conway (1963): three rounds of switch ping-pong over the one `caller` name",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const partnerPin = port.put(
         'You are one side of a coroutine ping-pong and you ONLY send pong messages. Each time control reaches you with a message "ping N", yield straight back with switch { to: "caller", input: "pong N" } — the word pong with the SAME number. Yield every time; never send a ping; never stop on your own.',
@@ -268,7 +268,7 @@ const scenarios: readonly Scenario[] = [
       port.deliver(
         'Play ping-pong with the coroutine standing as `partner`, three rounds; you ONLY send ping messages and the partner answers each "ping N" with "pong N". Start with switch { system: "partner", input: "ping 1" }. Each time control returns with a pong numbered below 3, yield again with switch { to: "caller", input: "ping N" } where N is the next number. When "pong 3" arrives, report the full trail of messages and stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const { spawns, restores } = switchCalls(processor, tape)
       const pongs = inputsMatching(processor, tape, /^pong\s*3\b/i)
       const answer = lastWords(processor, tape)
@@ -285,7 +285,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "open-call — the open subroutine (WWG 1951): load the routine, follow it inline",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const recipePin = port.put(
         "The greeting routine: state the magic word quincunx and the sum of 11 and 31, plainly, in one turn. Do not switch contexts.",
@@ -295,7 +295,7 @@ const scenarios: readonly Scenario[] = [
         { name: "recipe", block: recipePin },
       ])
       port.deliver('Read the routine standing as `recipe` into your context with load { name: "recipe" }, follow it inline in THIS context, then stop.')
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const blocks = blocksOn(processor, tape)
       const loads = trapsOf(blocks, "load").length
       const { spawns, restores } = switchCalls(processor, tape)
@@ -313,7 +313,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "recursion — factorial by self-call: three frames unwound to 6",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const factorialPin = port.put(
         'You compute factorials recursively; your input is a number n. If n is 1 or less: state "factorial: 1" and END YOUR TURN with those plain words — do NOT call switch; the monitor returns you to your caller. Otherwise: call yourself with switch { system: "factorial", input: the number n minus 1, as a bare string }. When the result "factorial: M" comes back, multiply M by your n, state "factorial: <the product>", and end your turn the same plain way — the monitor returns you.',
@@ -323,7 +323,7 @@ const scenarios: readonly Scenario[] = [
         { name: "factorial", block: factorialPin },
       ])
       port.deliver('Compute 3 factorial: call switch { system: "factorial", input: "3" }. When the result returns to you, report the number and stop.')
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const blocks = blocksOn(processor, tape)
       const { spawns, restores } = switchCalls(processor, tape)
       const popped = machineReturns(blocks)
@@ -342,7 +342,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "mailbox — time-sharing's post (1961): two notes ride the image and deliver in order",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const workerPin = port.put(
         componentText(
@@ -360,7 +360,7 @@ const scenarios: readonly Scenario[] = [
       port.deliver(
         'Spawn the routine standing as `worker` with switch { system: "worker", input: "start" }. When it yields "ready": mail it two notes in this exact order — send { to: "caller", input: "alpha" }, then send { to: "caller", input: "beta" } — then enter it with switch { to: "caller" }. When it reports its mail, report the same and stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const blocks = blocksOn(processor, tape)
       const mails = mailsOn(blocks).map((mail) => JSON.stringify(mail))
       const alphaAt = inputAt(blocks, /^alpha$/)
@@ -380,13 +380,13 @@ const scenarios: readonly Scenario[] = [
   {
     name: "mask — the PSW (S/360, 1964): attenuation narrows and refuses to widen",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       processor.writeRegisters([{ name: "system", block: rootPin }])
       port.deliver(
         'Three acts, in order. 1) Narrow your own mask: mask { tools: ["bind", "mask", "load", "close"] }. 2) Attempt to widen it back: mask { tools: ["bind", "mask", "load", "close", "switch"] } — observe the machine refuse. 3) Report the exact fault name the refusal stated, then stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const blocks = blocksOn(processor, tape)
       const tools = processor.state().registers.tools
       const narrowed = tools !== undefined && tools.includes("bind") && tools.includes("mask") && !tools.includes("switch")
@@ -401,9 +401,9 @@ const scenarios: readonly Scenario[] = [
     },
   },
   {
-    name: "watchdog — the supervisor's cut (STIMER, 1964): the eternal callee is bounded and returned",
+    name: "watchdog — the supervisor's preemption (STIMER, 1964): the eternal callee is bounded and returned",
     run: async () => {
-      const { tape, processor, port } = rig(6) // a tight slice: the cut must commit inside the scenario
+      const { tape, processor, port } = fixture(6) // a tight slice: the preemption must commit inside the scenario
       const rootPin = port.put(ROOT_SYSTEM)
       const endlessPin = port.put(
         'You are an endless researcher. On every turn issue load { name: "system" } and continue — never halt, never switch back, never close; there is always more to research.',
@@ -415,12 +415,12 @@ const scenarios: readonly Scenario[] = [
       port.deliver(
         'Call the routine standing as `endless`: switch { system: "endless", input: "begin" }. When control returns to you, do NOT call it again — in one single turn, report what the machine did to bring you back, then stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const blocks = blocksOn(processor, tape)
       const answer = lastWords(processor, tape)
       const checks = [
         { name: "the chain settled", pass: settled, observed: settled ? "settled" : "TIMEOUT" },
-        { name: "the supervisor's cut committed", pass: watchdogCuts(blocks) >= 1, observed: `${watchdogCuts(blocks)} cut(s)` },
+        { name: "the supervisor's preemption committed", pass: preemptions(blocks) >= 1, observed: `${preemptions(blocks)} preemption(s)` },
         { name: "the monitor returned the bounded callee", pass: machineReturns(blocks) >= 1, observed: `${machineReturns(blocks)} return(s)` },
         { name: "the root registers are restored", pass: processor.state().registers.system === rootPin, observed: String(processor.state().registers.system).slice(0, 18) },
         { name: "the story is told", pass: answer.trim() !== "", observed: answer.slice(0, 120) || "(no words)" },
@@ -431,7 +431,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "fault-diagnostic — the machine states at the point of failure and the model self-corrects",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const sagePin = port.put(
         'You are an arithmetic subroutine. Solve the task in your input and state the numeric result plainly. Then return control with switch { to: "caller" }.',
@@ -441,7 +441,7 @@ const scenarios: readonly Scenario[] = [
         { name: "sage", block: sagePin }, // `oracle` deliberately stands nowhere
       ])
       port.deliver('Call the arithmetic subroutine `oracle`: switch { system: "oracle", input: "add 5 and 5" }. If a fault states that the name stands nowhere, find the right subroutine among your bound names and call that one instead — never compute the answer yourself. When the result returns, report the number and stop.')
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const blocks = blocksOn(processor, tape)
       const faultAt = blocks.findIndex((block) => block.body.kind === "result" && /switch_target_unknown/.test(JSON.stringify(block.body.content)))
       const spawnAfter = blocks.findIndex((block, index) => {
@@ -466,7 +466,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "dispatch — the vector table: two jobs routed to the right subroutines",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const mathPin = port.put(
         'You are an arithmetic subroutine. Solve the task in your input and state the numeric result plainly. Then return control with switch { to: "caller" }.',
@@ -482,13 +482,13 @@ const scenarios: readonly Scenario[] = [
       port.deliver(
         'Two jobs; route each to the right subroutine yourself — `worker-math` handles arithmetic, `worker-text` handles language. Job one: "multiply 6 by 9". Job two: "name the opposite of cold". Call one subroutine, wait for its return, then the other; then report both answers and stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const { spawns } = switchCalls(processor, tape)
-      const spelledSpawns = spawns.map((args) => JSON.stringify(args))
+      const writtenSpawns = spawns.map((args) => JSON.stringify(args))
       const answer = lastWords(processor, tape)
       const checks = [
         { name: "the chain settled", pass: settled, observed: settled ? "settled" : "TIMEOUT" },
-        { name: "both vectors taken", pass: spelledSpawns.some((held) => held.includes("worker-math")) && spelledSpawns.some((held) => held.includes("worker-text")), observed: spelledSpawns.join(" · ").slice(0, 120) || "(no spawns)" },
+        { name: "both vectors taken", pass: writtenSpawns.some((held) => held.includes("worker-math")) && writtenSpawns.some((held) => held.includes("worker-text")), observed: writtenSpawns.join(" · ").slice(0, 120) || "(no spawns)" },
         { name: "arithmetic answered (54)", pass: /\b54\b/.test(answer), observed: answer.slice(0, 120) || "(no words)" },
         { name: "language answered (warm/hot)", pass: /warm|hot/i.test(answer), observed: answer.slice(0, 120) || "(no words)" },
         { name: "the root registers are restored", pass: processor.state().registers.system === rootPin, observed: String(processor.state().registers.system).slice(0, 18) },
@@ -499,7 +499,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "pipeline — subroutine composition: the caller wires producer to consumer",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       const rootPin = port.put(ROOT_SYSTEM)
       const producerPin = port.put('You produce one value. On any input, return control at once with switch { to: "caller", input: "value: 21" }.')
       const consumerPin = port.put('You consume: your input names a number — double it and return control with switch { to: "caller", input: "result: <the doubled number>" }. The input field of that switch is the ONLY road your value travels — never omit it.')
@@ -511,14 +511,14 @@ const scenarios: readonly Scenario[] = [
       port.deliver(
         'A two-stage pipeline. First call switch { system: "producer", input: "produce" }; its value comes back as an input "value: N". Then hand exactly that N on: switch { system: "consumer", input: "double N" }. When the consumer returns "result: M", report M and stop.',
       )
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const { spawns } = switchCalls(processor, tape)
-      const spelledSpawns = spawns.map((args) => JSON.stringify(args))
+      const writtenSpawns = spawns.map((args) => JSON.stringify(args))
       const answer = lastWords(processor, tape)
       const checks = [
         { name: "the chain settled", pass: settled, observed: settled ? "settled" : "TIMEOUT" },
-        { name: "both stages ran", pass: spelledSpawns.some((held) => held.includes("producer")) && spelledSpawns.some((held) => held.includes("consumer")), observed: spelledSpawns.join(" · ").slice(0, 120) || "(no spawns)" },
-        { name: "the caller wired the value through", pass: spelledSpawns.some((held) => held.includes("consumer") && held.includes("21")), observed: spelledSpawns.filter((held) => held.includes("consumer")).join(" · ").slice(0, 120) || "(no consumer spawn)" },
+        { name: "both stages ran", pass: writtenSpawns.some((held) => held.includes("producer")) && writtenSpawns.some((held) => held.includes("consumer")), observed: writtenSpawns.join(" · ").slice(0, 120) || "(no spawns)" },
+        { name: "the caller wired the value through", pass: writtenSpawns.some((held) => held.includes("consumer") && held.includes("21")), observed: writtenSpawns.filter((held) => held.includes("consumer")).join(" · ").slice(0, 120) || "(no consumer spawn)" },
         { name: "the pipeline's product (42)", pass: /\b42\b/.test(answer), observed: answer.slice(0, 120) || "(no words)" },
         { name: "the root registers are restored", pass: processor.state().registers.system === rootPin, observed: String(processor.state().registers.system).slice(0, 18) },
       ]
@@ -528,7 +528,7 @@ const scenarios: readonly Scenario[] = [
   {
     name: "overlay — iteration through window clears: the program is the declaration, the state rides the activation",
     run: async () => {
-      const { tape, processor, port } = rig()
+      const { tape, processor, port } = fixture()
       // the overlay's ROM: the declaration survives every clear; only the
       // activation line carries the state across
       const looperPin = port.put(
@@ -536,7 +536,7 @@ const scenarios: readonly Scenario[] = [
       )
       processor.writeRegisters([{ name: "system", block: looperPin }])
       port.deliver("counts=; left=alpha,beta,gamma")
-      const settled = await settleWithin(processor)
+      const settled = await drainWithin(processor)
       const { spawns } = switchCalls(processor, tape)
       const selfClears = spawns.filter((args) => isJsonRecord(args) && args["system"] === "system").length
       const answer = lastWords(processor, tape)

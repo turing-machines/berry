@@ -1,11 +1,11 @@
-# The model catalog: every model the machine can seat as its compute organ.
+# The model catalog: every model the machine can run as its compute organ.
 #
 # A provider names a vendor adapter (its protocol) and the environment
 # variable holding the key — never the key itself. An OpenAI-compatible
 # self-hosted server rides the openai protocol with its own base_url.
 #
-# reads / emits name the seat's modalities (text is the floor and the
-# default): a seat that reads image unfolds image descriptors at the wire.
+# reads / emits name the model's modalities (text is the baseline and the
+# default): a model that reads image unfolds image descriptors at the wire.
 
 providers:
   openai:

@@ -8,9 +8,9 @@ itself.
 
 1. Start it. `spawn { program: "<the server's own command line>" }` —
    whatever launches the server on this host (an npx package, a binary,
-   a script). The pair returns `{ process, face }`; that id (or a name
-   you bind to it) addresses every later tool call. If the pair instead
-   returns an exit, read its stderr — the whole story is in the pair.
+   a script). The result returns `{ process, command }`; that id (or a name
+   you bind to it) addresses every later tool call. If the result instead
+   returns an exit, read its stderr — the whole story is in the result.
 2. Shake hands, one line per message:
    - `stdin { process, input: "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"berry\",\"version\":\"1\"}}}" }`
    - after the reply: `stdin { process, input: "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" }`

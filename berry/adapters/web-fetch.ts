@@ -20,7 +20,7 @@ const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.te
  * ceiling is context material; anything larger, binary, or not UTF-8
  * rides the blob store, the descriptor wearing the media type the SERVER
  * declared (content-type — a declaration, never a sniff), its address
- * written in the pair as a string (the pair commits before the appends).
+ * written in the result as a string (the result commits before the appends).
  * A non-2xx status is a FACT beside its body, never a fault — the model
  * judges; only a wire that refused or outlived the budget faults.
  */

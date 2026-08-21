@@ -65,7 +65,7 @@ export type ServerDeps = Readonly<{
    * file": the manual files road asked it to remember a tool call no
    * instinct carries). */
   computer?: Pick<Computer, "writeFile">
-  /** The partition's directory: when set, GET /file serves a standing
+  /** The partition's directory: when set, GET /file serves a workspace
    * file by its `disk/…` path — the very notation the model's prose
    * and `load` both walk (a live model drew markdown over workspace
    * paths, and the paths were TRUE — the endpoint grew to serve them). */
@@ -209,15 +209,15 @@ export const serve = (deps: ServerDeps): Server => {
     for (const socket of sockets) if (socket.readyState === socket.OPEN) socket.send(text)
   }
 
-  // the endpoint never steps; one settle runs and reports its faults loudly
+  // the endpoint never steps; one drain runs and reports its faults loudly
   const kick = (): void => {
     processor.drain().catch((error: unknown) => {
-      log.fault("settle_failed", { hint: String(error).slice(0, 300) })
-      broadcast({ kind: "fault", code: "settle_failed", hint: String(error).slice(0, 300) })
+      log.fault("drain_failed", { hint: String(error).slice(0, 300) })
+      broadcast({ kind: "fault", code: "drain_failed", hint: String(error).slice(0, 300) })
     })
   }
   // THE TAPE ACTIVATES, the wire and the loop alike: every committed write
-  // notifies the clients and pumps one settle — no route or program can
+  // notifies the clients and pumps one drain — no route or program can
   // forget to wake the machine, because waking is the write's own act,
   // never the writer's memory. The microtask lets a multi-record act commit
   // whole before the loop looks.
@@ -338,7 +338,7 @@ export const serve = (deps: ServerDeps): Server => {
       // then the payloads the sender's blob store held, each led by its
       // address — ONE closure, one root (tape/closure.ts rootsOf). The
       // local world commits its stored material (world provenance; its
-      // WORDS ride POST /send, where the port writes their moment); a
+      // WORDS ride POST /send, where the port writes their predecessor); a
       // PEER'S bundle is rooted in THE SIGNED ROOT — the one signature
       // value (tape/sign.ts) over the root's address, by a known key — and
       // commits verbatim beneath it: data and descriptors with their own
@@ -379,11 +379,11 @@ export const serve = (deps: ServerDeps): Server => {
           return
         }
         if (signed === undefined) {
-          // the moment is written by whoever is NOT here: a peer's message
+          // the predecessor is written by whoever is NOT here: a peer's message
           // leads with the tip it saw; the local world's causal past IS the
           // tape's tip, so its words enter through the port's composer
           if (kind === "input") {
-            fault(res, 400, "closure_forbidden", `record #${index}: the local world's words enter through POST /send — the port writes their moment; a peer's messages ride a bundle signed at its root — nothing committed`)
+            fault(res, 400, "closure_forbidden", `record #${index}: the local world's words enter through POST /send — the port writes their predecessor; a peer's messages ride a bundle signed at its root — nothing committed`)
             return
           }
           if (draft.provenance !== "world") {
@@ -405,7 +405,7 @@ export const serve = (deps: ServerDeps): Server => {
           }
         }
         // leaves before roots, enforced: every tape edge points at what
-        // stands — so a word's MOMENT (its lead) is a block that stands,
+        // stands — so a message's PREDECESSOR (its lead) is a block that stands,
         // and order rides in the record itself: the second word cannot
         // commit before the first it leads with
         for (const parent of tapeEdges(draft)) {
@@ -439,13 +439,13 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       // a peer's message places its named blocks in the workspace and the
-      // workspace remounts BEFORE the word wakes the machine — the attachment
+      // workspace remounts BEFORE the message wakes the machine — the attachment
       // law, whichever endpoint the input came through
       checkoutAndRemount(readAny, drafts.flatMap((draft) => (draft.body.kind === "input" ? [draft.body.content] : [])))
       // a repeat of a committed bundle is the same records: the tape collapses
       // identical content, so delivery is idempotent with no ledger at the endpoint
       const committed = port.commit(drafts)
-      log.info("closure_landed", { records: committed.length, ...(signed === undefined ? {} : { peer: true }) })
+      log.info("closure_committed", { records: committed.length, ...(signed === undefined ? {} : { peer: true }) })
       answer(res, 201, { committed: committed.map((block) => block.id as string) })
       return
     }
@@ -598,9 +598,9 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "POST /send") {
       // THE LOCAL WORLD'S COMPOSER over the one commit: words and the
-      // payloads they attach become one input, led by the moment the PORT
-      // reads — the local world's causal past is the tape's own edge. A
-      // peer composes its own input, writes its own moment, and commits it
+      // payloads they attach become one input, led by the predecessor the PORT
+      // reads — the local world's causal past is the tape's own tip. A
+      // peer composes its own input, writes its own predecessor, and commits it
       // signed through POST /closure.
       const raw = await readRaw(req, JSON_CAP)
       const body = jsonOf(raw)
@@ -690,7 +690,7 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       const descriptor = port.commit([draftOf({ kind: "bytes", blob, mediaType, size }, "world")])[0] as Block
-      log.info("blob_landed", { mediaType, size })
+      log.info("blob_committed", { mediaType, size })
       answer(res, 201, { descriptor: descriptor.id as string, blob: blob as string, mediaType, size } satisfies BlobReceipt)
       return
     }
@@ -718,7 +718,7 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "GET /file") {
       // the path road: the model's prose writes disk/… paths on pure
-      // instinct, and the paths are TRUE — the endpoint serves the standing
+      // instinct, and the paths are TRUE — the endpoint serves the stored
       // file behind one (the priors' road grown into a mechanism). The
       // address road (GET /blob) shows pinned bytes forever; this one
       // shows the file AS IT STANDS — a live answer never caches.
@@ -759,7 +759,7 @@ export const serve = (deps: ServerDeps): Server => {
     if (route === "GET /stream") {
       // THE STREAM ENDPOINT (research/streaming.md): a pass watched in
       // flight — provisional by definition, never a commit path: the
-      // reader draws it under the turn's edge and replaces it with the
+      // reader draws it under the turn's tip and replaces it with the
       // record the tape notification brings. Server-sent events, the one
       // direction this endpoint has; the notification wire stays data-free.
       res.writeHead(200, {
