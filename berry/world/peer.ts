@@ -18,6 +18,8 @@ import { argsOf, failure, messageOf, resolve } from "../processor/instructions.t
 import type { Registers } from "../processor/registers.ts"
 import { DISK_REGISTER } from "./disk.ts"
 import type { Port } from "./port.ts"
+import type { Clock } from "./clock.ts"
+import { stamped } from "./clock.ts"
 import { treeOf } from "./tree.ts"
 
 /**
@@ -192,13 +194,19 @@ export const mountRoster = (processor: Pick<Processor, "writeRegisters">, port: 
  * where the words stand: the compile carries content, never
  * provenance, so a name that rode only in provenance would be a name
  * nobody could read — a standing program's words say `{ process }`
- * the same way. The moment it leads with is the sender's (§8).
+ * the same way. The moment it leads with is the sender's (§8) — both
+ * faces: the edge, and the reading of the sender's own clock, stamped
+ * here once as the word is composed (a letter's Date: is the sender's)
+ * and landing verbatim on every machine.
  */
-export const peerWord = (speaker: string, content: Content, moment?: Hash, returned?: Hash): Draft =>
+export const peerWord = (speaker: string, content: Content, lead: Readonly<{ moment?: Hash; returned?: Hash; clock?: Clock }> = {}): Draft =>
   draftOf(
-    { kind: "input", content: [{ kind: "json", value: { peer: speaker, ...(returned === undefined ? {} : { returned: returned as string }) } }, ...content] },
+    {
+      kind: "input",
+      content: stamped([{ kind: "json", value: { peer: speaker, ...(lead.returned === undefined ? {} : { returned: lead.returned as string }) } }, ...content], lead.clock),
+    },
     "process",
-    ...(moment === undefined ? [] : [moment]),
+    ...(lead.moment === undefined ? [] : [lead.moment]),
   )
 
 /** The one reader of a word's speaker: a machine's name in the leading
@@ -354,8 +362,9 @@ const priorWordTo = (read: BlockReader, from: Hash | undefined, to: string): Has
 }
 
 /** What the instrument and the return program share: this machine's
- * identity, its roster, its plane, its ring, its clocks. */
-export type PeerSeat = Readonly<{ identity: PeerIdentity; roster: () => Roster; bytes: Bytes; ring?: string; budgetMs?: number; fetcher?: typeof globalThis.fetch }>
+ * identity, its roster, its plane, its ring, its clocks — the wall clock
+ * of the world (the word's stamp) and the budget. */
+export type PeerSeat = Readonly<{ identity: PeerIdentity; roster: () => Roster; bytes: Bytes; ring?: string; budgetMs?: number; clock?: Clock; fetcher?: typeof globalThis.fetch }>
 
 /** THE ONE LANDING on a far machine, shared by the instrument and the
  * return program: the moment read off the far door (momentOf's one law),
@@ -425,7 +434,11 @@ const landWord = async (
       ...(Object.keys(carried.names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: carried.names } }]),
       ...carried.blocks.map((block) => ({ kind: "block" as const, block })),
     ]
-    const word = peerWord(seat.identity.name, content, moment, returned)
+    const word = peerWord(seat.identity.name, content, {
+      ...(moment === undefined ? {} : { moment }),
+      ...(returned === undefined ? {} : { returned }),
+      ...(seat.clock === undefined ? {} : { clock: seat.clock }),
+    })
     const top = signedDraft(seat.identity.sign(idOf(word)), "process")
     const records: readonly Draft[] = [...closure, word, top] // a block is its draft plus the id the tape minted; the one serializer reads the draft alone
     const door = entry.url !== undefined ? `${entry.url}/closure` : `${mailbox as string}/mail?to=${encodeURIComponent(to)}`

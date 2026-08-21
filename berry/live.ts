@@ -6,6 +6,7 @@ import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./adapters/assemble.ts"
 import { textOfParts } from "./adapters/chat-wire.ts"
 import { loadDotEnv } from "./infra/env.ts"
+import { hostClock } from "./adapters/host-clock.ts"
 import type { Json } from "./tape/hash.ts"
 
 /**
@@ -30,7 +31,7 @@ const model = assembleModel(catalog, modelName)
 
 const tape = new MemoryTape()
 const processor = new Processor(tape, model)
-const port = new Port(processor)
+const port = new Port(processor, hostClock)
 
 port.deliver(prompt)
 await processor.settle()

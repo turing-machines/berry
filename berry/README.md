@@ -89,6 +89,21 @@ a `bwrap` on PATH); without it the machine starts, runs programs
 unsealed and says so in the diary; `BERRY_SEAL=off` refuses the seal
 knowingly.
 
+## Time
+
+The processor is timeless: the compile is a function of the tape and the
+registers, and the register file is configuration, never a clock. The time
+of day is a device of the world (`world/clock.ts`, driven by the host's
+clock in `adapters/host-clock.ts`, seated by the composition) and enters
+the machine as content alone: every word the world speaks leads with
+`{ at: "<RFC 3339>" }` — the moment it was spoken, by its speaker's clock
+(the door stamps the operator's words, a machine stamps its own before
+they travel, the session manager stamps a program's frames); `clock` reads
+the time now as the gesture's pair; a wake at an absolute moment is a
+spawned program sleeping to its target. A machine without a clock stamps
+nothing and is lawful — the spec kit and the witnesses run on fixed
+readings.
+
 ## Closures
 
 The unit of exchange is the closure (§8): a message is a closure with one

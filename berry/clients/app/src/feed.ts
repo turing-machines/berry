@@ -26,9 +26,17 @@ export type FeedItem =
       /** Another machine's word: the name its leading { peer } spells —
        * the glass captions the bubble, the way the model reads who spoke. */
       from?: string
+      /** The moment the word was spoken, by its speaker's clock — the
+       * leading { at } (RFC 3339); a caption, never prose. */
+      at?: string
     }>
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
   | Readonly<{ kind: "chip"; id: string; label: string }>
+  /** The typographic break between two of the machine's answers that
+   * stand with nothing between them — the assistant's words are the
+   * document, flat on the ground, so two answers in a row would read as
+   * one; a dinkus keeps them two. */
+  | Readonly<{ kind: "divider"; id: string }>
 
 /** A json part as prose, one spelling: the value pretty-printed narrow. */
 const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
@@ -135,26 +143,31 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       const blocks: string[] = []
       let names: Readonly<{ [address: string]: string }> = {}
       let from: string | undefined
+      let at: string | undefined
       for (const part of body.content) {
         if (part.kind === "text") words.push(part.text)
         else if (part.kind === "json") {
+          // the word's leading record: the names' ride, the speaker, the
+          // moment — a gallery or a caption, never prose; whatever else
+          // the record carries (a program's { process, stream }) is prose
           const record = recordOf(part.value)
-          const carried = recordOf(record?.["attachments"])
-          const speaker = record?.["peer"]
-          if (carried !== undefined) {
-            names = { ...names, ...(carried as { readonly [address: string]: string }) }
-          } else if (typeof speaker === "string" && from === undefined) {
-            from = speaker // a peer's word names its speaker: a caption, not prose
-          } else {
+          if (record === undefined) {
             words.push(proseOfJson(part.value))
+            continue
           }
+          const { attachments: carried, peer: speaker, returned: _returned, at: when, ...rest } = record
+          const held = recordOf(carried)
+          if (held !== undefined) names = { ...names, ...(held as { readonly [address: string]: string }) }
+          if (typeof speaker === "string" && from === undefined) from = speaker
+          if (typeof when === "string" && at === undefined) at = when
+          if (Object.keys(rest).length > 0) words.push(proseOfJson(rest))
         } else blocks.push(part.block)
       }
       const segments: BubbleSegment[] = [
         ...(words.length === 0 ? [] : [{ kind: "text" as const, text: words.join("\n") }]),
         ...blocks.map((held) => ({ kind: "media" as const, block: held, ...(names[held] === undefined ? {} : { name: names[held] }) })),
       ]
-      out.push({ kind: "bubble", id: block.id, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }) })
+      out.push({ kind: "bubble", id: block.id, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
     } else if (body.kind === "output" && body.completion.stop === "policy" && block.provenance === "world") {
       // the machine's own act on the chain: a turn a peer woke came to
       // rest and its words returned to that peer (the return program)
@@ -202,5 +215,15 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       }
     }
   }
-  return out
+  // the document's breaks: an answer that follows an answer with nothing
+  // between (no word of the world, no card) takes a dinkus before it
+  const separated: FeedItem[] = []
+  for (const item of out) {
+    const prior = separated[separated.length - 1]
+    if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
+      separated.push({ kind: "divider", id: `${item.id}-before` })
+    }
+    separated.push(item)
+  }
+  return separated
 }

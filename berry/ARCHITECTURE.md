@@ -65,7 +65,10 @@ of a block carries everything the block points to. Deduplication is scoped by
 identity on purpose: a record's identity includes its parents — a record is an
 *event*, and an input leads with the edge of the moment it arrived at (the last
 queued input, else the chain's tip), so the same words at two moments are two
-events. *Values* deduplicate as standing data and in the byte plane, where
+events. The moment has a second face: the clock's reading, which the same hand
+spells into the word's leading record (`{ at }`, §8) — the edge orders the
+event, the stamp dates it, both are content and neither is the processor's.
+*Values* deduplicate as standing data and in the byte plane, where
 identity is the payload alone. The truth is the log; everything else is a cache
 of a subset of the log.
 
@@ -465,6 +468,38 @@ that gates seating never lives on the partition at all — control rides
 the code, beside its handler. A binary file in the partition rides the
 byte plane and mounts as its descriptor; the tape and the plane
 themselves stay outside the workspace.
+
+**The clock is a device of the world.** The processor is timeless — compile
+is a function of the tape and the registers (§12.3), the register file is
+configuration and never a clock (§5), and a reading in the standing prefix
+would churn every cached cycle (§9) — so the time of day enters the machine
+the one way the world enters: as content, and the device behind it stands
+beside the tape, seated by the composition (the operator's SET CLOCK: time
+is TOLD to a machine, never minted by it; a witness passes a fixed reading;
+an unwired clock is a lawful machine with no time sense). One reading — the
+epoch instant and the host's offset at that instant — and one spelling, RFC
+3339 with the offset, pure over the reading (world/clock.ts). Three roads,
+none of them a register. THE STAMP — the moment's second face (§2.1): a
+world's word leads with `{ at }`, spelled by the hand nearest the event
+(the port for the local world's words; the sender for a peer's, once as the
+word is composed, so it lands verbatim on every machine like a letter's
+Date:; the session manager for a program's frames), so every world event on
+the tape is dated as a console log dates it, "yesterday" is readable, and
+the newest word says now where the seat looks for it; the monitor's own
+words carry no clock (it stands over the tape alone) and standing data
+never does (two fresh boots of one seed stay byte-identical). THE READ —
+`clock`, a world instrument like any: STORE CLOCK's road, the reading
+landing on the tape as the gesture's own pair (`{ now, weekday }`); `run
+date` is the same road through a computer. THE ALARM — a wake at an
+ABSOLUTE moment, the clock comparator's road: today a spawned program that
+sleeps to its target (revival relaunches it with the same args, so an
+absolute target holds where a relative sleep would drift by the downtime);
+the alarm program beside the door — armed alarms derived from the tape,
+timers volatile, an overrun fire landing at once and stamped late — is the
+named organ waiting on a live tape that asks for it. The interval is
+already the tape's: the supervisor's slice counts cycles (§13, CPU time,
+never wall time) and the one wall clock belongs to the device (the run
+budget).
 
 **The console interrupt.** The operator cuts the RUNNING turn: a
 world-authored watchdog output lands consuming the queue — the cut is the

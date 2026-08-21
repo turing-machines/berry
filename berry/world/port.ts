@@ -4,6 +4,8 @@ import { draftOf } from "../tape/block.ts"
 import type { Processor } from "../processor/processor.ts"
 import { momentOf, unansweredTrap } from "../processor/fold.ts"
 import { closeDrafts, failure } from "../processor/instructions.ts"
+import type { Clock } from "./clock.ts"
+import { stamped } from "./clock.ts"
 
 /**
  * A port (§8): the world writing onto the tape — in the same format the
@@ -18,9 +20,14 @@ const partsOf = (content: Content | string): Content =>
 
 export class Port {
   private readonly processor: Processor
+  /** The world's clock (world/clock.ts), seated by the composition: the
+   * port stamps the local world's words with the moment's second face;
+   * unwired, it stamps nothing — a lawful machine with no time sense. */
+  private readonly clock: Clock | undefined
 
-  constructor(processor: Processor) {
+  constructor(processor: Processor, clock?: Clock) {
     this.processor = processor
+    this.clock = clock
   }
 
   /** Land standing data on the tape: a data record belongs to no trace and
@@ -56,12 +63,15 @@ export class Port {
    * spoke, and the trace says so. A record is an EVENT (§2.1): the input
    * leads with the edge of the moment it arrived at — the last queued
    * input, else the chain's tip — so the same words at two moments are
-   * two events, never one collapsed block. The address is the return:
-   * a deliverer that must NAME the event (a revival binds its record
-   * as the session's id) reads it here, never re-spelling the moment. */
+   * two events, never one collapsed block — and CARRIES the moment's
+   * second face, the clock's reading, as its leading `{ at }` when a
+   * clock is seated (world/clock.ts: the port is the hand nearest the
+   * local world's event). The address is the return: a deliverer that
+   * must NAME the event (a revival binds its record as the session's id)
+   * reads it here, never re-spelling the moment. */
   deliver(content: Content | string, author: "world" | "process" = "world"): Hash {
     const moment = momentOf(this.processor.state().chain)
-    return this.landOne(draftOf({ kind: "input", content: partsOf(content) }, author, ...(moment === undefined ? [] : [moment])))
+    return this.landOne(draftOf({ kind: "input", content: stamped(partsOf(content), this.clock) }, author, ...(moment === undefined ? [] : [moment])))
   }
 
   /** The console interrupt (§8): the operator cuts the RUNNING turn — a

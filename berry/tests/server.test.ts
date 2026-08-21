@@ -391,7 +391,7 @@ test("a peer speaks by a signed bundle — its input lands wearing process prove
     assert.equal(((await again.json()) as { landed: string[] }).landed[0], idOf(first) as string)
     // the second word LEADS with the first: order rides in the record, and
     // the moment it spells is the far edge as the sender saw it
-    const second = peerWord(identity.name, [{ kind: "text", text: "and again" }], page.tip as Hash)
+    const second = peerWord(identity.name, [{ kind: "text", text: "and again" }], { moment: page.tip as Hash })
     const next = await fetch(`${base}/closure`, { method: "POST", body: await bundle([second], idOf(second)) })
     assert.equal(next.status, 201)
     const after = await until(async () => {
@@ -438,7 +438,7 @@ test("the signed root refuses what it must — an unknown key, a torn signature,
     assert.equal(outside.code, "closure_invalid")
     // a word leading with a moment that does not stand refuses: the second
     // word cannot land before the first it leads with
-    const early = peerWord(identity.name, [{ kind: "text", text: "too soon" }], `sha256:${"7".repeat(64)}` as Hash)
+    const early = peerWord(identity.name, [{ kind: "text", text: "too soon" }], { moment: `sha256:${"7".repeat(64)}` as Hash })
     const broken = await refused([early, signedDraft(identity.sign(idOf(early)), "process")])
     assert.equal(broken.status, 400)
     assert.equal(broken.code, "closure_broken")

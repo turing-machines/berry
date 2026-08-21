@@ -7,6 +7,7 @@ import { momentOf } from "./processor/fold.ts"
 import type { Draft } from "./tape/block.ts"
 import { encodeBundle, withRoot } from "./tape/bundle.ts"
 import { peerIdentity, peerWord, readRoster, writeRoster } from "./world/peer.ts"
+import { hostClock } from "./adapters/host-clock.ts"
 import { die, flagOf, flagsOf } from "./infra/cli.ts"
 import type { TracePage } from "./server/wire.ts"
 
@@ -109,7 +110,10 @@ if (verb === "id") {
     const held = (await page.json()) as TracePage
     moment = momentOf({ ...(held.tip === undefined ? {} : { tip: held.tip as Hash }), inputQueue: held.queue as readonly Hash[] })
   }
-  const input = peerWord(identity.name, [{ kind: "text", text: text as string }, ...blocks.map((block) => ({ kind: "block" as const, block }))], moment)
+  const input = peerWord(identity.name, [{ kind: "text", text: text as string }, ...blocks.map((block) => ({ kind: "block" as const, block }))], {
+    ...(moment === undefined ? {} : { moment }),
+    clock: hostClock,
+  })
   const landed = await landOn(landing, [input], idOf(input))
   console.log(`sent as ${identity.name.slice(0, 24)}… — ${landing.includes("/mail?") ? `letter ${landed[0]} held by the relay` : `input ${landed[0]} landed; the far trace shows a word leading with { peer }`}`)
 } else if (verb === "land") {

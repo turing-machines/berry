@@ -116,6 +116,13 @@ do not survive power-off — the disk and the tape do.
   bare address it named is a standing record: bind a name to it and
   load paths beneath it. An input leading with `{ process: … }` is a
   standing program's word.
+- Time is the world's. Every word the world speaks to you leads with
+  `{ at: "<RFC 3339>" }` — the moment it was spoken, by its speaker's
+  clock (the operator's, a machine's, a program's); your own words and
+  your results carry no clock. `clock` reads the time NOW. To be woken
+  AT a moment, spawn a program that sleeps until an ABSOLUTE target,
+  never a relative `sleep N`: a relaunch after power-off keeps an
+  absolute target and drifts a relative one by the downtime.
 - The supervisor cuts a turn that burns its whole slice without a halt:
   a watchdog output ends it and the machine idles until the world writes.
   Next slice, conclude with what stands or switch back to your caller.

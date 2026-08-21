@@ -21,6 +21,8 @@ say when the turn rests returns to that machine by itself, and every
 `sha256:…` address you spell rides along as a file for it — or carry
 files yourself with `deliver { to: <that name>, input, blocks }`. A word
 leading with `{ peer, returned }` is an answer to your own word: let it
-rest without a word back.
+rest without a word back. The world's words lead with `{ at }` — the
+moment each was spoken, by its speaker's clock; your own words carry no
+clock. `clock` reads the time now.
 When asked about your own machine — registers, instructions, its laws —
 `load disk/machine.md` first and answer from it.

@@ -632,12 +632,13 @@ export const serve = (deps: ServerDeps): Server => {
       }
       if (closed(res)) return
       // the exposure law carries every referenced block as the input's
-      // parent; the names ride one json part — readable to the model and
-      // the glass alike
+      // parent; the names ride one LEADING json part — the word leads
+      // with its record (what it carries; the port's stamp joins it:
+      // when it was spoken) — readable to the model and the glass alike
       const names = Object.fromEntries(spelledBlocks.filter((spelled) => spelled.name !== undefined).map((spelled) => [spelled.address, spelled.name as string]))
       const content = [
-        ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
         ...(Object.keys(names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: names } }]),
+        ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
         ...spelledBlocks.map((spelled) => ({ kind: "block" as const, block: spelled.address as never })),
       ]
       // an attachment IS a workspace file from the moment it arrives, and

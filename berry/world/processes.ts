@@ -12,6 +12,8 @@ import type { Registers } from "../processor/registers.ts"
 import type { Handler } from "../processor/instructions.ts"
 import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
 import type { Port } from "./port.ts"
+import type { Clock } from "./clock.ts"
+import { stamped } from "./clock.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "./computer.ts"
 import { INLINE_LIMIT, exitFact, materializeFiles, readProgramCall, spawnFailure } from "./computer.ts"
 import type { ToolWire } from "../processor/instructions.ts"
@@ -136,12 +138,17 @@ export class Processes {
   private readonly port: Port
   private readonly plane: Bytes
   private readonly inlineLimit: number
+  /** The world's clock: a program's word is stamped by the hand nearest
+   * it — the manager, the one composer of a frame (the watch's frames
+   * ride the pair's own commit and never meet the port). */
+  private readonly clock: Clock | undefined
   private readonly live = new Map<string, Session>()
 
-  constructor(seat: Readonly<{ port: Port; plane: Bytes; inlineLimit?: number }>) {
+  constructor(seat: Readonly<{ port: Port; plane: Bytes; inlineLimit?: number; clock?: Clock }>) {
     this.port = seat.port
     this.plane = seat.plane
     this.inlineLimit = seat.inlineLimit ?? INLINE_LIMIT
+    this.clock = seat.clock
   }
 
   /**
@@ -222,20 +229,26 @@ export class Processes {
   frameParts(id: Hash, frame: Frame): Readonly<{ content: Content; descriptors: readonly Draft[] }> {
     if (frame.part.kind === "text" && frame.part.text.length <= this.inlineLimit) {
       return {
-        content: [
-          { kind: "json", value: { process: id as string, stream: frame.stream } },
-          { kind: "text", text: frame.part.text },
-        ],
+        content: stamped(
+          [
+            { kind: "json", value: { process: id as string, stream: frame.stream } },
+            { kind: "text", text: frame.part.text },
+          ],
+          this.clock,
+        ),
         descriptors: [],
       }
     }
     const payload = frame.part.kind === "text" ? utf8.encode(frame.part.text) : frame.part.bytes
     const descriptor = descriptorOf(this.plane, payload, frame.part.kind === "text" ? "text/plain; charset=utf-8" : "application/octet-stream", "process")
     return {
-      content: [
-        { kind: "json", value: { process: id as string, stream: frame.stream, size: payload.length } },
-        { kind: "block", block: idOf(descriptor) },
-      ],
+      content: stamped(
+        [
+          { kind: "json", value: { process: id as string, stream: frame.stream, size: payload.length } },
+          { kind: "block", block: idOf(descriptor) },
+        ],
+        this.clock,
+      ),
       descriptors: [descriptor],
     }
   }

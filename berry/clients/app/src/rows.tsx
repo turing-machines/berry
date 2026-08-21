@@ -30,6 +30,13 @@ export const FeedRow = ({
       </View>
     )
   }
+  if (item.kind === "divider") {
+    return (
+      <View style={styles.dividerRow}>
+        <Text style={styles.divider}>· · ·</Text>
+      </View>
+    )
+  }
   if (item.kind === "card") {
     const tone = item.tone === "ok" ? color.okDot : item.tone === "bad" ? color.danger : color.inkMuted
     return (
@@ -59,6 +66,10 @@ export const FeedRow = ({
     const media = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "media" }> => held.kind === "media")
     const words = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "text" }> => held.kind === "text")
     const entries = entriesOf(media, descriptors, blob)
+    // the captions, the messenger's grammar: who spoke (a machine's name)
+    // ABOVE the bubble, when it was spoken BELOW it — the word's own stamp,
+    // the speaker's wall clock as HH:MM of its RFC 3339
+    const when = item.at?.slice(11, 16)
     return (
       <View style={[styles.stackUser, item.pending === true && styles.pending]}>
         {item.from !== undefined && (
@@ -76,6 +87,11 @@ export const FeedRow = ({
           <View style={styles.bubbleUser}>
             <Text style={styles.bubbleUserText}>·</Text>
           </View>
+        )}
+        {when !== undefined && (
+          <Text style={styles.timeCaption} accessibilityLabel={item.at}>
+            {when}
+          </Text>
         )}
       </View>
     )
@@ -109,6 +125,9 @@ const styles = StyleSheet.create({
   // the legacy's stacks, measure for measure
   stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
   fromCaption: { fontFamily: font.mono, fontSize: 11, color: color.inkMuted, marginRight: 4 },
+  timeCaption: { fontSize: 10, color: color.inkMuted, marginRight: 6, marginTop: -2 },
+  dividerRow: { alignItems: "center", marginVertical: 4 },
+  divider: { fontSize: 14, letterSpacing: 2, color: color.inkMuted },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
   pending: { opacity: 0.6 },
   bubbleUser: {

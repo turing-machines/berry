@@ -20,6 +20,8 @@ import { INLINE_LIMIT, RUN_WIRE, computerRun, sealedEnv } from "./world/computer
 import { WEB_FETCH_WIRE, webFetch } from "./adapters/web-fetch.ts"
 import { Processes, SPAWN_WIRE, STDIN_WIRE, STOP_WIRE, processSpawn, processStdin, processStop, reviveSessions } from "./world/processes.ts"
 import { HostComputer, sealAvailable } from "./adapters/host-computer.ts"
+import { hostClock } from "./adapters/host-clock.ts"
+import { CLOCK_WIRE, clockRead } from "./world/clock.ts"
 import type { Handler } from "./processor/instructions.ts"
 import { TRAP_TABLE } from "./processor/instructions.ts"
 import { logOf } from "./infra/log.ts"
@@ -142,7 +144,7 @@ const ringed = (handler: Handler): Handler => rosterRemounting(remounting(handle
 
 // the peer road's seat: identity, roster, plane, ring, clocks — the
 // instrument and the return program read one
-const peerSeat: PeerSeat = { identity, roster, bytes, budgetMs: httpMs, ...(ringPath === undefined ? {} : { ring: ringPath }) }
+const peerSeat: PeerSeat = { identity, roster, bytes, budgetMs: httpMs, clock: hostClock, ...(ringPath === undefined ? {} : { ring: ringPath }) }
 
 // resident instruments: the wire lives WITH its handler — control rides
 // the code, never the partition. The ring is content, writable by any
@@ -160,6 +162,10 @@ const instruments: readonly Readonly<{ wire: ToolWire; seat: (env: Readonly<{ [k
   },
   // one GET, the page's own bytes — search finds, fetch reads; no key
   { wire: WEB_FETCH_WIRE, seat: () => webFetch({ bytes, inlineLimit, budgetMs: httpMs }) },
+  // the clock (§8): a device of the world — the time of day read by
+  // gesture, the reading landing as the pair (STORE CLOCK's road); the
+  // same host clock stamps every word the world speaks through the port
+  { wire: CLOCK_WIRE, seat: () => clockRead({ clock: hostClock }) },
   // the monitor's services (§13): extracodes — no key, no world; programs
   // over what the machine already hands a handler
   { wire: SWITCH_WIRE, seat: () => monitorSwitch },
@@ -231,8 +237,8 @@ const model = switchboard({ pin: () => processor.state().registers.model, read, 
 // …and a turn a peer's word woke that rests without answering returns
 // to that peer — the same debt over the federation edge (world/peer.ts)
 processor = new Processor(tape, model, table, budget, restOf(peerReturn(peerSeat), monitorReturn), { tap: (fault, detail) => log.warn(fault, detail) })
-const berryPort = new Port(processor)
-processes = new Processes({ port: berryPort, plane: bytes, inlineLimit })
+const berryPort = new Port(processor, hostClock)
+processes = new Processes({ port: berryPort, plane: bytes, inlineLimit, clock: hostClock })
 
 // power-on mounts the disk — the exchange is a closure (an unchanged
 // disk costs nothing) and the registers write from its pins
