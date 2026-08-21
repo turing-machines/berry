@@ -1,0 +1,210 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import type { TracePage, WireBlock } from "../server/wire.ts"
+import { pump } from "../clients/app/src/notifications.ts"
+import { buildFeed } from "../clients/app/src/feed.ts"
+
+/**
+ * The client's pure folds, pinned from outside the client: the pump —
+ * the top mode's one law (a wake during a read re-runs it, so the live
+ * table can never miss a write) — and the feed's context boundaries
+ * (the OS/360 console's job name, drawn at the boundary).
+ */
+
+const settle = (): Promise<void> => new Promise((wake) => setTimeout(wake, 0))
+
+test("the pump is level-triggered — a burst coalesces into one trailing read, and no wake is lost", async () => {
+  let reads = 0
+  let release: (() => void) | undefined
+  const refresh = pump(async () => {
+    reads += 1
+    await new Promise<void>((wake) => {
+      release = wake
+    })
+  })
+  refresh() // the first read begins and holds
+  await settle()
+  assert.equal(reads, 1)
+  refresh()
+  refresh()
+  refresh() // a burst lands while the read is in flight
+  release?.() // the read settles — the level re-runs it exactly once
+  await settle()
+  assert.equal(reads, 2)
+  release?.() // the trailing read settles clean: the pump goes quiet
+  await settle()
+  assert.equal(reads, 2)
+  refresh() // a later wake starts fresh
+  await settle()
+  assert.equal(reads, 3)
+})
+
+/** A minimal page around the given trace — the fold reads nothing else. */
+const pageOf = (trace: readonly WireBlock[], queue: readonly string[] = [], boundaries: TracePage["boundaries"] = {}): TracePage => ({
+  model: "scripted",
+  machineId: "line",
+  status: "open",
+  trace,
+  queue,
+  busy: false,
+  state: { bindings: {}, config: {} },
+  processes: [],
+  names: {},
+  boundaries,
+  descriptors: [],
+})
+
+const SWITCHED = `sha256:${"a".repeat(64)}`
+const SAVED = `sha256:${"b".repeat(64)}`
+
+test("a clean switch pair folds into a boundary chip wearing the model's own word for the target", () => {
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "out1",
+        parents: [],
+        provenance: "model",
+        body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { system: "disk/routines/research.md", input: "work" } } } },
+      },
+      {
+        id: "res1",
+        parents: ["out1"],
+        provenance: "processor",
+        body: { kind: "result", call: "out1", content: [{ kind: "json", value: { switched: SWITCHED, saved: SAVED, note: "the handoff" } }] },
+      },
+    ]),
+  )
+  assert.deepEqual(items, [{ kind: "chip", id: "out1#0", context: "base", label: "context → disk/routines/research.md" }])
+})
+
+test("a faulted switch stays a card — the boundary never draws over a refusal", () => {
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "out1",
+        parents: [],
+        provenance: "model",
+        body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { to: "ghost" } } } },
+      },
+      {
+        id: "res1",
+        parents: ["out1"],
+        provenance: "processor",
+        body: { kind: "result", call: "out1", content: [{ kind: "json", value: { fault: "switch_target_unknown" } }] },
+      },
+    ]),
+  )
+  assert.equal(items.length, 1)
+  assert.equal(items[0]?.kind, "card")
+  assert.ok(items[0]?.kind === "card" && items[0].tone === "bad")
+})
+
+test("the return program's input folds into a chip — its excerpt and json never bubble as the document", () => {
+  const items = buildFeed(
+    pageOf(
+      [
+        {
+          id: "in1",
+          parents: [],
+          provenance: "monitor",
+          body: {
+            kind: "input",
+            content: [
+              { kind: "json", value: { returned: SWITCHED, idled: SAVED, restored: SAVED, note: "the monitor returned control" } },
+              { kind: "text", text: "the last words, clipped…" },
+            ],
+          },
+        },
+      ],
+      ["in1"],
+    ),
+  )
+  assert.deepEqual(items, [{ kind: "chip", id: "in1", context: "base", label: "context returned", busy: true }])
+})
+
+test("the attribution follows the boundaries — a result boundary speaks after its block, an input boundary from its own", () => {
+  const items = buildFeed(
+    pageOf(
+      [
+        {
+          id: "in0",
+          parents: [],
+          provenance: "world",
+          body: { kind: "input", content: [{ kind: "text", text: "spawn the worker" }] },
+        },
+        {
+          id: "out1",
+          parents: [],
+          provenance: "model",
+          body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { system: "worker" } } } },
+        },
+        {
+          id: "res1",
+          parents: ["out1"],
+          provenance: "processor",
+          body: { kind: "result", call: "out1", content: [{ kind: "json", value: { switched: SWITCHED, saved: SAVED } }] },
+        },
+        {
+          id: "out2",
+          parents: ["res1"],
+          provenance: "model",
+          body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the worker's word" }] } },
+        },
+        {
+          id: "in2",
+          parents: [],
+          provenance: "monitor",
+          body: { kind: "input", content: [{ kind: "json", value: { returned: "sha256:x", idled: SAVED, restored: SAVED } }] },
+        },
+        {
+          id: "out3",
+          parents: [],
+          provenance: "model",
+          body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the base speaks again" }] } },
+        },
+      ],
+      [],
+      { res1: { spawn: "out1", system: SWITCHED }, in2: {} },
+    ),
+  )
+  assert.deepEqual(
+    items.map((held) => [held.kind, held.context]),
+    [
+      ["bubble", "base"], // the operator's word, before the seam
+      ["chip", "base"], // the boundary chip keeps the caller's attribution — the pair is the seam
+      ["bubble", "out1"], // the guest's stretch: after the result boundary
+      ["chip", "base"], // the return's input enters the restored base from its own block
+      ["bubble", "base"], // and the base speaks on
+    ],
+  )
+})
+
+test("the operator's post folds into a chip — the act on the chain, the note riding the image alone", () => {
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "in1",
+        parents: [],
+        provenance: "world",
+        body: { kind: "input", content: [{ kind: "json", value: { posted: SWITCHED, process: SAVED } }] },
+      },
+    ]),
+  )
+  assert.equal(items.length, 1)
+  assert.ok(items[0]?.kind === "chip" && items[0].label.startsWith("mail → "))
+})
+
+test("a monitor input that carries no return stays the document — mail and first activations bubble", () => {
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "in1",
+        parents: [],
+        provenance: "monitor",
+        body: { kind: "input", content: [{ kind: "text", text: "progress: half done" }] },
+      },
+    ]),
+  )
+  assert.equal(items.length, 1)
+  assert.equal(items[0]?.kind, "bubble")
+})

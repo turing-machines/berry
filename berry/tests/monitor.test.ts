@@ -8,7 +8,7 @@ import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { monitorReturn, monitorSend, monitorSwitch, processOf, processTable } from "../monitor/monitor.ts"
+import { boundariesOf, imageContent, monitorReturn, monitorSend, monitorSwitch, processOf, processTable } from "../monitor/monitor.ts"
 
 /**
  * The monitor (§13): its services, observed. A process is a register
@@ -448,6 +448,60 @@ test("a restore states a resumption, never a first sight — the two roads of sw
   assert.ok(!String(results[1]).includes("first sight"))
 })
 
+test("the boundaries name what each seam enters — the spawn road a fresh context, the restore road the image, the return the caller", async () => {
+  // a full round trip on the bare machine (no idle hook): spawn the
+  // worker, let it halt, knock, and it switches back by its own call
+  const { tape, processor, port } = fixture([
+    say("hello from root"),
+    trap("switch", { system: "worker-pin", input: "work" }),
+    say("worker done"),
+    trap("switch", { to: "caller" }),
+    say("home again"),
+  ])
+  const rootPin = port.put("You are the root persona.")
+  const workerPin = port.put("You are the worker.")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("hi")
+  await processor.drain()
+  port.deliver("go")
+  await processor.drain()
+  port.deliver("come home")
+  await processor.drain()
+  const boundaries = boundariesOf(processor.read, tape.scan())
+  const entered = [...boundaries.values()]
+  assert.equal(entered.length, 2)
+  // the spawn road: a fresh context on the declaration, named by its call
+  assert.equal(entered[0]?.system, workerPin)
+  assert.ok(entered[0]?.spawn !== undefined)
+  // the restore road: the saved base image — its declaration, no spawn
+  assert.equal(entered[1]?.system, rootPin)
+  assert.equal(entered[1]?.spawn, undefined)
+})
+
+test("a return's input is a boundary too — it enters the restored caller", async () => {
+  const { tape, processor, port } = supervisedFixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    say("the answer is 42"),
+    say("root heard it"),
+  ])
+  const rootPin = port.put("You are the root persona.")
+  const workerPin = port.put("You are the worker.")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  const boundaries = boundariesOf(processor.read, tape.scan())
+  const entered = [...boundaries.values()]
+  assert.equal(entered.length, 2) // the spawn seam, then the return seam
+  assert.equal(entered[1]?.system, rootPin) // the return enters the base
+  assert.equal(entered[1]?.spawn, undefined)
+})
+
 test("the process table of a bare machine is one current row — the base context, no spawn call", async () => {
   const { tape, processor, port } = fixture([say("hi")])
   const pin = port.put("root declaration")
@@ -512,6 +566,32 @@ test("the process table follows a send — the successor carries the row and the
   assert.equal(rows[1]?.state, "suspended")
   assert.equal(rows[1]?.system, rootPin)
   assert.equal(rows[1]?.mail, 1)
+})
+
+test("the process table follows the operator's post — a world input naming { posted, process } supersedes the image", async () => {
+  const { tape, processor, port } = fixture([trap("switch", { system: "worker-pin", input: "work" }), say("working")])
+  const rootPin = port.put("root declaration")
+  const workerPin = port.put("worker declaration")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  const rows = processTable(processor.read, tape.scan(), processor.state().registers)
+  const frame = rows[1]?.image
+  assert.ok(frame !== undefined)
+  const held = processor.read(frame)
+  assert.ok(held !== undefined)
+  const image = processOf(held.body)
+  assert.ok(image !== undefined)
+  // the operator's act, as the endpoint performs it: the successor quiet,
+  // one input naming the supersession
+  const successor = port.put(imageContent({ ...image, mail: [...(image.mail ?? []), "wrap up"] }))
+  port.deliver([{ kind: "json", value: { posted: frame as string, process: successor as string } }])
+  const after = processTable(processor.read, tape.scan(), processor.state().registers)
+  assert.equal(after[1]?.image, successor)
+  assert.equal(after[1]?.mail, 1)
 })
 
 test("the process table shows a returned idler — filed by the return, the caller's consumed frame gone", async () => {

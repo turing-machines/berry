@@ -821,7 +821,14 @@ mail drafts as inputs the moment the process next takes the machine, and
 the drained mail never re-saves — a fresh image writes from the registers,
 which carry none. Send activates nothing: the ack is the recorded result —
 enqueued, never answered — and the machine stays honestly idle until the
-write it waits for arrives.
+write it waits for arrives. The OPERATOR posts by the same law from the
+port's side: the endpoint commits the successor (stored data, the
+operator's hand) and delivers ONE input naming `{ posted, process }` —
+the chain names the supersession, the table follows it, and the machine
+wakes, because an input and an interrupt are one thing (§1), no
+exceptions; world provenance guards the reading, so a peer's words can
+never move the table, and delivery stays the switch-in's act whichever
+hand mailed.
 
 **The supervisor's budget stands (1964)** — the roadmap's STIMER, enforced
 by the scheduler: a turn may spend at most a configured number of cycles before
@@ -890,6 +897,28 @@ registers and the trace are one coherent frame (the DSD repainted its
 whole screen; a second endpoint would race the page) — and the glass
 draws rows, knowing nothing of the convention. Zero atoms: the monitor
 owns the layout, the reader stands beside it, the client reads.
+
+**The view stands beside it (MVC, 1979; X11, 1987)** — many views, one
+model: a view is a projection, and the truth stays one. The BOUNDARIES
+fold names the context entered at each seam of the chain — a clean
+switch result (the spawn road enters a fresh context on the
+declaration, the restore road the saved image — the service's own
+discrimination) and the return's input (it enters the restored caller)
+— and rides the page beside the table, so every feed item attributes
+to its context and a glass filters one context's thread the way the
+6600's operator read one control point. The reading law: a result
+boundary speaks for the blocks after it (the pair is the seam), an
+input boundary from its own block on (the return's input is the
+restored context's first sight). The lens itself is the eye's own —
+X11's verdict, mechanism apart from policy: which view stands open is
+the operator's arrangement, never a record. And THE SIGHT: what a
+context sees when it next runs is served at the endpoint by the one
+compiler (§12.3) — the register file's own context bare, a saved
+image's over the same chain by its record — never approximated by a
+client, because a glass approximation would be a second truth. The
+processes row, the boundary seam and the sight are one family: the
+window list, the job name on the line, and the debugger's memory view
+— the 1964 console grown to 1979's law with zero new atoms.
 
 **A named future organ: the projection namespace.** The compile already
 projects one tape block forever — the `system` declaration — and the

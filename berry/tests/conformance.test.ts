@@ -12,6 +12,7 @@ import type { Draft } from "../tape/block.ts"
 import { draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import { Processor } from "../processor/processor.ts"
 import { WriteConflict, ContextOverflow } from "../processor/exceptions.ts"
+import { namesOf } from "../processor/resolve.ts"
 import { reach, readerOf } from "../tape/closure.ts"
 import { foldChain, unansweredTrap } from "../processor/chain.ts"
 import { compile } from "../processor/compile.ts"
@@ -936,4 +937,30 @@ test("the one signature value — a machine's name is its key, the reader is str
   } finally {
     rmSync(keyDir, { recursive: true, force: true })
   }
+})
+
+test("the names fold — the translation table read backwards: a binding claims first, a walk names the paths", () => {
+  const tape = new MemoryTape()
+  const processor = new Processor(tape, new ScriptedModel([]))
+  const port = new Port(processor)
+  const leaf = port.put("the declaration")
+  const routine = port.put("the routine")
+  const routines = port.put([
+    { kind: "json", value: { tree: { "research.md": routine as string } } },
+    { kind: "block", block: routine },
+  ])
+  const root = port.put([
+    { kind: "json", value: { tree: { "system.md": leaf as string, routines: routines as string } } },
+    { kind: "block", block: leaf },
+    { kind: "block", block: routines },
+  ])
+  processor.writeRegisters([
+    { name: "pinned", block: leaf }, // bound before the walk reaches it
+    { name: "disk", block: root },
+  ])
+  const names = namesOf(processor.read, processor.state().registers)
+  assert.equal(names.get(root), "disk")
+  assert.equal(names.get(routines), "disk/routines")
+  assert.equal(names.get(routine), "disk/routines/research.md")
+  assert.equal(names.get(leaf), "pinned") // the first claim wins; the walk never overwrites
 })

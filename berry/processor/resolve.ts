@@ -23,6 +23,29 @@ import { isControlRegister } from "./registers.ts"
 const registerOf = (registers: Registers, name: string): Hash | undefined =>
   isControlRegister(name) ? registers[name] : registers.bindings.get(name)
 
+/** The translation table read backwards — the operator's addr2line: the
+ * name of every address a binding or a walked manifest names, for the
+ * gauges that draw addresses (the state panel, the process table). A
+ * derivation for the eye alone — the machine never resolves backwards,
+ * and the forward law below stands untouched. The first name found wins,
+ * a binding before its walk — the mirror of "the exact bound word always
+ * wins over a walk" — and a claimed address ends the descent (its
+ * subtree already carries the first road's names); termination is the
+ * forward walk's own: manifest values address earlier records. */
+export const namesOf = (read: BlockReader, registers: Registers): ReadonlyMap<Hash, string> => {
+  const out = new Map<Hash, string>()
+  const walk = (address: Hash, path: string): void => {
+    if (out.has(address)) return
+    out.set(address, path)
+    const block = read(address)
+    const manifest = block === undefined ? undefined : manifestOf(block.body)
+    if (manifest === undefined) return
+    for (const [name, child] of Object.entries(manifest)) walk(child as Hash, `${path}/${name}`)
+  }
+  for (const [name, address] of registers.bindings) walk(address, name)
+  return out
+}
+
 export const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
   const pinned = parseAddress(value)
   if (pinned !== undefined) return pinned

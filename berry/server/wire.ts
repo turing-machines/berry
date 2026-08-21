@@ -95,10 +95,32 @@ export type TracePage = Readonly<{
    * the page, so the table, the registers and the trace are one coherent
    * frame at one tip — a second endpoint would race the page. */
   processes: readonly ProcessRow[]
+  /** The translation table read backwards — addr2line for the eye: the
+   * name of every address a binding or a walked manifest names. A client
+   * labels the addresses it draws and falls back to the short hash. */
+  names: Readonly<{ [address: string]: string }>
+  /** The context boundaries (§13) — what a view filters by (MVC: many
+   * views, one model): each boundary block names the context entered
+   * there. A RESULT boundary speaks for the blocks after it (the pair is
+   * the seam); an INPUT boundary speaks from its own block on (the
+   * return's input is the restored context's first sight). */
+  boundaries: Readonly<{ [blockId: string]: Pick<ProcessRow, "spawn" | "system"> }>
   /** The bytes descriptors the trace's parts reference — served with the
    * page so the feed can DRAW an attachment (kind, size) without a
    * second fetch; the payloads themselves stay behind GET /blob. */
   descriptors: readonly WireBlock[]
+}>
+
+/** THE SIGHT (GET /compile): what a context sees when it next runs —
+ * the compiler's own Context served as it is (§12.3: byte-identical, so
+ * a client never approximates it — that would be a second truth). Bare,
+ * the register file's own context; ?process=<address|name>, a saved
+ * image's over the same chain. Each message wears { role, content } in
+ * the canonical vocabulary; the system region leads. */
+export type SightPage = Readonly<{
+  system: readonly WireJson[]
+  messages: readonly WireJson[]
+  tools?: readonly string[]
 }>
 
 /** A record before the tape assigns its identity — the draft form: the

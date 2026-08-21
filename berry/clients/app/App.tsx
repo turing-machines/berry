@@ -52,6 +52,12 @@ export default function App() {
   const [ui, setUi] = useState<UiState>(loadUiState)
   const [container, setContainer] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // THE VIEW — the context lens over the feed (MVC: a projection, the
+  // truth stays one): set by a tap on a process row, released by a
+  // second tap or the bar's ✕. The eye's own moment — React state, never
+  // ui-state: a persisted lens could outlive its context and lie.
+  const [view, setView] = useState<Readonly<{ key: string; label: string }>>()
+  const pickView = useCallback((key: string, label: string) => setView((prior) => (prior?.key === key ? undefined : { key, label })), [])
   const narrow = container > 0 && container < NARROW_BREAKPOINT
   const serverUrl = ui.server === "" ? DEFAULT_URL : ui.server
   const machine = useMachine(serverUrl)
@@ -101,6 +107,7 @@ export default function App() {
   useEffect(() => {
     if (machineId === undefined || machineId === "" || machineId === ui.machineId) return
     if (ui.machineId !== "") draftStore.flush("")
+    setView(undefined) // the lens references the dead line's contexts
     setUi((prior) => rebindMachine(prior, machineId))
   }, [machineId, ui.machineId])
 
@@ -142,6 +149,9 @@ export default function App() {
         machine={machine}
         onClose={closeDock}
         onIndex={(index) => setUi((prior) => (prior.pane?.kind === "media" ? { ...prior, pane: { ...prior.pane, index } } : prior))}
+        {...(view === undefined ? {} : { view: view.key })}
+        onView={pickView}
+        onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
       />
     )
 
@@ -200,6 +210,8 @@ export default function App() {
             onDock={(entries: readonly AttachmentEntry[], index: number) =>
               openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
             }
+            {...(view === undefined ? {} : { view })}
+            onCloseView={() => setView(undefined)}
           />
         </View>
         {!narrow && auxOpen && (

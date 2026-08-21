@@ -21,6 +21,11 @@ export type DockUiState = Readonly<{ open: boolean; width: number }>
 export type PaneJson =
   | Readonly<{ kind: "state" }>
   | Readonly<{ kind: "media"; refs: readonly MediaRef[]; index: number }>
+  /** THE SIGHT: a context's compiled view (GET /compile) — `process`
+   * names a saved image, absent means the register file's own; `label`
+   * is the eye's caption. The image may be consumed by a reload's time:
+   * the panel states the miss, the arrangement stands. */
+  | Readonly<{ kind: "sight"; process?: string; label: string }>
 
 export type UiState = Readonly<{
   /** The aux dock (trailing side). */
@@ -71,6 +76,13 @@ const readPane = (raw: unknown): PaneJson | null => {
   const value = recordOf(raw)
   if (value === undefined) return null
   if (value["kind"] === "state") return { kind: "state" }
+  if (value["kind"] === "sight") {
+    const process = value["process"]
+    const label = value["label"]
+    if (typeof label !== "string" || label === "") return null
+    if (process !== undefined && (typeof process !== "string" || !process.startsWith("sha256:"))) return null
+    return { kind: "sight", ...(process === undefined ? {} : { process }), label }
+  }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((item) => {
     // a ref is either notation of "where the payload is": a sha256:…

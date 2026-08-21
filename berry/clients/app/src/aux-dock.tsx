@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useMemo } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
+import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import type { PaneJson } from "./ui-state.ts"
@@ -20,11 +21,19 @@ export const AuxDock = ({
   machine,
   onClose,
   onIndex,
+  view,
+  onView,
+  onSight,
 }: {
   content: PaneJson
   machine: MachineHandle
   onClose: () => void
   onIndex: (index: number) => void
+  /** the feed's context lens, handed through to the state panel's rows */
+  view?: string
+  onView?: (key: string, label: string) => void
+  /** open a context's sight — handed through to the state panel's rows */
+  onSight?: (process: string | undefined, label: string) => void
 }) => {
   const entries = useMemo(
     () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, machine.api.payloadUrl) : []),
@@ -37,20 +46,26 @@ export const AuxDock = ({
       <View style={styles.header}>
         <View style={styles.titleBlock}>
           <Text style={styles.title} numberOfLines={1}>
-            {entry === undefined ? "state" : entry.name}
+            {content.kind === "sight" ? content.label : entry === undefined ? "state" : entry.name}
           </Text>
-          {entry !== undefined && (
+          {content.kind === "sight" ? (
+            <Text style={styles.meta} numberOfLines={1}>
+              sight — what this context sees when it next runs
+            </Text>
+          ) : entry !== undefined ? (
             <Text style={styles.meta} numberOfLines={1}>
               {metaLabel(entry)}
             </Text>
-          )}
+          ) : null}
         </View>
         <Pressable role="button" accessibilityLabel="close pane" style={styles.action} onPress={onClose} hitSlop={6}>
           <Ionicons name="close" size={16} color={color.inkSecondary} />
         </Pressable>
       </View>
-      {entry === undefined ? (
-        <StatePanel machine={machine} />
+      {content.kind === "sight" ? (
+        <SightPanel machine={machine} {...(content.process === undefined ? {} : { process: content.process })} />
+      ) : entry === undefined ? (
+        <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} />
       ) : (
         <View style={styles.body} pointerEvents="box-none">
           <MediaSurface entry={entry} tone="panel" />

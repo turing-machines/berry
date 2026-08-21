@@ -82,12 +82,14 @@ const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash }>, caller: H
   ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
 ]
 
-/** The image as a stored record: json for the reader, typed block parts
- * for the referential closure law — the record's closure carries the declaration.
- * Absence lives here alone: the caller hands its registers as they stand. */
-const imageDraft = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined; mail?: readonly string[] | undefined }>): Draft => {
+/** The image's record content, one statement for every author of an
+ * image — the monitor's services and the operator's post alike: json for
+ * the reader, typed block parts for the referential closure law (the
+ * record's closure carries the declaration). Absence lives here alone:
+ * the caller hands its registers as they stand. */
+export const imageContent = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined; mail?: readonly string[] | undefined }>): Content => {
   const mail = image.mail ?? []
-  const content: Content = [
+  return [
     {
       kind: "json",
       value: {
@@ -100,8 +102,10 @@ const imageDraft = (image: Readonly<{ system?: Hash | undefined; after?: Hash | 
     },
     ...(image.system === undefined ? [] : [{ kind: "block" as const, block: image.system }]),
   ]
-  return draftOf({ kind: "data", content }, "monitor")
 }
+
+/** The image as the monitor's own stored record. */
+const imageDraft = (image: Parameters<typeof imageContent>[0]): Draft => draftOf({ kind: "data", content: imageContent(image) }, "monitor")
 
 /** The tool's wire, resident with its handler — control rides the
  * code, never the partition (the workspace is content, writable by programs). */
@@ -435,6 +439,18 @@ export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers:
       if (typeof record["returned"] !== "string" || typeof idled !== "string") continue
       if (typeof restored === "string") standing.delete(restored as Hash)
       standing.set(idled as Hash, "returned")
+    } else if (block.body.kind === "input" && block.provenance === "world") {
+      // the operator's post (§13): the endpoint committed a successor and
+      // an input naming { posted, process } — the same supersession a
+      // send result speaks, from the operator's hand; world provenance
+      // only, so a peer's words can never move the table
+      const record = recordOfContent(block.body.content) ?? {}
+      const posted = record["posted"]
+      const successor = record["process"]
+      if (typeof posted !== "string" || typeof successor !== "string") continue
+      const held = standing.get(posted as Hash) ?? "suspended"
+      standing.delete(posted as Hash)
+      standing.set(successor as Hash, held)
     }
   }
   // the current context first — its image IS the register file, and its
@@ -463,4 +479,51 @@ export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers:
     })
   }
   return rows
+}
+
+/** The context entered at a boundary: its identity and its declaration —
+ * a Pick of the row, so the two speak one vocabulary. */
+export type Entered = Pick<ProcessRow, "spawn" | "system">
+
+/**
+ * THE BOUNDARIES (§13) — the attribution a view filters by (MVC, 1979:
+ * many views, one model — a view is a projection, and the truth stays
+ * one). Each boundary block on the chain names the context entered
+ * there: a clean switch result (the spawn road enters a fresh context
+ * on the declaration, the restore road enters the saved image — the
+ * same discrimination the service itself made), and the return
+ * program's input (it enters the restored caller). The reading law,
+ * stated once for every view: a RESULT boundary speaks for the blocks
+ * after it — the pair itself is the seam — while an INPUT boundary
+ * speaks from its own block on, because the input is the restored
+ * context's first sight. Total against holes: a faulted switch enters
+ * nothing, an unreadable image leaves no boundary.
+ */
+export const boundariesOf = (read: BlockReader, scan: Iterable<Hash>): ReadonlyMap<Hash, Entered> => {
+  const out = new Map<Hash, Entered>()
+  const enteredOf = (image: Readonly<{ system?: Hash; after?: Hash }>): Entered => {
+    const spawn = spawnOf(read, image.after)
+    return { ...(spawn === undefined ? {} : { spawn }), ...(image.system === undefined ? {} : { system: image.system }) }
+  }
+  for (const hash of scan) {
+    const block = read(hash)
+    if (block === undefined) continue
+    if (block.body.kind === "result") {
+      if (callOf(read, block.body.call, block.body.at ?? 0)?.tool !== "switch") continue
+      const record = recordOfContent(block.body.content) ?? {}
+      const switched = record["switched"]
+      if (typeof switched !== "string") continue
+      const target = read(switched as Hash)
+      const image = target === undefined ? undefined : processOf(target.body)
+      out.set(block.id, image !== undefined ? enteredOf(image) : { spawn: block.body.call, system: switched as Hash })
+    } else if (block.body.kind === "input" && block.provenance === "monitor") {
+      const record = recordOfContent(block.body.content) ?? {}
+      const restored = record["restored"]
+      if (typeof record["returned"] !== "string" || typeof restored !== "string") continue
+      const frame = read(restored as Hash)
+      const image = frame === undefined ? undefined : processOf(frame.body)
+      if (image !== undefined) out.set(block.id, enteredOf(image))
+    }
+  }
+  return out
 }

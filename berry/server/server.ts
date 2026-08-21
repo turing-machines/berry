@@ -18,6 +18,7 @@ import type { Processor } from "../processor/processor.ts"
 import type { StreamEvent } from "../model/model.ts"
 import { messageOf } from "../processor/handler.ts"
 import { projectRegisters } from "../processor/registers.ts"
+import { namesOf } from "../processor/resolve.ts"
 import type { Port } from "../world/port.ts"
 import type { Signature } from "../tape/sign.ts"
 import { isKeyName, signatureOf, verifySignature } from "../tape/sign.ts"
@@ -25,7 +26,9 @@ import type { Roster } from "../world/peer.ts"
 import { mountRoster, senderOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, checkoutAttachments } from "../world/disk.ts"
-import { processTable } from "../monitor/monitor.ts"
+import { boundariesOf, imageContent, processOf, processTable } from "../monitor/monitor.ts"
+import { compile } from "../processor/compile.ts"
+import { resolve } from "../processor/resolve.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import type { BlobReceipt, MailPage, Notification, StateView, TracePage, WireStreamEvent, WireBlock } from "./wire.ts"
 import { HEARTBEAT_MS, BUNDLE_TYPE, mediaTypeOfPath } from "./wire.ts"
@@ -323,8 +326,71 @@ export const serve = (deps: ServerDeps): Server => {
         // the process table rides the same fold moment as the page — one
         // coherent frame at one tip (§13: the DSD repainted its whole screen)
         processes: processTable(processor.read, tape.scan(), state.registers),
+        names: Object.fromEntries(namesOf(processor.read, state.registers)),
+        boundaries: Object.fromEntries([...boundariesOf(processor.read, tape.scan())].map(([id, held]) => [id as string, held])),
         descriptors: [...descriptors.values()],
       } satisfies TracePage)
+      return
+    }
+
+    if (route === "GET /compile") {
+      // THE SIGHT: what a context sees when it next runs — served by the
+      // one compiler (§12.3: compilation is byte-identical), never
+      // approximated by a client (a glass approximation would be a second
+      // truth). Bare, the register file's own context; ?process=, a saved
+      // image's — the same chain, the image's system and after, the
+      // shared bindings and mask (they are the shared namespace, §13).
+      const state = processor.state()
+      const written = url.searchParams.get("process")
+      let registers = state.registers
+      if (written !== null) {
+        const target = resolve(processor.read, state.registers, written)
+        const held = target === undefined ? undefined : processor.read(target)
+        const image = held === undefined ? undefined : processOf(held.body)
+        if (image === undefined) {
+          fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after } }")
+          return
+        }
+        registers = {
+          ...(image.system === undefined ? {} : { system: image.system }),
+          ...(state.registers.model === undefined ? {} : { model: state.registers.model }),
+          ...(image.after === undefined ? {} : { after: image.after }),
+          ...(state.registers.tools === undefined ? {} : { tools: state.registers.tools }),
+          bindings: state.registers.bindings,
+        }
+      }
+      answer(res, 200, compile(processor.read, state.chain, registers) as unknown as Json)
+      return
+    }
+
+    if (route === "POST /post") {
+      // THE OPERATOR'S POST (§13): mail a note into a suspended image —
+      // the port's twin of the monitor's send, from the operator's hand.
+      // The successor commits quiet (stored data, world provenance), then
+      // ONE input names the act ({ posted, process }): the chain names
+      // the supersession, the table follows it, and the machine wakes —
+      // an input and an interrupt are one thing (§1), no exceptions.
+      // Delivery stays the switch-in's act, exactly as for the model's send.
+      if (closed(res)) return
+      const body = jsonOf(await readRaw(req, JSON_CAP))
+      const held = isJsonRecord(body) ? body : {}
+      const to = typeof held["to"] === "string" ? held["to"] : undefined
+      const note = typeof held["input"] === "string" ? held["input"] : undefined
+      if (to === undefined || note === undefined || note === "") {
+        fault(res, 400, "post_invalid", 'POST /post takes { to: "process address or name", input: "the note" }')
+        return
+      }
+      const state = processor.state()
+      const target = resolve(processor.read, state.registers, to)
+      const block = target === undefined ? undefined : processor.read(target)
+      const image = block === undefined ? undefined : processOf(block.body)
+      if (target === undefined || image === undefined) {
+        fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after } }")
+        return
+      }
+      const successor = port.put(imageContent({ ...image, mail: [...(image.mail ?? []), note] }))
+      port.deliver([{ kind: "json", value: { posted: target as string, process: successor as string } }])
+      answer(res, 202, { posted: target as string, process: successor as string, mail: (image.mail?.length ?? 0) + 1 })
       return
     }
 

@@ -12,6 +12,7 @@ import {
 } from "react-native"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Viewer } from "./attachments.tsx"
+import type { MediaRef } from "./api.ts"
 import { buildFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
@@ -35,12 +36,45 @@ const TAIL_GAP = 64
 export const ChatPane = ({
   machine,
   onDock,
+  view,
+  onCloseView,
 }: {
   machine: MachineHandle
   /** wide client hands the aux dock's opener; without it the viewer serves */
   onDock?: (entries: readonly AttachmentEntry[], index: number) => void
+  /** THE VIEW (MVC: a projection over the one feed) — the context lens:
+   * items filter by their attribution key; undefined shows the whole
+   * record. The lens is the eye's own — never a record, never persisted. */
+  view?: Readonly<{ key: string; label: string }>
+  onCloseView?: () => void
 }) => {
   const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
+  const items = useMemo(() => (view === undefined ? feed : feed.filter((held) => held.context === view.key)), [feed, view])
+  // the running context's key: the table's current row — the tail's
+  // activity belongs to it, so another context's view stays a still
+  const currentKey = machine.page?.processes[0]?.spawn ?? "base"
+  const liveView = view === undefined || view.key === currentKey
+  // the view's row off the live table: a standing image takes the
+  // operator's mail through the composer (POST /post) — always the
+  // LATEST image, so the mail follows the successors by re-read
+  const postTarget = useMemo(() => {
+    if (view === undefined) return undefined
+    const row = machine.page?.processes.find((held) => (held.spawn ?? "base") === view.key)
+    return row !== undefined && row.state !== "current" ? row.image : undefined
+  }, [machine.page, view])
+  const send = useCallback(
+    async (text: string, attachments: readonly MediaRef[]): Promise<boolean> => {
+      if (postTarget === undefined) return machine.send(text, attachments)
+      if (text === "" || attachments.length > 0) return false // mail is words alone — the image's mail is strings
+      try {
+        await machine.api.post(postTarget, text)
+        return true
+      } catch {
+        return false // the draft stands; the next page states the table's truth
+      }
+    },
+    [machine, postTarget],
+  )
   const closed = machine.page?.status === "closed"
   const busy = machine.page?.busy === true
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
@@ -72,6 +106,18 @@ export const ChatPane = ({
         </Pressable>
       )}
 
+      {view !== undefined && (
+        <View style={styles.viewBar}>
+          <Text style={styles.viewLabel} numberOfLines={1}>
+            view · {view.label}
+            {liveView ? "" : postTarget === undefined ? " · suspended" : " · suspended — words post as mail"}
+          </Text>
+          <Pressable role="button" accessibilityLabel="close the view" onPress={onCloseView} hitSlop={8}>
+            <Ionicons name="close" size={14} color={color.inkSecondary} />
+          </Pressable>
+        </View>
+      )}
+
       <View style={styles.feedHost}>
         <ScrollView
           ref={scroll}
@@ -89,12 +135,12 @@ export const ChatPane = ({
               <ActivityIndicator color={color.accent} />
               <Text style={styles.emptyText}>{machine.live ? "Loading the record" : "Connecting to berry"}</Text>
             </View>
-          ) : feed.length === 0 ? (
+          ) : items.length === 0 ? (
             <View style={styles.empty}>
-              <Text style={styles.emptyText}>No messages yet — say hello.</Text>
+              <Text style={styles.emptyText}>{view === undefined ? "No messages yet — say hello." : "Nothing ran under this context yet."}</Text>
             </View>
           ) : (
-            feed.map((item) => (
+            items.map((item) => (
               <FeedRow key={item.id} item={item} blob={machine.api.payloadUrl} descriptors={machine.descriptors} onOpen={open} />
             ))
           )}
@@ -104,16 +150,22 @@ export const ChatPane = ({
               a cut withdraws it), else a spinning chip naming the phase:
               waiting for the model, thinking, running the trap's tools, a
               carrier fault and its retry */}
-          {machine.activity.kind === "answer" ? (
+          {!liveView ? null : machine.activity.kind === "answer" ? (
             <FeedRow
-              item={{ kind: "bubble", id: "activity", side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
+              item={{ kind: "bubble", id: "activity", context: currentKey, side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
               blob={machine.api.payloadUrl}
               descriptors={machine.descriptors}
               onOpen={open}
             />
           ) : activityLabel(machine.activity, machine.currentModel) !== undefined ? (
             <FeedRow
-              item={{ kind: "chip", id: "activity", label: activityLabel(machine.activity, machine.currentModel) as string, busy: machine.activity.kind !== "fault" || machine.activity.backoffMs !== undefined }}
+              item={{
+                kind: "chip",
+                id: "activity",
+                context: currentKey,
+                label: activityLabel(machine.activity, machine.currentModel) as string,
+                busy: machine.activity.kind !== "fault" || machine.activity.backoffMs !== undefined,
+              }}
               blob={machine.api.payloadUrl}
               descriptors={machine.descriptors}
               onOpen={() => undefined}
@@ -139,7 +191,7 @@ export const ChatPane = ({
           </View>
         )}
 
-        <Composer closed={closed} busy={busy} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
+        <Composer closed={closed} busy={busy} onSend={send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
       </View>
 
       {viewing !== undefined && (
@@ -156,6 +208,17 @@ export const ChatPane = ({
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: color.ground },
+  viewBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    backgroundColor: color.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: color.border,
+  },
+  viewLabel: { flex: 1, fontSize: 12, color: color.inkSecondary },
   feedHost: { flex: 1 },
   feed: { flex: 1 },
   feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },

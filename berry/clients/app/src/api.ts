@@ -1,4 +1,4 @@
-import type { BlobReceipt, TracePage, WireDraft, WireFault } from "../../../server/wire.ts"
+import type { BlobReceipt, SightPage, TracePage, WireDraft, WireFault } from "../../../server/wire.ts"
 import { recordsOfBundle } from "../../../server/wire.ts"
 
 /** The client's side of the endpoint: plain JSON over fetch; every non-2xx is
@@ -58,6 +58,20 @@ export class Api {
 
   trace(): Promise<TracePage> {
     return this.call("/trace") as Promise<TracePage>
+  }
+
+  /** THE SIGHT: what a context sees when it next runs — the compiler's
+   * own answer (§12.3). Bare for the current context, by process record
+   * address for a saved image. */
+  sight(process?: string): Promise<SightPage> {
+    return this.call(process === undefined ? "/compile" : `/compile?process=${encodeURIComponent(process)}`) as Promise<SightPage>
+  }
+
+  /** The operator's post: mail a note into a suspended context — the
+   * successor commits, one input names the act, delivery is the
+   * switch-in's. */
+  async post(to: string, input: string): Promise<void> {
+    await this.call("/post", { to, input })
   }
 
   /** The reach of one committed root — how the client reads stored trees
