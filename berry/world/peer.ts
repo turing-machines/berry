@@ -319,6 +319,44 @@ const carriedOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; ring
   return { blocks, names }
 }
 
+/** The sender's PRIOR WORD to a machine, derived from its own chain —
+ * walked back from `from` (the trap frame's own address, or the tip):
+ * the last deliver pair that posted to that name, or the last return act
+ * that returned to it — the address of the word as it stands on the far
+ * tape. THE MOMENT's second spelling (§8): through a relay the far edge
+ * is not seen, so a word leads with the sender's own prior word — the
+ * same words at two moments stay two events (led by nothing they would
+ * collapse into one record), and order rides in the record: the second
+ * cannot land before the first it leads with. */
+const priorWordTo = (read: BlockReader, from: Hash | undefined, to: string): Hash | undefined => {
+  let cursor = from
+  while (cursor !== undefined) {
+    const block = read(cursor)
+    if (block === undefined) return undefined
+    if (block.body.kind === "result") {
+      const record = recordOfContent(block.body.content)
+      const posted = record?.["posted"]
+      const input = record?.["input"]
+      if (posted === to && typeof input === "string") return readHashText(input)
+      cursor = block.parents[0]
+    } else if (block.body.kind === "output") {
+      if (block.body.completion.stop === "policy" && block.provenance === "world") {
+        const returned = recordOfContent(block.body.completion.content)?.["returned"]
+        if (Array.isArray(returned)) {
+          for (const act of [...returned].reverse()) {
+            if (isJsonRecord(act) && act["to"] === to && typeof act["input"] === "string") return readHashText(act["input"])
+          }
+        }
+      }
+      cursor = block.parents.find((parent) => {
+        const held = read(parent)
+        return held?.body.kind === "output" || held?.body.kind === "result"
+      })
+    } else return undefined
+  }
+  return undefined
+}
+
 /** What the instrument and the return program share: this machine's
  * identity, its roster, its plane, its ring, its clocks. */
 export type PeerSeat = Readonly<{ identity: PeerIdentity; roster: () => Roster; bytes: Bytes; ring?: string; budgetMs?: number; fetcher?: typeof globalThis.fetch }>
@@ -336,7 +374,8 @@ const landWord = async (
   to: string,
   parts: readonly Part[],
   carried: Carried,
-  returned?: Hash,
+  returned: Hash | undefined,
+  from: Hash | undefined,
 ): Promise<Readonly<{ input: Hash; carried: number; payloads: number } | { fault: HandlerOutcome }>> => {
   const fetcher = seat.fetcher ?? globalThis.fetch
   const budgetMs = seat.budgetMs ?? 30_000
@@ -366,8 +405,9 @@ const landWord = async (
   try {
     // the moment this word leads with: the far edge as this sender sees
     // it now — an edge points only at what stands there; through a relay
-    // no edge is seen, and the word leads with nothing
-    let moment: Hash | undefined
+    // no edge is seen, and the word leads with the sender's own prior
+    // word to that machine (nothing, for the first)
+    let moment: Hash | undefined = priorWordTo(read, from, to)
     if (entry.url !== undefined) {
       const far = await fetcher(`${entry.url}/trace`, { signal: AbortSignal.timeout(budgetMs) })
       if (!far.ok) return { fault: failure("peer_refused", { peer: to, status: far.status, observed: (await far.text()).slice(0, 200) }) }
@@ -423,7 +463,7 @@ const landWord = async (
  * operator's act, a name without a place teaches the wall.
  */
 export const peerDeliver = (seat: PeerSeat): Handler => {
-  return async ({ read, registers, args }) => {
+  return async ({ read, registers, args, call }) => {
     const input = argsOf(args)
     const to = typeof input["to"] === "string" ? input["to"] : undefined
     const note = typeof input["input"] === "string" ? input["input"] : undefined
@@ -442,7 +482,7 @@ export const peerDeliver = (seat: PeerSeat): Handler => {
     }
     const carried = carriedOf({ read, registers, ...(seat.ring === undefined ? {} : { ring: seat.ring }) }, (spelledBlocks ?? []) as readonly string[])
     if ("refused" in carried) return carried.refused
-    const landed = await landWord(seat, read, to, [{ kind: "text", text: note }], carried)
+    const landed = await landWord(seat, read, to, [{ kind: "text", text: note }], carried, undefined, call)
     if ("fault" in landed) return landed.fault
     return {
       content: [
@@ -560,7 +600,7 @@ export const peerReturn = (seat: PeerSeat): RestProgram => {
     const blocks: Carried = "refused" in carried ? { blocks: [], names: {} } : carried
     const returned: { to: string; over: string; input?: string; fault?: string }[] = []
     for (const [peer, word] of owed) {
-      const landed = await landWord(seat, read, peer, text === "" ? [] : [{ kind: "text", text }], blocks, word)
+      const landed = await landWord(seat, read, peer, text === "" ? [] : [{ kind: "text", text }], blocks, word, chain.tip)
       returned.push({ to: peer, over: word as string, ...("fault" in landed ? { fault: String(recordOfContent(landed.fault.content)?.["fault"] ?? "peer_unreachable") } : { input: landed.input as string }) })
     }
     return {

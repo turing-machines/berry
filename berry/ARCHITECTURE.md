@@ -362,8 +362,11 @@ landing activates nothing; activation stays with the input that references
 the root. A user message is a closure with one root; a routine or a document
 tree is a closure whose root is a tree record — a json manifest naming child
 addresses, each also exposed as a typed block part, so the exposure law alone
-carries the subtree. Egress is the same unit read back: the reach of a root,
-in tape order. Landing is idempotent by construction: identical records
+carries the subtree. An edge points only at what is written is THE MEDIUM'S
+law, not a writer's discipline: a commit refuses a record whose tape edge
+neither stands nor lands earlier in that very commit, so the tape's order
+is parents-first by construction. Egress is the same unit read back: the
+reach of a root, in tape order — which is therefore landing order. Landing is idempotent by construction: identical records
 collapse, so re-landing a tree costs exactly its changed path. The landing
 door admits STANDING DATA only — `data` records with world provenance, every
 parent already standing or landing earlier in the bundle, the whole bundle or

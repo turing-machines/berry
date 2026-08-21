@@ -3,6 +3,7 @@ import { isCanonicalAddress, mintHash, textOfBytes } from "./hash.ts"
 import type { Draft } from "./block.ts"
 import { decodeBlock, encodeDraft } from "./block.ts"
 import type { Bytes } from "./bytes.ts"
+import { tapeEdges } from "./closure.ts"
 
 /**
  * THE BUNDLE — the one byte form of a closure (§8), the legacy's form
@@ -155,6 +156,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
   const reader = new ByteReader(chunks)
   const records: Draft[] = []
   const sized = new Map<string, number>()
+  const position = new Map<string, number>() // id → index: each record once, parents earlier
   let spent = 0
   for (;;) {
     const line = await reader.line(recordsCap)
@@ -170,10 +172,21 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     if (block === undefined) throw new Error(`bundle: line ${records.length + 1} is not a record`)
     const draft: Draft = { parents: block.parents, body: block.body, provenance: block.provenance }
     if (mintHash(encodeDraft(draft)) !== id) throw new Error(`bundle: line ${records.length + 1} is not the record's canonical bytes`)
+    if (position.has(id as string)) throw new Error(`bundle: line ${records.length + 1} repeats a record — each record once`)
+    position.set(id as string, records.length)
     records.push(draft)
     if (draft.body.kind === "bytes" && !sized.has(draft.body.blob as string)) sized.set(draft.body.blob as string, draft.body.size)
   }
   if (records.length === 0) throw new Error("bundle: no records — a closure holds at least one")
+  // LANDING ORDER is the form: a parent that travels in this bundle travels
+  // before its child (a parent that does not travel is the receiver's to
+  // have — the bundle may be the changed path alone)
+  for (const [at, draft] of records.entries()) {
+    for (const parent of tapeEdges(draft)) {
+      const earlier = position.get(parent as string)
+      if (earlier !== undefined && earlier > at) throw new Error(`bundle: line ${at + 1} names a record that travels after it — leaves before roots`)
+    }
+  }
   const seen = new Set<string>()
   const payloads = async function* (): AsyncIterable<Payload> {
     for (;;) {

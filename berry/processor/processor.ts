@@ -3,6 +3,7 @@ import type { Tape } from "../tape/tape.ts"
 import type { Block, Completion, Draft } from "../tape/block.ts"
 import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, pairOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
+import { tapeEdges } from "../tape/closure.ts"
 import type { Chain, State } from "./fold.ts"
 import { advanceFold, burnOf, chainOf, freshFold, readerOf, unansweredTrap } from "./fold.ts"
 import { compile, walkWindow } from "./compile.ts"
@@ -156,9 +157,21 @@ export class Processor {
       if (current.tip !== expect.tip) throw new AdvanceRace()
     }
     const landed: Block[] = []
+    const landing = new Set<string>()
     for (const draft of drafts) {
+      // AN EDGE POINTS ONLY AT WHAT IS WRITTEN (§3, §8) — the medium's own
+      // law, not a writer's discipline: every tape edge stands already
+      // or lands earlier in this very commit, so the tape's order is
+      // parents-first by construction and every closure read back in
+      // tape order is in landing order
+      for (const parent of tapeEdges(draft)) {
+        if (!landing.has(parent as string) && this.read(parent) === undefined) {
+          throw new Error(`machine: a record names ${parent} which neither stands nor lands earlier — an edge points only at what is written`)
+        }
+      }
       const bytes = encodeDraft(draft)
       const id = this.tape.append(bytes)
+      landing.add(id as string)
       const block = decodeBlock(id, bytes)
       if (block === undefined) throw new Error("machine: the one serializer produced an unreadable record")
       landed.push(block)

@@ -13,6 +13,7 @@ import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../server/watch.ts"
 import { serve } from "../server/server.ts"
+import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import { descriptorOf } from "../tape/bytes.ts"
 import { mintHash } from "../tape/hash.ts"
@@ -601,6 +602,45 @@ test("the relay refuses what it must — mail for a machine it does not know, an
     assert.deepEqual([...bundle], [...letter])
   } finally {
     closeRelay?.()
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("through a relay a word leads with the sender's own prior word — the same words at two moments stay two events, and the second cannot land before the first", async () => {
+  const dirs = ["a", "b", "c"].map((name) => mkdtempSync(join(tmpdir(), `berry-${name}-`)))
+  const closers: (() => void)[] = []
+  try {
+    const [A, B, C] = dirs.map((dir) => peerIdentity(dir)) as [ReturnType<typeof peerIdentity>, ReturnType<typeof peerIdentity>, ReturnType<typeof peerIdentity>]
+    const relay = await machine([], () => TRAP_TABLE, [A.name, C.name])
+    closers.push(relay.close)
+    const rosterC = { [B.name]: { url: relay.base }, [A.name]: { via: B.name } }
+    const asker = await machine(
+      [trap("deliver", { to: A.name, input: "ping" }), say("once"), trap("deliver", { to: A.name, input: "ping" }), say("twice")],
+      ({ bytes }) => ({ ...TRAP_TABLE, deliver: peerDeliver({ identity: C, roster: () => rosterC, bytes }) }),
+      [],
+    )
+    closers.push(asker.close)
+    asker.port.deliver("ping the walled machine")
+    await until(async () => {
+      const held = await pageOf(asker.base)
+      return held.trace.filter((block) => block.body.kind === "output" && block.body.completion.stop === "halt").length === 1 ? held : undefined
+    })
+    asker.port.deliver("and again")
+    await until(async () => {
+      const held = await pageOf(asker.base)
+      return held.trace.filter((block) => block.body.kind === "output" && block.body.completion.stop === "halt").length === 2 ? held : undefined
+    })
+    const held = ((await (await fetch(`${relay.base}/mail?to=${encodeURIComponent(A.name)}`)).json()) as MailPage).mail
+    assert.equal(held.length, 2) // two letters — two events, not one collapsed record
+    const letters = await Promise.all(held.map(async (letter) => decodeBundle(new Uint8Array(await (await fetch(`${relay.base}/blob?descriptor=${encodeURIComponent(letter.bundle)}`)).arrayBuffer()))))
+    const wordOf = (records: readonly Draft[]) => records.find((draft) => draft.body.kind === "input") as Draft
+    const first = wordOf(letters[0]?.records ?? [])
+    const second = wordOf(letters[1]?.records ?? [])
+    assert.notEqual(idOf(first), idOf(second))
+    assert.deepEqual(first.parents, []) // the first word leads with nothing — no edge seen through a relay
+    assert.equal(second.parents[0], idOf(first)) // the second leads with the first: order rides in the record
+  } finally {
+    for (const close of closers.reverse()) close()
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
   }
 })

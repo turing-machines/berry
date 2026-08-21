@@ -156,6 +156,45 @@ test("the closure door is not a forge — trace records, foreign provenance and 
   }
 })
 
+test("an edge points only at what is written — the MEDIUM refuses a record whose parent neither stands nor lands earlier in the same commit, so tape order is parents-first by construction", () => {
+  const processor = new Processor(new MemoryTape(), new ScriptedModel([]))
+  const port = new Port(processor)
+  const ghost = ("sha256:" + "a".repeat(64)) as Hash
+  assert.throws(() => processor.commit([draftOf({ kind: "data", content: [{ kind: "block", block: ghost }] }, "world")]), /an edge points only at what is written/)
+  // the same edge lands when its parent lands earlier in the commit
+  const leaf = draftOf({ kind: "data", content: [{ kind: "text", text: "leaf" }] }, "world")
+  const root = draftOf({ kind: "data", content: [{ kind: "block", block: idOf(leaf) }] }, "world")
+  assert.equal(processor.commit([leaf, root]).length, 2)
+  assert.throws(() => processor.commit([root, draftOf({ kind: "data", content: [{ kind: "block", block: ("sha256:" + "b".repeat(64)) as Hash }] }, "world")]), /an edge points only/)
+  // a descriptor's blob edge points into the plane, never at a record: it lands unchecked
+  assert.equal(port.land([draftOf({ kind: "bytes", blob: ("sha256:" + "c".repeat(64)) as Hash, mediaType: "image/png", size: 1 }, "world")]).length, 1)
+})
+
+test("the bundle form refuses a repeated record and a child before its parent — the form IS landing order, each record once", async () => {
+  const tape = new WatchableTape(new MemoryTape())
+  const processor = new Processor(tape, new ScriptedModel([]))
+  const port = new Port(processor)
+  const server = serve({ processor, port, tape, bytes: new MemoryBytes(), model: "scripted", line: "line-of-this-rig" })
+  const base = await new Promise<string>((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
+  })
+  try {
+    const leaf = draftOf({ kind: "data", content: [{ kind: "text", text: "leaf" }] }, "world")
+    const root = draftOf({ kind: "data", content: [{ kind: "block", block: idOf(leaf) }] }, "world")
+    const codeOf = async (records: readonly Draft[]) =>
+      ((await (await fetch(`${base}/closure`, { method: "POST", body: await encodeBundle(records) })).json()) as { fault?: { code: string }; landed?: string[] })
+    assert.equal((await codeOf([leaf, leaf, root])).fault?.code, "bundle_undecodable") // a record twice
+    assert.equal((await codeOf([root, leaf])).fault?.code, "bundle_undecodable") // the child before its parent
+    assert.equal((await codeOf([leaf, root])).landed?.length, 2) // the form, kept
+    // a parent that does NOT travel is the receiver's to have: the changed path alone lands
+    const leaf2 = draftOf({ kind: "data", content: [{ kind: "text", text: "leaf two" }] }, "world")
+    const root2 = draftOf({ kind: "data", content: [{ kind: "block", block: idOf(leaf) }, { kind: "block", block: idOf(leaf2) }] }, "world")
+    assert.equal((await codeOf([leaf2, root2])).landed?.length, 2)
+  } finally {
+    server.close()
+  }
+})
+
 test("the tree reader refuses names that walk — a manifest names children by plain segments only", () => {
   const tape = new MemoryTape()
   const processor = new Processor(tape, new ScriptedModel([]))
