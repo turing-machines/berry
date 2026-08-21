@@ -26,7 +26,7 @@ import type { Roster } from "../world/peer.ts"
 import { mountRoster, senderOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, checkoutAttachments } from "../world/disk.ts"
-import { boundariesOf, contextRecords, imageContent, processOf, processTable, spawnOf } from "../monitor/monitor.ts"
+import { attachedThreads, boundariesOf, contextRecords, imageContent, processOf, processTable, spawnOf } from "../monitor/monitor.ts"
 import { compile } from "../processor/compile.ts"
 import { resolve } from "../processor/resolve.ts"
 import type { WatchableTape } from "../tape/watch.ts"
@@ -391,6 +391,15 @@ export const serve = (deps: ServerDeps): Server => {
       const image = block === undefined ? undefined : processOf(block.body)
       if (target === undefined || image === undefined) {
         fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after, spawn? } }")
+        return
+      }
+      // A RUNNING target takes delivery NOW (§13): an attached thread
+      // never switches in, so its mailbox would be a dead letter — the
+      // note enters its queue as a tagged input, drawn on its next turn
+      const running = spawnOf(processor.read, image.after, image.spawn)
+      if (running !== undefined && attachedThreads(processor.read, tape.scan()).some((held) => held.spawn === running && !held.ended)) {
+        port.deliver(note, "world", running)
+        answer(res, 202, { delivered: running as string })
         return
       }
       const successor = port.put(imageContent({ ...image, mail: [...(image.mail ?? []), note] }))

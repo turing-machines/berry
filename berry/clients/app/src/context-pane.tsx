@@ -98,7 +98,7 @@ export const ContextPane = ({
             style={styles.input}
             value={draft}
             onChangeText={setDraft}
-            placeholder={row.state === "current" ? "write to the machine" : "post mail — delivers at switch-in"}
+            placeholder={row.state === "current" ? "write to the machine" : row.state === "running" ? "write to the running context" : "post mail — delivers at switch-in"}
             placeholderTextColor={color.inkMuted}
             onSubmitEditing={() => void speak()}
             returnKeyType="send"

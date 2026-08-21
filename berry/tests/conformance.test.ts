@@ -9,7 +9,7 @@ import type { Block } from "../tape/block.ts"
 import { FileTape } from "../adapters/file-storage.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import type { Draft } from "../tape/block.ts"
-import { draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
+import { decodeBlock, draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import { Processor } from "../processor/processor.ts"
 import { WriteConflict, ContextOverflow } from "../processor/exceptions.ts"
 import { namesOf, resolve } from "../processor/resolve.ts"
@@ -146,6 +146,21 @@ test("§12.8 the one serializer is JCS (RFC 8785) — the appendix vector and th
   // key order is UTF-16 code units (JCS §3.2.3): the surrogate pair sorts
   // before the fullwidth BMP character, where a code-point sort inverts them
   assert.equal(canonicalText({ "！": 1, "\u{1F600}": 2 } as unknown as Json), '{"\u{1F600}":2,"！":1}')
+})
+
+test("§4 the context tag's grammar — spawn is absent or a canonical address, never null or junk (parity with berry.py)", () => {
+  const zeros = ("sha256:" + "0".repeat(64)) as Hash
+  const bytes = (line: string): Uint8Array => new TextEncoder().encode(line)
+  // present-and-null and a non-address refuse on both sides — a record
+  // that decodes on one side alone forks the fold
+  assert.equal(decodeBlock(zeros, bytes('{"body":{"content":[],"kind":"input","spawn":null},"parents":[],"provenance":"world"}')), undefined)
+  assert.equal(decodeBlock(zeros, bytes('{"body":{"completion":{"content":[],"stop":"halt"},"kind":"output","spawn":"junk"},"parents":[],"provenance":"model"}')), undefined)
+  // a canonical tag decodes — the control line
+  const tagged = decodeBlock(zeros, bytes(`{"body":{"completion":{"content":[],"stop":"halt"},"kind":"output","spawn":"${zeros}"},"parents":["${zeros}"],"provenance":"model"}`))
+  assert.ok(tagged !== undefined && tagged.body.kind === "output" && tagged.body.spawn === zeros)
+  // the closure law: a tagged draft's spawn is a parent, laid by the one composer
+  const draft = draftOf({ kind: "output", completion: { stop: "halt", content: [] }, spawn: zeros }, "model")
+  assert.ok(draft.parents.includes(zeros))
 })
 
 test("§12.4 one writer — everything but the step and the ports is out of the writing port's reach", () => {
@@ -986,6 +1001,10 @@ test("put writes a quiet value — the address returns, identical values collaps
   }
   assert.equal(stored.length, 2)
   assert.equal(stored[0], stored[1]) // identical values collapse into one record
+  // the ready reference token names the VALUE, never the confirmation (a
+  // live model wrote the address column id of the put result and the
+  // edge pointed one hop away from the report it meant)
+  assert.match(resultsOf(processor, tape)[0] ?? "", new RegExp(`\\[${(stored[0] as string).slice(7, 19)}\\]`))
   const value = processor.read(stored[0] as Hash)
   assert.ok(value !== undefined)
   assert.equal(value.body.kind, "data")
@@ -1055,13 +1074,59 @@ test("compact moves the cursor to its own turn — the carry-over stays at the b
 
 test("a compact on the chain's first turn unbinds the cursor — the whole window IS this turn", async () => {
   const tape = new MemoryTape()
-  const processor = new Processor(tape, new ScriptedModel([trap("compact", {}), say("fresh")]))
+  const speaking = {
+    stop: "trap",
+    content: [{ kind: "text", text: "clean start, nothing settled yet" }],
+    call: { tool: "compact", args: {} },
+  } as ReturnType<typeof say>
+  const processor = new Processor(tape, new ScriptedModel([speaking, say("fresh")]))
   const port = new Port(processor)
   port.deliver("go")
   await processor.drain()
   assert.equal(processor.state().registers.after, undefined)
   const context = canonicalText(compile(processor.read, processor.state().chain, processor.state().registers) as unknown as Json)
   assert.match(context, /"compacted":null/)
+})
+
+test("a mute compact refuses — the cut must speak, and the cursor never moves on a refusal", async () => {
+  // Wheeler's rule bought live: a model compacted with an empty turn,
+  // the fresh window opened bare, and its next look misread the bare
+  // window as an empty tape
+  const tape = new MemoryTape()
+  const processor = new Processor(tape, new ScriptedModel([say("history"), trap("compact", {}), say("noted the refusal")]))
+  const port = new Port(processor)
+  port.deliver("begin")
+  await processor.drain()
+  port.deliver("compact now")
+  await processor.drain()
+  assert.equal(processor.state().registers.after, undefined) // the refusal moved nothing
+  const results = resultsOf(processor, tape)
+  assert.match(String(results[results.length - 1]), /carry_over_missing/)
+})
+
+test("grep folds case and combining marks in any script — a diacritic variant finds its base spelling", async () => {
+  const tape = new MemoryTape()
+  const processor = new Processor(tape, new ScriptedModel([trap("grep", { pattern: "resume" }), say("found")]))
+  const port = new Port(processor)
+  const noted = port.put("the résumé stands ready") // precomposed diacritics in the writer's spelling
+  port.deliver("go")
+  await processor.drain()
+  const results = resultsOf(processor, tape)
+  assert.match(String(results[0]), /"matched":1/)
+  assert.match(String(results[0]), new RegExp(noted as string))
+})
+
+test("the words that asked never answer themselves — the grep turn's own drawn inputs are excluded", async () => {
+  const tape = new MemoryTape()
+  const processor = new Processor(tape, new ScriptedModel([trap("grep", { pattern: "aurora" }), say("judged")]))
+  const port = new Port(processor)
+  const stored = port.put("aurora stands on the tape")
+  port.deliver("is there anything about aurora?") // the question itself carries the token
+  await processor.drain()
+  const results = resultsOf(processor, tape)
+  // one real find — the stored value — and NOT the question that asked
+  assert.match(String(results[0]), /"matched":1/)
+  assert.match(String(results[0]), new RegExp(stored as string))
 })
 
 test("the short address canon — a unique prefix restores at the reader, ambiguity never guesses, the exact word still wins", () => {

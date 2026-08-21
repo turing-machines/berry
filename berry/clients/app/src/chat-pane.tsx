@@ -12,6 +12,7 @@ import {
 } from "react-native"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Viewer } from "./attachments.tsx"
+import type { MediaRef } from "./api.ts"
 import { buildFeed, collapsedFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
@@ -64,6 +65,32 @@ export const ChatPane = ({
   // document a running guest spins on its handle, not at the tail
   const currentKey = machine.page?.processes[0]?.spawn ?? "base"
   const liveTail = flat || currentKey === "base"
+  // THE COMPOSER SPEAKS TO THE CONTEXT WHOSE VIEW IT STANDS UNDER — the
+  // pane law, now the center's too: the document IS the base thread, so
+  // its words go to base. Base current → the machine's own input; base
+  // away (a guest holds the machine) → the operator's post to base's
+  // standing image, delivered when base returns (measured: an operator's
+  // aside typed mid-research was drawn by the guest and vanished behind
+  // its handle). Steering the RUNNING guest is one tap away — its
+  // spinning handle opens its own pane, whose composer speaks live. The
+  // flat record view stays the raw console: words to the machine.
+  const baseAway = !flat && currentKey !== "base"
+  const baseImage = machine.page?.processes.find((held) => (held.spawn ?? "base") === "base")?.image
+  const send = useCallback(
+    async (text: string, attachments: readonly MediaRef[]): Promise<boolean> => {
+      // attachments need the machine's own road (the workspace commit),
+      // so a gallery send always goes to the machine
+      if (!baseAway || attachments.length > 0 || baseImage === undefined) return machine.send(text, attachments)
+      if (text === "") return false
+      try {
+        await machine.api.post(baseImage, text)
+        return true
+      } catch {
+        return false // the draft stands; the next page states the table's truth
+      }
+    },
+    [machine, baseAway, baseImage],
+  )
   const closed = machine.page?.status === "closed"
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
   const scroll = useRef<ScrollView>(null)
@@ -102,7 +129,11 @@ export const ChatPane = ({
           onPress={() => setFlat((held) => !held)}
         >
           <Text style={styles.viewLabel} numberOfLines={1}>
-            {flat ? "record · tape order — back to the document" : "document · contexts folded — show the record"}
+            {flat
+              ? "record · tape order — back to the document"
+              : baseAway
+                ? "document · a context is running — your words mail to base; tap its handle to speak to it live"
+                : "document · contexts folded — show the record"}
           </Text>
           <Ionicons name={flat ? "contract-outline" : "expand-outline"} size={14} color={color.inkSecondary} />
         </Pressable>
@@ -189,7 +220,7 @@ export const ChatPane = ({
           </View>
         )}
 
-        <Composer closed={closed} busy={busy} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
+        <Composer closed={closed} busy={busy} onSend={send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
       </View>
 
       {viewing !== undefined && (

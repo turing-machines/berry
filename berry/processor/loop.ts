@@ -31,16 +31,20 @@ import type { State } from "./state.ts"
 /** The datapath as the loop drives it (Patterson–Hennessy: the control
  * drives the datapath, the datapath answers with status) — the mechanism's
  * operations and no more: read the tape, derive the state, judge
- * runnability, run one step, commit, write registers. The processor
- * implements this; the loop never sees the class. */
+ * runnability, run one step, commit, write registers, host the bank's
+ * rows. The processor implements this; the loop never sees the class. */
 export type Datapath = Readonly<{
   read: BlockReader
+  scan: () => Iterable<Hash>
   state: () => State
-  window: (state: State) => ReadonlySet<Hash> | undefined
+  stateOf: (thread: string) => State
+  threads: () => readonly string[]
+  dropRow: (thread: string) => void
+  window: (state: State, spawn?: Hash) => ReadonlySet<Hash> | undefined
   runnable: (state: State) => boolean
-  step: (state: State) => Promise<void>
+  step: (state: State, run?: Readonly<{ thread?: string; spawn?: Hash; consume?: readonly Hash[] }>) => Promise<void>
   commit: (drafts: readonly Draft[], expect?: Readonly<{ tip: Hash | undefined }>) => readonly Block[]
-  writeRegisters: (writes: readonly RegisterWrite[]) => void
+  writeRegisters: (writes: readonly RegisterWrite[], thread?: string) => void
 }>
 
 export class Loop {
@@ -71,9 +75,10 @@ export class Loop {
 
   /** The supervisor's own boundary output, stated once (§4 watchdog: an
    * external counter expired — the budget's or the window's): a machine-
-   * provenance preemption on the tip, consuming nothing. */
-  private preempt(state: State, fault: string, detail: { readonly [key: string]: Json }): void {
-    this.datapath.commit([watchdogOf(faultOf(fault, detail).content, "processor", state.chain.tip)], { tip: state.chain.tip })
+   * provenance preemption on the tip, consuming nothing and wearing the
+   * cut thread's tag — a parallel turn's cut belongs to its stream. */
+  private preempt(state: State, fault: string, detail: { readonly [key: string]: Json }, spawn?: Hash): void {
+    this.datapath.commit([watchdogOf(faultOf(fault, detail).content, "processor", state.chain.tip, [], spawn)], { tip: state.chain.tip })
   }
 
   /** The page fault's answer (§4 family): the model refused the compiled
@@ -84,31 +89,61 @@ export class Loop {
    * overflows halve again until the window fits. The tape keeps
    * everything: a load by address reaches behind the cursor. Returns
    * false when nothing is left to truncate. */
-  private truncateWindow(state: State): boolean {
+  private truncateWindow(state: State, thread: string, spawn?: Hash): boolean {
     // the window IS the compiler's walk: the watchdog commits on a chain
     // block the next compile will meet — never on material the walk skips
-    const selected = this.datapath.window(state)
+    const selected = this.datapath.window(state, spawn)
     const walk = [...walkWindow(this.datapath.read, state.chain.tip, state.registers.after)]
       .filter((frame) => selected === undefined || selected.has(frame.block.id))
       .map((frame) => frame.block.id)
     const half = walk[Math.floor(walk.length / 2)]
     if (half === undefined) return false // an empty walk: irreducible, the caller backs off
-    this.preempt(state, "context_overflow", {
-      after: half as string,
-      hint: "the compiled context exceeded the model's window; the visibility cursor advanced — the window now starts here, the tape keeps everything (a load by address reaches behind the cursor), and bind after moves it further",
-    })
-    this.datapath.writeRegisters([{ name: "after", block: half }])
+    this.preempt(
+      state,
+      "context_overflow",
+      {
+        after: half as string,
+        hint: "the compiled context exceeded the model's window; the visibility cursor advanced — the window now starts here, the tape keeps everything (a load by address reaches behind the cursor), and bind after moves it further",
+      },
+      spawn,
+    )
+    this.datapath.writeRegisters([{ name: "after", block: half }], thread)
     return true
   }
 
-  /** The loop proper: look, and step while a cycle is runnable. */
+  /** The loop proper: look, and step while a cycle is runnable. Under a
+   * dispatcher the look asks it which thread's cycle runs (width 1 — the
+   * MVT rung: cycles interleave, the turn is the quantum) and commits its
+   * acts (an attached end-of-task); the bare machine keeps one thread and
+   * today's law. */
   private async run(): Promise<void> {
     this.active = true
     try {
       for (;;) {
         this.resched = false
         const state = this.datapath.state()
-        if (!this.datapath.runnable(state)) {
+        let pick: Readonly<{ thread: string; spawn?: Hash; consume: readonly Hash[]; init?: readonly RegisterWrite[] }> | undefined
+        if (this.policy.dispatch !== undefined) {
+          const verdict = await this.policy.dispatch({ read: this.datapath.read, scan: this.datapath.scan, chain: state.chain, threads: this.datapath.threads() })
+          for (const thread of verdict?.drop ?? []) this.datapath.dropRow(thread)
+          if (verdict?.acts !== undefined && verdict.acts.length > 0) {
+            // the dispatcher's own acts — an attached thread's return:
+            // commit, then look again off the moved fold
+            try {
+              for (const act of verdict.acts) {
+                this.datapath.commit(act.appends, { tip: this.datapath.state().chain.tip })
+                this.datapath.writeRegisters(act.writes ?? [])
+              }
+            } catch (error) {
+              if (!(error instanceof WriteConflict)) throw error
+            }
+            continue
+          }
+          pick = verdict?.run
+        } else if (this.datapath.runnable(state)) {
+          pick = { thread: "", consume: state.chain.inputQueue }
+        }
+        if (pick === undefined) {
           // the supervisor's end-of-task look: a configured idle act may
           // rule the idle unearned and act once — its commit changes what
           // the next look derives, so a fire cannot repeat itself
@@ -121,8 +156,10 @@ export class Loop {
           this.datapath.writeRegisters(act.writes ?? [])
           continue
         }
+        if (pick.init !== undefined) this.datapath.writeRegisters(pick.init, pick.thread)
+        const view = pick.thread === "" ? state : this.datapath.stateOf(pick.thread)
         try {
-          const cycles = cyclesOf(this.datapath.read, state.chain)
+          const cycles = cyclesOf(this.datapath.read, view.chain)
           if (cycles >= this.budget) {
             // the slice's preemption: the machine's own output ends the
             // slice — it consumes nothing, so the world's messages stay
@@ -130,13 +167,18 @@ export class Loop {
             // outstanding work buys a fresh slice while a pure trap loop
             // goes honestly idle. The model knows nothing at the
             // preemption; the trace tells it on its next compile.
-            this.preempt(state, "budget_exhausted", {
-              cycles,
-              hint: "the turn spent its whole slice without a halt; the machine idles until the world writes — next slice, conclude with what stands",
-            })
+            this.preempt(
+              view,
+              "budget_exhausted",
+              {
+                cycles,
+                hint: "the turn spent its whole slice without a halt; the machine idles until the world writes — next slice, conclude with what stands",
+              },
+              pick.spawn,
+            )
             continue
           }
-          await this.datapath.step(state)
+          await this.datapath.step(view, pick)
           this.backoff = this.backoffFloor // a served cycle resets the ladder
         } catch (error) {
           // §5 advancement law: the arbiter chose another writer — the
@@ -151,7 +193,7 @@ export class Loop {
           // the page fault: answered with the window truncation; an
           // irreducible overflow falls through to the carrier backoff so
           // nothing hot-loops
-          if (error instanceof ContextOverflow && this.truncateWindow(state)) continue
+          if (error instanceof ContextOverflow && this.truncateWindow(view, pick.thread, pick.spawn)) continue
           // the machine check: the carrier failed or hung — no completion
           // exists, so nothing commits on the tape (transport noise never
           // pollutes the record); the machine always runs — the retry

@@ -29,12 +29,22 @@ export type HandlerContext = Readonly<{
    * handler still writes nothing. */
   scan: () => Iterable<Hash>
   registers: Registers
+  /** The table's names as this context may call them (the mask applied) —
+   * what a `callable` diagnostic lists, and what a service that composes a
+   * child's mask narrows from (attach). A handler cannot see the table
+   * itself; the step always hands the projection (optional only for a
+   * hand-driven handler in a test). */
+  callable?: readonly string[]
   args: Json
   /** The trap frame's return address: the trap output's own tape address —
    * already on the tape before the handler runs, exactly as a classical
    * SVC handler holds where it was entered. A monitor service saves
    * "where the caller stopped" from here; most handlers never look. */
   call: Hash
+  /** The answered slot of a BUNDLE (absent = 0), the result's own `at`:
+   * a service whose act needs a per-slot identity (attach — two spawns
+   * in one bundle are two events) reads it; most handlers never look. */
+  at?: number
   /** The turn's lifetime: the operator's interrupt reaches a RUNNING handler
    * through here (a live 120s run once held the machine mute and
    * uninterruptible while the operator shouted) — a long tool call races it

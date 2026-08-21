@@ -1,10 +1,10 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Body, Content, Draft, Name, Provenance } from "../tape/block.ts"
-import { contentOfBody, draftOf, idOf, plainSegment, resultOf } from "../tape/block.ts"
+import { contentOfBody, draftOf, idOf, plainSegment, resultOf, textOfBody } from "../tape/block.ts"
 import type { Handler, HandlerOutcome } from "./handler.ts"
 import { argsOf, faultOf, operandOf } from "./handler.ts"
-import { looksAbbreviated, resolve } from "./resolve.ts"
+import { looksAbbreviated, referenceOf, resolve } from "./resolve.ts"
 import { materializeAddressReferences } from "./address-reference.ts"
 import { isControlRegister } from "./registers.ts"
 import { CLOSE } from "./chain.ts"
@@ -259,14 +259,20 @@ const put: Handler = ({ read, scan, registers, args }) => {
     scan,
   )
   const draft = draftOf({ kind: "data", content }, "model")
+  const address = idOf(draft)
   return {
     content: [
       {
         kind: "json",
         value: {
-          stored: idOf(draft) as string,
+          stored: address as string,
+          // the ready address-reference token — copy it VERBATIM into
+          // your prose: a live model wrote the address column id of this
+          // very confirmation instead of the stored value, and the edge
+          // pointed one hop away from the report it meant
+          reference: referenceOf(address),
           ...(text === undefined ? {} : { size: text.length }),
-          note: "a quiet value — it activates nothing; bind a name to find it by name, grep finds it by text; a re-put under a moved name is a new version, and the old roots stay",
+          note: "a quiet value — it activates nothing; write the `reference` token verbatim into your prose to hand the value on, bind a name to find it by name, grep finds it by text; a re-put under a moved name is a new version, and the old roots stay",
         },
       },
     ],
@@ -287,6 +293,19 @@ const GREP_LIMIT = 8
 const GREP_CAP = 20
 const GREP_EXCERPT = 160
 
+/** The search folding (ICU's road), script-agnostic by construction:
+ * case and combining marks fold away — NFD decomposes, the marks strip —
+ * so a diacritic variant of a word finds its base spelling in any
+ * script, because a reader's spelling must not hide a writer's
+ * (measured live: a query missed the same word written with a diacritic
+ * one record away, and the model told the operator the tape held
+ * nothing). Still plain substring, never a regular expression. */
+const foldOf = (text: string): string =>
+  text
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+
 /** grep: read the tape by CONTENT — the sibling of load's read by name;
  * without it the tape is a write-only diary (a live model re-downloaded
  * from the web a page its own machine held, for want of finding it).
@@ -303,19 +322,30 @@ const grep: Handler = ({ read, scan, args, call }) => {
   if (written === undefined) {
     return faultOf("pattern_missing", { expected: 'grep { pattern: "the text to find" } — case-insensitive, the whole tape, newest first' })
   }
-  const needle = written.toLowerCase()
+  const needle = foldOf(written)
   const limitRaw = input["limit"]
   const limit = typeof limitRaw === "number" && Number.isFinite(limitRaw) ? Math.max(1, Math.min(GREP_CAP, Math.floor(limitRaw))) : GREP_LIMIT
+  // the words that asked never answer themselves: the call, and the
+  // inputs its own turn drew — a question matching itself proves
+  // nothing (measured live: one self-match read back as "the tape
+  // holds nothing about the report" while the report stood thrice)
+  const asked = new Set<Hash>([call])
+  for (const parent of read(call)?.parents ?? []) {
+    if (read(parent)?.body.kind === "input") asked.add(parent)
+  }
   const order = [...scan()]
   const matches: Json[] = []
   let matched = 0
   for (let at = order.length - 1; at >= 0; at -= 1) {
     const address = order[at] as Hash
-    if (address === call) continue
+    if (asked.has(address)) continue
     const block = read(address)
     if (block === undefined || block.body.kind === "bytes") continue
     const text = wordsOf(block.body)
-    const met = text.toLowerCase().indexOf(needle)
+    // the fold preserves UTF-16 length for precomposed sources, so the
+    // excerpt slices the original text at the folded index; a decomposed
+    // source may shift it by a few marks — cosmetic, never a miss
+    const met = foldOf(text).indexOf(needle)
     if (met === -1) continue
     matched += 1
     if (matches.length < limit) {
@@ -352,6 +382,19 @@ const grep: Handler = ({ read, scan, args, call }) => {
  * it, and bind after to a found chain block widens the window again. */
 const compact: Handler = ({ read, call }) => {
   const output = read(call)
+  // THE CUT MUST SPEAK (Wheeler's rule: the measured dropped ritual
+  // hardens into mechanism — a live model compacted with a mute turn,
+  // its fresh window opened bare, and its next look misread the bare
+  // window as an empty tape): the carry-over is this very turn's words,
+  // checked for PRESENCE alone — the form is the routine's, the quality
+  // the model's. A deliberate clean slate says so in one line.
+  const words = output === undefined ? "" : textOfBody(output.body).trim()
+  if (words === "") {
+    return faultOf("carry_over_missing", {
+      expected:
+        "write your carry-over in THIS turn's words beside the compact call — with bracketed addresses for the key records ([id]) so everything dropped stays one load away; a deliberate clean slate says so in one line",
+    })
+  }
   const previous = output?.parents.find((parent) => {
     const held = read(parent)
     return held?.body.kind === "output" || held?.body.kind === "result"
@@ -421,7 +464,7 @@ export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ descriptio
   },
   grep: {
     description:
-      "Search the whole tape by text — the read by content beside load's read by name: every record ever written is findable, including behind your visibility cursor. Plain case-insensitive text (not a regular expression), newest matches first, each with its address and an excerpt — load an address to read the record whole. limit caps the listing (default 8, max 20).",
+      "Search the whole tape by text — the read by content beside load's read by name: every record ever written is findable, including behind your visibility cursor. Plain text, folded case- and diacritic-insensitively in any script (not a regular expression); newest matches first, each with its address and an excerpt — load an address to read the record whole. The words that asked never answer themselves: your own question's records are excluded, so one lone match is a real find and zero matches with one token proves nothing — vary the token and check your registers region (returned, caller) before concluding absence. limit caps the listing (default 8, max 20).",
     parameters: {
       type: "object",
       properties: {
@@ -433,7 +476,7 @@ export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ descriptio
   },
   compact: {
     description:
-      "Compact your window: your visibility cursor moves to THIS very turn — everything older leaves your sight, and the text you write BESIDE this call becomes the base of the fresh window, so write your carry-over summary in this same turn with bracketed addresses for its key records ([id]). Their typed edges keep every target one load away: the summary is an index page, and the cut loses nothing. The tape keeps everything: grep finds it, load by address reaches behind the cursor, and bind after to a found chain block widens the window again. Use it when your window grows heavy with settled work.",
+      "Compact your window: your visibility cursor moves to THIS very turn — everything older leaves your sight, and the text you write BESIDE this call becomes the base of the fresh window, so write your carry-over summary in this same turn with bracketed addresses for its key records ([id]). Their typed edges keep every target one load away: the summary is an index page, and the cut loses nothing. A mute cut refuses (carry_over_missing): the cut must speak — a deliberate clean slate says so in one line. The tape keeps everything: grep finds it, load by address reaches behind the cursor, and bind after to a found chain block widens the window again. Use it when your window grows heavy with settled work.",
     parameters: { type: "object", properties: {} },
   },
 }

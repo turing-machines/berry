@@ -413,26 +413,35 @@ test("the return carries one complete value, never the called context's trajecto
   await processor.drain()
   let returned = ""
   let note = ""
+  let source = ""
+  let edge = ""
   for (const hash of tape.scan()) {
     const block = processor.read(hash)
     if (block?.body.kind !== "input" || block.provenance !== "monitor") continue
     const record = block.body.content.find((part) => part.kind === "json")
     if (record?.kind !== "json" || !isJsonRecord(record.value) || typeof record.value["returned"] !== "string") continue
     note = String(record.value["note"])
+    source = String(record.value["returned"])
     const words = block.body.content.find((part) => part.kind === "text")
     returned = words?.kind === "text" ? words.text : ""
+    const typed = block.body.content.find((part) => part.kind === "block")
+    edge = typed?.kind === "block" ? (typed.block as string) : ""
   }
   assert.equal(returned, report.trim())
   assert.match(note, /internal trajectory is outside your context/)
   assert.match(note, /complete last output rides this input/)
-  assert.match(note, /operator's base document collapses the called context/)
+  assert.match(note, /operator's document collapses the other context/)
   assert.match(note, /never say it is above/)
+  // the return speaks the address-reference notation: the note hands the source
+  // block's bracketed token, and the typed part makes it a durable edge
+  assert.equal(edge, source)
+  assert.ok(note.includes(`[${source.slice(7, 19)}]`))
 })
 
 test("compact moves a called context's cursor without erasing its stable spawn identity", async () => {
   const { tape, processor, model, port } = supervisedFixture([
     trap("switch", { system: "worker-pin", input: "work" }),
-    trap("compact", {}),
+    { stop: "trap", content: [{ kind: "text", text: "carry-over: work continues" }], call: { tool: "compact", args: {} } } as ReturnType<typeof say>,
     say("worker result after compaction"),
     say("root received the result"),
   ])
@@ -454,7 +463,7 @@ test("compact moves a called context's cursor without erasing its stable spawn i
 test("eviction retains an active called context's spawn boundary after compact", async () => {
   const { tape, processor, port } = fixture([
     trap("switch", { system: "worker-pin", input: "work" }),
-    trap("compact", {}),
+    { stop: "trap", content: [{ kind: "text", text: "carry-over: work continues" }], call: { tool: "compact", args: {} } } as ReturnType<typeof say>,
     say("worker waits after compaction"),
   ])
   const rootPin = port.put("root declaration")
@@ -501,6 +510,47 @@ test("a restore states a resumption, never a first sight — the two roads of sw
   assert.match(String(results[0]), /first sight/) // the spawn road
   assert.match(String(results[1]), /resumes where it left/) // the restore road
   assert.ok(!String(results[1]).includes("first sight"))
+})
+
+test("the restore road returns a value — parting words ride, the source block is a typed part, the note hands its token", async () => {
+  // measured on a live tape: a researcher put its report and dutifully
+  // switched home — the restore result carried no value at all, and the
+  // resumed base told the operator the finished work was still pending
+  const { tape, processor, port } = fixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    { stop: "trap" as const, content: [{ kind: "text" as const, text: "report filed: the answer is 42" }], call: { tool: "switch", args: { to: "caller" } } },
+    say("home"),
+  ])
+  const rootPin = port.put("root declaration")
+  const workerPin = port.put("worker declaration")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  let restore: { call: Hash; content: readonly { kind: string; text?: string; block?: Hash }[] } | undefined
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind !== "result") continue
+    const record = block.body.content.find((part) => part.kind === "json")
+    if (record?.kind !== "json" || !isJsonRecord(record.value)) continue
+    if (String(record.value["note"]).includes("resumes where it left")) restore = { call: block.body.call, content: block.body.content }
+  }
+  assert.ok(restore !== undefined)
+  const met = restore
+  const source = met.call as string
+  // the transfer value, the return program's shape: the parting words as
+  // text, the switching context's output record as a durable typed edge,
+  // the note speaking its bracketed token and the relay law
+  assert.ok(met.content.some((part) => part.kind === "text" && part.text === "report filed: the answer is 42"))
+  assert.ok(met.content.some((part) => part.kind === "block" && part.block === met.call))
+  const note = String((met.content.find((part) => part.kind === "json") as unknown as { value: Record<string, unknown> }).value["note"])
+  assert.ok(note.includes(`[${source.slice(7, 19)}]`))
+  assert.match(note, /operator's document collapses the other context/)
+  assert.match(note, /never return a pointer/)
+  // and the register names the same block the note hands
+  assert.equal(processor.state().registers.bindings.get("returned"), met.call)
 })
 
 test("the boundaries name what each seam enters — the spawn road a fresh context, the restore road the image, the return the caller", async () => {

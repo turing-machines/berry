@@ -31,6 +31,10 @@ export type MachineView = Readonly<{
   read: BlockReader
   chain: Chain
   registers: Registers
+  /** The viewing thread's context (its spawn tag) when the dispatcher
+   * named one — the window selector projects THAT context's records;
+   * absent is the untagged stream (the base thread, today's law). */
+  spawn?: Hash
 }>
 
 export type IdleHook = (view: MachineView) => IdleAct | undefined | Promise<IdleAct | undefined>
@@ -40,6 +44,40 @@ export type IdleHook = (view: MachineView) => IdleAct | undefined | Promise<Idle
  * addresses belong to the current context. Undefined keeps the bare
  * processor's contiguous-window semantics. */
 export type WindowSelector = (view: MachineView) => ReadonlySet<Hash> | undefined
+
+/** One thread the dispatcher chose to run: the bank row, the context tag
+ * its output wears (absent = the untagged stream), the queue slice a
+ * settled turn draws, and the writes that materialize an absent row from
+ * its image on the tape. */
+export type Run = Readonly<{
+  thread: string
+  spawn?: Hash
+  consume: readonly Hash[]
+  init?: readonly RegisterWrite[]
+}>
+
+/** What the dispatcher sees at one look: the one chain, the two read
+ * ports, and the rows the bank currently hosts. */
+export type DispatchView = Readonly<{
+  read: BlockReader
+  scan: () => Iterable<Hash>
+  chain: Chain
+  threads: readonly string[]
+}>
+
+/** THE DISPATCHER'S VERDICT at one look (§13; OS/360 MVT, 1967): at most
+ * one cycle to run — width 1, the multiprogramming rung; overlapped
+ * completions (SMP) are the named next step — plus zero or more acts to
+ * commit (an attached thread's end-of-task return: the dispatcher's own
+ * domain, exactly where OS/360 kept end-of-task processing) and ended
+ * threads whose rows drop. Undefined is true idle. */
+export type Dispatch = Readonly<{
+  run?: Run
+  acts?: readonly IdleAct[]
+  drop?: readonly string[]
+}>
+
+export type Dispatcher = (view: DispatchView) => Dispatch | undefined | Promise<Dispatch | undefined>
 
 /** Several idle hooks, one seam: the first that rules the idle
  * unearned acts; its commit changes what the next look derives, so the
@@ -69,6 +107,10 @@ export type Policy = Readonly<{
   idle?: IdleHook
   /** The current context's records — monitor policy, never a core atom. */
   window?: WindowSelector
+  /** The dispatcher (§13, MVT): which thread's cycle runs next, which
+   * ended threads return and drop. Absent: the bare machine — one thread,
+   * today's law. */
+  dispatch?: Dispatcher
   telemetry?: Telemetry
   /** The carrier backoff's floor (the legacy failure ladder's redo rung):
    * doubles to a cap, resets on a served cycle (default 1000 ms). */

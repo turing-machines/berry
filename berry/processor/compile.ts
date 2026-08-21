@@ -6,6 +6,7 @@ import type { Chain } from "./chain.ts"
 import { walkWindow } from "./chain.ts"
 import type { Registers } from "./registers.ts"
 import { projectRegisters } from "./registers.ts"
+import { columnOf } from "./resolve.ts"
 
 /**
  * The compiler (§4): microcode. A pure, byte-deterministic function of the
@@ -54,9 +55,9 @@ export const compile = (read: BlockReader, chain: Chain, registers: Registers, s
   // debugger's address column), not a transcript: any id is an operand
   // (load it, bind it, hand it to any block-taking tool), and the model
   // quotes by reference instead of copying. The tape carries only full
-  // addresses; the reader restores the abbreviation (resolve). The
-  // system region stays unstamped — the constant prefix is content alone.
-  const columnOf = (hash: Hash): string => (hash as string).slice(7, 7 + 12)
+  // addresses; the reader restores the abbreviation, and the column's
+  // width is the addressing law's own (resolve.columnOf). The system
+  // region stays unstamped — the constant prefix is content alone.
 
   // the window, rendered newest-first and reversed whole: the inputs an
   // output drew ride behind it so the global reverse restores their order

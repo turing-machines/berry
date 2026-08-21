@@ -216,20 +216,39 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const boundaries = page.boundaries ?? {}
   const keyOf = (entered: Readonly<{ spawn?: string }>): string => entered.spawn ?? "base"
   let current = "base"
+  // THE TAG WINS (§13, the dispatcher): a record wearing a spawn tag — or
+  // a result answering a tagged call — belongs to that parallel thread,
+  // wherever it interleaved; the seam attribution below speaks only for
+  // the untagged stream, and a tagged block never moves its state
+  const byId = new Map(page.trace.map((held) => [held.id, held]))
+  const tagOf = (held: (typeof page.trace)[number]): string | undefined => {
+    const body = held.body as { spawn?: string; kind?: string; call?: string }
+    if (typeof body.spawn === "string") return body.spawn
+    if (body.kind !== "result" || typeof body.call !== "string") return undefined
+    const call = byId.get(body.call)?.body as { spawn?: string } | undefined
+    return typeof call?.spawn === "string" ? call.spawn : undefined
+  }
 
   for (const block of page.trace) {
     const body = block.body
+    const tagged = tagOf(block)
+    let context = tagged ?? current
     if (body.kind === "input") {
       const prior = current
       const entered = boundaries[block.id]
       if (entered !== undefined) current = keyOf(entered) // the return's input is the restored context's own
+      context = tagged ?? current // an input boundary speaks from its own block on
       // the return program's word is chrome, never the document: its
       // excerpt duplicates the guest's own bubble above and its json is
       // the monitor's ride — one chip marks the boundary back; `exit`
       // names the context that idled, so the collapsed document folds
       // the chip into that context's handle
-      if (block.provenance === "monitor" && typeof recordOfContent(body.content)?.["returned"] === "string") {
-        out.push({ kind: "chip", id: block.id, context: current, label: "context returned", exit: prior, ...(queued.has(block.id) ? { busy: true } : {}) })
+      const record = recordOfContent(body.content)
+      if (block.provenance === "monitor" && typeof record?.["returned"] === "string") {
+        // `exit` names the context that ended: an attached return says so
+        // itself; a transfer return exits the seam's prior stream
+        const ended = typeof record["attached"] === "string" ? (record["attached"] as string) : prior
+        out.push({ kind: "chip", id: block.id, context, label: "context returned", exit: ended, ...(queued.has(block.id) ? { busy: true } : {}) })
         continue
       }
       // the operator's post is chrome too: one chip names the act — the
@@ -241,7 +260,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           out.push({
             kind: "chip",
             id: block.id,
-            context: current,
+            context,
             label: `mail → ${page.names[posted] ?? shortName(posted)}`,
             ...(queued.has(block.id) ? { busy: true } : {}),
           })
@@ -278,18 +297,18 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         ...(words.length === 0 ? [] : [{ kind: "text" as const, text: words.join("\n") }]),
         ...blocks.map((held) => ({ kind: "media" as const, block: held, ...(names[held] === undefined ? {} : { name: names[held] }) })),
       ]
-      out.push({ kind: "bubble", id: block.id, context: current, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
+      out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
     } else if (body.kind === "output" && body.completion.stop === "policy" && block.provenance === "world") {
       // the machine's own act on the chain: a turn a peer woke idled
       // and its words returned to that peer (the return program)
       const replied = recordOfContent(body.completion.content)?.["replied"]
       const names = Array.isArray(replied) ? replied.map((held) => recordOf(held)?.["to"]).filter((held): held is string => typeof held === "string") : []
-      out.push({ kind: "chip", id: block.id, context: current, label: `returned to ${names.map(shortName).join(", ")}` })
+      out.push({ kind: "chip", id: block.id, context, label: `returned to ${names.map(shortName).join(", ")}` })
     } else if (body.kind === "output") {
       const completion = body.completion
       const segments = segmentsOf(completion.content, served)
       if (completion.stop === "trap") {
-        if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, context: current, side: "assistant", segments })
+        if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, context, side: "assistant", segments })
         // one card per SLOT of the bundle (arity one is a one-slot
         // bundle); each result routes to its own card by `at`
         const bundle = callsOf(completion)
@@ -298,13 +317,13 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           const card: FeedItem & { kind: "card" } = {
             kind: "card",
             id: `${block.id}#${at}`,
-            context: current,
+            context,
             title: held?.tool ?? "trap",
             body: held === undefined ? "" : JSON.stringify(held.args, null, 1),
             tone: "pending",
           }
           cards.set(card.id, card)
-          if (held?.tool === "switch") {
+          if (held?.tool === "switch" || held?.tool === "attach") {
             const args = recordOf(held.args)
             const target = args?.["system"] ?? args?.["to"]
             entering.set(card.id, typeof target === "string" ? target : "")
@@ -312,9 +331,9 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           out.push(card)
         })
       } else if (completion.stop === "halt") {
-        if (segments.length > 0) out.push({ kind: "bubble", id: block.id, context: current, side: "assistant", segments })
+        if (segments.length > 0) out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments })
       } else {
-        out.push({ kind: "bubble", id: block.id, context: current, side: "assistant", segments, warn: completion.stop })
+        out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments, warn: completion.stop })
       }
     } else if (body.kind === "result") {
       const card = cards.get(`${body.call}#${body.at ?? 0}`)
@@ -332,22 +351,29 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         // is the seam, so the chip keeps the caller's attribution
         const target = entering.get(card.id)
         if (target !== undefined && fault === undefined) {
-          const switched = recordOfContent(body.content)?.["switched"]
+          const record = recordOfContent(body.content)
+          const switched = record?.["switched"]
+          const attached = record?.["attached"]
           const label = target !== "" ? target : typeof switched === "string" ? shortName(switched) : "context"
           const held = out.indexOf(card)
           const entered = boundaries[block.id]
           if (held >= 0) {
-            out[held] = {
-              kind: "chip",
-              id: card.id,
-              context: card.context,
-              label: `context → ${label}`,
-              ...(entered === undefined ? {} : { enter: { key: keyOf(entered), target: label } }),
-            }
+            // the transfer's seam chip (→) or the parallel thread's
+            // handle (∥) — the attach names its thread itself, no seam
+            out[held] =
+              typeof attached === "string"
+                ? { kind: "chip", id: card.id, context: card.context, label: `context ∥ ${label}`, enter: { key: attached, target: label } }
+                : {
+                    kind: "chip",
+                    id: card.id,
+                    context: card.context,
+                    label: `context → ${label}`,
+                    ...(entered === undefined ? {} : { enter: { key: keyOf(entered), target: label } }),
+                  }
           }
         }
       } else {
-        out.push({ kind: "chip", id: block.id, context: current, label: fault === undefined ? "result" : `result · ${fault}` })
+        out.push({ kind: "chip", id: block.id, context, label: fault === undefined ? "result" : `result · ${fault}` })
       }
       const entered = boundaries[block.id]
       if (entered !== undefined) current = keyOf(entered) // a result boundary speaks for the blocks after it

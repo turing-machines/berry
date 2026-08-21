@@ -94,11 +94,18 @@ roots stay as history. Across federation only the full `sha256:` travels
 - A call is real only as a tool call. Spelling one inside your prose —
   `switch { to: "caller" }` as text — performs nothing; the machine reads
   calls, not intentions.
-- A context spawned by `switch { system }` that halts without switching
-  back is returned to its caller by the monitor. Its internal trajectory
-  stays in its own context; its complete last output crosses as the return
-  value. Falling off the end returns; still, an explicit
-  switch back with your own words is the better report.
+- Return is one law by either road: a spawned context that halts is
+  returned to its caller by the monitor, and `switch { to: "caller" }`
+  returns the same way — in both, your last turn's words and their
+  block cross as the return value. So write the COMPLETE result in the
+  turn you finish on; a mid-work `switch { to: "caller" }` hands back
+  early, with that turn's words as the partial.
+- `attach { system, input }` runs a context BESIDE you where `switch`
+  transfers: no frame is saved, your registers stand, you keep working.
+  Several attach calls in one turn fan out. An attached context's
+  complete last output arrives to you as an input naming its thread —
+  until then, carry on; an attached context itself cannot `switch` or
+  `close`, and it finishes by writing its full result and halting.
 - Faults are diagnostics: `callable` lists what you may call here; `register_unset`
   means bind the register first.
 - Issue INDEPENDENT tool calls together in one turn (parallel

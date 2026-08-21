@@ -120,11 +120,24 @@ def is_content(value):
     return True
 
 
+def _spawn_ok(body) -> bool:
+    """The context tag: absent, or a canonical address — present-and-null
+    (or any non-address) refuses, the same reading as call/calls."""
+    if "spawn" not in body:
+        return True
+    held = body["spawn"]
+    return isinstance(held, str) and bool(ADDRESS.match(held))
+
+
 def well_formed(body):
     kind = body.get("kind")
-    if kind in ("input", "data"):
+    if kind == "input":
+        return _spawn_ok(body) and is_content(body.get("content"))
+    if kind == "data":
         return is_content(body.get("content"))
     if kind == "output":
+        if not _spawn_ok(body):
+            return False
         completion = body.get("completion")
         if not isinstance(completion, dict):
             return False
@@ -396,9 +409,12 @@ def check(kit_dir: str) -> int:
         '{"body":{"at":true,"call":"' + zeros + '","content":[],"kind":"result"},"parents":[],"provenance":"processor"}',
         '{"body":{"blob":"' + zeros + '","kind":"bytes","mediaType":"text/plain","size":true},"parents":[],"provenance":"world"}',
         '{"body":{"content":[],"kind":"input"},"parents":["' + zeros + '\\n"],"provenance":"world"}',
+        '{"body":{"content":[],"kind":"input","spawn":null},"parents":[],"provenance":"world"}',
+        '{"body":{"completion":{"content":[],"stop":"halt"},"kind":"output","spawn":"junk"},"parents":[],"provenance":"model"}',
     ]
     admitted = '{"body":{"kind":"output","completion":{"content":[],"stop":"halt"}},"parents":[],"provenance":"model"}'
-    grammar = all(decode(zeros, line) is None for line in refused) and decode(zeros, admitted) is not None
+    tagged = '{"body":{"completion":{"content":[],"stop":"halt"},"kind":"output","spawn":"' + zeros + '"},"parents":["' + zeros + '"],"provenance":"model"}'
+    grammar = all(decode(zeros, line) is None for line in refused) and decode(zeros, admitted) is not None and decode(zeros, tagged) is not None
     report("the record grammar — null, boolean-as-number and a newline-tailed address are not records", grammar,
            "a line the reference refuses decoded here (or the control line did not)")
 

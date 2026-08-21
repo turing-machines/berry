@@ -827,7 +827,7 @@ free.
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the referential closure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape notations `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
-| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context, led by its full address, kind and parents; applies nothing, restores nothing) · **put** (write a value: composable text, arbitrary json and typed block references become one quiet stored data record with model provenance; a tree is the frozen `{ tree: ... }` json convention; the result names its address; store at an address exists for no one) · **grep** (read by content: plain case-insensitive text, newest first, the whole tape; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
+| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context, led by its full address, kind and parents; applies nothing, restores nothing) · **put** (write a value: composable text, arbitrary json and typed block references become one quiet stored data record with model provenance; a tree is the frozen `{ tree: ... }` json convention; the result names its address; store at an address exists for no one) · **grep** (read by content: plain text folded case- and diacritic-insensitively in any script, newest first, the whole tape; the asking turn's own records never answer; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; the cut must speak: a turn with no words beside the call refuses; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
 | registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also referenced as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 
@@ -951,12 +951,53 @@ audit, while the caller's compile selects only its own segments and this
 explicit crossing. The same tape showed a restored context, handed "the new context's
 first sight" with no new input, re-emit its whole settled report — so
 the switch result's note states the two roads apart: a spawn is a
-first sight, a restore is a resumption. Unwinding pops frame by frame
+first sight, a restore is a resumption. And control never moves mute:
+the explicit switch home returns the same way the return program does —
+the switching context's parting words ride the restore result as text,
+its output record rides as a typed part (`returned` names the same
+block), and the note hands the bracketed token with the one relay law
+(the operator's document collapses the other context; write the
+requested result, never a pointer). Measured live: a researcher put its
+report and dutifully switched home, the restore result carried no value,
+and the resumed base told the operator the finished work was still
+pending. Unwinding pops frame by frame
 to the base and terminates by construction; firing rewrites `after`, so
 a fire cannot repeat. The class this kills was measured live: a model
 that wrote its return tool call as prose inside a halt, and one that
 announced the switch and halted — each strand was a dropped return, and
 falling off the end now returns, as a subroutine always has.
+
+**The call ladder, and why its lower rungs collapse (Wheeler 1949 →
+Conway 1963 → Unix 1971)** — the classics climbed *open subroutine →
+closed subroutine with a frame → coroutine → process*; this machine has
+exactly two rungs, and the collapse is architectural, not an omission.
+The machine has no program counter: the locus of control is always the
+window's tail, so the smallest saveable point of control is the register
+image — and the smallest callee that can RETURN is therefore a process.
+What survives of each classical rung: the OPEN subroutine is `load` of a
+routine — the code inlined at the use site, no return because nothing
+was called (the seed names it so); the closed form's ECONOMY (one copy
+of code) is the tape's own law — content addressing makes a routine
+loaded from N contexts one record, N references; the closed form's
+FRAME is inline work plus `compact` — `after` is this machine's SP, the
+boundary register of the live region, and the records behind it are the
+bytes below the stack pointer, out of scope yet unerased (the classics
+until overwritten; the tape forever). A frame's cleanup is lifetime,
+never protection — a subroutine sees and can smash its caller's memory,
+which is why the classics needed the process — and here the scarce
+memory is the window itself, so "a call that does not spend the
+caller's memory" has exactly one form: a context of its own. Hence
+`switch { system }` IS this machine's closed call — RPC semantics, a
+value in, a value out, the shared tape immutable behind both — and its
+services live in the monitor, where process services have lived since
+ATTACH. The era confirms the collapse independently: every LLM harness
+converged on the same two rungs — instructions inlined into the
+context, and subagents — and none built an intra-context closed call,
+because none has a program counter either. One asymmetry is kept
+deliberately: the classical epilogue restored SP machine-side, while
+moving `after` past a finished routine is the model's own `compact` —
+policy, hardening into mechanism only if live tapes measure the ritual
+dropped (the Wheeler rule).
 
 **The process table stands (CDC 6600's DSD, 1964; Unix's `ps`, 1971)** —
 the operator's display of contexts: a derivation, never a report. History
@@ -1037,6 +1078,46 @@ processor: the core stays timeless (§12.3), the anchor is the world's act
 at the endpoint, and one anchor covers the tape where a per-record scheme
 pays per line. Zero new atoms: the tip is already derived, the signature
 is already content, the roads are already ports.
+
+**The dispatcher stands (OS/360 MVT, 1967)** — parallel contexts on one
+tape, at the multiprogramming rung: cycles interleave turn by turn, the
+turn is the quantum, and the measured need was a live tape that froze
+the base for a researcher's whole fifty-record trajectory while the
+operator could not speak to it. The pieces, each on its lawful layer,
+zero new ISA words. THE TAG (§3; Tomasulo's tag, the TLB's ASID): an
+interleaved tape's order no longer encodes attribution, so an input or
+output may wear `spawn` — the context it belongs to — additive,
+grammar-pinned on both implementations, a parent by the closure law,
+inert to the fold and the compile; untagged is the base stream, whose
+seam attribution stands unchanged, and the two never mix (the seam
+folds skip tagged records; the selection has a tag road beside the seam
+road). THE BANKS (processor; TX-2's sequences, the 6600's barrel, SMT):
+row "" is the base thread every transfer rewrites; an attached thread
+holds a row beside it, materialized from its image when first named —
+the tape stays the truth, power-off loses only the cache. `attach`
+(monitor; ATTACH beside switch's LINK): spawns a context that runs
+BESIDE the caller — no frame saved, no register moved; the child's
+identity is the SPAWN EVENT record (per slot — one bundle fans out
+several), its image carries the caller's mask minus `switch` and
+`close` under the intersection law (attenuation monotone by
+construction; an attached thread is a leaf: its one tag is its whole
+attribution, and nested attach stays lawful — a new thread needs no
+seam). THE DISPATCHER (monitor, installed as policy): derives the live
+threads off the attach filings, hands the loop one runnable cycle —
+that thread's row, tag and queue slice (the step draws its context's
+slice, stated once) — and performs the attached end-of-task itself,
+exactly where OS/360 kept it: the return is a MESSAGE to the attaching
+context (SIGCHLD, the era's task notification) — the complete last
+output under the one relay law, no restore, no discriminator in the
+return program, whose transfer road stands untouched. `send` and the
+operator's post detect a RUNNING target and deliver into its queue at
+once — a live thread's mailbox would be a dead letter. The named next
+rung is SMP: the commit rebase (out-of-order's store buffer — a
+completion whose compiled selection admitted no new record re-parents
+onto the moved tip instead of recompiling) and the width dial beside
+the slice; until then completions serialize and everything else —
+banks, tags, selection, delivery — already speaks the parallel law. No
+preemption between contexts, no priorities before evidence.
 
 **The eviction program stands (Atlas, 1962)** — the medium's compaction
 behind the watermark (§9), run on the monitor's policy and never

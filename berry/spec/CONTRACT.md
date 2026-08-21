@@ -82,11 +82,20 @@ Content is an array of parts: `{"kind":"text","text":s}` ·
 
 | kind | shape | meaning |
 |---|---|---|
-| `input` | `{kind, content}` | the world spoke — the activation |
+| `input` | `{kind, content, spawn?: address}` | the world spoke — the activation |
 | `data` | `{kind, content}` | stored data — inert until fetched, queues nowhere |
-| `output` | `{kind, completion}` | the model spoke |
+| `output` | `{kind, completion, spawn?: address}` | the model spoke |
 | `result` | `{kind, call: address, content, at?: number}` | a trap's answer, paired through `call`; `at` names the answered slot of a bundle (absent = 0) |
 | `bytes` | `{kind, blob: address, mediaType: string, size: number}` | a byte-blob store descriptor |
+
+`spawn` on an input or output is the CONTEXT TAG: the spawn call of the
+context the record belongs to — written by an implementation whose
+contexts interleave on one tape, where tape order no longer encodes
+attribution. It is additive (absent on every historical record), a
+canonical address when present (present-and-null refuses, the same
+reading as `call`), a parent by the closure law like every typed address
+a body names, and INERT to the fold and the compile below — attribution
+is a program's derivation above the core, never the medium's.
 
 A completion is `{"stop": s, "content": parts, "call"?: {"tool": name,
 "args": json}, "calls"?: [{"tool", "args"}, ...]}` with `stop` one of
@@ -229,15 +238,18 @@ free `tools/*` names:
   manifest convention: targets resolve to full addresses and ride as
   block parts. At least one value part is required.
   Identical values collapse; store at an address exists for no one.
-- **grep** — read by CONTENT: plain case-insensitive text over every
-  record's words, newest first, the whole tape including behind the
-  visibility cursor; matches carry addresses and excerpts. Deliberately
-  not a regular expression — a hangable pattern would wedge the step.
+- **grep** — read by CONTENT: plain text over every record's words,
+  folded case- and diacritic-insensitively in any script; newest first,
+  the whole tape including behind the visibility cursor; the asking
+  call and the inputs its turn drew never answer themselves; matches
+  carry addresses and excerpts. Deliberately not a regular expression —
+  a hangable pattern would wedge the step.
 - **compact** — move the visibility cursor to the chain block before
   this very call: the compacting turn becomes the window's base and
   everything older leaves sight; write bracketed addresses for key records
-  in the summary so its typed edges retain the index targets. On a chain's
-  first turn the cursor unbinds.
+  in the summary so its typed edges retain the index targets. The cut
+  must speak: a turn with no words beside the call refuses with
+  `carry_over_missing`. On a chain's first turn the cursor unbinds.
 - **close** — end the trace with a terminal, forever: the close trap and
   its result commit as ONE atomic pair, whoever asks — a closed machine
   with an unanswered call is unrepresentable. The tape stays readable;

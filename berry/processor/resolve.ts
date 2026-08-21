@@ -84,6 +84,14 @@ export const resolveAddressNotation = (value: string, scan: () => Iterable<Hash>
 /** True when a value reads as an abbreviated address — the diagnostics ask. */
 export const looksAbbreviated = (value: string): boolean => prefixOf(value) !== undefined
 
+/** The write side of the notation this reader restores: the window's
+ * address column and the bracketed reference token hand a model twelve
+ * hex of the digest. One statement for every author that hands an
+ * address to a model — the compile's column, put's confirmation, the
+ * monitor's handoffs. */
+export const columnOf = (hash: Hash): string => (hash as string).slice(7, 7 + 12)
+export const referenceOf = (hash: Hash): string => `[${columnOf(hash)}]`
+
 export const resolve = (read: BlockReader, registers: Registers, value: string, scan?: () => Iterable<Hash>): Hash | undefined => {
   const pinned = parseAddress(value)
   if (pinned !== undefined) return pinned

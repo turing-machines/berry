@@ -70,9 +70,11 @@ export class Port {
    * local world's event). The address is the return: a deliverer that
    * must NAME the event (a respawn binds its record as the session's id)
    * reads it here, never re-writing the predecessor. */
-  deliver(content: Content | string, author: "world" | "process" = "world"): Hash {
+  deliver(content: Content | string, author: "world" | "process" = "world", spawn?: Hash): Hash {
     const predecessor = predecessorOf(this.processor.state().chain)
-    return this.commitOne(draftOf({ kind: "input", content: timestamped(partsOf(content), this.clock) }, author, ...(predecessor === undefined ? [] : [predecessor])))
+    return this.commitOne(
+      draftOf({ kind: "input", content: timestamped(partsOf(content), this.clock), ...(spawn === undefined ? {} : { spawn }) }, author, ...(predecessor === undefined ? [] : [predecessor])),
+    )
   }
 
   /** The console interrupt (§8): the operator cuts the RUNNING turn — a
@@ -101,7 +103,7 @@ export class Port {
         }).content,
         "world",
         state.chain.tip,
-        ...state.chain.inputQueue,
+        state.chain.inputQueue,
       )
       try {
         this.processor.commit([cut], { tip: state.chain.tip })

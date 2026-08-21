@@ -16,7 +16,8 @@ import { readToolDefinitions } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
 import { DELIVER_TOOL, mountRoster, peerDeliver, peerIdentity, peerReply, pullMail, rosterOf, rosterRemounting } from "./world/peer.ts"
 import type { PeerDeps } from "./world/peer.ts"
-import { SEND_TOOL, SWITCH_TOOL, contextWindow, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
+import { ATTACH_TOOL, SEND_TOOL, SWITCH_TOOL, contextWindow, monitorAttach, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
+import { dispatcherOf } from "./monitor/dispatch.ts"
 import { WEB_SEARCH_TOOL, serperSearch } from "./adapters/serper.ts"
 import { INLINE_LIMIT, RUN_TOOL, computerRun, scrubbedEnv } from "./world/computer.ts"
 import { WEB_FETCH_TOOL, webFetch } from "./adapters/web-fetch.ts"
@@ -171,6 +172,7 @@ const tools: readonly Readonly<{ tool: ToolDefinition; handler: (env: Readonly<{
   // the monitor's services (§13): extracodes — no key, no world; programs
   // over what the machine already hands a handler
   { tool: SWITCH_TOOL, handler: () => monitorSwitch },
+  { tool: ATTACH_TOOL, handler: () => monitorAttach },
   { tool: SEND_TOOL, handler: () => monitorSend },
   // the peer road (§8): deliver an input to another machine by name —
   // the port's own act on a far tape, a world tool like run
@@ -253,6 +255,9 @@ processor = new Processor(tape, model, table, {
   budget,
   idle: idleHooks(peerReply(peerDeps), monitorReturn),
   window: contextWindow,
+  // the dispatcher (§13, MVT): attached threads run beside the base —
+  // schedule, queue slices and end-of-task all derive from the tape
+  dispatch: dispatcherOf(),
   telemetry: (fault, detail) => {
     ;(fault === "drain_failed" ? log.fault : log.warn)(fault, detail)
     stream.emit({ kind: "fault", fault, detail })

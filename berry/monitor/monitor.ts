@@ -3,13 +3,13 @@ import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Block, Body, Content, Draft } from "../tape/block.ts"
 import { callsOf, contentOfBody, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { IdleHook, WindowSelector } from "../processor/policy.ts"
+import type { IdleAct, IdleHook, WindowSelector } from "../processor/policy.ts"
 import type { Chain } from "../processor/chain.ts"
-import { callOf, walkWindow } from "../processor/chain.ts"
+import { callOf, contextTagOf, predecessorOf, walkWindow } from "../processor/chain.ts"
 import type { Handler } from "../processor/handler.ts"
 import type { Registers, RegisterWrite } from "../processor/registers.ts"
 import { argsOf, faultOf } from "../processor/handler.ts"
-import { resolve } from "../processor/resolve.ts"
+import { referenceOf, resolve } from "../processor/resolve.ts"
 import type { ToolDefinition } from "../processor/handler.ts"
 
 /**
@@ -30,10 +30,12 @@ import type { ToolDefinition } from "../processor/handler.ts"
 
 /** The process-record convention, load-bearing like the tree manifest:
  * a stored data record whose json part carries { process: { system?,
- * after?, spawn?, mail? } } — a saved register image and the notes mailed to it
- * while suspended. Old records may carry neither optional extension;
- * both additions are tolerant. */
-export type ProcessImage = Readonly<{ system?: Hash; after?: Hash; spawn?: Hash; mail?: readonly string[] }>
+ * after?, spawn?, mail?, tools? } } — a saved register image and the notes
+ * mailed to it while suspended. `tools` is the image's own mask (an attach
+ * writes the child's), consumed under the intersection law at entry so it
+ * can only narrow. Old records may carry none of the optional extensions;
+ * every addition is tolerant. */
+export type ProcessImage = Readonly<{ system?: Hash; after?: Hash; spawn?: Hash; mail?: readonly string[]; tools?: readonly string[] }>
 
 export const processOf = (body: Body): ProcessImage | undefined => {
   if (body.kind !== "data") return undefined
@@ -43,11 +45,14 @@ export const processOf = (body: Body): ProcessImage | undefined => {
     if (!isJsonRecord(image)) continue
     const held = image["mail"]
     const mail = Array.isArray(held) ? held.filter((note): note is string => typeof note === "string") : []
+    const maskHeld = image["tools"]
+    const tools = Array.isArray(maskHeld) ? maskHeld.filter((name): name is string => typeof name === "string") : undefined
     return {
       ...(typeof image["system"] === "string" ? { system: image["system"] as Hash } : {}),
       ...(typeof image["after"] === "string" ? { after: image["after"] as Hash } : {}),
       ...(typeof image["spawn"] === "string" ? { spawn: image["spawn"] as Hash } : {}),
       ...(mail.length === 0 ? {} : { mail }),
+      ...(tools === undefined || maskHeld === undefined ? {} : { tools }),
     }
   }
   return undefined
@@ -61,6 +66,13 @@ const PROCESS_HINT = "a process record is stored data with { process: { system, 
  * read by the return program: one statement. */
 const SAVED = "saved"
 
+/** The relay law, spoken by every road that hands one context's work to
+ * another — the explicit switch home and the return program alike: the
+ * resumed side's reply is the operator's document, the other context is
+ * collapsed. */
+const RELAY_LAW =
+  "The operator's document collapses the other context and does not treat its output as your reply: write the complete requested result in this turn — load the source block first when you need its words — never say it is above, never merely announce completion, and never return a pointer."
+
 /** The spawn road (§13), stated once — the return program's discriminator
  * and the process table's identity: a context is named by the switch call
  * it was spawned to serve — an event assigned by the tape and never reused.
@@ -68,25 +80,59 @@ const SAVED = "saved"
  * visibility without changing identity; old images derive it from their
  * original cursor. */
 export const spawnOf = (read: BlockReader, after: Hash | undefined, stored?: Hash): Hash | undefined => {
-  if (stored !== undefined) {
-    const held = read(stored)
-    if (held?.body.kind === "output" && callsOf(held.body.completion).some((call) => call.tool === "switch")) return stored
-  }
-  if (after === undefined) return undefined
-  const held = read(after)
-  if (held?.body.kind !== "output" || !callsOf(held.body.completion).some((call) => call.tool === "switch")) return undefined
+  if (stored !== undefined && spawnsContext(read, stored)) return stored
+  if (after === undefined || !spawnsContext(read, after)) return undefined
   return after
 }
+
+/** The two spawn roads, one test: a context is spawned by a switch call
+ * (the transfer road, LINK — the identity is the call's own output) or by
+ * an attach SEED (the parallel road, ATTACH — the identity is the spawn
+ * event's record, per slot, because one bundle may attach several). */
+const spawnsContext = (read: BlockReader, spawn: Hash): boolean => {
+  const held = read(spawn)
+  if (held === undefined) return false
+  if (held.body.kind === "output") return callsOf(held.body.completion).some((met) => met.tool === "switch")
+  return attachEventOf(read, spawn) !== undefined
+}
+
+/** THE SPAWN EVENT RECORD (the TCB's birth): an attach's per-slot
+ * identity — a stored monitor record `{ attach: { call, at } }` with the
+ * call as its typed edge. One bundle may attach several contexts; the
+ * call's address alone would collapse them into one, so the EVENT gets
+ * its own record and its address is the thread's identity, its records'
+ * tag and its image's spawn. */
+export const attachEventOf = (read: BlockReader, spawn: Hash): Readonly<{ call: Hash; at: number }> | undefined => {
+  const held = read(spawn)
+  if (held?.body.kind !== "data" || held.provenance !== "monitor") return undefined
+  const record = recordOfContent(held.body.content)
+  const event = record?.["attach"]
+  if (!isJsonRecord(event)) return undefined
+  const call = event["call"]
+  const at = event["at"]
+  if (typeof call !== "string" || typeof at !== "number") return undefined
+  return { call: call as Hash, at }
+}
+
+/** True when a spawn identity names an ATTACHED context — its records are
+ * tagged, its selection is the tag road, its end is the dispatcher's. */
+export const attachSpawn = (read: BlockReader, spawn: Hash): boolean => attachEventOf(read, spawn) !== undefined
 
 /** The register writes that TAKE a context, stated once — switch and
  * the return program enter an image the same way: its system and after,
  * `caller` naming the frame just filed, `returned` the block left
- * behind (when one stands). Absence in the image unbinds the register. */
-const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash }>, caller: Hash, returned: Hash | undefined): readonly RegisterWrite[] => [
+ * behind (when one stands). Absence in the image unbinds the register.
+ * THE MASK'S CROSSING LAW (§7, attenuation monotone by construction): an
+ * image without tools leaves the row's mask standing (the historical law
+ * — the mask never crosses a switch); an image that carries tools can
+ * only NARROW — the intersection with what the row already holds, the
+ * image's own set when the row holds none (a fresh row's baseline). */
+const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash; tools?: readonly string[] }>, caller: Hash, returned: Hash | undefined, standing?: readonly string[]): readonly RegisterWrite[] => [
   { name: "system", block: image.system ?? null },
   { name: "after", block: image.after ?? null },
   { name: "caller", block: caller },
   ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
+  ...(image.tools === undefined ? [] : [{ name: "tools" as const, tools: standing === undefined ? image.tools : image.tools.filter((name) => standing.includes(name)) }]),
 ]
 
 /** The image's record content, one statement for every author of an
@@ -94,7 +140,7 @@ const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash }>, caller: H
  * the reader, typed block parts for the referential closure law (the
  * record's closure carries the declaration). Absence lives here alone:
  * the caller hands its registers as they stand. */
-export const imageContent = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined; spawn?: Hash | undefined; mail?: readonly string[] | undefined }>): Content => {
+export const imageContent = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined; spawn?: Hash | undefined; mail?: readonly string[] | undefined; tools?: readonly string[] | undefined }>): Content => {
   const mail = image.mail ?? []
   return [
     {
@@ -105,6 +151,7 @@ export const imageContent = (image: Readonly<{ system?: Hash | undefined; after?
           ...(image.after === undefined ? {} : { after: image.after as string }),
           ...(image.spawn === undefined ? {} : { spawn: image.spawn as string }),
           ...(mail.length === 0 ? {} : { mail: [...mail] }),
+          ...(image.tools === undefined ? {} : { tools: [...image.tools] }),
         },
       },
     },
@@ -119,7 +166,7 @@ const imageDraft = (image: Parameters<typeof imageContent>[0]): Draft => draftOf
  * code, never the partition (the workspace is content, writable by programs). */
 export const SWITCH_TOOL: ToolDefinition = {
   "name": "switch",
-  "description": "Switch the context — the monitor's service. With { system } it spawns a fresh context on that declaration: your window starts here, and the given input is queued as its first activation. With { to } it restores a saved process record verbatim. Either way your current process is saved as a record, and the registers on the other side hold the way back: `caller` names the saved image (switch { to: \"caller\" } returns) and `returned` names the block you left (load it to read what came before). switch { system: \"system\" } clears your window onto your own declaration — `caller` is the way back. A call is real only as a tool call — written inside prose it performs nothing. A spawned context that halts without switching back is returned to its caller by the monitor, its last words delivered.",
+  "description": "Switch the context — the monitor's service. With { system } it spawns a fresh context on that declaration: your window starts here, and the given input is queued as its first activation. With { to } it restores a saved process record verbatim — and returns a value: your parting words in the same turn and their block's address ride the result to the resumed side, so speak the outcome in the switching turn. Either way your current process is saved as a record, and the registers on the other side hold the way back: `caller` names the saved image (switch { to: \"caller\" } returns) and `returned` names the block behind the seam (load it to read what came before). switch { system: \"system\" } clears your window onto your own declaration — `caller` is the way back. A call is real only as a tool call — written inside prose it performs nothing. A spawned context that halts without switching back is returned to its caller by the monitor, its last words delivered.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -178,11 +225,16 @@ export const monitorSwitch: Handler = ({ read, scan, registers, args, call }) =>
   const saved = imageDraft({ system: registers.system, after: registers.after, spawn: activeContextSpawn(read, { tip: call, status: "open", inputQueue: [] }) })
   const appends: Draft[] = [saved]
 
-  // the Wheeler return by register: `returned` names the block the
-  // caller stood on, `caller` names the saved image — the way back
-  // lives in the ALWAYS-VISIBLE registers, never only in scrollback
-  // prose (a current fact belongs to the register region)
-  const writes = enterWrites(image, idOf(saved), read(call)?.parents[0])
+  // the Wheeler return by register: `caller` names the saved image,
+  // `returned` the block behind the seam — the way back lives in the
+  // ALWAYS-VISIBLE registers, never only in scrollback prose. On the
+  // spawn road that block is the one the caller stood on (this call
+  // itself already opens the child's window); on the restore road it is
+  // the switching context's last output — this very call's record, the
+  // head of its trajectory, the same block the return program names.
+  const held = read(call)
+  const origin = toRaw !== undefined ? call : held?.parents[0]
+  const writes = enterWrites(image, idOf(saved), origin, registers.tools)
 
   // activations riding the commit (§13): the restored image's mail
   // delivers the moment the process takes the machine, then the fresh
@@ -203,11 +255,18 @@ export const monitorSwitch: Handler = ({ read, scan, registers, args, call }) =>
   // the two roads state themselves apart: a spawn IS a first sight, a
   // restore is a resumption — a live model, restored with no new input,
   // met "the new context's first sight" and re-emitted its whole settled
-  // report instead of resting
+  // report instead of resting. And control never moves mute: the restore
+  // road returns like the return program — the switching context's
+  // parting words ride this result as text, its output block rides as a
+  // TYPED part (the exposure law: retention follows typed references),
+  // and the note hands its token. Measured on a live tape: a base
+  // resumed with a bare note answered the operator that the work its
+  // guest had just returned was still pending.
+  const parting = toRaw === undefined || held === undefined ? "" : textOfBody(held.body).trim()
   const note =
     toRaw !== undefined
-      ? "your saved context resumes where it left; your registers now hold `caller` (the image just saved — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before); with no new input to act on, conclude briefly"
-      : "this reply is the new context's first sight; your registers now hold `caller` (the saved image — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before)"
+      ? `your saved context resumes where it left; the switching context's parting words ride this result as the return value — the source block is ${referenceOf(call)} (write it onward or load it by that token). ${RELAY_LAW} \`caller\` names the image just saved (switch { to: "caller" } goes back) and \`returned\` names the source block`
+      : "this reply is the new context's first sight; return is one law by either road — halt, or switch { to: \"caller\" } — your final turn's words cross to the caller as the return value, so write the COMPLETE result in the turn you finish on. Your registers now hold `caller` (the saved image) and `returned` (the block the caller stood on — load it to read what came before)"
   return {
     content: [
       {
@@ -219,9 +278,88 @@ export const monitorSwitch: Handler = ({ read, scan, registers, args, call }) =>
           note,
         },
       },
+      ...(parting === "" ? [] : [{ kind: "text" as const, text: parting }]),
+      ...(toRaw === undefined ? [] : [{ kind: "block" as const, block: call }]),
     ],
     appends,
     writes,
+  }
+}
+
+/** The attach tool's wire, resident with its handler. Installed beside the
+ * dispatcher — an attached thread runs only where one schedules it. */
+export const ATTACH_TOOL: ToolDefinition = {
+  "name": "attach",
+  "description": "Attach a parallel context — the monitor's service (switch's sibling: switch transfers, attach runs BESIDE you). A fresh context spawns on the declaration with the given input as its first activation, and you keep running — your registers stand untouched, no frame is saved. Issue several in one turn for a fan-out. When the attached context finishes, its complete last output arrives to you as an input naming its thread; you can mail it meanwhile with send to its image. An attached context cannot switch and cannot close the trace.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "system": {
+        "type": "string",
+        "description": "address, name or path of the declaration for the attached context (e.g. disk/routines/research.md)"
+      },
+      "input": {
+        "type": "string",
+        "description": "the task — queued as the attached context's first activation"
+      }
+    },
+    "required": ["system", "input"]
+  }
+}
+
+/** attach (§13; OS/360 ATTACH, 1967 — the parallel road beside switch's
+ * LINK): spawn a context that runs BESIDE the caller. No frame is saved
+ * and no register moves — the caller keeps the machine; the child's image
+ * and its first activation commit, and the dispatcher schedules the new
+ * thread from the tape alone. The child's records wear its spawn tag (the
+ * attach call), because interleaved tape order no longer encodes
+ * attribution. The child's mask is the caller's reach MINUS the transfer
+ * and the terminal: an attached context is a leaf thread — its one tag is
+ * its whole attribution, so it never transfers (no seams could attribute
+ * a transfer inside an interleaved thread), and closing the trace is the
+ * operator's act, never a worker's. Nested attach stays lawful — a new
+ * independent thread, no seam needed. */
+export const monitorAttach: Handler = ({ read, scan, registers, callable, args, call, at }) => {
+  const input = argsOf(args)
+  const systemRaw = typeof input["system"] === "string" ? input["system"] : undefined
+  const task = typeof input["input"] === "string" && input["input"] !== "" ? input["input"] : undefined
+  if (systemRaw === undefined) {
+    return faultOf("attach_target_missing", {
+      expected: "attach { system: declaration, input: the task } spawns a context that runs beside you",
+    })
+  }
+  if (task === undefined) {
+    return faultOf("attach_input_missing", {
+      expected: "input: the attached context's first activation — a thread with no task would idle forever",
+    })
+  }
+  const target = resolve(read, registers, systemRaw, scan)
+  const block = target === undefined ? undefined : read(target)
+  if (target === undefined || block === undefined) {
+    return faultOf("attach_target_unknown", {
+      observed: systemRaw.slice(0, 80),
+      expected: "the address, name or path of a declaration",
+    })
+  }
+  const reach = registers.tools ?? callable
+  const tools = reach?.filter((name) => name !== "switch" && name !== "close")
+  // the spawn EVENT record — per slot, so one bundle attaches several
+  const event = draftOf({ kind: "data", content: [{ kind: "json", value: { attach: { call: call as string, at: at ?? 0 } } }, { kind: "block", block: call }] }, "monitor")
+  const spawn = idOf(event)
+  const image = imageDraft({ system: target, after: call, spawn, ...(tools === undefined ? {} : { tools }) })
+  const activation = draftOf({ kind: "input", content: [{ kind: "text", text: task }], spawn }, "monitor", idOf(image))
+  return {
+    content: [
+      {
+        kind: "json",
+        value: {
+          attached: spawn as string,
+          image: idOf(image) as string,
+          note: `the context runs beside you — keep working, your registers stand untouched and no frame was saved. Its complete last output will arrive as an input naming this thread (${referenceOf(spawn)}); send { to: ${referenceOf(idOf(image))} } mails it meanwhile`,
+        },
+      },
+    ],
+    appends: [event, image, activation],
   }
 }
 
@@ -256,6 +394,7 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   let saved: Hash | undefined
   let lastWord = ""
   for (const { block } of walkWindow(read, chain.tip, after)) {
+    if (contextTagOf(read, block) !== undefined) continue // a parallel thread's record — never this walk's
     if (block.body.kind === "result" && block.body.call === after) {
       const value = recordOfContent(block.body.content) ?? {}
       if (typeof value[SAVED] === "string") saved = value[SAVED] as Hash
@@ -273,6 +412,14 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   // `switched` — so the process table stays a derivation off the tape,
   // never a reading of the volatile registers.
   const idled = imageDraft({ system: registers.system, after: registers.after, spawn: after })
+  // the return speaks the bracketed address-reference notation like
+  // everything else: the note hands the source block's token (the
+  // model's ordinary road — write it onward, load it) and the TYPED
+  // part makes the reference a
+  // durable edge (the exposure law: retention follows typed references,
+  // never trace leads — the json field alone held nothing through
+  // eviction). The json fields stay as the folds' food: the chain names
+  // every frame the monitor moves.
   const delivered = draftOf(
     {
       kind: "input",
@@ -283,10 +430,11 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
             returned: chain.tip as string,
             idled: idOf(idled) as string,
             restored: saved as string,
-            note: "the called context went idle without switching back; the monitor returned control. Its internal trajectory is outside your context; its complete last output rides this input as the return value, and `returned` names the source block. The operator's base document collapses the called context and does not treat that output as your reply: write the complete requested result in this turn, never say it is above, never merely announce completion, and never return a pointer. `caller` names the saved image (switch { to: \"caller\" } re-enters it for further work)",
+            note: `the called context went idle without switching back; the monitor returned control. Its internal trajectory is outside your context; its complete last output rides this input as the return value — the source block is ${referenceOf(chain.tip)} (write it onward or load it by that token). ${RELAY_LAW} \`caller\` names the saved image (switch { to: "caller" } re-enters it for further work)`,
           },
         },
         ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord }]),
+        { kind: "block" as const, block: chain.tip },
       ],
     },
     "monitor",
@@ -294,7 +442,7 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   )
   return {
     appends: [idled, delivered],
-    writes: enterWrites(image, idOf(idled), chain.tip),
+    writes: enterWrites(image, idOf(idled), chain.tip, registers.tools),
   }
 }
 
@@ -356,6 +504,20 @@ export const monitorSend: Handler = ({ read, scan, registers, args }) => {
   if (image === undefined) {
     return faultOf("process_invalid", { observed: target, hint: PROCESS_HINT })
   }
+  // A RUNNING target takes delivery NOW (§13): an attached thread never
+  // switches in, so its mailbox would be a dead letter — the note enters
+  // its queue as a tagged input instead, drawn on its next turn. The
+  // suspended road below stays the historical law.
+  const running = spawnOf(read, image.after, image.spawn)
+  if (running !== undefined && attachedThreads(read, scan()).some((held) => held.spawn === running && !held.ended)) {
+    const delivered = draftOf({ kind: "input", content: [{ kind: "text", text: note }], spawn: running }, "monitor", target)
+    return {
+      content: [
+        { kind: "json", value: { delivered: running as string, note: "the target is running — the note entered its queue and its next turn draws it" } },
+      ],
+      appends: [delivered],
+    }
+  }
   const mailed = imageDraft({ ...image, mail: [...(image.mail ?? []), note] })
   const successor = idOf(mailed)
   const named = parseAddress(to) === undefined
@@ -378,6 +540,76 @@ export const monitorSend: Handler = ({ read, scan, registers, args }) => {
   }
 }
 
+/** THE ATTACHED THREADS' FILING FOLD: every clean attach result files a
+ * thread — its spawn (the attach call, the thread's identity and its
+ * records' tag) and its image; the end-of-task input naming `attached`
+ * retires it. The dispatcher schedules off this, send detects a live
+ * thread to deliver NOW instead of mailing a dead letter, and the server
+ * targets an operator's post the same way — one fold, three readers. */
+export type AttachedThread = Readonly<{ spawn: Hash; image: Hash; ended: boolean }>
+
+export const attachedThreads = (read: BlockReader, scan: Iterable<Hash>): readonly AttachedThread[] => {
+  const threads = new Map<string, { spawn: Hash; image: Hash; ended: boolean }>()
+  for (const hash of scan) {
+    const block = read(hash)
+    if (block === undefined) continue
+    if (block.body.kind === "result") {
+      if (callOf(read, block.body.call, block.body.at ?? 0)?.tool !== "attach") continue
+      const record = recordOfContent(block.body.content) ?? {}
+      const spawn = record["attached"]
+      const image = record["image"]
+      if (typeof spawn !== "string" || typeof image !== "string") continue
+      threads.set(spawn, { spawn: spawn as Hash, image: image as Hash, ended: false })
+    } else if (block.body.kind === "input" && block.provenance === "monitor") {
+      const record = recordOfContent(block.body.content) ?? {}
+      const ended = record["attached"]
+      if (typeof ended !== "string") continue
+      const held = threads.get(ended)
+      if (held !== undefined) held.ended = true
+    }
+  }
+  return [...threads.values()]
+}
+
+/** The attached end-of-task (§13; the dispatcher's domain, exactly where
+ * OS/360 kept end-of-task processing): an attached thread whose context
+ * halted returns BY MESSAGE — no restore, no register move: one input to
+ * the attaching context, wearing ITS tag (absent = base), carrying the
+ * complete last output as the return value under the one relay law. The
+ * thread's image already stands on the tape (images are values, §2.1) —
+ * the record names it `idled`, and `attached` retires the thread in
+ * every fold. */
+export const attachedReturn = (read: BlockReader, chain: Chain, thread: AttachedThread, tip: Block): IdleAct => {
+  const lastWord = textOfBody(tip.body).trim()
+  // the return's target: the ATTACHING context — the tag the attach call
+  // itself wears (absent = base), read through the spawn event record
+  const event = attachEventOf(read, thread.spawn)
+  const callBlock = event === undefined ? undefined : read(event.call)
+  const attacher = callBlock?.body.kind === "output" ? callBlock.body.spawn : undefined
+  const delivered = draftOf(
+    {
+      kind: "input",
+      content: [
+        {
+          kind: "json",
+          value: {
+            returned: tip.id as string,
+            idled: thread.image as string,
+            attached: thread.spawn as string,
+            note: `the attached context ${referenceOf(thread.spawn)} ended; its complete last output rides this input as the return value — the source block is ${referenceOf(tip.id)} (write it onward or load it by that token). ${RELAY_LAW} Its image stands at \`idled\` — switch { to: it } re-enters the thread's trajectory`,
+          },
+        },
+        ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord }]),
+        { kind: "block" as const, block: tip.id },
+      ],
+      ...(attacher === undefined ? {} : { spawn: attacher }),
+    },
+    "monitor",
+    ...(predecessorOf(chain) === undefined ? [] : [predecessorOf(chain) as Hash]),
+  )
+  return { appends: [delivered] }
+}
+
 /** One row of the process table: a context as the operator sees it. */
 export type ProcessRow = Readonly<{
   /** the saved process record — absent for the current context, whose image is the register file */
@@ -386,7 +618,7 @@ export type ProcessRow = Readonly<{
   spawn?: Hash
   /** the declaration it runs on */
   system?: Hash
-  state: "current" | "suspended" | "returned"
+  state: "current" | "running" | "suspended" | "returned"
   mail: number
 }>
 
@@ -411,15 +643,20 @@ export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers:
   // supersedes (the successor inherits the filing), a return files the
   // idler and consumes the caller's frame
   const order = [...scan]
-  const standing = new Map<Hash, "suspended" | "returned">()
+  const standing = new Map<Hash, "running" | "suspended" | "returned">()
   for (const hash of order) {
     const block = read(hash)
     if (block === undefined) continue
     if (block.body.kind === "result") {
       const tool = callOf(read, block.body.call, block.body.at ?? 0)?.tool
-      if (tool !== "switch" && tool !== "send") continue
+      if (tool !== "switch" && tool !== "send" && tool !== "attach") continue
       const record = recordOfContent(block.body.content) ?? {}
-      if (tool === "switch") {
+      if (tool === "attach") {
+        // the parallel road files a RUNNING thread; its end-of-task input
+        // (returned + idled, no restored) turns the same image "returned"
+        const image = record["image"]
+        if (typeof image === "string") standing.set(image as Hash, "running")
+      } else if (tool === "switch") {
         const entered = record["switched"]
         const saved = record[SAVED]
         if (typeof entered === "string") standing.delete(entered as Hash)
@@ -538,6 +775,7 @@ const foldContexts = (read: BlockReader, scan: Iterable<Hash>): ContextFold => {
   for (const hash of scan) {
     const block = read(hash)
     if (block === undefined) continue
+    if (contextTagOf(read, block) !== undefined) continue // tagged records are a parallel thread's — no seam of this stream
     const entered = boundaryOf(read, block)
     if (entered !== undefined) {
       boundaries.set(block.id, entered)
@@ -559,6 +797,7 @@ export const activeContextSpawn = (read: BlockReader, chain: Chain): Hash | unde
   let atTip: Hash | undefined
   let found = false
   for (const frame of walkWindow(read, chain.tip, undefined)) {
+    if (contextTagOf(read, frame.block) !== undefined) continue // a parallel thread's record carries no seam of this stream
     const own = transitionOf(read, frame.block)
     if (own !== undefined) {
       atTip = own.entered.spawn
@@ -578,20 +817,37 @@ export const activeContextSpawn = (read: BlockReader, chain: Chain): Hash | unde
   let current = atTip
   for (const input of chain.inputQueue) {
     const held = read(input)
-    const crossed = held === undefined ? undefined : transitionOf(read, held)
+    if (held === undefined || contextTagOf(read, held) !== undefined) continue
+    const crossed = transitionOf(read, held)
     if (crossed !== undefined) current = crossed.entered.spawn
   }
   return current
 }
 
 /** The addresses compiled for one context. Omitted selector means the
- * runnable context; an empty selector means base. The reverse transition
- * fold skips other contexts without changing the global audit chain. */
+ * runnable context; an empty selector means base. Two roads, the spawn's
+ * own tool the discriminator: an ATTACHED context selects by its tag
+ * alone — order-free, the interleaving law — while a transfer context
+ * walks the reverse transition fold, which skips other contexts (tagged
+ * threads among them) without changing the global audit chain. */
 export const contextRecords = (read: BlockReader, chain: Chain, selector?: Readonly<{ spawn?: Hash }>, after?: Hash): ReadonlySet<Hash> => {
   const target = selector === undefined ? activeContextSpawn(read, chain) : selector.spawn
   const selected = new Set<Hash>()
+  if (target !== undefined && attachSpawn(read, target)) {
+    for (const frame of walkWindow(read, chain.tip, after)) {
+      if (contextTagOf(read, frame.block) !== target) continue
+      selected.add(frame.block.id)
+      for (const input of frame.drawn) selected.add(input)
+    }
+    for (const input of chain.inputQueue) {
+      const held = read(input)
+      if (held !== undefined && contextTagOf(read, held) === target) selected.add(input)
+    }
+    return selected
+  }
   let current = activeContextSpawn(read, { ...chain, inputQueue: [] })
   for (const frame of walkWindow(read, chain.tip, after)) {
+    if (contextTagOf(read, frame.block) !== undefined) continue // a parallel thread's record — never this stream's window
     if (current === target) selected.add(frame.block.id)
     if (frame.block.body.kind === "output") {
       for (const input of [...frame.drawn].reverse()) {
@@ -608,15 +864,19 @@ export const contextRecords = (read: BlockReader, chain: Chain, selector?: Reado
   current = activeContextSpawn(read, { ...chain, inputQueue: [] })
   for (const input of chain.inputQueue) {
     const held = read(input)
-    const crossed = held === undefined ? undefined : transitionOf(read, held)
+    if (held === undefined || contextTagOf(read, held) !== undefined) continue
+    const crossed = transitionOf(read, held)
     if (crossed !== undefined) current = crossed.entered.spawn
     if (current === target) selected.add(input)
   }
   return selected
 }
 
-/** Production's monitor policy over the processor's generic window seam. */
-export const contextWindow: WindowSelector = ({ read, chain, registers }) => contextRecords(read, chain, undefined, registers.after)
+/** Production's monitor policy over the processor's generic window seam:
+ * the dispatcher's `spawn` operand names a parallel thread's context
+ * (the tag road); absent is the untagged stream's runnable context. */
+export const contextWindow: WindowSelector = ({ read, chain, registers, spawn }) =>
+  contextRecords(read, chain, spawn === undefined ? undefined : { spawn }, registers.after)
 
 /**
  * THE BOUNDARIES (§13) — the attribution a view filters by (MVC, 1979:

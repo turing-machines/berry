@@ -5,7 +5,7 @@ import { callsOf, draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { readerOf, tapeEdges } from "../tape/closure.ts"
 import type { WatchableTape } from "../tape/watch.ts"
-import { advanceFold, chainOf, freshFold, unansweredTrap } from "./chain.ts"
+import { advanceFold, chainOf, freshFold, queueSliceOf, unansweredTrap } from "./chain.ts"
 import { compile } from "./compile.ts"
 import { materializeAddressReferences } from "./address-reference.ts"
 import { Loop } from "./loop.ts"
@@ -48,8 +48,17 @@ export class Processor {
    * the composition installed. */
   private readonly loop: Loop
   readonly read: BlockReader
-  /** The register file: volatile processor state, never a derivation. */
-  private registers: Registers
+  /** The second read port (the tape's own order) — the dispatcher's and
+   * every fold's road; handlers get it per call. */
+  readonly scan = (): Iterable<Hash> => this.tape.scan()
+  /** THE REGISTER BANKS (SMT's road: TX-2's sequences, the 6600's barrel —
+   * one execution unit, N architectural register sets): volatile processor
+   * state, never a derivation. Row "" is the base thread — the operator's
+   * own, the row every transfer rewrites; an attached thread holds a row
+   * beside it while it lives. A suspended context is not a row: its image
+   * is a tape record, and a row materializes from it when the dispatcher
+   * first names the thread. */
+  private readonly banks = new Map<string, Registers>()
   /** The fold's checkpoint — erasable by law (§12.2): a fresh fold from
    * zero derives the same chain, and a test pins the two equal. Over
    * an append-only medium the checkpoint never invalidates, so each look
@@ -65,7 +74,7 @@ export class Processor {
     this.table = table
     this.selectWindow = policy.window
     this.read = readerOf(tape)
-    this.registers = { bindings: new Map() }
+    this.banks.set("", { bindings: new Map() })
     this.loop = new Loop(this, policy)
     this.recover()
     // THE TAPE ACTIVATES (§6, §12.5): over a watchable tape the processor
@@ -91,26 +100,58 @@ export class Processor {
     this.inflight?.abort()
   }
 
-  /** Write the register file — the power-on act, a handler's writes, an
+  /** Write a register file — the power-on act, a handler's writes, an
    * idle act's: something the tape already holds (a system record, a
    * disk root) becomes configuration. Not a record, not an instruction:
-   * a register write. */
-  writeRegisters(writes: readonly RegisterWrite[]): void {
-    for (const write of writes) writeRegister(this.registers, write)
+   * a register write. `thread` names the bank row (absent = the base
+   * thread); writing an absent row materializes it. */
+  writeRegisters(writes: readonly RegisterWrite[], thread = ""): void {
+    const row = this.row(thread)
+    for (const write of writes) writeRegister(row, write)
   }
 
-  /** The chain's facts, advanced to the tape's tip, beside the live
-   * registers — every look reads the whole tape's truth, whoever wrote. */
+  /** The row of a thread, materialized on first touch — the bank is
+   * volatile hosting, the tape is the truth it fills from (the
+   * dispatcher's init writes carry the image in). */
+  private row(thread: string): Registers {
+    const held = this.banks.get(thread)
+    if (held !== undefined) return held
+    const fresh: Registers = { bindings: new Map() }
+    this.banks.set(thread, fresh)
+    return fresh
+  }
+
+  /** The chain's facts, advanced to the tape's tip, beside the base
+   * thread's registers — every look reads the whole tape's truth,
+   * whoever wrote. */
   state(): State {
     advanceFold(this.tape, this.read, this.checkpoint)
-    return { chain: chainOf(this.checkpoint), registers: this.registers }
+    return { chain: chainOf(this.checkpoint), registers: this.row("") }
   }
 
-  /** The monitor's projection of the one global trace onto the context that
-   * currently owns the processor. A bare processor selects nothing and its
-   * compiler therefore keeps the canonical contiguous window. */
-  window(state: State): ReadonlySet<Hash> | undefined {
-    return this.selectWindow?.({ read: this.read, ...state })
+  /** A thread's view: the one chain beside that row's registers. */
+  stateOf(thread: string): State {
+    advanceFold(this.tape, this.read, this.checkpoint)
+    return { chain: chainOf(this.checkpoint), registers: this.row(thread) }
+  }
+
+  /** The live rows, base first — what the dispatcher may look at. */
+  threads(): readonly string[] {
+    return [...this.banks.keys()]
+  }
+
+  /** Drop an ended thread's row — volatile cache, never the truth; the
+   * base row never drops. */
+  dropRow(thread: string): void {
+    if (thread !== "") this.banks.delete(thread)
+  }
+
+  /** The monitor's projection of the one global trace onto the context
+   * being stepped — the dispatcher's `spawn` operand names a parallel
+   * thread's context; absent is the untagged stream. A bare processor
+   * selects nothing and its compiler keeps the contiguous window. */
+  window(state: State, spawn?: Hash): ReadonlySet<Hash> | undefined {
+    return this.selectWindow?.({ read: this.read, ...state, ...(spawn === undefined ? {} : { spawn }) })
   }
 
   /** Erase every materialization; the next look refolds from the tape. */
@@ -208,11 +249,13 @@ export class Processor {
   /** One cycle (§4): compile → complete → append; on a trap the handler
    * runs read-only and the step appends its result and drafts and applies
    * its register writes — the step is the one writer of both the tape and
-   * the register file. The loop hands the state it derived: the step never
+   * the register file. The loop hands the state it derived and, under a
+   * dispatcher, the thread's operands: which row, which context tag the
+   * output wears, which queue slice a settled turn draws. The step never
    * chooses, and never re-checks the pending work its one caller just
    * read. */
-  async step(state: State): Promise<void> {
-    const context = compile(this.read, state.chain, state.registers, this.window(state))
+  async step(state: State, run?: Readonly<{ thread?: string; spawn?: Hash; consume?: readonly Hash[] }>): Promise<void> {
+    const context = compile(this.read, state.chain, state.registers, this.window(state, run?.spawn))
     // the turn's lifetime spans the completion AND the handler: the
     // console interrupt reaches whichever is in flight — a discarded
     // completion throws, an interrupted handler pairs its own stated fault
@@ -231,9 +274,9 @@ export class Processor {
       const content = materializeAddressReferences(completion.content, this.read, () => this.tape.scan())
       completion = content === completion.content ? completion : { ...completion, content }
       const settled = completion.stop === "halt" || completion.stop === "trap"
-      const consumed = settled ? state.chain.inputQueue : []
+      const consumed = settled ? (run?.consume ?? queueSliceOf(this.read, state.chain.inputQueue, run?.spawn)) : []
       const leads = state.chain.tip === undefined ? consumed : [state.chain.tip, ...consumed]
-      const outputDraft = draftOf({ kind: "output", completion }, "model", ...leads)
+      const outputDraft = draftOf({ kind: "output", completion, ...(run?.spawn === undefined ? {} : { spawn: run.spawn }) }, "model", ...leads)
       const output = this.commit([outputDraft], { tip: state.chain.tip })[0] as Block
       if (completion.stop !== "trap") return
       const calls = callsOf(completion)
@@ -248,24 +291,24 @@ export class Processor {
       // (§10.5), so they run overlapped — and everything RETIRES in
       // issue order: the pairs commit as one atomic commit in the bundle's
       // own order, the register writes apply slot by slot after them.
-      const registers = this.registers
+      const registers = state.registers
       const callable = Object.keys(this.table).filter(
         (name) => registers.tools === undefined || registers.tools.includes(name),
       )
       const outcomes = await Promise.all(
-        calls.map(async (call): Promise<HandlerOutcome> => {
+        calls.map(async (call, slot): Promise<HandlerOutcome> => {
           const handler = this.table[call.tool]
           if (handler === undefined) return faultOf("tool_unknown", { tool: call.tool, callable })
           if (registers.tools !== undefined && !registers.tools.includes(call.tool)) return faultOf("tool_masked", { tool: call.tool, callable })
           try {
-            return await handler({ read: this.read, scan: () => this.tape.scan(), registers, args: call.args, call: output.id, signal: life.signal })
+            return await handler({ read: this.read, scan: () => this.tape.scan(), registers, callable, args: call.args, call: output.id, at: slot, signal: life.signal })
           } catch (error) {
             return faultOf("tool_failed", { detail: String(error) })
           }
         }),
       )
       this.pairTrap(output, outcomes, 0, { tip: output.id })
-      for (const outcome of outcomes) this.writeRegisters(outcome.writes ?? [])
+      for (const outcome of outcomes) this.writeRegisters(outcome.writes ?? [], run?.thread ?? "")
     } finally {
       if (this.inflight === life) this.inflight = undefined
     }

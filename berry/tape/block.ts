@@ -4,8 +4,10 @@ import { canonicalBytes, isCanonicalAddress, isJsonRecord, addressOf, textOfByte
 /**
  * The record format (§3): four fields, no fifth. A block's id IS its tape
  * address — identity is assigned by the write, never supplied. The medium
- * knows no processes: a record carries no owner, only its place in the
- * graph. Unknown body kinds are inert: the tape reads forward-compatibly.
+ * knows no processes: its own fold reads no owner — the spawn tag a body
+ * may carry is the processor's attribution notation, inert to every
+ * derivation of the medium itself. Unknown body kinds are inert: the tape
+ * reads forward-compatibly.
  */
 
 export type Name = string
@@ -42,9 +44,16 @@ export const callsOf = (completion: Completion): readonly Call[] =>
   completion.calls ?? (completion.call === undefined ? [] : [completion.call])
 
 export type Body =
-  | Readonly<{ kind: "input"; content: Content }> // the world spoke — the activation
+  /** `spawn` on an input or output is the CONTEXT TAG (Tomasulo's tag, the
+   * TLB's ASID): the spawn call of the context the record belongs to —
+   * written when contexts interleave on one tape, because tape order then
+   * no longer encodes attribution. Absent = the untagged stream (the base
+   * context, or a segment the seam law attributes). Additive — old readers
+   * pass it through whole (§3 forward compatibility) — and, like every
+   * typed address a body names, a parent by the closure law. */
+  | Readonly<{ kind: "input"; content: Content; spawn?: Hash }> // the world spoke — the activation
   | Readonly<{ kind: "data"; content: Content }> // stored data — inert until fetched
-  | Readonly<{ kind: "output"; completion: Completion }>
+  | Readonly<{ kind: "output"; completion: Completion; spawn?: Hash }>
   /** `at` names the answered slot of a BUNDLE (absent = 0): additive —
    * old readers pass it through whole (§3 forward compatibility). */
   | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number }>
@@ -90,9 +99,11 @@ const STOPS: readonly string[] = ["halt", "trap", "watchdog", "policy"]
 const wellFormed = (body: { [key: string]: Json }): boolean => {
   switch (body["kind"]) {
     case "input":
+      return isContent(body["content"]) && (body["spawn"] === undefined || isCanonicalAddress(body["spawn"]))
     case "data":
       return isContent(body["content"])
     case "output": {
+      if (body["spawn"] !== undefined && !isCanonicalAddress(body["spawn"])) return false
       const completion = body["completion"]
       if (!isJsonRecord(completion)) return false
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
@@ -165,11 +176,15 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
   }
   switch (body.kind) {
     case "input":
+      pushContent(body.content)
+      push(body.spawn as string | undefined)
+      break
     case "data":
       pushContent(body.content)
       break
     case "output":
       pushContent(body.completion.content)
+      push(body.spawn as string | undefined)
       break
     case "result":
       push(body.call as string)
@@ -275,9 +290,11 @@ export const resultOf = (call: Hash, content: Content, slot?: Readonly<{ at: num
  * expired — the budget's, the window's, the operator's): a watchdog output
  * carrying the fault that states why, standing on the tip it ends and
  * consuming the inputs it answers (the console interrupt's). One composer;
- * three hands may cut a turn, and provenance tells them apart. */
-export const watchdogOf = (content: Content, provenance: Provenance, tip: Hash | undefined, ...consumed: readonly Hash[]): Draft =>
-  draftOf({ kind: "output", completion: { stop: "watchdog", content } }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
+ * three hands may cut a turn, and provenance tells them apart. `spawn`
+ * tags the cut turn's context — a preemption of a parallel thread wears
+ * that thread's tag like any of its outputs. */
+export const watchdogOf = (content: Content, provenance: Provenance, tip: Hash | undefined, consumed: readonly Hash[] = [], spawn?: Hash): Draft =>
+  draftOf({ kind: "output", completion: { stop: "watchdog", content }, ...(spawn === undefined ? {} : { spawn }) }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
 
 /** An address is a function of content alone (§2.1): a draft's identity
  * assigns before it commits — closures and atomic pairs write themselves

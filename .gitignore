@@ -13,3 +13,5 @@ clients/desktop/release/
 # private research and docs stay local
 research/
 docs/
+# a second machine's directory (a federation peer on this host) is machine-lived state too
+.berry-b/

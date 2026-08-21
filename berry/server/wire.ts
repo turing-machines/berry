@@ -63,11 +63,12 @@ export type StateView = Readonly<{
 export type ProcessRow = Readonly<{
   /** the saved process record — absent for the current context, whose image is the register file */
   image?: string
-  /** the switch call this context was spawned to serve; absent for a base context */
+  /** the spawn call this context was spawned to serve (a switch or an attach); absent for a base context */
   spawn?: string
   /** the declaration it runs on */
   system?: string
-  state: "current" | "suspended" | "returned"
+  /** "running" is an attached thread live beside the current context (§13, the dispatcher) */
+  state: "current" | "running" | "suspended" | "returned"
   mail: number
 }>
 

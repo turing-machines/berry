@@ -74,6 +74,19 @@ export const callOf = (read: BlockReader, output: Hash, at: number): Call | unde
   return callsOf(block.body.completion)[at]
 }
 
+/** THE CONTEXT TAG, read once (§3: Tomasulo's tag, the TLB's ASID): the
+ * spawn call a record belongs to — its own `spawn` field on an input or
+ * output, and for a result the tag of the call it answers. Undefined is
+ * the untagged stream: the base context, or a segment the monitor's seam
+ * law attributes. A derivation, never a guess — the writer that
+ * interleaves is the writer that tags. */
+export const contextTagOf = (read: BlockReader, block: Block): Hash | undefined => {
+  if (block.body.kind === "input" || block.body.kind === "output") return block.body.spawn
+  if (block.body.kind !== "result") return undefined
+  const output = read(block.body.call)
+  return output?.body.kind === "output" ? output.body.spawn : undefined
+}
+
 /**
  * The fold's checkpoint: how far the derivation has read and what it
  * holds. Over an append-only medium a checkpoint never invalidates — the
@@ -146,6 +159,18 @@ export const advanceFold = (tape: Pick<Tape, "scan">, read: BlockReader, state: 
     // data and unknown kinds: inert (§3 forward compatibility)
   }
 }
+
+/** A context's slice of the queue, one statement: the pending inputs
+ * whose tag is the context's own — the untagged stream for an untagged
+ * context. The step draws its slice (a settled turn consumes what was
+ * addressed to it, never a parallel thread's mail); the dispatcher hands
+ * each thread its own. On a tape with no tags the untagged slice IS the
+ * whole queue — the historical law unchanged. */
+export const queueSliceOf = (read: BlockReader, queue: readonly Hash[], spawn: Hash | undefined): readonly Hash[] =>
+  queue.filter((id) => {
+    const held = read(id)
+    return held?.body.kind === "input" && held.body.spawn === spawn
+  })
 
 /** THE PREDECESSOR (§2.1): the predecessor a message arrives after — the last queued
  * input, else the chain's tip; nothing on an empty tape. A record is an
