@@ -1,6 +1,6 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Block, Content, Draft } from "../tape/block.ts"
-import { draftOf } from "../tape/block.ts"
+import { draftOf, watchdogOf } from "../tape/block.ts"
 import type { Processor } from "../processor/processor.ts"
 import { predecessorOf, unansweredTrap } from "../processor/chain.ts"
 import { closeDrafts } from "../processor/instructions.ts"
@@ -95,18 +95,12 @@ export class Port {
         return true
       }
       if (!this.processor.runnable(state)) return false
-      const cut = draftOf(
-        {
-          kind: "output",
-          completion: {
-            stop: "watchdog",
-            content: faultOf("operator_interrupt", {
-              hint: "the operator cut this turn; the words it consumed stand drawn on the tape — nothing is lost, and the machine idles until the world writes",
-            }).content,
-          },
-        },
+      const cut = watchdogOf(
+        faultOf("operator_interrupt", {
+          hint: "the operator cut this turn; the words it consumed stand drawn on the tape — nothing is lost, and the machine idles until the world writes",
+        }).content,
         "world",
-        ...(state.chain.tip === undefined ? [] : [state.chain.tip]),
+        state.chain.tip,
         ...state.chain.inputQueue,
       )
       try {

@@ -1,6 +1,6 @@
 import type { Json } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
-import { draftOf } from "../tape/block.ts"
+import { watchdogOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import { cyclesOf, walkWindow } from "./chain.ts"
@@ -101,12 +101,7 @@ export const loopOf = (processor: Processor, policy: Policy = {}): Loop => {
    * external counter expired — the budget's or the window's): a machine-
    * provenance preemption on the tip, consuming nothing. */
   const preempt = (state: State, fault: string, detail: { readonly [key: string]: Json }): void => {
-    const watchdog = draftOf(
-      { kind: "output", completion: { stop: "watchdog", content: faultOf(fault, detail).content } },
-      "processor",
-      ...(state.chain.tip === undefined ? [] : [state.chain.tip]),
-    )
-    processor.commit([watchdog], { tip: state.chain.tip })
+    processor.commit([watchdogOf(faultOf(fault, detail).content, "processor", state.chain.tip)], { tip: state.chain.tip })
   }
 
   /** The page fault's answer (§4 family): the model refused the compiled
@@ -122,7 +117,7 @@ export const loopOf = (processor: Processor, policy: Policy = {}): Loop => {
     // block the next compile will meet — never on material the walk skips
     const walk = [...walkWindow(processor.read, state.chain.tip, state.registers.after)].map((frame) => frame.block.id)
     const half = walk[Math.floor(walk.length / 2)]
-    if (half === undefined || state.chain.tip === undefined) return false // irreducible: the caller backs off
+    if (half === undefined) return false // an empty walk: irreducible, the caller backs off
     preempt(state, "context_overflow", {
       after: half as string,
       hint: "the compiled context exceeded the model's window; the visibility cursor advanced — the window now starts here, the tape keeps everything (a load by address reaches behind the cursor), and bind after moves it further",

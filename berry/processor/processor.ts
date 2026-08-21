@@ -110,10 +110,7 @@ export class Processor {
    * unrepresentable). Committing moves the fold the next look reads.
    */
   commit(drafts: readonly Draft[], expect?: Readonly<{ tip: Hash | undefined }>): readonly Block[] {
-    if (expect !== undefined) {
-      const current = this.state().chain
-      if (current.tip !== expect.tip) throw new WriteConflict()
-    }
+    if (expect !== undefined && this.state().chain.tip !== expect.tip) throw new WriteConflict()
     const committed: Block[] = []
     const written = new Set<string>()
     for (const draft of drafts) {
@@ -143,9 +140,9 @@ export class Processor {
    * alone lays the tip), each slot's appends riding behind its result.
    * The step, recovery and the close share this composer. `from` names
    * the first slot still outstanding (recovery pairs a bundle's tail). */
-  private pairTrap(output: Block, outcomes: readonly HandlerOutcome[], from: number, expect?: Readonly<{ tip: Hash | undefined }>): void {
+  private pairTrap(output: Block, outcomes: readonly HandlerOutcome[], from: number, expect: Readonly<{ tip: Hash | undefined }>): void {
     const drafts: Draft[] = []
-    let lead = expect?.tip ?? output.id
+    let lead = expect.tip ?? output.id
     for (const [slot, outcome] of outcomes.entries()) {
       const at = from + slot
       const result = at === 0 ? resultOf(output.id, outcome.content) : resultOf(output.id, outcome.content, { at, lead })
@@ -160,12 +157,13 @@ export class Processor {
    * answered slots stand and only the tail is outstanding. The pairing law is
    * total: a closed trace heals too. */
   private recover(): void {
-    const dangling = unansweredTrap(this.read, this.state().chain)
+    const chain = this.state().chain
+    const dangling = unansweredTrap(this.read, chain)
     if (dangling === undefined) return
     const diagnostic = faultOf("machine_restarted", {
       hint: "the machine restarted before this call settled; verify any external effect before repeating",
     })
-    this.pairTrap(dangling.output, Array.from({ length: dangling.outstanding }, () => diagnostic), dangling.answered, { tip: this.state().chain.tip })
+    this.pairTrap(dangling.output, Array.from({ length: dangling.outstanding }, () => diagnostic), dangling.answered, { tip: chain.tip })
   }
 
   /** The pending work (§6): queued inputs, or a trap result the model has not yet
@@ -219,8 +217,8 @@ export class Processor {
       const consumed = settled ? state.chain.inputQueue : []
       const leads = state.chain.tip === undefined ? consumed : [state.chain.tip, ...consumed]
       const outputDraft = draftOf({ kind: "output", completion }, "model", ...leads)
-      const [output] = this.commit([outputDraft], { tip: state.chain.tip })
-      if (completion.stop !== "trap" || output === undefined) return
+      const output = this.commit([outputDraft], { tip: state.chain.tip })[0] as Block
+      if (completion.stop !== "trap") return
       const calls = callsOf(completion)
       if (calls.length === 0) {
         // a malformed trap pairs immediately: the pairing law is total, and

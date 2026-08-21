@@ -254,6 +254,14 @@ export const resultOf = (call: Hash, content: Content, slot?: Readonly<{ at: num
     ? draftOf({ kind: "result", call, content }, "processor")
     : draftOf({ kind: "result", call, content, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
 
+/** The machine's own boundary output (§4 watchdog: an external counter
+ * expired — the budget's, the window's, the operator's): a watchdog output
+ * carrying the fault that states why, standing on the tip it ends and
+ * consuming the inputs it answers (the console interrupt's). One composer;
+ * three hands may cut a turn, and provenance tells them apart. */
+export const watchdogOf = (content: Content, provenance: Provenance, tip: Hash | undefined, ...consumed: readonly Hash[]): Draft =>
+  draftOf({ kind: "output", completion: { stop: "watchdog", content } }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
+
 /** An address is a function of content alone (§2.1): a draft's identity
  * assigns before it commits — closures and atomic pairs write themselves
  * ahead of the tape. */

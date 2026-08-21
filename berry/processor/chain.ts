@@ -85,7 +85,7 @@ export type FoldState = {
   /** scan entries already folded — the checkpoint's place in tape order */
   position: number
   tip: Hash | undefined
-  status: "open" | "closed"
+  status: Chain["status"]
   /** the world's undrawn inputs, in arrival order */
   inputQueue: Hash[]
 }

@@ -80,6 +80,6 @@ export const compile = (read: BlockReader, chain: Chain, registers: Registers): 
   return {
     system,
     messages: [...window, ...pending],
-    ...(registers.tools === undefined ? {} : { tools: [...registers.tools] }),
+    ...(mask === undefined ? {} : { tools: mask }),
   }
 }
