@@ -39,6 +39,14 @@ There is exactly one serialization of durable bytes:
   string rules (as in RFC 8785). Writers SHOULD prefer integers.
 - `true`, `false`, `null` as themselves.
 
+These rules ARE the JSON Canonicalization Scheme (JCS, RFC 8785): the
+canonical text of a json value is its JCS serialization, and the RFC's
+appendix vector is a conformance pin. Outside JCS's scope stand the
+machine's own laws: the newline-terminated line framing, the `sha256:`
+address notation in lowercase hex, and the rule that a non-canonical
+notation is not a record — readers validate and hash the bytes as
+written, never re-canonicalize.
+
 A record's identity is the SHA-256 of its canonical bytes. **A second
 framing of durable bytes does not exist**: the log line, the exchanged
 record and the identity all use these exact bytes.

@@ -26,10 +26,46 @@ STOPS = ("halt", "trap", "watchdog", "policy")
 
 # --- the one serializer -------------------------------------------------
 
+def _es_number(value: float) -> str:
+    """The ECMAScript Number-to-String notation, which JCS (RFC 8785)
+    requires: shortest round-trip digits in the ECMAScript fixed/exponent
+    ranges. A native printer silently diverges at the thresholds (repr
+    writes 1e+16 where ECMAScript writes 10000000000000000, 1e-05 where
+    it writes 0.00001, e-07 where it writes e-7) — and one drifted byte
+    is a fork of every address."""
+    if value == 0.0:
+        return "0"  # negative zero serializes as 0
+    if value < 0.0:
+        return "-" + _es_number(-value)
+    if value.is_integer() and value < 1e21:
+        return str(int(value))
+    text = repr(value)  # shortest round-trip digits
+    mantissa, _, exponent = text.partition("e")
+    shift = int(exponent) if exponent else 0
+    intpart, _, frac = mantissa.partition(".")
+    if intpart != "0":
+        digits = intpart + frac
+        n = len(intpart) + shift
+    else:
+        lead = len(frac) - len(frac.lstrip("0"))
+        digits = frac[lead:]
+        n = shift - lead
+    k = len(digits)
+    if k <= n <= 21:
+        return digits + "0" * (n - k)
+    if 0 < n <= 21:
+        return digits[:n] + "." + digits[n:]
+    if -6 < n <= 0:
+        return "0." + "0" * (-n) + digits
+    e = n - 1
+    head = digits[0] + ("." + digits[1:] if k > 1 else "")
+    return head + "e" + ("+" if e >= 0 else "-") + str(abs(e))
+
+
 def canonical(value):
-    """Sorted keys, no whitespace, UTF-8; numbers finite. Byte-identical
-    to the reference serializer (the kit prefers integers; float notation
-    follows the ECMAScript rules per the contract)."""
+    """JCS (RFC 8785): sorted keys by UTF-16 code units, no whitespace,
+    UTF-8; numbers finite in the ECMAScript notation. Byte-identical to
+    the reference serializer — the check pins the RFC's appendix vector."""
     if value is None or value is True or value is False or isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
     if isinstance(value, int):
@@ -37,13 +73,13 @@ def canonical(value):
     if isinstance(value, float):
         if value != value or value in (float("inf"), float("-inf")):
             raise ValueError("canonical: non-finite number")
-        return repr(value)
+        return _es_number(value)
     if isinstance(value, list):
         return "[" + ",".join(canonical(held) for held in value) + "]"
     if isinstance(value, dict):
         return "{" + ",".join(
             json.dumps(key, ensure_ascii=False) + ":" + canonical(value[key])
-            for key in sorted(value)
+            for key in sorted(value, key=lambda name: name.encode("utf-16-be"))
         ) + "}"
     raise ValueError("canonical: not a json value")
 
@@ -309,6 +345,26 @@ def check(kit_dir: str) -> int:
     )
     report("one serializer — every record re-serializes to its own line", stable,
            "a decodable line did not round-trip through the canonical serializer")
+
+    # the serializer is JCS (RFC 8785): the appendix vector and the notation
+    # thresholds pin the exact bytes a foreign printer must write
+    tricky = "€$" + chr(0x0F) + "\n" + "A'B" + '"' + "\\" + "\\" + '"' + "/"
+    vector = {"numbers": [333333333.33333329, 1e30, 4.5, 0.002, 1e-27], "string": tricky, "literals": [None, True, False]}
+    expected = (
+        '{"literals":[null,true,false],"numbers":[333333333.3333333,1e+30,4.5,0.002,1e-27],"string":"€$'
+        + "\\u000f\\nA'B"
+        + '\\"'
+        + "\\\\\\\\"
+        + '\\"'
+        + '/"}'
+    )
+    thresholds = [(1e21, "1e+21"), (1e20, "100000000000000000000"), (1e16, "10000000000000000"),
+                  (1e-6, "0.000001"), (1e-7, "1e-7"), (5e-324, "5e-324"), (-0.0, "0")]
+    jcs = (canonical(vector) == expected
+           and all(canonical(held) == text for held, text in thresholds)
+           and canonical({"！": 1, "\U0001F600": 2}) == '{"\U0001F600":2,"！":1}')
+    report("the serializer is JCS (RFC 8785) — the appendix vector serializes byte-identically", jcs,
+           "the canonical notation diverged from the RFC's")
 
     with open(kit_dir + "/chain.json", "r", encoding="utf-8") as held:
         published_chain = held.read().rstrip("\n")

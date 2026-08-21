@@ -112,6 +112,41 @@ test("§12.3 compilation is byte-identical — the same tip and registers compil
   assert.equal(canonicalText(one as unknown as Json), canonicalText(two as unknown as Json))
 })
 
+test("§12.8 the one serializer is JCS (RFC 8785) — the appendix vector and the notation thresholds serialize byte-identically", () => {
+  // the RFC's appendix vector: chars € $ U+000F LF A ' B " \ \ " /
+  const tricky = "€$" + String.fromCharCode(0x0f) + "\n" + "A'B" + '"' + "\\" + "\\" + '"' + "/"
+  const vector = {
+    numbers: [333333333.33333329, 1e30, 4.5, 0.002, 1e-27],
+    string: tricky,
+    literals: [null, true, false],
+  }
+  const expected =
+    '{"literals":[null,true,false],"numbers":[333333333.3333333,1e+30,4.5,0.002,1e-27],"string":"€$' +
+    "\\u000f\\nA'B" +
+    '\\"' +
+    "\\\\\\\\" +
+    '\\"' +
+    '/"}'
+  assert.equal(canonicalText(vector as unknown as Json), expected)
+  // the ECMAScript notation thresholds — where a foreign implementation's
+  // native float printer silently diverges (a one-byte drift is a fork of
+  // every address)
+  const thresholds: readonly [number, string][] = [
+    [1e21, "1e+21"],
+    [1e20, "100000000000000000000"],
+    [1e16, "10000000000000000"],
+    [1e-6, "0.000001"],
+    [1e-7, "1e-7"],
+    [5e-324, "5e-324"],
+    [0.1 + 0.2, "0.30000000000000004"],
+    [-0, "0"],
+  ]
+  for (const [value, text] of thresholds) assert.equal(canonicalText(value as unknown as Json), text)
+  // key order is UTF-16 code units (JCS §3.2.3): the surrogate pair sorts
+  // before the fullwidth BMP character, where a code-point sort inverts them
+  assert.equal(canonicalText({ "！": 1, "\u{1F600}": 2 } as unknown as Json), '{"\u{1F600}":2,"！":1}')
+})
+
 test("§12.4 one writer — everything but the step and the ports is out of the writing port's reach", () => {
   // observed at the source seam: no derivation module touches the one :=
   const instructions = readFileSync(join(import.meta.dirname, "..", "processor", "instructions.ts"), "utf8")

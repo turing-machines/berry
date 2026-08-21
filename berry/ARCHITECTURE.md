@@ -607,7 +607,11 @@ world's words ride the port's own composer, led by the tape's tip —
 its causal past). The signature is a record like any other — inert on
 the tape, forwardable, verifiable by a program later — never authority:
 admission is the whole proof-moment, and past the endpoint provenance stays
-what the port knew. What a peer may never commit is what nobody may — a
+what the port knew. An attestation rides the same law: a statement over
+a peer's key, signed by another key, is content on a data record,
+verified by the same one reader — a trust ladder is data on the tape the
+day a deployment wants one, while admission stays the roster's, the
+operator's act, and no certificate machinery enters the core. What a peer may never commit is what nobody may — a
 trace record enters only through its own tool call. A PEER'S MESSAGE NAMES
 ITS SENDER: its content leads with `{ peer: <name> }`, written by the
 sender (the bundle commits verbatim) and checked at the endpoint against the
@@ -866,6 +870,21 @@ unbind releases; the register region already shows what stands
 projected, and the §9 economics must count what burns in every window.
 The direction of flow is the law: tape INTO the processor's view —
 never processor state derived back off the tape.
+
+**A named future organ: the anchor.** A record's identity includes its
+parents (§2.1), so the tip is a transitive commitment to the whole tape —
+one hash attests everything behind it. The derived extension, waiting on
+evidence (the first auditor's demand, or a federated dispute over whose
+tape speaks true): an anchor program beside the endpoint that publishes
+the current tip into an independent witness — a peer (federation already
+witnesses every signed root it admits), a transparency log, or an
+RFC 3161 timestamping authority. It closes the one attack tamper-evidence
+cannot answer from inside — the owner rewriting the whole medium and
+rehashing — and gives the trace a legal time without a clock entering the
+processor: the core stays timeless (§12.3), the anchor is the world's act
+at the endpoint, and one anchor covers the tape where a per-record scheme
+pays per line. Zero new atoms: the tip is already derived, the signature
+is already content, the roads are already ports.
 
 **The eviction program stands (Atlas, 1962)** — the medium's compaction
 behind the watermark (§9), run on the monitor's policy and never
