@@ -46,11 +46,43 @@ export const namesOf = (read: BlockReader, registers: Registers): ReadonlyMap<Ha
   return out
 }
 
-export const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
+/** The short address canon (git's road, docker's floor): a model-written
+ * address may abbreviate to a prefix of the digest — with or without the
+ * sha256: notation — and the reader restores it the way wrong hex case
+ * restores (§3): the tape always carries the full address, the tolerance
+ * lives at this one reader. Eight hex is the floor; the window's address
+ * column writes twelve. Expansion walks the tape's order (the optional
+ * `scan`), and a prefix two records share resolves to NOTHING — ambiguity
+ * is never a guess; the caller's diagnostic states the fix. An exact
+ * bound name still wins over an abbreviation: the exact word is the law. */
+export const SHORT_FLOOR = 8
+
+const prefixOf = (value: string): string | undefined => {
+  const met = /^(?:sha256:)?([0-9a-fA-F]+)$/.exec(value)
+  const digest = met?.[1]
+  return digest !== undefined && digest.length >= SHORT_FLOOR && digest.length < 64 ? digest.toLowerCase() : undefined
+}
+
+/** True when a value reads as an abbreviated address — the diagnostics ask. */
+export const looksAbbreviated = (value: string): boolean => prefixOf(value) !== undefined
+
+export const resolve = (read: BlockReader, registers: Registers, value: string, scan?: () => Iterable<Hash>): Hash | undefined => {
   const pinned = parseAddress(value)
   if (pinned !== undefined) return pinned
   const exact = registerOf(registers, value)
   if (exact !== undefined) return exact
+  if (scan !== undefined) {
+    const prefix = prefixOf(value)
+    if (prefix !== undefined) {
+      let found: Hash | undefined
+      for (const held of scan()) {
+        if (!(held as string).slice(7).startsWith(prefix)) continue
+        if (found !== undefined && found !== held) return undefined // two records share the prefix: never a guess
+        found = held
+      }
+      if (found !== undefined) return found
+    }
+  }
   if (!value.includes("/")) return undefined
   const [root, ...restRaw] = value.split("/")
   const rest = restRaw.filter((held) => held !== "")

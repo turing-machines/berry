@@ -284,6 +284,11 @@ def compile_context(records, chain, registers):
             region["processor"]["tools"] = list(registers["tools"])
         system.append([{"kind": "json", "value": region}])
 
+    # the address column: every window message wears its record's short id
+    # (twelve hex of the digest) — the compiled context is addressed memory
+    def column_of(address):
+        return address[len("sha256:"):][:12]
+
     window = []
     cursor = chain.get("tip")
     while cursor is not None:
@@ -295,7 +300,7 @@ def compile_context(records, chain, registers):
         body = block["body"]
         if body.get("kind") == "output":
             completion = body["completion"]
-            message = {"role": "assistant", "stop": completion["stop"], "content": completion["content"]}
+            message = {"id": column_of(cursor), "role": "assistant", "stop": completion["stop"], "content": completion["content"]}
             if completion.get("call") is not None:
                 message["call"] = completion["call"]
             if completion.get("calls") is not None:
@@ -314,11 +319,11 @@ def compile_context(records, chain, registers):
                     drawn.append(parent)
             for parent in reversed(drawn):
                 held = read(parent)
-                window.append({"role": "user", "content": content_of(held["body"]) if held else []})
+                window.append({"id": column_of(parent), "role": "user", "content": content_of(held["body"]) if held else []})
             cursor = nxt
             continue
         if body.get("kind") == "result":
-            message = {"role": "result", "call": body["call"], "content": body["content"]}
+            message = {"id": column_of(cursor), "role": "result", "call": body["call"], "content": body["content"]}
             if body.get("at") is not None:
                 message["at"] = body["at"]
             window.append(message)
@@ -330,7 +335,7 @@ def compile_context(records, chain, registers):
     pending = []
     for held in chain.get("inputQueue", []):
         block = read(held)
-        pending.append({"role": "user", "content": content_of(block["body"]) if block else []})
+        pending.append({"id": column_of(held), "role": "user", "content": content_of(block["body"]) if block else []})
 
     context = {"system": system, "messages": window + pending}
     if registers.get("tools") is not None:

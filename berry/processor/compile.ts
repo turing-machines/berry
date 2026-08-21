@@ -47,6 +47,16 @@ export const compile = (read: BlockReader, chain: Chain, registers: Registers): 
     system.push([{ kind: "json", value: region }] as unknown as Json)
   }
 
+  // THE ADDRESS COLUMN: every window message wears its record's short id
+  // — twelve hex of the digest, the git/docker canon — so the compiled
+  // context reads as ADDRESSED memory (the listing's left margin, the
+  // debugger's address column), not a transcript: any id is an operand
+  // (load it, bind it, hand it to any block-taking tool), and the model
+  // quotes by reference instead of copying. The tape carries only full
+  // addresses; the reader restores the abbreviation (resolve). The
+  // system region stays unstamped — the constant prefix is content alone.
+  const columnOf = (hash: Hash): string => (hash as string).slice(7, 7 + 12)
+
   // the window, rendered newest-first and reversed whole: the inputs an
   // output drew ride behind it so the global reverse restores their order
   const window: Json[] = []
@@ -54,6 +64,7 @@ export const compile = (read: BlockReader, chain: Chain, registers: Registers): 
     const body = block.body
     if (body.kind === "output") {
       window.push({
+        id: columnOf(block.id),
         role: "assistant",
         stop: body.completion.stop,
         content: jsonOfContent(body.completion.content),
@@ -61,10 +72,11 @@ export const compile = (read: BlockReader, chain: Chain, registers: Registers): 
         ...(body.completion.calls === undefined ? {} : { calls: body.completion.calls as unknown as Json }),
       })
       for (const parent of [...drawn].reverse()) {
-        window.push({ role: "user", content: jsonOfContent(contentOf(read, parent)) })
+        window.push({ id: columnOf(parent), role: "user", content: jsonOfContent(contentOf(read, parent)) })
       }
     } else if (body.kind === "result") {
       window.push({
+        id: columnOf(block.id),
         role: "result",
         call: body.call as string,
         content: jsonOfContent(body.content),
@@ -75,7 +87,7 @@ export const compile = (read: BlockReader, chain: Chain, registers: Registers): 
   window.reverse()
 
   // pending inputs enter at the end, oldest first
-  const pending = chain.inputQueue.map((id): Json => ({ role: "user", content: jsonOfContent(contentOf(read, id)) }))
+  const pending = chain.inputQueue.map((id): Json => ({ id: columnOf(id), role: "user", content: jsonOfContent(contentOf(read, id)) }))
 
   return {
     system,

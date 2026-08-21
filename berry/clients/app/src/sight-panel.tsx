@@ -32,10 +32,11 @@ const textOfContent = (content: WireJson): string => {
 /** One compiled message's caption: the role, and the stop or slot when
  * the message carries one. */
 const captionOf = (message: Readonly<{ [key: string]: unknown }>): string => {
+  const id = typeof message["id"] === "string" ? `${message["id"]} · ` : ""
   const role = typeof message["role"] === "string" ? message["role"] : "?"
   const stop = typeof message["stop"] === "string" ? ` · ${message["stop"]}` : ""
   const at = typeof message["at"] === "number" ? ` · slot ${message["at"]}` : ""
-  return `${role}${stop}${at}`
+  return `${id}${role}${stop}${at}`
 }
 
 export const SightPanel = ({ machine, process }: { machine: MachineHandle; process?: string }) => {

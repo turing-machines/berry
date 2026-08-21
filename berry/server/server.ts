@@ -344,7 +344,7 @@ export const serve = (deps: ServerDeps): Server => {
       const written = url.searchParams.get("process")
       let registers = state.registers
       if (written !== null) {
-        const target = resolve(processor.read, state.registers, written)
+        const target = resolve(processor.read, state.registers, written, () => tape.scan())
         const held = target === undefined ? undefined : processor.read(target)
         const image = held === undefined ? undefined : processOf(held.body)
         if (image === undefined) {
@@ -381,7 +381,7 @@ export const serve = (deps: ServerDeps): Server => {
         return
       }
       const state = processor.state()
-      const target = resolve(processor.read, state.registers, to)
+      const target = resolve(processor.read, state.registers, to, () => tape.scan())
       const block = target === undefined ? undefined : processor.read(target)
       const image = block === undefined ? undefined : processOf(block.body)
       if (target === undefined || image === undefined) {

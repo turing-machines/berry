@@ -3,7 +3,7 @@ import type { Body, Content, Draft, Name, Provenance } from "../tape/block.ts"
 import { contentOfBody, draftOf, idOf, resultOf } from "../tape/block.ts"
 import type { Handler, HandlerOutcome } from "./handler.ts"
 import { argsOf, faultOf, operandOf } from "./handler.ts"
-import { resolve } from "./resolve.ts"
+import { looksAbbreviated, resolve } from "./resolve.ts"
 import { isControlRegister } from "./registers.ts"
 import { CLOSE } from "./chain.ts"
 
@@ -51,7 +51,9 @@ const nameUnknown = (value: string, expected: string): HandlerOutcome =>
     expected,
     ...(value.startsWith("/")
       ? { hint: "an absolute filesystem path never resolves — a path walks from a BOUND NAME at its first segment (see your registers region), e.g. disk/workspace/…" }
-      : {}),
+      : looksAbbreviated(value)
+        ? { hint: "an abbreviated address resolves only while its prefix is unique on this tape — write more of the digest, or the full sha256: form" }
+        : {}),
   })
 
 /** The attenuation law (§7), stated once: a mask is instruction names,
@@ -82,7 +84,7 @@ const narrowMask = (value: Json, current: readonly Name[] | undefined): Readonly
 /** bind: write a register — a name to a block address; null unbinds. The
  * step applies the write; the recorded result states it. Narrowing `tools`
  * may never remove `bind` itself: self-lockout is unrepresentable (§7). */
-const bind: Handler = ({ read, registers, args }) => {
+const bind: Handler = ({ read, scan, registers, args }) => {
   const input = argsOf(args)
   const name = input["name"]
   if (typeof name !== "string" || name === "") {
@@ -100,7 +102,7 @@ const bind: Handler = ({ read, registers, args }) => {
   if (typeof value !== "string") {
     return faultOf("bind_value_invalid", { expected: "value: a sha256:… address, or null to unbind", observed: typeof value })
   }
-  const bound = resolve(read, registers, value)
+  const bound = resolve(read, registers, value, scan)
   if (bound === undefined) {
     return nameUnknown(value, "a sha256:… address, a bound name, or a path through a tree (disk/system.md)")
   }
@@ -143,7 +145,7 @@ const mask: Handler = ({ registers, args }) => {
 }
 
 /** load: read a name's block into context. Applies nothing, restores nothing. */
-const load: Handler = ({ read, registers, args }) => {
+const load: Handler = ({ read, scan, registers, args }) => {
   const input = argsOf(args)
   const name = input["name"]
   if (typeof name !== "string") return faultOf("load_name_invalid", { expected: "name: a bound name or a sha256:… address" })
@@ -152,7 +154,7 @@ const load: Handler = ({ read, registers, args }) => {
       hint: "tools is the PSW mask — a list of instruction names, standing in your registers region; it has no address to load",
     })
   }
-  const target = resolve(read, registers, name)
+  const target = resolve(read, registers, name, scan)
   if (target === undefined) {
     if (isControlRegister(name)) {
       return faultOf("register_unset", { register: name, hint: `this control register holds no address; bind ${name} sets it` })

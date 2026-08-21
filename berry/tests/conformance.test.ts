@@ -12,7 +12,7 @@ import type { Draft } from "../tape/block.ts"
 import { draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import { Processor } from "../processor/processor.ts"
 import { WriteConflict, ContextOverflow } from "../processor/exceptions.ts"
-import { namesOf } from "../processor/resolve.ts"
+import { namesOf, resolve } from "../processor/resolve.ts"
 import { reach, readerOf } from "../tape/closure.ts"
 import { foldChain, unansweredTrap } from "../processor/chain.ts"
 import { compile } from "../processor/compile.ts"
@@ -1062,4 +1062,43 @@ test("a compact on the chain's first turn unbinds the cursor — the whole windo
   assert.equal(processor.state().registers.after, undefined)
   const context = canonicalText(compile(processor.read, processor.state().chain, processor.state().registers) as unknown as Json)
   assert.match(context, /"compacted":null/)
+})
+
+test("the short address canon — a unique prefix restores at the reader, ambiguity never guesses, the exact word still wins", () => {
+  const one = `sha256:${"a".repeat(12)}${"1".repeat(52)}` as Hash
+  const two = `sha256:${"a".repeat(12)}${"2".repeat(52)}` as Hash
+  const scan = () => [one, two]
+  const read = () => undefined
+  const registers = { bindings: new Map<string, Hash>() }
+  // a unique prefix restores — with or without the notation, any case
+  assert.equal(resolve(read, registers, `${"a".repeat(12)}1111`, scan), one)
+  assert.equal(resolve(read, registers, `sha256:${"A".repeat(12)}2222`, scan), two)
+  // a shared prefix resolves to NOTHING — never a guess
+  assert.equal(resolve(read, registers, "a".repeat(12), scan), undefined)
+  // below the floor a prefix is not an address
+  assert.equal(resolve(read, registers, "aaaa", scan), undefined)
+  // the exact bound word beats the abbreviation — the exact word is the law
+  registers.bindings.set("aaaaaaaaaaaa1111", two)
+  assert.equal(resolve(read, registers, "aaaaaaaaaaaa1111", scan), two)
+  // no scan, no expansion: the old reader's behavior stands
+  assert.equal(resolve(read, registers, `${"a".repeat(12)}2222`), undefined)
+})
+
+test("the address column — every compiled message wears its record's short id, and the id is an operand", async () => {
+  const stored = draftOf({ kind: "data", content: [{ kind: "text", text: "the reusable note" }] }, "world")
+  const short = (idOf(stored) as string).slice(7, 19)
+  const { tape, processor, port } = fixture([trap("load", { name: short }), say("read it")])
+  port.put("the reusable note")
+  port.deliver("go")
+  await processor.drain()
+  const state = processor.state()
+  const context = compile(processor.read, state.chain, state.registers)
+  for (const message of context.messages) {
+    const held = message as { id?: unknown }
+    assert.match(String(held.id), /^[0-9a-f]{12}$/) // the column stands on every message
+  }
+  // the id was an operand: load by the twelve-hex short resolved the record
+  const results = resultsOf(processor, tape)
+  assert.match(String(results[0]), /the reusable note/)
+  assert.match(String(results[0]), new RegExp(short))
 })

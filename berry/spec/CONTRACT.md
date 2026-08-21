@@ -150,8 +150,13 @@ cleared while standing, and can never lose `bind` — lockout is
 unrepresentable.
 
 **Resolution** (one law): a written address pins; an exact bound name
-(control register or binding) wins next; a name containing `/` resolves its first
-segment and walks tree manifests — late at the root, pinned below.
+(control register or binding) wins next; an ABBREVIATED address — a
+unique digest prefix of eight hex or more, with or without the `sha256:`
+notation — restores at the reader the way wrong hex case restores (the
+tape always carries the full address; a prefix two records share
+resolves to nothing — ambiguity is never a guess); a name containing `/`
+resolves its first segment and walks tree manifests — late at the root,
+pinned below.
 
 **The tree manifest** (frozen convention): a `data` record whose json
 part is `{"tree": {name: address, ...}}`, each address also referenced as a
@@ -169,15 +174,19 @@ registers compile to byte-identical output, always:
    `[{"kind":"json","value":{"processor":{"bindings":{...},"system"?,"model"?,"after"?,"tools"?}}}]`
    with addresses as plain strings.
 2. **The window**: walk from the tip backwards; stop before reading the
-   record `after` names, or at the chain's base. An `output` becomes
-   `{"role":"assistant","stop":s,"content":parts,"call"?,"calls"?}`; the
-   inputs among its parents (in parent order, then reversed) follow as
-   `{"role":"user","content":parts}`; the walk continues through its
-   first output/result parent. A `result` becomes
-   `{"role":"result","call":address,"content":parts,"at"?}` and continues
-   through `parents[0]`. Anything else ends the walk. Reverse the whole
-   window.
-3. **Pending**: each queued input, oldest first, as a user message.
+   record `after` names, or at the chain's base. Every window message
+   carries the ADDRESS COLUMN — `"id"`: the first twelve hex of its own
+   record's digest — so the compiled context is addressed memory, not a
+   transcript. An `output` becomes
+   `{"id":short,"role":"assistant","stop":s,"content":parts,"call"?,"calls"?}`;
+   the inputs among its parents (in parent order, then reversed) follow as
+   `{"id":short,"role":"user","content":parts}`; the walk continues
+   through its first output/result parent. A `result` becomes
+   `{"id":short,"role":"result","call":address,"content":parts,"at"?}`
+   and continues through `parents[0]`. Anything else ends the walk.
+   Reverse the whole window.
+3. **Pending**: each queued input, oldest first, as a user message with
+   its `"id"`.
 4. The context is `{"system":[...],"messages":window+pending,"tools"?}` —
    `tools` present exactly when the mask is set.
 

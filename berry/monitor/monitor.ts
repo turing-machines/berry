@@ -135,7 +135,7 @@ export const SWITCH_TOOL: ToolDefinition = {
  * the target — spawn on a declaration ({system}) with a window starting
  * here, or restore a saved image verbatim ({to}). The pair commits as the
  * new context's first sight, so its content IS the handoff. */
-export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
+export const monitorSwitch: Handler = ({ read, scan, registers, args, call }) => {
   const input = argsOf(args)
   const toRaw = typeof input["to"] === "string" ? input["to"] : undefined
   const systemRaw = typeof input["system"] === "string" ? input["system"] : undefined
@@ -147,7 +147,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   }
 
   // the target image — one resolve, one read, for both roads
-  const target = resolve(read, registers, written)
+  const target = resolve(read, registers, written, scan)
   const block = target === undefined ? undefined : read(target)
   if (target === undefined || block === undefined) {
     return faultOf("switch_target_unknown", {
@@ -334,7 +334,7 @@ export const SEND_TOOL: ToolDefinition = {
  * The successor's address rides the result as a json string, never a
  * typed block part: the result commits before the appends, and a typed
  * edge may only point into the past. */
-export const monitorSend: Handler = ({ read, registers, args }) => {
+export const monitorSend: Handler = ({ read, scan, registers, args }) => {
   const input = argsOf(args)
   const to = typeof input["to"] === "string" ? input["to"] : undefined
   const note = typeof input["input"] === "string" ? input["input"] : undefined
@@ -348,7 +348,7 @@ export const monitorSend: Handler = ({ read, registers, args }) => {
       expected: "input: the note to mail — it delivers as an input when the target is next switched in",
     })
   }
-  const target = resolve(read, registers, to)
+  const target = resolve(read, registers, to, scan)
   const block = target === undefined ? undefined : read(target)
   if (target === undefined || block === undefined) {
     return faultOf("send_target_unknown", { observed: to.slice(0, 80), expected: "the address or name of a saved process record" })

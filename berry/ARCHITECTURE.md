@@ -708,7 +708,17 @@ The fold is written for exactly this world: it reads any tape as untrusted —
 the first output is the base, the trajectory is the chain, a fault closes
 nothing, a non-canonical notation is not a record. The register file projects
 into the context as a mapped region: the model reads the device's registers by
-ordinary fetch — data, never instructions.
+ordinary fetch — data, never instructions. And the window itself is
+ADDRESSED: every compiled message wears its record's short id — the
+address column, the listing's left margin — so the model reads its
+context as memory, not as a transcript: any id is an operand (load it,
+bind it, hand it to any block-taking tool), and quoting is by reference,
+never by copy — the pointer's precision where a copy would drift. The
+machine stamps the column and only the machine: the dialect renders one
+leading `[id]` line per message, and the adapter's reader strips a
+mimicked one from a completion, so the echo class dies at the reader.
+Abbreviation restores at every resolver the way hex case does (§11);
+the system region stays unstamped — the constant prefix is content alone.
 
 ## 9. Economics
 
@@ -764,7 +774,7 @@ free.
 
 | Frozen | Form |
 |---|---|
-| address | `sha256:<64 hex>` — self-describing; hex case irrelevant to the reader |
+| address | `sha256:<64 hex>` — self-describing; hex case irrelevant to the reader, and a unique digest prefix (eight hex or more, with or without the notation) restores at the reader the same way — the tape always carries the full address, ambiguity resolves to nothing |
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the referential closure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape notations `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |

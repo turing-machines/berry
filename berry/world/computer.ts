@@ -1,4 +1,4 @@
-import type { Json } from "../tape/hash.ts"
+import type { Hash, Json } from "../tape/hash.ts"
 import { clipChars, isJsonRecord, textOr } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { idOf, textOfBody } from "../tape/block.ts"
@@ -151,12 +151,13 @@ const PROGRAM_HINT =
  * spawned the same daemon twice off the ids alone). */
 const resolveProgram = (
   read: BlockReader,
+  scan: () => Iterable<Hash>,
   registers: Registers,
   blobs: BlobStore,
   written: string,
 ): Readonly<{ resolved: Readonly<{ program: Program; command: string }> } | { refused: HandlerOutcome }> => {
   const firstLine = (text: string): string => (text.split("\n", 1)[0] ?? "").slice(0, 80)
-  const target = resolve(read, registers, written)
+  const target = resolve(read, registers, written, scan)
   if (target !== undefined) {
     const block = read(target)
     if (block === undefined) return { refused: faultOf("block_unknown", { observed: target }) }
@@ -185,6 +186,7 @@ const resolveProgram = (
  */
 export const readProgramCall = (
   read: BlockReader,
+  scan: () => Iterable<Hash>,
   registers: Registers,
   blobs: BlobStore,
   args: Json,
@@ -194,7 +196,7 @@ export const readProgramCall = (
   const written = operandOf(args, "program")
   if (written === undefined) return { refused: faultOf("program_missing", { expected }) }
   const argv = Array.isArray(input["args"]) ? input["args"].filter((held): held is string => typeof held === "string") : []
-  const road = resolveProgram(read, registers, blobs, written)
+  const road = resolveProgram(read, scan, registers, blobs, written)
   if ("refused" in road) return road
   const launch = launchOf(road.resolved.program)
   if (launch === undefined) {
@@ -226,6 +228,7 @@ export const spawnFailure = (error: unknown): HandlerOutcome =>
  */
 export const materializeFiles = (
   read: BlockReader,
+  scan: () => Iterable<Hash>,
   registers: Registers,
   blobs: BlobStore,
   computer: Computer,
@@ -239,7 +242,7 @@ export const materializeFiles = (
   }
   const placed: string[] = []
   for (const [name, address] of Object.entries(written as { readonly [name: string]: string })) {
-    const target = resolve(read, registers, address)
+    const target = resolve(read, registers, address, scan)
     const block = target === undefined ? undefined : read(target)
     if (target === undefined || block === undefined) {
       return { refused: faultOf("file_unknown", { observed: address.slice(0, 80), expected: "the address or bound name of a bytes descriptor (an attachment)" }) }
@@ -349,13 +352,13 @@ export const computerRun = (
 ): Handler => {
   const budgetMs = deps.budgetMs ?? 120_000
   const inlineLimit = deps.inlineLimit ?? INLINE_LIMIT
-  return async ({ read, registers, args, signal }) => {
-    const request = readProgramCall(read, registers, deps.bytes, args,
+  return async ({ read, scan, registers, args, signal }) => {
+    const request = readProgramCall(read, scan, registers, deps.bytes, args,
       'run { program: address | name | one-line command, args?: ["…"], input?: "fed to stdin" }')
     if ("refused" in request) return request.refused
     // the channel's input side: named payloads commit in the workspace
     // BEFORE the program runs — the tool call already written their paths
-    const committed = materializeFiles(read, registers, deps.bytes, deps.computer, args)
+    const committed = materializeFiles(read, scan, registers, deps.bytes, deps.computer, args)
     if ("refused" in committed) return committed.refused
 
     const started = Date.now()

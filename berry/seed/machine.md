@@ -31,6 +31,18 @@ do not survive power-off — the disk and the tape do.
   way an address walk descends tables: `disk/routines/research.md`
   resolves through manifests.
 
+## addresses
+
+Your window is ADDRESSED memory, not a transcript: every message wears
+its record's id as a leading `[…]` line — twelve hex of its address.
+Any id is an operand: `load` it to read the record whole, `bind` a name
+to it, hand it to any tool that takes a block. Quote by reference, never
+by copy — an id is exact where a copy drifts. An abbreviated address
+resolves when its prefix is unique on the tape (eight hex is the floor);
+the full form is `sha256:<64 hex>`. The machine stamps the id lines —
+never write one yourself: a written one is prose, and the machine
+removes it.
+
 ## instructions
 
 - `bind` — the one write word: bind a name to an address (null unbinds);

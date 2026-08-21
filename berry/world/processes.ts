@@ -369,13 +369,13 @@ export const processSpawn = (
   deps: Readonly<{ computer: Computer; blobs: BlobStore; processes: () => Processes; watchMs?: number }>,
 ): Handler => {
   const watchMs = deps.watchMs ?? 1000
-  return async ({ read, registers, args, call }) => {
-    const request = readProgramCall(read, registers, deps.blobs, args,
+  return async ({ read, scan, registers, args, call }) => {
+    const request = readProgramCall(read, scan, registers, deps.blobs, args,
       'spawn { program: address | name | one-line command, args?: ["…"], input?: "first stdin bytes" } starts a running process')
     if ("refused" in request) return request.refused
     // the channel's input side: named payloads commit in the workspace
     // BEFORE the program starts (materializeFiles — one road with run)
-    const committed = materializeFiles(read, registers, deps.blobs, deps.computer, args)
+    const committed = materializeFiles(read, scan, registers, deps.blobs, deps.computer, args)
     if ("refused" in committed) return committed.refused
     let outcome: LaunchOutcome
     try {
@@ -429,9 +429,9 @@ export const processSpawn = (
 
 /** The shared read of a tool call's process target: a written address or a
  * bound name — the id is a tape address, so the addressing law answers. */
-const targetOf = (read: BlockReader, registers: Registers, args: Readonly<{ [key: string]: Json }>): Hash | undefined => {
+const targetOf = (read: BlockReader, scan: () => Iterable<Hash>, registers: Registers, args: Readonly<{ [key: string]: Json }>): Hash | undefined => {
   const written = typeof args["process"] === "string" ? args["process"] : undefined
-  return written === undefined ? undefined : resolve(read, registers, written)
+  return written === undefined ? undefined : resolve(read, registers, written, scan)
 }
 
 const PROCESS_HINT = "no live process wears this id — spawn one, or read its exit input on the tape"
@@ -464,9 +464,9 @@ export const STDIN_TOOL: ToolDefinition = {
 
 /** stdin: write into a running process — the pipe, not the tape. */
 export const processStdin = (deps: Readonly<{ processes: () => Processes; budgetMs?: number }>): Handler => {
-  return async ({ read, registers, args }) => {
+  return async ({ read, scan, registers, args }) => {
     const input = argsOf(args)
-    const target = targetOf(read, registers, input)
+    const target = targetOf(read, scan, registers, input)
     if (target === undefined) {
       return faultOf("process_unknown", { expected: 'stdin { process: the id the spawn pair stated, input: "bytes", end?: true }' })
     }
@@ -508,9 +508,9 @@ export const STOP_TOOL: ToolDefinition = {
 /** stop: end a running process — TERM to its whole group, KILL after
  * the grace. The ack is the ask; the exit input is the truth. */
 export const processStop = (deps: Readonly<{ processes: () => Processes }>): Handler => {
-  return ({ read, registers, args }) => {
+  return ({ read, scan, registers, args }) => {
     const input = argsOf(args)
-    const target = targetOf(read, registers, input)
+    const target = targetOf(read, scan, registers, input)
     if (target === undefined || !deps.processes().stop(target)) {
       return faultOf("process_unknown", {
         observed: typeof input["process"] === "string" ? input["process"].slice(0, 80) : typeof input["process"],
@@ -629,7 +629,7 @@ export const respawnSessions = async (
   const watchMs = deps.watchMs ?? 1000
   for (const session of outstanding) {
     deps.port.deliver(exitRecord(session.incarnation, { code: null, signal: null }, { note: "the machine powered off; the session did not survive it" }), "process")
-    const request = readProgramCall(deps.read, deps.registers(), deps.blobs, session.args, "respawn replays the spawn tool call's own args")
+    const request = readProgramCall(deps.read, () => deps.tape.scan(), deps.registers(), deps.blobs, session.args, "respawn replays the spawn tool call's own args")
     if ("refused" in request) {
       deps.port.deliver(
         [{ kind: "json", value: { respawn_failed: session.origin as string, ...(recordOfContent(request.refused.content) ?? {}) } }],

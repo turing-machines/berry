@@ -765,3 +765,23 @@ test("web-fetch: refusals state — a scheme outside http(s), a torn wire", asyn
   assert.match(JSON.stringify(torn.content), /fetch_failed/)
   assert.match(JSON.stringify(torn.content), /ENOTFOUND/)
 })
+
+test("the address column rides the wire — one leading [id] line per stamped message, and a mimicked one dies at the reader", () => {
+  const context = {
+    system: [],
+    messages: [
+      { id: "aabbccddeeff", role: "user", content: [{ kind: "text", text: "hello" }] },
+      { id: "112233445566", role: "assistant", stop: "halt", content: [{ kind: "text", text: "hi" }] },
+    ],
+  }
+  const wire = wireMessages(context as never)
+  assert.equal(wire[0]?.["content"], "[aabbccddeeff]\nhello")
+  assert.equal(wire[1]?.["content"], "[112233445566]\nhi")
+  // an unstamped message (an old tape, a foreign compile) rides bare
+  const bare = wireMessages({ system: [], messages: [{ role: "user", content: [{ kind: "text", text: "plain" }] }] } as never)
+  assert.equal(bare[0]?.["content"], "plain")
+  // the machine stamps ids and only the machine: a model-written leading
+  // id-line is mimicry, stripped by the reader before it reaches the tape
+  const echoed = readCompletion(vendorSays({ content: "[aabbccddeeff]\nmy answer" }, "stop"))
+  assert.deepEqual(echoed.content, [{ kind: "text", text: "my answer" }])
+})

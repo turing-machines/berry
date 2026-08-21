@@ -184,7 +184,7 @@ test("send mails a suspended image — the successor commits, the name follows, 
   const home = model.contexts[model.contexts.length - 1]
   const text = canonicalText(home as unknown as Json)
   // canonical notation of a delivered user message: the mail became an input
-  assert.match(text, /"content":\[\{"kind":"text","text":"progress: half done"\}\],"role":"user"/)
+  assert.match(text, /"content":\[\{"kind":"text","text":"progress: half done"\}\],"id":"[0-9a-f]{12}","role":"user"/)
   // exactly one image on the tape carries the mail: the successor; the
   // drained mail never re-saved into any later image
   const mailed: (readonly string[])[] = []
@@ -217,12 +217,12 @@ test("send activates nothing — the mail waits for the target's slice, the mach
   assert.equal(processor.runnable(state), false)
   assert.equal(state.chain.inputQueue.length, 0)
   const before = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
-  assert.ok(!/"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/.test(before)) // not an input yet
+  assert.ok(!/"content":\[\{"kind":"text","text":"for later"\}\],"id":"[0-9a-f]{12}","role":"user"/.test(before)) // not an input yet
   // the world knocks; the worker goes home; the mail delivers at switch-in
   port.deliver("come home")
   await processor.drain()
   const after = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
-  assert.match(after, /"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/)
+  assert.match(after, /"content":\[\{"kind":"text","text":"for later"\}\],"id":"[0-9a-f]{12}","role":"user"/)
 })
 
 test("send states its shape — missing fields, unknown targets and non-process pins refuse with the fix", async () => {

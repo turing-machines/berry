@@ -155,6 +155,27 @@ const visionOf = (content: Json, vision: Vision | undefined): Json[] => {
 
 type WireMessage = { [key: string]: Json }
 
+/** The address column on the wire (§8): the compile stamps each window
+ * message with its record's short id, and the dialect renders it as one
+ * leading `[id]` line — the notation the manual teaches. The machine
+ * stamps ids and only the machine: readCompletion strips a mimicked
+ * leading id-line from a model's own words, so the echo class dies at
+ * the reader instead of polluting the tape. */
+const stampOf = (message: Readonly<{ [key: string]: Json }>): string => (typeof message["id"] === "string" ? `[${message["id"]}]\n` : "")
+
+/** Prefix a message's wire content with its stamp — the plain string
+ * road and the vision-array road through one door. */
+const stamped = (stamp: string, content: Json): Json => {
+  if (stamp === "") return content
+  if (typeof content === "string") return content === "" ? stamp.trimEnd() : stamp + content
+  if (Array.isArray(content)) return [{ type: "text", text: stamp.trimEnd() }, ...content]
+  return content === null ? stamp.trimEnd() : content
+}
+
+/** A model-written leading id-line is not an address — the machine
+ * stamps them; the reader removes the mimicry. */
+const MIMICKED_STAMP = /^\[[0-9a-f]{12}\]\n?/i
+
 /** The dialect caps a call id at 64 characters; a call is a tape address
  * (the decode law writes it sha256:<64 hex>), so the bare digest IS the
  * address inside the cap for a lone call — still assigned by our own tape,
@@ -193,11 +214,12 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
     const eyes = index > live ? vision : undefined
     const role = message["role"]
     if (role === "user") {
-      out.push({ role: "user", content: userContent(message["content"] ?? null, eyes) })
+      out.push({ role: "user", content: stamped(stampOf(message), userContent(message["content"] ?? null, eyes)) })
       pending = undefined
     } else if (role === "assistant") {
       const text = textOfParts(message["content"] ?? null)
-      out.push({ role: "assistant", content: text === "" ? null : text })
+      const spoken = stamped(stampOf(message), text === "" ? null : text)
+      out.push({ role: "assistant", content: spoken === "" ? null : spoken })
       const lone = message["call"]
       const bundle = message["calls"]
       const calls = Array.isArray(bundle)
@@ -224,7 +246,7 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
         }
         const slot = typeof message["at"] === "number" ? message["at"] : pending.served
         pending.served += 1
-        out.push({ role: "tool", tool_call_id: wireCallId(call, slot, bundled), content: text })
+        out.push({ role: "tool", tool_call_id: wireCallId(call, slot, bundled), content: stamped(stampOf(message), text) })
         pending.media.push(...media)
         if (pending.served >= pending.calls.length) {
           if (pending.media.length > 0) out.push({ role: "user", content: pending.media })
@@ -232,7 +254,7 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
         }
       } else {
         // the window begins mid-pair: delivered information, not a wire pair
-        out.push({ role: "user", content: media.length === 0 ? text : [{ type: "text", text }, ...media] })
+        out.push({ role: "user", content: stamped(stampOf(message), media.length === 0 ? text : [{ type: "text", text }, ...media]) })
         pending = undefined
       }
     }
@@ -327,7 +349,8 @@ export const readCompletion = (payload: Json): Completion => {
 
   const content: { kind: "text"; text: string }[] = []
   if (typeof message["content"] === "string" && message["content"] !== "") {
-    content.push({ kind: "text", text: message["content"] })
+    const spoken = message["content"].replace(MIMICKED_STAMP, "")
+    if (spoken !== "") content.push({ kind: "text", text: spoken })
   }
 
   const wireCalls = message["tool_calls"]
