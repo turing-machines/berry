@@ -3,8 +3,12 @@ import type { Completion } from "../tape/block.ts"
 import type { Context } from "../processor/compile.ts"
 
 /**
- * The compute organ (§1): context → completion — the machine's finite
- * control. Designed stochasticity lives in the sampler; its operands
+ * The compute organ (§1): context → completion — in Turing's frame the
+ * machine's FINITE CONTROL (the table that decides what to write and
+ * whether to halt), in von Neumann's frame the CA, the arithmetic organ the
+ * LLM era calls the model (the ALU of this machine, roughly). The loop
+ * that sequences it is the processor's (processor/loop.ts), not this
+ * organ's. Designed stochasticity lives in the sampler; its operands
  * (temperature) are configured at composition from the catalog; the machine's
  * determinism laws are about compilation, never about sampling (§2.3).
  *

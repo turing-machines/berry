@@ -37,13 +37,13 @@ const log = logOf("server")
  * The endpoint (§8): plain JSON HTTP for every read and write, one WebSocket
  * for notifications. Notifications carry no data — a write commits and the client
  * re-reads its endpoints. Nobody steps the machine from here: a port write
- * enqueues, and the tape's own activation drains the loop (processor/loop.ts).
+ * enqueues, and the tape's own activation drains the processor.
  */
 
 export type ServerDeps = Readonly<{
   /** The machine, read: state, busyness, the decoded reader. The endpoint
-   * never steps and never wakes — the loop rides the tape's own append
-   * (processor/loop.ts, `activate`); the endpoint writes through the port. */
+   * never steps and never wakes — the processor takes its look from the
+   * tape's own append by construction; the endpoint writes through the port. */
   processor: Processor
   port: Port
   tape: WatchableTape
@@ -213,8 +213,8 @@ export const serve = (deps: ServerDeps): Server => {
   }
 
   // THE TAPE ACTIVATES the wire too: every committed write notifies the
-  // clients off the append itself — the loop takes its look from the same
-  // write (processor/loop.ts); the endpoint never steps and never wakes
+  // clients off the append itself — the processor takes its look from the
+  // same write by construction; the endpoint never steps and never wakes
   tape.watch((hash) => broadcast({ kind: "tape", tip: hash as string }))
 
   /** THE ATTACHMENT LAW at the endpoint (world/disk.ts), and its second

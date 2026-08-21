@@ -4,8 +4,8 @@ import type { Tape } from "./tape.ts"
 /**
  * The watchable tape: a decorator over any tape (§6, §8). THE TAPE
  * ACTIVATES — a subscription rides the append itself, so nothing needs a
- * second mechanism to learn of a write: the loop takes its look from it
- * (processor/loop.ts, `activate`) and the endpoint notifies its clients
+ * second mechanism to learn of a write: a processor built over it takes
+ * its look from every append, and the endpoint notifies its clients
  * off the same append. The tape itself stays untouched: watching is a
  * reader's concern. A deduplicated append notifies nobody — identical
  * content is not a new write.

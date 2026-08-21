@@ -26,10 +26,16 @@ never atoms of the machine.
   fold, the window walk, the readers over them), the compiler
   (`compile.ts` — tape and registers into the model's context), the trap
   handler ABI (`handler.ts`), the instruction set (`instructions.ts` —
-  bind · mask · load, and the operator's close), the core (`processor.ts`
-  — the arbiter, the step, recovery, the register writes) and the loop
-  (`loop.ts` — policy: the scheduler, the supervisor's slice, the idle
-  hook, the backoff, and the tape's activation)
+  bind · mask · load, and the operator's close), the processor itself
+  (`processor.ts` — the datapath: the arbiter, the step, recovery, the
+  register writes, the tape's activation by construction — composed with
+  its loop), the loop (`loop.ts` — the agent loop: it looks and steps,
+  preempts past the slice, answers the page fault, backs off the carrier,
+  reschedules on a wake; it drives the datapath through its operations
+  alone), the policy (`policy.ts` — the supervisor's decisions installed by
+  the composition: the slice, the idle act, the backoff, the diagnostics tap),
+  the architectural state (`state.ts`) and the exceptions (`exceptions.ts`
+  — the write conflict, the page fault, the interrupt)
 - `monitor/` — the resident software over the processor (§13): the switch
   and send services, the return program, the eviction program — zero
   atoms, state derived from the tape

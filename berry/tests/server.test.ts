@@ -7,7 +7,6 @@ import type { AddressInfo } from "node:net"
 import WebSocket from "ws"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
-import { loopOf } from "../processor/loop.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../tape/watch.ts"
@@ -50,7 +49,6 @@ const fixture = (reel: ConstructorParameters<typeof ScriptedModel>[0], peers: re
   const roster = () => Object.fromEntries(peers.map((name) => [name, {}]))
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel(reel))
-  loopOf(processor).activate(tape)
   const port = new Port(processor)
   const bytes = new MemoryBlobStore()
   /** the computer's input side, captured: what /send placed and as what */
@@ -290,7 +288,6 @@ test("an attachment remounts the workspace as it arrives — the disk register m
       writeFileSync(join(partition, "workspace", ...name.split("/")), held)
     },
   }
-  loopOf(processor).activate(tape)
   const server = serve({ processor, port, tape, bytes, model: "scripted", machineId: "line", computer, disk: partition })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))

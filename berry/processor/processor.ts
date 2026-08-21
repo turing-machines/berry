@@ -4,58 +4,47 @@ import type { Block, Completion, Draft } from "../tape/block.ts"
 import { callsOf, draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { readerOf, tapeEdges } from "../tape/closure.ts"
-import type { Chain } from "./chain.ts"
+import type { WatchableTape } from "../tape/watch.ts"
 import { advanceFold, chainOf, freshFold, unansweredTrap } from "./chain.ts"
 import { compile } from "./compile.ts"
+import { Loop } from "./loop.ts"
+import { TurnAborted, WriteConflict } from "./exceptions.ts"
 import type { Handler, HandlerOutcome } from "./handler.ts"
 import { faultOf } from "./handler.ts"
 import { TRAP_TABLE } from "./instructions.ts"
+import type { Policy } from "./policy.ts"
 import type { Registers, RegisterWrite } from "./registers.ts"
 import { writeRegister } from "./registers.ts"
+import type { State } from "./state.ts"
 import type { Model } from "../model/model.ts"
 
 /**
  * The processor (§5–§7): the machine's core and the one subject — the
- * mechanics. One register file, one chain, one ALU (the model). The
- * registers are the processor's own volatile state — power-on writes
- * them, `bind` re-writes them, power-off loses them; the tape carries
- * content and the chain's facts derive from it. The step is the one
- * appender within a cycle; ports are the only other writers (§12.4).
- * THE TAPE ACTIVATES: a committed write moves the fold, and the next look
- * derives the pending work from it — a hand-written wake does not exist
- * (§12.5). The loop that drives the step is POLICY and lives beside it
- * (processor/loop.ts): the step never chooses, the scheduler never steps
- * (§10.4).
+ * DATAPATH (Patterson–Hennessy: the register file, the memory ports, the
+ * ALU and the path one cycle takes through them), composed here with its
+ * LOOP (processor/loop.ts — the LLM era's agent loop, von Neumann's
+ * sequencing role). One register file, one chain, one ALU (the model —
+ * von Neumann's CA; in Turing's frame the finite control, the table that
+ * decides what to write and whether to halt). The registers are the
+ * processor's own volatile state — power-on writes them, `bind` re-writes
+ * them, power-off loses them; the tape carries content and the chain's
+ * facts derive from it. The step is the one appender within a cycle;
+ * ports are the only other writers (§12.4). THE TAPE ACTIVATES: a
+ * committed write moves the fold, and the loop's next look derives the
+ * pending work from it — a hand-written wake does not exist (§12.5).
+ * Step ⊥ loop (§10.4): the step is mechanics and receives operands; the
+ * loop reads folds; neither chooses beyond what the POLICY
+ * (processor/policy.ts) — the supervisor's slice, idle act and backoff,
+ * installed by the composition — decides at the points of choice.
  */
-
-/** What a look derives and a cycle sees: the chain's facts beside the
- * register file — the architectural state, the operand of every step. */
-export type State = Readonly<{
-  chain: Chain
-  registers: Registers
-}>
-
-export class WriteConflict extends Error {
-  constructor() {
-    super("write conflict — the arbiter chose another writer; re-read the tape")
-  }
-}
-
-/** The page fault of the language processor: the model refused the
- * compiled context as larger than its window. Raised at the vendor
- * boundary — only the model knows its tokenizer — and answered by the
- * loop with the window truncation. */
-export class ContextOverflow extends Error {}
-
-/** The console interrupt's mark: the operator aborted the in-flight
- * completion — the loop discards the turn and re-reads; never a carrier
- * fault, never a backoff. */
-export class TurnAborted extends Error {}
 
 export class Processor {
   private readonly tape: Tape
   private readonly model: Model
   private readonly table: Readonly<{ [tool: string]: Handler }>
+  /** The loop (processor/loop.ts), driving this datapath under the policy
+   * the composition installed. */
+  private readonly loop: Loop
   readonly read: BlockReader
   /** The register file: volatile processor state, never a derivation. */
   private registers: Registers
@@ -68,13 +57,28 @@ export class Processor {
   /** The in-flight completion's lifetime — the console interrupt's handle. */
   private inflight: AbortController | undefined
 
-  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE) {
+  constructor(tape: Tape, model: Model, table: Readonly<{ [tool: string]: Handler }> = TRAP_TABLE, policy: Policy = {}) {
     this.tape = tape
     this.model = model
     this.table = table
     this.read = readerOf(tape)
     this.registers = { bindings: new Map() }
+    this.loop = new Loop(this, policy)
     this.recover()
+    // THE TAPE ACTIVATES (§6, §12.5): over a watchable tape the processor
+    // takes its look from every committed write — deferred a microtask so a
+    // multi-record act commits whole before the loop looks; a drain
+    // that throws reports through the tap. No writer, no route, no
+    // composition remembers to wake the machine: the wire is the
+    // construction. Over a bare tape (a test's, the kit's) the machine is
+    // driven by hand.
+    if ("watch" in tape) {
+      ;(tape as Pick<WatchableTape, "watch">).watch(() => {
+        queueMicrotask(() => {
+          this.drain().catch((error: unknown) => policy.tap?.("drain_failed", { hint: String(error).slice(0, 300) }))
+        })
+      })
+    }
   }
 
   /** The console interrupt's hand: abort the in-flight completion, if
@@ -184,9 +188,9 @@ export class Processor {
 
   /** The endpoint's busyness (§8): a cycle is in flight — the model's pending work,
    * or a trap standing unanswered while its handler runs. The loop never
-   * reads this: the result must come first (runnable), and the scheduler cannot
-   * step a held trap. A live 120s run once drew as an idle machine while
-   * the operator shouted — the client reads busyness through here. */
+   * reads this: the result must come first (runnable), and it cannot step a
+   * held trap. A live 120s run once drew as an idle machine while the operator
+   * shouted — the client reads busyness through here. */
   busy(state: State): boolean {
     return state.chain.status === "open" && (this.runnable(state) || unansweredTrap(this.read, state.chain) !== undefined)
   }
@@ -195,7 +199,8 @@ export class Processor {
    * runs read-only and the step appends its result and drafts and applies
    * its register writes — the step is the one writer of both the tape and
    * the register file. The loop hands the state it derived: the step never
-   * chooses, and never re-checks the pending work its one caller just read. */
+   * chooses, and never re-checks the pending work its one caller just
+   * read. */
   async step(state: State): Promise<void> {
     const context = compile(this.read, state.chain, state.registers)
     // the turn's lifetime spans the completion AND the handler: the
@@ -252,5 +257,13 @@ export class Processor {
     } finally {
       if (this.inflight === life) this.inflight = undefined
     }
+  }
+
+  /** Run the machine until it idles (processor/loop.ts): step while a
+   * cycle is runnable, preempt past the slice, answer the page fault, back
+   * off the carrier, let the idle act act once; a call during a run joins
+   * it and flags one more look. */
+  drain(): Promise<void> {
+    return this.loop.drain()
   }
 }

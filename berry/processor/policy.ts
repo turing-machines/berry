@@ -1,0 +1,60 @@
+import type { Json } from "../tape/hash.ts"
+import type { Draft } from "../tape/block.ts"
+import type { BlockReader } from "../tape/closure.ts"
+import type { Chain } from "./chain.ts"
+import type { Registers, RegisterWrite } from "./registers.ts"
+
+/**
+ * THE POLICY (§6, §13; Hydra 1975: policy apart from mechanism) — the
+ * supervisor's decisions at the processor's points of choice, installed
+ * into the processor by the composition the way OS/360 installed its
+ * vectors and timer values into the machine: the slice (STIMER — how many
+ * cycles a turn may spend before the supervisor preempts it), the idle
+ * act (the end-of-task exit routine — what runs when nothing is runnable),
+ * the backoff (how the machine retries a carrier that failed), the
+ * diagnostics tap (where the faults the tape must not carry are heard).
+ * The MECHANISM stays the processor's: the loop that looks and steps,
+ * the preemption it commits, the page fault it answers by truncating the
+ * window, the wake the tape's append gives it. A processor
+ * with no policy runs on the defaults — a lawful machine with no
+ * supervisor; a test's machine is exactly that.
+ */
+
+/** The idle act (§13; OS/360 end-of-task, 1964): when the loop finds no
+ * pending work, the configured program may rule the idle
+ * unearned and act — the classical exit routine that runs when a program
+ * falls off its end. It derives from what the machine already shows and
+ * returns one commit's worth of drafts and register writes; undefined
+ * is true idle. The machine knows nothing of its reasons. */
+export type IdleAct = Readonly<{ appends: readonly Draft[]; writes?: readonly RegisterWrite[] }>
+export type IdleHook = (view: Readonly<{ read: BlockReader; chain: Chain; registers: Registers }>) => IdleAct | undefined | Promise<IdleAct | undefined>
+
+/** Several idle hooks, one seam: the first that rules the idle
+ * unearned acts; its commit changes what the next look derives, so the
+ * others get their look then. */
+export const idleHooks =
+  (...programs: readonly IdleHook[]): IdleHook =>
+  async (view) => {
+    for (const program of programs) {
+      const act = await program(view)
+      if (act !== undefined) return act
+    }
+    return undefined
+  }
+
+/** The diagnostics tap: what the tape must not carry (transport noise,
+ * irreducible faults, a drain that threw) still reaches the log — the
+ * composition hands a logger here, and may fan it into the transient. */
+export type Tap = (fault: string, detail: { readonly [key: string]: Json }) => void
+
+export type Policy = Readonly<{
+  /** The supervisor's slice (§13, 1964): the most cycles one turn may
+   * spend before the loop preempts it (default 64). */
+  budget?: number
+  /** The idle act — the monitor's, the world's, or none. */
+  idle?: IdleHook
+  tap?: Tap
+  /** The carrier backoff's floor (the legacy failure ladder's redo rung):
+   * doubles to a cap, resets on a served cycle (default 1000 ms). */
+  backoffMs?: number
+}>

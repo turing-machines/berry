@@ -5,7 +5,6 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import { Processor } from "../processor/processor.ts"
-import { loopOf } from "../processor/loop.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
@@ -34,19 +33,17 @@ const fixture = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
   const processor = new Processor(tape, model, TABLE)
-  const loop = loopOf(processor)
   const port = new Port(processor)
-  return { tape, model, processor, loop, port }
+  return { tape, model, processor, port }
 }
 
 /** The production fixture: the monitor's idle hook configured into the loop beside the table. */
 const supervisedFixture = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
-  const processor = new Processor(tape, model, TABLE)
-  const loop = loopOf(processor, { idle: monitorReturn })
+  const processor = new Processor(tape, model, TABLE, { idle: monitorReturn })
   const port = new Port(processor)
-  return { tape, model, processor, loop, port }
+  return { tape, model, processor, port }
 }
 
 /** Machine-provenance return inputs on the tape — the fire's own footprint. */
@@ -63,7 +60,7 @@ const returnsOn = (processor: Processor, tape: MemoryTape): number => {
 
 test("switch spawns a fresh context — the window starts at the call, the handoff is its first sight", async () => {
   // reel: root chats, then spawns; the worker answers in its own window
-  const { processor: m, loop: l, model: mm, port: p } = fixture([
+  const { processor: m, model: mm, port: p } = fixture([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "solve 6*7" }),
     say("42 — solved in a clean window"),
@@ -75,9 +72,9 @@ test("switch spawns a fresh context — the window starts at the call, the hando
     { name: "worker-pin", block: wp },
   ])
   p.deliver("hi")
-  await l.drain()
+  await m.drain()
   p.deliver("spawn the worker")
-  await l.drain()
+  await m.drain()
   // the registers switched: the worker's declaration rules, the window starts at the call
   const registers = m.state().registers
   assert.equal(registers.system, wp)
@@ -97,7 +94,7 @@ test("switch spawns a fresh context — the window starts at the call, the hando
 
 test("switch restores a saved image verbatim and `returned` carries the Wheeler register", async () => {
   const declarationText = "You are the root persona."
-  const { processor, loop, model, port } = fixture([
+  const { processor, model, port } = fixture([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "work" }),
     say("worker done"),
@@ -122,11 +119,11 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
   })
   processor.writeRegisters([{ name: "saved-root", block: savedRoot }])
   port.deliver("hi")
-  await loop.drain()
+  await processor.drain()
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   port.deliver("come home") // the worker's terminal is knocked; it switches back
-  await loop.drain()
+  await processor.drain()
   // after the round trip the root image is back, verbatim
   const registers = processor.state().registers
   assert.equal(registers.system, rootPin)
@@ -146,7 +143,7 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
 })
 
 test("the mask never crosses a switch — attenuation is monotone through the monitor", async () => {
-  const { processor, loop, port } = fixture([
+  const { processor, port } = fixture([
     trap("mask", { tools: ["bind", "mask", "load", "close"] }), // switch masked off
     say("narrowed"),
     trap("switch", { system: "somewhere" }),
@@ -155,16 +152,16 @@ test("the mask never crosses a switch — attenuation is monotone through the mo
   const pin = port.put("declaration")
   processor.writeRegisters([{ name: "system", block: pin }])
   port.deliver("narrow")
-  await loop.drain()
+  await processor.drain()
   port.deliver("try to switch")
-  await loop.drain()
+  await processor.drain()
   const registers = processor.state().registers
   assert.equal(registers.system, pin) // the masked switch switched nothing
   assert.deepEqual(registers.tools, ["bind", "mask", "load", "close"]) // the sandbox held
 })
 
 test("send mails a suspended image — the successor commits, the name follows, and switch-in delivers", async () => {
-  const { tape, processor, loop, model, port } = fixture([
+  const { tape, processor, model, port } = fixture([
     say("hello from root"),
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("send", { to: "caller", input: "progress: half done" }),
@@ -178,9 +175,9 @@ test("send mails a suspended image — the successor commits, the name follows, 
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("hi")
-  await loop.drain()
+  await processor.drain()
   port.deliver("spawn")
-  await loop.drain()
+  await processor.drain()
   // the round trip settled: root is back and the mailed note arrived as an input
   const registers = processor.state().registers
   assert.equal(registers.system, rootPin)
@@ -200,7 +197,7 @@ test("send mails a suspended image — the successor commits, the name follows, 
 })
 
 test("send activates nothing — the mail waits for the target's slice, the machine goes honestly idle", async () => {
-  const { processor, loop, model, port } = fixture([
+  const { processor, model, port } = fixture([
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("send", { to: "caller", input: "for later" }),
     say("noted, still working"),
@@ -214,7 +211,7 @@ test("send activates nothing — the mail waits for the target's slice, the mach
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   // the send acked and the worker halted: nothing outstanding, nothing delivered
   const state = processor.state()
   assert.equal(processor.runnable(state), false)
@@ -223,13 +220,13 @@ test("send activates nothing — the mail waits for the target's slice, the mach
   assert.ok(!/"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/.test(before)) // not an input yet
   // the world knocks; the worker goes home; the mail delivers at switch-in
   port.deliver("come home")
-  await loop.drain()
+  await processor.drain()
   const after = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
   assert.match(after, /"content":\[\{"kind":"text","text":"for later"\}\],"role":"user"/)
 })
 
 test("send states its shape — missing fields, unknown targets and non-process pins refuse with the fix", async () => {
-  const { tape, processor, loop, port } = fixture([
+  const { tape, processor, port } = fixture([
     trap("send", {}),
     trap("send", { to: "caller" }),
     trap("send", { to: "ghost", input: "x" }),
@@ -239,7 +236,7 @@ test("send states its shape — missing fields, unknown targets and non-process 
   const pin = port.put("standing, not a process")
   processor.writeRegisters([{ name: "just-data", block: pin }])
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   const results = resultsOf(processor, tape)
   assert.match(String(results[0]), /send_target_missing/)
   assert.match(String(results[1]), /send_note_missing/)
@@ -256,11 +253,11 @@ test("a raw address pins — send to a written image rebinds nothing and the res
       "world",
     ),
   )
-  const { tape, processor, loop, port } = fixture([trap("send", { to: image as string, input: "pinned note" }), say("ok")])
+  const { tape, processor, port } = fixture([trap("send", { to: image as string, input: "pinned note" }), say("ok")])
   port.put("the program")
   port.put([{ kind: "json", value: { process: { system: declaration as string } } }, { kind: "block", block: declaration }])
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   assert.equal(processor.state().registers.bindings.size, 0) // a pin follows nobody
   const results = resultsOf(processor, tape)
   assert.match(String(results[0]), /"posted":/)
@@ -276,7 +273,7 @@ test("a raw address pins — send to a written image rebinds nothing and the res
 })
 
 test("the monitor's state derives from the tape — a saved process survives power-off", async () => {
-  const { tape, processor, loop, port } = fixture([trap("switch", { system: "worker-pin" }), say("switched")])
+  const { tape, processor, port } = fixture([trap("switch", { system: "worker-pin" }), say("switched")])
   const rootPin = port.put("root declaration")
   const workerPin = port.put("worker declaration")
   processor.writeRegisters([
@@ -284,10 +281,9 @@ test("the monitor's state derives from the tape — a saved process survives pow
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   // power-off: registers die with the machine; the record does not
   const reborn = new Processor(tape, new ScriptedModel([trap("switch", { to: "saved" }), say("restored")]), TABLE)
-  const rebornLoop = loopOf(reborn)
   const rebornPort = new Port(reborn)
   const saved = idOf({
     parents: [rootPin],
@@ -300,14 +296,14 @@ test("the monitor's state derives from the tape — a saved process survives pow
   assert.ok(reborn.read(saved) !== undefined) // the image outlived the power cycle
   reborn.writeRegisters([{ name: "saved", block: saved }])
   rebornPort.deliver("restore the root")
-  await rebornLoop.drain()
+  await reborn.drain()
   assert.equal(reborn.state().registers.system, rootPin) // restored from the tape alone
 })
 
 test("a called context's idle returns to its caller with its last word", async () => {
   // the worker HALTS instead of switching back — the dropped-return class
   // a live eval measured; the monitor's idle hook performs the return
-  const { tape, processor, loop, model, port } = supervisedFixture([
+  const { tape, processor, model, port } = supervisedFixture([
     trap("switch", { system: "worker-pin", input: "work" }),
     say("the answer is 42"),
     say("root heard it"),
@@ -319,7 +315,7 @@ test("a called context's idle returns to its caller with its last word", async (
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   // the caller's frame is back and the way to the idling worker stands
   const registers = processor.state().registers
   assert.equal(registers.system, rootPin)
@@ -336,7 +332,7 @@ test("a called context's idle returns to its caller with its last word", async (
 test("the return unwinds the whole stack — frame by frame to the base", async () => {
   // root spawns outer, outer spawns inner; BOTH drop their return; the
   // monitor pops inner→outer, then outer→root, and the base idles free
-  const { tape, processor, loop, model, port } = supervisedFixture([
+  const { tape, processor, model, port } = supervisedFixture([
     trap("switch", { system: "outer-pin", input: "go deep" }),
     trap("switch", { system: "inner-pin", input: "work" }),
     say("inner says 42"),
@@ -352,7 +348,7 @@ test("the return unwinds the whole stack — frame by frame to the base", async 
     { name: "inner-pin", block: innerPin },
   ])
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   const registers = processor.state().registers
   assert.equal(registers.system, rootPin) // unwound to the base
   assert.equal(returnsOn(processor, tape), 2) // one pop per dropped return
@@ -367,7 +363,7 @@ test("a base context idles freely — a bound caller alone owes no return", asyn
   // the coroutine driver's guard: after a model-issued round trip the
   // root halts with `caller` bound, and the machine goes honestly idle —
   // the discriminator is the birth road, never the register
-  const { tape, processor, loop, port } = supervisedFixture([
+  const { tape, processor, port } = supervisedFixture([
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("switch", { to: "caller" }),
     say("home, idling"),
@@ -379,7 +375,7 @@ test("a base context idles freely — a bound caller alone owes no return", asyn
     { name: "worker-pin", block: workerPin },
   ])
   port.deliver("go")
-  await loop.drain()
+  await processor.drain()
   const registers = processor.state().registers
   assert.equal(registers.system, rootPin)
   assert.ok(registers.bindings.get("caller") !== undefined) // bound, and still idling

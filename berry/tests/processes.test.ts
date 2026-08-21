@@ -8,7 +8,6 @@ import { isJsonRecord } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
-import { loopOf } from "../processor/loop.ts"
 import type { HandlerOutcome } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
@@ -152,7 +151,7 @@ test("the watch's early words flush behind the result — tape order is the stor
   processes = new Processes({ port, blobs })
   try {
     port.deliver("go")
-    await loopOf(processor).drain()
+    await processor.drain()
     await arrives(() => writtenInputs(processor, tape).includes("early"), "the buffered frame")
     const kinds: string[] = []
     for (const hash of tape.scan()) {
@@ -238,7 +237,7 @@ const bootWithSpawn = async (tape: MemoryTape, blobs: MemoryBlobStore, computer:
   const port = new Port(processor)
   processes = new Processes({ port, blobs })
   port.deliver("go")
-  await loopOf(processor).drain()
+  await processor.drain()
   let spawned: Hash | undefined
   for (const hash of tape.scan()) {
     const block = processor.read(hash)

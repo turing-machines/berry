@@ -6,8 +6,7 @@ import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
-import type { IdleHook } from "../processor/loop.ts"
-import { loopOf } from "../processor/loop.ts"
+import type { IdleHook } from "../processor/policy.ts"
 import type { Handler } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { Port } from "../world/port.ts"
@@ -43,10 +42,8 @@ const machine = (
 ) => {
   const tape = new WatchableTape(new MemoryTape())
   const bytes = new MemoryBlobStore()
-  const processor = new Processor(tape, new ScriptedModel(reel), tableOf({ bytes }))
   const hook = idle?.({ bytes })
-  const loop = loopOf(processor, hook === undefined ? {} : { idle: hook })
-  loop.activate(tape)
+  const processor = new Processor(tape, new ScriptedModel(reel), tableOf({ bytes }), hook === undefined ? {} : { idle: hook })
   const port = new Port(processor)
   const placed: { name: string; bytes: Uint8Array }[] = []
   const roster = () => Object.fromEntries(peers.map((name) => [name, {}]))

@@ -308,12 +308,19 @@ exists for no one.
 
 **THE TAPE ACTIVATES:** every write moves the fold the loop's next look derives
 from; a hand-written "wake" call does not exist — there is nothing to forget.
-The activation is the loop's own subscription to the tape (processor/loop.ts,
-`activate`): the loop rides the append, the endpoint notifies its clients off
-the same write and never steps. The loop (policy: when to step) is separate
-from the step (mechanics: one cycle) and lives beside the processor, not in
-it — the budget, the idle hook and the backoff are configured into the loop
-by the composition: the step never chooses, the scheduler never steps. The pending work is a
+A processor built over a watchable tape takes its look from every append by
+construction (processor/processor.ts); the endpoint notifies its clients off
+the same write and never steps. The loop is the processor's own
+(processor/loop.ts — the LLM era's agent loop, von Neumann's sequencing role):
+WHEN to step — separate from the step (mechanics: one cycle), both inside the
+processor, the loop driving the datapath through its operations alone; the
+per-instruction control of the textbook — which signal when, inside one cycle
+— is hardwired in the step's order and microcoded in the compiler. What the
+loop DECIDES at its points of choice is not its own: the supervisor's slice,
+the idle act, the backoff are the POLICY (processor/policy.ts; Hydra 1975,
+policy apart from mechanism), installed into the processor by the composition
+the way OS/360 installed its vectors and timer values. The step never chooses;
+the loop never steps; the policy chooses. The pending work is a
 derivation, never state: each look refolds whether the machine has a runnable cycle —
 queued inputs, or a trap result the model has not yet answered — so power-on
 resumption is simply a fact the first look reads. A closed trace has nothing runnable:
@@ -705,8 +712,9 @@ distance and erasure live behind its watermark.
    truth has nowhere to live. Registers are declared volatile.)
 3. **History is never executed** — the model is called only at the tape's tip;
    replay is a theorem. (A completion on the tape is data forever.)
-4. **Step ⊥ loop** — mechanics receives operands; policy reads folds. (The step
-   never chooses, the scheduler never steps.)
+4. **Step ⊥ loop** — mechanics receives operands; the loop reads folds and
+   consults the policy. (The step never chooses, the loop never steps, the
+   policy is an entity of its own.)
 5. **A trap does not write** — a handler returns content, drafts and register
    writes; the step appends and applies. (Confinement by types: a handler is
    handed only `read`.)

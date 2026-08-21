@@ -10,7 +10,6 @@ import { draftOf, idOf } from "../tape/block.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Processor } from "../processor/processor.ts"
-import { loopOf } from "../processor/loop.ts"
 import { reach } from "../tape/closure.ts"
 import { Port } from "../world/port.ts"
 import { lazyBlobStore } from "../world/disk.ts"
@@ -87,7 +86,6 @@ test("the closure endpoints — a bundle commits whole or not at all; the reach 
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  loopOf(processor).activate(tape)
   const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-fixture" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
@@ -135,7 +133,6 @@ test("the closure endpoint is not a forge — trace records, foreign provenance 
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  loopOf(processor).activate(tape)
   const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-fixture" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
@@ -177,7 +174,6 @@ test("the bundle form refuses a repeated record and a child before its parent �
   const tape = new WatchableTape(new MemoryTape())
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
-  loopOf(processor).activate(tape)
   const server = serve({ processor, port, tape, bytes: new MemoryBlobStore(), model: "scripted", machineId: "line-of-this-fixture" })
   const base = await new Promise<string>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))
@@ -292,7 +288,7 @@ test("a path is a compound name — late at the root, pinned below; a missing se
     port.commit(drafts)
     processor.writeRegisters([{ name: "tree", block: root }])
     port.deliver("go")
-    await loopOf(processor).drain()
+    await processor.drain()
     const results = resultsOf(processor, tape)
     assert.equal(results.length, 2)
     assert.match(String(results[0]), /step one/) // the leaf came back through the path
@@ -333,7 +329,7 @@ test("the exact bound word wins over a walk, and a re-bound root moves every pat
       { name: "tree/ROUTINE.md", block: committedDecoy.id },
     ])
     port.deliver("go")
-    await loopOf(processor).drain()
+    await processor.drain()
     const results = resultsOf(processor, tape)
     assert.match(String(results[0]), /the exact word/) // the literal binding heartbeat the walk
     assert.match(String(results[1]), /step two, revised/) // the path followed the current root

@@ -2,7 +2,7 @@ import { isAbsolute, join, relative, sep } from "node:path"
 import { FileBlobStore, FileTape } from "./adapters/file-storage.ts"
 import type { BlockReader } from "./tape/closure.ts"
 import { Processor } from "./processor/processor.ts"
-import { idleHooks, loopOf } from "./processor/loop.ts"
+import { idleHooks } from "./processor/policy.ts"
 import { Port } from "./world/port.ts"
 import { DISK_REGISTER, WORKSPACE_DIR, mirrorWorkspace, mountDisk, provisionDisk, remounting, lazyBlobStore, cwdFallback } from "./world/disk.ts"
 import { loadDotEnv } from "./infra/env.ts"
@@ -242,24 +242,24 @@ const model = switchboard({ register: () => processor.state().registers.model, r
 // idling returns it to its caller — the pending work along the Wheeler edge (§13)
 // …and a turn a peer's message woke that idles without answering returns
 // to that peer — the same pending work over the federation edge (world/peer.ts)
-processor = new Processor(tape, model, table)
-// the loop (§6): policy beside the core — the supervisor's slice, the
-// idle hooks, the diagnostics tap; the tape's own append pumps it (below)
-const loop = loopOf(processor, {
+// THE POLICY (§6, §13; processor/policy.ts): the supervisor's slice, the
+// idle acts (the monitor's return, the peer's reply) and the diagnostics
+// tap — installed into the processor by the composition, the way OS/360
+// installed its vectors and timer values. The tap fans out: the log hears
+// every fault (a drain that threw at fault level, the rest as warnings) and
+// the transient carries it to whoever watches — a carrier backoff is what
+// the machine is doing now
+processor = new Processor(tape, model, table, {
   budget,
   idle: idleHooks(peerReply(peerDeps), monitorReturn),
-  // the diagnostics tap fans out: the log hears every fault (a drain that
-  // threw at fault level, the rest as warnings) and the transient carries
-  // it to whoever watches — a carrier backoff is what the machine is doing now
   tap: (fault, detail) => {
     ;(fault === "drain_failed" ? log.fault : log.warn)(fault, detail)
     stream.emit({ kind: "fault", fault, detail })
   },
 })
-// THE TAPE ACTIVATES (§6): the loop rides the tape's own append — every
-// committed write, whoever wrote, pumps one look; no route or program
-// remembers to wake the machine
-loop.activate(tape)
+// THE TAPE ACTIVATES (§6): the tape is watchable, so the processor takes
+// its look from every committed write by construction — no route, no
+// program, no line here remembers to wake the machine
 const berryPort = new Port(processor, hostClock)
 processes = new Processes({ port: berryPort, blobs: bytes, inlineLimit, clock: hostClock })
 
@@ -300,7 +300,7 @@ if (respawned > 0) console.log(`respawned ${respawned} running session(s) from t
 
 // power-on continues the outstanding work — recovery results and resumed
 // turns drain without waiting for the first knock on the endpoint
-void loop.drain().catch((error: unknown) => log.fault("drain_failed", { hint: String(error).slice(0, 300) }))
+void processor.drain().catch((error: unknown) => log.fault("drain_failed", { hint: String(error).slice(0, 300) }))
 
 console.log(`peer identity ${identity.name} — knows ${Object.keys(roster()).length} machine(s)`)
 

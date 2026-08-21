@@ -8,7 +8,6 @@ import { isJsonRecord } from "../tape/hash.ts"
 import { draftOf } from "../tape/block.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
-import { loopOf } from "../processor/loop.ts"
 import type { HandlerOutcome } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
@@ -119,7 +118,7 @@ test("run through the machine: echo commits as a pair with the exit fact", async
   const tape = new MemoryTape()
   const processor = new Processor(tape, model, { ...TRAP_TABLE, run: handler })
   new Port(processor).deliver("go")
-  await loopOf(processor).drain()
+  await processor.drain()
   const pairs: string[] = []
   for (const hash of tape.scan()) {
     const block = processor.read(hash)
@@ -503,7 +502,7 @@ test("the workspace refreshes on the look — a daemon's fresh file reads name_u
   mountDisk(processor, port, disk, blobs)
   writeFileSync(join(disk, "fresh.md"), "written by a daemon\n") // behind the machine's back
   port.deliver("show fresh.md")
-  await loopOf(processor).drain()
+  await processor.drain()
   const results: string[] = []
   for (const hash of tape.scan()) {
     const block = processor.read(hash)
@@ -533,7 +532,7 @@ test("the workspace: a program writes a file into the partition and the model lo
   const port = new Port(processor)
   mountDisk(processor, port, disk, blobs)
   port.deliver("go")
-  await loopOf(processor).drain()
+  await processor.drain()
   const results: string[] = []
   for (const hash of tape.scan()) {
     const block = processor.read(hash)
