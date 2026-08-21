@@ -439,7 +439,13 @@ table, a `#!` text, or ONE command line projected as the shell script it
 is; nothing is sniffed, and prose is never guessed into a program. The
 child runs sealed: a neutral manifest at the boundary, an environment
 composed minus every handle the composition itself consumes, its own
-session and process group. The bounded gesture drains to exit under the
+session and process group — and a FILESYSTEM in which the machine's own
+directory does not exist: the tape, the plane, the private key and the
+roster stand behind a mount namespace (bubblewrap), the partition bound
+back in as the program's one window on the machine (a live seat's
+program ran `ls ../..`, copied a payload out of the plane, and stood one
+`cat` from the private half that signs for the machine); a host without
+the seal runs programs unsealed and the diary says so. The bounded gesture drains to exit under the
 one wall-clock budget; large output lands on the plane and the pair
 carries the descriptor. A non-zero exit is a fact, a failed launch is a
 named fault, and group members alive after the exit are stated

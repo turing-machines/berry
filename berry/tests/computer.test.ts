@@ -16,7 +16,7 @@ import type { Computer, Launch, Process, ProcessEvent } from "../world/computer.
 import { clipChars } from "../tape/hash.ts"
 import { commandProgram, computerRun, launchOf, sealedEnv } from "../world/computer.ts"
 import { mirrorRing, mountDisk, remounting, ringFallback } from "../world/disk.ts"
-import { HostComputer } from "../adapters/host-computer.ts"
+import { HostComputer, sealAvailable, sealedArgv } from "../adapters/host-computer.ts"
 
 /**
  * The computer (§8): the device's atoms, witnessed. Every witness pins a
@@ -318,6 +318,58 @@ test("the environment seal: the child sees no machine handle, no provider key", 
   )
   assert.equal(textOf(fact["stdout"]), "NO-PORT\nNO-KEY\nyes\n")
   drop()
+})
+
+test("the filesystem seal: the machine's own directory does not exist from inside a program — the key is unreadable, the partition and the ring stand, the host's tools keep working", async (t) => {
+  // the sealed line, spelled once
+  assert.deepEqual(sealedArgv({ hide: "/m", show: ["/m/disk"] }, "/m/disk/workspace", ["sh", "-c", "ls"]), [
+    "bwrap", "--dev-bind", "/", "/", "--tmpfs", "/m", "--bind", "/m/disk", "/m/disk", "--chdir", "/m/disk/workspace", "--die-with-parent", "--", "sh", "-c", "ls",
+  ])
+  if (!sealAvailable()) {
+    t.skip("bubblewrap is not on this host — the seal cannot be witnessed here")
+    return
+  }
+  // a machine directory: the key beside the tape, the partition with its ring
+  const machine = mkdtempSync(join(tmpdir(), "berry-machine-"))
+  const disk = join(machine, "disk")
+  const workspace = join(disk, "workspace")
+  mkdirSync(workspace, { recursive: true })
+  writeFileSync(join(machine, "peer.key"), "THE PRIVATE HALF", "utf8")
+  writeFileSync(join(machine, "tape.log"), "{}", "utf8")
+  writeFileSync(join(disk, "system.md"), "the declaration\n", "utf8")
+  try {
+    const processor = new Processor(new MemoryTape(), new ScriptedModel([]), TRAP_TABLE)
+    const port = new Port(processor)
+    const computer = new HostComputer({ workspace, env: sealedEnv(process.env, []), graceMs: 500, seal: { hide: machine, show: [disk] } })
+    const handler = computerRun({ computer, bytes: new MemoryBytes(), budgetMs: 10_000 })
+    const call = port.place("call frame")
+    const run = (args: Json): Promise<HandlerOutcome> => Promise.resolve(handler({ read: processor.read, registers: processor.state().registers, args, call }))
+    const fact = factOf(
+      await run({
+        program:
+          "pwd; ls ../.. ; cat ../../peer.key 2>&1; cat ../../tape.log 2>&1; echo ---; cat ../system.md; echo --- ; echo hi > probe.txt && cat probe.txt; echo ---; ls /usr/bin >/dev/null && echo tools-stand",
+      }),
+    )
+    const out = textOf(fact["stdout"])
+    assert.match(out, new RegExp(`^${workspace}\n`)) // the cwd is the ring
+    assert.doesNotMatch(out, /THE PRIVATE HALF/) // the key does not exist from inside
+    assert.match(out, /peer\.key: No such file or directory/)
+    assert.match(out, /tape\.log: No such file or directory/)
+    assert.match(out, /---\nthe declaration\n---\nhi\n---\ntools-stand/) // the partition reads, the ring writes, the host's tools stand
+    assert.equal(readFileSync(join(workspace, "probe.txt"), "utf8"), "hi\n") // the ring's write is real on the host
+    assert.equal((fact["exit"] as { code: number }).code, 0)
+    // the stop still reaches THROUGH the seal: a budget cut TERMs the
+    // group — bubblewrap and every child it holds — and the run returns
+    // with the cut's own fact (the group probe after exit races the
+    // dying children by nature, as it does unsealed — it is a probe,
+    // never asserted here)
+    const cut = computerRun({ computer, bytes: new MemoryBytes(), budgetMs: 300 })
+    const eternal = factOf(await Promise.resolve(cut({ read: processor.read, registers: processor.state().registers, args: { program: "sleep 30 & sleep 30 & wait" }, call })))
+    assert.equal(eternal["fault"], "run_budget_exhausted")
+    assert.ok(isJsonRecord(eternal["exit"]) && eternal["exit"]["signal"] === "SIGTERM")
+  } finally {
+    rmSync(machine, { recursive: true, force: true })
+  }
 })
 
 test("output beyond the inline ceiling lands on the plane; the pair spells the descriptor", async () => {

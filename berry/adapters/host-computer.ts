@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcessByStdio } from "node:child_process"
 import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -35,6 +35,52 @@ const seal = (dir: string): void => {
   }
 }
 
+/**
+ * THE FILESYSTEM SEAL — the legacy's sixth seal ("the workspace beside
+ * the tape, never inside it"), made a wall instead of a distance: a
+ * program's ONE window on the machine is the ring — the partition it
+ * stands in — and the machine's own directory (the tape, the plane, the
+ * private key, the roster) does not exist from inside it. Bought live: a
+ * seat's program ran `ls ../..`, found the plane's keys and copied a
+ * payload out of it — and `peer.key`, the private half that signs for
+ * this machine, stood one `cat` away; `peers.json`, the operator's trust,
+ * one append away. The seal is a mount namespace (bubblewrap): the host
+ * filesystem as it is — the programs' tools, caches and /tmp keep
+ * working — the machine directory replaced by an empty tmpfs, the
+ * partition bound back into place; the child keeps its cwd and its own
+ * process group (the stop still ends the whole tree), and dies with the
+ * machine. What the seal does not do: hide OTHER machines of the same
+ * user on one host (a test setup; in the world one device is one
+ * machine), or cut the network (a program's tools need it).
+ */
+export type FilesystemSeal = Readonly<{ hide: string; show: readonly string[] }>
+
+const BWRAP = "bwrap"
+
+/** The sealed command line, spelled once: bubblewrap around the program. */
+export const sealedArgv = (seal: FilesystemSeal, cwd: string, line: readonly string[]): readonly string[] => [
+  BWRAP,
+  "--dev-bind", "/", "/", // the host as it is, devices included: /dev/null is a program's right
+
+  "--tmpfs", seal.hide,
+  ...seal.show.flatMap((dir) => ["--bind", dir, dir]),
+  "--chdir", cwd,
+  "--die-with-parent",
+  "--",
+  ...line,
+]
+
+/** Whether this host can lay the seal: bubblewrap present and able to
+ * bind the root — a host without it runs programs unsealed, and the
+ * composition says so loudly. */
+export const sealAvailable = (): boolean => {
+  try {
+    return spawnSync(BWRAP, ["--dev-bind", "/", "/", "--", "sh", "-c", "echo x > /dev/null"], { stdio: "ignore", timeout: 5000 }).status === 0
+  } catch {
+    return false
+  }
+}
+
 /** The one shaping of a launch errno, whichever road it took. */
 const shaped = (error: NodeJS.ErrnoException): Error =>
   new Error(`${error.code ?? "ERROR"}: ${String(error.message).slice(0, 200)}`)
@@ -61,6 +107,8 @@ export class HostComputer implements Computer {
    * environment, never this process's own (composed via sealedEnv). */
   private readonly env: Readonly<{ [name: string]: string }>
   private readonly graceMs: number
+  /** The filesystem seal, when the host can lay it. */
+  private readonly seal: FilesystemSeal | undefined
   /** A copy lives exactly as long as a process runs it — plumbing with a
    * lifetime, so the workspace never accumulates dead `.run/` droppings.
    * The count covers concurrent spawns of one content-addressed program:
@@ -69,10 +117,11 @@ export class HostComputer implements Computer {
   /** Uniquifies the atomic materialization's temporary sibling. */
   private spawnSeq = 0
 
-  constructor(config: Readonly<{ workspace: string; env: Readonly<{ [name: string]: string }>; graceMs?: number }>) {
+  constructor(config: Readonly<{ workspace: string; env: Readonly<{ [name: string]: string }>; graceMs?: number; seal?: FilesystemSeal }>) {
     this.workspace = resolve(config.workspace)
     this.env = config.env
     this.graceMs = config.graceMs ?? DEFAULT_GRACE_MS
+    this.seal = config.seal
   }
 
   async spawn(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process> {
@@ -106,7 +155,10 @@ export class HostComputer implements Computer {
       // and its password prompt surfaced in the OPERATOR's terminal); and
       // the child leads its own process group, so the stop ends the WHOLE
       // tree instead of orphaning grandchildren as escapees
-      child = spawn(argv[0] as string, [...argv.slice(1), ...args], {
+      // the filesystem seal wraps the whole line: the program, its args
+      const line = [...argv, ...args]
+      const exec = this.seal === undefined ? line : sealedArgv(this.seal, this.workspace, line)
+      child = spawn(exec[0] as string, exec.slice(1), {
         cwd: this.workspace,
         stdio: ["pipe", "pipe", "pipe"],
         env: this.env,

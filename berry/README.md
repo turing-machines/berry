@@ -77,6 +77,18 @@ the capability is a service the composition seats by name (the first:
 `web-search` over Serper, keyed by `SERPER_API_KEY`) — a definition
 without its capability is not projected, and the diary says why.
 
+## The computer's seals
+
+A program runs sealed: an empty manifest at the boundary, an environment
+minus every handle the machine itself consumes, its own session and
+process group, and — through bubblewrap — a filesystem in which the
+machine's own directory (tape, plane, private key, roster) does not
+exist; the partition is bound back in as the program's one window, the
+host's tools and caches stay as they are. `apt install bubblewrap` (or
+a `bwrap` on PATH); without it the machine starts, runs programs
+unsealed and says so in the diary; `BERRY_SEAL=off` refuses the seal
+knowingly.
+
 ## Closures
 
 The unit of exchange is the closure (§8): a message is a closure with one

@@ -19,7 +19,7 @@ import { WEB_SEARCH_WIRE, serperSearch } from "./adapters/serper.ts"
 import { INLINE_LIMIT, RUN_WIRE, computerRun, sealedEnv } from "./world/computer.ts"
 import { WEB_FETCH_WIRE, webFetch } from "./adapters/web-fetch.ts"
 import { Processes, SPAWN_WIRE, STDIN_WIRE, STOP_WIRE, processSpawn, processStdin, processStop, reviveSessions } from "./world/processes.ts"
-import { HostComputer } from "./adapters/host-computer.ts"
+import { HostComputer, sealAvailable } from "./adapters/host-computer.ts"
 import type { Handler } from "./processor/instructions.ts"
 import { TRAP_TABLE } from "./processor/instructions.ts"
 import { logOf } from "./infra/log.ts"
@@ -57,6 +57,9 @@ const log = logOf("berry")
  *                 byte plane as a descriptor (default: 65536)
  *   BERRY_SPAWN_WATCH_MS  launch watch before a spawn pair settles (default: 1000)
  *   BERRY_BLOB_MAX  the most bytes one poured payload may carry (default: 1 GiB)
+ *   BERRY_SEAL    off refuses the filesystem seal knowingly (default: sealed
+ *                 through bubblewrap when the host has it; a host without
+ *                 it runs programs unsealed and the diary says so)
  */
 
 loadDotEnv(join(import.meta.dirname, "..", ".env"))
@@ -118,7 +121,15 @@ const ringPath =
     ? [DISK_REGISTER, ...ringRelative.split(sep)].join("/")
     : undefined
 const consumed = [...new Set([...catalog.providers.values()].map((held) => held.authEnv)), "SERPER_API_KEY"]
-const computer = new HostComputer({ workspace, env: sealedEnv(process.env, consumed), graceMs })
+// THE FILESYSTEM SEAL (adapters/host-computer.ts): the machine's own
+// directory — tape, plane, private key, roster — does not exist from
+// inside a program; the ring is its one window. Bubblewrap when the host
+// has it; otherwise the diary shouts and programs run unsealed — the
+// operator's choice, never a silent one
+const sealWanted = process.env["BERRY_SEAL"] !== "off"
+const seal = sealWanted && sealAvailable() ? { hide: dir, show: [...new Set([diskDir, workspace])] } : undefined
+if (sealWanted && seal === undefined) log.warn("ring_unsealed", { hint: "bubblewrap (bwrap) is not on this host — a program can read the machine's own directory, its private key included; install bubblewrap" })
+const computer = new HostComputer({ workspace, env: sealedEnv(process.env, consumed), graceMs, ...(seal === undefined ? {} : { seal }) })
 // the session manager seats after the port stands; the gestures reach it
 // through the closure, first called long after both exist
 let processes: Processes
