@@ -19,7 +19,9 @@ import hashlib
 import re
 import sys
 
-ADDRESS = re.compile(r"^sha256:[0-9a-f]{64}$")
+# \Z, never $: Python's $ also matches before a trailing newline, and a
+# newline-tailed address must not read as an address (the reference refuses)
+ADDRESS = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 PROVENANCES = ("model", "processor", "monitor", "world", "process")
 STOPS = ("halt", "trap", "watchdog", "policy")
 
@@ -90,6 +92,12 @@ def address_of(data: bytes) -> str:
 
 # --- the record grammar -------------------------------------------------
 
+def _is_number(value) -> bool:
+    """A json number as the reference reads it: bool is a json literal,
+    never a number (Python's bool subclasses int; JS typeof disagrees)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def is_content(value):
     if not isinstance(value, list):
         return False
@@ -124,26 +132,28 @@ def well_formed(body):
             return False
         if not is_content(completion.get("content")):
             return False
-        call = completion.get("call")
-        if call is not None and not (isinstance(call, dict) and isinstance(call.get("tool"), str)):
-            return False
-        calls = completion.get("calls")
-        return calls is None or (
-            isinstance(calls, list) and all(isinstance(held, dict) and isinstance(held.get("tool"), str) for held in calls)
-        )
+        # present-and-null is not absent: the reference refuses "call": null
+        if "call" in completion:
+            call = completion["call"]
+            if not (isinstance(call, dict) and isinstance(call.get("tool"), str)):
+                return False
+        if "calls" in completion:
+            calls = completion["calls"]
+            if not (isinstance(calls, list) and all(isinstance(held, dict) and isinstance(held.get("tool"), str) for held in calls)):
+                return False
+        return True
     if kind == "result":
         held = body.get("call")
-        at = body.get("at")
         return (
             isinstance(held, str) and bool(ADDRESS.match(held)) and is_content(body.get("content"))
-            and (at is None or isinstance(at, (int, float)))
+            and ("at" not in body or _is_number(body["at"]))
         )
     if kind == "bytes":
         blob = body.get("blob")
         return (
             isinstance(blob, str) and bool(ADDRESS.match(blob))
             and isinstance(body.get("mediaType"), str)
-            and isinstance(body.get("size"), (int, float))
+            and _is_number(body.get("size"))
         )
     return True  # unknown kinds are inert
 
@@ -191,7 +201,11 @@ def read_tape(path: str):
                 continue
             record_id = address_of(raw)
             order.append((record_id, raw))
-            decoded = decode(record_id, raw.decode("utf-8", errors="replace"))
+            try:
+                line = raw.decode("utf-8")  # strict: bytes that are not UTF-8 are not a record
+            except UnicodeDecodeError:
+                continue
+            decoded = decode(record_id, line)
             if decoded is not None:
                 records[record_id] = decoded
     return order, records
@@ -365,6 +379,23 @@ def check(kit_dir: str) -> int:
            and canonical({"！": 1, "\U0001F600": 2}) == '{"\U0001F600":2,"！":1}')
     report("the serializer is JCS (RFC 8785) — the appendix vector serializes byte-identically", jcs,
            "the canonical notation diverged from the RFC's")
+
+    # the record grammar's refusals, pinned against the reference: JSON null
+    # where a field is optional, a boolean where a number is, a newline
+    # riding inside an address — each is NOT a record there, so it must not
+    # be one here (a record that decodes on one side alone forks the fold)
+    zeros = "sha256:" + "0" * 64
+    refused = [
+        '{"body":{"kind":"output","completion":{"call":null,"content":[],"stop":"halt"}},"parents":[],"provenance":"model"}',
+        '{"body":{"kind":"output","completion":{"calls":null,"content":[],"stop":"halt"}},"parents":[],"provenance":"model"}',
+        '{"body":{"at":true,"call":"' + zeros + '","content":[],"kind":"result"},"parents":[],"provenance":"processor"}',
+        '{"body":{"blob":"' + zeros + '","kind":"bytes","mediaType":"text/plain","size":true},"parents":[],"provenance":"world"}',
+        '{"body":{"content":[],"kind":"input"},"parents":["' + zeros + '\\n"],"provenance":"world"}',
+    ]
+    admitted = '{"body":{"kind":"output","completion":{"content":[],"stop":"halt"}},"parents":[],"provenance":"model"}'
+    grammar = all(decode(zeros, line) is None for line in refused) and decode(zeros, admitted) is not None
+    report("the record grammar — null, boolean-as-number and a newline-tailed address are not records", grammar,
+           "a line the reference refuses decoded here (or the control line did not)")
 
     with open(kit_dir + "/chain.json", "r", encoding="utf-8") as held:
         published_chain = held.read().rstrip("\n")

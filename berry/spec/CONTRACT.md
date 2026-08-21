@@ -59,8 +59,8 @@ record and the identity all use these exact bytes.
 
 - `parents` — addresses, all canonical. `parents[0]` is the trace edge
   for chain records; the rest are data edges.
-- `provenance` — one of `model | machine | world | process`: who
-  authored the record. It is a record of what the admitting port knew,
+- `provenance` — one of `model | processor | monitor | world | process`:
+  who authored the record. It is a record of what the admitting port knew,
   never a proof; no reader treats it as authority.
 - The **id is not a field**: it is the hash of the record's bytes.
 - **Extension is additive**: readers ignore unknown envelope fields; a
@@ -85,13 +85,16 @@ Content is an array of parts: `{"kind":"text","text":s}` ·
 | `input` | `{kind, content}` | the world spoke — the activation |
 | `data` | `{kind, content}` | stored data — inert until fetched, queues nowhere |
 | `output` | `{kind, completion}` | the model spoke |
-| `result` | `{kind, call: address, content}` | a trap's answer, paired through `call` |
+| `result` | `{kind, call: address, content, at?: number}` | a trap's answer, paired through `call`; `at` names the answered slot of a bundle (absent = 0) |
 | `bytes` | `{kind, blob: address, mediaType: string, size: number}` | a byte-blob store descriptor |
 
 A completion is `{"stop": s, "content": parts, "call"?: {"tool": name,
-"args": json}}` with `stop` one of `halt | trap | watchdog | policy`
-(§8). A record whose body fails this grammar is not a record; a record
-with an unknown `kind` is a record and is inert.
+"args": json}, "calls"?: [{"tool", "args"}, ...]}` with `stop` one of
+`halt | trap | watchdog | policy` (§8). The bundle notation: arity one
+writes `call`, arity above one writes `calls`, and issue order is the
+law — results answer slots by `at`; one reader merges the two notations,
+no consumer branches on them. A record whose body fails this grammar is
+not a record; a record with an unknown `kind` is a record and is inert.
 
 ## 5. The tape
 
@@ -123,8 +126,8 @@ against junk, holes and forks:
    tip. Anything else is inert.
 4. When an `output` extends, all of its parents are marked consumed —
    only an output draws inputs into the turn.
-5. When a `result` extends and its `call` names an output whose
-   completion calls the tool `close`, the trace is terminal
+5. When a `result` extends and slot `at` (absent = 0) of the bundle its
+   `call` declares calls the tool `close`, the trace is terminal
    (`status: "closed"`) — unless the result's first json part carries a
    `fault` key: a fault states, it closes nothing.
 6. The queue is the inputs not consumed, in tape order.
@@ -163,15 +166,15 @@ registers compile to byte-identical output, always:
 1. **Standing part**: if `system` is pinned, its record's content (as
    parts, verbatim). Then, if any register is set or any binding stands,
    one region part:
-   `[{"kind":"json","value":{"machine":{"bindings":{...},"system"?,"model"?,"after"?,"tools"?}}}]`
+   `[{"kind":"json","value":{"processor":{"bindings":{...},"system"?,"model"?,"after"?,"tools"?}}}]`
    with addresses as plain strings.
 2. **The window**: walk from the tip backwards; stop before reading the
    record `after` names, or at the chain's base. An `output` becomes
-   `{"role":"assistant","stop":s,"content":parts,"call"?}`; the inputs
-   among its parents (in parent order, then reversed) follow as
+   `{"role":"assistant","stop":s,"content":parts,"call"?,"calls"?}`; the
+   inputs among its parents (in parent order, then reversed) follow as
    `{"role":"user","content":parts}`; the walk continues through its
    first output/result parent. A `result` becomes
-   `{"role":"result","call":address,"content":parts}` and continues
+   `{"role":"result","call":address,"content":parts,"at"?}` and continues
    through `parents[0]`. Anything else ends the walk. Reverse the whole
    window.
 3. **Pending**: each queued input, oldest first, as a user message.
@@ -181,7 +184,7 @@ registers compile to byte-identical output, always:
 The stop vocabulary: `halt` (idle until a foreign write), `trap` (a
 synchronous service request; a result record answers it), `watchdog`
 (an external counter expired — the supervisor's own preemption wears
-`machine` provenance), `policy` (stopped by policy). A faulted turn
+`processor` provenance), `policy` (stopped by policy). A faulted turn
 (watchdog/policy) consumes nothing: the queue stays outstanding.
 
 ## 9. The instructions

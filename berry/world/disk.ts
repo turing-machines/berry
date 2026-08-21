@@ -243,23 +243,29 @@ export const mountDisk = (processor: Processor, port: Port, dir: string, blobs?:
   return { root }
 }
 
-/**
- * The workspace: wrap a handler whose tool call may touch the shared filesystem
- * so the partition's closure rides its outcome — appends commit after the
- * pair, the `disk` register moves, and the model's next look resolves the
- * new file by path. Idempotent: an unchanged disk appends nothing new.
- * The `system` register deliberately stays untouched — restoring it is a
- * power-on act, and the running context may be a switched-in process
- * whose declaration is not the disk's.
- */
-export const remounting = (handler: Handler, dir: string, blobs?: PartitionBlobStore): Handler => {
+/** The one decorator of "a partition rides the tool call's outcome": the
+ * snapshot's closure appends after the pair (idempotent — an unchanged
+ * partition appends nothing) and the register moves, so the model's next
+ * look reads the partition as it stands. The workspace and the roster
+ * (world/peer.ts rosterRemounting) remount through this single spelling. */
+export const partitionRemounting = (handler: Handler, register: string, snapshot: () => Readonly<{ root: Hash; drafts: readonly Draft[] }>): Handler => {
   return async (ctx) => {
     const outcome = await handler(ctx)
-    const { root, drafts } = partitionOf(dir, blobs)
+    const { root, drafts } = snapshot()
     return {
       ...outcome,
       appends: [...(outcome.appends ?? []), ...drafts],
-      writes: [...(outcome.writes ?? []), { name: DISK_REGISTER, block: root }],
+      writes: [...(outcome.writes ?? []), { name: register, block: root }],
     }
   }
 }
+
+/**
+ * The workspace: wrap a handler whose tool call may touch the shared filesystem
+ * so the partition's closure rides its outcome, and the model's next look
+ * resolves the new file by path. The `system` register deliberately stays
+ * untouched — restoring it is a power-on act, and the running context may
+ * be a switched-in process whose declaration is not the disk's.
+ */
+export const remounting = (handler: Handler, dir: string, blobs?: PartitionBlobStore): Handler =>
+  partitionRemounting(handler, DISK_REGISTER, () => partitionOf(dir, blobs))

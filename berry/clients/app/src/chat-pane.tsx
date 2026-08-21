@@ -52,6 +52,8 @@ export const ChatPane = ({
   // the composer floats; the feed pads by its measured height so
   // nothing hides beneath the card
   const [composerHeight, setComposerHeight] = useState(76)
+  // one opener: the wide client's dock, else the pane's own lightbox
+  const open = onDock ?? ((entries: readonly AttachmentEntry[], index: number) => setViewing({ entries, index }))
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -93,13 +95,7 @@ export const ChatPane = ({
             </View>
           ) : (
             feed.map((item) => (
-              <FeedRow
-                key={item.id}
-                item={item}
-                blob={machine.api.payloadUrl}
-                descriptors={machine.descriptors}
-                onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
-              />
+              <FeedRow key={item.id} item={item} blob={machine.api.payloadUrl} descriptors={machine.descriptors} onOpen={open} />
             ))
           )}
           {/* THE TAIL: what the machine is doing now (activity.ts) — the
@@ -113,7 +109,7 @@ export const ChatPane = ({
               item={{ kind: "bubble", id: "activity", side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
               blob={machine.api.payloadUrl}
               descriptors={machine.descriptors}
-              onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
+              onOpen={open}
             />
           ) : activityLabel(machine.activity, machine.currentModel) !== undefined ? (
             <FeedRow

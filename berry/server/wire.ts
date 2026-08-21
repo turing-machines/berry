@@ -27,6 +27,12 @@ export type WireCompletion = Readonly<{
   calls?: readonly Readonly<{ tool: string; args: WireJson }>[]
 }>
 
+/** The one reader of a completion's service requests — the tape's own law
+ * (tape/block.ts callsOf) restated for the sealed wire: single `call` and
+ * bundle `calls` meet here; no client branches on the notation. */
+export const callsOf = (completion: WireCompletion): readonly Readonly<{ tool: string; args: WireJson }>[] =>
+  completion.calls ?? (completion.call === undefined ? [] : [completion.call])
+
 export type WireBody =
   | Readonly<{ kind: "input"; content: WireContent }>
   | Readonly<{ kind: "data"; content: WireContent }>

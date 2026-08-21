@@ -18,7 +18,7 @@ import type { IdleHook } from "../processor/policy.ts"
 import { argsOf, faultOf, messageOf } from "../processor/handler.ts"
 import { resolve } from "../processor/resolve.ts"
 import type { Registers } from "../processor/registers.ts"
-import { DISK_REGISTER } from "./disk.ts"
+import { DISK_REGISTER, partitionRemounting } from "./disk.ts"
 import type { Port } from "./port.ts"
 import type { Clock } from "./clock.ts"
 import { timestamped } from "./clock.ts"
@@ -512,16 +512,10 @@ export const peerDeliver = (deps: PeerDeps): Handler => {
 }
 
 /** The `peers` partition rides a tool call's outcome the way the workspace
- * does: the roster tree re-commits (idempotent — an unchanged roster
- * appends nothing) and the register moves, so `load peers` shows the
+ * does (the one decorator, world/disk.ts), so `load peers` shows the
  * roster as the file stands. */
-export const rosterRemounting = (handler: Handler, roster: () => Roster): Handler => {
-  return async (ctx) => {
-    const outcome = await handler(ctx)
-    const { root, drafts } = rosterTree(roster())
-    return { ...outcome, appends: [...(outcome.appends ?? []), ...drafts], writes: [...(outcome.writes ?? []), { name: PEERS_REGISTER, block: root }] }
-  }
-}
+export const rosterRemounting = (handler: Handler, roster: () => Roster): Handler =>
+  partitionRemounting(handler, PEERS_REGISTER, () => rosterTree(roster()))
 
 /** A turn's boundary on the chain: a halt, or a preemption / a return — any
  * output that is not a model's trap. */

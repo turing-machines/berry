@@ -7,9 +7,7 @@
  * the scrims and the ink on accent look the same under either color scheme.
  */
 /** The one WEB monospace stack — theme.ts derives its native
- * `font.mono` from it; a pure module (markdown's CSS) reads it
- * directly, because this file carries no react-native import. Three
- * notations once lived across the client. */
+ * `font.mono` from it. Three notations once lived across the client. */
 export const MONO_STACK = "ui-monospace, Menlo, monospace"
 
 export const LIGHT = {

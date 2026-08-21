@@ -1,4 +1,5 @@
 import type { TracePage, WireContent } from "../../../server/wire.ts"
+import { callsOf } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import { recordOf } from "./record.ts"
 
@@ -182,7 +183,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, side: "assistant", segments })
         // one card per SLOT of the bundle (arity one is a one-slot
         // bundle); each result routes to its own card by `at`
-        const bundle = completion.calls ?? (completion.call === undefined ? [] : [completion.call])
+        const bundle = callsOf(completion)
         const slots = bundle.length === 0 ? [undefined] : bundle
         slots.forEach((held, at) => {
           const card: FeedItem & { kind: "card" } = {
