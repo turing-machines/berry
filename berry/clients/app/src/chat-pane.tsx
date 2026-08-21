@@ -36,12 +36,15 @@ export const ChatPane = ({
   machine,
   onDock,
   onContext,
+  onCite,
 }: {
   machine: MachineHandle
   /** wide client hands the aux dock's opener; without it the viewer serves */
   onDock?: (entries: readonly AttachmentEntry[], index: number) => void
   /** open a context's pane beside the document — a handle chip's tap */
   onContext?: (key: string, label: string) => void
+  /** follow a citation — an inline [id] opens the record beside the document */
+  onCite?: (id: string) => void
 }) => {
   const busy = machine.page?.busy === true
   const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
@@ -135,6 +138,7 @@ export const ChatPane = ({
                 descriptors={machine.descriptors}
                 onOpen={open}
                 {...(onContext === undefined ? {} : { onContext })}
+                {...(onCite === undefined ? {} : { onCite })}
               />
             ))
           )}

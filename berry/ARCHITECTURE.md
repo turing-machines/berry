@@ -312,7 +312,9 @@ unrepresentable: the machine always runs), `put` (the write of a
 VALUE: a quiet stored record, model provenance, activating nothing —
 the medium's own write, append-returning-address, at last in the
 author's hand: every port and handler could write a value, the model
-alone had no road); NAMING: `bind` (the register file's one write
+alone had no road; text, a whole tree manifest and typed references are
+composable operands, so authoring a persistent structure is still this
+one write); NAMING: `bind` (the register file's one write
 word), `compact` (the cursor's one write bind cannot express — §9's
 compaction-with-snapshot: the visibility cursor moves to the chain
 block before the very call, so the turn that carries the model's
@@ -719,6 +721,27 @@ leading `[id]` line per message, and the adapter's reader strips a
 mimicked one from a completion, so the echo class dies at the reader.
 Abbreviation restores at every resolver the way hex case does (§11);
 the system region stays unstamped — the constant prefix is content alone.
+The idioms the manual teaches close the loop: the model CITES its claims
+by id in its prose and the glass follows the citation to the record —
+the answer becomes a documented apparatus over the immutable medium,
+provenance one tap away; a compact summary citing its key records makes
+the cut lossless-by-reference (the summary is an index page); and the
+short form never crosses the port — prefix uniqueness is one tape's
+fact, so a peer is written the full address, always.
+
+The address space is therefore a Merkle GRAPH, never a numeric line.
+There is no successor address, offset or pointer arithmetic to recover:
+navigation follows typed block edges, and an address can only name the
+value whose checksum it is. `put` authors those edges directly. A tree
+put names resolved leaves and carries them as parents; replacing that
+root under a binding is a COMMIT — unchanged leaves and subtrees share
+their old addresses by construction, while every former root remains
+the history. Diff, ancestry and merge-base are graph programs over this
+medium, not new instructions. The same graph is what a citation exposes
+to the operator and what a cited compact summary preserves across the
+window cut. Thus the three idioms — documented answer, versioned library
+and lossless-by-reference compaction — are one consequence of addressed
+memory, not three features added beside it.
 
 ## 9. Economics
 
@@ -778,7 +801,7 @@ free.
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the referential closure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape notations `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
-| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing) · **put** (write a value: a quiet stored data record, model provenance; the result names its address; store at an address exists for no one) · **grep** (read by content: plain case-insensitive text, newest first, the whole tape; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
+| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing) · **put** (write a value: composable text, a whole tree manifest and typed block references become one quiet stored data record with model provenance; the result names its address; store at an address exists for no one) · **grep** (read by content: plain case-insensitive text, newest first, the whole tape; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
 | registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also referenced as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 

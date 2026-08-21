@@ -639,9 +639,13 @@ export const serve = (deps: ServerDeps): Server => {
       // reach of the root in tape order (roots last), then every payload
       // the blob store still holds — a closure leaves as it arrives, and commits
       // on a third machine as the very bytes
-      const root = url.searchParams.get("root") ?? ""
-      if (processor.read(root as never) === undefined) {
-        fault(res, 404, "root_unknown", "GET /closure?root=sha256:… — the root must be a committed record")
+      // the one addressing law answers here too: a full address, a short
+      // prefix (the reader tolerance) or a bound name — the glass follows
+      // a citation by the very notation the model wrote
+      const written = url.searchParams.get("root") ?? ""
+      const root = resolve(processor.read, processor.state().registers, written, () => tape.scan())
+      if (root === undefined || processor.read(root) === undefined) {
+        fault(res, 404, "root_unknown", "GET /closure?root=sha256:… — the root must be a committed record (a short prefix resolves while unique)")
         return
       }
       const held = reach(processor.read, root as never)

@@ -15,6 +15,10 @@ import { recordOf } from "./record.ts"
 export type BubbleSegment =
   | Readonly<{ kind: "text"; text: string }>
   | (Readonly<{ kind: "media" }> & MediaRef)
+  /** A CITATION — the model quoted a record by its id, the very notation
+   * the machine stamps on the window; inline in the flow, the glass
+   * follows it to the record. */
+  | Readonly<{ kind: "cite"; id: string }>
 
 /** Every item carries the context it ran under — the view filter's key
  * (the spawn call's address, or "base"), folded from the page's
@@ -100,11 +104,25 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha25
  * names the stored file the /file endpoint serves as it is now (a live
  * model wrote ![frame](disk/workspace/frame_01.png) and the paths
  * were true — the mechanism grew onto the prior's road). */
+/** The citation notation in prose — `[<hex>]`, the id form the machine
+ * stamps on the window's messages: eight hex the floor, the digest the
+ * ceiling. Inline, at its own place in the flow. */
+const PROSE_CITE = /\[([0-9a-fA-F]{8,64})\]/g
+
 const proseSegments = (text: string, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const pushText = (piece: string): void => {
     const held = piece.replace(/^\n+|\n+$/g, "")
-    if (held !== "") out.push({ kind: "text", text: held })
+    if (held === "") return
+    let at = 0
+    for (const met of held.matchAll(PROSE_CITE)) {
+      const before = held.slice(at, met.index)
+      if (before !== "") out.push({ kind: "text", text: before })
+      out.push({ kind: "cite", id: (met[1] as string).toLowerCase() })
+      at = met.index + met[0].length
+    }
+    const tail = held.slice(at)
+    if (tail !== "") out.push({ kind: "text", text: tail })
   }
   let at = 0
   for (const match of text.matchAll(PROSE_MEDIA)) {

@@ -143,6 +143,9 @@ export default function App() {
   // different content takes the slot
   const mediaDock = (entries: readonly AttachmentEntry[], index: number): void =>
     openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
+  // a citation followed: the record pane takes the slot — the glass walks
+  // the graph by the very notation the model wrote
+  const openRecord = (id: string): void => openDock({ kind: "record", address: id })
   // closing REMOVES the content from the view, never hides it (ui-state
   // states the law): the legacy's one-mount law served webview guests
   // this client does not host, so here silence is the ✕'s own meaning
@@ -160,6 +163,7 @@ export default function App() {
         onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
         onContext={openContext}
         onMedia={mediaDock}
+        onCite={openRecord}
       />
     )
 
@@ -212,7 +216,7 @@ export default function App() {
           {/* keyed by the line: a reset machine remounts the surface
               whole — the composer re-reads the (cleared) draft, the
               feed starts fresh */}
-          <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onContext={openContext} />
+          <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onContext={openContext} onCite={openRecord} />
         </View>
         {!narrow && auxOpen && (
           <Splitter

@@ -18,6 +18,7 @@ export const FeedRow = ({
   descriptors,
   onOpen,
   onContext,
+  onCite,
 }: {
   item: FeedItem
   blob: (descriptor: string) => string
@@ -26,6 +27,8 @@ export const FeedRow = ({
   /** open a context's pane — hands the handle chip its tap; without it a
    * handle draws as any chip */
   onContext?: (key: string, label: string) => void
+  /** follow a citation — an inline [id] in the document opens the record */
+  onCite?: (id: string) => void
 }) => {
   if (item.kind === "chip") {
     const enter = item.enter
@@ -110,21 +113,38 @@ export const FeedRow = ({
       </View>
     )
   }
-  const groups: (Readonly<{ kind: "text"; text: string }> | Readonly<{ kind: "media"; refs: MediaRef[] }>)[] = []
+  // the FLOW group joins words and citations into one Text, so an inline
+  // [id] stays exactly where the sentence put it — the markdown law's
+  // sibling: a citation stands where its reference stood
+  const groups: (Readonly<{ kind: "flow"; parts: (Readonly<{ kind: "text"; text: string }> | Readonly<{ kind: "cite"; id: string }>)[] }> | Readonly<{ kind: "media"; refs: MediaRef[] }>)[] = []
   for (const segment of item.segments) {
     const last = groups[groups.length - 1]
-    if (segment.kind === "media" && last !== undefined && last.kind === "media") last.refs.push(segment)
-    else if (segment.kind === "media") groups.push({ kind: "media", refs: [segment] })
-    else groups.push(segment)
+    if (segment.kind === "media") {
+      if (last !== undefined && last.kind === "media") last.refs.push(segment)
+      else groups.push({ kind: "media", refs: [segment] })
+    } else if (last !== undefined && last.kind === "flow") last.parts.push(segment)
+    else groups.push({ kind: "flow", parts: [segment] })
   }
   return (
     <View style={[styles.stackAssistant, item.pending === true && styles.pending]}>
       {item.warn === undefined ? null : <Text style={styles.warn}>{item.warn}</Text>}
       {groups.map((group, at) => {
-        if (group.kind === "text") {
+        if (group.kind === "flow") {
           return (
             <Text key={at} style={styles.assistantText}>
-              {group.text}
+              {group.parts.map((part, inner) =>
+                part.kind === "text" ? (
+                  part.text
+                ) : (
+                  <Text
+                    key={inner}
+                    style={styles.cite}
+                    {...(onCite === undefined ? {} : { onPress: () => onCite(part.id), accessibilityRole: "link" as const })}
+                  >
+                    [{part.id.slice(0, 12)}]
+                  </Text>
+                ),
+              )}
             </Text>
           )
         }
@@ -153,6 +173,7 @@ const styles = StyleSheet.create({
   },
   bubbleUserText: { color: color.accentGroundInk, fontSize: 15, lineHeight: 21 },
   assistantText: { color: color.ink, fontSize: 15, lineHeight: 21 },
+  cite: { color: color.accent, fontFamily: font.mono, fontSize: 13 },
   warn: { color: color.warn, fontSize: 11 },
   card: {
     borderWidth: 1,

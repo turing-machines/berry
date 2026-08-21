@@ -194,6 +194,22 @@ npm run arch         # the dependency rules as one executable fact (runs before 
 The client also runs per platform: `cd clients/app && npx expo start`
 (web, iOS, Android from one codebase).
 
+## Addressed documents
+
+The model's window is addressed memory: each message carries a short
+record id. An answer may cite that immutable source inline as `[id]`; the
+client turns the notation into a link and opens the cited root and its
+typed references beside the document. Short ids are local reading sugar;
+closures and peer messages carry full `sha256:` addresses.
+
+The same edges make model-authored values persistent structures. `put`
+composes text, a whole tree manifest and typed block references; binding a
+tree root names a library, and putting a changed root then rebinding it is
+a commit. Unchanged leaves retain their addresses, and old roots retain the
+history. A compact summary uses the same notation as an index page: cite
+the decisions, sources and reports that must remain one `load` away after
+the older window leaves sight.
+
 `BERRY_MODEL` picks the catalog model (a `vendor/model` notation rides
 OpenRouter ad hoc); `BERRY_DIR` places the tape; `BERRY_BIND=0.0.0.0`
 opens the LAN for phones — the client's server field is editable and

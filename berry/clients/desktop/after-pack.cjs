@@ -1,4 +1,4 @@
-// Deploy: mirror the freshly packed win-unpacked into C:\Berry through the
+// Deploy: mirror the final, signed win-unpacked into C:\Berry through the
 // WSL mount. The app runs on Windows only — WSL builds, never launches.
 const fs = require("node:fs")
 const { execFileSync } = require("node:child_process")

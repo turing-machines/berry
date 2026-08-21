@@ -264,3 +264,25 @@ test("a monitor input that carries no return stays the document — mail and fir
   assert.equal(items.length, 1)
   assert.equal(items[0]?.kind, "bubble")
 })
+
+test("a citation in prose becomes an inline segment — the id at its own place in the flow, the case folded", () => {
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "out1",
+        parents: [],
+        provenance: "model",
+        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "revenue grew 40% [AB12CD34EF56] against [9f3e2d1c0b4a], see above" }] } },
+      },
+    ]),
+  )
+  assert.equal(items.length, 1)
+  assert.ok(items[0]?.kind === "bubble")
+  assert.deepEqual(items[0].segments, [
+    { kind: "text", text: "revenue grew 40% " },
+    { kind: "cite", id: "ab12cd34ef56" },
+    { kind: "text", text: " against " },
+    { kind: "cite", id: "9f3e2d1c0b4a" },
+    { kind: "text", text: ", see above" },
+  ])
+})

@@ -163,6 +163,10 @@ part is `{"tree": {name: address, ...}}`, each address also referenced as a
 typed block part. Names are single path segments — never empty, `.`,
 `..`, or containing a separator.
 
+The short notation is reader tolerance local to one tape. Bundles and
+federated messages carry full `sha256:` addresses: prefix uniqueness is
+not a fact one machine may export to another.
+
 ## 8. Compilation
 
 A pure function of the tape and the registers — the same tip and
@@ -212,8 +216,12 @@ free `tools/*` names:
   nothing, restores nothing.
 - **put** — write a VALUE: a quiet stored `data` record, model
   provenance, activating nothing; the result names its address as a
-  json string. Identical values collapse; store at an address exists
-  for no one.
+  json string. Operands compose: `content` (a text part), `tree` (the
+  tree-manifest convention authored whole — names to resolved
+  full addresses, each value also a typed block part), `blocks` (an
+  array of resolved typed references riding the value). A tree may be
+  written without text; one of `content` or `tree` is required.
+  Identical values collapse; store at an address exists for no one.
 - **grep** — read by CONTENT: plain case-insensitive text over every
   record's words, newest first, the whole tape including behind the
   visibility cursor; matches carry addresses and excerpts. Deliberately

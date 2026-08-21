@@ -6,4 +6,4 @@ files:
   - main.cjs
   - preload.cjs
   - renderer/**
-afterPack: ./after-pack.cjs
+afterSign: ./after-pack.cjs

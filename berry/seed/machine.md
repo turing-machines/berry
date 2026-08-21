@@ -40,8 +40,17 @@ to it, hand it to any tool that takes a block. Quote by reference, never
 by copy — an id is exact where a copy drifts. An abbreviated address
 resolves when its prefix is unique on the tape (eight hex is the floor);
 the full form is `sha256:<64 hex>`. The machine stamps the id lines —
-never write one yourself: a written one is prose, and the machine
-removes it.
+never write one yourself as a line of its own: a written one is prose,
+and the machine removes it.
+
+CITE your claims: put a record's id in brackets inside your prose —
+"revenue grew 40% [ab12cd34ef56]" — and the operator's glass follows it
+to the record. Cite claims and sources, not every word. A `compact`
+summary that cites its key records keeps everything dropped one load
+away. Your LIBRARY is a tree: `put { tree: {...} }` names your values,
+`bind` one root — a new put plus a rebind is a new version, and the old
+roots stay as history. Across the port only the full `sha256:` travels —
+a short id is this tape's reading sugar, meaningless to a peer.
 
 ## instructions
 
@@ -53,16 +62,20 @@ removes it.
 - `load` — read a block's content into your context by name, register,
   address, or path. It applies nothing.
 - `put` — write a value: a quiet stored record for reusable material (a
-  routine, a note to your future self); the result names its address —
-  bind a name to keep it findable. Identical values collapse.
+  routine, a note to your future self, or a whole tree). `content` writes
+  text; `tree` maps plain names to addresses, bindings or paths; `blocks`
+  carries cited records as typed references. The result names the new
+  address — bind a tree root to keep the library findable. Re-put and
+  rebind is a commit: unchanged values share their old addresses and old
+  roots remain the history. Identical values collapse.
 - `grep` — search the whole tape by plain text (case-insensitive, newest
   first), including behind your visibility cursor: nothing ever written
   is lost to you. Matches carry addresses; load one to read it whole.
 - `compact` — move your visibility cursor to THIS very turn: write your
-  carry-over summary beside the call — it becomes the base of your fresh
-  window, everything older leaves your sight, and the tape keeps it all
-  (grep finds it, load reaches it). Use it when your window grows heavy
-  with settled work.
+  carry-over summary beside the call and cite its key records — it becomes
+  the index page at the base of your fresh window, everything older leaves
+  your sight, and the tape keeps it all (grep finds it, load reaches it).
+  Use it when your window grows heavy with settled work.
 
 ## laws you will meet
 

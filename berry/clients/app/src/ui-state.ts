@@ -32,6 +32,10 @@ export type PaneJson =
    * eye's caption. A dead key renders an empty thread; the arrangement
    * stands. */
   | Readonly<{ kind: "context"; key: string; label: string }>
+  /** THE RECORD PANE: a citation followed — `address` is what the prose
+   * wrote (full or short; the endpoint resolves). A pruned or ambiguous
+   * address renders a stated miss; the arrangement stands. */
+  | Readonly<{ kind: "record"; address: string }>
 
 export type UiState = Readonly<{
   /** The aux dock (trailing side). */
@@ -94,6 +98,11 @@ const readPane = (raw: unknown): PaneJson | null => {
     const label = value["label"]
     if (typeof key !== "string" || key === "" || typeof label !== "string" || label === "") return null
     return { kind: "context", key, label }
+  }
+  if (value["kind"] === "record") {
+    const address = value["address"]
+    if (typeof address !== "string" || !/^(sha256:)?[0-9a-fA-F]{8,64}$/.test(address)) return null
+    return { kind: "record", address }
   }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((item) => {

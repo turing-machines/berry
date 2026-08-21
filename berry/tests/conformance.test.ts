@@ -1102,3 +1102,46 @@ test("the address column — every compiled message wears its record's short id,
   assert.match(String(results[0]), /the reusable note/)
   assert.match(String(results[0]), new RegExp(short))
 })
+
+test("put authors a tree — the manifest convention verbatim, the path walks it, and a rebind is a commit", async () => {
+  const one = draftOf({ kind: "data", content: [{ kind: "text", text: "the first routine" }] }, "world")
+  const two = draftOf({ kind: "data", content: [{ kind: "text", text: "the second routine" }] }, "model")
+  const shortOne = (idOf(one) as string).slice(7, 19)
+  const { tape, processor, port } = fixture([
+    trap("put", { content: "the second routine" }),
+    say("stored"),
+    // the tree names one value by its SHORT address, one by a bound name
+    trap("put", { tree: { "a.md": shortOne, "b.md": "second" } }),
+    say("a library"),
+    trap("load", { name: "lib/a.md" }),
+    say("read through the tree"),
+  ])
+  port.put("the first routine")
+  port.deliver("store")
+  await processor.drain()
+  processor.writeRegisters([{ name: "second", block: idOf(two) }])
+  port.deliver("build the tree")
+  await processor.drain()
+  // fish the tree root off the second put's result and bind it as lib
+  let root: Hash | undefined
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind !== "result") continue
+    const part = block.body.content.find((held) => held.kind === "json")
+    const value = part?.kind === "json" ? (part.value as { stored?: string }) : {}
+    if (typeof value.stored === "string") root = value.stored as Hash
+  }
+  assert.ok(root !== undefined)
+  const manifest = processor.read(root)
+  assert.ok(manifest !== undefined)
+  // the frozen convention verbatim: the json manifest AND each value as a typed part
+  const json = manifest.body.kind === "data" ? manifest.body.content.find((held) => held.kind === "json") : undefined
+  assert.ok(json?.kind === "json")
+  assert.deepEqual(json.value, { tree: { "a.md": idOf(one) as string, "b.md": idOf(two) as string } })
+  assert.ok(manifest.parents.includes(idOf(one)) && manifest.parents.includes(idOf(two))) // the closure carries the leaves
+  processor.writeRegisters([{ name: "lib", block: root }])
+  port.deliver("read a")
+  await processor.drain()
+  const results = resultsOf(processor, tape)
+  assert.match(String(results[results.length - 1]), /the first routine/) // lib\/a.md walked
+})

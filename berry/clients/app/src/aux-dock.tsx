@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native"
 import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { ContextPane } from "./context-pane.tsx"
+import { RecordPane } from "./record-pane.tsx"
 import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import type { MachineHandle } from "./use-machine.ts"
@@ -28,6 +29,7 @@ export const AuxDock = ({
   onSight,
   onContext,
   onMedia,
+  onCite,
 }: {
   content: PaneJson
   machine: MachineHandle
@@ -42,6 +44,8 @@ export const AuxDock = ({
   onContext?: (key: string, label: string) => void
   /** media out of a thread: different content takes the slot */
   onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
+  /** follow a citation — the record pane takes the slot */
+  onCite?: (id: string) => void
 }) => {
   const entries = useMemo(
     () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, machine.api.payloadUrl) : []),
@@ -54,7 +58,13 @@ export const AuxDock = ({
       <View style={styles.header}>
         <View style={styles.titleBlock}>
           <Text style={styles.title} numberOfLines={1}>
-            {content.kind === "sight" || content.kind === "context" ? content.label : entry === undefined ? "state" : entry.name}
+            {content.kind === "sight" || content.kind === "context"
+              ? content.label
+              : content.kind === "record"
+                ? `[${content.address.replace("sha256:", "").slice(0, 12)}]`
+                : entry === undefined
+                  ? "state"
+                  : entry.name}
           </Text>
           {content.kind === "sight" ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -63,6 +73,10 @@ export const AuxDock = ({
           ) : content.kind === "context" ? (
             <Text style={styles.meta} numberOfLines={1}>
               context — its stretch of the record
+            </Text>
+          ) : content.kind === "record" ? (
+            <Text style={styles.meta} numberOfLines={1}>
+              record — a citation followed
             </Text>
           ) : entry !== undefined ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -77,7 +91,15 @@ export const AuxDock = ({
       {content.kind === "sight" ? (
         <SightPanel machine={machine} {...(content.process === undefined ? {} : { process: content.process })} />
       ) : content.kind === "context" ? (
-        <ContextPane machine={machine} holdKey={content.key} onContext={onContext ?? (() => undefined)} onOpen={onMedia ?? (() => undefined)} />
+        <ContextPane
+          machine={machine}
+          holdKey={content.key}
+          onContext={onContext ?? (() => undefined)}
+          onOpen={onMedia ?? (() => undefined)}
+          onCite={onCite ?? (() => undefined)}
+        />
+      ) : content.kind === "record" ? (
+        <RecordPane machine={machine} address={content.address} onCite={onCite ?? (() => undefined)} />
       ) : entry === undefined ? (
         <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} />
       ) : (

@@ -24,6 +24,7 @@ export const ContextPane = ({
   holdKey,
   onContext,
   onOpen,
+  onCite,
 }: {
   machine: MachineHandle
   /** the context's attribution key: its spawn call's address, or "base" */
@@ -32,6 +33,8 @@ export const ContextPane = ({
   onContext: (key: string, label: string) => void
   /** media taps: different content takes the slot (the dock's law) */
   onOpen: (entries: readonly AttachmentEntry[], index: number) => void
+  /** follow a citation out of the thread */
+  onCite: (id: string) => void
 }) => {
   const page = machine.page
   const busy = page?.busy === true
@@ -75,7 +78,7 @@ export const ContextPane = ({
           </View>
         ) : (
           items.map((item) => (
-            <FeedRow key={item.id} item={item} blob={machine.api.payloadUrl} descriptors={machine.descriptors} onOpen={onOpen} onContext={onContext} />
+            <FeedRow key={item.id} item={item} blob={machine.api.payloadUrl} descriptors={machine.descriptors} onOpen={onOpen} onContext={onContext} onCite={onCite} />
           ))
         )}
         {tail !== undefined && (
