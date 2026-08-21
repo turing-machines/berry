@@ -108,17 +108,22 @@ export type BlobReceipt = Readonly<{ descriptor: string; blob: string; mediaType
 
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 
-/** THE STREAM ENDPOINT (GET /stream, server-sent events): a pass
- * watched in flight — the model's words as they form, the volume of its
- * reasoning while no words come, the stream's end or cut. Provisional by
+/** THE STREAM ENDPOINT (GET /stream, server-sent events): the cycle in
+ * flight, watched — the pass's start (the request on the wire, no token
+ * yet), the model's words as they form, the volume of its reasoning while
+ * no words come, the stream's end or cut, and the loop's word when a pass
+ * could not run (a carrier backoff, an interrupt). Provisional by
  * definition: a reader draws it and REPLACES it with the record the tape
- * notification brings; nothing of it is truth. `turn` is the chain's tip the
- * cycle stands on — absent on an empty chain. */
+ * notification brings; nothing of it is truth — what the tape sees (the
+ * queue, a trap under its running handlers) the page carries. `turn` is
+ * the chain's tip the cycle stands on — absent on an empty chain. */
 export type WireStreamEvent =
+  | Readonly<{ kind: "start"; turn?: string }>
   | Readonly<{ kind: "delta"; turn?: string; text: string }>
   | Readonly<{ kind: "reasoning"; turn?: string; chars: number }>
   | Readonly<{ kind: "done"; turn?: string }>
   | Readonly<{ kind: "abort"; turn?: string }>
+  | Readonly<{ kind: "fault"; turn?: string; fault: string; detail: Readonly<{ [key: string]: WireJson }> }>
 
 /** Notifications carry no payload data — a tape notification says "the tape moved,
  * re-read your endpoints"; the heartbeat proves the wire lives. */

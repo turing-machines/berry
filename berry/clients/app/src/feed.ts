@@ -31,7 +31,8 @@ export type FeedItem =
       at?: string
     }>
   | { kind: "card"; id: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
-  | Readonly<{ kind: "chip"; id: string; label: string }>
+  /** `busy` draws the spinner beside the label — the activity in flight. */
+  | Readonly<{ kind: "chip"; id: string; label: string; busy?: boolean }>
   /** The typographic break between two of the machine's answers that
    * stand with nothing between them — the assistant's words are the
    * document, flat on the ground, so two answers in a row would read as

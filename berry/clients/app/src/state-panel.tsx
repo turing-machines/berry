@@ -1,5 +1,6 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native"
 import type { MachineHandle } from "./use-machine.ts"
+import { activityLabel } from "./activity.ts"
 import { color, font } from "./theme.ts"
 
 const short = (address: string): string => address.replace("sha256:", "").slice(0, 10)
@@ -16,7 +17,7 @@ export const StatePanel = ({ machine }: { machine: MachineHandle }) => {
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
       <Text style={styles.title}>registers</Text>
       {page?.tip !== undefined ? <StateRow name="tip" value={short(page.tip)} /> : null}
-      {page !== undefined ? <StateRow name="status" value={page.status + (page.busy ? " · has a runnable cycle" : "")} /> : null}
+      {page !== undefined ? <StateRow name="status" value={[page.status, activityLabel(machine.activity, machine.currentModel) ?? (page.busy ? "busy" : undefined)].filter((held) => held !== undefined).join(" · ")} /> : null}
       {page !== undefined && page.queue.length > 0 ? <StateRow name="queue" value={String(page.queue.length)} /> : null}
       {state?.config.system !== undefined ? <StateRow name="system" value={short(state.config.system)} /> : null}
       {state?.config.model !== undefined ? <StateRow name="model" value={short(state.config.model)} /> : null}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import type { Notification, TracePage, WireStreamEvent, WireBlock } from "../../../server/wire.ts"
+import type { Activity, Transient } from "./activity.ts"
+import { activityOf, transientOf } from "./activity.ts"
 import { Api, FaultError, type MediaRef } from "./api.ts"
 import { connectNotifications, pump } from "./notifications.ts"
 import { recordOf } from "./record.ts"
@@ -17,18 +19,17 @@ export type MachineHandle = Readonly<{
   /** The page's descriptors keyed by address — the one lookup every
    * gallery and pane draws through, derived here once per page. */
   descriptors: ReadonlyMap<string, WireBlock>
-  lastFault: string | undefined
   diagnostic: string | undefined
   clearDiagnostic: () => void
   /** The model catalog, read off the tape's own `models` tree. */
   models: readonly string[]
   /** The model answering now: the pinned name, else the operator's default. */
   currentModel: string
-  /** THE TRANSIENT: the pass in flight — the model's words as they form
-   * and the volume of its reasoning — under the turn it stands on.
-   * Provisional: drawn as a ghost, replaced by the record the tape
-   * notification brings; a cut withdraws it. */
-  stream: Readonly<{ turn?: string; text: string; reasoning: number }> | undefined
+  /** THE ACTIVITY (activity.ts): what the machine is doing now — one
+   * derivation from the page (the tape's truth) and the transient (the
+   * cycle in flight); provisional where the transient is, exact where the
+   * tape is. Every gauge draws through here. */
+  activity: Activity
   /** Ask the machine to move its compute model — the operator's words,
    * the machine's own bind: the trace records the act. */
   pickModel: (name: string) => void
@@ -40,7 +41,6 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   const api = useMemo(() => new Api(serverUrl), [serverUrl])
   const [live, setLive] = useState(false)
   const [page, setPage] = useState<TracePage>()
-  const [lastFault, setLastFault] = useState<string>()
   const [diagnostic, setDiagnostic] = useState<string>()
 
   const refresh = useMemo(
@@ -101,8 +101,8 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     }
   }, [api, modelsRoot])
   // the stream endpoint: server-sent events where the platform has them;
-  // native client without EventSource simply sees no ghost
-  const [stream, setStream] = useState<Readonly<{ turn?: string; text: string; reasoning: number }>>()
+  // a native client without EventSource sees the tape's truth alone
+  const [transient, setTransient] = useState<Transient>()
   useEffect(() => {
     const Source = (globalThis as { EventSource?: typeof EventSource }).EventSource
     if (Source === undefined) return
@@ -114,22 +114,16 @@ export const useMachine = (serverUrl: string): MachineHandle => {
       } catch {
         return
       }
-      if (notification.kind === "abort") setStream(undefined)
-      else if (notification.kind === "done") return // the record follows: the tape notification replaces the ghost
-      else {
-        setStream((held) => {
-          const same = held !== undefined && held.turn === notification.turn ? held : { ...(notification.turn === undefined ? {} : { turn: notification.turn }), text: "", reasoning: 0 }
-          return notification.kind === "delta" ? { ...same, text: same.text + notification.text } : { ...same, reasoning: notification.chars }
-        })
-      }
+      setTransient((held) => transientOf(held, notification))
     }
     return () => source.close()
   }, [api])
-  // the ghost dies with the record: a page whose tip moved past the
-  // ghost's turn carries the words themselves
+  // the transient dies with the record: a page whose tip moved past the
+  // transient's turn carries the words themselves
   useEffect(() => {
-    if (page !== undefined && stream !== undefined && page.tip !== stream.turn) setStream(undefined)
-  }, [page, stream])
+    if (page !== undefined && transient !== undefined && page.tip !== transient.turn) setTransient(undefined)
+  }, [page, transient])
+  const activity = useMemo(() => activityOf(page, transient), [page, transient])
   const descriptors = useMemo(() => new Map((page?.descriptors ?? []).map((block) => [block.id, block])), [page])
   const pinned = page?.state.config.model
   const currentModel = pinned !== undefined ? (catalogTree.byLeaf[pinned] ?? pinned.replace("sha256:", "").slice(0, 8)) : (page?.model ?? "…")
@@ -143,12 +137,11 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     live,
     page,
     descriptors,
-    lastFault,
     diagnostic,
     clearDiagnostic: () => setDiagnostic(undefined),
     models: catalogTree.names,
     currentModel,
-    stream,
+    activity,
     pickModel: (name) => {
       void api.send(`bind model models/${name}`).catch((error: unknown) => diagnose(error))
     },

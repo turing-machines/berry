@@ -16,6 +16,7 @@ import { buildFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
+import { activityLabel } from "./activity.ts"
 import { color, layout } from "./theme.ts"
 
 /** The air between the last message and the floating composer. */
@@ -101,20 +102,27 @@ export const ChatPane = ({
               />
             ))
           )}
-          {/* THE GHOST: the pass in flight, provisional — the same row as
-              the record it will become, drawn pending; the tape notification
-              replaces it with the record, a cut withdraws it */}
-          {machine.stream !== undefined &&
-            (machine.stream.text !== "" ? (
-              <FeedRow
-                item={{ kind: "bubble", id: "stream", side: "assistant", segments: [{ kind: "text", text: machine.stream.text }], pending: true }}
-                blob={machine.api.payloadUrl}
-                descriptors={machine.descriptors}
-                onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
-              />
-            ) : machine.stream.reasoning > 0 ? (
-              <FeedRow item={{ kind: "chip", id: "stream", label: `thinking · ${machine.stream.reasoning}` }} blob={machine.api.payloadUrl} descriptors={machine.descriptors} onOpen={() => undefined} />
-            ) : null)}
+          {/* THE TAIL: what the machine is doing now (activity.ts) — the
+              ghost of the answer as it forms (the same row as the record it
+              will become, drawn pending; the tape notification replaces it,
+              a cut withdraws it), else a spinning chip naming the phase:
+              waiting for the model, thinking, running the trap's tools, a
+              carrier fault and its retry */}
+          {machine.activity.kind === "answer" ? (
+            <FeedRow
+              item={{ kind: "bubble", id: "activity", side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
+              blob={machine.api.payloadUrl}
+              descriptors={machine.descriptors}
+              onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
+            />
+          ) : activityLabel(machine.activity, machine.currentModel) !== undefined ? (
+            <FeedRow
+              item={{ kind: "chip", id: "activity", label: activityLabel(machine.activity, machine.currentModel) as string, busy: machine.activity.kind !== "fault" || machine.activity.backoffMs !== undefined }}
+              blob={machine.api.payloadUrl}
+              descriptors={machine.descriptors}
+              onOpen={() => undefined}
+            />
+          ) : null}
         </ScrollView>
 
         {/* the jump to the tail: standing only while the eye is up in

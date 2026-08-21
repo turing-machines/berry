@@ -1,3 +1,4 @@
+import type { Json } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
 import type { Context } from "../processor/compile.ts"
 
@@ -19,15 +20,22 @@ export interface Model {
 }
 
 /**
- * THE TRANSIENT — a pass watched in flight (research/streaming.md): the
- * organ speaks its completion as it forms, and a configured watch hears it.
+ * THE TRANSIENT — the cycle in flight, watched (research/streaming.md):
+ * the organ speaks its pass as it forms, and a configured watch hears it;
+ * the loop's word on a pass that could not run rides the same channel.
  * Never a commit path: the record is what the model's fold assembled and
  * the step appended; what the watch heard is withdrawable — a reader
  * draws it provisionally and replaces it with the record (the tape is
- * the one truth). The events carry no turn: the endpoint that forwards them
- * timestamps the tip the cycle stands on.
+ * the one truth). What the tape DOES see — a queued input, a trap standing
+ * under its running handlers, the halt — is read off the tape, never
+ * repeated here. The events carry no turn: the endpoint that forwards them
+ * tags the tip the cycle stands on.
  */
 export type StreamEvent =
+  /** The pass began: the request is on the wire and no token has come —
+   * the pre-flow window (time to first token), the one stretch the tape
+   * cannot tell from idle. */
+  | Readonly<{ kind: "start" }>
   | Readonly<{ kind: "delta"; text: string }>
   /** The model reasons before speaking: the volume is the one sign of
    * life while no words come — never a record, never page text. */
@@ -36,6 +44,11 @@ export type StreamEvent =
   | Readonly<{ kind: "done" }>
   /** The stream tore or was cut: nothing commits — the transient is withdrawn. */
   | Readonly<{ kind: "abort" }>
+  /** The loop's word on a pass that could not run or was cut — a carrier
+   * backoff, the operator's interrupt, an irreducible overflow: nothing
+   * commits, and the watch hears why (the composition fans the loop's
+   * diagnostics tap into the transient). */
+  | Readonly<{ kind: "fault"; fault: string; detail: Readonly<{ [key: string]: Json }> }>
 
 export type Listener = (event: StreamEvent) => void
 

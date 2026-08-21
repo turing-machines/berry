@@ -294,8 +294,8 @@ test("the model streams — ONE road: the watch hears the deltas and the reasoni
       ),
     ),
   )
-  // the transient, in arrival order: words, the sign of life, the end — never a record of its own
-  assert.deepEqual(heard, [{ kind: "delta", text: "Hel" }, { kind: "delta", text: "lo" }, { kind: "reasoning", chars: 3 }, { kind: "done" }])
+  // the transient, in arrival order: the start (the request left), words, the sign of life, the end — never a record of its own
+  assert.deepEqual(heard, [{ kind: "start" }, { kind: "delta", text: "Hel" }, { kind: "delta", text: "lo" }, { kind: "reasoning", chars: 3 }, { kind: "done" }])
 })
 
 test("a stream torn after its first event is the carrier's fault whole — the pass throws, the watch hears the cut, nothing is spliced", async () => {
@@ -316,7 +316,7 @@ test("a stream torn after its first event is the carrier's fault whole — the p
   const heard: StreamEvent[] = []
   const model = new ChatModel({ protocol: "openai", key: "k", wire: "m", baseUrl: "https://example.test/v1", fetch: fetcher, listener: (event) => heard.push(event) })
   await assert.rejects(model.complete({ system: [], messages: [] }))
-  assert.deepEqual(heard, [{ kind: "delta", text: "half" }, { kind: "abort" }])
+  assert.deepEqual(heard, [{ kind: "start" }, { kind: "delta", text: "half" }, { kind: "abort" }])
 })
 
 test("a wire refusal throws with the violated seam named — never an empty success", async () => {

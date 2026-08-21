@@ -129,6 +129,7 @@ export class ChatModel implements Model {
       ...(options.maxOutput === undefined ? {} : { [dialect.cap]: options.maxOutput }),
     }
     const started = Date.now()
+    options.listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
     try {
       const chunks = (await this.client.chat.completions.create(request as never, signal === undefined ? undefined : { signal })) as unknown as AsyncIterable<Json>
       const { payload, unconsumed } = await foldStream(chunks, options.listener)

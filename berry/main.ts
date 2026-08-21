@@ -248,8 +248,13 @@ processor = new Processor(tape, model, table)
 const loop = loopOf(processor, {
   budget,
   idle: idleHooks(peerReply(peerDeps), monitorReturn),
-  // the diagnostics tap: a drain that threw is a fault of the machine; the rest is noise the log hears as a warning
-  tap: (fault, detail) => (fault === "drain_failed" ? log.fault : log.warn)(fault, detail),
+  // the diagnostics tap fans out: the log hears every fault (a drain that
+  // threw at fault level, the rest as warnings) and the transient carries
+  // it to whoever watches — a carrier backoff is what the machine is doing now
+  tap: (fault, detail) => {
+    ;(fault === "drain_failed" ? log.fault : log.warn)(fault, detail)
+    stream.emit({ kind: "fault", fault, detail })
+  },
 })
 // THE TAPE ACTIVATES (§6): the loop rides the tape's own append — every
 // committed write, whoever wrote, pumps one look; no route or program

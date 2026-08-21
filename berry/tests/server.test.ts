@@ -664,20 +664,24 @@ test("the stream endpoint streams a pass in flight — deltas under the turn's t
     }
     await until(": watching")
     // the model speaks — the endpoint forwards as it hears, the turn timestamped (an empty chain has no tip: no turn)
+    watching.emit({ kind: "start" })
     watching.emit({ kind: "delta", text: "Hel" })
     watching.emit({ kind: "reasoning", chars: 7 })
     watching.emit({ kind: "delta", text: "lo" })
     watching.emit({ kind: "done" })
-    await until('"kind":"done"')
+    watching.emit({ kind: "fault", fault: "carrier_fault", detail: { backoffMs: 5 } })
+    await until('"kind":"fault"')
     const notifications = text
       .split("\n\n")
       .filter((line) => line.startsWith("data: "))
       .map((line) => JSON.parse(line.slice("data: ".length)) as WireStreamEvent)
     assert.deepEqual(notifications, [
+      { kind: "start" },
       { kind: "delta", text: "Hel" },
       { kind: "reasoning", chars: 7 },
       { kind: "delta", text: "lo" },
       { kind: "done" },
+      { kind: "fault", fault: "carrier_fault", detail: { backoffMs: 5 } },
     ])
     assert.equal(tape.scan().length, 0) // provisional by definition: the tape saw nothing
     await reader.cancel()

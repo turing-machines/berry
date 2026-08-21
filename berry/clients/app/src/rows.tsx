@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native"
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AttachmentEntry } from "./attachments.tsx"
@@ -26,7 +26,10 @@ export const FeedRow = ({
   if (item.kind === "chip") {
     return (
       <View style={styles.chipRow}>
-        <Text style={styles.chip}>{item.label}</Text>
+        <View style={styles.chip}>
+          {item.busy === true ? <ActivityIndicator size={10} color={color.inkMuted} style={styles.chipSpinner} /> : null}
+          <Text style={styles.chipText}>{item.label}</Text>
+        </View>
       </View>
     )
   }
@@ -156,9 +159,11 @@ const styles = StyleSheet.create({
   cardBody: { fontFamily: font.mono, fontSize: 12, marginTop: 5, lineHeight: 17, color: color.inkSecondary },
   dot: { width: 7, height: 7, borderRadius: 4 },
   chipRow: { alignItems: "center", marginVertical: 2 },
+  chipSpinner: { marginRight: 6 },
+  chipText: { fontSize: 11, color: color.inkMuted },
   chip: {
-    fontSize: 11,
-    color: color.inkMuted,
+    flexDirection: "row",
+    alignItems: "center",
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: 9,

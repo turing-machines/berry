@@ -164,10 +164,13 @@ that road when the roster says `via`.
 ## Server and client
 
 The endpoint speaks plain JSON; one WebSocket carries notifications that hold no data
-(the tape moved — re-read your endpoints); `GET /stream` streams the pass
-in flight as server-sent events — the model's words as they form, provisional
-by definition: the client draws them as a ghost and replaces it with the
-record the tape notification brings. Every model streams (one road); the record is
+(the tape moved — re-read your endpoints); `GET /stream` streams the cycle
+in flight as server-sent events — the pass's start, the model's words as they
+form, the volume of its reasoning, the loop's word when a pass cannot run —
+provisional by definition: the client folds it with the page into one
+activity (waiting for the model · thinking · answering · running the trap's
+tools · retrying) and replaces the ghost with the record the tape
+notification brings. Every model streams (one road); the record is
 what the adapter's fold assembled, never what was watched.
 
 ```sh

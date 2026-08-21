@@ -55,11 +55,6 @@ export const ModelBar = ({ machine }: { machine: MachineHandle }) => {
           </Text>
           <Ionicons name={open ? "chevron-down" : "chevron-up"} size={11} color={color.inkMuted} />
         </Pressable>
-        {machine.lastFault !== undefined && (
-          <Text style={styles.notification} numberOfLines={1}>
-            {machine.lastFault}
-          </Text>
-        )}
       </View>
     </View>
   )
@@ -81,7 +76,6 @@ const styles = StyleSheet.create({
   currentPress: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 },
   current: { fontSize: 11, color: color.inkSecondary, ...(Platform.OS === "web" ? { fontFamily: font.mono } : {}) },
   currentOpen: { color: color.accent },
-  notification: { fontSize: 11, color: color.noticeText, flexShrink: 1 },
   backdrop: { position: "absolute", left: -4000, right: -4000, top: -4000, bottom: 0 },
   menu: {
     position: "absolute",

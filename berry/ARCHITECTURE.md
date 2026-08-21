@@ -512,13 +512,22 @@ provisional by definition. The model STREAMS every pass (one road: the
 adapter folds the dialect's chunks into the very payload the whole answer
 would have been, and the step receives one completion — a stream torn
 after its first event is the carrier's fault whole, never spliced or
-restarted inside the pass), and a configured watch hears it form: words as
-they come, the volume of reasoning while no words come, the end, the cut
-(model/model.ts). The endpoint forwards it (`GET /stream`, server-sent
+restarted inside the pass), and a configured watch hears it form: the
+start (the request on the wire and no token yet — the pre-flow window,
+the one stretch the tape cannot tell from idle), words as they come, the
+volume of reasoning while no words come, the end, the cut (model/model.ts);
+the loop's word on a pass that could not run — a carrier backoff, the
+interrupt — rides the same channel (the composition fans the diagnostics
+tap into it). The endpoint forwards it (`GET /stream`, server-sent
 events) tagged with the tip the cycle stands on, and a reader draws it
 as a ghost and REPLACES it with the record the tape notification brings — the
 tape is the one truth, the transient is what it cannot see, like the
-log; the notification wire itself stays data-free. No bytes of it ride a
+log; the notification wire itself stays data-free. What the tape DOES see
+is never repeated in the transient: the client reads the queue, a trap
+standing under its running handlers (the tip, with the tools it named)
+and the halt off the page, and folds page and transient into ONE activity
+— idle · pending · request · reasoning · answer · trap · fault — that every
+gauge draws (the feed's tail, the composer's stop, the status row). No bytes of it ride a
 record: the client's ghost, the model's reasoning and a torn stream leave
 nothing on the tape (research/streaming.md: streaming is one atom, a
 write or read in progress — identity at the end, a frame is a record, the
