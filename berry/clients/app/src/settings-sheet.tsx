@@ -9,9 +9,9 @@ import type { UiState } from "./ui-state.ts"
 /**
  * THE SETTINGS SHEET: one home for every preference — a centered
  * modal card (⌘, and the gear open it, Escape and the backdrop close
- * it), sections growing as settings arrive. Appearance pins a sky or
+ * it), sections growing as settings arrive. Appearance pins a color scheme or
  * follows the system; the machine's address states itself read-only —
- * it is composition's fact, not a preference. All of it is glass-local
+ * it is composition's fact, not a preference. All of it is client-local
  * memory (ui-state.ts): the machine records none of it.
  */
 type ThemeSetting = UiState["theme"]
@@ -32,7 +32,7 @@ export const SettingsSheet = ({
   theme: ThemeSetting
   onTheme: (theme: ThemeSetting) => void
   serverUrl: string
-  /** Our one deviation from the legacy sheet: this glass may aim at
+  /** Our one deviation from the legacy sheet: this client may aim at
    * any machine, so the address is a preference here, not
    * composition's fact. */
   onServerUrl: (url: string) => void

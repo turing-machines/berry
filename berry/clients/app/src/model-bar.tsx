@@ -7,8 +7,8 @@ import { color, font } from "./theme.ts"
 
 /**
  * THE MODEL BAR, the legacy's floor: one thin strip along the shell's
- * bottom stating the RESOLVED seat — the machine's own fact from the
- * trace, never a glass-local mirror — and, on press, the machine's
+ * bottom stating the RESOLVED model — the machine's own fact from the
+ * trace, never a client-local mirror — and, on press, the machine's
  * catalog (the `models` tree standing on the tape) to pick from. A
  * pick asks the machine to bind (`bind model models/<name>`): the
  * operator's words, the machine's own act, the trace records it — and
@@ -56,7 +56,7 @@ export const ModelBar = ({ machine }: { machine: MachineHandle }) => {
           <Ionicons name={open ? "chevron-down" : "chevron-up"} size={11} color={color.inkMuted} />
         </Pressable>
         {machine.lastFault !== undefined && (
-          <Text style={styles.notice} numberOfLines={1}>
+          <Text style={styles.notification} numberOfLines={1}>
             {machine.lastFault}
           </Text>
         )}
@@ -81,7 +81,7 @@ const styles = StyleSheet.create({
   currentPress: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0, flexShrink: 1 },
   current: { fontSize: 11, color: color.inkSecondary, ...(Platform.OS === "web" ? { fontFamily: font.mono } : {}) },
   currentOpen: { color: color.accent },
-  notice: { fontSize: 11, color: color.noticeText, flexShrink: 1 },
+  notification: { fontSize: 11, color: color.noticeText, flexShrink: 1 },
   backdrop: { position: "absolute", left: -4000, right: -4000, top: -4000, bottom: 0 },
   menu: {
     position: "absolute",

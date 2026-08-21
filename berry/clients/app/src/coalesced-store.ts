@@ -1,5 +1,5 @@
 /**
- * THE ONE COALESCED TEXT STORE for the glass's local memory (ui-state,
+ * THE ONE COALESCED TEXT STORE for the client's local memory (ui-state,
  * drafts): a guarded localStorage — a platform without it keeps the
  * session only, same reader, same writer — plus a debounced writer, so
  * a drag or a keystroke burst emitting dozens of states costs one
@@ -45,7 +45,7 @@ const SAVE_DELAY_MS = 300
 export type CoalescedStore<T> = Readonly<{
   /** The standing value: the latest unsaved save, else the decoded storage. */
   held: () => T
-  /** Replace the standing value; ONE write lands after the settle. */
+  /** Replace the standing value; ONE write commits after the settle. */
   save: (value: T) => void
   /** Replace the standing value and write NOW — for a bind that must
    * not lose a race to a reload. */

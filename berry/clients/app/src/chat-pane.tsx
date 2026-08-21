@@ -26,7 +26,7 @@ const TAIL_GAP = 64
  * in a PLAIN scroll (an inverted list rides a scaleY(-1) transform on
  * the web and the wheel runs backwards — the live glitch), the
  * floating status capsule at the head, the floating composer card at
- * the tail, the notice strip above them all. The one scroll law lives
+ * the tail, the notification strip above them all. The one scroll law lives
  * here: `followsTail` reads whether the eye is at the tail (within
  * 80px), and only then does new content chase it with animation — a
  * reader up in history is never yanked down.
@@ -36,12 +36,12 @@ export const ChatPane = ({
   onDock,
 }: {
   machine: MachineHandle
-  /** wide glass hands the aux dock's opener; without it the viewer serves */
+  /** wide client hands the aux dock's opener; without it the viewer serves */
   onDock?: (entries: readonly AttachmentEntry[], index: number) => void
 }) => {
   const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
   const closed = machine.page?.status === "closed"
-  const debt = machine.page?.debt === true
+  const busy = machine.page?.busy === true
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
   const scroll = useRef<ScrollView>(null)
   const followsTail = useRef(true)
@@ -61,10 +61,10 @@ export const ChatPane = ({
 
   return (
     <View style={styles.fill}>
-      {machine.teaching !== undefined && (
-        <Pressable style={styles.notice} onPress={machine.clearTeaching}>
+      {machine.diagnostic !== undefined && (
+        <Pressable style={styles.notification} onPress={machine.clearDiagnostic}>
           <Text style={styles.noticeText} numberOfLines={2}>
-            {machine.teaching}
+            {machine.diagnostic}
           </Text>
         </Pressable>
       )}
@@ -101,6 +101,20 @@ export const ChatPane = ({
               />
             ))
           )}
+          {/* THE GHOST: the pass in flight, provisional — the same row as
+              the record it will become, drawn pending; the tape notification
+              replaces it with the record, a cut withdraws it */}
+          {machine.stream !== undefined &&
+            (machine.stream.text !== "" ? (
+              <FeedRow
+                item={{ kind: "bubble", id: "stream", side: "assistant", segments: [{ kind: "text", text: machine.stream.text }], pending: true }}
+                blob={machine.api.payloadUrl}
+                descriptors={machine.descriptors}
+                onOpen={onDock ?? ((entries, index) => setViewing({ entries, index }))}
+              />
+            ) : machine.stream.reasoning > 0 ? (
+              <FeedRow item={{ kind: "chip", id: "stream", label: `thinking · ${machine.stream.reasoning}` }} blob={machine.api.payloadUrl} descriptors={machine.descriptors} onOpen={() => undefined} />
+            ) : null)}
         </ScrollView>
 
         {/* the jump to the tail: standing only while the eye is up in
@@ -121,7 +135,7 @@ export const ChatPane = ({
           </View>
         )}
 
-        <Composer closed={closed} busy={debt} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
+        <Composer closed={closed} busy={busy} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
       </View>
 
       {viewing !== undefined && (
@@ -156,7 +170,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     boxShadow: `0 5px 16px ${color.shadowSoft}`,
   },
-  notice: { backgroundColor: color.noticeBg, borderBottomWidth: 1, borderBottomColor: color.noticeEdge },
+  notification: { backgroundColor: color.noticeBg, borderBottomWidth: 1, borderBottomColor: color.noticeEdge },
   noticeText: {
     width: "100%",
     maxWidth: layout.contentMaxWidth,

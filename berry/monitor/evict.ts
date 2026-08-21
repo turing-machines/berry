@@ -9,7 +9,7 @@ import type { Registers } from "../processor/registers.ts"
 
 /**
  * The eviction program (§9, §13): the medium's compaction behind the
- * visibility floor — Atlas's one-level store, run on the monitor's
+ * visibility watermark — Atlas's one-level store, run on the monitor's
  * policy and never as a machine operation. Erasure is lawful exactly
  * when no future compile changes by a byte, and this program cannot
  * perform unlawful erasure: it copies the working set onto a FRESH
@@ -18,28 +18,28 @@ import type { Registers } from "../processor/registers.ts"
  * returning. On any mismatch it refuses; the source is never written.
  */
 
-/** The floor: what the machine can still see. `after` ends the window —
- * its name survives as the cursor, its bytes need not; the pins (the
- * system declaration, the disk root, standing bindings, a process image
- * meant to outlive the cold) survive with their standing closure. */
-export type Floor = Readonly<{
+/** The watermark: what the machine can still see. `after` ends the window —
+ * its name survives as the cursor, its bytes need not; the control registers (the
+ * system declaration, the disk root, current bindings, a process image
+ * meant to outlive the cold) survive with their stored closure. */
+export type Watermark = Readonly<{
   system?: Hash
   after?: Hash
   pins?: readonly Hash[]
 }>
 
 /**
- * The working set (§9): the reach of the visibility floor. The window
- * IS the compiler's walk (walkWindow — one spelling, so the working set
+ * The working set (§9): the reach of the visibility watermark. The window
+ * IS the compiler's walk (walkWindow — one statement, so the working set
  * cannot drift from what the compile reads; the eviction proof compares
  * the compile itself besides). The pin walk descends through standing
  * data alone: a pinned chain block keeps its bytes but never resurrects
- * the trace behind the floor.
+ * the trace behind the watermark.
  */
-export const workingSet = (read: BlockReader, chain: Chain, floor: Floor): ReadonlySet<Hash> => {
+export const workingSet = (read: BlockReader, chain: Chain, watermark: Watermark): ReadonlySet<Hash> => {
   const keep = new Set<Hash>()
-  // the window: tip back to the floor, with the inputs its outputs drew
-  for (const { block, drawn } of walkWindow(read, chain.tip, floor.after)) {
+  // the window: tip back to the watermark, with the inputs its outputs drew
+  for (const { block, drawn } of walkWindow(read, chain.tip, watermark.after)) {
     keep.add(block.id)
     for (const input of drawn) keep.add(input)
   }
@@ -47,8 +47,8 @@ export const workingSet = (read: BlockReader, chain: Chain, floor: Floor): Reado
   // lead edge points at the moment it arrived, and walking it would
   // resurrect the trace
   for (const id of chain.inputQueue) keep.add(id)
-  // the pins: the standing reach
-  const stack: Hash[] = [...(floor.system === undefined ? [] : [floor.system]), ...(floor.pins ?? [])]
+  // the control registers: the standing reach
+  const stack: Hash[] = [...(watermark.system === undefined ? [] : [watermark.system]), ...(watermark.pins ?? [])]
   while (stack.length > 0) {
     const at = stack.pop() as Hash
     if (keep.has(at)) continue
@@ -60,12 +60,12 @@ export const workingSet = (read: BlockReader, chain: Chain, floor: Floor): Reado
   return keep
 }
 
-/** The proof's register file: the floor as the machine would hold it —
+/** The proof's register file: the watermark as the machine would hold it —
  * the same file on both sides, so any byte drift is the medium's. */
-const registersOf = (floor: Floor): Registers => ({
-  ...(floor.system === undefined ? {} : { system: floor.system }),
-  ...(floor.after === undefined ? {} : { after: floor.after }),
-  bindings: new Map((floor.pins ?? []).map((pin, held) => [`pin${held}`, pin])),
+const registersOf = (watermark: Watermark): Registers => ({
+  ...(watermark.system === undefined ? {} : { system: watermark.system }),
+  ...(watermark.after === undefined ? {} : { after: watermark.after }),
+  bindings: new Map((watermark.pins ?? []).map((pin, held) => [`pin${held}`, pin])),
 })
 
 /**
@@ -77,11 +77,11 @@ const registersOf = (floor: Floor): Registers => ({
 export const evict = (
   source: Pick<Tape, "scan" | "read">,
   target: Tape,
-  floor: Floor,
+  watermark: Watermark,
 ): Readonly<{ kept: number; evicted: number }> => {
   const read = readerOf(source)
   const chain = foldChain(source, read)
-  const keep = workingSet(read, chain, floor)
+  const keep = workingSet(read, chain, watermark)
   let kept = 0
   let evicted = 0
   for (const hash of source.scan()) {
@@ -97,15 +97,15 @@ export const evict = (
   const folded = foldChain(target, targetRead)
   if (canonicalText(folded as unknown as Json) !== canonicalText(chain as unknown as Json)) {
     throw new Error(
-      "evict: the fold's facts changed behind the floor — erasure is lawful only when the chain refolds whole; a pin may ride the trace behind the floor, or a pinned input re-queues. Nothing swapped; discard the target",
+      "evict: the fold's facts changed behind the watermark — erasure is lawful only when the chain refolds whole; a pin may ride the trace behind the watermark, or a pinned input re-queues. Nothing swapped; discard the target",
     )
   }
-  const registers = registersOf(floor)
+  const registers = registersOf(watermark)
   const before = canonicalText(compile(read, { chain, registers }) as unknown as Json)
   const after = canonicalText(compile(targetRead, { chain: folded, registers }) as unknown as Json)
   if (before !== after) {
     throw new Error(
-      "evict: a future compile changed by a byte — the floor does not cover the working set; widen the pins or move `after`. Nothing swapped; discard the target",
+      "evict: a future compile changed by a byte — the watermark does not cover the working set; widen the control registers or move `after`. Nothing swapped; discard the target",
     )
   }
   return { kept, evicted }

@@ -8,18 +8,18 @@ import { treeOf } from "../world/tree.ts"
 import { compile } from "../processor/compile.ts"
 import { foldChain, readerOf } from "../processor/fold.ts"
 import type { Registers } from "../processor/registers.ts"
-import { canonicalText, mintHash, textOfBytes } from "../tape/hash.ts"
+import { canonicalText, addressOf, textOfBytes } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
 
 /**
  * The conformance kit's builder: one deterministic tape exercising every
  * frozen surface of the contract — records of every kind, a settled
- * trap/result pair, a pending input, a tree, a byte-plane descriptor, an
+ * trap/result pair, a pending input, a tree, a blob-store descriptor, an
  * unknown kind and one junk line (both inert) — plus the derived facts a
  * conforming implementation must reproduce byte-for-byte: the chain's
  * fold and two compiled contexts. Everything is content-addressed and
- * scripted, so the kit regenerates identically forever; a witness pins
+ * scripted, so the kit regenerates identically forever; a test pins
  * the checked-in files to this builder.
  */
 
@@ -31,16 +31,16 @@ export const buildKit = async (): Promise<Kit> => {
   const processor = new Processor(tape, model)
   const port = new Port(processor)
 
-  const system = port.place("the standing declaration")
+  const system = port.put("the standing declaration")
   processor.writeRegisters([{ name: "system", block: system }])
   const grove = treeOf({ "a.md": "alpha", "b.md": "beta" })
-  port.land(grove.drafts)
+  port.commit(grove.drafts)
   port.deliver("hello machine")
-  await processor.settle()
+  await processor.drain()
   port.deliver("queued words") // stays pending: the queue is part of the kit
-  // a byte-plane descriptor, an unknown kind and junk bytes: inert to the fold
-  const blob = mintHash(new TextEncoder().encode("payload bytes"))
-  port.land([draftOf({ kind: "bytes", blob, mediaType: "text/plain", size: 13 }, "world")])
+  // a blob-store descriptor, an unknown kind and junk bytes: inert to the fold
+  const blob = addressOf(new TextEncoder().encode("payload bytes"))
+  port.commit([draftOf({ kind: "bytes", blob, mediaType: "text/plain", size: 13 }, "world")])
   tape.append(encodeDraft(draftOf({ kind: "hologram", shimmer: true } as never, "world")))
   tape.append(new TextEncoder().encode("not a record at all"))
 
@@ -55,18 +55,18 @@ export const buildKit = async (): Promise<Kit> => {
     if (block?.body.kind === "output" && block.body.completion.stop === "trap") cut = block.id
   }
 
-  const scenarios: readonly { spelled: Json; registers: Registers }[] = [
+  const scenarios: readonly { written: Json; registers: Registers }[] = [
     {
-      spelled: { system: system as string, bindings: { notes: grove.root as string } },
+      written: { system: system as string, bindings: { notes: grove.root as string } },
       registers: { system, bindings: new Map([["notes", grove.root]]) },
     },
     {
-      spelled: { system: system as string, after: cut as string, tools: ["bind", "load"], bindings: {} },
+      written: { system: system as string, after: cut as string, tools: ["bind", "load"], bindings: {} },
       registers: { system, after: cut as Hash, tools: ["bind", "load"], bindings: new Map() },
     },
   ]
-  const compiles = scenarios.map(({ spelled, registers }) => ({
-    registers: spelled,
+  const compiles = scenarios.map(({ written, registers }) => ({
+    registers: written,
     context: compile(read, { chain, registers }) as unknown as Json,
   }))
 

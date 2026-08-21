@@ -2,21 +2,21 @@ import type { Json } from "../tape/hash.ts"
 import { clipChars, isJsonRecord, textOr } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { idOf, textOfBody } from "../tape/block.ts"
-import type { Bytes } from "../tape/bytes.ts"
-import { TOMBSTONE, concatBytes, descriptorOf } from "../tape/bytes.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
+import { TOMBSTONE, concatBytes, descriptorOf } from "../tape/blob-store.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "../processor/registers.ts"
 import type { Handler, HandlerOutcome } from "../processor/instructions.ts"
-import { argsOf, failure, messageOf, resolve, spelledOf } from "../processor/instructions.ts"
-import type { ToolWire } from "../processor/instructions.ts"
+import { argsOf, failure, messageOf, resolve, operandOf } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/instructions.ts"
 
 /**
  * The computer (§8): a von Neumann machine as a DEVICE of the world,
  * never an atom of this machine. The port below is the channel interface
  * (1958): the composition drives it, the model never sees it — the model's
- * gesture is `run`, a user tool like any other, entering through the
+ * tool call is `run`, a user tool like any other, entering through the
  * privileged layer §4 already grants. Zero new record kinds, zero new
- * ISA gestures.
+ * ISA tool calls.
  *
  * Every law in this file was bought by a named incident on a live
  * predecessor tape — they are ported as axioms, never rediscovered.
@@ -50,19 +50,19 @@ export interface Process {
   /** The group-liveness probe after exit: a shell that backgrounded
    * children and died leaves them running invisibly; the machine STATES
    * the fact instead of settling a silent ok over escapees. */
-  lingers(): boolean
+  orphans(): boolean
 }
 
 export interface Computer {
   /** Aborting `signal` ends the child's whole group — TERM, then KILL
    * after a grace: one stop mechanism, the lifetime signal. */
   spawn(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process>
-  /** The channel's INPUT side: land bytes at a relative path INSIDE
+  /** The channel's INPUT side: commit bytes at a relative path INSIDE
    * the computer's working directory (every segment plain — no name
-   * walks out of the ring) — the road a tape payload takes into a
-   * program's reach (the reverse of the ring's remount). Landing the
+   * walks out of the workspace) — the road a tape payload takes into a
+   * program's reach (the reverse of the workspace's remount). Committing the
    * same name twice overwrites: the newest bytes stand. */
-  place(name: string, bytes: Uint8Array): void
+  writeFile(name: string, bytes: Uint8Array): void
 }
 
 /**
@@ -82,14 +82,14 @@ const utf8 = new TextEncoder()
 
 /** The one default inline ceiling for program output — text up to this
  * size is context material; beyond it (or binary) the payload rides the
- * plane and the record carries the descriptor. One spelling: the bounded
+ * blob store and the record carries the descriptor. One notation: the bounded
  * run and the session manager both read it, so the two roads cannot
- * disagree on where the plane begins. */
+ * disagree on where the blob store begins. */
 export const INLINE_LIMIT = 64 * 1024
 
 /** The projection: `#!` and ELF exec directly; declared types exec through
  * the one table; anything else is not a program — undefined, and the
- * caller teaches with the clip. */
+ * caller states with the clip. */
 export const launchOf = (program: Program): Launch | undefined => {
   const bytes = program.bytes
   const shebang = bytes.length >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21
@@ -100,7 +100,7 @@ export const launchOf = (program: Program): Launch | undefined => {
 }
 
 /**
- * One line at the run door IS a command — the gesture itself declares
+ * One line at the run endpoint IS a command — the tool call itself declares
  * EXECUTE, there is no prompt route to protect. A control operator or
  * redirection needs the shell ALIVE for the whole line — exec would
  * replace it at the first simple command: a live ticker
@@ -120,10 +120,10 @@ export const commandProgram = (line: string): Program => ({
  * `BERRY_*` and `LOG*` by prefix, the provider keys by their catalog
  * names (derived, never hand-enumerated). A live model wrote the
  * canonical `process.env.PORT || 3000`, inherited the machine's own port
- * and died EADDRINUSE against the machine's own door twice — a fallback
- * hint can never beat an inherited override it cannot see.
+ * and died EADDRINUSE against the machine's own endpoint twice — a fallback
+ * hint can never heartbeat an inherited override it cannot see.
  */
-export const sealedEnv = (
+export const scrubbedEnv = (
   host: Readonly<{ [name: string]: string | undefined }>,
   consumed: Iterable<string>,
 ): Readonly<{ [name: string]: string }> => {
@@ -138,69 +138,69 @@ export const sealedEnv = (
 }
 
 /** The fault dictates the deterministic mend (a hint the machine could
- * perform it must spell exactly): a live smoke burned two passes quoting
+ * perform it must write exactly): a live smoke burned two passes quoting
  * multi-line `python3 -c` payloads before finding the #! road unaided. */
 const PROGRAM_HINT =
   "a program is ONE command line, a #! text (a multi-line program runs as sent when its FIRST line is #! — e.g. #!/usr/bin/env python3), a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), or an ELF; multi-line text without #! is never guessed into a program"
 
-/** The one road from a spelled value to a program. The face is the
- * program's readable identity for a registry line: a command line spells
+/** The one road from a written value to a program. The command is the
+ * program's readable identity for a registry line: a command line writes
  * itself, a #! text its first line, a descriptor its declared type (two
  * ids differing only in a hash tail read as one to a model — a live line
  * spawned the same daemon twice off the ids alone). */
 const resolveProgram = (
   read: BlockReader,
   registers: Registers,
-  plane: Bytes,
-  spelled: string,
-): Readonly<{ resolved: Readonly<{ program: Program; face: string }> } | { refused: HandlerOutcome }> => {
+  blobs: BlobStore,
+  written: string,
+): Readonly<{ resolved: Readonly<{ program: Program; command: string }> } | { refused: HandlerOutcome }> => {
   const firstLine = (text: string): string => (text.split("\n", 1)[0] ?? "").slice(0, 80)
-  const target = resolve(read, registers, spelled)
+  const target = resolve(read, registers, written)
   if (target !== undefined) {
     const block = read(target)
     if (block === undefined) return { refused: failure("block_unknown", { observed: target }) }
     if (block.body.kind === "bytes") {
-      if (!plane.has(block.body.blob)) {
+      if (!blobs.has(block.body.blob)) {
         return { refused: failure("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
       }
-      return { resolved: { program: { bytes: plane.read(block.body.blob), mediaType: block.body.mediaType }, face: block.body.mediaType } }
+      return { resolved: { program: { bytes: blobs.read(block.body.blob), mediaType: block.body.mediaType }, command: block.body.mediaType } }
     }
     const text = textOfBody(block.body)
-    return { resolved: { program: { bytes: utf8.encode(text) }, face: firstLine(text) } }
+    return { resolved: { program: { bytes: utf8.encode(text) }, command: firstLine(text) } }
   }
-  const line = spelled.trim()
+  const line = written.trim()
   if (line !== "" && !line.includes("\n") && !line.startsWith("#!")) {
-    return { resolved: { program: commandProgram(line), face: firstLine(line) } }
+    return { resolved: { program: commandProgram(line), command: firstLine(line) } }
   }
-  return { resolved: { program: { bytes: utf8.encode(spelled) }, face: firstLine(spelled) } }
+  return { resolved: { program: { bytes: utf8.encode(written) }, command: firstLine(written) } }
 }
 
 /**
- * The one reader of a program gesture's call — run and spawn read through
- * here, so the two gestures can never disagree on what a program is, how
- * arguments ride, or how the refusals teach. A bare string is the
- * program (the charitable read); `expected` is the gesture's own
- * teaching for a missing one.
+ * The one reader of a program tool call's call — run and spawn read through
+ * here, so the two tool calls can never disagree on what a program is, how
+ * arguments ride, or how the refusals state. A bare string is the
+ * program (the tolerant read); `expected` is the tool call's own
+ * diagnostic for a missing one.
  */
 export const readProgramCall = (
   read: BlockReader,
   registers: Registers,
-  plane: Bytes,
+  blobs: BlobStore,
   args: Json,
   expected: string,
-): Readonly<{ refused: HandlerOutcome } | { launch: Launch; face: string; argv: readonly string[]; note?: string }> => {
+): Readonly<{ refused: HandlerOutcome } | { launch: Launch; command: string; argv: readonly string[]; note?: string }> => {
   const input = argsOf(args)
-  const spelled = spelledOf(args, "program")
-  if (spelled === undefined) return { refused: failure("program_missing", { expected }) }
+  const written = operandOf(args, "program")
+  if (written === undefined) return { refused: failure("program_missing", { expected }) }
   const argv = Array.isArray(input["args"]) ? input["args"].filter((held): held is string => typeof held === "string") : []
-  const road = resolveProgram(read, registers, plane, spelled)
+  const road = resolveProgram(read, registers, blobs, written)
   if ("refused" in road) return road
   const launch = launchOf(road.resolved.program)
   if (launch === undefined) {
     return { refused: failure("program_not_executable", { observed: clipChars(road.resolved.program.bytes, 24), hint: PROGRAM_HINT }) }
   }
   const note = typeof input["input"] === "string" ? input["input"] : undefined
-  return { launch, face: road.resolved.face, argv, ...(note === undefined ? {} : { note }) }
+  return { launch, command: road.resolved.command, argv, ...(note === undefined ? {} : { note }) }
 }
 
 /** The one named fault of a launch that failed, whichever errno road the
@@ -214,30 +214,30 @@ export const spawnFailure = (error: unknown): HandlerOutcome =>
 /**
  * The channel's input side, read once for run and spawn: `files` names
  * tape payloads (bytes descriptors — an attachment's address, a bound
- * name), each landing in the workspace under the FILE NAME the caller
+ * name), each target in the workspace under the FILE NAME the caller
  * gives it, before the program runs. The map's shape IS the law: a
  * `sha256:…` address is the language processor's own memory address —
- * the tape's and the plane's — and the computer's filesystem is a
+ * the tape's and the blob store's — and the computer's filesystem is a
  * DIFFERENT machine's memory, speaking file names; an address never
- * crosses as a name (a hex-named twin once taught a live model to
- * spell /tmp/<hex>.mp4 at the computer and hunt the filesystem for
- * it). Returns the landed names; a refusal teaches per file.
+ * crosses as a name (a hex-named twin once stated a live model to
+ * write /tmp/<hex>.mp4 at the computer and hunt the filesystem for
+ * it). Returns the committed names; a refusal states per file.
  */
 export const materializeFiles = (
   read: BlockReader,
   registers: Registers,
-  plane: Bytes,
+  blobs: BlobStore,
   computer: Computer,
   args: Json,
 ): Readonly<{ refused: HandlerOutcome } | { placed: readonly string[] }> => {
-  const spelled = argsOf(args)["files"]
-  if (spelled === undefined) return { placed: [] }
-  const FILES_EXPECTED = 'files: { "clip.mp4": "sha256:… or a bound name", … } — each tape payload lands under the file name you give it'
-  if (!isJsonRecord(spelled) || Object.values(spelled).some((held) => typeof held !== "string")) {
+  const written = argsOf(args)["files"]
+  if (written === undefined) return { placed: [] }
+  const FILES_EXPECTED = 'files: { "clip.mp4": "sha256:… or a bound name", … } — each tape payload is written under the file name you give it'
+  if (!isJsonRecord(written) || Object.values(written).some((held) => typeof held !== "string")) {
     return { refused: failure("files_invalid", { expected: FILES_EXPECTED }) }
   }
   const placed: string[] = []
-  for (const [name, address] of Object.entries(spelled as { readonly [name: string]: string })) {
+  for (const [name, address] of Object.entries(written as { readonly [name: string]: string })) {
     const target = resolve(read, registers, address)
     const block = target === undefined ? undefined : read(target)
     if (target === undefined || block === undefined) {
@@ -246,11 +246,11 @@ export const materializeFiles = (
     if (block.body.kind !== "bytes") {
       return { refused: failure("file_not_bytes", { observed: block.body.kind, hint: "files names bytes descriptors — the payloads attachments and downloads stand as" }) }
     }
-    if (!plane.has(block.body.blob)) {
+    if (!blobs.has(block.body.blob)) {
       return { refused: failure("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
     }
     try {
-      computer.place(name, plane.read(block.body.blob))
+      computer.writeFile(name, blobs.read(block.body.blob))
     } catch {
       return { refused: failure("files_invalid", { observed: name.slice(0, 80), expected: FILES_EXPECTED }) }
     }
@@ -261,20 +261,20 @@ export const materializeFiles = (
 
 /**
  * The one telling of a finished program — run's pair and a spawn that
- * died within its watch speak through here, so the two gestures cannot
+ * died within its watch speak through here, so the two tool calls cannot
  * disagree on how an exit reads. Inline text is context material; large
- * or binary output goes to the PLANE and the fact spells the
+ * or binary output goes to the BLOB STORE and the fact writes the
  * descriptor's address as a json string — the pair commits before the
  * appends, so a typed edge could only point at what is not yet written.
  * Escapees are stated, never settled over with a silent ok.
  */
-export const exitFact = (
-  plane: Bytes,
+export const exitReport = (
+  blobs: BlobStore,
   inlineLimit: number,
   out: readonly Uint8Array[],
   err: readonly Uint8Array[],
   exit: Readonly<{ code: number | null; signal: string | null }>,
-  lingers: boolean,
+  orphans: boolean,
 ): Readonly<{ value: { readonly [key: string]: Json }; appends: readonly Draft[] }> => {
   const appends: Draft[] = []
   const streamFact = (chunks: readonly Uint8Array[]): Json | undefined => {
@@ -282,7 +282,7 @@ export const exitFact = (
     if (whole.length === 0) return undefined
     const text = textOr(whole)
     if (text !== undefined && whole.length <= inlineLimit) return text
-    const descriptor = descriptorOf(plane, whole, text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8", "process")
+    const descriptor = descriptorOf(blobs, whole, text === undefined ? "application/octet-stream" : "text/plain; charset=utf-8", "process")
     appends.push(descriptor)
     return { record: idOf(descriptor) as string, size: whole.length, head: clipChars(whole, 400) }
   }
@@ -293,24 +293,24 @@ export const exitFact = (
       exit: { code: exit.code, signal: exit.signal },
       ...(stdout === undefined ? {} : { stdout }),
       ...(stderr === undefined ? {} : { stderr }),
-      ...(lingers ? { lingers: true } : {}),
+      ...(orphans ? { orphans: true } : {}),
     },
     appends,
   }
 }
 
 /**
- * run: the bounded gesture — spawn, feed stdin, drain to exit, one pair.
+ * run: the bounded tool call — spawn, feed stdin, drain to exit, one pair.
  * The wall-clock budget is the ONE new atom of time: without it an
  * eternal program wedges the step (the eternal-callee lesson, already
  * closed on cycles — this is its wall-clock twin). Framing needs no
  * bridges at all: one drain to exit, whole-stream decode at the end.
  */
-/** The instrument's wire, resident with its handler — control rides the
- * code, never the partition (the ring is content, writable by programs). */
-export const RUN_WIRE: ToolWire = {
+/** The tool's wire, resident with its handler — control rides the
+ * code, never the partition (the workspace is content, writable by programs). */
+export const RUN_TOOL: ToolDefinition = {
   "name": "run",
-  "description": "Run a program on the host computer, bounded: spawn, feed input to stdin, drain to exit, one result. program is the address or name of a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), a #! text — a multi-line program runs AS SENT when its first line is #! (e.g. #!/usr/bin/env python3), the simplest road for any script — or ONE shell command line (args ride as $1…; a line with ; & | < > ( ) runs as a shell script). Programs run in the machine's workspace (the disk/workspace partition): files they write appear in the tree with this gesture's own outcome — load them by path (disk/workspace/…), never hunt the filesystem for them. A TAPE payload (an attachment, a downloaded record) reaches the program through files: { \"clip.mp4\": \"sha256:…\" } — each bytes descriptor lands in the workspace under the file name YOU give it, before the program runs; spell exactly that name as the program's file argument. A sha256 address is tape memory, never a file name — the computer's filesystem speaks file names only. Multi-line text without #! is never guessed into a program. The result is { exit: { code, signal }, ms, stdout?, stderr?, files?, lingers? }: a non-zero exit is a fact, not a fault; output beyond the inline ceiling lands on the byte plane and the field carries { record, size, head } instead of text. A program that outlives the run budget is ended (TERM then KILL) and the result teaches run_budget_exhausted with what stood.",
+  "description": "Run a program on the host computer, bounded: spawn, feed input to stdin, drain to exit, one result. program is the address or name of a typed bytes descriptor (text/javascript, text/x-python, application/x-sh), a #! text — a multi-line program runs AS SENT when its first line is #! (e.g. #!/usr/bin/env python3), the simplest road for any script — or ONE shell command line (args ride as $1…; a line with ; & | < > ( ) runs as a shell script). Programs run in the machine's workspace (the disk/workspace partition): files they write appear in the tree with this tool call's own outcome — load them by path (disk/workspace/…), never hunt the filesystem for them. A TAPE payload (an attachment, a downloaded record) reaches the program through files: { \"clip.mp4\": \"sha256:…\" } — each bytes descriptor is written into the workspace under the file name YOU give it, before the program runs; write exactly that name as the program's file argument. A sha256 address is tape memory, never a file name — the computer's filesystem speaks file names only. Multi-line text without #! is never guessed into a program. The result is { exit: { code, signal }, ms, stdout?, stderr?, files?, orphans? }: a non-zero exit is a fact, not a fault; output beyond the inline ceiling goes to the blob store and the field carries { record, size, head } instead of text. A program that outlives the run budget is ended (TERM then KILL) and the result states run_budget_exhausted with what stood.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -334,7 +334,7 @@ export const RUN_WIRE: ToolWire = {
         "additionalProperties": {
           "type": "string"
         },
-        "description": "tape payloads for the program to read, as { \"file name\": \"sha256:… or bound name\" } — each lands in the workspace under the file name you give it before the program runs"
+        "description": "tape payloads for the program to read, as { \"file name\": \"sha256:… or bound name\" } — each is written into the workspace under the file name you give it before the program runs"
       }
     },
     "required": [
@@ -344,24 +344,24 @@ export const RUN_WIRE: ToolWire = {
 }
 
 export const computerRun = (
-  seat: Readonly<{ computer: Computer; bytes: Bytes; budgetMs?: number; inlineLimit?: number }>,
+  deps: Readonly<{ computer: Computer; bytes: BlobStore; budgetMs?: number; inlineLimit?: number }>,
 ): Handler => {
-  const budgetMs = seat.budgetMs ?? 120_000
-  const inlineLimit = seat.inlineLimit ?? INLINE_LIMIT
+  const budgetMs = deps.budgetMs ?? 120_000
+  const inlineLimit = deps.inlineLimit ?? INLINE_LIMIT
   return async ({ read, registers, args, signal }) => {
-    const gesture = readProgramCall(read, registers, seat.bytes, args,
+    const request = readProgramCall(read, registers, deps.bytes, args,
       'run { program: address | name | one-line command, args?: ["…"], input?: "fed to stdin" }')
-    if ("refused" in gesture) return gesture.refused
-    // the channel's input side: named payloads land in the workspace
-    // BEFORE the program runs — the gesture already spelled their paths
-    const landed = materializeFiles(read, registers, seat.bytes, seat.computer, args)
-    if ("refused" in landed) return landed.refused
+    if ("refused" in request) return request.refused
+    // the channel's input side: named payloads commit in the workspace
+    // BEFORE the program runs — the tool call already written their paths
+    const committed = materializeFiles(read, registers, deps.bytes, deps.computer, args)
+    if ("refused" in committed) return committed.refused
 
     const started = Date.now()
     const life = new AbortController()
     const cut = setTimeout(() => life.abort(), budgetMs)
     // the operator's cut rides the turn's lifetime signal beside the
-    // budget — a bounded gesture must still be cuttable from the console
+    // budget — a bounded tool call must still be cuttable from the console
     const onCut = (): void => life.abort()
     signal?.addEventListener("abort", onCut, { once: true })
     const release = (): void => {
@@ -370,7 +370,7 @@ export const computerRun = (
     }
     let child: Process
     try {
-      child = await seat.computer.spawn(gesture.launch, gesture.argv, life.signal)
+      child = await deps.computer.spawn(request.launch, request.argv, life.signal)
     } catch (error) {
       release()
       return spawnFailure(error)
@@ -381,7 +381,7 @@ export const computerRun = (
     // a program is free to exit without reading its pipe (EPIPE is not news)
     void (async () => {
       try {
-        if (gesture.note !== undefined && gesture.note !== "") await child.writeStdin(utf8.encode(gesture.note), life.signal)
+        if (request.note !== undefined && request.note !== "") await child.writeStdin(utf8.encode(request.note), life.signal)
         await child.closeStdin()
       } catch {
         /* the exit carries the truth */
@@ -398,8 +398,8 @@ export const computerRun = (
     }
     release()
 
-    const death = exitFact(seat.bytes, inlineLimit, out, err, exit, child.lingers())
-    const fact = { ...death.value, ms: Date.now() - started, ...(landed.placed.length === 0 ? {} : { files: [...landed.placed] }) }
+    const death = exitReport(deps.bytes, inlineLimit, out, err, exit, child.orphans())
+    const fact = { ...death.value, ms: Date.now() - started, ...(committed.placed.length === 0 ? {} : { files: [...committed.placed] }) }
     // a cut is a fault naming whose clock expired — the operator's (the
     // turn's signal) or the budget's (the run's own); a non-zero exit is
     // a FACT, never a fault: the machine reports, the model judges

@@ -1,9 +1,9 @@
 import type { Hash, Json } from "./hash.ts"
-import { canonicalBytes, isCanonicalAddress, isJsonRecord, mintHash, textOfBytes } from "./hash.ts"
+import { canonicalBytes, isCanonicalAddress, isJsonRecord, addressOf, textOfBytes } from "./hash.ts"
 
 /**
  * The record format (§3): four fields, no fifth. A block's id IS its tape
- * address — identity is minted by the write, never supplied. The medium
+ * address — identity is assigned by the write, never supplied. The medium
  * knows no processes: a record carries no owner, only its place in the
  * graph. Unknown body kinds are inert: the tape reads forward-compatibly.
  */
@@ -23,10 +23,10 @@ export type Provenance = "model" | "processor" | "monitor" | "world" | "process"
 
 export type Call = Readonly<{ tool: Name; args: Json }>
 
-/** THE BUNDLE (VLIW, not superscalar): the SEAT declares parallel
+/** THE BUNDLE (VLIW, not superscalar): the MODEL declares parallel
  * service requests — the machine never invents parallelism. Arity one
- * spells `call` (the standing grammar); arity above one spells `calls`,
- * and ISSUE ORDER IS THE LAW: pairs land on the chain in the bundle's
+ * writes `call` (the standing grammar); arity above one writes `calls`,
+ * and ISSUE ORDER IS THE LAW: pairs commit on the chain in the bundle's
  * own order, each result naming its slot by `at`. Handlers only read
  * (§10.5), so execution may overlap; effects retire in order. */
 export type Completion = Readonly<{
@@ -37,13 +37,13 @@ export type Completion = Readonly<{
 }>
 
 /** The one reader of a completion's service requests — single `call`
- * and bundle `calls` meet here; no consumer branches on the spelling. */
+ * and bundle `calls` meet here; no consumer branches on the notation. */
 export const callsOf = (completion: Completion): readonly Call[] =>
   completion.calls ?? (completion.call === undefined ? [] : [completion.call])
 
 export type Body =
   | Readonly<{ kind: "input"; content: Content }> // the world spoke — the activation
-  | Readonly<{ kind: "data"; content: Content }> // standing data — inert until fetched
+  | Readonly<{ kind: "data"; content: Content }> // stored data — inert until fetched
   | Readonly<{ kind: "output"; completion: Completion }>
   /** `at` names the answered slot of a BUNDLE (absent = 0): additive —
    * old readers pass it through whole (§3 forward compatibility). */
@@ -57,13 +57,13 @@ export type Block = Readonly<{
   provenance: Provenance
 }>
 
-/** The trace-bearing kinds, one spelling (§3, §8): what the door's page
+/** The trace-bearing kinds, one statement (§3, §8): what the endpoint's page
  * shows, and what never travels to another machine — a trace record
- * enters a tape only through its own gesture; standing data and
+ * enters a tape only through its own tool call; stored data and
  * descriptors are the exchangeable rest. */
 export const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
 
-/** A block before the tape mints its identity — the same shape, minus id. */
+/** A block before the tape assigns its identity — the same shape, minus id. */
 export type Draft = Omit<Block, "id">
 
 export const encodeDraft = (draft: Draft): Uint8Array =>
@@ -118,7 +118,7 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   try {
     value = JSON.parse(textOfBytes(bytes)) as Json
   } catch {
-    return undefined // not a record — byte-plane material stays inert to the fold
+    return undefined // not a record — byte-blob store material stays inert to the fold
   }
   if (!isJsonRecord(value)) return undefined
   const parents = value["parents"]
@@ -129,7 +129,7 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   if (typeof body["kind"] !== "string" || !wellFormed(body)) return undefined
   const pins: Hash[] = []
   for (const parent of parents) {
-    // a record spells its addresses canonically or it is not a record
+    // a record writes its addresses canonically or it is not a record
     if (!isCanonicalAddress(parent)) return undefined
     pins.push(parent)
   }
@@ -142,10 +142,10 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
 }
 
 /**
- * The exposure law (§3): every typed address a body names is a direct
+ * The referential closure law (§3): every typed address a body names is a direct
  * parent, so the graph carries data flow and a closure is a subgraph.
  */
-const exposedHashes = (body: Body): readonly Hash[] => {
+const referencedAddresses = (body: Body): readonly Hash[] => {
   const out: Hash[] = []
   const push = (text: string | undefined): void => {
     if (isCanonicalAddress(text) && !out.includes(text)) out.push(text)
@@ -172,8 +172,8 @@ const exposedHashes = (body: Body): readonly Hash[] => {
   return out
 }
 
-/** The manifest reader — the tree convention's one spelling, load-bearing
- * for path resolution: a standing data record whose json part carries
+/** The manifest reader — the tree convention's one statement, load-bearing
+ * for path resolution: a stored data record whose json part carries
  * { tree: { name: address } }, or nothing. The addresses inside are
  * canonical or the record would not have decoded. */
 export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | undefined => {
@@ -186,11 +186,11 @@ export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | u
   return undefined
 }
 
-/** The manifest's segment law, spelled once beside its reader: a tree
+/** The manifest's segment law, stated once beside its reader: a tree
  * names children by single path segments — anything else is a record
  * trying to walk out of its directory. The composer refuses to write
- * one, the reader refuses to follow one, and every door that lands a
- * NAME inside a directory (the ring's place, the file door) guards
+ * one, the reader refuses to follow one, and every endpoint that commits a
+ * NAME inside a directory (the workspace's place, the file endpoint) guards
  * through here — the filesystem is a different machine's memory, and
  * a name that walks out of its folder is the one class of name it
  * must never take. */
@@ -214,7 +214,7 @@ export const contentOfBody = (body: Body): Content => {
   }
 }
 
-/** The record reader, spelled once: the FIRST json part of a content,
+/** The record reader, stated once: the FIRST json part of a content,
  * when its value is a record — the convention every structured reader
  * (the fold's close check, the monitor's frames, the session derivation)
  * follows; a leading non-record json part answers nothing. */
@@ -233,28 +233,28 @@ export const textOfBody = (body: Body): string =>
 
 /**
  * THE ONE PARENT RULE (§3): parents are the leading trace/base edges plus
- * everything the body exposes — no draft composes its parents by hand, so
+ * everything the body references — no draft composes its parents by hand, so
  * the closure law cannot be violated at any seam.
  */
 export const draftOf = (body: Body, provenance: Provenance, ...leads: readonly Hash[]): Draft => {
   const parents: Hash[] = []
-  for (const held of [...leads, ...exposedHashes(body)]) {
+  for (const held of [...leads, ...referencedAddresses(body)]) {
     if (!parents.includes(held)) parents.push(held)
   }
   return { parents, body, provenance }
 }
 
-/** The §3 pair of a call, spelled once: a result draft whose first
+/** The §3 pair of a call, stated once: a result draft whose first
  * parent extends the trace — the call itself for a lone pair (the
- * exposure law lays it), or the bundle's prior pair when `lead` names
+ * referential closure law lays it), or the bundle's prior pair when `lead` names
  * one; `at` marks the answered slot of a bundle. One composer, whoever
  * pairs — the step, recovery, or a close. */
-export const pairOf = (call: Hash, content: Content, slot?: Readonly<{ at: number; lead: Hash }>): Draft =>
+export const resultOf = (call: Hash, content: Content, slot?: Readonly<{ at: number; lead: Hash }>): Draft =>
   slot === undefined
     ? draftOf({ kind: "result", call, content }, "processor")
     : draftOf({ kind: "result", call, content, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
 
 /** An address is a function of content alone (§2.1): a draft's identity
- * mints before it lands — closures and atomic pairs spell themselves
+ * assigns before it commits — closures and atomic pairs write themselves
  * ahead of the tape. */
-export const idOf = (draft: Draft): Hash => mintHash(encodeDraft(draft))
+export const idOf = (draft: Draft): Hash => addressOf(encodeDraft(draft))

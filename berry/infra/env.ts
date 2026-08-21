@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 
 /**
- * The world's key door: keys live in the environment; a .env file is read
+ * The world's key endpoint: keys live in the environment; a .env file is read
  * as a fallback and never printed. One reader — the live runner and the
  * server share it.
  */

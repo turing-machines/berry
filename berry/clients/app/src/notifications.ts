@@ -1,14 +1,14 @@
-import type { Notice } from "../../../server/wire.ts"
-import { SILENCE_MS } from "../../../server/wire.ts"
+import type { Notification } from "../../../server/wire.ts"
+import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 
 /**
- * The notice wire: one WebSocket per server, auto-reconnect, and a silence
- * watchdog — a wire past SILENCE_MS without even a beat is torn and
- * reopened. Notices carry no data; the reader re-reads its doors.
+ * The notification wire: one WebSocket per server, auto-reconnect, and a silence
+ * watchdog — a wire past HEARTBEAT_TIMEOUT_MS without even a heartbeat is torn and
+ * reopened. Notifications carry no data; the reader re-reads its endpoints.
  */
-export const connectNotices = (
+export const connectNotifications = (
   url: string,
-  onNotice: (notice: Notice) => void,
+  onNotification: (notification: Notification) => void,
   onLive: (live: boolean) => void,
 ): (() => void) => {
   let socket: WebSocket | undefined
@@ -18,7 +18,7 @@ export const connectNotices = (
 
   const rewind = (): void => {
     if (quiet !== undefined) clearTimeout(quiet)
-    quiet = setTimeout(() => socket?.close(), SILENCE_MS)
+    quiet = setTimeout(() => socket?.close(), HEARTBEAT_TIMEOUT_MS)
   }
 
   const open = (): void => {
@@ -31,9 +31,9 @@ export const connectNotices = (
     socket.onmessage = (event) => {
       rewind()
       try {
-        onNotice(JSON.parse(String(event.data)) as Notice)
+        onNotification(JSON.parse(String(event.data)) as Notification)
       } catch {
-        // a torn frame teaches nothing; the next re-read heals
+        // a torn frame states nothing; the next re-read heals
       }
     }
     socket.onclose = () => {
@@ -65,7 +65,7 @@ export const pump = (read: () => Promise<void>): (() => void) => {
       try {
         await read()
       } catch {
-        // the door will teach on the next explicit act; a pump stays quiet
+        // the endpoint will state on the next explicit act; a pump stays quiet
       }
     } while (dirty)
     running = false

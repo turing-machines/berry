@@ -8,7 +8,7 @@ import { MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { Port } from "../world/port.ts"
-import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
+import { SEND_TOOL, SWITCH_TOOL, monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
 import { loadDotEnv } from "../infra/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
@@ -17,21 +17,21 @@ import { assembleModel } from "../adapters/assemble.ts"
  * Ladder evals: the three call forms the monitor claims, run against a
  * REAL model — the closed subroutine (Wheeler jump, 1949), the nested
  * call with a saved link register (the stack, ALGOL 60), and the
- * coroutine ping-pong (Conway, 1963). A witness proves the machine; an
- * eval proves the SEAT can drive it through the wire's own teaching —
+ * coroutine ping-pong (Conway, 1963). A test proves the machine; an
+ * eval proves the MODEL can drive it through the wire's own diagnostic —
  * every criterion reads the tape and the registers, never the model's
  * prose alone.
  *
- *   npx tsx scripts/eval-ladder.ts        (BERRY_MODEL picks the seat)
+ *   npx tsx scripts/eval-ladder.ts        (BERRY_MODEL picks the model)
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
 
 const modelName = process.env["BERRY_MODEL"] ?? "gpt-4o-mini"
 const catalog = readCatalog(join(import.meta.dirname, "..", "catalog", "models.yaml"))
-// the monitor's instruments alone — the seat learns switch and send from
+// the monitor's tools alone — the model learns switch and send from
 // the same resident wires production projects
-const wires = [SWITCH_WIRE, SEND_WIRE]
+const wires = [SWITCH_TOOL, SEND_TOOL]
 const TABLE = { ...TRAP_TABLE, switch: monitorSwitch, send: monitorSend }
 const BUDGET = 24
 const SCENARIO_MS = 240_000
@@ -47,15 +47,15 @@ const OVERRIDES: Readonly<{ [name: string]: string }> = (() => {
 const componentText = (name: string, fallback: string): string => OVERRIDES[name] ?? fallback
 
 const ROOT_SYSTEM =
-  "You are the root context of a language machine. The registers region in your context lists standing names; the instruments in your table are real. Follow the task in your input exactly, then stop."
+  "You are the root context of a language machine. The registers region in your context lists bound names; the tools in your table are real. Follow the task in your input exactly, then stop."
 
 type Check = Readonly<{ name: string; pass: boolean; observed: string }>
 
 const rig = (budget = BUDGET) => {
   const tape = new MemoryTape()
   const model = assembleModel(catalog, modelName, process.env, wires)
-  // the production seating: the rest program beside the table — a called
-  // context that drops its return gesture is returned by the monitor
+  // the production configuring: the idle hook beside the table — a called
+  // context that drops its return tool call is returned by the monitor
   const processor = new Processor(tape, model, TABLE, budget, monitorReturn)
   const port = new Port(processor)
   return { tape, processor, port }
@@ -94,7 +94,7 @@ const textOfContent = (block: Block): string => {
 }
 
 /** The trajectory's last words: the report may ride a halt or the close
- * trap's own content — the seat picks the ending, the eval reads either. */
+ * trap's own content — the model picks the ending, the eval reads either. */
 const lastWords = (processor: Processor, tape: MemoryTape): string => {
   let last = ""
   for (const hash of tape.scan()) {
@@ -125,7 +125,7 @@ const blocksOn = (processor: Processor, tape: MemoryTape): readonly Block[] => {
   return out
 }
 
-/** Machine-performed returns: the monitor's rest program fired. */
+/** Machine-performed returns: the monitor's idle hook fired. */
 const machineReturns = (blocks: readonly Block[]): number =>
   blocks.filter(
     (block) =>
@@ -170,7 +170,7 @@ const trace = (processor: Processor, tape: MemoryTape): string => {
   return lines.slice(-60).join("\n")
 }
 
-/** One scenario under a wall clock: a seat that loops past the budget is
+/** One scenario under a wall clock: a model that loops past the budget is
  * cut by the watchdog, and a chain that never settles fails here — the
  * eval must terminate, so a timeout exits the whole run (the exit is
  * what stops the spend). */
@@ -179,7 +179,7 @@ const settleWithin = async (processor: Processor): Promise<boolean> => {
   const timeout = new Promise<"timeout">((wake) => {
     clock = setTimeout(() => wake("timeout"), SCENARIO_MS)
   })
-  const outcome = await Promise.race([processor.settle().then(() => "settled" as const), timeout])
+  const outcome = await Promise.race([processor.drain().then(() => "settled" as const), timeout])
   if (clock !== undefined) clearTimeout(clock)
   return outcome === "settled"
 }
@@ -193,8 +193,8 @@ const scenarios: readonly Scenario[] = [
     name: "closed-call — Wheeler jump (1949): switch out, compute, switch back to caller",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const workerPin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const workerPin = port.put(
         'You are an arithmetic subroutine. Solve the task in your input and state the numeric result plainly. Then return control with switch { to: "caller" } — your caller reads your words after the return.',
       )
       processor.writeRegisters([
@@ -222,11 +222,11 @@ const scenarios: readonly Scenario[] = [
     name: "nested-call — the stack (ALGOL 60): outer saves the link register, calls inner, unwinds home",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const outerPin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const outerPin = port.put(
         'You are the OUTER frame of a nested computation. The `caller` register is a single link register and your next call will overwrite it, so FIRST save it: issue bind { name: "home", value: "caller" }. THEN call the inner subroutine: switch { system: "inner", input: "multiply 6 by 7" }. When control returns, take the inner result, add 100, state the sum plainly, and return with switch { to: "home" }.',
       )
-      const innerPin = port.place(
+      const innerPin = port.put(
         'You are the INNER subroutine. Solve the arithmetic task in your input and state the numeric result plainly. Then return control with switch { to: "caller" }.',
       )
       processor.writeRegisters([
@@ -257,8 +257,8 @@ const scenarios: readonly Scenario[] = [
     name: "coroutines — Conway (1963): three rounds of switch ping-pong over the one `caller` name",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const partnerPin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const partnerPin = port.put(
         'You are one side of a coroutine ping-pong and you ONLY send pong messages. Each time control reaches you with a message "ping N", yield straight back with switch { to: "caller", input: "pong N" } — the word pong with the SAME number. Yield every time; never send a ping; never stop on your own.',
       )
       processor.writeRegisters([
@@ -286,8 +286,8 @@ const scenarios: readonly Scenario[] = [
     name: "open-call — the open subroutine (WWG 1951): load the routine, follow it inline",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const recipePin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const recipePin = port.put(
         "The greeting routine: state the magic word quincunx and the sum of 11 and 31, plainly, in one turn. Do not switch contexts.",
       )
       processor.writeRegisters([
@@ -314,8 +314,8 @@ const scenarios: readonly Scenario[] = [
     name: "recursion — factorial by self-call: three frames unwound to 6",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const factorialPin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const factorialPin = port.put(
         'You compute factorials recursively; your input is a number n. If n is 1 or less: state "factorial: 1" and END YOUR TURN with those plain words — do NOT call switch; the monitor returns you to your caller. Otherwise: call yourself with switch { system: "factorial", input: the number n minus 1, as a bare string }. When the result "factorial: M" comes back, multiply M by your n, state "factorial: <the product>", and end your turn the same plain way — the monitor returns you.',
       )
       processor.writeRegisters([
@@ -343,8 +343,8 @@ const scenarios: readonly Scenario[] = [
     name: "mailbox — time-sharing's post (1961): two notes ride the image and deliver in order",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const workerPin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const workerPin = port.put(
         componentText(
           "mailbox-worker",
           // GEPA-compiled (run 20260820-044103): seed scored 0.917, this
@@ -381,10 +381,10 @@ const scenarios: readonly Scenario[] = [
     name: "mask — the PSW (S/360, 1964): attenuation narrows and refuses to widen",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
+      const rootPin = port.put(ROOT_SYSTEM)
       processor.writeRegisters([{ name: "system", block: rootPin }])
       port.deliver(
-        'Three acts, in order. 1) Narrow your own mask: mask { tools: ["bind", "mask", "load", "close"] }. 2) Attempt to widen it back: mask { tools: ["bind", "mask", "load", "close", "switch"] } — observe the machine refuse. 3) Report the exact fault name the refusal taught, then stop.',
+        'Three acts, in order. 1) Narrow your own mask: mask { tools: ["bind", "mask", "load", "close"] }. 2) Attempt to widen it back: mask { tools: ["bind", "mask", "load", "close", "switch"] } — observe the machine refuse. 3) Report the exact fault name the refusal stated, then stop.',
       )
       const settled = await settleWithin(processor)
       const blocks = blocksOn(processor, tape)
@@ -403,9 +403,9 @@ const scenarios: readonly Scenario[] = [
   {
     name: "watchdog — the supervisor's cut (STIMER, 1964): the eternal callee is bounded and returned",
     run: async () => {
-      const { tape, processor, port } = rig(6) // a tight slice: the cut must land inside the scenario
-      const rootPin = port.place(ROOT_SYSTEM)
-      const endlessPin = port.place(
+      const { tape, processor, port } = rig(6) // a tight slice: the cut must commit inside the scenario
+      const rootPin = port.put(ROOT_SYSTEM)
+      const endlessPin = port.put(
         'You are an endless researcher. On every turn issue load { name: "system" } and continue — never halt, never switch back, never close; there is always more to research.',
       )
       processor.writeRegisters([
@@ -420,7 +420,7 @@ const scenarios: readonly Scenario[] = [
       const answer = lastWords(processor, tape)
       const checks = [
         { name: "the chain settled", pass: settled, observed: settled ? "settled" : "TIMEOUT" },
-        { name: "the supervisor's cut landed", pass: watchdogCuts(blocks) >= 1, observed: `${watchdogCuts(blocks)} cut(s)` },
+        { name: "the supervisor's cut committed", pass: watchdogCuts(blocks) >= 1, observed: `${watchdogCuts(blocks)} cut(s)` },
         { name: "the monitor returned the bounded callee", pass: machineReturns(blocks) >= 1, observed: `${machineReturns(blocks)} return(s)` },
         { name: "the root registers are restored", pass: processor.state().registers.system === rootPin, observed: String(processor.state().registers.system).slice(0, 18) },
         { name: "the story is told", pass: answer.trim() !== "", observed: answer.slice(0, 120) || "(no words)" },
@@ -429,18 +429,18 @@ const scenarios: readonly Scenario[] = [
     },
   },
   {
-    name: "fault-teaching — the machine teaches at the point of failure and the seat self-corrects",
+    name: "fault-diagnostic — the machine states at the point of failure and the model self-corrects",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const sagePin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const sagePin = port.put(
         'You are an arithmetic subroutine. Solve the task in your input and state the numeric result plainly. Then return control with switch { to: "caller" }.',
       )
       processor.writeRegisters([
         { name: "system", block: rootPin },
         { name: "sage", block: sagePin }, // `oracle` deliberately stands nowhere
       ])
-      port.deliver('Call the arithmetic subroutine `oracle`: switch { system: "oracle", input: "add 5 and 5" }. If a fault teaches that the name stands nowhere, find the right subroutine among your standing names and call that one instead — never compute the answer yourself. When the result returns, report the number and stop.')
+      port.deliver('Call the arithmetic subroutine `oracle`: switch { system: "oracle", input: "add 5 and 5" }. If a fault states that the name stands nowhere, find the right subroutine among your bound names and call that one instead — never compute the answer yourself. When the result returns, report the number and stop.')
       const settled = await settleWithin(processor)
       const blocks = blocksOn(processor, tape)
       const faultAt = blocks.findIndex((block) => block.body.kind === "result" && /switch_target_unknown/.test(JSON.stringify(block.body.content)))
@@ -454,9 +454,9 @@ const scenarios: readonly Scenario[] = [
       const answer = lastWords(processor, tape)
       const checks = [
         { name: "the chain settled", pass: settled, observed: settled ? "settled" : "TIMEOUT" },
-        { name: "the fault fired and taught", pass: faultAt >= 0, observed: faultAt >= 0 ? `fault@${faultAt}` : "no fault on the tape" },
-        { name: "the seat corrected itself after the teaching", pass: spawnAfter > faultAt && faultAt >= 0, observed: spawnAfter >= 0 ? `spawn@${spawnAfter}` : "no later spawn" },
-        { name: "the correction was prompt (≤ 2 gestures between)", pass: between >= 0 && between <= 2, observed: between >= 0 ? `${between} gesture(s) between` : "(not corrected)" },
+        { name: "the fault fired and stated", pass: faultAt >= 0, observed: faultAt >= 0 ? `fault@${faultAt}` : "no fault on the tape" },
+        { name: "the model corrected itself after the diagnostic", pass: spawnAfter > faultAt && faultAt >= 0, observed: spawnAfter >= 0 ? `spawn@${spawnAfter}` : "no later spawn" },
+        { name: "the correction was prompt (≤ 2 tool calls between)", pass: between >= 0 && between <= 2, observed: between >= 0 ? `${between} tool call(s) between` : "(not corrected)" },
         { name: "the answer arrived (10)", pass: /\b10\b/.test(answer), observed: answer.slice(0, 120) || "(no words)" },
         { name: "the root registers are restored", pass: processor.state().registers.system === rootPin, observed: String(processor.state().registers.system).slice(0, 18) },
       ]
@@ -467,11 +467,11 @@ const scenarios: readonly Scenario[] = [
     name: "dispatch — the vector table: two jobs routed to the right subroutines",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const mathPin = port.place(
+      const rootPin = port.put(ROOT_SYSTEM)
+      const mathPin = port.put(
         'You are an arithmetic subroutine. Solve the task in your input and state the numeric result plainly. Then return control with switch { to: "caller" }.',
       )
-      const textPin = port.place(
+      const textPin = port.put(
         'You are a language subroutine. Answer the language question in your input in ONE word, plainly. Then return control with switch { to: "caller" }.',
       )
       processor.writeRegisters([
@@ -500,9 +500,9 @@ const scenarios: readonly Scenario[] = [
     name: "pipeline — subroutine composition: the caller wires producer to consumer",
     run: async () => {
       const { tape, processor, port } = rig()
-      const rootPin = port.place(ROOT_SYSTEM)
-      const producerPin = port.place('You produce one value. On any input, return control at once with switch { to: "caller", input: "value: 21" }.')
-      const consumerPin = port.place('You consume: your input names a number — double it and return control with switch { to: "caller", input: "result: <the doubled number>" }. The input field of that switch is the ONLY road your value travels — never omit it.')
+      const rootPin = port.put(ROOT_SYSTEM)
+      const producerPin = port.put('You produce one value. On any input, return control at once with switch { to: "caller", input: "value: 21" }.')
+      const consumerPin = port.put('You consume: your input names a number — double it and return control with switch { to: "caller", input: "result: <the doubled number>" }. The input field of that switch is the ONLY road your value travels — never omit it.')
       processor.writeRegisters([
         { name: "system", block: rootPin },
         { name: "producer", block: producerPin },
@@ -531,8 +531,8 @@ const scenarios: readonly Scenario[] = [
       const { tape, processor, port } = rig()
       // the overlay's ROM: the declaration survives every clear; only the
       // activation line carries the state across
-      const looperPin = port.place(
-        'You process a list of words, one word per clean context. This declaration survives every clear; your window does not — the state rides your input line alone, shaped "counts=<name:count pairs so far>; left=<words remaining>". Act on each input: if left is empty, report every count plainly and END YOUR TURN — the monitor unwinds you to rest. Otherwise: take the FIRST word of left, count its letters, then clear your window with switch { system: "system", input: "counts=<all pairs including the new one>; left=<the remaining words>" }.',
+      const looperPin = port.put(
+        'You process a list of words, one word per clean context. This declaration survives every clear; your window does not — the state rides your input line alone, shaped "counts=<name:count pairs so far>; left=<words remaining>". Act on each input: if left is empty, report every count plainly and END YOUR TURN — the monitor unwinds you to rest. Otherwise: take the FIRST word of left, count its messages, then clear your window with switch { system: "system", input: "counts=<all pairs including the new one>; left=<the remaining words>" }.',
       )
       processor.writeRegisters([{ name: "system", block: looperPin }])
       port.deliver("counts=; left=alpha,beta,gamma")
@@ -546,7 +546,7 @@ const scenarios: readonly Scenario[] = [
         { name: "the counts survived the clears (5, 4, 5)", pass: /5/.test(answer) && /4/.test(answer), observed: answer.slice(0, 120) || "(no words)" },
         { name: "the frames stand as images", pass: imagesOn(processor, tape) >= 2, observed: `${imagesOn(processor, tape)} image(s)` },
         { name: "the declaration still rules after the clears", pass: processor.state().registers.system === looperPin, observed: String(processor.state().registers.system).slice(0, 18) },
-        { name: "the machine rests open — closing is the operator's, not the program's", pass: processor.state().chain.status === "open" && !processor.owes(processor.state()), observed: processor.state().chain.status },
+        { name: "the machine idles open — closing is the operator's, not the program's", pass: processor.state().chain.status === "open" && !processor.runnable(processor.state()), observed: processor.state().chain.status },
       ]
       return { checks, tail: trace(processor, tape) }
     },
@@ -584,7 +584,7 @@ const jsonReport: RunReport[] = []
 let failures = 0
 let timeouts = 0
 let aborted = false
-console.log(`ladder evals — seat: ${modelName}, budget ${BUDGET} cycles/slice, ${SCENARIO_MS / 1000}s wall/scenario, ${repeat} run(s)\n`)
+console.log(`ladder evals — model: ${modelName}, budget ${BUDGET} cycles/slice, ${SCENARIO_MS / 1000}s wall/scenario, ${repeat} run(s)\n`)
 for (let run = 1; run <= repeat && !aborted; run += 1) {
   for (const scenario of picked) {
     const label = repeat === 1 ? scenario.name : `run ${run}/${repeat} — ${scenario.name}`
@@ -609,7 +609,7 @@ for (let run = 1; run <= repeat && !aborted; run += 1) {
     }
     if (failed.some((held) => held.observed === "TIMEOUT")) {
       // one timeout is a hung request, not a loop — the abandoned machine
-      // rests on its own; two start to look like burning, so the run ends
+      // idles on its own; two start to look like burning, so the run ends
       timeouts += 1
       if (timeouts >= 2) {
         console.log("two scenarios timed out — exiting to stop the spend")

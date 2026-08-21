@@ -3,8 +3,8 @@
  * clients import types and consts from this file alone, so no server
  * module ever rides into a client bundle. The record IS the wire view: a
  * block travels as itself (addresses as plain strings — the client never
- * mints). Drift against the tape's own Block type is pinned by a
- * compile-time witness in the server tests. Every non-2xx body is
+ * assigns). Drift against the tape's own Block type is pinned by a
+ * compile-time test in the server tests. Every non-2xx body is
  * { fault: { code, hint? } } — the same flat envelope the machine's own
  * faults wear.
  */
@@ -23,7 +23,7 @@ export type WireCompletion = Readonly<{
   content: WireContent
   call?: Readonly<{ tool: string; args: WireJson }>
   /** The BUNDLE: several requests issued in one turn; arity one keeps
-   * the `call` spelling. */
+   * the `call` notation. */
   calls?: readonly Readonly<{ tool: string; args: WireJson }>[]
 }>
 
@@ -52,22 +52,22 @@ export type StateView = Readonly<{
 export type TracePage = Readonly<{
   model: string
   /** The record LINE this page belongs to (§5.13): the machine's own
-   * identity, minted at its birth and dying with its directory — a
-   * DIFFERENT line means the machine was reset, and a glass drops
+   * identity, assigned at its birth and dying with its directory — a
+   * DIFFERENT line means the machine was reset, and a client drops
    * everything that references the dead one. */
-  line: string
+  machineId: string
   status: "open" | "closed"
-  /** The chain's edge; absent until the first output starts the chain. */
+  /** The chain's tip; absent until the first output starts the chain. */
   tip?: string
-  /** Every trace-bearing block, in tape order (standing data stays off
-   * the page — load it by address through the closure door). */
+  /** Every trace-bearing block, in tape order (stored data stays off
+   * the page — load it by address through the closure endpoint). */
   trace: readonly WireBlock[]
   /** Addresses of inputs delivered but not yet drawn into the trace. */
   queue: readonly string[]
   /** Busyness seen from the tape, not a register: queued inputs, an
    * unanswered continuation, or a trap standing under its running
    * handler — a cycle is in flight and the stop can reach it. */
-  debt: boolean
+  busy: boolean
   state: StateView
   /** The bytes descriptors the trace's parts reference — served with the
    * page so the feed can DRAW an attachment (kind, size) without a
@@ -75,18 +75,18 @@ export type TracePage = Readonly<{
   descriptors: readonly WireBlock[]
 }>
 
-/** A record before the tape mints its identity — the landing form: the
- * block minus its id, the same law the tape's own Draft spells. */
+/** A record before the tape assigns its identity — the target form: the
+ * block minus its id, the same law the tape's own Draft writes. */
 export type WireDraft = Omit<WireBlock, "id">
 
 /** The closure's one byte form (tape/bundle.ts): record lines in
- * landing order, an empty line, then payloads each led by its address
+ * target order, an empty line, then payloads each led by its address
  * line — the body of POST /closure and the answer of GET /closure alike. */
 export const BUNDLE_TYPE = "application/x-berry-bundle"
 
-/** The record region of a bundle read as text — what a glass needs of a
- * standing tree (the closure read back ends at its ROOT: the reach in
- * tape order lands roots last). Payload bytes, if any, follow the empty
+/** The record region of a bundle read as text — what a client needs of a
+ * stored tree (the closure read back ends at its ROOT: the reach in
+ * tape order commits roots last). Payload bytes, if any, follow the empty
  * line and are not records. */
 export const recordsOfBundle = (text: string): readonly WireDraft[] => {
   const end = text.indexOf("\n\n")
@@ -98,26 +98,38 @@ export const recordsOfBundle = (text: string): readonly WireDraft[] => {
 }
 
 /** The mail a relay holds for one machine (§8, the symmetric link): each
- * letter a bundle on the plane, left by a known key — the recipient
- * pulls the bundle by its descriptor and pours it into its own door. */
+ * message a bundle on the blob store, left by a known key — the recipient
+ * pulls the bundle by its descriptor and streams it into its own endpoint. */
 export type MailPage = Readonly<{ to: string; mail: readonly Readonly<{ id: string; from: string; bundle: string; size: number }>[] }>
 
-/** The blob door's receipt (§3): the payload stands on the plane, the
+/** The blob endpoint's receipt (§3): the payload stands on the blob store, the
  * descriptor on the tape — reference the descriptor from an input. */
 export type BlobReceipt = Readonly<{ descriptor: string; blob: string; mediaType: string; size: number }>
 
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 
-/** Notices carry no payload data — a tape notice says "the tape moved,
- * re-read your doors"; the beat proves the wire lives. */
-export type Notice =
+/** THE STREAM ENDPOINT (GET /stream, server-sent events): a pass
+ * watched in flight — the model's words as they form, the volume of its
+ * reasoning while no words come, the stream's end or cut. Provisional by
+ * definition: a reader draws it and REPLACES it with the record the tape
+ * notification brings; nothing of it is truth. `turn` is the chain's tip the
+ * cycle stands on — absent on an empty chain. */
+export type WireStreamEvent =
+  | Readonly<{ kind: "delta"; turn?: string; text: string }>
+  | Readonly<{ kind: "reasoning"; turn?: string; chars: number }>
+  | Readonly<{ kind: "done"; turn?: string }>
+  | Readonly<{ kind: "abort"; turn?: string }>
+
+/** Notifications carry no payload data — a tape notification says "the tape moved,
+ * re-read your endpoints"; the heartbeat proves the wire lives. */
+export type Notification =
   | Readonly<{ kind: "tape"; tip: string }>
   | Readonly<{ kind: "fault"; code: string; hint?: string }>
-  | Readonly<{ kind: "beat" }>
+  | Readonly<{ kind: "heartbeat" }>
 
-/** The one extension → media type table: the door serving a standing
- * file by path and the glass drawing a path the model spelled must
- * agree on what a name means — one spelling, both worlds. */
+/** The one extension → media type table: the endpoint serving a standing
+ * file by path and the client drawing a path the model written must
+ * agree on what a name means — one statement, both worlds. */
 export const MEDIA_TYPES: Readonly<{ [ext: string]: string }> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -144,6 +156,6 @@ export const MEDIA_TYPES: Readonly<{ [ext: string]: string }> = {
 
 export const mediaTypeOfPath = (path: string): string => MEDIA_TYPES[(path.split(".").pop() ?? "").toLowerCase()] ?? "application/octet-stream"
 
-export const BEAT_MS = 25000
+export const HEARTBEAT_MS = 25000
 /** Silence past this = a torn wire: tear down and reconnect. */
-export const SILENCE_MS = 90000
+export const HEARTBEAT_TIMEOUT_MS = 90000

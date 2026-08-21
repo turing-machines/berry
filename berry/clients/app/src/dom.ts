@@ -1,7 +1,7 @@
 import { useEffect } from "react"
 
 /** The DOM, where one stands: web has a document, native has none —
- * every platform touch in the glass asks here instead of casting
+ * every platform touch in the client asks here instead of casting
  * globalThis on its own. */
 export const documentOf = (): Document | undefined => (globalThis as { document?: Document }).document
 

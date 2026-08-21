@@ -14,7 +14,7 @@ import { DARK, LIGHT } from "./src/palette.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
 import { draftStore } from "./src/composer.tsx"
 import { documentOf, useKeydown } from "./src/dom.ts"
-import { DEFAULT_UI_STATE, loadUiState, rebindLine, saveUiState, withPane, withoutPane, type PaneJson, type UiState } from "./src/ui-state.ts"
+import { DEFAULT_UI_STATE, loadUiState, rebindMachine, saveUiState, withPane, withoutPane, type PaneJson, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
 /**
@@ -22,17 +22,17 @@ import { useMachine } from "./src/use-machine.ts"
  * center holds the conversation as the document; the aux dock
  * (trailing) holds what stands BESIDE it — a file, the registers —
  * and different content takes the slot. One rule decides every
- * gesture: contextual content never takes the document away. The
- * arrangement (dock, width, theme) is glass-local memory (ui-state);
- * the machine records none of it. The glass header IS the window's
+ * tool call: contextual content never takes the document away. The
+ * arrangement (dock, width, theme) is client-local memory (ui-state);
+ * the machine records none of it. The client header IS the window's
  * drag handle once the desktop shell hides the native title bar.
  */
 /** Below this width the dock floats over the center instead of
- * splitting it — the conversation always keeps the glass. */
+ * splitting it — the conversation always keeps the client. */
 const NARROW_BREAKPOINT = 700
 
 /** Desktop-shell chrome (web-only CSS, inert in a plain browser): the
- * glass header IS the window's drag handle, its controls opt back out,
+ * client header IS the window's drag handle, its controls opt back out,
  * and the WCO env() variables pad the header out from under the native
  * caption buttons (their fallbacks resolve to zero anywhere else). */
 const SHELL_CHROME_CSS = [
@@ -58,7 +58,7 @@ export default function App() {
 
   useEffect(() => saveUiState(ui), [ui])
 
-  // A pinned sky rides the root attribute; "system" removes it and the
+  // A pinned color scheme rides the root attribute; "system" removes it and the
   // media query decides (palette.ts states the resolution order).
   useEffect(() => {
     const doc = documentOf()
@@ -68,7 +68,7 @@ export default function App() {
   }, [ui.theme])
 
   // The shell's native chrome follows the SAME resolution as the page:
-  // the glass HANDS the resolved appearance (scheme + chrome colors
+  // the client HANDS the resolved appearance (scheme + chrome colors
   // from the one palette) through the seam whenever either changes; the
   // shell paints verbatim and never learns the design system.
   useEffect(() => {
@@ -77,8 +77,8 @@ export default function App() {
     const media = (globalThis as { matchMedia?: (query: string) => MediaQueryList }).matchMedia?.("(prefers-color-scheme: dark)")
     const report = (): void => {
       const scheme = ui.theme === "system" ? (media?.matches === true ? "dark" : "light") : ui.theme
-      const sky = scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
-      held.theme?.({ scheme, background: sky.surface, ink: sky.inkSecondary })
+      const tokens = scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
+      held.theme?.({ scheme, background: tokens.surface, ink: tokens.inkSecondary })
     }
     report()
     if (ui.theme !== "system" || media === undefined) return
@@ -86,7 +86,7 @@ export default function App() {
     return () => media.removeEventListener("change", report)
   }, [ui.theme])
 
-  // the window's own header tells the same truth as the glass
+  // the window's own header tells the same truth as the client
   useEffect(() => {
     const doc = documentOf()
     if (doc === undefined) return
@@ -97,12 +97,12 @@ export default function App() {
   // different line means the machine was reset, and everything that
   // references the dead line drops (the pane, the draft); the eye's own
   // preferences stand
-  const line = machine.page?.line
+  const machineId = machine.page?.machineId
   useEffect(() => {
-    if (line === undefined || line === "" || line === ui.line) return
-    if (ui.line !== "") draftStore.flush("")
-    setUi((prior) => rebindLine(prior, line))
-  }, [line, ui.line])
+    if (machineId === undefined || machineId === "" || machineId === ui.machineId) return
+    if (ui.machineId !== "") draftStore.flush("")
+    setUi((prior) => rebindMachine(prior, machineId))
+  }, [machineId, ui.machineId])
 
   // ⌘/Ctrl+J toggles the dock, ⌘/Ctrl+, the settings (web).
   useKeydown(
@@ -132,7 +132,7 @@ export default function App() {
   const openDock = (content: PaneJson): void => setUi((prior) => withPane(prior, content))
   // closing REMOVES the content from the view, never hides it (ui-state
   // states the law): the legacy's one-mount law served webview guests
-  // this glass does not host, so here silence is the ✕'s own meaning
+  // this client does not host, so here silence is the ✕'s own meaning
   const closeDock = (): void => setUi(withoutPane)
 
   const auxPane =
@@ -195,7 +195,7 @@ export default function App() {
               whole — the composer re-reads the (cleared) draft, the
               feed starts fresh */}
           <ChatPane
-            key={ui.line}
+            key={ui.machineId}
             machine={machine}
             onDock={(entries: readonly AttachmentEntry[], index: number) =>
               openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })

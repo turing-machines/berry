@@ -2,7 +2,7 @@
 
 A from-scratch reference implementation of the Berry-1 canonical language
 machine, written against `ARCHITECTURE.md` (First Draft, normative). The
-document defines the machine; the code witnesses it.
+document defines the machine; the code tests it.
 
 The machine is bare by design: one tape, one chain, one register file, one
 ALU. Processes, spawning and inter-context messaging are the monitor's
@@ -14,11 +14,11 @@ never atoms of the machine.
 - `ARCHITECTURE.md` — the canon: five organs, four corrections, the laws,
   the contract (§11), conformance (§12), the monitor roadmap (§13)
 - `tape/` — addresses and the one serializer; the append-only tape (memory
-  and file); the record format with its laws (exposure, the one parent
+  and file); the record format with its laws (referential closure, the one parent
   rule); the closure — the unit of exchange as a graph over records (the
-  reach, its landing order, a bundle's one root, the tape edges); the
+  reach, its commit order, a bundle's one root, the tape edges); the
   bundle — the closure's one byte form (record lines, an empty line, the
-  payloads led by their addresses), streamed through the door and kept
+  payloads led by their addresses), streamed through the endpoint and kept
   as a file alike
 - `processor/` — the core the contract freezes: the register file (volatile
   processor state), the chain fold (derived from the tape), the compiler
@@ -27,31 +27,31 @@ never atoms of the machine.
 - `monitor/` — the resident software over the processor (§13): the switch
   and send services, the return program, the eviction program — zero
   atoms, state derived from the tape
-- `model/` — the compute organ interface, a scripted model for witnesses,
+- `model/` — the compute organ interface, a scripted model for tests,
   the model catalog reader
-- `adapters/` — dialect adapters (§4): vendor spellings die here; the trap
+- `adapters/` — dialect adapters (§4): vendor notations die here; the trap
   table projects as wire tools; `openai` and `openrouter` ride their
   official libraries; storage media (memory, file) live here too
 - `catalog/` — the model catalog: providers and model entries in YAML; keys
   stay in the environment variables the catalog names
 - `world/` — ports: the world writing onto the tape; trees and the disk;
-  peers (identity, the roster, the word that names its speaker, the far
+  peers (identity, the roster, the word that names its sender, the far
   road of `send`)
-- `server/` — the door (§8): plain JSON HTTP for reads and writes, one
-  WebSocket for notices that carry no data (a write lands, the client
-  re-reads); `wire.ts` is the protocol's one spelling with zero imports
+- `server/` — the endpoint (§8): plain JSON HTTP for reads and writes, one
+  WebSocket for notifications that carry no data (a write commits, the client
+  re-reads); `wire.ts` is the protocol's one statement with zero imports
 - `clients/app/` — ONE universal Expo codebase: web, iOS and Android from
   the same sources (desktop hosts the web export); the machine is the only
   truth — the client renders the tape and speaks through ports
-- `tests/` — conformance: the §12 witnesses plus every law pinned during
-  hardening, the adapter witnesses and the door witnesses (no network — a
+- `tests/` — conformance: the §12 tests plus every law pinned during
+  hardening, the adapter tests and the endpoint tests (no network — a
   fake wire)
 
 ## Conformance
 
 ```sh
 npx tsc -p tsconfig.json          # types are part of the laws
-npx tsx --test tests/*.test.ts    # the witnesses
+npx tsx --test tests/*.test.ts    # the tests
 ```
 
 ## Live
@@ -63,30 +63,30 @@ npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trac
 ## The disk
 
 `disk/` is the machine's disk: power-on mounts it — the exchange between
-disk and memory rides closures (a tree lands onto the tape) and the
-register file writes from its pins — `system.md` becomes the standing
+disk and memory rides closures (a tree commits onto the tape) and the
+register file writes from its control registers — `system.md` becomes the standing
 declaration, the whole partition stands bound as `disk`. Registers are
 volatile: every power-on writes them again, the way firmware loads a
 processor; an unchanged disk costs nothing (identical records collapse)
 and the chain always continues from the tape.
 
 User tools live at `disk/tools/*.json` — one wire definition per tool
-(name, description, parameters), landing with the disk closure so the
-model can read its own instruments off the tape. The definition is data;
-the capability is a service the composition seats by name (the first:
+(name, description, parameters), committing with the disk closure so the
+model can read its own tools off the tape. The definition is data;
+the capability is a service the composition configures by name (the first:
 `web-search` over Serper, keyed by `SERPER_API_KEY`) — a definition
-without its capability is not projected, and the diary says why.
+without its capability is not projected, and the log says why.
 
 ## The computer's seals
 
 A program runs sealed: an empty manifest at the boundary, an environment
 minus every handle the machine itself consumes, its own session and
 process group, and — through bubblewrap — a filesystem in which the
-machine's own directory (tape, plane, private key, roster) does not
+machine's own directory (tape, blob store, private key, roster) does not
 exist; the partition is bound back in as the program's one window, the
 host's tools and caches stay as they are. `apt install bubblewrap` (or
 a `bwrap` on PATH); without it the machine starts, runs programs
-unsealed and says so in the diary; `BERRY_SEAL=off` refuses the seal
+unsealed and says so in the log; `BERRY_SEAL=off` refuses the seal
 knowingly.
 
 ## Time
@@ -94,83 +94,90 @@ knowingly.
 The processor is timeless: the compile is a function of the tape and the
 registers, and the register file is configuration, never a clock. The time
 of day is a device of the world (`world/clock.ts`, driven by the host's
-clock in `adapters/host-clock.ts`, seated by the composition) and enters
-the machine as content alone: every word the world speaks leads with
-`{ at: "<RFC 3339>" }` — the moment it was spoken, by its speaker's clock
-(the door stamps the operator's words, a machine stamps its own before
-they travel, the session manager stamps a program's frames); `clock` reads
-the time now as the gesture's pair; a wake at an absolute moment is a
-spawned program sleeping to its target. A machine without a clock stamps
-nothing and is lawful — the spec kit and the witnesses run on fixed
+clock in `adapters/host-clock.ts`, configured by the composition) and enters
+the machine as content alone: every message the world speaks leads with
+`{ at: "<RFC 3339>" }` — the moment it was spoken, by its sender's clock
+(the endpoint timestamps the operator's words, a machine timestamps its own before
+they travel, the session manager timestamps a program's frames); `clock` reads
+the time now as the tool call's pair; a wake at an absolute moment is a
+spawned program sleeping to its target. A machine without a clock timestamps
+nothing and is lawful — the spec kit and the tests run on fixed
 readings.
 
 ## Closures
 
 The unit of exchange is the closure (§8): a message is a closure with one
 root, a routine or document tree is a closure whose root is a tree record.
-Landing is quiet and idempotent. A closure travels as a BUNDLE — its one
+Committing is quiet and idempotent. A closure travels as a BUNDLE — its one
 byte form: record lines (leaves before roots), an empty line, then the
 payloads led by their addresses — the body of `POST /closure`, the
 answer of `GET /closure?root=`, and a file you can carry.
 
 ```sh
-npx tsx closure.ts land ./routines/research --send   # directory -> tape, root to the machine
+npx tsx closure.ts commit ./routines/research --send   # directory -> tape, root to the machine
 npx tsx closure.ts read sha256:… ./out               # a root's bundle -> directory (text leaves and payloads)
 ```
 
 ## Peers
 
-A machine's directory holds its identity (`peer.key`, minted at first
+A machine's directory holds its identity (`peer.key`, assigned at first
 power-on — the public name `ed25519:<64 hex>` is the machine's name
 among machines) and its ROSTER (`peers.json` — the machines it knows,
-by name, with the place of each door when known). The roster is the
+by name, with the place of each endpoint when known). The roster is the
 operator's act, and the file is read live — `peer.ts add` takes effect
-at once: its names admit a signed bundle at the door, and it lands as
+at once: its names admit a signed bundle at the endpoint, and it commits as
 the `peers` partition so the
 model can `load peers` and `deliver { to: <name>, input, blocks? }` —
-the port's own act on another machine's tape, a world instrument (the
+the port's own act on another machine's tape, a world tool (the
 monitor's `send` mails a process here; nothing of it is this); `blocks`
-carries a file, a folder or a record along — its reach lands there under
-the same addresses, payloads across the plane, and a named one appears
-in the far workspace at `uploads/<name>`. A peer's word lands as an input leading with `{ peer: <its name> }` — the
-name the door verified against the signing key, readable where the
+carries a file, a folder or a record along — its reach commits there under
+the same addresses, payloads across the blob store, and a named one appears
+in the far workspace at `uploads/<name>`. A peer's message commits as an input leading with `{ peer: <its name> }` — the
+name the endpoint verified against the signing key, readable where the
 words stand (the compile carries content, never provenance).
 
 ```sh
 npx tsx peer.ts id                                     # this machine's name — hand it to the other side
-npx tsx peer.ts add ed25519:… --url http://host:8787   # know a machine and its door — admitted at once
+npx tsx peer.ts add ed25519:… --url http://host:8787   # know a machine and its endpoint — admitted at once
 npx tsx peer.ts add ed25519:… --via ed25519:…          # a machine behind a wall: reached through that relay's mail
-npx tsx peer.ts send ed25519:… "hello"                 # one signed word onto its tape, from the shell
-npx tsx peer.ts land ed25519:… sha256:…                # carry a closure (payloads included) onto its tape
+npx tsx peer.ts send ed25519:… "hello"                 # one signed message onto its tape, from the shell
+npx tsx peer.ts commit ed25519:… sha256:…                # carry a closure (payloads included) onto its tape
 ```
 
-A machine's word is answered by construction: a turn it woke that rests
+A machine's message is answered by construction: a turn it woke that idles
 without delivering is returned to it by the machine (the return program
 over the federation edge — the last words, with every address they
-spell carried as a named file), and a return wakes no return. A machine
+write carried as a named file), and a return wakes no return. A machine
 behind a wall (a phone, a laptop behind NAT) has a name and no place: its
-roster names a relay (`peer.ts add <name> --via <relay>`) whose door
+roster names a relay (`peer.ts add <name> --via <relay>`) whose endpoint
 holds mail for it (`POST /mail?to=`, a bundle left by a known key, the
 relay's machine never woken); it opens the socket to the relay itself
-and pulls its letters into its own door — `deliver` and the return take
+and pulls its messages into its own endpoint — `deliver` and the return take
 that road when the roster says `via`.
 
 ## Server and client
 
+The endpoint speaks plain JSON; one WebSocket carries notifications that hold no data
+(the tape moved — re-read your endpoints); `GET /transient` streams the pass
+in flight as server-sent events — the model's words as they form, provisional
+by definition: the client draws them as a ghost and replaces it with the
+record the tape notification brings. Every model streams (one road); the record is
+what the adapter's fold assembled, never what was watched.
+
 ```sh
-npm run dev          # the door + the Expo web client in one terminal
+npm run dev          # the endpoint + the Expo web client in one terminal
 npm run dev:fresh    # same, erasing the tape first
-BERRY_WEB=off npm run dev   # the door alone (the web client is a dial)
-npm start            # just the door (http://127.0.0.1:8787)
-npm run desktop      # Windows desktop build -> lands at C:\Berry (WSL builds, Windows runs)
-npm run check        # typecheck (machine + client) and every witness
-npm run arch         # the dependency walls as one executable fact (runs before test/desktop/dev anyway)
+BERRY_WEB=off npm run dev   # the endpoint alone (the web client is a dial)
+npm start            # just the endpoint (http://127.0.0.1:8787)
+npm run desktop      # Windows desktop build -> commits at C:\Berry (WSL builds, Windows runs)
+npm run check        # typecheck (machine + client) and every test
+npm run arch         # the dependency rules as one executable fact (runs before test/desktop/dev anyway)
 ```
 
 The client also runs per platform: `cd clients/app && npx expo start`
 (web, iOS, Android from one codebase).
 
-`BERRY_MODEL` picks the catalog model (a `vendor/model` spelling rides
+`BERRY_MODEL` picks the catalog model (a `vendor/model` notation rides
 OpenRouter ad hoc); `BERRY_DIR` places the tape; `BERRY_BIND=0.0.0.0`
 opens the LAN for phones — the client's server field is editable and
 persisted.
@@ -182,6 +189,6 @@ never printed).
 
 Rebuilt to naked bedrock: the head/process ontology was cut from the core
 (it returns as the monitor layer, §13), the record format shrank to four
-fields, the instruction set to three gestures, and the register file became
+fields, the instruction set to three tool calls, and the register file became
 what it is in silicon — the processor's own volatile state. Every surviving
-law is pinned by a witness.
+law is pinned by a test.

@@ -2,13 +2,13 @@ import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
-import { digestOf, mintHash, mintStream, textOfBytes } from "../tape/hash.ts"
+import { digestOf, addressOf, addressStream, textOfBytes } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import { verifyServed } from "../tape/tape.ts"
-import type { Bytes } from "../tape/bytes.ts"
+import { verifyRead } from "../tape/tape.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
 
 /** The durable medium: one log file for the tape, one file per payload for
- * the byte plane — both replayed and verified through the same laws. */
+ * the blob store — both replayed and verified through the same laws. */
 
 /** The directory entry's durability — the half of §3 both media share:
  * a fsync'd file whose directory entry a power loss dropped is as gone
@@ -25,7 +25,7 @@ const syncDir = (dir: string): void => {
 /**
  * The durable tape: one log file, one record per line, each line being the
  * canonical text of the record itself — the log rides THE ONE SERIALIZER
- * (§12.8). Durability is §3's other half, the same promise the plane
+ * (§12.8). Durability is §3's other half, the same promise the blob store
  * keeps: the line fsyncs before append returns — THE TAPE ACTIVATES only
  * what power cannot un-write, and a referencing side that lost its line
  * while the payload survived would reference nothing.
@@ -51,13 +51,13 @@ export class FileTape implements Tape {
     if (!standing) syncDir(dir) // a fresh log's directory entry is durable before its first record
     this.readFd = openSync(path, "r")
     if (standing) {
-      // the boot scan: mint each line's address, keep its position, hold
+      // the boot scan: assign each line's address, keep its position, hold
       // no bytes — a torn or duplicated line keeps its first standing
       const log = readFileSync(path)
       let start = 0
       for (let at = 0; at <= log.length; at += 1) {
         if (at !== log.length && log[at] !== 0x0a) continue
-        if (at > start) this.index(mintHash(log.subarray(start, at)), start, at - start)
+        if (at > start) this.index(addressOf(log.subarray(start, at)), start, at - start)
         start = at + 1
       }
       this.end = log.length
@@ -73,7 +73,7 @@ export class FileTape implements Tape {
   append(bytes: Uint8Array): Hash {
     const line = textOfBytes(bytes)
     if (line.includes("\n")) throw new Error("tape: a record is one line")
-    const hash = mintHash(bytes)
+    const hash = addressOf(bytes)
     if (!this.held.has(hash as string)) {
       writeSync(this.fd, `${line}\n`)
       fsyncSync(this.fd)
@@ -88,7 +88,7 @@ export class FileTape implements Tape {
     if (at === undefined) throw new Error(`tape: unknown address ${hash}`)
     const bytes = new Uint8Array(at[1])
     readSync(this.readFd, bytes, 0, at[1], at[0])
-    return verifyServed(hash, bytes)
+    return verifyRead(hash, bytes)
   }
 
   scan(): readonly Hash[] {
@@ -97,14 +97,14 @@ export class FileTape implements Tape {
 }
 
 /**
- * One file per payload, named by its digest; a write lands whole or not
- * at all (a uniquely named staging sibling, ONE rename), and landing
+ * One file per payload, named by its digest; a write commits whole or not
+ * at all (a uniquely named staging sibling, ONE rename), and writing
  * twice is the same file. Durability is the §3 promise made real: the
  * data flushes before the rename and the directory entry fsyncs after
  * it — a durable tape line naming a payload whose entry a power loss
  * dropped would be a boot brick (the predecessor's own incident class).
  */
-export class FileBytes implements Bytes {
+export class FileBlobStore implements BlobStore {
   private readonly dir: string
 
   constructor(dir: string) {
@@ -116,21 +116,21 @@ export class FileBytes implements Bytes {
     return join(this.dir, digestOf(hash))
   }
 
-  /** The staging sibling is unique per landing — concurrent spillers of
+  /** The staging sibling is unique per write — concurrent spillers of
    * one payload never share a half-written file. */
   private staging(): string {
-    return join(this.dir, `.landing-${process.pid}-${randomBytes(6).toString("hex")}`)
+    return join(this.dir, `.staging-${process.pid}-${randomBytes(6).toString("hex")}`)
   }
 
   /** The claim: one rename takes the digest-named place, and the
-   * directory entry becomes durable — one spelling for both intakes. */
+   * directory entry becomes durable — one statement for both intakes. */
   private claim(staging: string, path: string): void {
     renameSync(staging, path)
     syncDir(this.dir)
   }
 
   write(bytes: Uint8Array): Hash {
-    const hash = mintHash(bytes)
+    const hash = addressOf(bytes)
     const path = this.pathOf(hash)
     if (!existsSync(path)) {
       const staging = this.staging()
@@ -140,25 +140,25 @@ export class FileBytes implements Bytes {
     return hash
   }
 
-  async pour(chunks: AsyncIterable<Uint8Array>): Promise<Hash> {
-    const digest = mintStream()
+  async writeStream(chunks: AsyncIterable<Uint8Array>): Promise<Hash> {
+    const hasher = addressStream()
     const staging = this.staging()
     const fd = openSync(staging, "w")
     try {
       for await (const chunk of chunks) {
-        digest.update(chunk)
+        hasher.update(chunk)
         writeSync(fd, chunk)
       }
       fsyncSync(fd)
     } catch (error) {
       closeSync(fd)
-      unlinkSync(staging) // a torn pour leaves no half-payload behind
+      unlinkSync(staging) // a torn stream leaves no half-payload behind
       throw error
     }
     closeSync(fd)
-    const hash = digest.settle()
+    const hash = hasher.digest()
     const path = this.pathOf(hash)
-    if (existsSync(path)) unlinkSync(staging) // idempotent landing: the first copy stands
+    if (existsSync(path)) unlinkSync(staging) // idempotent write: the first copy stands
     else this.claim(staging, path)
     return hash
   }
@@ -174,10 +174,10 @@ export class FileBytes implements Bytes {
       // would carry paths and layout, which stay private adapter detail
       throw new Error(`bytes: storage failed (${code ?? "unknown"})`)
     }
-    return verifyServed(hash, new Uint8Array(raw)) // the port serves Uint8Array, never a Buffer subtype
+    return verifyRead(hash, new Uint8Array(raw)) // the port serves Uint8Array, never a Buffer subtype
   }
 
-  async *serve(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
+  async *readRange(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
     const path = this.pathOf(hash)
     if (!existsSync(path)) throw new Error(`bytes: unknown payload ${hash}`)
     if (end !== undefined && end <= start) return

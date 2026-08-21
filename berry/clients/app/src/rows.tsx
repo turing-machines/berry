@@ -9,7 +9,7 @@ import { color, font } from "./theme.ts"
 
 /** One row of the feed: a bubble (its media IN the flow, the markdown
  * law), a folded tool card, or a chip. The user bubble wears the
- * accent GROUND with its own ink — a deep blue under the light sky, a
+ * accent GROUND with its own ink — a deep blue under the light color scheme, a
  * quiet raised neutral under the dark one (the palette's law, not this
  * file's). */
 export const FeedRow = ({
@@ -67,8 +67,8 @@ export const FeedRow = ({
     const words = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "text" }> => held.kind === "text")
     const entries = entriesOf(media, descriptors, blob)
     // the captions, the messenger's grammar: who spoke (a machine's name)
-    // ABOVE the bubble, when it was spoken BELOW it — the word's own stamp,
-    // the speaker's wall clock as HH:MM of its RFC 3339
+    // ABOVE the bubble, when it was spoken BELOW it — the word's own timestamp,
+    // the sender's wall clock as HH:MM of its RFC 3339
     const when = item.at?.slice(11, 16)
     return (
       <View style={[styles.stackUser, item.pending === true && styles.pending]}>

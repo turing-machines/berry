@@ -3,9 +3,9 @@ import { join, relative } from "node:path"
 import ts from "typescript"
 
 /**
- * The architecture checker — the dependency walls as one executable fact.
- * Builds run the CLI; the witness suite calls `checkArchitecture()`; both
- * consult this one table, so the walls and their enforcement cannot drift.
+ * The architecture checker — the dependency rules as one executable fact.
+ * Builds run the CLI; the test suite calls `checkArchitecture()`; both
+ * consult this one table, so the layer rules and their enforcement cannot drift.
  *
  * Three laws:
  * 1. DIRECTION — each layer names exactly what it may reach; the table is
@@ -14,7 +14,7 @@ import ts from "typescript"
  *    type — except the sanctioned organ seam (machine ⇄ model, type-only).
  * 2. NO VALUE CYCLE — a value cycle evaluates a partially initialized
  *    module; type-only edges are erased at runtime and stay lawful.
- * 3. SEALED DOORS — server/wire.ts imports nothing, so a client bundle
+ * 3. SEALED ENDPOINTS — server/wire.ts imports nothing, so a client bundle
  *    stays repo-free; the app reaches the repo only through that wire.
  *
  * Imports are read with the TypeScript parser, never a regex — a
@@ -42,15 +42,15 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   model: { may: ["tape", "model"], types: ["processor"], platform: ["node:fs"], npm: ["yaml"] },
   infra: { may: ["infra"], platform: ["node:fs"], npm: false },
   // types world: the device seam — a port declared in world (computer) is
-  // driven by an adapter; type-only, the mirror of world's ToolWire read
+  // driven by an adapter; type-only, the mirror of world's ToolDefinition read
   adapters: { may: ["tape", "processor", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
   // the monitor (§13): resident programs over the processor — services,
-  // the return program, eviction; it touches no device and no door, and
+  // the return program, eviction; it touches no device and no endpoint, and
   // world and monitor never import each other
   monitor: { may: ["tape", "processor", "monitor"], platform: [], npm: false },
-  // crypto: the peer door's keys — a machine's identity lives beside the tape, never on it
+  // crypto: the peer endpoint's keys — a machine's identity lives beside the tape, never on it
   world: { may: ["tape", "processor", "world"], types: ["adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
-  // ws: the door IS transport; RFC 6455 is a protocol automaton, bought
+  // ws: the endpoint IS transport; RFC 6455 is a protocol automaton, bought
   server: { may: ["tape", "processor", "model", "infra", "adapters", "world", "monitor", "server"], platform: "any", npm: ["ws"] },
   /** The repo-root shippables (live.ts, closure.ts): assembly over everything. */
   composition: {
@@ -164,13 +164,13 @@ export const checkArchitecture = (): readonly string[] => {
   }
   for (const file of files) descend(file)
 
-  // SEALED DOOR: the wire imports nothing — a client bundle stays repo-free
+  // SEALED ENDPOINT: the wire imports nothing — a client bundle stays repo-free
   const wire = join(ROOT, "server", "wire.ts")
   if (readEdges(wire).length > 0) {
-    violations.push("server/wire.ts: the wire is the sealed door — it imports NOTHING, values or types")
+    violations.push("server/wire.ts: the wire is the sealed endpoint — it imports NOTHING, values or types")
   }
 
-  // THE CLIENT WALL: the app reaches the repo only through the wire
+  // THE CLIENT RULE: the app reaches the repo only through the wire
   const appDir = join(ROOT, "clients", "app")
   const appFiles: string[] = []
   for (const name of readdirSync(join(appDir, "src"))) {
@@ -193,8 +193,8 @@ if (process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].sp
   const violations = checkArchitecture()
   for (const held of violations) console.error(`arch: ${held}`)
   if (violations.length > 0) {
-    console.error(`arch: ${violations.length} violation(s) — the walls are the architecture; fix the code or amend the table consciously`)
+    console.error(`arch: ${violations.length} violation(s) — the layer rules are the architecture; fix the code or amend the table consciously`)
     process.exit(1)
   }
-  console.log("arch: every wall holds")
+  console.log("arch: every layer rule holds")
 }

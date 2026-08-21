@@ -12,9 +12,9 @@ import { color } from "./theme.ts"
  * bubble's gallery, the composer strip, the lightbox viewer, the side
  * pane — draws through this module. An entry's kind comes from the
  * descriptor's DECLARED media type, never sniffed; the payload always
- * rides GET /blob (Range serves video seeking), and a face that cannot
+ * rides GET /blob (Range serves video seeking), and a command that cannot
  * load degrades to its identity, never to a blank square. The viewer
- * wears the committed overlay family — it does not follow the sky.
+ * wears the committed overlay family — it does not follow the color scheme.
  */
 
 export type AttachmentKind = "image" | "video" | "audio" | "pdf" | "doc"
@@ -73,7 +73,7 @@ const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
 }
 
 /** The trace's references into display entries. A ref's block is either
- * spelling of "where the payload is": a `sha256:…` address (the
+ * notation of "where the payload is": a `sha256:…` address (the
  * descriptor gives kind and size, the payload rides /blob, pinned
  * forever) or a `disk/…` path (the kind reads off the name, the file
  * rides /file as it stands now) — the uri builder resolves both. */
@@ -102,8 +102,8 @@ export const entriesOf = (
 
 const web = Platform.OS === "web"
 
-/** Web renders real <video>/<audio> over the Range door; `autoPlay` only
- * where the open IS the user's gesture — an inline slot never autoplays. */
+/** Web renders real <video>/<audio> over the Range endpoint; `autoPlay` only
+ * where the open IS the user's tool call — an inline slot never autoplays. */
 const DomMedia = ({ tag, uri, autoPlay }: { tag: "video" | "audio"; uri: string; autoPlay?: boolean }) =>
   createElement(tag, {
     src: uri,
@@ -121,7 +121,7 @@ const DomPdf = ({ uri, title }: { uri: string; title: string }) =>
 
 /** One tile body — the same visual in the feed gallery and the composer
  * strip. A video tile previews its own first frame (metadata preload —
- * the Range door serves the slice, never the whole file). */
+ * the Range endpoint serves the slice, never the whole file). */
 const TileBody = ({
   entry,
   large,
@@ -315,7 +315,7 @@ export const ComposerStrip = ({
  * the side pane render through here, so the two frames can never
  * disagree on how a file draws. `tone` picks the ink for the identity
  * fallback: "backdrop" draws on the lightbox's committed overlay,
- * "panel" on the sky. An image with `onPressImage` closes on its own
+ * "panel" on the color scheme. An image with `onPressImage` closes on its own
  * tap (the viewer's law); without it the image is inert content.
  */
 export const MediaSurface = ({

@@ -18,7 +18,7 @@ import { color } from "./theme.ts"
  * divider (separator role). Native falls back to a PanResponder —
  * same resolution, no capture to manage.
  *
- * The dock stands on the TRAILING side (the aux dock is the glass's one
+ * The dock stands on the TRAILING side (the aux dock is the client's one
  * dock): leftward motion grows it — the platform half turns pointer
  * motion into "toward growing the dock" before the pure logic sees it.
  */

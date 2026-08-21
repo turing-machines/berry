@@ -3,7 +3,7 @@ import type { Completion } from "../tape/block.ts"
 import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 
-/** A scripted compute organ for witnesses: completions come from a fixed
+/** A scripted compute organ for tests: completions come from a fixed
  * reel; every compiled context is kept for assertions. */
 export class ScriptedModel implements Model {
   readonly contexts: Context[] = []

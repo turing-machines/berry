@@ -4,14 +4,14 @@ import { LIGHT, MONO_STACK, themeCss, varTokens, type ColorTokens } from "./pale
 
 /**
  * THE DESIGN TOKENS (the legacy's, verbatim): one statement of the
- * glass's palette, type and layout — every surface reads these names,
+ * client's palette, type and layout — every surface reads these names,
  * no module states a color of its own. Semantic names, not hex museums:
  * `accent` is the one action color, `ink*` the text ramp,
  * `surface/panel/ground/fill` the background ramp. The `overlay*`
  * family is the viewer's committed dark look — it does not follow the
  * theme. The palettes live in palette.ts; on web every token is a
  * var() reference and THEME_CSS resolves it by the system appearance —
- * components never learn which sky is up. Native keeps the light
+ * components never learn which color scheme is up. Native keeps the light
  * literals.
  */
 export const color: ColorTokens = Platform.OS === "web" ? varTokens() : LIGHT
@@ -24,6 +24,6 @@ export const font = {
 } as const
 
 export const layout = {
-  /** The one reading-column width: feed, composer, notices. */
+  /** The one reading-column width: feed, composer, notifications. */
   contentMaxWidth: 760,
 } as const

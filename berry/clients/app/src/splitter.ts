@@ -4,12 +4,12 @@ import { DOCK_MIN_WIDTH } from "./ui-state.ts"
  * THE DRAG, resolved as one pure decision: pointer math in, the dock's
  * next state out. The component owns capture and cursors; every rule a
  * user feels — the clamp, the squeeze, the snap-close — lives here and
- * witnesses without a browser.
+ * tests without a browser.
  *
  * Bounds: a dock grows as far as the user pulls it — no fixed cap,
  * only what leaves the center its minimum; it never shrinks below
  * DOCK_MIN_WIDTH by dragging — pulling more than SNAP_CLOSE_PX past
- * the minimum closes it instead, the macOS sidebar gesture. Closing
+ * the minimum closes it instead, the macOS sidebar tool call. Closing
  * is the only state change a drag can make: reopening is the shell's
  * own affordance.
  */

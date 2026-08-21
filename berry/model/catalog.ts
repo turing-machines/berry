@@ -5,10 +5,10 @@ import { isJsonRecord } from "../tape/hash.ts"
 /**
  * The model catalog: the machine's parts list for its compute organ. A
  * provider is a wire endpoint speaking a known protocol; a model entry
- * seats one wire model behind a catalog name. The catalog never holds a
+ * configures one wire model behind a catalog name. The catalog never holds a
  * key — it names the environment variable that does.
  *
- * Modalities: `reads` and `emits` name what the seat takes in and puts
+ * Modalities: `reads` and `emits` name what the model takes in and puts
  * out (text, image, …). Text is every model's floor and the default;
  * the words are open — an unknown modality parses fine and simply finds
  * no consumer yet.
@@ -29,7 +29,7 @@ export type ModelEntry = Readonly<{
   name: string
   provider: Provider
   wire: string
-  /** The modalities the seat reads (in) and emits (out); text is the floor. */
+  /** The modalities the model reads (in) and emits (out); text is the floor. */
   reads: readonly string[]
   emits: readonly string[]
   maxOutput?: number
@@ -41,8 +41,8 @@ export type Catalog = Readonly<{
   models: ReadonlyMap<string, ModelEntry>
 }>
 
-const refuse = (path: string, teaching: string): never => {
-  throw new Error(`catalog ${path}: ${teaching}`)
+const refuse = (path: string, diagnostic: string): never => {
+  throw new Error(`catalog ${path}: ${diagnostic}`)
 }
 
 const numberOr = (path: string, value: unknown): number | undefined => {

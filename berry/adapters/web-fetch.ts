@@ -1,12 +1,12 @@
 import type { Json } from "../tape/hash.ts"
 import { clipChars, textOr } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
-import type { Bytes } from "../tape/bytes.ts"
-import { descriptorOf } from "../tape/bytes.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
+import { descriptorOf } from "../tape/blob-store.ts"
 import type { Handler } from "../processor/instructions.ts"
-import { failure, messageOf, spelledOf } from "../processor/instructions.ts"
+import { failure, messageOf, operandOf } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolWire } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/instructions.ts"
 
 const log = logOf("wire")
 
@@ -18,17 +18,17 @@ const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.te
  * page's OWN bytes — no extraction, no rendering: refinement is a
  * program's business (run). A declared-textual body within the inline
  * ceiling is context material; anything larger, binary, or not UTF-8
- * rides the plane, the descriptor wearing the media type the SERVER
+ * rides the blob store, the descriptor wearing the media type the SERVER
  * declared (content-type — a declaration, never a sniff), its address
- * spelled in the pair as a string (the pair commits before the appends).
+ * written in the pair as a string (the pair commits before the appends).
  * A non-2xx status is a FACT beside its body, never a fault — the model
  * judges; only a wire that refused or outlived the budget faults.
  */
-/** The instrument's wire, resident with its handler — control rides the
- * code, never the partition (the ring is content, writable by programs). */
-export const WEB_FETCH_WIRE: ToolWire = {
+/** The tool's wire, resident with its handler — control rides the
+ * code, never the partition (the workspace is content, writable by programs). */
+export const WEB_FETCH_TOOL: ToolDefinition = {
   "name": "web-fetch",
-  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering (pipe through run for refinement). The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary lands on the byte plane and the result carries { record, head } — load the record's address or run a program over it. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
+  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering (pipe through run for refinement). The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary goes to the blob store and the result carries { record, head } — load the record's address or run a program over it. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -44,20 +44,20 @@ export const WEB_FETCH_WIRE: ToolWire = {
 }
 
 export const webFetch = (
-  seat: Readonly<{ bytes: Bytes; inlineLimit: number; budgetMs?: number; fetcher?: typeof globalThis.fetch }>,
+  deps: Readonly<{ bytes: BlobStore; inlineLimit: number; budgetMs?: number; fetcher?: typeof globalThis.fetch }>,
 ): Handler => {
-  const fetcher = seat.fetcher ?? globalThis.fetch
-  const budgetMs = seat.budgetMs ?? 30_000
+  const fetcher = deps.fetcher ?? globalThis.fetch
+  const budgetMs = deps.budgetMs ?? 30_000
   return async ({ args }) => {
-    const spelled = spelledOf(args, "url")
-    if (spelled === undefined) {
+    const written = operandOf(args, "url")
+    if (written === undefined) {
       return failure("url_missing", { expected: 'web-fetch { url: "https://…" } — one GET, the page\'s own bytes back' })
     }
     let url: URL
     try {
-      url = new URL(spelled)
+      url = new URL(written)
     } catch {
-      return failure("url_invalid", { observed: spelled.slice(0, 120), expected: "an absolute URL" })
+      return failure("url_invalid", { observed: written.slice(0, 120), expected: "an absolute URL" })
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       return failure("url_unsupported", {
@@ -81,18 +81,18 @@ export const webFetch = (
     const mediaType = response.headers.get("content-type") ?? "application/octet-stream"
     log.info("fetch", { url: url.href.slice(0, 120), status: response.status, ms: Date.now() - started, size: payload.length })
     const fact: { [key: string]: Json } = {
-      url: response.url === "" ? url.href : response.url, // redirects land on the final address
+      url: response.url === "" ? url.href : response.url, // redirects commit on the final address
       status: response.status,
       mediaType,
       size: payload.length,
     }
-    if (textual(mediaType) && payload.length <= seat.inlineLimit) {
-      // declared text in a non-UTF-8 charset: the plane keeps it whole
+    if (textual(mediaType) && payload.length <= deps.inlineLimit) {
+      // declared text in a non-UTF-8 charset: the blob store keeps it whole
       const text = textOr(payload)
       if (text !== undefined) return { content: [{ kind: "json", value: { ...fact, text } }] }
     }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
-    const descriptor = descriptorOf(seat.bytes, payload, mediaType, "world")
+    const descriptor = descriptorOf(deps.bytes, payload, mediaType, "world")
     return {
       content: [{ kind: "json", value: { ...fact, record: idOf(descriptor) as string, head: clipChars(payload, 400) } }],
       appends: [descriptor],

@@ -1,24 +1,24 @@
 import type { Hash } from "./hash.ts"
-import { isCanonicalAddress, mintHash, textOfBytes } from "./hash.ts"
+import { isCanonicalAddress, addressOf, textOfBytes } from "./hash.ts"
 import type { Draft } from "./block.ts"
 import { decodeBlock, encodeDraft, idOf } from "./block.ts"
-import type { Bytes } from "./bytes.ts"
-import { concatBytes } from "./bytes.ts"
+import type { BlobStore } from "./blob-store.ts"
+import { concatBytes } from "./blob-store.ts"
 import { tapeEdges } from "./closure.ts"
 
 /**
  * THE BUNDLE — the one byte form of a closure (§8), the legacy's form
  * re-derived: a pure restatement of the records with zero facts of its
- * own. Record lines in landing order (leaves before roots) — each line
+ * own. Record lines in commit order (leaves before roots) — each line
  * the record's own canonical bytes, so its address IS the line's hash —
- * then one empty line, then each payload the sender's plane holds, in
+ * then one empty line, then each payload the sender's blob store holds, in
  * first-descriptor order, led by its ADDRESS line and running exactly
  * the size its descriptor claims. No header, no count, no manifest:
  * identities from the lines, sizes from the descriptors, presence from
- * the plane — and a hole, a reorder, a byte flip, a truncation or a
+ * the blob store — and a hole, a reorder, a byte flip, a truncation or a
  * trailing byte is UNDECODABLE, never a smaller bundle. A payload the
- * plane has lost is simply absent (its descriptor travels and stands as
- * a tombstone, §9). The same bytes are the body of the landing verb, the
+ * blob store has lost is simply absent (its descriptor travels and stands as
+ * a tombstone, §9). The same bytes are the body of the commit verb, the
  * answer of the reading verb, a file on a flash drive, a signed relay —
  * and they STREAM: a video never stands whole in memory on either side.
  */
@@ -37,19 +37,19 @@ const payloadSizes = (records: readonly Draft[]): ReadonlyMap<string, number> =>
 }
 
 /** The bundle, streamed: records, the empty line, the present payloads.
- * Without a plane, the record region alone (a text tree, a word). */
-export async function* bundleOf(records: readonly Draft[], plane?: Pick<Bytes, "has" | "serve">): AsyncIterable<Uint8Array> {
+ * Without a blob store, the record region alone (a text tree, a word). */
+export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "readRange">): AsyncIterable<Uint8Array> {
   for (const record of records) {
     yield encodeDraft(record)
     yield NEWLINE
   }
   yield NEWLINE
-  if (plane === undefined) return
+  if (blobs === undefined) return
   for (const [blob, size] of payloadSizes(records)) {
-    if (!plane.has(blob as Hash)) continue
+    if (!blobs.has(blob as Hash)) continue
     yield utf8.encode(`${blob}\n`)
     let served = 0
-    for await (const chunk of plane.serve(blob as Hash)) {
+    for await (const chunk of blobs.readRange(blob as Hash)) {
       served += chunk.length
       yield chunk
     }
@@ -59,10 +59,10 @@ export async function* bundleOf(records: readonly Draft[], plane?: Pick<Bytes, "
   }
 }
 
-/** The bundle whole, in memory — the shell roads and the witnesses. */
-export const encodeBundle = async (records: readonly Draft[], plane?: Pick<Bytes, "has" | "serve">): Promise<Uint8Array> => {
+/** The bundle whole, in memory — the shell roads and the tests. */
+export const encodeBundle = async (records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "readRange">): Promise<Uint8Array> => {
   const chunks: Uint8Array[] = []
-  for await (const chunk of bundleOf(records, plane)) chunks.push(chunk)
+  for await (const chunk of bundleOf(records, blobs)) chunks.push(chunk)
   return concatBytes(chunks)
 }
 
@@ -160,7 +160,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     // a record line is the record's own canonical bytes: its address is
     // the hash of the line — a flipped byte, a reordered key, a stray
     // space is not a record (the legacy recomputed the id the same way)
-    const id = mintHash(line)
+    const id = addressOf(line)
     const block = decodeBlock(id, line)
     if (block === undefined) throw new Error(`bundle: line ${records.length + 1} is not a record`)
     const draft: Draft = { parents: block.parents, body: block.body, provenance: block.provenance }
@@ -170,7 +170,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     records.push(draft)
   }
   if (records.length === 0) throw new Error("bundle: no records — a closure holds at least one")
-  // LANDING ORDER is the form: a parent that travels in this bundle travels
+  // COMMIT ORDER is the form: a parent that travels in this bundle travels
   // before its child (a parent that does not travel is the receiver's to
   // have — the bundle may be the changed path alone)
   for (const [at, draft] of records.entries()) {
@@ -197,7 +197,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
   return { records, payloads }
 }
 
-/** A bundle read whole, in memory — the shell roads and the witnesses:
+/** A bundle read whole, in memory — the shell roads and the tests:
  * the records and each present payload's bytes by address. */
 export const decodeBundle = async (
   bytes: Uint8Array,
@@ -218,7 +218,7 @@ export const decodeBundle = async (
   return { records: bundle.records, payloads }
 }
 
-/** A bundle RE-ROOTED for the relay: one record lands on top of the
+/** A bundle RE-ROOTED for the relay: one record commits on top of the
  * record region — a machine's signature over the root it forwards — and
  * everything else passes through untouched, payloads streaming. */
 export async function* withRoot(chunks: AsyncIterable<Uint8Array>, top: Draft, recordsCap = 1_000_000): AsyncIterable<Uint8Array> {

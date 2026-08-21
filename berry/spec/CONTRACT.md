@@ -2,14 +2,14 @@
 
 Status: **draft**. This text freezes upon the first foreign
 implementation (§12); until then it may still be amended. It is the
-standalone spelling of ARCHITECTURE.md §11: everything needed to read,
+standalone notation of ARCHITECTURE.md §11: everything needed to read,
 write and run a berry tape without reading the reference code. A
 conforming implementation is one that passes the kit (§11).
 
 The contract covers the **medium and the machine**: addresses, the
 canonical serializer, the record, the chain fold, the registers, the
 compile, the stops, the three instructions, pairing and erasure.
-Everything else — doors, transports, monitors, clients, catalogs,
+Everything else — endpoints, transports, monitors, clients, catalogs,
 snapshot formats, retry policies, region layout — is deliberately NOT
 contract and stays free.
 
@@ -19,12 +19,12 @@ An address is the string `sha256:` followed by 64 lowercase hex digits —
 the SHA-256 of the content it names, self-describing so a future
 algorithm can coexist. Two readers exist:
 
-- **A record spells addresses canonically or it is not a record**: every
+- **A record writes addresses canonically or it is not a record**: every
   address inside a durable record is exactly lowercase.
-- **Model-spelled text restores case**: an address read from prose may
+- **Model-written text restores case**: an address read from prose may
   arrive in any case and is lowercased; anything else stays prose.
 
-An address is a function of content alone: identity is minted by the
+An address is a function of content alone: identity is assigned by the
 write, never supplied.
 
 ## 2. The canonical serializer
@@ -35,7 +35,7 @@ There is exactly one serialization of durable bytes:
 - Object keys sorted lexicographically by UTF-16 code units.
 - Strings escaped per JSON with the minimal escape set (`"`, `\`,
   control characters; the usual short forms `\n \t \r \b \f`).
-- Numbers must be finite; spelling follows the ECMAScript number-to-
+- Numbers must be finite; notation follows the ECMAScript number-to-
   string rules (as in RFC 8785). Writers SHOULD prefer integers.
 - `true`, `false`, `null` as themselves.
 
@@ -61,7 +61,7 @@ record and the identity all use these exact bytes.
   whole and stay inert. The framing and these extension rules freeze,
   not the field count.
 
-**The exposure law.** Every typed address a body names (block parts, a
+**The referential closure law.** Every typed address a body names (block parts, a
 result's `call`, a descriptor's `blob`) is a direct parent. A composer
 builds parents as: the leading trace/base edges, then every exposed
 address, deduplicated in that order. The graph therefore carries control
@@ -75,10 +75,10 @@ Content is an array of parts: `{"kind":"text","text":s}` ·
 | kind | shape | meaning |
 |---|---|---|
 | `input` | `{kind, content}` | the world spoke — the activation |
-| `data` | `{kind, content}` | standing data — inert until fetched, queues nowhere |
+| `data` | `{kind, content}` | stored data — inert until fetched, queues nowhere |
 | `output` | `{kind, completion}` | the model spoke |
 | `result` | `{kind, call: address, content}` | a trap's answer, paired through `call` |
-| `bytes` | `{kind, blob: address, mediaType: string, size: number}` | a byte-plane descriptor |
+| `bytes` | `{kind, blob: address, mediaType: string, size: number}` | a byte-blob store descriptor |
 
 A completion is `{"stop": s, "content": parts, "call"?: {"tool": name,
 "args": json}}` with `stop` one of `halt | trap | watchdog | policy`
@@ -96,9 +96,9 @@ with an unknown `kind` is a record and is inert.
 
 **The log encoding**: one record per line, the line being the record's
 canonical text, newline-terminated. Junk lines (undecodable bytes) are
-inert to every reader. Replaying a log re-mints every identity.
+inert to every reader. Replaying a log re-assigns every identity.
 
-Large payloads live in a **byte plane** beside the tape — write/read/has
+Large payloads live in a **blob store** beside the tape — write/read/has
 by the same address discipline; the tape holds their descriptors, and a
 payload is durable before the record that references it.
 
@@ -118,7 +118,7 @@ against junk, holes and forks:
 5. When a `result` extends and its `call` names an output whose
    completion calls the tool `close`, the trace is terminal
    (`status: "closed"`) — unless the result's first json part carries a
-   `fault` key: a fault teaches, it closes nothing.
+   `fault` key: a fault states, it closes nothing.
 6. The queue is the inputs not consumed, in tape order.
 
 **Refold law**: erase every derived structure and one scan restores the
@@ -126,7 +126,7 @@ same facts, bit for bit — on a full tape and on a lawfully pruned one.
 
 **Advancement**: extending the chain is a compare-and-swap on the tip; a
 content address never repeats, so ABA is unrepresentable. An input is
-not a chain record and never moves the edge.
+not a chain record and never moves the tip.
 
 ## 7. The registers
 
@@ -138,12 +138,12 @@ name binds, `null` unbinds. The `tools` mask only ever narrows, is never
 cleared while standing, and can never lose `bind` — lockout is
 unrepresentable.
 
-**Resolution** (one law): a spelled address pins; an exact standing name
+**Resolution** (one law): a written address pins; an exact bound name
 (pin or binding) wins next; a name containing `/` resolves its first
 segment and walks tree manifests — late at the root, pinned below.
 
 **The tree manifest** (frozen convention): a `data` record whose json
-part is `{"tree": {name: address, ...}}`, each address also exposed as a
+part is `{"tree": {name: address, ...}}`, each address also referenced as a
 typed block part. Names are single path segments — never empty, `.`,
 `..`, or containing a separator.
 
@@ -181,31 +181,31 @@ synchronous service request; the pair carries the result), `watchdog`
 Exactly three, plus free `tools/*` names:
 
 - **bind** — write a register: resolve `value` (§7 resolution), refuse
-  the unresolvable with a teaching fault; `null` unbinds; `tools` takes
+  the unresolvable with a diagnostic fault; `null` unbinds; `tools` takes
   a narrowing mask. The recorded result states the act; the pinned block
   rides the result as a typed block part.
 - **load** — read a name's record into the result's content. Applies
   nothing, restores nothing.
 - **close** — end the trace with a terminal, forever: the close trap and
-  its result land as ONE atomic pair, whoever asks — a closed machine
+  its result commit as ONE atomic pair, whoever asks — a closed machine
   with an unanswered call is unrepresentable. The tape stays readable;
   the trace takes no more input.
 
-Every fault is a json part `{"fault": name, ...teaching}` — the name of
-the violated law and the mending act, at the point of failure.
+Every fault is a json part `{"fault": name, ...diagnostic}` — the name of
+the violated law and the fix, at the point of failure.
 
 ## 10. Pairing and recovery
 
 **Every call that starts gets exactly one result.** A running machine
 with a dangling call is unconstructible: recovery — reading the tape
-forward and pairing any unanswered trap with a teaching fault — is the
+forward and pairing any unanswered trap with a diagnostic fault — is the
 precondition of opening a tape. A trap that names no instruction pairs
 immediately with a fault. History is never executed: a completion on the
-tape is data forever, and the model is called only at the edge.
+tape is data forever, and the model is called only at the tip.
 
 ## 11. Conformance and the kit
 
-An implementation conforms when the nine witnesses of ARCHITECTURE.md
+An implementation conforms when the nine tests of ARCHITECTURE.md
 §12 hold as executable tests, and when it passes the kit in `spec/kit`:
 
 - `tape.log` — a tape exercising every kind, a settled trap pair, a
@@ -219,7 +219,7 @@ itself through your serializer; your fold's canonical text equals
 `chain.json`; each register file compiles to its published context.
 `spec/berry.py check spec/kit` is the reference second implementation of
 exactly these checks; the kit regenerates deterministically with
-`npx tsx scripts/make-spec-kit.ts`, and a witness pins the published
+`npx tsx scripts/make-spec-kit.ts`, and a test pins the published
 files to the reference machine.
 
 ## 12. Freeze
@@ -227,7 +227,7 @@ files to the reference machine.
 After the first foreign implementation, the following can never change:
 the address form, the record framing and its extension rules, the
 canonical serializer, the body kinds and content parts, the stop
-spellings, the three instructions, the register names, the tree
+notations, the three instructions, the register names, the tree
 manifest convention, and the fold's semantics as specified here.
 Everything the contract does not name stays free — including how any of
 it is implemented.

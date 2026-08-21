@@ -1,22 +1,22 @@
 /**
  * THE TWO PALETTES: the same semantic tokens, a light and a dark
- * value each — the glass follows the system appearance. Pure data and
- * one CSS builder, react-free, so the law witnesses without a
+ * value each — the client follows the system appearance. Pure data and
+ * one CSS builder, react-free, so the law tests without a
  * browser: dark overrides only keys light defines, and the COMMITTED
  * families never flip — the viewer's dark overlay, the media tile,
- * the scrims and the ink on accent look the same under either sky.
+ * the scrims and the ink on accent look the same under either color scheme.
  */
 /** The one WEB monospace stack — theme.ts derives its native
  * `font.mono` from it; a pure module (markdown's CSS) reads it
  * directly, because this file carries no react-native import. Three
- * spellings once lived across the glass. */
+ * notations once lived across the client. */
 export const MONO_STACK = "ui-monospace, Menlo, monospace"
 
 export const LIGHT = {
   accent: "#1d6ef2",
   /** The accent as a SURFACE (the user bubble) with its own ink:
-   * under the light sky a deep saturated blue with white ink; under
-   * the dark sky the family goes MONOCHROME (see DARK) and the bubble
+   * under the light color scheme a deep saturated blue with white ink; under
+   * the dark color scheme the family goes MONOCHROME (see DARK) and the bubble
    * is a raised neutral with the ink ramp's own light ink. */
   accentGround: "#1d6ef2",
   accentGroundInk: "#ffffff",
@@ -76,7 +76,7 @@ export const LIGHT = {
    * and a var() reference cannot take an opacity of its own. */
   shadow: "rgba(0,0,0,0.2)",
   /** The FLOATING chrome's shadow (composer card, status chips): a
-   * soft slate under the light sky — pure black read dirty at any
+   * soft slate under the light color scheme — pure black read dirty at any
    * opacity — and true dark under the dark one. */
   shadowSoft: "rgba(169,177,191,0.33)",
   scrimStrong: "rgba(28,31,38,0.72)",
@@ -87,7 +87,7 @@ export const LIGHT = {
 
 export type ColorTokens = { readonly [K in keyof typeof LIGHT]: string }
 
-/** What flips under the dark sky. Committed families (overlay*,
+/** What flips under the dark color scheme. Committed families (overlay*,
  * media*, scrim*, shadow, the bundle tints drawn on the dark viewer)
  * are deliberately absent — same look under either scheme. `onAccent`
  * is NOT committed: the dark accent is near-white, and white ink on
@@ -95,12 +95,12 @@ export type ColorTokens = { readonly [K in keyof typeof LIGHT]: string }
 export const DARK: Readonly<Partial<ColorTokens>> = {
   /** The dark accent family is MONOCHROME — a soft off-white, never a
    * hue and never bright white: a blue accent on the slate surfaces
-   * rang false live under any saturation, so under the dark sky
-   * "active" reads as LIT (brighter than the resting ink ramp), and
+   * rang false live under any saturation, so under the dark color scheme
+   * "active" reads as LIT (brighter than the idling ink ramp), and
    * the user bubble becomes a raised neutral surface with the ink
-   * ramp's own light ink. The light sky keeps its blue. */
+   * ramp's own light ink. The light color scheme keeps its blue. */
   accent: "#d8dee8",
-  /** The user bubble under the dark sky is a QUIET raised neutral —
+  /** The user bubble under the dark color scheme is a QUIET raised neutral —
    * the document (the assistant's flat prose) carries the feed's
    * weight, and a lit or hued bubble beside it pulled the eye to the
    * wrong side (both stood live: the blue rang false against the
@@ -149,7 +149,7 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
 const varName = (key: string): string => `--berry-${key}`
 
 /** The web palette: every token a var() reference, resolved by the
- * one root stylesheet — components never learn which sky is up. */
+ * one root stylesheet — components never learn which color scheme is up. */
 export const varTokens = (): ColorTokens =>
   Object.fromEntries(Object.keys(LIGHT).map((key) => [key, `var(${varName(key)})`])) as ColorTokens
 

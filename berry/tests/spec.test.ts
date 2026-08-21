@@ -35,13 +35,13 @@ test("this implementation passes its own published kit — fold and compile from
   const published = JSON.parse(readFileSync(join(KIT, "compiles.json"), "utf8")) as readonly Json[]
   for (const held of published) {
     assert.ok(isJsonRecord(held))
-    const spelled = held["registers"]
-    assert.ok(isJsonRecord(spelled))
-    const bindings = isJsonRecord(spelled["bindings"]) ? spelled["bindings"] : {}
+    const written = held["registers"]
+    assert.ok(isJsonRecord(written))
+    const bindings = isJsonRecord(written["bindings"]) ? written["bindings"] : {}
     const registers: Registers = {
-      ...(typeof spelled["system"] === "string" ? { system: spelled["system"] as Hash } : {}),
-      ...(typeof spelled["after"] === "string" ? { after: spelled["after"] as Hash } : {}),
-      ...(Array.isArray(spelled["tools"]) ? { tools: spelled["tools"] as string[] } : {}),
+      ...(typeof written["system"] === "string" ? { system: written["system"] as Hash } : {}),
+      ...(typeof written["after"] === "string" ? { after: written["after"] as Hash } : {}),
+      ...(Array.isArray(written["tools"]) ? { tools: written["tools"] as string[] } : {}),
       bindings: new Map(Object.entries(bindings).map(([name, pin]) => [name, pin as Hash])),
     }
     const context = compile(read, { chain, registers })

@@ -34,7 +34,7 @@ const processor = new Processor(tape, model)
 const port = new Port(processor, hostClock)
 
 port.deliver(prompt)
-await processor.settle()
+await processor.drain()
 
 for (const hash of tape.scan()) {
   const block = processor.read(hash)

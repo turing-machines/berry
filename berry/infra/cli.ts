@@ -1,11 +1,11 @@
 /**
- * The shell roads' shared scaffold, spelled once: the argv flag reader
- * and the teaching exit — every repo-root script (closure, peer, evict)
+ * The shell roads' shared scaffold, stated once: the argv flag reader
+ * and the diagnostic exit — every repo-root script (closure, peer, evict)
  * reads its flags and refuses through here.
  */
 
-export const die = (teaching: string): never => {
-  console.error(teaching)
+export const die = (diagnostic: string): never => {
+  console.error(diagnostic)
   process.exit(2)
 }
 

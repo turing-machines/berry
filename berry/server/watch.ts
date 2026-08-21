@@ -10,24 +10,24 @@ import type { Tape } from "../tape/tape.ts"
  */
 export class WatchableTape implements Tape {
   private readonly inner: Tape
-  private readonly watchers = new Set<(hash: Hash) => void>()
+  private readonly emitter = new Set<(hash: Hash) => void>()
 
   constructor(inner: Tape) {
     this.inner = inner
   }
 
-  /** Subscribe to every landed write; returns the unsubscribe. */
+  /** Subscribe to every committed write; returns the unsubscribe. */
   watch(watcher: (hash: Hash) => void): () => void {
-    this.watchers.add(watcher)
-    return () => this.watchers.delete(watcher)
+    this.emitter.add(watcher)
+    return () => this.emitter.delete(watcher)
   }
 
   append(bytes: Uint8Array): Hash {
     // the scan IS the order: a new write lengthens it, a repeat does not
     const before = this.inner.scan().length
-    const landed = this.inner.append(bytes)
-    if (this.inner.scan().length !== before) for (const watcher of this.watchers) watcher(landed)
-    return landed
+    const committed = this.inner.append(bytes)
+    if (this.inner.scan().length !== before) for (const watcher of this.emitter) watcher(committed)
+    return committed
   }
 
   read(hash: Hash): Uint8Array {

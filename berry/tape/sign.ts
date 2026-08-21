@@ -3,20 +3,20 @@ import type { Hash } from "./hash.ts"
 import { isCanonicalAddress, isJsonRecord } from "./hash.ts"
 import type { Body, Draft, Provenance } from "./block.ts"
 import { draftOf, recordOfContent } from "./block.ts"
-import { concatBytes } from "./bytes.ts"
+import { concatBytes } from "./blob-store.ts"
 
 /**
  * THE ONE SIGNATURE VALUE (§8): `{ over, key, sig }` — `over` the address
  * the key attests, `key` the signer's NAME (`ed25519:<64 hex>`: the
- * algorithm spelled in the name, as `sha256:` is spelled in an address),
+ * algorithm written in the name, as `sha256:` is written in an address),
  * `sig` the signature, lowercase hex. Because an address hashes its
  * parents, one signature over a root attests the whole closure beneath
  * it. A signature is CONTENT — there is no signature block type: it
  * rides a data record's json part (signedDraft), the record naming
- * `over` as a typed block part so the exposure law carries what was
- * signed; it lands anywhere, forwards unchanged, and ONE pure reader
- * verifies it wherever it stands — the door at its threshold, a program
- * over the record later, a tool's pair before it lands. Identity is a
+ * `over` as a typed block part so the referential closure law carries what was
+ * signed; it commits anywhere, forwards unchanged, and ONE pure reader
+ * verifies it wherever it stands — the endpoint at its threshold, a program
+ * over the record later, a tool's pair before it commits. Identity is a
  * signature's key: the machine's own key lives beside the tape
  * (world/peer.ts, the signer); this module knows only the value and its
  * verdict. Never authority: the fold does not read it (§8 — provenance
@@ -34,7 +34,7 @@ export const preimageOf = (over: Hash): Uint8Array => utf8.encode(`${DOMAIN}${ov
 const KEY = /^ed25519:[0-9a-f]{64}$/
 const SIG = /^[0-9a-f]{128}$/
 
-/** The one spelling of a machine's name — the roster and the value's
+/** The one statement of a machine's name — the roster and the value's
  * `key` read it alike. */
 export const isKeyName = (text: string): boolean => KEY.test(text)
 
@@ -51,7 +51,7 @@ const bytesOfHex = (hex: string): Uint8Array => {
 const SPKI_PREFIX = bytesOfHex("302a300506032b6570032100")
 
 /** The one strict reader: exactly the three fields, each in its
- * canonical spelling — a malformed value is not a signature, one shape
+ * canonical notation — a malformed value is not a signature, one shape
  * everywhere (a second reader would drift). */
 export const readSignature = (value: unknown): Signature | undefined => {
   if (!isJsonRecord(value) || Object.keys(value).length !== 3) return undefined
@@ -64,11 +64,11 @@ export const readSignature = (value: unknown): Signature | undefined => {
 
 /** THE ONE PURE VERDICT: does `sig` verify over the tagged `over` under
  * `key`? Total — hostile material answers false, never a throw: a
- * verifier that crashes is a door held open. */
+ * verifier that crashes is an endpoint held open. */
 export const verifySignature = (value: Signature): boolean => {
   try {
     const spki = concatBytes([SPKI_PREFIX, bytesOfHex(value.key.slice("ed25519:".length))])
-    // node reads any TypedArray as DER at runtime; only the typing spells Buffer
+    // node reads any TypedArray as DER at runtime; only the typing writes Buffer
     const key = createPublicKey({ key: spki as unknown as Buffer, format: "der", type: "spki" })
     return verify(null, preimageOf(value.over), key, bytesOfHex(value.sig))
   } catch {
@@ -77,7 +77,7 @@ export const verifySignature = (value: Signature): boolean => {
 }
 
 /** The signature as a record — the one composer: `{ signature: value }`
- * in the json part, `over` as a typed block part. Whoever lands it names
+ * in the json part, `over` as a typed block part. Whoever commits it names
  * the hand it rides on: a machine speaking to a peer wears `process`. */
 export const signedDraft = (value: Signature, provenance: Provenance): Draft =>
   draftOf(

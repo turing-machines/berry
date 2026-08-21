@@ -16,7 +16,7 @@ export const StatePanel = ({ machine }: { machine: MachineHandle }) => {
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
       <Text style={styles.title}>registers</Text>
       {page?.tip !== undefined ? <StateRow name="tip" value={short(page.tip)} /> : null}
-      {page !== undefined ? <StateRow name="status" value={page.status + (page.debt ? " · owes a cycle" : "")} /> : null}
+      {page !== undefined ? <StateRow name="status" value={page.status + (page.busy ? " · has a runnable cycle" : "")} /> : null}
       {page !== undefined && page.queue.length > 0 ? <StateRow name="queue" value={String(page.queue.length)} /> : null}
       {state?.config.system !== undefined ? <StateRow name="system" value={short(state.config.system)} /> : null}
       {state?.config.model !== undefined ? <StateRow name="model" value={short(state.config.model)} /> : null}

@@ -23,10 +23,10 @@ export type FeedItem =
       segments: readonly BubbleSegment[]
       pending?: boolean
       warn?: string
-      /** Another machine's word: the name its leading { peer } spells —
-       * the glass captions the bubble, the way the model reads who spoke. */
+      /** Another machine's word: the name its leading { peer } writes —
+       * the client captions the bubble, the way the model reads who spoke. */
       from?: string
-      /** The moment the word was spoken, by its speaker's clock — the
+      /** The moment the word was spoken, by its sender's clock — the
        * leading { at } (RFC 3339); a caption, never prose. */
       at?: string
     }>
@@ -38,10 +38,10 @@ export type FeedItem =
    * one; a dinkus keeps them two. */
   | Readonly<{ kind: "divider"; id: string }>
 
-/** A json part as prose, one spelling: the value pretty-printed narrow. */
+/** A json part as prose, one statement: the value pretty-printed narrow. */
 const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
 
-/** The record reader, the glass's twin of the tape's: the FIRST json
+/** The record reader, the client's twin of the tape's: the FIRST json
  * part of a content when its value is a record, or nothing. */
 const recordOfContent = (content: WireContent): Readonly<{ [key: string]: unknown }> | undefined => {
   const part = content.find((held) => held.kind === "json")
@@ -52,31 +52,31 @@ const recordOfContent = (content: WireContent): Readonly<{ [key: string]: unknow
  * key — enough to tell two peers apart, never the whole 72 characters. */
 export const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)
 
-/** A content's words alone: text speaks, json spells itself, a block
+/** A content's words alone: text speaks, json writes itself, a block
  * part says nothing here — the card is work chrome, and a result's
- * typed parts draw only where the model's own document spells them. */
+ * typed parts draw only where the model's own document writes them. */
 const wordsOf = (content: WireContent): string =>
   content
     .flatMap((part) => (part.kind === "text" ? [part.text] : part.kind === "json" ? [proseOfJson(part.value)] : []))
     .join("\n")
 
 /** Markdown image or link over an address or a `disk/…` path, or a
- * bare address — the spellings a text-only wire can put a picture into
+ * bare address — the notations a text-only wire can put a picture into
  * prose with; the bracket text rides as the drawn file's name. */
 const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha256:[0-9a-f]{64}/g
 
-/** The charitable read of model-spelled references (Postel at the
- * glass): the model's wire is text-only, so its one spelling of a
+/** The tolerant read of model-written references (Postel at the
+ * client): the model's wire is text-only, so its one statement of a
  * picture IS the reference — one in assistant prose becomes a media
  * segment AT ITS OWN PLACE in the flow, the way markdown renders (a
- * live seat wrote ![](sha256:…) mid-sentence and the picture hung
+ * live model wrote ![](sha256:…) mid-sentence and the picture hung
  * detached beside the text). An ADDRESS draws when the page serves it —
  * as a descriptor's own id OR as its payload key (the file's content
  * hash, so the address a program's sha256sum prints resolves to the
  * loaded frame it names); unserved, it stays prose — no typed edge
  * promises its payload. A PATH in markdown draws unconditionally: it
- * names the standing file the /file door serves as it is now (a live
- * seat spelled ![frame](disk/workspace/frame_01.png) and the paths
+ * names the stored file the /file endpoint serves as it is now (a live
+ * model written ![frame](disk/workspace/frame_01.png) and the paths
  * were true — the mechanism grew onto the prior's road). */
 const proseSegments = (text: string, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
@@ -90,8 +90,8 @@ const proseSegments = (text: string, served: ReadonlyMap<string, string>): reado
     const block = target.startsWith("disk/") ? target : served.get(target)
     if (block === undefined) continue
     pushText(text.slice(at, match.index))
-    const spelled = match[1]
-    const name = spelled !== undefined && spelled !== "" ? spelled : target.startsWith("disk/") ? target.split("/").pop() : undefined
+    const written = match[1]
+    const name = written !== undefined && written !== "" ? written : target.startsWith("disk/") ? target.split("/").pop() : undefined
     out.push({ kind: "media", block, ...(name === undefined ? {} : { name }) })
     at = match.index + match[0].length
   }
@@ -123,7 +123,7 @@ const faultOf = (content: WireContent): string | undefined => {
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
   // what the page serves: descriptors some typed part on the trace
-  // carries — the prose charity draws these and only these, reachable
+  // carries — the prose tolerance draws these and only these, reachable
   // by the descriptor's id or by its payload key (the content hash a
   // program can compute for itself)
   const served = new Map<string, string>()
@@ -147,7 +147,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       for (const part of body.content) {
         if (part.kind === "text") words.push(part.text)
         else if (part.kind === "json") {
-          // the word's leading record: the names' ride, the speaker, the
+          // the message's leading record: the names' ride, the sender, the
           // moment — a gallery or a caption, never prose; whatever else
           // the record carries (a program's { process, stream }) is prose
           const record = recordOf(part.value)
@@ -155,10 +155,10 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
             words.push(proseOfJson(part.value))
             continue
           }
-          const { attachments: carried, peer: speaker, returned: _returned, at: when, ...rest } = record
+          const { attachments: carried, peer: sender, inReplyTo: _inReplyTo, at: when, ...rest } = record
           const held = recordOf(carried)
           if (held !== undefined) names = { ...names, ...(held as { readonly [address: string]: string }) }
-          if (typeof speaker === "string" && from === undefined) from = speaker
+          if (typeof sender === "string" && from === undefined) from = sender
           if (typeof when === "string" && at === undefined) at = when
           if (Object.keys(rest).length > 0) words.push(proseOfJson(rest))
         } else blocks.push(part.block)
@@ -171,8 +171,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     } else if (body.kind === "output" && body.completion.stop === "policy" && block.provenance === "world") {
       // the machine's own act on the chain: a turn a peer woke came to
       // rest and its words returned to that peer (the return program)
-      const returned = recordOfContent(body.completion.content)?.["returned"]
-      const names = Array.isArray(returned) ? returned.map((held) => recordOf(held)?.["to"]).filter((held): held is string => typeof held === "string") : []
+      const replied = recordOfContent(body.completion.content)?.["replied"]
+      const names = Array.isArray(replied) ? replied.map((held) => recordOf(held)?.["to"]).filter((held): held is string => typeof held === "string") : []
       out.push({ kind: "chip", id: block.id, label: `returned to ${names.map(shortName).join(", ")}` })
     } else if (body.kind === "output") {
       const completion = body.completion
@@ -204,7 +204,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // a result's typed parts stay OFF the card: the card is work
       // chrome, and SHOWING is the model's deliberate act in the
       // document — a loaded frame once drew twice, on the card and in
-      // the answer that spelled it
+      // the answer that written it
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
       if (card !== undefined) {

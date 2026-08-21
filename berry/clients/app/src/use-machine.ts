@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react"
-import type { Notice, TracePage, WireBlock } from "../../../server/wire.ts"
+import type { Notification, TracePage, WireStreamEvent, WireBlock } from "../../../server/wire.ts"
 import { Api, FaultError, faultLine, type MediaRef } from "./api.ts"
-import { connectNotices, pump } from "./notices.ts"
+import { connectNotifications, pump } from "./notifications.ts"
 import { recordOf } from "./record.ts"
 
 /**
- * The machine handle: one Api, one notice wire, one trace page. Every tape
- * notice re-reads the page through a level-triggered pump. The machine is
+ * The machine handle: one Api, one notification wire, one trace page. Every tape
+ * notification re-reads the page through a level-triggered pump. The machine is
  * the only truth — no optimistic mirrors anywhere.
  */
 
@@ -18,13 +18,18 @@ export type MachineHandle = Readonly<{
    * gallery and pane draws through, derived here once per page. */
   descriptors: ReadonlyMap<string, WireBlock>
   lastFault: string | undefined
-  teaching: string | undefined
-  clearTeaching: () => void
-  /** The seat catalog, read off the tape's own `models` tree. */
+  diagnostic: string | undefined
+  clearDiagnostic: () => void
+  /** The model catalog, read off the tape's own `models` tree. */
   models: readonly string[]
-  /** The seat answering now: the pinned name, else the operator's default. */
+  /** The model answering now: the pinned name, else the operator's default. */
   currentModel: string
-  /** Ask the machine to move its compute seat — the operator's words,
+  /** THE TRANSIENT: the pass in flight — the model's words as they form
+   * and the volume of its reasoning — under the turn it stands on.
+   * Provisional: drawn as a ghost, replaced by the record the tape
+   * notification brings; a cut withdraws it. */
+  stream: Readonly<{ turn?: string; text: string; reasoning: number }> | undefined
+  /** Ask the machine to move its compute model — the operator's words,
    * the machine's own bind: the trace records the act. */
   pickModel: (name: string) => void
   send: (text: string, attachments?: readonly MediaRef[]) => Promise<boolean>
@@ -36,7 +41,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   const [live, setLive] = useState(false)
   const [page, setPage] = useState<TracePage>()
   const [lastFault, setLastFault] = useState<string>()
-  const [teaching, setTeaching] = useState<string>()
+  const [diagnostic, setDiagnostic] = useState<string>()
 
   const refresh = useMemo(
     () =>
@@ -48,13 +53,13 @@ export const useMachine = (serverUrl: string): MachineHandle => {
 
   useEffect(() => {
     setPage(undefined)
-    setTeaching(undefined)
+    setDiagnostic(undefined)
     refresh()
-    const dispose = connectNotices(
+    const dispose = connectNotifications(
       api.eventsUrl(),
-      (notice: Notice) => {
-        if (notice.kind === "tape") refresh()
-        else if (notice.kind === "fault") setLastFault(faultLine(notice))
+      (notification: Notification) => {
+        if (notification.kind === "tape") refresh()
+        else if (notification.kind === "fault") setLastFault(faultLine(notification))
       },
       (isLive) => {
         setLive(isLive)
@@ -64,10 +69,10 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     return dispose
   }, [api, refresh])
 
-  // the seat catalog: the `models` tree stands on the tape; the glass
-  // reads it through the closure door and inverts the manifest so a
+  // the model catalog: the `models` tree stands on the tape; the client
+  // reads it through the closure endpoint and inverts the manifest so a
   // pinned leaf resolves back to its name
-  const [seats, setSeats] = useState<Readonly<{ names: readonly string[]; byLeaf: Readonly<{ [hash: string]: string }> }>>({
+  const [catalogTree, setSeats] = useState<Readonly<{ names: readonly string[]; byLeaf: Readonly<{ [hash: string]: string }> }>>({
     names: [],
     byLeaf: {},
   })
@@ -91,17 +96,47 @@ export const useMachine = (serverUrl: string): MachineHandle => {
           return
         }
       })
-      .catch(() => undefined) // the bar shows the default seat; the next page retries
+      .catch(() => undefined) // the bar shows the default model; the next page retries
     return () => {
       stale = true
     }
   }, [api, modelsRoot])
+  // the stream endpoint: server-sent events where the platform has them;
+  // native client without EventSource simply sees no ghost
+  const [stream, setStream] = useState<Readonly<{ turn?: string; text: string; reasoning: number }>>()
+  useEffect(() => {
+    const Source = (globalThis as { EventSource?: typeof EventSource }).EventSource
+    if (Source === undefined) return
+    const source = new Source(api.streamUrl())
+    source.onmessage = (event: MessageEvent) => {
+      let notification: WireStreamEvent
+      try {
+        notification = JSON.parse(String(event.data)) as WireStreamEvent
+      } catch {
+        return
+      }
+      if (notification.kind === "abort") setStream(undefined)
+      else if (notification.kind === "done") return // the record follows: the tape notification replaces the ghost
+      else {
+        setStream((held) => {
+          const same = held !== undefined && held.turn === notification.turn ? held : { ...(notification.turn === undefined ? {} : { turn: notification.turn }), text: "", reasoning: 0 }
+          return notification.kind === "delta" ? { ...same, text: same.text + notification.text } : { ...same, reasoning: notification.chars }
+        })
+      }
+    }
+    return () => source.close()
+  }, [api])
+  // the ghost dies with the record: a page whose edge moved past the
+  // ghost's turn carries the words themselves
+  useEffect(() => {
+    if (page !== undefined && stream !== undefined && page.tip !== stream.turn) setStream(undefined)
+  }, [page, stream])
   const descriptors = useMemo(() => new Map((page?.descriptors ?? []).map((block) => [block.id, block])), [page])
   const pinned = page?.state.config.model
-  const currentModel = pinned !== undefined ? (seats.byLeaf[pinned] ?? pinned.replace("sha256:", "").slice(0, 8)) : (page?.model ?? "…")
+  const currentModel = pinned !== undefined ? (catalogTree.byLeaf[pinned] ?? pinned.replace("sha256:", "").slice(0, 8)) : (page?.model ?? "…")
 
-  const teach = (error: unknown): void => {
-    setTeaching(error instanceof FaultError ? error.message : String(error))
+  const diagnose = (error: unknown): void => {
+    setDiagnostic(error instanceof FaultError ? error.message : String(error))
   }
 
   return {
@@ -110,19 +145,20 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     page,
     descriptors,
     lastFault,
-    teaching,
-    clearTeaching: () => setTeaching(undefined),
-    models: seats.names,
+    diagnostic,
+    clearDiagnostic: () => setDiagnostic(undefined),
+    models: catalogTree.names,
     currentModel,
+    stream,
     pickModel: (name) => {
-      void api.send(`bind model models/${name}`).catch((error: unknown) => teach(error))
+      void api.send(`bind model models/${name}`).catch((error: unknown) => diagnose(error))
     },
     send: async (text, attachments) => {
       try {
         await api.send(text, attachments)
         return true
       } catch (error) {
-        teach(error)
+        diagnose(error)
         return false
       }
     },

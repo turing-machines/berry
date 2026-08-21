@@ -1,5 +1,5 @@
 import type { Hash } from "./hash.ts"
-import { mintHash } from "./hash.ts"
+import { addressOf } from "./hash.ts"
 
 /**
  * The tape (§1, §3): one memory, append-only. The write port is inverted —
@@ -18,9 +18,9 @@ export interface Tape {
   scan(): readonly Hash[]
 }
 
-/** The read law, spelled at the port: wrong bytes cannot be served —
+/** The read law, written at the port: wrong bytes cannot be served —
  * every medium verifies through this one gate. */
-export const verifyServed = (hash: Hash, bytes: Uint8Array): Uint8Array => {
-  if (mintHash(bytes) !== hash) throw new Error(`tape: bytes no longer hash to ${hash}`)
+export const verifyRead = (hash: Hash, bytes: Uint8Array): Uint8Array => {
+  if (addressOf(bytes) !== hash) throw new Error(`tape: bytes no longer hash to ${hash}`)
   return bytes
 }

@@ -3,11 +3,11 @@ import { coalescedStore } from "./coalesced-store.ts"
 import { recordOf } from "./record.ts"
 
 /**
- * GLASS-LOCAL UI STATE, the legacy's law: what the user arranged — the
- * aux dock's visibility and width, the pinned sky, the machine's
+ * CLIENT-LOCAL UI STATE, the legacy's law: what the user arranged — the
+ * aux dock's visibility and width, the pinned color scheme, the machine's
  * address. Strictly presentation memory: the machine records none of
  * it, and losing it loses an arrangement, never a fact. The reader is
- * charitable: garbage, a stale version or a foreign shape falls back
+ * tolerant: garbage, a stale version or a foreign shape falls back
  * to defaults field by field — the reader hints, the writer stays
  * plain.
  */
@@ -27,13 +27,13 @@ export type UiState = Readonly<{
   aux: DockUiState
   /** The dock's standing pane; null means the slot is empty. */
   pane: PaneJson | null
-  /** The appearance: follow the system, or pin one sky. */
+  /** The appearance: follow the system, or pin one color scheme. */
   theme: "system" | "light" | "dark"
-  /** The machine's door this glass speaks to; "" means the default. */
+  /** The machine's endpoint this client speaks to; "" means the default. */
   server: string
   /** §5.13: the record line this arrangement references — "" until the
    * first page binds it. */
-  line: string
+  machineId: string
 }>
 
 /** Dock width bounds for STORAGE sanity: a persisted width outside
@@ -49,7 +49,7 @@ export const DEFAULT_UI_STATE: UiState = {
   pane: null,
   theme: "system",
   server: "",
-  line: "",
+  machineId: "",
 }
 
 /** §5.13: the machine is the SSOT of what is shown — the page BINDS the
@@ -57,9 +57,9 @@ export const DEFAULT_UI_STATE: UiState = {
  * machine was reset: everything that references the dead line (the
  * pane, its visibility) drops; the eye's own preferences (theme, the
  * width, the address) are nobody's record and stand. */
-export const rebindLine = (state: UiState, line: string): UiState => (line === "" || state.line === line ? state : withoutPane({ ...state, line }))
+export const rebindMachine = (state: UiState, machineId: string): UiState => (machineId === "" || state.machineId === machineId ? state : withoutPane({ ...state, machineId }))
 
-/** The slot's two moves, spelled once: content TAKES the slot and the
+/** The slot's two moves, stated once: content TAKES the slot and the
  * dock opens on it; the slot EMPTIES and the dock folds — closing removes
  * the content whole, never hides it (a zero-sized living element keeps
  * its video playing). The ✕, ⌘J, the header buttons and a rebound line
@@ -73,8 +73,8 @@ const readPane = (raw: unknown): PaneJson | null => {
   if (value["kind"] === "state") return { kind: "state" }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((item) => {
-    // a ref is either spelling of "where the payload is": a sha256:…
-    // address (pinned bytes) or a disk/… path (the standing file)
+    // a ref is either notation of "where the payload is": a sha256:…
+    // address (pinned bytes) or a disk/… path (the stored file)
     const held = recordOf(item)
     if (held === undefined || typeof held["block"] !== "string" || !(held["block"].startsWith("sha256:") || held["block"].startsWith("disk/"))) return []
     return [{ block: held["block"], ...(typeof held["name"] === "string" ? { name: held["name"] } : {}) }]
@@ -94,7 +94,7 @@ const readDock = (raw: unknown, fallback: DockUiState): DockUiState => {
   }
 }
 
-/** The charitable reader: any text in, a whole UiState out. */
+/** The tolerant reader: any text in, a whole UiState out. */
 export const readUiState = (text: string | null): UiState => {
   if (text === null) return DEFAULT_UI_STATE
   let parsed: Readonly<{ [key: string]: unknown }> | undefined
@@ -109,7 +109,7 @@ export const readUiState = (text: string | null): UiState => {
     pane: readPane(parsed["pane"]),
     theme: parsed["theme"] === "light" || parsed["theme"] === "dark" ? parsed["theme"] : DEFAULT_UI_STATE.theme,
     server: typeof parsed["server"] === "string" ? parsed["server"] : DEFAULT_UI_STATE.server,
-    line: typeof parsed["line"] === "string" ? parsed["line"] : DEFAULT_UI_STATE.line,
+    machineId: typeof parsed["machineId"] === "string" ? parsed["machineId"] : DEFAULT_UI_STATE.machineId,
   }
 }
 

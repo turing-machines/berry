@@ -1,16 +1,16 @@
 import type { BlobReceipt, TracePage, WireDraft, WireFault } from "../../../server/wire.ts"
 import { recordsOfBundle } from "../../../server/wire.ts"
 
-/** The client's side of the door: plain JSON over fetch; every non-2xx is
- * the one fault envelope, rethrown as a Fault the UI can teach with. */
+/** The client's side of the endpoint: plain JSON over fetch; every non-2xx is
+ * the one fault envelope, rethrown as a Fault the UI can state with. */
 
 export type Fault = Readonly<{ code: string; hint?: string }>
 
-/** A payload reference as the glass carries it — where the payload is
+/** A payload reference as the client carries it — where the payload is
  * (a `sha256:…` address, or a `disk/…` path) and the name it wore. */
 export type MediaRef = Readonly<{ block: string; name?: string }>
 
-/** A fault's one human line — the error message and the notice bar share it. */
+/** A fault's one human line — the error message and the notification bar share it. */
 export const faultLine = (fault: Fault): string => (fault.hint === undefined ? fault.code : `${fault.code} — ${fault.hint}`)
 
 export class FaultError extends Error {
@@ -32,14 +32,19 @@ export class Api {
     return `${this.base.replace(/^http/, "ws")}/events`
   }
 
-  /** The one URL for either spelling of "where the payload is": a
+  /** The stream endpoint: the pass in flight as server-sent events. */
+  streamUrl(): string {
+    return `${this.base}/stream`
+  }
+
+  /** The one URL for either notation of "where the payload is": a
    * `sha256:…` address reads the pinned bytes (/blob — served immutable,
    * an address is a checksum, so the browser may cache forever), a
-   * `disk/…` path reads the standing file as it is now (/file). */
+   * `disk/…` path reads the stored file as it is now (/file). */
   payloadUrl = (ref: string): string =>
     ref.startsWith("disk/") ? `${this.base}/file?path=${encodeURIComponent(ref)}` : `${this.base}/blob?descriptor=${encodeURIComponent(ref)}`
 
-  /** The envelope law, spelled once: every non-2xx body is
+  /** The envelope law, stated once: every non-2xx body is
    * { fault: { code, hint? } } — rethrown as a FaultError. */
   private async unwrap(res: Response): Promise<unknown> {
     const held = (await res.json()) as unknown
@@ -55,8 +60,8 @@ export class Api {
     return this.call("/trace") as Promise<TracePage>
   }
 
-  /** The reach of one landed root — how the glass reads standing trees
-   * (the model catalog) without a second door: the bundle's record
+  /** The reach of one committed root — how the client reads stored trees
+   * (the model catalog) without a second endpoint: the bundle's record
    * region, in tape order, the ROOT last. */
   async closure(root: string): Promise<readonly WireDraft[]> {
     const res = await fetch(`${this.base}/closure?root=${encodeURIComponent(root)}`)
@@ -64,8 +69,8 @@ export class Api {
     return recordsOfBundle(await res.text())
   }
 
-  /** The blob door's write side: the browser streams the file's body —
-   * the plane pours, a video never stands whole in this process. The
+  /** The blob endpoint's write side: the browser streams the file's body —
+   * the blob store streams, a video never stands whole in this process. The
    * media type is the spiller's DECLARATION (the composer names it). */
   async upload(payload: Blob | ArrayBuffer, mediaType: string): Promise<BlobReceipt> {
     const res = await fetch(`${this.base}/blob`, { method: "POST", headers: { "content-type": mediaType }, body: payload })
@@ -79,12 +84,12 @@ export class Api {
     })
   }
 
-  /** The console interrupt: cut the running turn. The door answers 409
+  /** The console interrupt: cut the running turn. The endpoint answers 409
    * when nothing runs — the caller treats that as a quiet no-op. */
   async interrupt(): Promise<void> {
     await this.call("/interrupt", {})
   }
 
-  // closing the trace is the operator's DOOR act (POST /close, e.g. by
+  // closing the trace is the operator's ENDPOINT act (POST /close, e.g. by
   // curl) — the chat carries no switch that ends a machine forever
 }

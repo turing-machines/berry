@@ -33,7 +33,7 @@ const contentOf = (read: BlockReader, hash: Hash): Content => {
 
 export const compile = (read: BlockReader, state: State): Context => {
   const registers = state.registers
-  // the standing part: the system declaration's pinned contents
+  // the constant part: the system declaration's pinned contents
   const system: Json[] = []
   if (registers.system !== undefined) {
     system.push(jsonOfContent(contentOf(read, registers.system)))
@@ -42,8 +42,8 @@ export const compile = (read: BlockReader, state: State): Context => {
   // the model reads the device's registers by ordinary fetch; data, never
   // instructions.
   const projected = projectRegisters(registers)
-  if (Object.keys(projected.bindings).length > 0 || Object.keys(projected.pins).length > 0) {
-    const region = { processor: { bindings: projected.bindings, ...projected.pins } }
+  if (Object.keys(projected.bindings).length > 0 || Object.keys(projected.control).length > 0) {
+    const region = { processor: { bindings: projected.bindings, ...projected.control } }
     system.push([{ kind: "json", value: region }] as unknown as Json)
   }
 

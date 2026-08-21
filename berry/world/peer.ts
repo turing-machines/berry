@@ -2,39 +2,39 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "no
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
-import { isJsonRecord, readHashText } from "../tape/hash.ts"
+import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Block, Body, Content, Draft, Part } from "../tape/block.ts"
 import { TRACE_KINDS, draftOf, idOf, manifestOf, recordOfContent, textOfBody } from "../tape/block.ts"
-import type { Bytes } from "../tape/bytes.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
 import type { Signature } from "../tape/sign.ts"
 import { isKeyName, preimageOf, signedDraft } from "../tape/sign.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { closureOf } from "../tape/closure.ts"
 import { bundleOf } from "../tape/bundle.ts"
-import { callOf, momentOf, walkWindow } from "../processor/fold.ts"
-import type { Handler, HandlerOutcome, ToolWire } from "../processor/instructions.ts"
-import type { Processor, RestProgram } from "../processor/processor.ts"
+import { callOf, predecessorOf, walkWindow } from "../processor/fold.ts"
+import type { Handler, HandlerOutcome, ToolDefinition } from "../processor/instructions.ts"
+import type { Processor, IdleHook } from "../processor/processor.ts"
 import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
 import type { Registers } from "../processor/registers.ts"
 import { DISK_REGISTER } from "./disk.ts"
 import type { Port } from "./port.ts"
 import type { Clock } from "./clock.ts"
-import { stamped } from "./clock.ts"
+import { timestamped } from "./clock.ts"
 import { treeOf } from "./tree.ts"
 
 /**
- * Peers (§8): another machine, named by its public key. Identity mints
+ * Peers (§8): another machine, named by its public key. Identity assigns
  * at first use and lives BESIDE the tape (peer.key), never on it —
- * authenticity is a door concern, and as AUTHORITY it is unrepresentable
- * inside the tape by design. The name is the key spelled like an
+ * authenticity is an endpoint concern, and as AUTHORITY it is unrepresentable
+ * inside the tape by design. The name is the key written like an
  * address, algorithm first: `ed25519:<64 hex>` — it stands in a peer's
  * roster and in every signature value's `key`. The private half stays
  * behind this closure — used, never seen: the signer attests ADDRESSES
  * (tape/sign.ts — the one value, the one verdict) and nothing else.
  *
  * Beside the identity stand the ROSTER (the machines this one knows),
- * the WORD (a peer's input names its speaker) and the far road of
- * `send` (the world's port to another machine's door) — the whole of
+ * the MESSAGE (a peer's input names its sender) and the far road of
+ * `send` (the world's port to another machine's endpoint) — the whole of
  * what the world layer knows about peers, in one place.
  */
 
@@ -45,7 +45,7 @@ export type PeerIdentity = Readonly<{
   sign: (over: Hash) => Signature
 }>
 
-/** Load the machine's identity from `<dir>/peer.key`, minting one on
+/** Load the machine's identity from `<dir>/peer.key`, assigning one on
  * first use — the way the tape directory itself appears at first boot. */
 export const peerIdentity = (dir: string): PeerIdentity => {
   const path = join(dir, "peer.key")
@@ -79,16 +79,16 @@ export const peerIdentity = (dir: string): PeerIdentity => {
  * PLACE is a separate fact: a machine behind a wall has a name and no
  * place — it may write here, and nothing can be sent there until a
  * link it opens itself carries the word. THE FILE IS READ LIVE: the
- * door admits by it at every bundle, deliver and the return program
- * read it at every use, and its entries land as the `peers` partition
- * (`load peers` lists the machines this one knows) whenever a gesture
+ * endpoint admits by it at every bundle, deliver and the return program
+ * read it at every use, and its entries commit as the `peers` partition
+ * (`load peers` lists the machines this one knows) whenever a tool call
  * looks — so `peer.ts add` takes effect at once (three live
  * introductions in one evening each cost a restart while the roster was
  * a power-on read). A roster that fails to read at power-on refuses the
  * boot; one that breaks while the machine runs keeps the last good
- * reading — the door never widens on a torn file.
+ * reading — the endpoint never widens on a torn file.
  */
-/** An entry: the place of the machine's door (`url`), or the NAME of a
+/** An entry: the place of the machine's endpoint (`url`), or the NAME of a
  * relay that holds its mail (`via` — a machine behind a wall: it reads
  * the relay, nobody writes it), or neither (it may write here, nothing
  * reaches it); `note` is the operator's. */
@@ -96,11 +96,11 @@ export type Roster = Readonly<{ [name: string]: Readonly<{ url?: string; via?: s
 
 export const ROSTER_FILE = "peers.json"
 
-/** The partition's register name, one spelling: `load peers`. */
+/** The partition's register name, one statement: `load peers`. */
 export const PEERS_REGISTER = "peers"
 
 /** Read `<dir>/peers.json`; no file is an empty roster; a malformed one
- * refuses at power-on, loudly — a misspelled name never matches a
+ * refuses at power-on, loudly — a mistyped name never matches a
  * signature's key and would stay silently deaf. */
 export const readRoster = (dir: string): Roster => {
   const path = join(dir, ROSTER_FILE)
@@ -122,7 +122,7 @@ export const readRoster = (dir: string): Roster => {
     const via = row["via"]
     const note = row["note"]
     if (url !== undefined && (typeof url !== "string" || !/^https?:\/\//.test(url))) {
-      throw new Error(`roster: ${name.slice(0, 24)}… has no usable url — an absolute http(s) URL of that machine's door, or none`)
+      throw new Error(`roster: ${name.slice(0, 24)}… has no usable url — an absolute http(s) URL of that machine's endpoint, or none`)
     }
     if (via !== undefined && (typeof via !== "string" || !isKeyName(via))) {
       throw new Error(`roster: ${name.slice(0, 24)}… names no usable relay — via: the NAME of a machine that holds its mail (ed25519:<64 hex>)`)
@@ -157,7 +157,7 @@ export const rosterOf = (dir: string): (() => Roster) => {
       held = readRoster(dir)
       seen = now
     } catch {
-      /* the last good reading stands — the door never widens on a torn file */
+      /* the last good reading stands — the endpoint never widens on a torn file */
     }
     return held
   }
@@ -171,66 +171,66 @@ export const writeRoster = (dir: string, roster: Roster): void => {
 
 /** The roster as a partition: a tree whose children are the machines'
  * NAMES, each leaf the entry's json — the same manifest convention the
- * catalog lands by. `load peers` lists them; `load peers/<name>` reads
+ * catalog commits by. `load peers` lists them; `load peers/<name>` reads
  * one; `send { to: <name> }` speaks to it. */
 export const rosterTree = (roster: Roster): Readonly<{ root: Hash; drafts: readonly Draft[] }> =>
   treeOf(Object.fromEntries(Object.entries(roster).map(([name, entry]) => [name, JSON.stringify(entry)])))
 
-/** The partition's one landing: the roster tree lands (idempotent — an
+/** The partition's one target: the roster tree commits (idempotent — an
  * unchanged roster appends nothing) and the register moves. Power-on
- * and the door's remount speak through here; a gesture's outcome speaks
+ * and the endpoint's remount speak through here; a tool call's outcome speaks
  * the same act as appends and writes (rosterRemounting). */
-export const mountRoster = (processor: Pick<Processor, "writeRegisters">, port: Pick<Port, "land">, roster: Roster): void => {
+export const mountRoster = (processor: Pick<Processor, "writeRegisters">, port: Pick<Port, "commit">, roster: Roster): void => {
   const { root, drafts } = rosterTree(roster)
-  port.land(drafts)
+  port.commit(drafts)
   processor.writeRegisters([{ name: PEERS_REGISTER, block: root }])
 }
 
 /**
- * A PEER'S WORD NAMES ITS SPEAKER: the input's first json part carries
- * `{ peer: name }`. The sender spells it (a bundle lands verbatim — the
- * same address on every machine), the door checks it against the key
- * that signed the root, and the model and the glass read WHO spoke
+ * A PEER'S MESSAGE NAMES ITS SENDER: the input's first json part carries
+ * `{ peer: name }`. The sender writes it (a bundle commits verbatim — the
+ * same address on every machine), the endpoint checks it against the key
+ * that signed the root, and the model and the client read WHO spoke
  * where the words stand: the compile carries content, never
  * provenance, so a name that rode only in provenance would be a name
- * nobody could read — a standing program's words say `{ process }`
+ * nobody could read — a running program's messages say `{ process }`
  * the same way. The moment it leads with is the sender's (§8) — both
- * faces: the edge, and the reading of the sender's own clock, stamped
- * here once as the word is composed (a letter's Date: is the sender's)
- * and landing verbatim on every machine.
+ * faces: the edge, and the reading of the sender's own clock, timestamped
+ * here once as the message is composed (a message's Date: is the sender's)
+ * and target verbatim on every machine.
  */
-export const peerWord = (speaker: string, content: Content, lead: Readonly<{ moment?: Hash; returned?: Hash; clock?: Clock }> = {}): Draft =>
+export const peerMessage = (sender: string, content: Content, lead: Readonly<{ predecessor?: Hash; inReplyTo?: Hash; clock?: Clock }> = {}): Draft =>
   draftOf(
     {
       kind: "input",
-      content: stamped([{ kind: "json", value: { peer: speaker, ...(lead.returned === undefined ? {} : { returned: lead.returned as string }) } }, ...content], lead.clock),
+      content: timestamped([{ kind: "json", value: { peer: sender, ...(lead.inReplyTo === undefined ? {} : { inReplyTo: lead.inReplyTo as string }) } }, ...content], lead.clock),
     },
     "process",
-    ...(lead.moment === undefined ? [] : [lead.moment]),
+    ...(lead.predecessor === undefined ? [] : [lead.predecessor]),
   )
 
-/** The one reader of a word's speaker: a machine's name in the leading
+/** The one reader of a word's sender: a machine's name in the leading
  * json part, or nothing. */
-export const speakerOf = (body: Body): string | undefined => {
+export const senderOf = (body: Body): string | undefined => {
   if (body.kind !== "input") return undefined
   const held = recordOfContent(body.content)?.["peer"]
   return typeof held === "string" && isKeyName(held) ? held : undefined
 }
 
-/** A word that RETURNS: its head names the word it answers — the return
+/** A message that RETURNS: its head names the message it answers — the return
  * program's own footprint (below), and the structural fact that stops
  * the program on the far side: a return wakes no return. */
-export const returnedOf = (body: Body): Hash | undefined => {
+export const inReplyToOf = (body: Body): Hash | undefined => {
   if (body.kind !== "input") return undefined
-  const held = recordOfContent(body.content)?.["returned"]
-  return typeof held === "string" ? readHashText(held) : undefined
+  const held = recordOfContent(body.content)?.["inReplyTo"]
+  return typeof held === "string" ? parseAddress(held) : undefined
 }
 
-/** The instrument's wire, resident with its handler — control rides the
+/** The tool's wire, resident with its handler — control rides the
  * code, never the partition. */
-export const DELIVER_WIRE: ToolWire = {
+export const DELIVER_TOOL: ToolDefinition = {
   "name": "deliver",
-  "description": "Deliver an input to ANOTHER MACHINE, by its name (ed25519:…, as `load peers` lists it or as its word's leading { peer } spells it). Your words land on that machine's tape as an input wearing your name and run when that machine next cycles; its reply arrives here as an input leading with { peer } — end your turn to wait for it. One-way: nothing runs here, the recorded result is the ack. To hand that machine a file, a folder or a record, CARRY it in `blocks` (by name, path or sha256:… address) — never paste its contents into input: each block lands there under the same address, the words name it, and a named one appears in that machine's workspace at uploads/<name> (a folder lands whole). A note for a suspended context on THIS machine is `send`, not deliver.",
+  "description": "Deliver an input to ANOTHER MACHINE, by its name (ed25519:…, as `load peers` lists it or as its message's leading { peer } writes it). Your words commit on that machine's tape as an input wearing your name and run when that machine next cycles; its reply arrives here as an input leading with { peer } — end your turn to wait for it. One-way: nothing runs here, the recorded result is the ack. To hand that machine a file, a folder or a record, CARRY it in `blocks` (by name, path or sha256:… address) — never paste its contents into input: each block commits there under the same address, the words name it, and a named one appears in that machine's workspace at uploads/<name> (a folder is written whole). A note for a suspended context on THIS machine is `send`, not deliver.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -245,7 +245,7 @@ export const DELIVER_WIRE: ToolWire = {
       "blocks": {
         "type": "array",
         "items": { "type": "string" },
-        "description": "standing material to carry along — a file, a workspace folder (disk/workspace/trip), a record — by name, path or sha256:… address; never a trace record"
+        "description": "stored material to carry along — a file, a workspace folder (disk/workspace/trip), a record — by name, path or sha256:… address; never a trace record"
       }
     },
     "required": [
@@ -255,21 +255,21 @@ export const DELIVER_WIRE: ToolWire = {
   }
 }
 
-/** What the partition knows of a spelled address: the entry of the first
+/** What the partition knows of a written address: the entry of the first
  * manifest in the `disk` tree that names it — by the RECORD's address
  * (a leaf, a descriptor, a subtree) or by a payload's KEY (a file's own
- * content hash, `sha256sum`'s word: the ring mounts every workspace
+ * content hash, `sha256sum`'s word: the workspace mounts every workspace
  * file as a descriptor whose blob is exactly that) — and the name it
  * wears there, the last segment of its path. Two priors the live tapes
- * keep showing meet their mechanism here: a block the model spells by
- * address (the way `load` answered it) still lands on the far side under
+ * keep showing meet their mechanism here: a block the model writes by
+ * address (the way `load` answered it) still commits on the far side under
  * its name (a live sender carried a video by its address, the word
  * promised uploads/<name>, and nothing stood there), and a frame the
  * model names by the hash a program printed still travels as the file
- * it is (a live seat returned three `sha256sum` lines and the asker
- * read block_unknown thrice) — the same charity the glass already
+ * it is (a live model inReplyTo three `sha256sum` lines and the asker
+ * read block_unknown thrice) — the same tolerance the client already
  * reads an address by. Nothing found: nameless, or no record. */
-const inDisk = (read: BlockReader, registers: Registers, spelled: Hash): Readonly<{ address: Hash; name: string }> | undefined => {
+const inDisk = (read: BlockReader, registers: Registers, written: Hash): Readonly<{ address: Hash; name: string }> | undefined => {
   const root = registers.bindings.get(DISK_REGISTER)
   if (root === undefined) return undefined
   const stack: Hash[] = [root]
@@ -281,43 +281,43 @@ const inDisk = (read: BlockReader, registers: Registers, spelled: Hash): Readonl
     const block = read(at)
     if (block === undefined) continue
     for (const [name, child] of Object.entries(manifestOf(block.body) ?? {})) {
-      if (child === (spelled as string)) return { address: child as Hash, name }
+      if (child === (written as string)) return { address: child as Hash, name }
       const held = read(child as Hash)
-      if (held?.body.kind === "bytes" && held.body.blob === spelled) return { address: child as Hash, name }
+      if (held?.body.kind === "bytes" && held.body.blob === written) return { address: child as Hash, name }
       stack.push(child as Hash)
     }
   }
   return undefined
 }
 
-type Carried = Readonly<{ blocks: readonly Hash[]; names: Readonly<{ [address: string]: string }> }>
+type Attachments = Readonly<{ blocks: readonly Hash[]; names: Readonly<{ [address: string]: string }> }>
 
 /** The blocks a deliver carries, resolved by the one addressing law (a
- * name, a path, an address) — standing material only: a trace record
- * enters a tape only through its own gesture (§8), so the far door would
+ * name, a path, an address) — stored material only: a trace record
+ * enters a tape only through its own tool call (§8), so the far endpoint would
  * refuse it and the reach of one is the whole history behind it. The
- * block's NAME rides to the far side (the attachment law): a spelled
+ * block's NAME rides to the far side (the attachment law): a written
  * name or path's last segment, or — for a bare address — the name the
  * partition gives it; a record the partition does not name rides
  * nameless. */
-const carriedOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; ring?: string }>, spelled: readonly string[]): Readonly<{ refused: HandlerOutcome } | Carried> => {
+const attachmentsOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; cwd?: string }>, written: readonly string[]): Readonly<{ refused: HandlerOutcome } | Attachments> => {
   const blocks: Hash[] = []
   const names: { [address: string]: string } = {}
-  for (const word of spelled) {
-    // a bare file name falls to the ring's cwd, as it does for load: the
+  for (const reference of written) {
+    // a bare file name falls to the workspace's cwd, as it does for load: the
     // model stands beside its programs and names their files bare
-    const spelledAddress = readHashText(word)
-    const bare = ctx.ring !== undefined && !word.includes("/") && spelledAddress === undefined
-    // a spelled address that is no record here may be a payload's KEY the
+    const writtenAddress = parseAddress(reference)
+    const bare = ctx.cwd !== undefined && !reference.includes("/") && writtenAddress === undefined
+    // a written address that is no record here may be a payload's KEY the
     // partition knows — the file it names travels as its descriptor
-    const known = spelledAddress === undefined || ctx.read(spelledAddress) !== undefined ? undefined : inDisk(ctx.read, ctx.registers, spelledAddress)
-    const address = known?.address ?? resolve(ctx.read, ctx.registers, word) ?? (bare ? resolve(ctx.read, ctx.registers, `${ctx.ring}/${word}`) : undefined)
+    const known = writtenAddress === undefined || ctx.read(writtenAddress) !== undefined ? undefined : inDisk(ctx.read, ctx.registers, writtenAddress)
+    const address = known?.address ?? resolve(ctx.read, ctx.registers, reference) ?? (bare ? resolve(ctx.read, ctx.registers, `${ctx.cwd}/${reference}`) : undefined)
     const block = address === undefined ? undefined : ctx.read(address)
     if (address === undefined || block === undefined) {
       return {
         refused: failure("deliver_block_unknown", {
-          observed: word.slice(0, 80),
-          expected: "blocks: standing names, paths (disk/workspace/trip) or sha256:… addresses of records on this tape",
+          observed: reference.slice(0, 80),
+          expected: "blocks: bound names, paths (disk/workspace/trip) or sha256:… addresses of records on this tape",
         }),
       }
     }
@@ -325,66 +325,66 @@ const carriedOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; ring
       return {
         refused: failure("deliver_block_invalid", {
           observed: block.body.kind,
-          hint: "a trace record never travels — a machine's thinking enters a tape only through its own gesture; carry standing material: a file, a folder, a data record",
+          hint: "a trace record never travels — a machine's thinking enters a tape only through its own tool call; carry stored material: a file, a folder, a data record",
         }),
       }
     }
     if (!blocks.includes(address)) blocks.push(address)
-    const name = spelledAddress === undefined ? word.split("/").filter((held) => held !== "").pop() : (known?.name ?? inDisk(ctx.read, ctx.registers, address)?.name)
+    const name = writtenAddress === undefined ? reference.split("/").filter((held) => held !== "").pop() : (known?.name ?? inDisk(ctx.read, ctx.registers, address)?.name)
     if (name !== undefined) names[address as string] = name
   }
   return { blocks, names }
 }
 
-/** The sender's PRIOR WORD to a machine, derived from its own chain —
+/** The sender's PRIOR MESSAGE to a machine, derived from its own chain —
  * walked back from `from` (the trap frame's own address, or the tip):
  * the last deliver pair that posted to that name, or the last return act
- * that returned to it — the address of the word as it stands on the far
- * tape. THE MOMENT's second spelling (§8): through a relay the far edge
- * is not seen, so a word leads with the sender's own prior word — the
+ * that inReplyTo to it — the address of the message as it stands on the far
+ * tape. THE PREDECESSOR's second statement (§8): through a relay the far tip
+ * is not seen, so a word leads with the sender's own prior message — the
  * same words at two moments stay two events (led by nothing they would
  * collapse into one record), and order rides in the record: the second
- * cannot land before the first it leads with. */
-const priorWordTo = (read: BlockReader, from: Hash | undefined, to: string): Hash | undefined => {
+ * cannot commit before the first it leads with. */
+const lastMessageTo = (read: BlockReader, from: Hash | undefined, to: string): Hash | undefined => {
   for (const { block } of walkWindow(read, from, undefined)) {
     if (block.body.kind === "result") {
       const record = recordOfContent(block.body.content)
       const input = record?.["input"]
-      if (record?.["posted"] === to && typeof input === "string") return readHashText(input)
+      if (record?.["posted"] === to && typeof input === "string") return parseAddress(input)
     } else if (block.body.kind === "output" && block.body.completion.stop === "policy" && block.provenance === "world") {
-      const returned = recordOfContent(block.body.completion.content)?.["returned"]
-      for (const act of Array.isArray(returned) ? [...returned].reverse() : []) {
-        if (isJsonRecord(act) && act["to"] === to && typeof act["input"] === "string") return readHashText(act["input"])
+      const inReplyTo = recordOfContent(block.body.completion.content)?.["replied"]
+      for (const act of Array.isArray(inReplyTo) ? [...inReplyTo].reverse() : []) {
+        if (isJsonRecord(act) && act["to"] === to && typeof act["input"] === "string") return parseAddress(act["input"])
       }
     }
   }
   return undefined
 }
 
-/** What the instrument and the return program share: this machine's
- * identity, its roster, its plane, its ring, its clocks — the wall clock
- * of the world (the word's stamp) and the budget. */
-export type PeerSeat = Readonly<{ identity: PeerIdentity; roster: () => Roster; bytes: Bytes; ring?: string; budgetMs?: number; clock?: Clock; fetcher?: typeof globalThis.fetch }>
+/** What the tool and the return program share: this machine's
+ * identity, its roster, its blob store, its workspace, its clocks — the wall clock
+ * of the world (the word's timestamp) and the budget. */
+export type PeerDeps = Readonly<{ identity: PeerIdentity; roster: () => Roster; bytes: BlobStore; cwd?: string; budgetMs?: number; clock?: Clock; fetcher?: typeof globalThis.fetch }>
 
-/** THE ONE LANDING on a far machine, shared by the instrument and the
- * return program: the moment read off the far door (momentOf's one law),
- * the word wearing this machine's name, the signed root, ONE bundle —
- * the carried records in landing order, the word, the root, then every
- * payload the plane holds — streamed through the far door's one verb.
+/** THE ONE COMMITTING on a far machine, shared by the tool and the
+ * return program: the moment read off the far endpoint (predecessorOf's one law),
+ * the message wearing this machine's name, the signed root, ONE bundle —
+ * the carried records in target order, the word, the root, then every
+ * payload the blob store holds — streamed through the far endpoint's one verb.
  * The outcome is a fact (the far address, what travelled) or the fault
- * that teaches. */
-const landWord = async (
-  seat: PeerSeat,
+ * that states. */
+const sendMessage = async (
+  deps: PeerDeps,
   read: BlockReader,
   to: string,
   parts: readonly Part[],
-  carried: Carried,
-  returned: Hash | undefined,
+  carried: Attachments,
+  inReplyTo: Hash | undefined,
   from: Hash | undefined,
 ): Promise<Readonly<{ input: Hash; carried: number; payloads: number } | { fault: HandlerOutcome }>> => {
-  const fetcher = seat.fetcher ?? globalThis.fetch
-  const budgetMs = seat.budgetMs ?? 30_000
-  const roster = seat.roster()
+  const fetcher = deps.fetcher ?? globalThis.fetch
+  const budgetMs = deps.budgetMs ?? 30_000
+  const roster = deps.roster()
   const entry = roster[to]
   if (entry === undefined) {
     return {
@@ -394,7 +394,7 @@ const landWord = async (
       }),
     }
   }
-  // THE ROAD: the machine's own door when it has a place; else the MAIL
+  // THE ROAD: the machine's own endpoint when it has a place; else the MAIL
   // of a relay it reads (the symmetric link, §8: a machine behind a
   // wall opens the socket itself and pulls); else no road
   const relay = entry.url === undefined && entry.via !== undefined ? roster[entry.via] : undefined
@@ -408,16 +408,16 @@ const landWord = async (
     }
   }
   try {
-    // the moment this word leads with: the far edge as this sender sees
+    // the moment this message leads with: the far tip as this sender sees
     // it now — an edge points only at what stands there; through a relay
-    // no edge is seen, and the word leads with the sender's own prior
+    // no tip is seen, and the message leads with the sender's own prior
     // word to that machine (nothing, for the first)
-    let moment: Hash | undefined = priorWordTo(read, from, to)
+    let predecessor: Hash | undefined = lastMessageTo(read, from, to)
     if (entry.url !== undefined) {
       const far = await fetcher(`${entry.url}/trace`, { signal: AbortSignal.timeout(budgetMs) })
       if (!far.ok) return { fault: failure("peer_refused", { peer: to, status: far.status, observed: (await far.text()).slice(0, 200) }) }
       const page = (await far.json()) as Readonly<{ tip?: string; queue?: readonly string[] }>
-      moment = momentOf({ ...(page.tip === undefined ? {} : { tip: page.tip as Hash }), inputQueue: (page.queue ?? []) as readonly Hash[] })
+      predecessor = predecessorOf({ ...(page.tip === undefined ? {} : { tip: page.tip as Hash }), inputQueue: (page.queue ?? []) as readonly Hash[] })
     }
     // what travels: the reach of every carried block, leaves before
     // roots; its payloads cross inside the bundle (a descriptor whose
@@ -426,52 +426,52 @@ const landWord = async (
     const closure = closureOf(read, carried.blocks)
     const trace = closure.find((block) => TRACE_KINDS.includes(block.body.kind))
     if (trace !== undefined) {
-      return { fault: failure("deliver_block_invalid", { observed: trace.id as string, hint: "the carried material reaches a trace record — a machine's thinking never travels; carry standing material alone" }) }
+      return { fault: failure("deliver_block_invalid", { observed: trace.id as string, hint: "the carried material reaches a trace record — a machine's thinking never travels; carry stored material alone" }) }
     }
-    const payloads = new Set(closure.filter((block) => block.body.kind === "bytes" && seat.bytes.has(block.body.blob)).map((block) => (block.body as { blob: Hash }).blob as string)).size
+    const payloads = new Set(closure.filter((block) => block.body.kind === "bytes" && deps.bytes.has(block.body.blob)).map((block) => (block.body as { blob: Hash }).blob as string)).size
     const content: Part[] = [
       ...parts,
       ...(Object.keys(carried.names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: carried.names } }]),
       ...carried.blocks.map((block) => ({ kind: "block" as const, block })),
     ]
-    const word = peerWord(seat.identity.name, content, {
-      ...(moment === undefined ? {} : { moment }),
-      ...(returned === undefined ? {} : { returned }),
-      ...(seat.clock === undefined ? {} : { clock: seat.clock }),
+    const message = peerMessage(deps.identity.name, content, {
+      ...(predecessor === undefined ? {} : { predecessor }),
+      ...(inReplyTo === undefined ? {} : { inReplyTo }),
+      ...(deps.clock === undefined ? {} : { clock: deps.clock }),
     })
-    const top = signedDraft(seat.identity.sign(idOf(word)), "process")
-    const records: readonly Draft[] = [...closure, word, top] // a block is its draft plus the id the tape minted; the one serializer reads the draft alone
-    const door = entry.url !== undefined ? `${entry.url}/closure` : `${mailbox as string}/mail?to=${encodeURIComponent(to)}`
-    const landed = await fetcher(door, {
+    const top = signedDraft(deps.identity.sign(idOf(message)), "process")
+    const records: readonly Draft[] = [...closure, message, top] // a block is its draft plus the id the tape assigned; the one serializer reads the draft alone
+    const target = entry.url !== undefined ? `${entry.url}/closure` : `${mailbox as string}/mail?to=${encodeURIComponent(to)}`
+    const committed = await fetcher(target, {
       method: "POST",
-      body: ReadableStream.from(bundleOf(records, seat.bytes)),
+      body: ReadableStream.from(bundleOf(records, deps.bytes)),
       duplex: "half",
       signal: AbortSignal.timeout(budgetMs),
     } as RequestInit)
-    if (!landed.ok) return { fault: failure("peer_refused", { peer: to, status: landed.status, observed: (await landed.text()).slice(0, 200) }) }
-    return { input: idOf(word), carried: closure.length, payloads }
+    if (!committed.ok) return { fault: failure("peer_refused", { peer: to, status: committed.status, observed: (await committed.text()).slice(0, 200) }) }
+    return { input: idOf(message), carried: closure.length, payloads }
   } catch (error) {
     return {
       fault: failure("peer_unreachable", {
         peer: to,
         observed: messageOf(error).slice(0, 200),
-        hint: "the far door did not answer within the budget — its place may be down, or behind a wall this road cannot cross",
+        hint: "the far endpoint did not answer within the budget — its place may be down, or behind a wall this road cannot cross",
       }),
     }
   }
 }
 
 /**
- * DELIVER (§8): the port's own act — `Port.deliver` lands an input on
- * THIS tape — performed on another machine's tape through its door: a
- * world instrument, like run or web-fetch, never the monitor's (the
+ * DELIVER (§8): the port's own act — `Port.deliver` commits an input on
+ * THIS tape — performed on another machine's tape through its endpoint: a
+ * world tool, like run or web-fetch, never the monitor's (the
  * monitor's post mails a process image here; nothing of that mechanism
- * is this one). One-way: nothing runs here, the word runs when that
+ * is this one). One-way: nothing runs here, the message runs when that
  * machine next cycles, and its reply arrives as an input naming ITS
- * peer. The roster gives the place; a name it lacks teaches the
- * operator's act, a name without a place teaches the wall.
+ * peer. The roster gives the place; a name it lacks states the
+ * operator's act, a name without a place states the wall.
  */
-export const peerDeliver = (seat: PeerSeat): Handler => {
+export const peerDeliver = (deps: PeerDeps): Handler => {
   return async ({ read, registers, args, call }) => {
     const input = argsOf(args)
     const to = typeof input["to"] === "string" ? input["to"] : undefined
@@ -483,25 +483,25 @@ export const peerDeliver = (seat: PeerSeat): Handler => {
       })
     }
     if (note === undefined || note === "") {
-      return failure("deliver_input_missing", { expected: "input: the words to deliver — they land on that machine's tape as its input, wearing your name" })
+      return failure("deliver_input_missing", { expected: "input: the words to deliver — they commit on that machine's tape as its input, wearing your name" })
     }
-    const spelledBlocks = input["blocks"]
-    if (spelledBlocks !== undefined && (!Array.isArray(spelledBlocks) || spelledBlocks.some((held) => typeof held !== "string"))) {
-      return failure("deliver_blocks_invalid", { expected: 'blocks: ["disk/workspace/trip", "sha256:…"] — names, paths or addresses of standing records' })
+    const writtenBlocks = input["blocks"]
+    if (writtenBlocks !== undefined && (!Array.isArray(writtenBlocks) || writtenBlocks.some((held) => typeof held !== "string"))) {
+      return failure("deliver_blocks_invalid", { expected: 'blocks: ["disk/workspace/trip", "sha256:…"] — names, paths or addresses of stored records' })
     }
-    const carried = carriedOf({ read, registers, ...(seat.ring === undefined ? {} : { ring: seat.ring }) }, (spelledBlocks ?? []) as readonly string[])
+    const carried = attachmentsOf({ read, registers, ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }) }, (writtenBlocks ?? []) as readonly string[])
     if ("refused" in carried) return carried.refused
-    const landed = await landWord(seat, read, to, [{ kind: "text", text: note }], carried, undefined, call)
-    if ("fault" in landed) return landed.fault
+    const committed = await sendMessage(deps, read, to, [{ kind: "text", text: note }], carried, undefined, call)
+    if ("fault" in committed) return committed.fault
     return {
       content: [
         {
           kind: "json",
           value: {
             posted: to,
-            input: landed.input as string,
-            ...(landed.carried === 0 ? {} : { carried: landed.carried, payloads: landed.payloads }),
-            note: "the word stands on that machine's tape wearing your name; it runs when that machine next cycles, and its reply arrives here as an input leading with { peer } — end your turn to wait",
+            input: committed.input as string,
+            ...(committed.carried === 0 ? {} : { carried: committed.carried, payloads: committed.payloads }),
+            note: "the message stands on that machine's tape wearing your name; it runs when that machine next cycles, and its reply arrives here as an input leading with { peer } — end your turn to wait",
           },
         },
       ],
@@ -509,8 +509,8 @@ export const peerDeliver = (seat: PeerSeat): Handler => {
   }
 }
 
-/** The `peers` partition rides a gesture's outcome the way the ring
- * does: the roster tree re-lands (idempotent — an unchanged roster
+/** The `peers` partition rides a tool call's outcome the way the workspace
+ * does: the roster tree re-commits (idempotent — an unchanged roster
  * appends nothing) and the register moves, so `load peers` shows the
  * roster as the file stands. */
 export const rosterRemounting = (handler: Handler, roster: () => Roster): Handler => {
@@ -528,29 +528,29 @@ const isBoundary = (block: Block): boolean => block.body.kind === "output" && bl
 const ADDRESS_IN_PROSE = /sha256:[0-9a-f]{64}/g
 
 /**
- * THE RETURN PROGRAM FOR A MACHINE'S WORD (§8, §13's debt along the
- * Wheeler edge, over the federation edge): a turn that a peer's word
- * woke and that RESTS — a halt, no deliver to that peer — is returned to
+ * THE RETURN PROGRAM FOR A MACHINE'S MESSAGE (§8, §13's pending work along the
+ * Wheeler edge, over the federation edge): a turn that a peer's message
+ * woke and that IDLES — a halt, no deliver to that peer — is inReplyTo to
  * it by the machine: the halt's words travel as that peer's input,
- * leading with `{ peer, returned: <the word it answers> }`, every
- * address the words spell carried along as a block (named by the
+ * leading with `{ peer, inReplyTo: <the message it answers> }`, every
+ * address the words write carried along as a block (named by the
  * partition). The class this kills was measured live twice on one
- * afternoon: a seat answered a machine's question with a halt to its
+ * afternoon: a model answered a machine's question with a halt to its
  * own operator, and the asker waited forever — the very class the
- * monitor's return program kills for a called context (a seat that
- * spelled its return as prose inside a halt). The discriminator is
+ * monitor's return program kills for a called context (a model that
+ * written its return as prose inside a halt). The discriminator is
  * structural and derived from the tape alone: the turn's drawn inputs
- * include a peer's word that is NOT itself a return, and the turn's
+ * include a peer's message that is NOT itself a return, and the turn's
  * results show no deliver to that peer; a RETURN WAKES NO RETURN, so
  * the exchange terminates by construction — ask, answer, rest — and the
- * courtesy loop is unrepresentable. The act lands on the chain as the
+ * courtesy loop is unrepresentable. The act commits on the chain as the
  * machine's own output (`policy`, world provenance — the world's program
- * spoke, never the seat) naming what was returned where, so the next
+ * spoke, never the deps) naming what was inReplyTo where, so the next
  * look finds a boundary and a fire cannot repeat, through power-off and
- * back; a far door that refuses is recorded the same way, once, and the
- * seat sees it on its next compile.
+ * back; a far endpoint that refuses is recorded the same way, once, and the
+ * model sees it on its next compile.
  */
-export const peerReturn = (seat: PeerSeat): RestProgram => {
+export const peerReply = (deps: PeerDeps): IdleHook => {
   return async ({ read, registers, chain }) => {
     if (chain.status !== "open" || chain.tip === undefined) return undefined
     const halt = read(chain.tip)
@@ -562,9 +562,9 @@ export const peerReturn = (seat: PeerSeat): RestProgram => {
     for (const { block, drawn } of walkWindow(read, chain.tip, undefined)) {
       if (block.id !== chain.tip && isBoundary(block)) break
       for (const parent of drawn) {
-        const word = read(parent)
-        const speaker = word === undefined ? undefined : speakerOf(word.body)
-        if (word !== undefined && speaker !== undefined && returnedOf(word.body) === undefined && !asked.has(speaker)) asked.set(speaker, parent)
+        const message = read(parent)
+        const sender = message === undefined ? undefined : senderOf(message.body)
+        if (message !== undefined && sender !== undefined && inReplyToOf(message.body) === undefined && !asked.has(sender)) asked.set(sender, parent)
       }
       if (block.body.kind !== "result") continue
       const call = callOf(read, block.body.call, block.body.at ?? 0)
@@ -573,68 +573,68 @@ export const peerReturn = (seat: PeerSeat): RestProgram => {
     }
     const owed = [...asked].filter(([peer]) => !answered.has(peer))
     if (owed.length === 0) return undefined
-    // the rest's words, and every address they spell — carried as blocks
+    // the rest's words, and every address they write — carried as blocks
     const text = textOfBody(halt.body)
-    const spelled = [...new Set(text.match(ADDRESS_IN_PROSE) ?? [])].filter((address) => {
+    const written = [...new Set(text.match(ADDRESS_IN_PROSE) ?? [])].filter((address) => {
       const block = read(address as Hash)
       if (block !== undefined) return !TRACE_KINDS.includes(block.body.kind)
       return inDisk(read, registers, address as Hash) !== undefined // a payload's key the partition names
     })
-    const carried = carriedOf({ read, registers }, spelled)
-    const blocks: Carried = "refused" in carried ? { blocks: [], names: {} } : carried
-    const returned: { to: string; over: string; input?: string; fault?: string }[] = []
-    for (const [peer, word] of owed) {
-      const landed = await landWord(seat, read, peer, text === "" ? [] : [{ kind: "text", text }], blocks, word, chain.tip)
-      returned.push({ to: peer, over: word as string, ...("fault" in landed ? { fault: String(recordOfContent(landed.fault.content)?.["fault"] ?? "peer_unreachable") } : { input: landed.input as string }) })
+    const carried = attachmentsOf({ read, registers }, written)
+    const blocks: Attachments = "refused" in carried ? { blocks: [], names: {} } : carried
+    const replied: { to: string; over: string; input?: string; fault?: string }[] = []
+    for (const [peer, message] of owed) {
+      const committed = await sendMessage(deps, read, peer, text === "" ? [] : [{ kind: "text", text }], blocks, message, chain.tip)
+      replied.push({ to: peer, over: message as string, ...("fault" in committed ? { fault: String(recordOfContent(committed.fault.content)?.["fault"] ?? "peer_unreachable") } : { input: committed.input as string }) })
     }
     return {
-      appends: [draftOf({ kind: "output", completion: { stop: "policy", content: [{ kind: "json", value: { returned } }] } }, "world", chain.tip)],
+      appends: [draftOf({ kind: "output", completion: { stop: "policy", content: [{ kind: "json", value: { replied } }] } }, "world", chain.tip)],
     }
   }
 }
 
 /**
  * THE SYMMETRIC LINK (§8): a machine behind a wall has a name and no
- * place — nobody can write its door — so it OPENS the socket itself: for
+ * place — nobody can write its endpoint — so it OPENS the socket itself: for
  * every relay its roster names (`via`), it holds a WebSocket to that
- * relay's door (the notices that carry no data) and, on each notice and
+ * relay's endpoint (the notifications that carry no data) and, on each notification and
  * on each connect, pulls its mail — the bundles other machines left for
- * it — and pours each into its OWN door: the sender's signature is
+ * it — and streams each into its OWN endpoint: the sender's signature is
  * verified here, admission is by this machine's roster, the moment and
  * the order ride in the records, a repeat is the same record (a restart
  * re-pulls everything, idempotent). The relay is trusted for
- * availability alone — it reads what it holds, and sealing the letters
+ * availability alone — it reads what it holds, and sealing the messages
  * to the recipient's key is a floor of its own. The world's program,
- * like revival: it lives beside the door, never in the machine.
+ * like respawn: it lives beside the endpoint, never in the machine.
  */
 export const pullMail = (
-  seat: Readonly<{ identity: PeerIdentity; roster: () => Roster; door: string; intervalMs?: number; fetcher?: typeof globalThis.fetch }>,
+  deps: Readonly<{ identity: PeerIdentity; roster: () => Roster; endpoint: string; intervalMs?: number; fetcher?: typeof globalThis.fetch }>,
 ): (() => void) => {
-  const fetcher = seat.fetcher ?? globalThis.fetch
-  const intervalMs = seat.intervalMs ?? 10_000
+  const fetcher = deps.fetcher ?? globalThis.fetch
+  const intervalMs = deps.intervalMs ?? 10_000
   const seen = new Set<string>()
   const sockets = new Map<string, WebSocket>()
   let stopped = false
   const pull = async (place: string): Promise<void> => {
     try {
-      const res = await fetcher(`${place}/mail?to=${encodeURIComponent(seat.identity.name)}`, { signal: AbortSignal.timeout(30_000) })
+      const res = await fetcher(`${place}/mail?to=${encodeURIComponent(deps.identity.name)}`, { signal: AbortSignal.timeout(30_000) })
       if (!res.ok) return
       const page = (await res.json()) as Readonly<{ mail: readonly Readonly<{ id: string; bundle: string }>[] }>
-      for (const letter of page.mail) {
-        if (seen.has(letter.id)) continue
-        const bundle = await fetcher(`${place}/blob?descriptor=${encodeURIComponent(letter.bundle)}`, { signal: AbortSignal.timeout(600_000) })
+      for (const message of page.mail) {
+        if (seen.has(message.id)) continue
+        const bundle = await fetcher(`${place}/blob?descriptor=${encodeURIComponent(message.bundle)}`, { signal: AbortSignal.timeout(600_000) })
         if (!bundle.ok || bundle.body === null) continue
-        const landed = await fetcher(`${seat.door}/closure`, { method: "POST", body: bundle.body, duplex: "half", signal: AbortSignal.timeout(600_000) } as RequestInit)
-        // landed, or refused by this machine's own door (its diary says why): either way the letter is read
-        if (landed.ok || (landed.status >= 400 && landed.status < 500)) seen.add(letter.id)
+        const committed = await fetcher(`${deps.endpoint}/closure`, { method: "POST", body: bundle.body, duplex: "half", signal: AbortSignal.timeout(600_000) } as RequestInit)
+        // committed, or refused by this machine's own endpoint (its log says why): either way the message is read
+        if (committed.ok || (committed.status >= 400 && committed.status < 500)) seen.add(message.id)
       }
     } catch {
-      /* the relay is away; the next notice or tick pulls again */
+      /* the relay is away; the next notification or tick pulls again */
     }
   }
   const tick = (): void => {
     if (stopped) return
-    const roster = seat.roster()
+    const roster = deps.roster()
     const relays = new Set(Object.values(roster).map((entry) => entry.via).filter((via): via is string => via !== undefined))
     for (const relay of relays) {
       const place = roster[relay]?.url
@@ -649,10 +649,10 @@ export const pullMail = (
       socket.addEventListener("open", () => void pull(place))
       socket.addEventListener("message", (event) => {
         try {
-          const notice = JSON.parse(String(event.data)) as { kind?: string }
-          if (notice.kind === "tape") void pull(place)
+          const notification = JSON.parse(String(event.data)) as { kind?: string }
+          if (notification.kind === "tape") void pull(place)
         } catch {
-          /* not a notice */
+          /* not a notification */
         }
       })
       socket.addEventListener("close", () => sockets.delete(relay))

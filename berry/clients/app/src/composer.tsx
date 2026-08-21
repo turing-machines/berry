@@ -10,7 +10,7 @@ import { color, layout } from "./theme.ts"
 
 /**
  * THE COMPOSER, the legacy's card: the draft and nothing else — text
- * plus staged attachments, all glass state until the send. The card
+ * plus staged attachments, all client state until the send. The card
  * FLOATS: no bar, no ground — the feed scrolls beneath, and the card
  * IS the field (one chrome, not two), reporting its measured height so
  * the surface pads its tail and no message hides beneath it. Files
@@ -18,11 +18,11 @@ import { color, layout } from "./theme.ts"
  * moment it is added through POST /blob, so a staged item is already
  * durable bytes and the send only references it. A failed send returns
  * the whole draft; the typed words survive a reload until the send
- * lands.
+ * commits.
  */
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
-/** The draft's home in glass memory — the one coalesced store, the text
+/** The draft's home in client memory — the one coalesced store, the text
  * as itself; the shell flushes it empty when the record line rebinds (a
  * draft references nobody's record, but a reset machine should not wake
  * wearing yesterday's words). */
@@ -55,7 +55,7 @@ export const Composer = ({
   onHeight,
 }: {
   closed: boolean
-  /** the machine owes a cycle — the action button turns into the stop */
+  /** the machine has a runnable cycle — the action button turns into the stop */
   busy: boolean
   onSend: (text: string, attachments: readonly MediaRef[]) => Promise<boolean>
   /** the console interrupt: cut the running turn */
@@ -99,10 +99,10 @@ export const Composer = ({
       for (const file of files) {
         const id = `staged-${(stagedSeq += 1)}`
         // the media type is the spiller's DECLARATION: the browser's word, or
-        // octet-stream when it has none — spelled here once, never re-guessed
+        // octet-stream when it has none — written here once, never re-guessed
         const mediaType = file.type !== "" ? file.type : "application/octet-stream"
-        const face = mediaType.split("/")[0]
-        const previewUrl = face === "image" || face === "video" ? objectUrlOf(file) : undefined
+        const family = mediaType.split("/")[0]
+        const previewUrl = family === "image" || family === "video" ? objectUrlOf(file) : undefined
         setStaged((prior) => [
           ...prior,
           {
@@ -155,7 +155,7 @@ export const Composer = ({
     input.click()
   }, [addFiles])
 
-  // paste and drop land files into the draft anywhere on the page (web)
+  // paste and drop commit files into the draft anywhere on the page (web)
   useEffect(() => {
     if (!web || closed) return
     const doc = documentOf()
@@ -319,7 +319,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 7,
     gap: 6,
-    // A SOFT lift: the sky-following shadowSoft (pale slate on light,
+    // A SOFT lift: the color scheme-following shadowSoft (pale slate on light,
     // true dark on dark, alpha in the token) — pure black read dirty
     // at any opacity.
     boxShadow: `0 5px 16px ${color.shadowSoft}`,

@@ -1,15 +1,16 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import { digestOf, isJsonRecord } from "../tape/hash.ts"
 import type { Completion, Name } from "../tape/block.ts"
-import type { Bytes } from "../tape/bytes.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Context } from "../processor/compile.ts"
-import type { ToolWire } from "../processor/instructions.ts"
-import { INSTRUCTION_WIRE } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/instructions.ts"
+import { INSTRUCTION_TOOL } from "../processor/instructions.ts"
+import type { Listener } from "../model/model.ts"
 
 /**
  * The chat dialect (§4), transport-free: the one translation between the
- * canonical vocabulary and the chat-completions wire — vendor spellings die
+ * canonical vocabulary and the chat-completions wire — vendor notations die
  * here and the machine never sees them. The trap table projects as wire
  * tools, narrowed by the mask (§5). Calls pair with results by the
  * machine's own topology: the wire call id IS the trap output's tape
@@ -17,8 +18,8 @@ import { INSTRUCTION_WIRE } from "../processor/instructions.ts"
  * their own official libraries.
  */
 
-/** One part's wire spelling: text speaks, json spells itself, a block
- * part spells its address (bind or load reads it back). */
+/** One part's wire notation: text speaks, json writes itself, a block
+ * part writes its address (bind or load reads it back). */
 const spellPart = (part: Json): string | undefined => {
   if (!isJsonRecord(part)) return undefined
   if (part["kind"] === "text" && typeof part["text"] === "string") return part["text"]
@@ -39,48 +40,48 @@ export const textOfParts = (content: Json): string => {
   return out.join("\n")
 }
 
-/** Vision (§4): the seat's sight of the byte plane, seated at composition
+/** Vision (§4): the model's sight of the blob store, configured at composition
  * for a model whose catalog entry reads images. A block part naming an
  * image descriptor unfolds into the dialect's image at the wire — the
  * bytes resolve through their checksum address, so the rendered request
  * is as deterministic as the compile that named it. */
 export type Vision = Readonly<{
   read: BlockReader
-  bytes: Pick<Bytes, "read" | "has">
-  /** The seat's own read modalities from the catalog — the unfold is
-   * granted per modality, never guessed: a seat that reads image unfolds
+  bytes: Pick<BlobStore, "read" | "has">
+  /** The model's own read modalities from the catalog — the unfold is
+   * granted per modality, never guessed: a model that reads image unfolds
    * image descriptors, one that reads video unfolds video too. */
   reads: readonly string[]
 }>
 
 /** The media grammar of the dialect, one row per modality: the declared
  * type's prefix, the catalog modality that grants it, and the wire part
- * it unfolds into. One table — a second spelling would let a modality
- * unfold for a seat that never declared it. */
+ * it unfolds into. One table — a second statement would let a modality
+ * unfold for a model that never declared it. */
 const MEDIA_PARTS: readonly Readonly<{ prefix: string; modality: string; type: string; key: string }>[] = [
   { prefix: "image/", modality: "image", type: "image_url", key: "image_url" },
   { prefix: "video/", modality: "video", type: "video_url", key: "video_url" },
 ]
 
-/** The modalities the table grants — the composition gates a seat's sight
+/** The modalities the table grants — the composition gates a model's sight
  * by THIS list, never by a hand-enumerated twin. */
 export const MEDIA_MODALITIES: readonly string[] = MEDIA_PARTS.map((held) => held.modality)
 
 /** The most bytes one media unit unfolds into a request — roughly a
  * provider's request ceiling; past it the descriptor stays compact with
- * the skip stated. The plane itself admits a gibibyte. */
-export const SIGHT_CEILING_BYTES = 20 * 1024 * 1024
+ * the skip stated. The blob store itself admits a gibibyte. */
+export const VISION_LIMIT_BYTES = 20 * 1024 * 1024
 
-/** The one unfold: a block part naming a media descriptor the seat reads
+/** The one unfold: a block part naming a media descriptor the model reads
  * becomes the dialect's media part, its bytes resolved through the
- * checksum address. A media unit the seat CANNOT take — a modality the
+ * checksum address. A media unit the model CANNOT take — a modality the
  * catalog never granted, a size past the ceiling — is a stated skip:
  * the address with the reason and the transform road beside it, because
- * a spelled descriptor looks the same whether or not bytes rode with it
- * (the legacy's image-only seat, handed a pdf in silence, text-mined
+ * a written descriptor looks the same whether or not bytes rode with it
+ * (the legacy's image-only model, handed a pdf in silence, text-mined
  * garbled watermark prose while pages-as-images stood one program
  * away). Anything else — a non-media block, a payload whose key died —
- * stays unspelled here and spells its bare address on the text wire. */
+ * stays unspelled here and writes its bare address on the text wire. */
 const mediaOf = (part: Json, vision: Vision): Readonly<{ media: Json } | { skip: string }> | undefined => {
   if (!isJsonRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return undefined
   const address = part["block"]
@@ -90,10 +91,10 @@ const mediaOf = (part: Json, vision: Vision): Readonly<{ media: Json } | { skip:
   const row = MEDIA_PARTS.find((media) => body.mediaType.startsWith(media.prefix))
   if (row === undefined || !vision.bytes.has(body.blob)) return undefined
   if (!vision.reads.includes(row.modality)) {
-    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — ${row.modality} is not a modality this seat reads [${vision.reads.join(", ")}]; a program can transform it into one it reads, frames or pages as images)` }
+    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — ${row.modality} is not a modality this model reads [${vision.reads.join(", ")}]; a program can transform it into one it reads, frames or pages as images)` }
   }
-  if (body.size > SIGHT_CEILING_BYTES) {
-    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — past the ${SIGHT_CEILING_BYTES}-byte sight ceiling; a program can cut, scale or transcode it)` }
+  if (body.size > VISION_LIMIT_BYTES) {
+    return { skip: `${address} (${body.mediaType}, ${body.size} bytes — past the ${VISION_LIMIT_BYTES}-byte sight ceiling; a program can cut, scale or transcode it)` }
   }
   const url = `data:${body.mediaType};base64,${Buffer.from(vision.bytes.read(body.blob)).toString("base64")}`
   return { media: { type: row.type, [row.key]: { url } } }
@@ -123,24 +124,24 @@ const userContent = (content: Json, vision: Vision | undefined): Json => {
       saw = true
       continue
     }
-    const word = unfolded === undefined ? spellPart(part) : unfolded.skip
-    if (word !== undefined) words.push(word)
+    const message = unfolded === undefined ? spellPart(part) : unfolded.skip
+    if (message !== undefined) words.push(message)
   }
   if (!saw) return words.join("\n") // no picture rode: the plain string, a stated skip standing where its address stood
   flush()
   return out as unknown as Json
 }
 
-/** A result's sight: the media a sighted seat sees behind the parts a
+/** A result's sight: the media a withVision model sees behind the parts a
  * handler returned (a loaded frame, a screenshot its own program took).
  * The dialect's tool message carries text alone, so the pictures ride a
- * user message the moment the bundle's last pair lands — each captioned
- * by the very address the tool message spelled, so picture and result
- * pair by the machine's own spelling; a stated skip rides as its words.
- * Bought live: a seat that reads images loaded six frames and saw six
+ * user message the moment the bundle's last pair commits — each captioned
+ * by the very address the tool message written, so picture and result
+ * pair by the machine's own notation; a stated skip rides as its words.
+ * Bought live: a model that reads images loaded six frames and saw six
  * addresses — it described pictures it had never been shown. Blind, or
  * nothing to see: nothing rides. */
-const sightOf = (content: Json, vision: Vision | undefined): Json[] => {
+const visionOf = (content: Json, vision: Vision | undefined): Json[] => {
   if (vision === undefined || !Array.isArray(content)) return []
   const out: Json[] = []
   for (const part of content) {
@@ -155,8 +156,8 @@ const sightOf = (content: Json, vision: Vision | undefined): Json[] => {
 type WireMessage = { [key: string]: Json }
 
 /** The dialect caps a call id at 64 characters; a call is a tape address
- * (the decode law spells it sha256:<64 hex>), so the bare digest IS the
- * address inside the cap for a lone call — still minted by our own tape,
+ * (the decode law writes it sha256:<64 hex>), so the bare digest IS the
+ * address inside the cap for a lone call — still assigned by our own tape,
  * never by the wire. A bundle's slots suffix the index over a clipped
  * digest: still unique per output, still inside the cap. */
 const wireCallId = (call: string, at: number, bundled: boolean): string => {
@@ -182,7 +183,7 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
   // THE LIVE REGION — sight is derived, never a flag: bytes unfold only
   // behind the last assistant message, for the results of the bundle
   // this completion continues and the inputs it answers. Everything
-  // older spells its address and carries nothing — a video answered
+  // older writes its address and carries nothing — a video answered
   // three turns ago rides no further request (the legacy's law: after
   // the next assistant settles, a read returns to compact form); `load`
   // the address to look again.
@@ -208,7 +209,7 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
     } else if (role === "result") {
       const call = typeof message["call"] === "string" ? message["call"] : ""
       const text = textOfParts(message["content"] ?? null)
-      const sight = sightOf(message["content"] ?? null, eyes)
+      const sight = visionOf(message["content"] ?? null, eyes)
       if (pending !== undefined && call !== "") {
         const bundled = pending.calls.length > 1
         const assistant = out[pending.at] as WireMessage
@@ -240,15 +241,81 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
 }
 
 /** The trap table's wire projection, narrowed by the mask — the
- * machine instructions and the seated user tools ride the same law. */
-export const wireTools = (mask?: readonly Name[], extra: readonly ToolWire[] = []): readonly Json[] =>
-  [...Object.entries(INSTRUCTION_WIRE).map(([name, held]) => ({ name, ...held })), ...extra]
+ * machine instructions and the configured user tools ride the same law. */
+export const wireTools = (mask?: readonly Name[], extra: readonly ToolDefinition[] = []): readonly Json[] =>
+  [...Object.entries(INSTRUCTION_TOOL).map(([name, held]) => ({ name, ...held })), ...extra]
     .filter((held) => mask === undefined || mask.includes(held.name))
     .map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
 
+/**
+ * THE STREAM FOLD: the dialect's chunks into the ONE payload shape
+ * readCompletion reads — text deltas concatenate, a tool call's fragments
+ * join by their slot index, the finish reason is the last one stated,
+ * usage is the provider's final word. Every text delta reaches the model's
+ * watch as it arrives (the transient; the record is what the fold
+ * assembled — never what was watched). Reasoning is aliveness, never
+ * content: its running size reaches the watch, and it never enters the
+ * payload. A delta field nobody consumed is counted by name and handed
+ * back, so the caller can warn at the end — a silently vanished channel
+ * is the same lie as a silent empty success (the legacy's
+ * reasoning_details, ~1000 chars a pass, invisible to every gauge).
+ */
+export const foldStream = async (
+  chunks: AsyncIterable<Json>,
+  listener?: Listener,
+): Promise<Readonly<{ payload: Json; unconsumed: Readonly<{ [field: string]: number }> }>> => {
+  let content = ""
+  const calls = new Map<number, { id?: string; name: string; arguments: string }>()
+  let finish: Json = null
+  let usage: Json | undefined
+  let reasoning = 0
+  const unconsumed: { [field: string]: number } = {}
+  for await (const chunk of chunks) {
+    const root = isJsonRecord(chunk) ? chunk : {}
+    if (isJsonRecord(root["usage"])) usage = root["usage"]
+    const choices = root["choices"]
+    const choice = Array.isArray(choices) && isJsonRecord(choices[0]) ? choices[0] : undefined
+    if (choice === undefined) continue
+    const delta = isJsonRecord(choice["delta"]) ? choice["delta"] : {}
+    for (const [field, value] of Object.entries(delta)) {
+      if (value === null || field === "role" || field === "refusal") continue // the dialect's chrome
+      if (field === "content") {
+        if (typeof value === "string" && value !== "") {
+          content += value
+          listener?.({ kind: "delta", text: value })
+        }
+      } else if (field === "tool_calls") {
+        for (const [at, held] of (Array.isArray(value) ? value : []).entries()) {
+          if (!isJsonRecord(held)) continue
+          const index = typeof held["index"] === "number" ? held["index"] : at
+          const slot = calls.get(index) ?? { name: "", arguments: "" }
+          if (typeof held["id"] === "string") slot.id = held["id"]
+          const fn = isJsonRecord(held["function"]) ? held["function"] : {}
+          if (typeof fn["name"] === "string") slot.name += fn["name"]
+          if (typeof fn["arguments"] === "string") slot.arguments += fn["arguments"]
+          calls.set(index, slot)
+        }
+      } else if (field === "reasoning" || field === "reasoning_content") {
+        if (typeof value === "string") {
+          reasoning += value.length
+          listener?.({ kind: "reasoning", chars: reasoning })
+        }
+      } else if (field !== "reasoning_details") {
+        unconsumed[field] = (unconsumed[field] ?? 0) + 1
+      }
+    }
+    if (typeof choice["finish_reason"] === "string") finish = choice["finish_reason"]
+  }
+  const tool_calls = [...calls.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, held]): Json => ({ ...(held.id === undefined ? {} : { id: held.id }), type: "function", function: { name: held.name, arguments: held.arguments } }))
+  const message: Json = { role: "assistant", content: content === "" ? null : content, ...(tool_calls.length === 0 ? {} : { tool_calls }) }
+  return { payload: { choices: [{ index: 0, message, finish_reason: finish }], ...(usage === undefined ? {} : { usage }) }, unconsumed }
+}
+
 /** Read a vendor completion into the canonical vocabulary. Every dialect
- * word dies here: finish reasons map to the tape's stop spellings, the
- * first tool call is the trap, arguments parse charitably. Vendor QUIRKS
+ * word dies here: finish reasons map to the tape's stop notations, the
+ * first tool call is the trap, arguments parse tolerantly. Vendor QUIRKS
  * do not live here — a provider's own noise dies in that provider's
  * adapter, before this reader. */
 export const readCompletion = (payload: Json): Completion => {
@@ -265,20 +332,20 @@ export const readCompletion = (payload: Json): Completion => {
 
   const spelledCalls = message["tool_calls"]
   if (Array.isArray(spelledCalls) && spelledCalls.length > 0) {
-    // THE BUNDLE: every tool call the seat issued, in its own order —
+    // THE BUNDLE: every tool call the model issued, in its own order —
     // one reads as the standing `call` grammar, several as `calls`
     const bundle = spelledCalls.map((held): Readonly<{ tool: string; args: Json }> => {
       const call = isJsonRecord(held) ? held : {}
       const fn = isJsonRecord(call["function"]) ? call["function"] : {}
-      const spelled = typeof fn["name"] === "string" ? fn["name"] : ""
-      const tool = spelled.replace(/^(functions?[./]|tools[./])/, "") // tools/<name> and <name> are the same tool
+      const written = typeof fn["name"] === "string" ? fn["name"] : ""
+      const tool = written.replace(/^(functions?[./]|tools[./])/, "") // tools/<name> and <name> are the same tool
       let args: Json = null
       const raw = fn["arguments"]
       if (typeof raw === "string") {
         try {
           args = JSON.parse(raw) as Json
         } catch {
-          args = raw // the services read charitably and teach on the fault
+          args = raw // the services read tolerantly and state on the fault
         }
       } else if (raw !== undefined) {
         args = raw

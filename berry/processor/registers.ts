@@ -11,11 +11,11 @@ import type { Name } from "../tape/block.ts"
 
 /** The reserved names: they configure, they never bind. The pins take a
  * block address; `tools` takes a mask of instruction names. */
-const CONFIG_PINS = ["system", "model", "after"] as const
+const CONTROL_REGISTERS = ["system", "model", "after"] as const
 
-/** The reserved-name test, spelled once beside the list — the
+/** The reserved-name test, stated once beside the list — the
  * instructions and every projection ask through here. */
-export const isPin = (name: string): name is (typeof CONFIG_PINS)[number] => (CONFIG_PINS as readonly string[]).includes(name)
+export const isControlRegister = (name: string): name is (typeof CONTROL_REGISTERS)[number] => (CONTROL_REGISTERS as readonly string[]).includes(name)
 
 export type Registers = {
   system?: Hash
@@ -33,7 +33,7 @@ export const writeRegister = (registers: Registers, name: string, bound: Hash | 
     if (tools !== undefined) registers.tools = [...tools]
     return
   }
-  if (isPin(name)) {
+  if (isControlRegister(name)) {
     if (bound === null) delete registers[name]
     else registers[name] = bound
     return
@@ -43,17 +43,17 @@ export const writeRegister = (registers: Registers, name: string, bound: Hash | 
 }
 
 /** The one projection of the register file as plain strings — the
- * compiler's mapped region (§8) and the door's state view read the same
- * spelling: the bindings as a name → address map, the pins and the mask
+ * compiler's mapped region (§8) and the endpoint's state view read the same
+ * notation: the bindings as a name → address map, the control registers and the mask
  * as they stand. Absence stays absent. */
 export const projectRegisters = (
   registers: Registers,
 ): Readonly<{
   bindings: Readonly<{ [name: string]: string }>
-  pins: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
+  control: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
 }> => ({
   bindings: Object.fromEntries([...registers.bindings].map(([name, pin]) => [name, pin as string])),
-  pins: {
+  control: {
     ...(registers.system === undefined ? {} : { system: registers.system as string }),
     ...(registers.model === undefined ? {} : { model: registers.model as string }),
     ...(registers.after === undefined ? {} : { after: registers.after as string }),

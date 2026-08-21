@@ -1,31 +1,31 @@
 import type { Hash } from "../tape/hash.ts"
-import { isJsonRecord, readHashText } from "../tape/hash.ts"
+import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
 import { callsOf, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
-import type { RestProgram } from "../processor/processor.ts"
+import type { IdleHook } from "../processor/processor.ts"
 import { walkWindow } from "../processor/fold.ts"
 import type { Handler, RegisterWrite } from "../processor/instructions.ts"
 import { argsOf, failure, resolve } from "../processor/instructions.ts"
-import type { ToolWire } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/instructions.ts"
 
 /**
  * The monitor (§13): programs over the tape, never atoms of the machine.
- * Its services are extracodes: entered by trap like any instrument,
+ * Its services are extracodes: entered by trap like any tool,
  * implemented as software over what the machine already gives a handler
  * (read, register writes, appends, the trap frame). A process is a
- * register image; the image lives as a standing data record, so the
+ * register image; the image lives as a stored data record, so the
  * monitor's state derives from the tape and survives power-off.
  *
  * The image is (system, after) — the program and the window — plus its
  * pending mail. The mask and the bindings deliberately stay OUTSIDE the
  * image — the mask because restoring a wider saved mask would widen it
  * (attenuation is monotone, §7); the bindings because they are the shared
- * return-register plane: `returned` crosses the switch, which is the
+ * return-register blob store: `returned` crosses the switch, which is the
  * whole point.
  */
 
 /** The process-record convention, load-bearing like the tree manifest:
- * a standing data record whose json part carries { process: { system?,
+ * a stored data record whose json part carries { process: { system?,
  * after?, mail? } } — a saved register image and the notes mailed to it
  * while suspended. Old records simply carry no mail: extension is
  * additive. */
@@ -46,15 +46,15 @@ export const processOf = (body: Body): Readonly<{ system?: Hash; after?: Hash; m
   return undefined
 }
 
-/** The convention's one teaching, shared by every service that reads an
+/** The convention's one diagnostic, shared by every service that reads an
  * image — identical by construction, never by discipline. */
-const PROCESS_HINT = "a process record is standing data with { process: { system, after } }"
+const PROCESS_HINT = "a process record is stored data with { process: { system, after } }"
 
 /** The handoff field naming the caller's filed frame — written by switch,
- * read by the return program: one spelling. */
+ * read by the return program: one statement. */
 const SAVED = "saved"
 
-/** The register writes that TAKE a context, spelled once — switch and
+/** The register writes that TAKE a context, stated once — switch and
  * the return program enter an image the same way: its system and after,
  * `caller` naming the frame just filed, `returned` the block left
  * behind (when one stands). Absence in the image unbinds the pin. */
@@ -65,8 +65,8 @@ const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash }>, caller: H
   ...(returned === undefined ? [] : [{ name: "returned", block: returned }]),
 ]
 
-/** The image as a standing record: json for the reader, typed block parts
- * for the exposure law — the record's closure carries the declaration.
+/** The image as a stored record: json for the reader, typed block parts
+ * for the referential closure law — the record's closure carries the declaration.
  * Absence lives here alone: the caller hands its registers as they stand. */
 const imageDraft = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined; mail?: readonly string[] | undefined }>): Draft => {
   const mail = image.mail ?? []
@@ -86,11 +86,11 @@ const imageDraft = (image: Readonly<{ system?: Hash | undefined; after?: Hash | 
   return draftOf({ kind: "data", content }, "monitor")
 }
 
-/** The instrument's wire, resident with its handler — control rides the
- * code, never the partition (the ring is content, writable by programs). */
-export const SWITCH_WIRE: ToolWire = {
+/** The tool's wire, resident with its handler — control rides the
+ * code, never the partition (the workspace is content, writable by programs). */
+export const SWITCH_TOOL: ToolDefinition = {
   "name": "switch",
-  "description": "Switch the context — the monitor's service. With { system } it spawns a fresh context on that declaration: your window starts here, and the given input is queued as its first activation. With { to } it restores a saved process record verbatim. Either way your current process is saved as a record, and the registers on the other side hold the way back: `caller` names the saved image (switch { to: \"caller\" } returns) and `returned` names the block you left (load it to read what came before). switch { system: \"system\" } clears your window onto your own declaration — `caller` is the way back. A gesture is real only as a tool call — spelled inside prose it performs nothing. A spawned context that halts without switching back is returned to its caller by the monitor, its last words delivered.",
+  "description": "Switch the context — the monitor's service. With { system } it spawns a fresh context on that declaration: your window starts here, and the given input is queued as its first activation. With { to } it restores a saved process record verbatim. Either way your current process is saved as a record, and the registers on the other side hold the way back: `caller` names the saved image (switch { to: \"caller\" } returns) and `returned` names the block you left (load it to read what came before). switch { system: \"system\" } clears your window onto your own declaration — `caller` is the way back. A call is real only as a tool call — written inside prose it performs nothing. A spawned context that halts without switching back is returned to its caller by the monitor, its last words delivered.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -112,25 +112,25 @@ export const SWITCH_WIRE: ToolWire = {
 
 /** switch: save the current process as a record, write the registers from
  * the target — spawn on a declaration ({system}) with a window starting
- * here, or restore a saved image verbatim ({to}). The pair lands as the
+ * here, or restore a saved image verbatim ({to}). The pair commits as the
  * new context's first sight, so its content IS the handoff. */
 export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   const input = argsOf(args)
   const toRaw = typeof input["to"] === "string" ? input["to"] : undefined
   const systemRaw = typeof input["system"] === "string" ? input["system"] : undefined
-  const spelled = toRaw ?? systemRaw
-  if (spelled === undefined) {
+  const written = toRaw ?? systemRaw
+  if (written === undefined) {
     return failure("switch_target_missing", {
       expected: "switch { system: declaration } spawns a fresh context; switch { to: saved-process-address } restores one",
     })
   }
 
   // the target image — one resolve, one read, for both roads
-  const target = resolve(read, registers, spelled)
+  const target = resolve(read, registers, written)
   const block = target === undefined ? undefined : read(target)
   if (target === undefined || block === undefined) {
     return failure("switch_target_unknown", {
-      observed: spelled.slice(0, 80),
+      observed: written.slice(0, 80),
       expected: toRaw !== undefined ? "the address or name of a saved process record" : "the address, name or path of a declaration",
     })
   }
@@ -152,7 +152,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   // the Wheeler return by register: `returned` names the block the
   // caller stood on, `caller` names the saved image — the way back
   // lives in the ALWAYS-VISIBLE registers, never only in scrollback
-  // prose (a standing fact belongs to the register region)
+  // prose (a current fact belongs to the register region)
   const writes = enterWrites(image, idOf(saved), read(call)?.parents[0])
 
   // activations riding the commit (§13): the restored image's mail
@@ -162,11 +162,11 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   // drained mail never re-saves (a fresh save writes from the
   // registers, which carry none)
   const mail = image.mail ?? []
-  let moment = call
+  let predecessor = call
   const activate = (text: string): void => {
-    const delivered = draftOf({ kind: "input", content: [{ kind: "text", text }] }, "monitor", moment)
+    const delivered = draftOf({ kind: "input", content: [{ kind: "text", text }] }, "monitor", predecessor)
     appends.push(delivered)
-    moment = idOf(delivered)
+    predecessor = idOf(delivered)
   }
   for (const note of mail) activate(note)
   if (typeof input["input"] === "string" && input["input"] !== "") activate(input["input"])
@@ -195,10 +195,10 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
 const EXCERPT_CHARS = 400
 
 /**
- * The return program (§13): a CALLED context's rest returns — the debt
+ * The return program (§13): a CALLED context's idle returns — the pending work
  * along the Wheeler edge, performed by the machine the way OS/360's
- * end-of-task exit ran when a program fell off its end. A live seat
- * dropped the return gesture two ways on one eval tape (spelled it as
+ * end-of-task exit ran when a program fell off its end. A live model
+ * dropped the return tool call two ways on one eval tape (written it as
  * prose inside a halt; announced it and halted), and each strand was
  * this class.
  *
@@ -206,23 +206,23 @@ const EXCERPT_CHARS = 400
  * context whose `after` names a switch call was spawned to serve it — a
  * restored image keeps its birth `after`, so the law follows the context
  * through any number of yields — while a base context (power-on, disk)
- * rests freely, which is what lets a coroutine driver stop rallying.
+ * idles freely, which is what lets a coroutine driver stop rallying.
  *
- * The return frame is NOT the caller register — the shared plane may
+ * The return frame is NOT the caller register — the shared blob store may
  * lawfully move under nesting (the ping-pong rebind) — but the birth
  * handoff's own `saved` field: the frame the spawn itself filed,
  * incorruptible on the tape. Unwinding pops frame by frame to the base
  * and terminates by construction; firing rewrites `after`, so the next
  * look sees the caller's context and a fire cannot repeat.
  */
-export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
+export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   if (chain.status !== "open" || chain.tip === undefined) return undefined
   const after = registers.after
   if (after === undefined) return undefined
   const born = read(after)
   if (born?.body.kind !== "output" || !callsOf(born.body.completion).some((held) => held.tool === "switch")) return undefined
-  // walk the resting segment from the tip to the birth call — the one
-  // window walk: the pair that answered the call spells the caller's
+  // walk the idling segment from the tip to the birth call — the one
+  // window walk: the pair that answered the call writes the caller's
   // saved frame, and the walk collects the last words on the way
   let saved: Hash | undefined
   let lastWord = ""
@@ -238,7 +238,7 @@ export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
   const frame = read(saved)
   const image = frame === undefined ? undefined : processOf(frame.body)
   if (image === undefined) return undefined
-  // the resting context saves too: the caller can re-enter it by name
+  // the idling context saves too: the caller can re-enter it by name
   const resting = imageDraft({ system: registers.system, after: registers.after })
   const delivered = draftOf(
     {
@@ -248,7 +248,7 @@ export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
           kind: "json",
           value: {
             returned: chain.tip as string,
-            note: "the called context came to rest without switching back; the monitor returned control — `returned` names its last block, `caller` its saved image (switch { to: \"caller\" } re-enters it)",
+            note: "the called context went idle without switching back; the monitor returned control — `returned` names its last block, `caller` its saved image (switch { to: \"caller\" } re-enters it)",
           },
         },
         ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.slice(0, EXCERPT_CHARS) }]),
@@ -264,9 +264,9 @@ export const monitorReturn: RestProgram = ({ read, registers, chain }) => {
 }
 
 /** The post's wire, resident like the service. */
-export const SEND_WIRE: ToolWire = {
+export const SEND_TOOL: ToolDefinition = {
   "name": "send",
-  "description": "Mail a note into a suspended context (a saved process record). One-way: the note joins the image's mail and delivers as an input when that context is next switched in — nothing runs now, the recorded result is the ack. A name target (such as caller) follows the mailed image; a raw sha256:… address pins, and the result spells the successor to bind.",
+  "description": "Mail a note into a suspended context (a saved process record). One-way: the note joins the image's mail and delivers as an input when that context is next switched in — nothing runs now, the recorded result is the ack. A name target (such as caller) follows the mailed image; a raw sha256:… address pins, and the result writes the successor to bind.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -288,10 +288,10 @@ export const SEND_WIRE: ToolWire = {
 
 /** send: mail a note into a suspended process — time-sharing's post
  * (1961), one-way. The note joins the target image's mail and a SUCCESSOR
- * image lands (an address is a function of content, so mailing a process
- * mints a new process value); delivery is the switch-in's act. A name
+ * image commits (an address is a function of content, so mailing a process
+ * assigns a new process value); delivery is the switch-in's act. A name
  * used as the target follows the successor by re-bind; a raw address
- * pins, so the pair spells the successor for the sender to file. The ack
+ * pins, so the pair writes the successor for the sender to file. The ack
  * is the recorded pair — enqueued, never answered: send activates
  * nothing, and the target reads its mail on its next slice.
  *
@@ -323,7 +323,7 @@ export const monitorSend: Handler = ({ read, registers, args }) => {
   }
   const mailed = imageDraft({ ...image, mail: [...(image.mail ?? []), note] })
   const successor = idOf(mailed)
-  const named = readHashText(to) === undefined
+  const named = parseAddress(to) === undefined
   return {
     content: [
       {

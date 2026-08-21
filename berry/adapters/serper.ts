@@ -1,22 +1,22 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Handler } from "../processor/instructions.ts"
-import { failure, messageOf, spelledOf } from "../processor/instructions.ts"
+import { failure, messageOf, operandOf } from "../processor/instructions.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolWire } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/instructions.ts"
 
 const log = logOf("wire")
 
 /**
  * The Serper adapter: web search as a user tool. Serper's documented
- * interface IS its REST endpoint — the handler reads the query charitably
+ * interface IS its REST endpoint — the handler reads the query tolerantly
  * (a bare string is the query), executes at the privileged layer (§4) and
- * returns the top results as one json part. Faults teach at the point of
- * failure; the key is seated at composition, never read ambiently.
+ * returns the top results as one json part. Faults state at the point of
+ * failure; the key is configured at composition, never read ambiently.
  */
-/** The instrument's wire, resident with its handler — control rides the
- * code, never the partition (the ring is content, writable by programs). */
-export const WEB_SEARCH_WIRE: ToolWire = {
+/** The tool's wire, resident with its handler — control rides the
+ * code, never the partition (the workspace is content, writable by programs). */
+export const WEB_SEARCH_TOOL: ToolDefinition = {
   "name": "web-search",
   "description": "Search the web. Returns the top results as { results: [{ title, link, snippet }] }. Use it when the answer needs current or external facts.",
   "parameters": {
@@ -33,11 +33,11 @@ export const WEB_SEARCH_WIRE: ToolWire = {
   }
 }
 
-export const serperSearch = (seat: Readonly<{ key: string; budgetMs?: number; fetcher?: typeof globalThis.fetch }>): Handler => {
-  const fetcher = seat.fetcher ?? globalThis.fetch
-  const budgetMs = seat.budgetMs ?? 30_000
+export const serperSearch = (deps: Readonly<{ key: string; budgetMs?: number; fetcher?: typeof globalThis.fetch }>): Handler => {
+  const fetcher = deps.fetcher ?? globalThis.fetch
+  const budgetMs = deps.budgetMs ?? 30_000
   return async ({ args }) => {
-    const query = spelledOf(args, "query")
+    const query = operandOf(args, "query")
     if (query === undefined) {
       return failure("search_query_missing", { expected: 'call web-search with { query: "…" }' })
     }
@@ -48,7 +48,7 @@ export const serperSearch = (seat: Readonly<{ key: string; budgetMs?: number; fe
     try {
       response = await fetcher("https://google.serper.dev/search", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": seat.key },
+        headers: { "content-type": "application/json", "x-api-key": deps.key },
         body: JSON.stringify({ q: query }),
         signal: AbortSignal.timeout(budgetMs),
       })

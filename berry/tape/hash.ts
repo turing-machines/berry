@@ -4,10 +4,10 @@ import { createHash } from "node:crypto"
  * Addresses and THE ONE SERIALIZER (§2.1, §11).
  *
  * An address is the output of a write: `sha256:<64 hex>` — self-describing,
- * so the door to a future algorithm stays open. Case has two readers: a
- * RECORD spells addresses canonically or it is not a record
- * (isCanonicalAddress); MODEL-SPELLED text restores wrong case and leaves
- * prose alone (readHashText).
+ * so the endpoint to a future algorithm stays open. Case has two readers: a
+ * RECORD writes addresses canonically or it is not a record
+ * (isCanonicalAddress); MODEL-WRITTEN text restores wrong case and leaves
+ * prose alone (parseAddress).
  *
  * The canonical serializer is single: sorted keys, no whitespace, UTF-8.
  * The log, closures and identity all ride it — a second framing of durable
@@ -18,52 +18,52 @@ export type Hash = string & { readonly __mint: "tape" }
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
 
-/** The json-record test, spelled once: a record value is an object — never
- * null, never an array. Every charitable reader narrows through here,
+/** The json-record test, stated once: a record value is an object — never
+ * null, never an array. Every tolerant reader narrows through here,
  * whatever the wire handed it — hence the unknown. */
 export const isJsonRecord = (value: unknown): value is { readonly [key: string]: Json } =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const STRICT = /^sha256:[0-9a-f]{64}$/
-/** What model-spelled text may mean as an address: the dress optional,
- * the case free — one relaxed spelling beside the one strict one. */
+/** What model-written text may mean as an address: the dress optional,
+ * the case free — one relaxed notation beside the one strict one. */
 const SPELLED = /^(?:sha256:)?([0-9a-fA-F]{64})$/
 
 const utf8 = new TextEncoder()
 const utf8back = new TextDecoder("utf-8", { fatal: true })
 
-export const mintHash = (bytes: Uint8Array): Hash =>
+export const addressOf = (bytes: Uint8Array): Hash =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}` as Hash
 
 /** The bare hex of an address — the one place the dress is cut: a
- * payload's file name, a wire call id, a program copy's path all spell
+ * payload's file name, a wire call id, a program copy's path all write
  * the digest, and none of them learns where the prefix ends. */
 export const digestOf = (hash: Hash): string => hash.slice("sha256:".length)
 
-/** The incremental twin of mintHash — the ONE address law for payloads
- * that never stand whole in memory: update eats chunks, settle mints the
- * same address mintHash would. */
-export const mintStream = (): Readonly<{ update: (bytes: Uint8Array) => void; settle: () => Hash }> => {
+/** The incremental twin of addressOf — the ONE address law for payloads
+ * that never stand whole in memory: update eats chunks, digest assigns the
+ * same address addressOf would. */
+export const addressStream = (): Readonly<{ update: (bytes: Uint8Array) => void; digest: () => Hash }> => {
   const digest = createHash("sha256")
   return {
     update: (bytes) => void digest.update(bytes),
-    settle: () => `sha256:${digest.digest("hex")}` as Hash,
+    digest: () => `sha256:${digest.digest("hex")}` as Hash,
   }
 }
 
-/** The strict reader of a record's own addresses: a durable record spells
+/** The strict reader of a record's own addresses: a durable record writes
  * an address exactly one way — the one serializer writes lowercase hex, and
- * any other spelling is not a record. Model-spelled text goes through
- * readHashText instead, where wrong case restores. */
+ * any other notation is not a record. Model-written text goes through
+ * parseAddress instead, where wrong case restores. */
 export const isCanonicalAddress = (text: unknown): text is Hash => typeof text === "string" && STRICT.test(text)
 
-/** The reader of a model-spelled address: wrong case restores, and a
+/** The reader of a model-written address: wrong case restores, and a
  * BARE 64-hex digest restores its dress too — nothing else looks like
- * one, and a live seat spelled the hex without the prefix four faults
+ * one, and a live model written the hex without the prefix four faults
  * in a row. Prose stays prose. (A binding NAMED as bare 64 hex would
  * read as an address instead — the pathological name loses to the
  * unmistakable digest.) */
-export const readHashText = (text: string): Hash | undefined => {
+export const parseAddress = (text: string): Hash | undefined => {
   const digest = SPELLED.exec(text)?.[1]
   return digest === undefined ? undefined : (`sha256:${digest.toLowerCase()}` as Hash)
 }
@@ -84,8 +84,8 @@ export const canonicalBytes = (value: Json): Uint8Array => utf8.encode(canonical
 
 export const textOfBytes = (bytes: Uint8Array): string => utf8back.decode(bytes)
 
-/** The charitable twin of textOfBytes — world bytes speak as text only
- * when they ARE UTF-8; anything else stays bytes for the plane, never
+/** The tolerant twin of textOfBytes — world bytes speak as text only
+ * when they ARE UTF-8; anything else stays bytes for the blob store, never
  * mojibake. Every sink that decides text-or-payload decides through here. */
 export const textOr = (bytes: Uint8Array): string | undefined => {
   try {
@@ -97,7 +97,7 @@ export const textOr = (bytes: Uint8Array): string | undefined => {
 
 /** The clip over bytes cuts by CHARACTERS, never bytes: `stream: true`
  * holds back a multibyte character the byte clip tore — a live fault clip
- * once ended in a replacement character and taught mojibake instead of
+ * once ended in a replacement character and stated mojibake instead of
  * the content's own lead. */
 export const clipChars = (bytes: Uint8Array, limit: number): string =>
   new TextDecoder("utf-8").decode(bytes.slice(0, limit), { stream: true })

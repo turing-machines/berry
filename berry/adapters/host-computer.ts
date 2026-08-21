@@ -3,7 +3,7 @@ import type { ChildProcessByStdio } from "node:child_process"
 import { chmodSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import type { Readable, Writable } from "node:stream"
-import { digestOf, mintHash } from "../tape/hash.ts"
+import { digestOf, addressOf } from "../tape/hash.ts"
 import { plainSegment } from "../tape/block.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "../world/computer.ts"
 
@@ -27,7 +27,7 @@ const DEFAULT_GRACE_MS = 2000
  * manifest, and every ESM daemon died SILENTLY with exit 0 — the model
  * confabulated a stdin theory and rebuilt on escaped nohup orphans. The
  * `{}` seal keeps the dialect read from the program's own bytes. */
-const seal = (dir: string): void => {
+const neutralManifest = (dir: string): void => {
   try {
     writeFileSync(join(dir, "package.json"), "{}\n", { flag: "wx" })
   } catch (error) {
@@ -38,10 +38,10 @@ const seal = (dir: string): void => {
 /**
  * THE FILESYSTEM SEAL — the legacy's sixth seal ("the workspace beside
  * the tape, never inside it"), made a wall instead of a distance: a
- * program's ONE window on the machine is the ring — the partition it
- * stands in — and the machine's own directory (the tape, the plane, the
+ * program's ONE window on the machine is the workspace — the partition it
+ * stands in — and the machine's own directory (the tape, the blob store, the
  * private key, the roster) does not exist from inside it. Bought live: a
- * seat's program ran `ls ../..`, found the plane's keys and copied a
+ * model's program ran `ls ../..`, found the blob store's keys and copied a
  * payload out of it — and `peer.key`, the private half that signs for
  * this machine, stood one `cat` away; `peers.json`, the operator's trust,
  * one append away. The seal is a mount namespace (bubblewrap): the host
@@ -53,12 +53,12 @@ const seal = (dir: string): void => {
  * user on one host (a test setup; in the world one device is one
  * machine), or cut the network (a program's tools need it).
  */
-export type FilesystemSeal = Readonly<{ hide: string; show: readonly string[] }>
+export type Sandbox = Readonly<{ hide: string; show: readonly string[] }>
 
 const BWRAP = "bwrap"
 
-/** The sealed command line, spelled once: bubblewrap around the program. */
-export const sealedArgv = (seal: FilesystemSeal, cwd: string, line: readonly string[]): readonly string[] => [
+/** The sealed command line, stated once: bubblewrap around the program. */
+export const sandboxedArgv = (seal: Sandbox, cwd: string, line: readonly string[]): readonly string[] => [
   BWRAP,
   "--dev-bind", "/", "/", // the host as it is, devices included: /dev/null is a program's right
 
@@ -73,7 +73,7 @@ export const sealedArgv = (seal: FilesystemSeal, cwd: string, line: readonly str
 /** Whether this host can lay the seal: bubblewrap present and able to
  * bind the root — a host without it runs programs unsealed, and the
  * composition says so loudly. */
-export const sealAvailable = (): boolean => {
+export const sandboxAvailable = (): boolean => {
   try {
     return spawnSync(BWRAP, ["--dev-bind", "/", "/", "--", "sh", "-c", "echo x > /dev/null"], { stdio: "ignore", timeout: 5000 }).status === 0
   } catch {
@@ -104,11 +104,11 @@ export class HostComputer implements Computer {
    * workspace stands BESIDE the tape, never inside it. */
   private readonly workspace: string
   /** The environment seal: every child receives exactly the composed
-   * environment, never this process's own (composed via sealedEnv). */
+   * environment, never this process's own (composed via scrubbedEnv). */
   private readonly env: Readonly<{ [name: string]: string }>
   private readonly graceMs: number
   /** The filesystem seal, when the host can lay it. */
-  private readonly seal: FilesystemSeal | undefined
+  private readonly sandbox: Sandbox | undefined
   /** A copy lives exactly as long as a process runs it — plumbing with a
    * lifetime, so the workspace never accumulates dead `.run/` droppings.
    * The count covers concurrent spawns of one content-addressed program:
@@ -117,30 +117,30 @@ export class HostComputer implements Computer {
   /** Uniquifies the atomic materialization's temporary sibling. */
   private spawnSeq = 0
 
-  constructor(config: Readonly<{ workspace: string; env: Readonly<{ [name: string]: string }>; graceMs?: number; seal?: FilesystemSeal }>) {
+  constructor(config: Readonly<{ workspace: string; env: Readonly<{ [name: string]: string }>; graceMs?: number; sandbox?: Sandbox }>) {
     this.workspace = resolve(config.workspace)
     this.env = config.env
     this.graceMs = config.graceMs ?? DEFAULT_GRACE_MS
-    this.seal = config.seal
+    this.sandbox = config.sandbox
   }
 
   async spawn(launch: Launch, args: readonly string[], signal: AbortSignal): Promise<Process> {
-    const sandbox = join(this.workspace, ".run")
-    mkdirSync(sandbox, { recursive: true })
+    const runDir = join(this.workspace, ".run")
+    mkdirSync(runDir, { recursive: true })
     // both boundaries sealed before the first byte of any program runs
-    seal(this.workspace)
-    seal(sandbox)
+    neutralManifest(this.workspace)
+    neutralManifest(runDir)
     // the copy's path IS its content address — the digest the tape law
-    // already mints; identical programs collapse onto one inode
-    const hex = digestOf(mintHash(launch.bytes))
-    const path = join(sandbox, hex)
+    // already assigns; identical programs collapse onto one inode
+    const hex = digestOf(addressOf(launch.bytes))
+    const path = join(runDir, hex)
     const argv = launch.interpreter.length === 0 ? [path] : [...launch.interpreter, path]
     // retained BEFORE the write — a concurrent last-process close between
     // this write and the exec must not unlink the copy under us
     this.copies.set(path, (this.copies.get(path) ?? 0) + 1)
     let child: Child
     try {
-      // the copy materializes ATOMICALLY: bytes land in a temporary
+      // the copy materializes ATOMICALLY: bytes commit in a temporary
       // sibling and ONE rename claims the content-addressed path, so no
       // writer ever holds an exec'd path open — three concurrent calls
       // sharing one program raced writeFile against exec on a live
@@ -157,7 +157,7 @@ export class HostComputer implements Computer {
       // tree instead of orphaning grandchildren as escapees
       // the filesystem seal wraps the whole line: the program, its args
       const line = [...argv, ...args]
-      const exec = this.seal === undefined ? line : sealedArgv(this.seal, this.workspace, line)
+      const exec = this.sandbox === undefined ? line : sandboxedArgv(this.sandbox, this.workspace, line)
       child = spawn(exec[0] as string, exec.slice(1), {
         cwd: this.workspace,
         stdio: ["pipe", "pipe", "pipe"],
@@ -167,7 +167,7 @@ export class HostComputer implements Computer {
       // "started" is a fact, not a hope: node throws some launch errnos
       // synchronously and emits others as an `error` event — both roads
       // meet ONE rejection here, never a fabricated exit (a live machine
-      // watched seven mute `exit null/null` records teach nothing)
+      // watched seven mute `exit null/null` records state nothing)
       await new Promise<void>((ready, failed) => {
         child.once("spawn", ready)
         child.once("error", (error: NodeJS.ErrnoException) => failed(shaped(error)))
@@ -193,13 +193,13 @@ export class HostComputer implements Computer {
     return new HostProcess(child)
   }
 
-  /** The channel's input side: bytes land at a relative path INSIDE
+  /** The channel's input side: bytes commit at a relative path INSIDE
    * the workspace — every segment is guarded plain, so no name can
-   * walk a record out of the ring; a parent folder is born with its
+   * walk a record out of the workspace; a parent folder is born with its
    * first file. */
-  place(name: string, bytes: Uint8Array): void {
+  writeFile(name: string, bytes: Uint8Array): void {
     if (!name.split("/").every(plainSegment)) {
-      throw new Error(`place: ${JSON.stringify(name)} does not stay inside the ring — a payload lands IN the workspace, never beside it`)
+      throw new Error(`writeFile: ${JSON.stringify(name)} does not stay inside the workspace — a payload is written IN the workspace, never beside it`)
     }
     const path = join(this.workspace, name)
     mkdirSync(dirname(path), { recursive: true })
@@ -258,7 +258,7 @@ class HostProcess implements Process {
 
   /** The group-liveness probe — signal 0 to the group the child led;
    * members alive after the child's own death are escapees. */
-  lingers(): boolean {
+  orphans(): boolean {
     try {
       if (this.child.pid === undefined) return false
       process.kill(-this.child.pid, 0)

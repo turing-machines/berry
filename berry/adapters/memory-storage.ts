@@ -1,19 +1,19 @@
 import type { Hash } from "../tape/hash.ts"
-import { mintHash } from "../tape/hash.ts"
+import { addressOf } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
-import { verifyServed } from "../tape/tape.ts"
-import type { Bytes } from "../tape/bytes.ts"
-import { concatBytes } from "../tape/bytes.ts"
+import { verifyRead } from "../tape/tape.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
+import { concatBytes } from "../tape/blob-store.ts"
 
-/** The in-memory medium: the tape and the byte plane held in maps —
- * witnesses and ephemeral machines ride it. */
+/** The in-memory medium: the tape and the blob store held in maps —
+ * tests and ephemeral machines ride it. */
 
 export class MemoryTape implements Tape {
   private readonly held = new Map<string, Uint8Array>()
   private readonly order: Hash[] = []
 
   append(bytes: Uint8Array): Hash {
-    const hash = mintHash(bytes)
+    const hash = addressOf(bytes)
     if (!this.held.has(hash)) {
       // identical content collapses into one block — linking never copies
       this.held.set(hash, bytes.slice())
@@ -25,7 +25,7 @@ export class MemoryTape implements Tape {
   read(hash: Hash): Uint8Array {
     const bytes = this.held.get(hash)
     if (bytes === undefined) throw new Error(`tape: unknown address ${hash}`)
-    return verifyServed(hash, bytes)
+    return verifyRead(hash, bytes)
   }
 
   scan(): readonly Hash[] {
@@ -33,16 +33,16 @@ export class MemoryTape implements Tape {
   }
 }
 
-export class MemoryBytes implements Bytes {
+export class MemoryBlobStore implements BlobStore {
   private readonly held = new Map<string, Uint8Array>()
 
   write(bytes: Uint8Array): Hash {
-    const hash = mintHash(bytes)
+    const hash = addressOf(bytes)
     if (!this.held.has(hash)) this.held.set(hash, bytes.slice())
     return hash
   }
 
-  async pour(chunks: AsyncIterable<Uint8Array>): Promise<Hash> {
+  async writeStream(chunks: AsyncIterable<Uint8Array>): Promise<Hash> {
     const held: Uint8Array[] = []
     for await (const chunk of chunks) held.push(chunk)
     return this.write(concatBytes(held))
@@ -51,10 +51,10 @@ export class MemoryBytes implements Bytes {
   read(hash: Hash): Uint8Array {
     const bytes = this.held.get(hash)
     if (bytes === undefined) throw new Error(`bytes: unknown payload ${hash}`)
-    return verifyServed(hash, bytes)
+    return verifyRead(hash, bytes)
   }
 
-  async *serve(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
+  async *readRange(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
     const whole = this.read(hash)
     const cut = whole.slice(start, end)
     if (cut.length > 0) yield cut
