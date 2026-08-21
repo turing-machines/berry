@@ -2,8 +2,9 @@ import type { Hash, Json } from "../tape/hash.ts"
 import type { Content } from "../tape/block.ts"
 import { contentOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { State } from "./chain.ts"
+import type { Chain } from "./chain.ts"
 import { walkWindow } from "./chain.ts"
+import type { Registers } from "./registers.ts"
 import { projectRegisters } from "./registers.ts"
 
 /**
@@ -31,8 +32,7 @@ const contentOf = (read: BlockReader, hash: Hash): Content => {
   return block === undefined ? [] : contentOfBody(block.body)
 }
 
-export const compile = (read: BlockReader, state: State): Context => {
-  const registers = state.registers
+export const compile = (read: BlockReader, chain: Chain, registers: Registers): Context => {
   // the constant part: the system declaration's pinned contents
   const system: Json[] = []
   if (registers.system !== undefined) {
@@ -41,16 +41,16 @@ export const compile = (read: BlockReader, state: State): Context => {
   // §8: the register file projects into the context as a mapped region —
   // the model reads the device's registers by ordinary fetch; data, never
   // instructions.
-  const projected = projectRegisters(registers)
-  if (Object.keys(projected.bindings).length > 0 || Object.keys(projected.control).length > 0) {
-    const region = { processor: { bindings: projected.bindings, ...projected.control } }
+  const { bindings, control, mask } = projectRegisters(registers)
+  if (Object.keys(bindings).length > 0 || Object.keys(control).length > 0 || mask !== undefined) {
+    const region = { processor: { bindings, ...control, ...(mask === undefined ? {} : { tools: mask }) } }
     system.push([{ kind: "json", value: region }] as unknown as Json)
   }
 
   // the window, rendered newest-first and reversed whole: the inputs an
   // output drew ride behind it so the global reverse restores their order
   const window: Json[] = []
-  for (const { block, drawn } of walkWindow(read, state.chain.tip, registers.after)) {
+  for (const { block, drawn } of walkWindow(read, chain.tip, registers.after)) {
     const body = block.body
     if (body.kind === "output") {
       window.push({
@@ -75,7 +75,7 @@ export const compile = (read: BlockReader, state: State): Context => {
   window.reverse()
 
   // pending inputs enter at the end, oldest first
-  const pending = state.chain.inputQueue.map((id): Json => ({ role: "user", content: jsonOfContent(contentOf(read, id)) }))
+  const pending = chain.inputQueue.map((id): Json => ({ role: "user", content: jsonOfContent(contentOf(read, id)) }))
 
   return {
     system,

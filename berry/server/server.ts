@@ -16,7 +16,7 @@ import type { BlobStore } from "../tape/blob-store.ts"
 import { TOMBSTONE } from "../tape/blob-store.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { StreamEvent } from "../model/model.ts"
-import { messageOf } from "../processor/instructions.ts"
+import { messageOf } from "../processor/handler.ts"
 import { projectRegisters } from "../processor/registers.ts"
 import type { Port } from "../world/port.ts"
 import type { Signature } from "../tape/sign.ts"
@@ -25,7 +25,7 @@ import type { Roster } from "../world/peer.ts"
 import { mountRoster, senderOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, checkoutAttachments } from "../world/disk.ts"
-import type { WatchableTape } from "./watch.ts"
+import type { WatchableTape } from "../tape/watch.ts"
 import type { BlobReceipt, MailPage, Notification, StateView, TracePage, WireStreamEvent, WireBlock } from "./wire.ts"
 import { HEARTBEAT_MS, BUNDLE_TYPE, mediaTypeOfPath } from "./wire.ts"
 import { bundleOf, openBundle } from "../tape/bundle.ts"
@@ -37,10 +37,13 @@ const log = logOf("server")
  * The endpoint (§8): plain JSON HTTP for every read and write, one WebSocket
  * for notifications. Notifications carry no data — a write commits and the client
  * re-reads its endpoints. Nobody steps the machine from here: a port write
- * enqueues, and the tape's own pump settles.
+ * enqueues, and the tape's own activation drains the loop (processor/loop.ts).
  */
 
 export type ServerDeps = Readonly<{
+  /** The machine, read: state, busyness, the decoded reader. The endpoint
+   * never steps and never wakes — the loop rides the tape's own append
+   * (processor/loop.ts, `activate`); the endpoint writes through the port. */
   processor: Processor
   port: Port
   tape: WatchableTape
@@ -48,7 +51,7 @@ export type ServerDeps = Readonly<{
   bytes: BlobStore
   model: string
   /** The record line (§5.13): the machine's birth identity — the peer
-   * key's public command already carries exactly this lifetime. */
+   * key's public half already carries exactly this lifetime. */
   machineId: string
   /** Extra allowed Origin values beside loopback; native clients send none. */
   origins?: readonly string[]
@@ -209,22 +212,10 @@ export const serve = (deps: ServerDeps): Server => {
     for (const socket of sockets) if (socket.readyState === socket.OPEN) socket.send(text)
   }
 
-  // the endpoint never steps; one drain runs and reports its faults loudly
-  const kick = (): void => {
-    processor.drain().catch((error: unknown) => {
-      log.fault("drain_failed", { hint: String(error).slice(0, 300) })
-      broadcast({ kind: "fault", code: "drain_failed", hint: String(error).slice(0, 300) })
-    })
-  }
-  // THE TAPE ACTIVATES, the wire and the loop alike: every committed write
-  // notifies the clients and pumps one drain — no route or program can
-  // forget to wake the machine, because waking is the write's own act,
-  // never the writer's memory. The microtask lets a multi-record act commit
-  // whole before the loop looks.
-  tape.watch((hash) => {
-    broadcast({ kind: "tape", tip: hash as string })
-    queueMicrotask(kick)
-  })
+  // THE TAPE ACTIVATES the wire too: every committed write notifies the
+  // clients off the append itself — the loop takes its look from the same
+  // write (processor/loop.ts); the endpoint never steps and never wakes
+  tape.watch((hash) => broadcast({ kind: "tape", tip: hash as string }))
 
   /** THE ATTACHMENT LAW at the endpoint (world/disk.ts), and its second
    * half: whoever writes the workspace REMOUNTS it. The endpoint places an input's
@@ -278,8 +269,8 @@ export const serve = (deps: ServerDeps): Server => {
   }
 
   const stateView = (): StateView => {
-    const { bindings, control } = projectRegisters(processor.state().registers)
-    return { bindings, config: control }
+    const { bindings, control, mask } = projectRegisters(processor.state().registers)
+    return { bindings, config: { ...control, ...(mask === undefined ? {} : { tools: mask }) } }
   }
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {

@@ -1,11 +1,13 @@
-import type { Hash } from "../tape/hash.ts"
-import type { Tape } from "../tape/tape.ts"
+import type { Hash } from "./hash.ts"
+import type { Tape } from "./tape.ts"
 
 /**
- * The watchable tape: a port-side decorator (§8). THE TAPE ACTIVATES — a
- * client subscription rides the append itself, so pushing needs no second
- * mechanism. The core stays untouched: watching is a reader's concern,
- * never the machine's. A deduplicated append notifies nobody — identical
+ * The watchable tape: a decorator over any tape (§6, §8). THE TAPE
+ * ACTIVATES — a subscription rides the append itself, so nothing needs a
+ * second mechanism to learn of a write: the loop takes its look from it
+ * (processor/loop.ts, `activate`) and the endpoint notifies its clients
+ * off the same append. The tape itself stays untouched: watching is a
+ * reader's concern. A deduplicated append notifies nobody — identical
  * content is not a new write.
  */
 export class WatchableTape implements Tape {

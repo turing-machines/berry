@@ -4,8 +4,8 @@ import type { Completion, Name } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Context } from "../processor/compile.ts"
-import type { ToolDefinition } from "../processor/instructions.ts"
-import { INSTRUCTION_TOOL } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
+import { INSTRUCTION_TOOLS } from "../processor/instructions.ts"
 import type { Listener } from "../model/model.ts"
 
 /**
@@ -243,7 +243,7 @@ export const wireMessages = (context: Context, vision?: Vision): readonly WireMe
 /** The trap table's wire projection, narrowed by the mask — the
  * machine instructions and the configured user tools ride the same law. */
 export const wireTools = (mask?: readonly Name[], extra: readonly ToolDefinition[] = []): readonly Json[] =>
-  [...Object.entries(INSTRUCTION_TOOL).map(([name, held]) => ({ name, ...held })), ...extra]
+  [...Object.entries(INSTRUCTION_TOOLS).map(([name, held]) => ({ name, ...held })), ...extra]
     .filter((held) => mask === undefined || mask.includes(held.name))
     .map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
 

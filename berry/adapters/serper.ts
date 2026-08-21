@@ -1,9 +1,9 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
-import type { Handler } from "../processor/instructions.ts"
-import { failure, messageOf, operandOf } from "../processor/instructions.ts"
+import type { Handler } from "../processor/handler.ts"
+import { faultOf, messageOf, operandOf } from "../processor/handler.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolDefinition } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
 
 const log = logOf("wire")
 
@@ -39,7 +39,7 @@ export const serperSearch = (deps: Readonly<{ key: string; budgetMs?: number; fe
   return async ({ args }) => {
     const query = operandOf(args, "query")
     if (query === undefined) {
-      return failure("search_query_missing", { expected: 'call web-search with { query: "…" }' })
+      return faultOf("search_query_missing", { expected: 'call web-search with { query: "…" }' })
     }
     const started = Date.now()
     // bounded like every trap: a hung wire would wedge the step forever
@@ -55,20 +55,20 @@ export const serperSearch = (deps: Readonly<{ key: string; budgetMs?: number; fe
       text = await response.text()
     } catch (error) {
       log.fault("search_failed", { ms: Date.now() - started })
-      return failure("search_failed", {
+      return faultOf("search_failed", {
         observed: messageOf(error).slice(0, 200),
         hint: "the search wire refused or outlived its budget; retry or rephrase",
       })
     }
     if (!response.ok) {
       log.fault("search_failed", { status: response.status, ms: Date.now() - started })
-      return failure("search_failed", { status: response.status, hint: "the search wire refused; retry or rephrase" })
+      return faultOf("search_failed", { status: response.status, hint: "the search wire refused; retry or rephrase" })
     }
     let payload: Json
     try {
       payload = JSON.parse(text) as Json
     } catch {
-      return failure("search_failed", { hint: "the search wire answered non-JSON" })
+      return faultOf("search_failed", { hint: "the search wire answered non-JSON" })
     }
     const organic = isJsonRecord(payload) ? payload["organic"] : undefined
     const results = (Array.isArray(organic) ? organic : []).slice(0, 5).map((held) => {

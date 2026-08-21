@@ -45,7 +45,7 @@ test("this implementation passes its own published kit — fold and compile from
       ...(Array.isArray(written["tools"]) ? { tools: written["tools"] as string[] } : {}),
       bindings: new Map(Object.entries(bindings).map(([name, pin]) => [name, pin as Hash])),
     }
-    const context = compile(read, { chain, registers })
+    const context = compile(read, chain, registers)
     assert.equal(canonicalText(context as unknown as Json), canonicalText(held["context"] as Json))
   }
 })

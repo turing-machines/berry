@@ -1,65 +1,23 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Content, Draft, Name, Provenance } from "../tape/block.ts"
-import { contentOfBody, draftOf, idOf, manifestOf, resultOf } from "../tape/block.ts"
-import type { BlockReader } from "../tape/closure.ts"
-import type { Registers } from "./registers.ts"
+import { contentOfBody, draftOf, idOf, resultOf } from "../tape/block.ts"
+import type { Handler, HandlerOutcome } from "./handler.ts"
+import { argsOf, faultOf } from "./handler.ts"
+import { resolve } from "./resolve.ts"
 import { isControlRegister } from "./registers.ts"
+import { CLOSE } from "./chain.ts"
 
 /**
- * The trap table (§4, §11): the machine instructions the processor decodes. The model issues a
- * service REQUEST (§4); the table holds the HANDLER that services it — the
- * OS canon's trap handler, a one-shot function, never a daemon. A handler
- * is handed READ access only and returns content, drafts and register
- * writes — the step appends and applies (§10.5: a trap does not write).
+ * The trap table (§4, §11): the machine instructions — bind, mask, load —
+ * and the one instruction the operator alone issues, close. The model
+ * issues a service REQUEST naming an instruction; the table holds the
+ * HANDLER that services it (processor/handler.ts is the ABI they all
+ * speak, processor/resolve.ts the addressing law they all read through).
+ * The instruction set reduces to movement, naming and privilege (§5):
+ * load (the one addressed read), bind (the register file's one write
+ * word), mask (the one monotone narrowing) — computation is an organ,
+ * never an opcode.
  */
-
-/** A tool's definition: the model-facing declaration the table projects —
- * the name, the diagnostic, the schema. Declared beside the Handler because
- * a tool IS the pair (definition, handler); dialects consume it, never define it. */
-export type ToolDefinition = Readonly<{ name: string; description: string; parameters: unknown }>
-
-export type HandlerContext = Readonly<{
-  read: BlockReader
-  registers: Registers
-  args: Json
-  /** The trap frame's return address: the trap output's own tape address —
-   * already on the tape before the handler runs, exactly as a classical
-   * SVC handler holds where it was entered. A monitor service saves
-   * "where the caller stopped" from here; most handlers never look. */
-  call: Hash
-  /** The turn's lifetime: the operator's cut reaches a RUNNING handler
-   * through here (a live 120s run once held the machine mute and
-   * uncuttable while the operator shouted) — a long tool call races it
-   * beside its own clocks; instant handlers never look. */
-  signal?: AbortSignal
-}>
-
-/** A register write the step applies: a reserved name configures, any
- * other name binds; null unbinds; `tools` carries the mask. */
-export type RegisterWrite = Readonly<{ name: string; block: Hash | null; tools?: readonly Name[] }>
-
-export type HandlerOutcome = Readonly<{
-  content: Content
-  appends?: readonly Draft[]
-  writes?: readonly RegisterWrite[]
-}>
-
-/** A handler may reach the world (§4: the privileged layer executes by
- * the table) — so it may be asynchronous; it still only READS the machine
- * and returns content, drafts and writes. */
-export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>
-
-/** The one fault envelope: `fault` names the violated law; the rest states
- * the fix at the point of failure — one flat shape everywhere;
- * monitor services write theirs through here too. */
-export const failure = (fault: string, detail: { readonly [key: string]: Json }): HandlerOutcome => ({
-  content: [{ kind: "json", value: { fault, ...detail } }],
-})
-
-/** A host error's own words for a diagnostic, stated once: the message
- * alone — never a stack, never a class name — the diagnostic bounds it. */
-export const messageOf = (error: unknown): string => String(error instanceof Error ? error.message : error)
 
 /** The close pair's one content — the operator's port act speaks it;
  * the model's table holds no close. */
@@ -72,24 +30,11 @@ const CLOSED: Content = [{ kind: "json", value: { closed: true } }]
  * call with no second phase. */
 export const closeDrafts = (tip: Hash | undefined, provenance: Provenance): readonly [Draft, Draft] => {
   const output = draftOf(
-    { kind: "output", completion: { stop: "trap", content: [], call: { tool: "close", args: {} } } },
+    { kind: "output", completion: { stop: "trap", content: [], call: { tool: CLOSE, args: {} } } },
     provenance,
     ...(tip === undefined ? [] : [tip]),
   )
   return [output, resultOf(idOf(output), CLOSED)]
-}
-
-/** The tolerant read of a call's args, stated once: a json record
- * passes whole, anything else reads empty — each service's own checks
- * state from there. Monitor services read theirs through here too. */
-export const argsOf = (args: Json): { readonly [key: string]: Json } => (isJsonRecord(args) ? args : {})
-
-/** The tolerant read of a tool call's ONE string operand, stated once: a
- * bare string IS the operand, otherwise the named key of the record; an
- * empty notation is a missing one — the tool call's own refusal states. */
-export const operandOf = (args: Json, key: string): string | undefined => {
-  const held = typeof args === "string" ? args : argsOf(args)[key]
-  return typeof held === "string" && held !== "" ? held : undefined
 }
 
 /** The addressing law's refusal, stated once for bind and load — with
@@ -97,7 +42,7 @@ export const operandOf = (args: Json, key: string): string | undefined => {
  * /home/…/workspace/shot.png, read name_unknown, and concluded the file
  * was unreachable, when disk/workspace/shot.png stood one walk away. */
 const nameUnknown = (value: string, expected: string): HandlerOutcome =>
-  failure("name_unknown", {
+  faultOf("name_unknown", {
     observed: value.slice(0, 80),
     expected,
     ...(value.startsWith("/")
@@ -105,48 +50,17 @@ const nameUnknown = (value: string, expected: string): HandlerOutcome =>
       : {}),
   })
 
-/** The addressing law (§2.1/§5), stated once: a written address pins; a
- * name resolves in the registers; a path (`disk/system.md`) resolves its
- * first segment there and walks tree manifests — late at the root, pinned
- * below. The exact bound word always wins over a walk. Termination is
- * by construction: manifest values address earlier records, so a walk can
- * only descend into the past. */
-/** One namespace, read side: the control registers answer resolution beside
- * the bindings — memory-mapped, PDP-11 style, no special tool call. `tools`
- * is the PSW mask, not an address — it never resolves. */
-const registerOf = (registers: Registers, name: string): Hash | undefined =>
-  isControlRegister(name) ? registers[name] : registers.bindings.get(name)
-
-export const resolve = (read: BlockReader, registers: Registers, value: string): Hash | undefined => {
-  const pinned = parseAddress(value)
-  if (pinned !== undefined) return pinned
-  const exact = registerOf(registers, value)
-  if (exact !== undefined) return exact
-  if (!value.includes("/")) return undefined
-  const [root, ...restRaw] = value.split("/")
-  const rest = restRaw.filter((held) => held !== "")
-  if (root === undefined || rest.length === 0) return undefined
-  let cursor = registerOf(registers, root)
-  for (const segment of rest) {
-    if (cursor === undefined) return undefined
-    const block = read(cursor)
-    if (block === undefined) return undefined
-    cursor = manifestOf(block.body)?.[segment] as Hash | undefined
-  }
-  return cursor
-}
-
 /** The attenuation law (§7), stated once: a mask is instruction names,
  * never loses `bind` (lockout is unrepresentable), and can only narrow a
  * current mask. */
 const narrowMask = (value: Json, current: readonly Name[] | undefined): Readonly<{ mask?: readonly Name[]; refused?: HandlerOutcome }> => {
   if (!Array.isArray(value) || value.some((held) => typeof held !== "string")) {
-    return { refused: failure("tools_mask_invalid", { expected: "tools: an array of instruction names" }) }
+    return { refused: faultOf("tools_mask_invalid", { expected: "tools: an array of instruction names" }) }
   }
   const names = value as Name[]
   if (!names.includes("bind")) {
     return {
-      refused: failure("attenuation_monotone", {
+      refused: faultOf("attenuation_monotone", {
         expected: "the mask may never remove bind — the machine can always move its own bindings",
       }),
     }
@@ -155,7 +69,7 @@ const narrowMask = (value: Json, current: readonly Name[] | undefined): Readonly
     const wide = new Set(current)
     const escapees = names.filter((held) => !wide.has(held))
     if (escapees.length > 0) {
-      return { refused: failure("attenuation_monotone", { observed: escapees, expected: "the mask can only narrow" }) }
+      return { refused: faultOf("attenuation_monotone", { observed: escapees, expected: "the mask can only narrow" }) }
     }
   }
   return { mask: names }
@@ -168,19 +82,19 @@ const bind: Handler = ({ read, registers, args }) => {
   const input = argsOf(args)
   const name = input["name"]
   if (typeof name !== "string" || name === "") {
-    return failure("bind_name_invalid", { expected: "name: the name to bind", observed: typeof name })
+    return faultOf("bind_name_invalid", { expected: "name: the name to bind", observed: typeof name })
   }
   // the mask is not an address: it has its own instruction with its own
-  // law — one write word covers ONE blob store (control registers and names), never two laws
+  // law — one write word covers ONE address space (control registers and names), never two laws
   if (name === "tools") {
-    return failure("mask_not_bindable", { hint: 'the mask is not an address — narrow it with its own instruction: mask { tools: ["…"] }' })
+    return faultOf("mask_not_bindable", { hint: 'the mask is not an address — narrow it with its own instruction: mask { tools: ["…"] }' })
   }
   const value = input["value"]
   if (value === null) {
     return { content: [{ kind: "json", value: { name, block: null } }], writes: [{ name, block: null }] }
   }
   if (typeof value !== "string") {
-    return failure("bind_value_invalid", { expected: "value: a sha256:… address, or null to unbind", observed: typeof value })
+    return faultOf("bind_value_invalid", { expected: "value: a sha256:… address, or null to unbind", observed: typeof value })
   }
   const bound = resolve(read, registers, value)
   if (bound === undefined) {
@@ -188,7 +102,7 @@ const bind: Handler = ({ read, registers, args }) => {
   }
   const held = read(bound)
   if (held === undefined) {
-    return failure("block_unknown", { observed: bound })
+    return faultOf("block_unknown", { observed: bound })
   }
   // the one register-specific write rule so far: the visibility cursor names a
   // CHAIN block — the window walk ends where it stands, and a data block
@@ -196,7 +110,7 @@ const bind: Handler = ({ read, registers, args }) => {
   // instead). The day control registers accrete more such rules, the write word
   // splits by the mask's own criterion; one rule is a rule, not a word.
   if (name === "after" && held.body.kind !== "output" && held.body.kind !== "result") {
-    return failure("after_not_on_chain", {
+    return faultOf("after_not_on_chain", {
       observed: held.body.kind,
       hint: "after is the visibility cursor: it names a block of the chain (an output or a result); a data block never meets the window walk",
     })
@@ -220,7 +134,7 @@ const mask: Handler = ({ registers, args }) => {
   if (narrowed.refused !== undefined) return narrowed.refused
   return {
     content: [{ kind: "json", value: { tools: narrowed.mask as string[] } }],
-    writes: [{ name: "tools", block: null, tools: narrowed.mask as readonly Name[] }],
+    writes: [{ name: "tools", tools: narrowed.mask as readonly Name[] }],
   }
 }
 
@@ -228,21 +142,21 @@ const mask: Handler = ({ registers, args }) => {
 const load: Handler = ({ read, registers, args }) => {
   const input = argsOf(args)
   const name = input["name"]
-  if (typeof name !== "string") return failure("load_name_invalid", { expected: "name: a bound name or a sha256:… address" })
+  if (typeof name !== "string") return faultOf("load_name_invalid", { expected: "name: a bound name or a sha256:… address" })
   if (name === "tools") {
-    return failure("register_not_a_block", {
+    return faultOf("register_not_a_block", {
       hint: "tools is the PSW mask — a list of instruction names, standing in your registers region; it has no address to load",
     })
   }
   const target = resolve(read, registers, name)
   if (target === undefined) {
     if (isControlRegister(name)) {
-      return failure("register_unset", { register: name, hint: `this control register holds no address; bind ${name} sets it` })
+      return faultOf("register_unset", { register: name, hint: `this control register holds no address; bind ${name} sets it` })
     }
     return nameUnknown(name, "a bound name, a sha256:… address, a register (system), or a path through a tree (disk/system.md)")
   }
   const block = read(target)
-  if (block === undefined) return failure("block_unknown", { observed: target })
+  if (block === undefined) return faultOf("block_unknown", { observed: target })
   if (block.body.kind === "bytes") {
     // the payload lives on the blob store; the descriptor rides the result as
     // a typed part, so the closure — and the client — carry the file
@@ -262,10 +176,10 @@ const load: Handler = ({ read, registers, args }) => {
  * BESIDE the table they project (the control law: a dialect consumes the
  * declaration, never defines it). One entry per trap table row — a drift
  * between the two tables is pinned by a test. */
-export const INSTRUCTION_TOOL: Readonly<{ [tool: string]: Readonly<{ description: string; parameters: Json }> }> = {
+export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ description: string; parameters: Json }> }> = {
   bind: {
     description:
-      "Bind a name to a block address; value null unbinds. One write word for the whole volatile blob store: a reserved name (system/model/after) configures the machine, any other name enters your translation table — a name follows re-bind, a sha256:… address pins forever. The recorded result IS the effect.",
+      "Bind a name to a block address; value null unbinds. One write word for the whole register file: a reserved name (system/model/after) configures the machine, any other name enters your translation table — a name follows re-bind, a sha256:… address pins forever. The recorded result IS the effect.",
     parameters: {
       type: "object",
       properties: {

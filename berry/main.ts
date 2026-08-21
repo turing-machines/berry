@@ -1,7 +1,8 @@
 import { isAbsolute, join, relative, sep } from "node:path"
 import { FileBlobStore, FileTape } from "./adapters/file-storage.ts"
 import type { BlockReader } from "./tape/closure.ts"
-import { Processor, idleHooks } from "./processor/processor.ts"
+import { Processor } from "./processor/processor.ts"
+import { idleHooks, loopOf } from "./processor/loop.ts"
 import { Port } from "./world/port.ts"
 import { DISK_REGISTER, WORKSPACE_DIR, mirrorWorkspace, mountDisk, provisionDisk, remounting, lazyBlobStore, cwdFallback } from "./world/disk.ts"
 import { loadDotEnv } from "./infra/env.ts"
@@ -10,7 +11,7 @@ import { emitter } from "./model/model.ts"
 import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./adapters/assemble.ts"
 import { switchboard } from "./adapters/switchboard.ts"
-import type { ToolDefinition } from "./processor/instructions.ts"
+import type { ToolDefinition } from "./processor/handler.ts"
 import { readToolDefinitions } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
 import { DELIVER_TOOL, mountRoster, peerDeliver, peerIdentity, peerReply, pullMail, rosterOf, rosterRemounting } from "./world/peer.ts"
@@ -23,10 +24,10 @@ import { Processes, SPAWN_TOOL, STDIN_TOOL, STOP_TOOL, processSpawn, processStdi
 import { HostComputer, sandboxAvailable } from "./adapters/host-computer.ts"
 import { hostClock } from "./adapters/host-clock.ts"
 import { DATE_TOOL, dateRead } from "./world/clock.ts"
-import type { Handler } from "./processor/instructions.ts"
+import type { Handler } from "./processor/handler.ts"
 import { TRAP_TABLE } from "./processor/instructions.ts"
 import { logOf } from "./infra/log.ts"
-import { WatchableTape } from "./server/watch.ts"
+import { WatchableTape } from "./tape/watch.ts"
 import { serve } from "./server/server.ts"
 
 const log = logOf("berry")
@@ -241,7 +242,19 @@ const model = switchboard({ register: () => processor.state().registers.model, r
 // idling returns it to its caller — the pending work along the Wheeler edge (§13)
 // …and a turn a peer's message woke that idles without answering returns
 // to that peer — the same pending work over the federation edge (world/peer.ts)
-processor = new Processor(tape, model, table, budget, idleHooks(peerReply(peerDeps), monitorReturn), { tap: (fault, detail) => log.warn(fault, detail) })
+processor = new Processor(tape, model, table)
+// the loop (§6): policy beside the core — the supervisor's slice, the
+// idle hooks, the diagnostics tap; the tape's own append pumps it (below)
+const loop = loopOf(processor, {
+  budget,
+  idle: idleHooks(peerReply(peerDeps), monitorReturn),
+  // the diagnostics tap: a drain that threw is a fault of the machine; the rest is noise the log hears as a warning
+  tap: (fault, detail) => (fault === "drain_failed" ? log.fault : log.warn)(fault, detail),
+})
+// THE TAPE ACTIVATES (§6): the loop rides the tape's own append — every
+// committed write, whoever wrote, pumps one look; no route or program
+// remembers to wake the machine
+loop.activate(tape)
 const berryPort = new Port(processor, hostClock)
 processes = new Processes({ port: berryPort, blobs: bytes, inlineLimit, clock: hostClock })
 
@@ -282,7 +295,7 @@ if (respawned > 0) console.log(`respawned ${respawned} running session(s) from t
 
 // power-on continues the outstanding work — recovery results and resumed
 // turns drain without waiting for the first knock on the endpoint
-void processor.drain().catch((error: unknown) => log.fault("drain_failed", { hint: String(error).slice(0, 300) }))
+void loop.drain().catch((error: unknown) => log.fault("drain_failed", { hint: String(error).slice(0, 300) }))
 
 console.log(`peer identity ${identity.name} — knows ${Object.keys(roster()).length} machine(s)`)
 

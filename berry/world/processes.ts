@@ -9,14 +9,15 @@ import type { BlockReader } from "../tape/closure.ts"
 import type { Chain } from "../processor/chain.ts"
 import { callOf } from "../processor/chain.ts"
 import type { Registers } from "../processor/registers.ts"
-import type { Handler } from "../processor/instructions.ts"
-import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
+import type { Handler } from "../processor/handler.ts"
+import { argsOf, faultOf, messageOf } from "../processor/handler.ts"
+import { resolve } from "../processor/resolve.ts"
 import type { Port } from "./port.ts"
 import type { Clock } from "./clock.ts"
 import { timestamped } from "./clock.ts"
 import type { Computer, Launch, Process, ProcessEvent } from "./computer.ts"
 import { INLINE_LIMIT, exitReport, materializeFiles, readProgramCall, spawnFailure } from "./computer.ts"
-import type { ToolDefinition } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
 
 /**
  * Running processes (the legacy's §11.4–13, ported as axioms): the
@@ -467,18 +468,18 @@ export const processStdin = (deps: Readonly<{ processes: () => Processes; budget
     const input = argsOf(args)
     const target = targetOf(read, registers, input)
     if (target === undefined) {
-      return failure("process_unknown", { expected: 'stdin { process: the id the spawn pair stated, input: "bytes", end?: true }' })
+      return faultOf("process_unknown", { expected: 'stdin { process: the id the spawn pair stated, input: "bytes", end?: true }' })
     }
     const note = typeof input["input"] === "string" ? input["input"] : ""
     const end = input["end"] === true
     if (note === "" && !end) {
-      return failure("stdin_input_missing", { expected: "input: the bytes to write, or end: true to close the pipe" })
+      return faultOf("stdin_input_missing", { expected: "input: the bytes to write, or end: true to close the pipe" })
     }
     try {
       const written = await deps.processes().write(target, note, end, deps.budgetMs)
       return { content: [{ kind: "json", value: { process: target as string, written, ...(end ? { closed: true } : {}) } }] }
     } catch (error) {
-      return failure("stdin_refused", {
+      return faultOf("stdin_refused", {
         observed: messageOf(error).slice(0, 120),
         hint: PROCESS_HINT,
       })
@@ -511,7 +512,7 @@ export const processStop = (deps: Readonly<{ processes: () => Processes }>): Han
     const input = argsOf(args)
     const target = targetOf(read, registers, input)
     if (target === undefined || !deps.processes().stop(target)) {
-      return failure("process_unknown", {
+      return faultOf("process_unknown", {
         observed: typeof input["process"] === "string" ? input["process"].slice(0, 80) : typeof input["process"],
         hint: PROCESS_HINT,
       })

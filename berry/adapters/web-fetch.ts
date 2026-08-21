@@ -3,10 +3,10 @@ import { clipChars, textOr } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
-import type { Handler } from "../processor/instructions.ts"
-import { failure, messageOf, operandOf } from "../processor/instructions.ts"
+import type { Handler } from "../processor/handler.ts"
+import { faultOf, messageOf, operandOf } from "../processor/handler.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolDefinition } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
 
 const log = logOf("wire")
 
@@ -51,16 +51,16 @@ export const webFetch = (
   return async ({ args }) => {
     const written = operandOf(args, "url")
     if (written === undefined) {
-      return failure("url_missing", { expected: 'web-fetch { url: "https://…" } — one GET, the page\'s own bytes back' })
+      return faultOf("url_missing", { expected: 'web-fetch { url: "https://…" } — one GET, the page\'s own bytes back' })
     }
     let url: URL
     try {
       url = new URL(written)
     } catch {
-      return failure("url_invalid", { observed: written.slice(0, 120), expected: "an absolute URL" })
+      return faultOf("url_invalid", { observed: written.slice(0, 120), expected: "an absolute URL" })
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return failure("url_unsupported", {
+      return faultOf("url_unsupported", {
         observed: url.protocol,
         expected: "http: or https: — any other scheme is a program's business (run)",
       })
@@ -73,7 +73,7 @@ export const webFetch = (
       payload = new Uint8Array(await response.arrayBuffer())
     } catch (error) {
       log.fault("fetch_failed", { url: url.href.slice(0, 120), ms: Date.now() - started })
-      return failure("fetch_failed", {
+      return faultOf("fetch_failed", {
         observed: messageOf(error).slice(0, 200),
         hint: "the wire refused or the fetch outlived its budget; check the address or retry",
       })

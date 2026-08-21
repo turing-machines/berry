@@ -44,7 +44,7 @@ the instructions the processor decodes.)
 | Organ | What it is | The one assumption it corrects |
 |---|---|---|
 | **tape** | One memory for code and data. Bytes are inert until fetched. Append-only: overwriting does not exist as an operation; an address is the *output* of a write; the order of writes is the machine's time. | Classical memory is overwritten — the tape is assigned. The machine has no scratch space: everything ever written is the permanent record. |
-| **step** | The one cycle: compile → complete → append. There is no program counter: `tip := hash(what was written)`. The step is the one writer of both blob stores: it appends records and applies register writes. | The instruction pointer is not incremented — the address of the next instruction does not exist before its content does. |
+| **step** | The one cycle: compile → complete → append. There is no program counter: `tip := hash(what was written)`. The step is the one writer of both the tape and the register file: it appends records and applies register writes. | The instruction pointer is not incremented — the address of the next instruction does not exist before its content does. |
 | **model** | The computer: context → completion. Designed stochasticity lives only in the sampler, with temperature as an operand. | Nondeterminism is not excluded; it is localized in one organ and separated from substrate leakage (§2.3). |
 | **input** | The world writing onto the tape through a port. It is also the only activation: THE TAPE ACTIVATES. | The interrupt controller dissolves into the memory organ. An interrupt and an input are one thing. |
 | **output** | There is no output device: ports and clients *read* the tape. The world is an outside medium, connected only through ports. | The one truth is read, never duplicated. |
@@ -102,7 +102,7 @@ addressed by the same discipline; the tape holds their descriptors, so closures
 stay light and bytes stay durable before the referencing write.
 
 ```ts
-type Hash = string & { readonly __mint: "tape" }
+type Hash = string & { readonly __brand: "hash" }
 
 interface Tape {
   append(bytes: Uint8Array): Hash      // the machine's one := ; the address is the OUTPUT
@@ -262,9 +262,9 @@ cannot move the tip, and the captured queue prefix stays immutable while the
 new input goes honestly to the next cycle. The discriminator is structural: a
 write breaks a cycle exactly when it extends the chain the cycle stands on.
 
-**The write word and the translation table.** The volatile blob store is ONE
-blob store, and `bind` is its one write word — the PDP-11 road: where memory
-and registers share a blob store, the ISA gives one MOV and the address
+**The write word and the translation table.** The register file is ONE
+address space, and `bind` is its one write word — the PDP-11 road: where memory
+and registers share an address space, the ISA gives one MOV and the address
 discriminates. A reserved name sets a control register (LCTL's road);
 any other name enters the **translation table** — the machine's own
 virtual memory: a NAME follows re-bind, a sha256 ADDRESS pins forever
@@ -289,7 +289,7 @@ only the pointing is volatile.
 
 **Load/store, with the store unrepresentable.** The instruction set
 reduces to movement, naming and privilege — `load` (the one addressed
-read: tape into context), `bind` (the volatile blob store's one write word),
+read: tape into context), `bind` (the register file's one write word),
 `mask` (the one monotone narrowing) — and computation is an organ, never
 an opcode: the ALU is the model's whole forward pass, and control
 transfer is judgment, not a jump. The store is not omitted from the
@@ -308,8 +308,12 @@ exists for no one.
 
 **THE TAPE ACTIVATES:** every write moves the fold the loop's next look derives
 from; a hand-written "wake" call does not exist — there is nothing to forget.
-The loop (policy: when to step) is separate from the step (mechanics: one
-cycle): the step never chooses, the scheduler never steps. The pending work is a
+The activation is the loop's own subscription to the tape (processor/loop.ts,
+`activate`): the loop rides the append, the endpoint notifies its clients off
+the same write and never steps. The loop (policy: when to step) is separate
+from the step (mechanics: one cycle) and lives beside the processor, not in
+it — the budget, the idle hook and the backoff are configured into the loop
+by the composition: the step never chooses, the scheduler never steps. The pending work is a
 derivation, never state: each look refolds whether the machine has a runnable cycle —
 queued inputs, or a trap result the model has not yet answered — so power-on
 resumption is simply a fact the first look reads. A closed trace has nothing runnable:
@@ -709,7 +713,7 @@ free.
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the referential closure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape notations `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
-| machine instructions | **bind** (the one write word over the volatile blob store: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
+| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
 | registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also referenced as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 
@@ -771,7 +775,7 @@ by register. The handler reads "where the caller stopped" from the trap
 frame (`call`: the trap output's own address — the classical SVC return
 address). The mask never crosses a switch (restoring a wider saved mask
 would widen it — attenuation stays monotone), and the bindings deliberately
-stay outside the image: they are the shared return-register blob store. A
+stay outside the image: they are the shared return-register namespace. A
 process whose mask lacks `switch` cannot switch — sandboxing falls out of
 attenuation for free.
 
@@ -811,7 +815,7 @@ context was spawned to serve it — a restored image keeps its birth
 `after`, so the law follows the context through any number of yields,
 while a base context idles freely); the return frame is the birth
 handoff's own `saved` field, never the `caller` register (the shared
-blob store lawfully moves under nesting — the ping-pong rebind). The fire
+namespace lawfully moves under nesting — the ping-pong rebind). The fire
 saves the idling image, restores the caller's frame, binds `caller` and
 `returned`, and delivers a machine-provenance input: a short excerpt of
 the last words — the window carries the whole guest segment, so the

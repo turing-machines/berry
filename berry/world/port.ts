@@ -3,7 +3,8 @@ import type { Block, Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { Processor } from "../processor/processor.ts"
 import { predecessorOf, unansweredTrap } from "../processor/chain.ts"
-import { closeDrafts, failure } from "../processor/instructions.ts"
+import { closeDrafts } from "../processor/instructions.ts"
+import { faultOf } from "../processor/handler.ts"
 import type { Clock } from "./clock.ts"
 import { timestamped } from "./clock.ts"
 
@@ -99,7 +100,7 @@ export class Port {
           kind: "output",
           completion: {
             stop: "watchdog",
-            content: failure("operator_interrupt", {
+            content: faultOf("operator_interrupt", {
               hint: "the operator cut this turn; the words it consumed stand drawn on the tape — nothing is lost, and the machine idles until the world writes",
             }).content,
           },

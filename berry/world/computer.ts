@@ -6,9 +6,10 @@ import type { BlobStore } from "../tape/blob-store.ts"
 import { TOMBSTONE, concatBytes, descriptorOf } from "../tape/blob-store.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "../processor/registers.ts"
-import type { Handler, HandlerOutcome } from "../processor/instructions.ts"
-import { argsOf, failure, messageOf, resolve, operandOf } from "../processor/instructions.ts"
-import type { ToolDefinition } from "../processor/instructions.ts"
+import type { Handler, HandlerOutcome } from "../processor/handler.ts"
+import { argsOf, faultOf, messageOf, operandOf } from "../processor/handler.ts"
+import { resolve } from "../processor/resolve.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
 
 /**
  * The computer (§8): a von Neumann machine as a DEVICE of the world,
@@ -158,10 +159,10 @@ const resolveProgram = (
   const target = resolve(read, registers, written)
   if (target !== undefined) {
     const block = read(target)
-    if (block === undefined) return { refused: failure("block_unknown", { observed: target }) }
+    if (block === undefined) return { refused: faultOf("block_unknown", { observed: target }) }
     if (block.body.kind === "bytes") {
       if (!blobs.has(block.body.blob)) {
-        return { refused: failure("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
+        return { refused: faultOf("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
       }
       return { resolved: { program: { bytes: blobs.read(block.body.blob), mediaType: block.body.mediaType }, command: block.body.mediaType } }
     }
@@ -191,13 +192,13 @@ export const readProgramCall = (
 ): Readonly<{ refused: HandlerOutcome } | { launch: Launch; command: string; argv: readonly string[]; note?: string }> => {
   const input = argsOf(args)
   const written = operandOf(args, "program")
-  if (written === undefined) return { refused: failure("program_missing", { expected }) }
+  if (written === undefined) return { refused: faultOf("program_missing", { expected }) }
   const argv = Array.isArray(input["args"]) ? input["args"].filter((held): held is string => typeof held === "string") : []
   const road = resolveProgram(read, registers, blobs, written)
   if ("refused" in road) return road
   const launch = launchOf(road.resolved.program)
   if (launch === undefined) {
-    return { refused: failure("program_not_executable", { observed: clipChars(road.resolved.program.bytes, 24), hint: PROGRAM_HINT }) }
+    return { refused: faultOf("program_not_executable", { observed: clipChars(road.resolved.program.bytes, 24), hint: PROGRAM_HINT }) }
   }
   const note = typeof input["input"] === "string" ? input["input"] : undefined
   return { launch, command: road.resolved.command, argv, ...(note === undefined ? {} : { note }) }
@@ -206,7 +207,7 @@ export const readProgramCall = (
 /** The one named fault of a launch that failed, whichever errno road the
  * error took — never a fabricated exit. */
 export const spawnFailure = (error: unknown): HandlerOutcome =>
-  failure("process_spawn_failed", {
+  faultOf("process_spawn_failed", {
     observed: messageOf(error).slice(0, 200),
     hint: "the program or its interpreter could not be executed on this host",
   })
@@ -234,25 +235,25 @@ export const materializeFiles = (
   if (written === undefined) return { placed: [] }
   const FILES_EXPECTED = 'files: { "clip.mp4": "sha256:… or a bound name", … } — each tape payload is written under the file name you give it'
   if (!isJsonRecord(written) || Object.values(written).some((held) => typeof held !== "string")) {
-    return { refused: failure("files_invalid", { expected: FILES_EXPECTED }) }
+    return { refused: faultOf("files_invalid", { expected: FILES_EXPECTED }) }
   }
   const placed: string[] = []
   for (const [name, address] of Object.entries(written as { readonly [name: string]: string })) {
     const target = resolve(read, registers, address)
     const block = target === undefined ? undefined : read(target)
     if (target === undefined || block === undefined) {
-      return { refused: failure("file_unknown", { observed: address.slice(0, 80), expected: "the address or bound name of a bytes descriptor (an attachment)" }) }
+      return { refused: faultOf("file_unknown", { observed: address.slice(0, 80), expected: "the address or bound name of a bytes descriptor (an attachment)" }) }
     }
     if (block.body.kind !== "bytes") {
-      return { refused: failure("file_not_bytes", { observed: block.body.kind, hint: "files names bytes descriptors — the payloads attachments and downloads stand as" }) }
+      return { refused: faultOf("file_not_bytes", { observed: block.body.kind, hint: "files names bytes descriptors — the payloads attachments and downloads stand as" }) }
     }
     if (!blobs.has(block.body.blob)) {
-      return { refused: failure("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
+      return { refused: faultOf("blob_shredded", { observed: block.body.blob, hint: TOMBSTONE }) }
     }
     try {
       computer.writeFile(name, blobs.read(block.body.blob))
     } catch {
-      return { refused: failure("files_invalid", { observed: name.slice(0, 80), expected: FILES_EXPECTED }) }
+      return { refused: faultOf("files_invalid", { observed: name.slice(0, 80), expected: FILES_EXPECTED }) }
     }
     placed.push(name)
   }
@@ -404,9 +405,9 @@ export const computerRun = (
     // turn's signal) or the budget's (the run's own); a non-zero exit is
     // a FACT, never a fault: the machine reports, the model judges
     const abortFault = signal?.aborted
-      ? failure("run_interrupted", { ...fact, hint: "the operator cut this turn; the machine ended the program's whole group — TERM, then KILL; what stood before the cut is here" })
+      ? faultOf("run_interrupted", { ...fact, hint: "the operator cut this turn; the machine ended the program's whole group — TERM, then KILL; what stood before the cut is here" })
       : life.signal.aborted
-        ? failure("run_budget_exhausted", { ...fact, budgetMs, hint: "the program outlived the run budget; the machine ended its whole group — TERM, then KILL; what stood before the cut is here" })
+        ? faultOf("run_budget_exhausted", { ...fact, budgetMs, hint: "the program outlived the run budget; the machine ended its whole group — TERM, then KILL; what stood before the cut is here" })
         : undefined
     return { content: abortFault === undefined ? [{ kind: "json", value: fact }] : abortFault.content, appends: death.appends }
   }

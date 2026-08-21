@@ -1,7 +1,7 @@
 import type { Model, Listener } from "../model/model.ts"
 import type { Catalog } from "../model/catalog.ts"
 import type { Vision } from "./chat-wire.ts"
-import type { ToolDefinition } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
 import { MEDIA_MODALITIES } from "./chat-wire.ts"
 import { ChatModel } from "./chat-model.ts"
 

@@ -3,15 +3,14 @@ import type { Tape } from "../tape/tape.ts"
 import type { Block, Call } from "../tape/block.ts"
 import { callsOf, recordOfContent } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { Registers } from "./registers.ts"
 
 /**
  * THE CHAIN (§5) — everything derived from it, and nothing written: the
  * fold (the chain's facts from the tape — the tip, the terminal, the
  * queue — a left fold over the scan order), the window walk, and the
- * readers over both. Registers are the processor's own (volatile) state,
- * never a derivation of the medium. Erase the cache and refolding one
- * tape restores the chain bit-for-bit (§12.2).
+ * readers over both. A derivation of the MEDIUM alone: the register file
+ * is the processor's own (volatile) state and never enters here. Erase
+ * the cache and refolding one tape restores the chain bit-for-bit (§12.2).
  */
 
 export type Chain = Readonly<{
@@ -21,11 +20,10 @@ export type Chain = Readonly<{
   inputQueue: readonly Hash[]
 }>
 
-/** What a cycle sees: the chain's facts plus the register file. */
-export type State = Readonly<{
-  chain: Chain
-  registers: Registers
-}>
+/** The trace-ending instruction's name, written once: the fold's terminal
+ * test (an answered close is the terminal, §6) and the close composer
+ * (processor/instructions.ts) both read it here. */
+export const CLOSE = "close"
 
 /** One frame of the window: a chain block and, for an output, the
  * inputs that cycle consumed — in the parents' own order. */
@@ -67,13 +65,13 @@ export function* walkWindow(read: BlockReader, tip: Hash | undefined, after: Has
   }
 }
 
-/** The call a result answers: its slot of the named output's bundle —
- * the one reader, for the fold's close check and every program that
- * asks which tool call a result answered. */
-export const callOf = (read: BlockReader, resultCall: Hash, at: number): Call | undefined => {
-  const output = read(resultCall)
-  if (output === undefined || output.body.kind !== "output") return undefined
-  return callsOf(output.body.completion)[at]
+/** The call a result answers: slot `at` of the bundle the named output
+ * declared — the one reader, for the fold's close check and every program
+ * that asks which tool call a result answered. */
+export const callOf = (read: BlockReader, output: Hash, at: number): Call | undefined => {
+  const block = read(output)
+  if (block === undefined || block.body.kind !== "output") return undefined
+  return callsOf(block.body.completion)[at]
 }
 
 /**
@@ -88,17 +86,17 @@ export type FoldState = {
   position: number
   tip: Hash | undefined
   status: "open" | "closed"
-  /** the world's undrawn words, in arrival order */
-  pending: Hash[]
+  /** the world's undrawn inputs, in arrival order */
+  inputQueue: Hash[]
 }
 
-export const freshFold = (): FoldState => ({ position: 0, tip: undefined, status: "open", pending: [] })
+export const freshFold = (): FoldState => ({ position: 0, tip: undefined, status: "open", inputQueue: [] })
 
 /** The checkpoint's chain — the same shape the full fold derives. */
 export const chainOf = (state: FoldState): Chain => ({
   ...(state.tip === undefined ? {} : { tip: state.tip }),
   status: state.status,
-  inputQueue: [...state.pending],
+  inputQueue: [...state.inputQueue],
 })
 
 /**
@@ -108,7 +106,7 @@ export const chainOf = (state: FoldState): Chain => ({
  * is the terminal. Inputs not yet drawn into the trace are the queue;
  * stored data (kind "data") is inert until fetched — it never queues.
  * An edge points only at what is written (§3), so an input always
- * precedes its consumer and the pending list is the whole consumable set.
+ * precedes its consumer and the queue is the whole consumable set.
  *
  * The fold reads and scans; the writing port is out of its type reach —
  * §10.1 confinement of the one := extends to every derivation.
@@ -121,7 +119,7 @@ export const advanceFold = (tape: Pick<Tape, "scan">, read: BlockReader, state: 
     if (block === undefined) continue
     const body = block.body
     if (body.kind === "input") {
-      state.pending.push(block.id)
+      state.inputQueue.push(block.id)
       continue
     }
     if (body.kind === "output" || body.kind === "result") {
@@ -135,11 +133,11 @@ export const advanceFold = (tape: Pick<Tape, "scan">, read: BlockReader, state: 
       state.tip = block.id
       // only an output draws inputs into the turn; a result's parents are
       // its call and its data edges — they deliver nothing and consume nothing
-      if (body.kind === "output" && state.pending.length > 0) {
+      if (body.kind === "output" && state.inputQueue.length > 0) {
         const drawn = new Set(block.parents as readonly string[])
-        state.pending = state.pending.filter((id) => !drawn.has(id as string))
+        state.inputQueue = state.inputQueue.filter((id) => !drawn.has(id as string))
       }
-      if (body.kind === "result" && callOf(read, body.call, body.at ?? 0)?.tool === "close") {
+      if (body.kind === "result" && callOf(read, body.call, body.at ?? 0)?.tool === CLOSE) {
         // a fault states; it closes nothing — only a clean pair is the terminal
         const record = recordOfContent(body.content)
         if (record === undefined || !("fault" in record)) state.status = "closed"

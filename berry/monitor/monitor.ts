@@ -2,11 +2,13 @@ import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
 import { callsOf, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
-import type { IdleHook } from "../processor/processor.ts"
+import type { IdleHook } from "../processor/loop.ts"
 import { walkWindow } from "../processor/chain.ts"
-import type { Handler, RegisterWrite } from "../processor/instructions.ts"
-import { argsOf, failure, resolve } from "../processor/instructions.ts"
-import type { ToolDefinition } from "../processor/instructions.ts"
+import type { Handler } from "../processor/handler.ts"
+import type { RegisterWrite } from "../processor/registers.ts"
+import { argsOf, faultOf } from "../processor/handler.ts"
+import { resolve } from "../processor/resolve.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
 
 /**
  * The monitor (§13): programs over the tape, never atoms of the machine.
@@ -20,7 +22,7 @@ import type { ToolDefinition } from "../processor/instructions.ts"
  * pending mail. The mask and the bindings deliberately stay OUTSIDE the
  * image — the mask because restoring a wider saved mask would widen it
  * (attenuation is monotone, §7); the bindings because they are the shared
- * return-register blob store: `returned` crosses the switch, which is the
+ * return-register namespace: `returned` crosses the switch, which is the
  * whole point.
  */
 
@@ -120,7 +122,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   const systemRaw = typeof input["system"] === "string" ? input["system"] : undefined
   const written = toRaw ?? systemRaw
   if (written === undefined) {
-    return failure("switch_target_missing", {
+    return faultOf("switch_target_missing", {
       expected: "switch { system: declaration } spawns a fresh context; switch { to: saved-process-address } restores one",
     })
   }
@@ -129,7 +131,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   const target = resolve(read, registers, written)
   const block = target === undefined ? undefined : read(target)
   if (target === undefined || block === undefined) {
-    return failure("switch_target_unknown", {
+    return faultOf("switch_target_unknown", {
       observed: written.slice(0, 80),
       expected: toRaw !== undefined ? "the address or name of a saved process record" : "the address, name or path of a declaration",
     })
@@ -138,7 +140,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   if (toRaw !== undefined) {
     const held = processOf(block.body)
     if (held === undefined) {
-      return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
+      return faultOf("process_invalid", { observed: target, hint: PROCESS_HINT })
     }
     image = held
   } else {
@@ -303,23 +305,23 @@ export const monitorSend: Handler = ({ read, registers, args }) => {
   const to = typeof input["to"] === "string" ? input["to"] : undefined
   const note = typeof input["input"] === "string" ? input["input"] : undefined
   if (to === undefined) {
-    return failure("send_target_missing", {
+    return faultOf("send_target_missing", {
       expected: 'send { to: process name or address, input: "the note" } mails a suspended context',
     })
   }
   if (note === undefined || note === "") {
-    return failure("send_note_missing", {
+    return faultOf("send_note_missing", {
       expected: "input: the note to mail — it delivers as an input when the target is next switched in",
     })
   }
   const target = resolve(read, registers, to)
   const block = target === undefined ? undefined : read(target)
   if (target === undefined || block === undefined) {
-    return failure("send_target_unknown", { observed: to.slice(0, 80), expected: "the address or name of a saved process record" })
+    return faultOf("send_target_unknown", { observed: to.slice(0, 80), expected: "the address or name of a saved process record" })
   }
   const image = processOf(block.body)
   if (image === undefined) {
-    return failure("process_invalid", { observed: target, hint: PROCESS_HINT })
+    return faultOf("process_invalid", { observed: target, hint: PROCESS_HINT })
   }
   const mailed = imageDraft({ ...image, mail: [...(image.mail ?? []), note] })
   const successor = idOf(mailed)

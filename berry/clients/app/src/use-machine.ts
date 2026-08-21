@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import type { Notification, TracePage, WireStreamEvent, WireBlock } from "../../../server/wire.ts"
-import { Api, FaultError, faultLine, type MediaRef } from "./api.ts"
+import { Api, FaultError, type MediaRef } from "./api.ts"
 import { connectNotifications, pump } from "./notifications.ts"
 import { recordOf } from "./record.ts"
 
@@ -59,7 +59,6 @@ export const useMachine = (serverUrl: string): MachineHandle => {
       api.eventsUrl(),
       (notification: Notification) => {
         if (notification.kind === "tape") refresh()
-        else if (notification.kind === "fault") setLastFault(faultLine(notification))
       },
       (isLive) => {
         setLive(isLive)

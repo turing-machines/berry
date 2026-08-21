@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
-import type { ToolDefinition } from "../processor/instructions.ts"
+import type { ToolDefinition } from "../processor/handler.ts"
 
 /**
  * The partition's tool declarations (§11: the machine's namespace is

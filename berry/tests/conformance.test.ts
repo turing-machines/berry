@@ -11,10 +11,11 @@ import { MemoryTape } from "../adapters/memory-storage.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import { WriteConflict, ContextOverflow, Processor } from "../processor/processor.ts"
+import { loopOf } from "../processor/loop.ts"
 import { reach, readerOf } from "../tape/closure.ts"
 import { foldChain, unansweredTrap } from "../processor/chain.ts"
 import { compile } from "../processor/compile.ts"
-import type { Handler } from "../processor/instructions.ts"
+import type { Handler } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { SEND_TOOL, SWITCH_TOOL } from "../monitor/monitor.ts"
 import { SPAWN_TOOL, STDIN_TOOL, STOP_TOOL } from "../world/processes.ts"
@@ -40,8 +41,9 @@ const fixture = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
   const processor = new Processor(tape, model)
+  const loop = loopOf(processor)
   const port = new Port(processor)
-  return { tape, model, processor, port }
+  return { tape, model, processor, loop, port }
 }
 
 const resultsOf = (processor: Processor, tape: MemoryTape): string[] => {
@@ -68,11 +70,11 @@ test("§12.1 overwrite is unrepresentable — the tape has no write-at-address o
 })
 
 test("§12.2 the chain refolds bit-for-bit — erase all materializations, fold the one tape: deep-equal", async () => {
-  const { tape, processor, port } = fixture([say("one"), say("two")])
+  const { tape, processor, loop, port } = fixture([say("one"), say("two")])
   port.deliver("hello")
-  await processor.drain()
+  await loop.drain()
   port.deliver("again")
-  await processor.drain()
+  await loop.drain()
   const before = processor.state().chain
   processor.dropCaches()
   const after = processor.state().chain
@@ -81,33 +83,33 @@ test("§12.2 the chain refolds bit-for-bit — erase all materializations, fold 
 })
 
 test("§12.2 the checkpoint is lawful — the advancing fold equals the fresh refold at every step, direct appends included", async () => {
-  const { tape, processor, port } = fixture([trap("load", { name: "nowhere" }), say("done"), say("later")])
+  const { tape, processor, loop, port } = fixture([trap("load", { name: "nowhere" }), say("done"), say("later")])
   const same = (): void => {
     assert.deepEqual(processor.state().chain, foldChain(tape, readerOf(tape)))
   }
   same() // empty tape
   port.deliver("go")
   same() // queued, undrawn
-  await processor.drain()
+  await loop.drain()
   same() // a settled trap pair and a halt
   // writes that bypass the step — junk, a fork — meet the same derivation
   tape.append(new TextEncoder().encode("not a record"))
   tape.append(encodeDraft(draftOf({ kind: "output", completion: { stop: "halt", content: [] } }, "model")))
   same()
   port.deliver("again")
-  await processor.drain()
+  await loop.drain()
   same()
 })
 
 test("§12.3 compilation is byte-identical — the same tip and registers compile to a byte-equal context, twice", async () => {
-  const { processor, port } = fixture([say("noted")])
+  const { processor, loop, port } = fixture([say("noted")])
   processor.writeRegisters([{ name: "notes", block: port.put("stored notes") }])
   port.deliver("hello")
-  await processor.drain()
+  await loop.drain()
   port.deliver("pending input stays queued")
   const state = processor.state()
-  const one = compile(processor.read, state)
-  const two = compile(processor.read, state)
+  const one = compile(processor.read, state.chain, state.registers)
+  const two = compile(processor.read, state.chain, state.registers)
   assert.equal(canonicalText(one as unknown as Json), canonicalText(two as unknown as Json))
 })
 
@@ -118,9 +120,12 @@ test("§12.4 one writer — everything but the step and the ports is out of the 
   assert.ok(!instructions.includes(".commit("), "a handler never commits")
   for (const [dir, file] of [
     ["processor", "instructions.ts"],
+    ["processor", "handler.ts"],
+    ["processor", "resolve.ts"],
     ["processor", "chain.ts"],
     ["processor", "compile.ts"],
     ["processor", "registers.ts"],
+    ["processor", "loop.ts"],
     ["model", "model.ts"],
   ] as const) {
     const source = readFileSync(join(import.meta.dirname, "..", dir, file), "utf8")
@@ -129,12 +134,12 @@ test("§12.4 one writer — everything but the step and the ports is out of the 
 })
 
 test("§12.5 the write activates — delivery activates the machine without a hand-written activation call", async () => {
-  const { processor, port } = fixture([say("answered")])
+  const { processor, loop, port } = fixture([say("answered")])
   // the machine references no wake/activate method: activation is the derivation's own act
   const surface = Object.getOwnPropertyNames(Object.getPrototypeOf(processor))
   assert.ok(surface.every((name) => !/wake|activate|notify/i.test(name)))
   port.deliver("knock")
-  await processor.drain()
+  await loop.drain()
   const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
@@ -145,20 +150,20 @@ test("§11 the contract: the trap table holds exactly bind, mask, load — endin
 
 test("bind writes a register and the result records the act — the step applies, the tape explains", async () => {
   const placed = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "the notes" }] }, "world"))
-  const { tape, processor, port } = fixture([trap("bind", { name: "notes", value: placed as string }), say("bound")])
+  const { tape, processor, loop, port } = fixture([trap("bind", { name: "notes", value: placed as string }), say("bound")])
   assert.equal(port.put("the notes"), placed) // an address is a function of content
   port.deliver("bind my notes")
-  await processor.drain()
+  await loop.drain()
   assert.equal(processor.state().registers.bindings.get("notes"), placed)
   assert.deepEqual(kindsOf(processor, tape), ["data", "input", "output", "result", "output"])
 })
 
 test("registers are volatile — a new machine over the same tape starts with a fresh file", async () => {
   const placed = idOf(draftOf({ kind: "data", content: [{ kind: "text", text: "standing" }] }, "world"))
-  const { tape, processor, port } = fixture([trap("bind", { name: "notes", value: placed as string }), say("ok")])
+  const { tape, processor, loop, port } = fixture([trap("bind", { name: "notes", value: placed as string }), say("ok")])
   port.put("standing")
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   assert.equal(processor.state().registers.bindings.get("notes"), placed)
   // power-off, power-on: the tape keeps the trace; the registers do not survive
   const reborn = new Processor(tape, new ScriptedModel([]))
@@ -167,7 +172,7 @@ test("registers are volatile — a new machine over the same tape starts with a 
 })
 
 test("attenuation (§7): the mask narrows, never widens, never clears, never loses bind", async () => {
-  const { processor, port } = fixture([
+  const { processor, loop, port } = fixture([
     trap("mask", { tools: ["bind", "mask", "load"] }), // narrows
     say("narrowed"),
     trap("mask", { tools: ["bind", "mask", "load", "close"] }), // widening refused
@@ -178,21 +183,21 @@ test("attenuation (§7): the mask narrows, never widens, never clears, never los
     say("done"),
   ])
   port.deliver("narrow")
-  await processor.drain()
+  await loop.drain()
   assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"])
   port.deliver("widen")
-  await processor.drain()
+  await loop.drain()
   assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"]) // unmoved
   port.deliver("clear")
-  await processor.drain()
+  await loop.drain()
   assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"]) // unmoved — and bind tools stated its own word
   port.deliver("lock out")
-  await processor.drain()
+  await loop.drain()
   assert.deepEqual(processor.state().registers.tools, ["bind", "mask", "load"]) // bind survives every road
 })
 
 test("the mask enforces and the faults state — tool_masked and tool_unknown carry what is callable", async () => {
-  const { tape, processor, port } = fixture([
+  const { tape, processor, loop, port } = fixture([
     trap("mask", { tools: ["bind", "mask"] }),
     say("masked"),
     trap("load", { name: "system" }), // masked off
@@ -201,11 +206,11 @@ test("the mask enforces and the faults state — tool_masked and tool_unknown ca
     say("done"),
   ])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   port.deliver("try close")
-  await processor.drain()
+  await loop.drain()
   port.deliver("try ghost")
-  await processor.drain()
+  await loop.drain()
   const results = resultsOf(processor, tape)
   assert.match(String(results[1]), /tool_masked/)
   assert.match(String(results[1]), /"callable":\["bind","mask"\]/)
@@ -214,16 +219,16 @@ test("the mask enforces and the faults state — tool_masked and tool_unknown ca
 })
 
 test("the pairing law is total — a trap without a call pairs immediately with a diagnostic fault", async () => {
-  const { tape, processor, port } = fixture([{ stop: "trap", content: [] }, say("recovered")])
+  const { tape, processor, loop, port } = fixture([{ stop: "trap", content: [] }, say("recovered")])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   assert.match(String(resultsOf(processor, tape)[0]), /call_missing/)
   const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
 
 test("the registers are memory-mapped — load reads a control register, an unset one and the mask state", async () => {
-  const { tape, processor, port } = fixture([
+  const { tape, processor, loop, port } = fixture([
     trap("load", { name: "system" }),
     trap("load", { name: "model" }),
     trap("load", { name: "tools" }),
@@ -232,7 +237,7 @@ test("the registers are memory-mapped — load reads a control register, an unse
   const declaration = port.put("You are the machine.")
   processor.writeRegisters([{ name: "system", block: declaration }])
   port.deliver("read your registers")
-  await processor.drain()
+  await loop.drain()
   const results = resultsOf(processor, tape)
   assert.match(String(results[0]), /You are the machine/) // the register answered resolution
   assert.match(String(results[1]), /register_unset/)
@@ -241,15 +246,15 @@ test("the registers are memory-mapped — load reads a control register, an unse
 })
 
 test("the register file projects as a mapped region — the model reads its own registers by ordinary fetch", async () => {
-  const { processor, port } = fixture([say("seen")])
+  const { processor, loop, port } = fixture([say("seen")])
   const pin = port.put("declaration")
   processor.writeRegisters([
     { name: "system", block: pin },
     { name: "disk", block: pin },
   ])
   port.deliver("look")
-  await processor.drain()
-  const context = compile(processor.read, processor.state())
+  await loop.drain()
+  const context = compile(processor.read, processor.state().chain, processor.state().registers)
   const region = canonicalText(context.system as unknown as Json)
   assert.match(region, /"processor":/)
   assert.match(region, /"disk":/)
@@ -257,28 +262,28 @@ test("the register file projects as a mapped region — the model reads its own 
 })
 
 test("the visibility cursor — the window begins after the block `after` names; the tape keeps everything", async () => {
-  const { processor, port } = fixture([say("first"), say("second")])
+  const { processor, loop, port } = fixture([say("first"), say("second")])
   port.deliver("one")
-  await processor.drain()
+  await loop.drain()
   const cut = processor.state().chain.tip as Hash
   port.deliver("two")
-  await processor.drain()
+  await loop.drain()
   processor.writeRegisters([{ name: "after", block: cut }])
-  const context = compile(processor.read, processor.state())
+  const context = compile(processor.read, processor.state().chain, processor.state().registers)
   const text = canonicalText(context.messages as unknown as Json)
   assert.ok(!text.includes("first")) // before the cursor: out of view
   assert.match(text, /second/)
 })
 
 test("the visibility cursor refuses to leave the chain — a data block would silently unbound the window", async () => {
-  const { tape, processor, port } = fixture([
+  const { tape, processor, loop, port } = fixture([
     trap("bind", { name: "after", value: "notes" }),
     say("stated"),
   ])
   const notes = port.put("stored data, not a chain block")
   processor.writeRegisters([{ name: "notes", block: notes }])
   port.deliver("try it")
-  await processor.drain()
+  await loop.drain()
   assert.equal(processor.state().registers.after, undefined) // nothing moved
   assert.match(String(resultsOf(processor, tape)[0]), /after_not_on_chain/) // the silence became a diagnostic
 })
@@ -292,9 +297,10 @@ test("the bundle (VLIW): the model's calls run OVERLAPPED and retire in issue or
     })
   const model = new ScriptedModel([bundle({ tool: "slow", args: "first" }, { tool: "slow", args: "second" }), say("after")])
   const processor = new Processor(tape, model, { ...TRAP_TABLE, slow })
+  const loop = loopOf(processor)
   const port = new Port(processor)
   port.deliver("go")
-  const settling = processor.drain()
+  const settling = loop.drain()
   await new Promise((wake) => setTimeout(wake, 25))
   assert.equal(gates.length, 2) // both handlers IN FLIGHT together — the bundle overlaps
   gates[1]?.() // the second slot finishes FIRST…
@@ -328,13 +334,13 @@ test("recovery is total over bundles — a half-paired bundle heals its remainin
 })
 
 test("load of a bytes descriptor carries the file itself — the descriptor rides the result as a typed part", async () => {
-  const { tape, processor, port } = fixture([trap("load", { name: "shot" }), say("shown")])
+  const { tape, processor, loop, port } = fixture([trap("load", { name: "shot" }), say("shown")])
   const blob = addressOf(new Uint8Array([1, 2, 3]))
   const [descriptor] = port.commit([draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")])
   assert.ok(descriptor !== undefined)
   processor.writeRegisters([{ name: "shot", block: descriptor.id }])
   port.deliver("show it")
-  await processor.drain()
+  await loop.drain()
   const pair = [...tape.scan()].map((hash) => processor.read(hash)).find((held) => held?.body.kind === "result")
   assert.ok(pair !== undefined && pair.body.kind === "result")
   assert.match(JSON.stringify(pair.body.content), /image\/png/) // the facts speak
@@ -343,18 +349,18 @@ test("load of a bytes descriptor carries the file itself — the descriptor ride
 })
 
 test("an absolute filesystem path states its class — the walk starts at a bound name", async () => {
-  const { tape, processor, port } = fixture([trap("load", { name: "/home/user/disk/workspace/shot.png" }), say("stated")])
+  const { tape, processor, loop, port } = fixture([trap("load", { name: "/home/user/disk/workspace/shot.png" }), say("stated")])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   const taught = String(resultsOf(processor, tape)[0])
   assert.match(taught, /name_unknown/)
   assert.match(taught, /BOUND NAME/)
 })
 
 test("junk cannot crash the fold — raw bytes and unknown kinds read inert, the chain holds", async () => {
-  const { tape, processor, port } = fixture([say("fine")])
+  const { tape, processor, loop, port } = fixture([say("fine")])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   const before = processor.state().chain
   tape.append(new TextEncoder().encode("not json at all"))
   tape.append(encodeDraft(draftOf({ kind: "hologram", shimmer: true } as never, "world")))
@@ -363,7 +369,7 @@ test("junk cannot crash the fold — raw bytes and unknown kinds read inert, the
 })
 
 test("identical content collapses — committed twice is one block; stored data queues nowhere", () => {
-  const { tape, processor, port } = fixture([])
+  const { tape, processor, loop, port } = fixture([])
   const first = port.put("the same words")
   const second = port.put("the same words")
   assert.equal(first, second)
@@ -373,19 +379,19 @@ test("identical content collapses — committed twice is one block; stored data 
 })
 
 test("an input is an event — the same words at two moments are two blocks, never one", async () => {
-  const { processor, port } = fixture([say("one"), say("two")])
+  const { processor, loop, port } = fixture([say("one"), say("two")])
   port.deliver("yes")
   port.deliver("yes") // queued back-to-back: the second leads with the first
   assert.equal(processor.state().chain.inputQueue.length, 2)
-  await processor.drain()
+  await loop.drain()
   port.deliver("yes") // after consumption: a fresh moment, a fresh event
   assert.equal(processor.state().chain.inputQueue.length, 1)
 })
 
 test("the trajectory is the chain — a forked or unchained write is inert to the fold", async () => {
-  const { tape, processor, port } = fixture([say("real")])
+  const { tape, processor, loop, port } = fixture([say("real")])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   const tip = processor.state().chain.tip
   // a result cannot start or fork a chain: wrong parents are inert
   tape.append(encodeDraft(draftOf({ kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "fork" }] } }, "model")))
@@ -394,9 +400,9 @@ test("the trajectory is the chain — a forked or unchained write is inert to th
 })
 
 test("a fault re-binds nothing — a failed bind leaves the register file untouched, structurally", async () => {
-  const { processor, port } = fixture([trap("bind", { name: "notes", value: "no-such-name" }), say("stated")])
+  const { processor, loop, port } = fixture([trap("bind", { name: "notes", value: "no-such-name" }), say("stated")])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   assert.equal(processor.state().registers.bindings.size, 0) // a failure returns no writes — nothing to forget
 })
 
@@ -406,7 +412,7 @@ test("a record writes addresses one way — an uppercase parent is not a record;
     body: { kind: "data", content: [] },
     provenance: "world",
   }
-  const { tape, processor, port } = fixture([])
+  const { tape, processor, loop, port } = fixture([])
   const before = [...tape.scan()].length
   tape.append(encodeDraft(junk))
   processor.dropCaches()
@@ -415,21 +421,21 @@ test("a record writes addresses one way — an uppercase parent is not a record;
   assert.equal(decoded.length, before)
   // a model-written UPPERCASE address restores through the tolerant reader
   const placed = port.put("case study")
-  const { processor: m2, port: p2, tape: t2 } = fixture([
+  const { processor: m2, loop: l2, port: p2, tape: t2 } = fixture([
     trap("bind", { name: "doc", value: (placed as string).toUpperCase().replace("SHA256:", "sha256:") }),
     say("ok"),
   ])
   p2.put("case study")
   p2.deliver("go")
-  await m2.drain()
+  await l2.drain()
   assert.equal(m2.state().registers.bindings.get("doc"), placed)
   void t2
   // and a BARE digest restores its dress: a live model wrote the hex
   // without the prefix four faults in a row
-  const { processor: m3, port: p3 } = fixture([trap("bind", { name: "bare", value: (placed as string).slice("sha256:".length) }), say("ok")])
+  const { processor: m3, loop: l3, port: p3 } = fixture([trap("bind", { name: "bare", value: (placed as string).slice("sha256:".length) }), say("ok")])
   p3.put("case study")
   p3.deliver("go")
-  await m3.drain()
+  await l3.drain()
   assert.equal(m3.state().registers.bindings.get("bare"), placed)
 })
 
@@ -489,9 +495,9 @@ test("wrong bytes cannot be served — a tampered log line loses its address; id
 
 test("close is atomic and the operator's alone — a closed machine with an unanswered call is unrepresentable", async () => {
   // the model's table holds no close: a hallucinated close states
-  const { processor, port } = fixture([trap("close", {}), say("stated")])
+  const { processor, loop, port } = fixture([trap("close", {}), say("stated")])
   port.deliver("enough")
-  await processor.drain()
+  await loop.drain()
   assert.equal(processor.state().chain.status, "open") // the model cannot shut the machine down
   port.close()
   const state = processor.state()
@@ -502,7 +508,7 @@ test("close is atomic and the operator's alone — a closed machine with an unan
   // the world road: same shape
   const world = fixture([say("hi")])
   world.port.deliver("hello")
-  await world.processor.drain()
+  await world.loop.drain()
   world.port.close()
   const closed = world.processor.state()
   assert.equal(closed.chain.status, "closed")
@@ -511,9 +517,9 @@ test("close is atomic and the operator's alone — a closed machine with an unan
 })
 
 test("recovery heals — a dangling trap pairs at power-on with a diagnostic fault, zero migration", async () => {
-  const { tape, processor, port } = fixture([say("fine")])
+  const { tape, processor, loop, port } = fixture([say("fine")])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   const tip = processor.state().chain.tip as Hash
   // the wound: a trap output commits with no pair (a crash mid-step)
   const wound = draftOf({ kind: "output", completion: { stop: "trap", content: [], call: { tool: "load", args: {} } } }, "model", tip)
@@ -530,7 +536,7 @@ test("power-on mounts the disk — the closure commits, the registers write from
   const dir = mkdtempSync(join(tmpdir(), "berry-disk-"))
   try {
     writeFileSync(join(dir, "system.md"), "You are a helpful machine.", "utf8")
-    const { tape, processor, port } = fixture([])
+    const { tape, processor, loop, port } = fixture([])
     const disk = mountDisk(processor, port, dir)
     const registers = processor.state().registers
     assert.equal(registers.bindings.get("disk"), disk.root)
@@ -548,19 +554,19 @@ test("power-on mounts the disk — the closure commits, the registers write from
 })
 
 test("erasure behind the visibility watermark is invisible — the reader is total under a pruned tape", async () => {
-  const { tape, processor, port } = fixture([say("one"), say("two"), say("three")])
+  const { tape, processor, loop, port } = fixture([say("one"), say("two"), say("three")])
   const pin = port.put("system declaration")
   processor.writeRegisters([{ name: "system", block: pin }])
   port.deliver("first")
-  await processor.drain()
+  await loop.drain()
   port.deliver("second")
-  await processor.drain()
+  await loop.drain()
   const cut = processor.state().chain.tip as Hash // the second output becomes the visibility watermark
   processor.writeRegisters([{ name: "after", block: cut }])
   port.deliver("third")
-  await processor.drain()
+  await loop.drain()
   const before = processor.state()
-  const context = compile(processor.read, before)
+  const context = compile(processor.read, before.chain, before.registers)
   // the medium evicts: survivors = the working set the eviction program
   // derives (§9) — the control registers' pinned reach, the window walk with its
   // drawn inputs, the queue; copied in tape order (compaction),
@@ -580,7 +586,7 @@ test("erasure behind the visibility watermark is invisible — the reader is tot
   assert.equal(after.chain.status, before.chain.status)
   assert.deepEqual(after.chain.inputQueue, before.chain.inputQueue)
   // the law of lawful erasure: no future compile changes by a byte
-  const recompiled = compile(reborn.read, after)
+  const recompiled = compile(reborn.read, after.chain, after.registers)
   assert.equal(canonicalText(recompiled as unknown as Json), canonicalText(context as unknown as Json))
   assert.ok(reach(reborn.read, after.chain.tip as Hash).size > 0) // reach terminates over the holes
 })
@@ -589,16 +595,16 @@ test("the eviction program compacts the medium and proves the law — orphans di
   const dir = mkdtempSync(join(tmpdir(), "berry-evict-"))
   try {
     writeFileSync(join(dir, "system.md"), "You are v1.", "utf8")
-    const { tape, processor, port } = fixture([say("one"), say("two")])
+    const { tape, processor, loop, port } = fixture([say("one"), say("two")])
     const first = mountDisk(processor, port, dir)
     port.deliver("hello")
-    await processor.drain()
+    await loop.drain()
     // the disk changes: a new closure commits, the old version's records orphan
     writeFileSync(join(dir, "system.md"), "You are v2, larger and different.", "utf8")
     const second = mountDisk(processor, port, dir)
     assert.notEqual(second.root, first.root)
     port.deliver("again")
-    await processor.drain()
+    await loop.drain()
     const state = processor.state()
     const system = state.registers.system as Hash
     assert.ok(system !== undefined)
@@ -614,8 +620,8 @@ test("the eviction program compacts the medium and proves the law — orphans di
     ])
     assert.deepEqual(reborn.state().chain, state.chain)
     assert.equal(
-      canonicalText(compile(reborn.read, reborn.state()) as unknown as Json),
-      canonicalText(compile(processor.read, state) as unknown as Json),
+      canonicalText(compile(reborn.read, reborn.state().chain, reborn.state().registers) as unknown as Json),
+      canonicalText(compile(processor.read, state.chain, state.registers) as unknown as Json),
     )
     // the pinned partition reads back whole off the compacted medium
     assert.deepEqual(readTree(reborn.read, second.root), readTree(processor.read, second.root))
@@ -625,12 +631,12 @@ test("the eviction program compacts the medium and proves the law — orphans di
 })
 
 test("unlawful erasure is unconstructible — a watermark that would fork the fold refuses, and nothing is believed", async () => {
-  const { tape, processor, port } = fixture([say("one"), say("two")])
+  const { tape, processor, loop, port } = fixture([say("one"), say("two")])
   port.deliver("a")
-  await processor.drain()
+  await loop.drain()
   const early = processor.state().chain.tip as Hash
   port.deliver("b")
-  await processor.drain()
+  await loop.drain()
   const tip = processor.state().chain.tip as Hash
   // the watermark at the very tip with an old chain block pinned: on the
   // compacted medium that survivor would start a forked chain — the
@@ -647,10 +653,11 @@ test("the supervisor preempts a runaway — a trap loop spends its slice, the pr
     trap("load", { name: "nothing" }),
     trap("load", { name: "nothing" }),
   ])
-  const processor = new Processor(tape, model, TRAP_TABLE, 2)
+  const processor = new Processor(tape, model, TRAP_TABLE)
+  const loop = loopOf(processor, { budget: 2 })
   const port = new Port(processor)
   port.deliver("run forever")
-  await processor.drain()
+  await loop.drain()
   // exactly two model calls spent, then the preemption — the reel's tail never ran
   assert.equal(model.contexts.length, 2)
   const tip = processor.read(processor.state().chain.tip as Hash)
@@ -660,7 +667,7 @@ test("the supervisor preempts a runaway — a trap loop spends its slice, the pr
   assert.equal(processor.runnable(processor.state()), false) // the pending work is preempted: honestly idle
   // the preemption is the next slice's boundary: the world's write buys a fresh slice
   port.deliver("carry on")
-  await processor.drain()
+  await loop.drain()
   assert.equal(model.contexts.length, 4) // two more cycles, then preempted again — never the reel's fifth
   assert.equal(processor.runnable(processor.state()), false)
   // the trace tells the model on its next compile: the first preemption is in its window
@@ -670,10 +677,11 @@ test("the supervisor preempts a runaway — a trap loop spends its slice, the pr
 test("the budget shadows no lawful work — a settling turn never meets the supervisor", async () => {
   const tape = new MemoryTape()
   const model = new ScriptedModel([trap("load", { name: "x" }), say("done")])
-  const processor = new Processor(tape, model, TRAP_TABLE, 2)
+  const processor = new Processor(tape, model, TRAP_TABLE)
+  const loop = loopOf(processor, { budget: 2 })
   const port = new Port(processor)
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   const tip = processor.read(processor.state().chain.tip as Hash)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
   for (const hash of tape.scan()) {
@@ -683,9 +691,9 @@ test("the budget shadows no lawful work — a settling turn never meets the supe
 })
 
 test("the reach carries a closure whole and the advance gate races cleanly", async () => {
-  const { tape, processor, port } = fixture([say("one")])
+  const { tape, processor, loop, port } = fixture([say("one")])
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   const tip = processor.state().chain.tip as Hash
   const held = reach(processor.read, tip)
   assert.ok(held.size >= 2) // the output and its consumed input at least
@@ -724,13 +732,11 @@ test("the machine check: a failed carrier backs off and retries — the tape sta
       return { stop: "halt", content: [{ kind: "text", text: "through" }] }
     },
   }
-  const processor = new Processor(tape, flaky, TRAP_TABLE, 64, undefined, {
-    backoffMs: 5,
-    tap: (fault) => taps.push(fault),
-  })
+  const processor = new Processor(tape, flaky, TRAP_TABLE)
+  const loop = loopOf(processor, { backoffMs: 5, tap: (fault) => taps.push(fault) })
   const port = new Port(processor)
   port.deliver("go")
-  await processor.drain()
+  await loop.drain()
   assert.equal(calls, 3) // two refusals, one served cycle
   assert.deepEqual(taps, ["carrier_fault", "carrier_fault"]) // the log heard both
   // the tape carries ONE output and no trace of the transport noise
@@ -759,14 +765,15 @@ test("the page fault: an overflowing context cuts the window visibly and the tur
       return { stop: "halt", content: [{ kind: "text", text: "fits" }] }
     },
   }
-  const processor = new Processor(tape, model, TRAP_TABLE, 64, undefined, { backoffMs: 5 })
+  const processor = new Processor(tape, model, TRAP_TABLE)
+  const loop = loopOf(processor, { backoffMs: 5 })
   const port = new Port(processor)
   for (const knock of ["one", "two", "three"]) {
     port.deliver(knock)
-    await processor.drain()
+    await loop.drain()
   }
   port.deliver("four — the one that overflows")
-  await processor.drain()
+  await loop.drain()
   // the cut stands on the tape: a machine watchdog naming the fault and
   // the new cursor; the retried turn compiled SMALLER and served
   let cut: Block | undefined
@@ -794,7 +801,8 @@ test("the console interrupt: the cut answers the queued words and the machine id
       return { stop: "halt", content: [{ kind: "text", text: "served" }] }
     },
   }
-  const processor = new Processor(tape, model, TRAP_TABLE, 64, undefined, { backoffMs: 5 })
+  const processor = new Processor(tape, model, TRAP_TABLE)
+  const loop = loopOf(processor, { backoffMs: 5 })
   const port = new Port(processor)
   // nothing outstanding: the interrupt refuses — there is nothing to cut
   assert.equal(port.interrupt(), false)
@@ -802,7 +810,7 @@ test("the console interrupt: the cut answers the queued words and the machine id
   // cut consumes the queue as its answer, and the model is never called
   port.deliver("do the long thing")
   assert.equal(port.interrupt(), true)
-  await processor.drain()
+  await loop.drain()
   assert.equal(calls, 0)
   assert.equal(processor.state().chain.inputQueue.length, 0)
   const tip = processor.read(processor.state().chain.tip as Hash)
@@ -813,7 +821,7 @@ test("the console interrupt: the cut answers the queued words and the machine id
   assert.equal(processor.runnable(processor.state()), false)
   // the next knock serves normally — the cut ended a turn, not the trace
   port.deliver("carry on")
-  await processor.drain()
+  await loop.drain()
   assert.equal(calls, 1)
 })
 
@@ -825,9 +833,10 @@ test("the console interrupt reaches a RUNNING handler — busy shows the held tr
   }
   const model = new ScriptedModel([trap("slow", {}), say("after the cut")])
   const processor = new Processor(tape, model, { ...TRAP_TABLE, slow })
+  const loop = loopOf(processor)
   const port = new Port(processor)
   port.deliver("do the long thing")
-  const settling = processor.drain()
+  const settling = loop.drain()
   await new Promise((wake) => setTimeout(wake, 20)) // the handler holds the trap
   const held = processor.state()
   assert.equal(processor.runnable(held), false) // not the model's pending work: the result must come first
@@ -854,10 +863,11 @@ test("the console interrupt aborts the in-flight completion — the turn discard
         signal?.addEventListener("abort", () => reject(new Error("aborted")))
       }),
   }
-  const processor = new Processor(tape, model, TRAP_TABLE, 64, undefined, { backoffMs: 5, tap: (fault) => taps.push(fault) })
+  const processor = new Processor(tape, model, TRAP_TABLE)
+  const loop = loopOf(processor, { backoffMs: 5, tap: (fault) => taps.push(fault) })
   const port = new Port(processor)
   port.deliver("hang on this one")
-  const settling = processor.drain()
+  const settling = loop.drain()
   await new Promise((wake) => setTimeout(wake, 20)) // the wire is in flight
   assert.equal(port.interrupt(), true)
   await settling
@@ -868,7 +878,7 @@ test("the console interrupt aborts the in-flight completion — the turn discard
   assert.equal(processor.runnable(processor.state()), false)
   // the machine lives on: the next knock is served by the freed wire
   port.deliver("carry on")
-  await processor.drain()
+  await loop.drain()
   assert.match(JSON.stringify(processor.read(processor.state().chain.tip as Hash)?.body), /after the cut/)
 })
 

@@ -12,9 +12,11 @@ import type { BlockReader } from "../tape/closure.ts"
 import { closureOf } from "../tape/closure.ts"
 import { bundleOf } from "../tape/bundle.ts"
 import { callOf, predecessorOf, walkWindow } from "../processor/chain.ts"
-import type { Handler, HandlerOutcome, ToolDefinition } from "../processor/instructions.ts"
-import type { Processor, IdleHook } from "../processor/processor.ts"
-import { argsOf, failure, messageOf, resolve } from "../processor/instructions.ts"
+import type { Handler, HandlerOutcome, ToolDefinition } from "../processor/handler.ts"
+import type { Processor } from "../processor/processor.ts"
+import type { IdleHook } from "../processor/loop.ts"
+import { argsOf, faultOf, messageOf } from "../processor/handler.ts"
+import { resolve } from "../processor/resolve.ts"
 import type { Registers } from "../processor/registers.ts"
 import { DISK_REGISTER } from "./disk.ts"
 import type { Port } from "./port.ts"
@@ -315,7 +317,7 @@ const attachmentsOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; 
     const block = address === undefined ? undefined : ctx.read(address)
     if (address === undefined || block === undefined) {
       return {
-        refused: failure("deliver_block_unknown", {
+        refused: faultOf("deliver_block_unknown", {
           observed: reference.slice(0, 80),
           expected: "blocks: bound names, paths (disk/workspace/trip) or sha256:… addresses of records on this tape",
         }),
@@ -323,7 +325,7 @@ const attachmentsOf = (ctx: Readonly<{ read: BlockReader; registers: Registers; 
     }
     if (TRACE_KINDS.includes(block.body.kind)) {
       return {
-        refused: failure("deliver_block_invalid", {
+        refused: faultOf("deliver_block_invalid", {
           observed: block.body.kind,
           hint: "a trace record never travels — a machine's thinking enters a tape only through its own tool call; carry stored material: a file, a folder, a data record",
         }),
@@ -388,7 +390,7 @@ const sendMessage = async (
   const entry = roster[to]
   if (entry === undefined) {
     return {
-      fault: failure("peer_unknown", {
+      fault: faultOf("peer_unknown", {
         observed: to.slice(0, 24),
         hint: "this machine's roster holds no such name — `load peers` lists the machines it knows; knowing one is the operator's act (peer.ts add)",
       }),
@@ -401,7 +403,7 @@ const sendMessage = async (
   const mailbox = relay?.url
   if (entry.url === undefined && mailbox === undefined) {
     return {
-      fault: failure("peer_unreachable", {
+      fault: faultOf("peer_unreachable", {
         peer: to,
         hint: "the roster knows this machine's name but no place and no relay with a place — it can write here; nothing can be sent there until the operator adds its url or a `via`",
       }),
@@ -415,7 +417,7 @@ const sendMessage = async (
     let predecessor: Hash | undefined = lastMessageTo(read, from, to)
     if (entry.url !== undefined) {
       const far = await fetcher(`${entry.url}/trace`, { signal: AbortSignal.timeout(budgetMs) })
-      if (!far.ok) return { fault: failure("peer_refused", { peer: to, status: far.status, observed: (await far.text()).slice(0, 200) }) }
+      if (!far.ok) return { fault: faultOf("peer_refused", { peer: to, status: far.status, observed: (await far.text()).slice(0, 200) }) }
       const page = (await far.json()) as Readonly<{ tip?: string; queue?: readonly string[] }>
       predecessor = predecessorOf({ ...(page.tip === undefined ? {} : { tip: page.tip as Hash }), inputQueue: (page.queue ?? []) as readonly Hash[] })
     }
@@ -426,7 +428,7 @@ const sendMessage = async (
     const closure = closureOf(read, attachments.blocks)
     const trace = closure.find((block) => TRACE_KINDS.includes(block.body.kind))
     if (trace !== undefined) {
-      return { fault: failure("deliver_block_invalid", { observed: trace.id as string, hint: "the carried material reaches a trace record — a machine's thinking never travels; carry stored material alone" }) }
+      return { fault: faultOf("deliver_block_invalid", { observed: trace.id as string, hint: "the carried material reaches a trace record — a machine's thinking never travels; carry stored material alone" }) }
     }
     const payloads = new Set(closure.filter((block) => block.body.kind === "bytes" && deps.bytes.has(block.body.blob)).map((block) => (block.body as { blob: Hash }).blob as string)).size
     const content: Part[] = [
@@ -448,11 +450,11 @@ const sendMessage = async (
       duplex: "half",
       signal: AbortSignal.timeout(budgetMs),
     } as RequestInit)
-    if (!committed.ok) return { fault: failure("peer_refused", { peer: to, status: committed.status, observed: (await committed.text()).slice(0, 200) }) }
+    if (!committed.ok) return { fault: faultOf("peer_refused", { peer: to, status: committed.status, observed: (await committed.text()).slice(0, 200) }) }
     return { input: idOf(message), carried: closure.length, payloads }
   } catch (error) {
     return {
-      fault: failure("peer_unreachable", {
+      fault: faultOf("peer_unreachable", {
         peer: to,
         observed: messageOf(error).slice(0, 200),
         hint: "the far endpoint did not answer within the budget — its place may be down, or behind a wall this road cannot cross",
@@ -477,17 +479,17 @@ export const peerDeliver = (deps: PeerDeps): Handler => {
     const to = typeof input["to"] === "string" ? input["to"] : undefined
     const note = typeof input["input"] === "string" ? input["input"] : undefined
     if (to === undefined || !isKeyName(to)) {
-      return failure("deliver_target_missing", {
+      return faultOf("deliver_target_missing", {
         ...(to === undefined ? {} : { observed: to.slice(0, 40) }),
         expected: "to: a machine's name, ed25519:<64 hex> — `load peers` lists the machines this one knows; a process on this machine is mailed with send",
       })
     }
     if (note === undefined || note === "") {
-      return failure("deliver_input_missing", { expected: "input: the words to deliver — they commit on that machine's tape as its input, wearing your name" })
+      return faultOf("deliver_input_missing", { expected: "input: the words to deliver — they commit on that machine's tape as its input, wearing your name" })
     }
     const writtenBlocks = input["blocks"]
     if (writtenBlocks !== undefined && (!Array.isArray(writtenBlocks) || writtenBlocks.some((held) => typeof held !== "string"))) {
-      return failure("deliver_blocks_invalid", { expected: 'blocks: ["disk/workspace/trip", "sha256:…"] — names, paths or addresses of stored records' })
+      return faultOf("deliver_blocks_invalid", { expected: 'blocks: ["disk/workspace/trip", "sha256:…"] — names, paths or addresses of stored records' })
     }
     const attachments = attachmentsOf({ read, registers, ...(deps.cwd === undefined ? {} : { cwd: deps.cwd }) }, (writtenBlocks ?? []) as readonly string[])
     if ("refused" in attachments) return attachments.refused

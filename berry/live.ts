@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { MemoryTape } from "./adapters/memory-storage.ts"
 import { Processor } from "./processor/processor.ts"
+import { loopOf } from "./processor/loop.ts"
 import { Port } from "./world/port.ts"
 import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./adapters/assemble.ts"
@@ -34,7 +35,7 @@ const processor = new Processor(tape, model)
 const port = new Port(processor, hostClock)
 
 port.deliver(prompt)
-await processor.drain()
+await loopOf(processor).drain()
 
 for (const hash of tape.scan()) {
   const block = processor.read(hash)

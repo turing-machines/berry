@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Processor } from "../processor/processor.ts"
+import { loopOf } from "../processor/loop.ts"
 import { Port } from "../world/port.ts"
 import { treeOf } from "../world/tree.ts"
 import { compile } from "../processor/compile.ts"
@@ -37,7 +38,7 @@ export const buildKit = async (): Promise<Kit> => {
   const grove = treeOf({ "a.md": "alpha", "b.md": "beta" })
   port.commit(grove.drafts)
   port.deliver("hello machine")
-  await processor.drain()
+  await loopOf(processor).drain()
   port.deliver("queued words") // stays pending: the queue is part of the kit
   // a blob-store descriptor, an unknown kind and junk bytes: inert to the fold
   const blob = addressOf(new TextEncoder().encode("payload bytes"))
@@ -68,7 +69,7 @@ export const buildKit = async (): Promise<Kit> => {
   ]
   const compiles = scenarios.map(({ written, registers }) => ({
     registers: written,
-    context: compile(read, { chain, registers }) as unknown as Json,
+    context: compile(read, chain, registers) as unknown as Json,
   }))
 
   return {

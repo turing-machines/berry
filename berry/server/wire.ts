@@ -124,7 +124,6 @@ export type WireStreamEvent =
  * re-read your endpoints"; the heartbeat proves the wire lives. */
 export type Notification =
   | Readonly<{ kind: "tape"; tip: string }>
-  | Readonly<{ kind: "fault"; code: string; hint?: string }>
   | Readonly<{ kind: "heartbeat" }>
 
 /** The one extension → media type table: the endpoint serving a stored

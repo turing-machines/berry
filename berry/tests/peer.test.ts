@@ -5,13 +5,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
-import { Processor, idleHooks } from "../processor/processor.ts"
-import type { IdleHook } from "../processor/processor.ts"
-import type { Handler } from "../processor/instructions.ts"
+import { Processor } from "../processor/processor.ts"
+import type { IdleHook } from "../processor/loop.ts"
+import { loopOf } from "../processor/loop.ts"
+import type { Handler } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
-import { WatchableTape } from "../server/watch.ts"
+import { WatchableTape } from "../tape/watch.ts"
 import { serve } from "../server/server.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
@@ -38,11 +39,14 @@ const machine = (
   reel: ConstructorParameters<typeof ScriptedModel>[0],
   tableOf: (own: Readonly<{ bytes: MemoryBlobStore }>) => Readonly<{ [tool: string]: Handler }>,
   peers: readonly string[],
-  idleHooks?: (own: Readonly<{ bytes: MemoryBlobStore }>) => IdleHook,
+  idle?: (own: Readonly<{ bytes: MemoryBlobStore }>) => IdleHook,
 ) => {
   const tape = new WatchableTape(new MemoryTape())
   const bytes = new MemoryBlobStore()
-  const processor = new Processor(tape, new ScriptedModel(reel), tableOf({ bytes }), 64, idleHooks?.({ bytes }))
+  const processor = new Processor(tape, new ScriptedModel(reel), tableOf({ bytes }))
+  const hook = idle?.({ bytes })
+  const loop = loopOf(processor, hook === undefined ? {} : { idle: hook })
+  loop.activate(tape)
   const port = new Port(processor)
   const placed: { name: string; bytes: Uint8Array }[] = []
   const roster = () => Object.fromEntries(peers.map((name) => [name, {}]))

@@ -20,10 +20,16 @@ never atoms of the machine.
   bundle — the closure's one byte form (record lines, an empty line, the
   payloads led by their addresses), streamed through the endpoint and kept
   as a file alike
-- `processor/` — the core the contract freezes: the register file (volatile
-  processor state), the chain fold (derived from the tape), the compiler
-  (microcode), the trap table (instructions: bind · load · close), the
-  processor itself (commit gate, step, loop)
+- `processor/` — the processor, composed of its subsystems: the register
+  file (`registers.ts` — control registers, mask, bindings), address
+  translation (`resolve.ts`), the chain's derivations (`chain.ts` — the
+  fold, the window walk, the readers over them), the compiler
+  (`compile.ts` — tape and registers into the model's context), the trap
+  handler ABI (`handler.ts`), the instruction set (`instructions.ts` —
+  bind · mask · load, and the operator's close), the core (`processor.ts`
+  — the arbiter, the step, recovery, the register writes) and the loop
+  (`loop.ts` — policy: the scheduler, the supervisor's slice, the idle
+  hook, the backoff, and the tape's activation)
 - `monitor/` — the resident software over the processor (§13): the switch
   and send services, the return program, the eviction program — zero
   atoms, state derived from the tape

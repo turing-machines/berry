@@ -102,8 +102,8 @@ export const evict = (
     )
   }
   const registers = registersOf(watermark)
-  const before = canonicalText(compile(read, { chain, registers }) as unknown as Json)
-  const after = canonicalText(compile(targetRead, { chain: folded, registers }) as unknown as Json)
+  const before = canonicalText(compile(read, chain, registers) as unknown as Json)
+  const after = canonicalText(compile(targetRead, folded, registers) as unknown as Json)
   if (before !== after) {
     throw new Error(
       "evict: a future compile changed by a byte — the watermark does not cover the working set; widen the control registers or move `after`. Nothing swapped; discard the target",

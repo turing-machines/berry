@@ -13,10 +13,11 @@ import { treeOf } from "../world/tree.ts"
 import type { Context } from "../processor/compile.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
+import { loopOf } from "../processor/loop.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { VISION_LIMIT_BYTES, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
-import { INSTRUCTION_TOOL } from "../processor/instructions.ts"
+import { INSTRUCTION_TOOLS } from "../processor/instructions.ts"
 import { ChatModel } from "../adapters/chat-model.ts"
 import type { StreamEvent } from "../model/model.ts"
 import { parseCatalog, readCatalog } from "../model/catalog.ts"
@@ -102,7 +103,7 @@ test("arguments read tolerantly — unparseable args pass through raw, a prefixe
 })
 
 test("the trap table projects whole and the wire never drifts from it — one test pins both tables", () => {
-  assert.deepEqual(Object.keys(INSTRUCTION_TOOL).sort(), Object.keys(TRAP_TABLE).sort())
+  assert.deepEqual(Object.keys(INSTRUCTION_TOOLS).sort(), Object.keys(TRAP_TABLE).sort())
   assert.equal(wireTools(undefined).length, Object.keys(TRAP_TABLE).length)
   const narrowed = wireTools(["bind", "load"]) as readonly { [key: string]: Json }[]
   assert.equal(narrowed.length, 2)
@@ -116,11 +117,12 @@ test("the compiler projects the mask — a masked head's context names exactly i
     say("after mask"),
   ])
   const processor = new Processor(tape, model)
+  const loop = loopOf(processor)
   const port = new Port(processor)
   port.deliver("begin")
-  await processor.drain()
+  await loop.drain()
   port.deliver("again")
-  await processor.drain()
+  await loop.drain()
   const last = model.contexts[model.contexts.length - 1]
   assert.deepEqual(last?.tools, ["bind", "mask", "load"])
   assert.equal(model.contexts[0]?.tools, undefined) // unmasked: the whole table projects
@@ -679,13 +681,14 @@ test("bind model moves the compute organ next cycle — the expensive model plan
     backend: (name) => (name === "cheap" ? cheap : undefined),
   })
   processor = new Processor(tape, board)
+  const loop = loopOf(processor)
   const port = new Port(processor)
   // the catalog's projection: a one-level tree of model names, bound `models`
   const catalogTree = treeOf({ cheap: "cheap" })
   port.commit(catalogTree.drafts)
   processor.writeRegisters([{ name: "models", block: catalogTree.root }])
   port.deliver("plan")
-  await processor.drain()
+  await loop.drain()
   // the expensive model bound the cheap one; the very NEXT cycle ran on it
   assert.ok(processor.state().registers.model !== undefined)
   assert.equal(expensive.contexts.length, 1)
@@ -695,7 +698,7 @@ test("bind model moves the compute organ next cycle — the expensive model plan
   assert.match(canonicalText(tip1.body.kind === "output" ? (tip1.body.completion.content as unknown as Json) : null), /cheap executes/)
   // the cheap model hands the organ back: null unbinds, the default returns
   port.deliver("wrap up")
-  await processor.drain()
+  await loop.drain()
   assert.equal(processor.state().registers.model, undefined)
   assert.equal(expensive.contexts.length, 2)
   assert.equal(cheap.contexts.length, 2)
@@ -713,9 +716,10 @@ test("an async user tool runs the whole trap cycle — the privileged layer awai
   const tape = new MemoryTape()
   const model = new ScriptedModel([trap("web-search", { query: "berry" }), say("found it")])
   const processor = new Processor(tape, model, { ...TRAP_TABLE, "web-search": serperSearch({ key: "k", fetcher }) })
+  const loop = loopOf(processor)
   const port = new Port(processor)
   port.deliver("search please")
-  await processor.drain()
+  await loop.drain()
   const state = processor.state()
   const tip = processor.read(state.chain.tip as never)
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
