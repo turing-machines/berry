@@ -166,8 +166,9 @@ test("the suspended mail reaches the glass — a send's note counts in the page'
     assert.match(JSON.stringify(sight.system), /worker declaration/) // the current context runs the worker
     const frame = page.processes[1]?.image
     assert.ok(frame !== undefined)
-    const saved = (await (await fetch(`${base}/compile?process=${frame}`)).json()) as { system: unknown[] }
+    const saved = (await (await fetch(`${base}/compile?process=${frame}`)).json()) as { system: unknown[]; messages: unknown[] }
     assert.match(JSON.stringify(saved.system), /root declaration/) // the suspended context's own sight
+    assert.doesNotMatch(JSON.stringify(saved.messages), /still working|progress: half done/) // no current-context trajectory leaks backward
     const missing = await fetch(`${base}/compile?process=ghost`)
     assert.equal(missing.status, 404)
   } finally {
@@ -814,4 +815,3 @@ test("the console interrupt endpoint: an idle machine answers 409 — nothing to
     close()
   }
 })
-

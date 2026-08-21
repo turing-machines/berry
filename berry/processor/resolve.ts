@@ -63,6 +63,24 @@ const prefixOf = (value: string): string | undefined => {
   return digest !== undefined && digest.length >= SHORT_FLOOR && digest.length < 64 ? digest.toLowerCase() : undefined
 }
 
+const expandPrefix = (value: string, scan: () => Iterable<Hash>): Hash | undefined => {
+  const prefix = prefixOf(value)
+  if (prefix === undefined) return undefined
+  let found: Hash | undefined
+  for (const held of scan()) {
+    if (!(held as string).slice(7).startsWith(prefix)) continue
+    if (found !== undefined && found !== held) return undefined
+    found = held
+  }
+  return found
+}
+
+/** Address notation without the register namespace. An inline address
+ * reference cannot be captured by a binding that happens to resemble one.
+ * Full notation restores case; a short one expands only while unique. */
+export const resolveAddressNotation = (value: string, scan: () => Iterable<Hash>): Hash | undefined =>
+  parseAddress(value) ?? expandPrefix(value, scan)
+
 /** True when a value reads as an abbreviated address — the diagnostics ask. */
 export const looksAbbreviated = (value: string): boolean => prefixOf(value) !== undefined
 
@@ -72,16 +90,8 @@ export const resolve = (read: BlockReader, registers: Registers, value: string, 
   const exact = registerOf(registers, value)
   if (exact !== undefined) return exact
   if (scan !== undefined) {
-    const prefix = prefixOf(value)
-    if (prefix !== undefined) {
-      let found: Hash | undefined
-      for (const held of scan()) {
-        if (!(held as string).slice(7).startsWith(prefix)) continue
-        if (found !== undefined && found !== held) return undefined // two records share the prefix: never a guess
-        found = held
-      }
-      if (found !== undefined) return found
-    }
+    const expanded = expandPrefix(value, scan)
+    if (expanded !== undefined) return expanded
   }
   if (!value.includes("/")) return undefined
   const [root, ...restRaw] = value.split("/")

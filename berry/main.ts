@@ -16,7 +16,7 @@ import { readToolDefinitions } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
 import { DELIVER_TOOL, mountRoster, peerDeliver, peerIdentity, peerReply, pullMail, rosterOf, rosterRemounting } from "./world/peer.ts"
 import type { PeerDeps } from "./world/peer.ts"
-import { SEND_TOOL, SWITCH_TOOL, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
+import { SEND_TOOL, SWITCH_TOOL, contextWindow, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
 import { WEB_SEARCH_TOOL, serperSearch } from "./adapters/serper.ts"
 import { INLINE_LIMIT, RUN_TOOL, computerRun, scrubbedEnv } from "./world/computer.ts"
 import { WEB_FETCH_TOOL, webFetch } from "./adapters/web-fetch.ts"
@@ -252,6 +252,7 @@ const model = switchboard({ register: () => processor.state().registers.model, r
 processor = new Processor(tape, model, table, {
   budget,
   idle: idleHooks(peerReply(peerDeps), monitorReturn),
+  window: contextWindow,
   telemetry: (fault, detail) => {
     ;(fault === "drain_failed" ? log.fault : log.warn)(fault, detail)
     stream.emit({ kind: "fault", fault, detail })

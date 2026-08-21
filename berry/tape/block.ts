@@ -145,13 +145,23 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
  * The referential closure law (§3): every typed address a body names is a direct
  * parent, so the graph carries data flow and a closure is a subgraph.
  */
+/** The typed edges content itself names — unlike a record's parent list this
+ * excludes trace leads, result pairing and blob-store keys. Retention uses
+ * this view so a referencing record preserves its targets without retaining
+ * the chain on which it was committed. */
+export const blockAddressesOf = (content: Content): readonly Hash[] => {
+  const out: Hash[] = []
+  for (const part of content) if (part.kind === "block" && !out.includes(part.block)) out.push(part.block)
+  return out
+}
+
 const referencedAddresses = (body: Body): readonly Hash[] => {
   const out: Hash[] = []
   const push = (text: string | undefined): void => {
     if (isCanonicalAddress(text) && !out.includes(text)) out.push(text)
   }
   const pushContent = (content: Content): void => {
-    for (const part of content) if (part.kind === "block") push(part.block as string)
+    for (const address of blockAddressesOf(content)) push(address as string)
   }
   switch (body.kind) {
     case "input":
@@ -178,10 +188,17 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
  * canonical or the record would not have decoded. */
 export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | undefined => {
   if (body.kind !== "data") return undefined
+  const typedTargets = new Set(blockAddressesOf(body.content))
   for (const part of body.content) {
     if (part.kind !== "json" || !isJsonRecord(part.value)) continue
     const tree = part.value["tree"]
-    if (isJsonRecord(tree)) return tree as { [name: string]: string }
+    if (!isJsonRecord(tree)) continue
+    const manifest: { [name: string]: string } = {}
+    for (const [name, target] of Object.entries(tree)) {
+      if (!plainSegment(name) || !isCanonicalAddress(target) || !typedTargets.has(target)) return undefined
+      manifest[name] = target
+    }
+    return manifest
   }
   return undefined
 }

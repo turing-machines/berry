@@ -7,6 +7,7 @@ import type { Context } from "../processor/compile.ts"
 import type { ToolDefinition } from "../processor/handler.ts"
 import { INSTRUCTION_TOOLS } from "../processor/instructions.ts"
 import type { Listener } from "../model/model.ts"
+import { BRACKETED_ADDRESS_REFERENCE } from "../processor/address-reference.ts"
 
 /**
  * The chat dialect (§4), transport-free: the one translation between the
@@ -32,8 +33,19 @@ const textOfPart = (part: Json): string | undefined => {
  * the one writer. */
 export const textOfParts = (content: Json): string => {
   if (!Array.isArray(content)) return ""
+  const inlineAddresses: string[] = []
+  for (const part of content) {
+    if (!isJsonRecord(part) || part["kind"] !== "text" || typeof part["text"] !== "string") continue
+    for (const match of part["text"].matchAll(BRACKETED_ADDRESS_REFERENCE)) {
+      if (match[1] !== undefined) inlineAddresses.push(match[1].replace(/^sha256:/i, "").toLowerCase())
+    }
+  }
   const out: string[] = []
   for (const part of content) {
+    if (isJsonRecord(part) && part["kind"] === "block" && typeof part["block"] === "string") {
+      const digest = part["block"].replace(/^sha256:/, "").toLowerCase()
+      if (inlineAddresses.some((written) => digest.startsWith(written))) continue
+    }
     const held = textOfPart(part)
     if (held !== undefined) out.push(held)
   }
@@ -172,9 +184,11 @@ const stamped = (stamp: string, content: Json): Json => {
   return content === null ? stamp.trimEnd() : content
 }
 
-/** A model-written leading id-line is not an address — the machine
- * stamps them; the reader removes the mimicry. */
-const MIMICKED_STAMP = /^\[[0-9a-f]{12}\]\n?/i
+/** A bare twelve-hex token at byte zero is the address-column echo, even
+ * when a provider drops the separator before the first output token. The
+ * leading form is reserved for the column; an inline address follows text
+ * or uses the full `sha256:` notation. */
+const ADDRESS_COLUMN_ECHO = /^\[[0-9a-f]{12}\](?:\r?\n|[ \t])?/i
 
 /** The dialect caps a call id at 64 characters; a call is a tape address
  * (the decode law writes it sha256:<64 hex>), so the bare digest IS the
@@ -287,6 +301,31 @@ export const foldStream = async (
   listener?: Listener,
 ): Promise<Readonly<{ payload: Json; unconsumed: Readonly<{ [field: string]: number }> }>> => {
   let content = ""
+  let textPrefix: "candidate" | "separator" | "content" = "candidate"
+  let textBuffer = ""
+  const appendText = (value: string, final = false): void => {
+    textBuffer += value
+    if (textPrefix === "candidate") {
+      const possibleColumn = /^\[[0-9a-f]{0,12}$/i.test(textBuffer)
+      if (!final && textBuffer.length < 14 && possibleColumn) return
+      if (/^\[[0-9a-f]{12}\]/i.test(textBuffer)) {
+        textBuffer = textBuffer.slice(14)
+        textPrefix = "separator"
+      } else {
+        textPrefix = "content"
+      }
+    }
+    if (textPrefix === "separator") {
+      if (!final && (textBuffer === "" || textBuffer === "\r")) return
+      textBuffer = textBuffer.replace(/^(?:\r?\n|[ \t])/, "")
+      textPrefix = "content"
+    }
+    if (textPrefix === "content" && textBuffer !== "") {
+      content += textBuffer
+      listener?.({ kind: "delta", text: textBuffer })
+      textBuffer = ""
+    }
+  }
   const calls = new Map<number, { id?: string; name: string; arguments: string }>()
   let finish: Json = null
   let usage: Json | undefined
@@ -303,8 +342,7 @@ export const foldStream = async (
       if (value === null || field === "role" || field === "refusal") continue // the dialect's chrome
       if (field === "content") {
         if (typeof value === "string" && value !== "") {
-          content += value
-          listener?.({ kind: "delta", text: value })
+          appendText(value)
         }
       } else if (field === "tool_calls") {
         for (const [at, held] of (Array.isArray(value) ? value : []).entries()) {
@@ -328,6 +366,7 @@ export const foldStream = async (
     }
     if (typeof choice["finish_reason"] === "string") finish = choice["finish_reason"]
   }
+  appendText("", true)
   const tool_calls = [...calls.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, held]): Json => ({ ...(held.id === undefined ? {} : { id: held.id }), type: "function", function: { name: held.name, arguments: held.arguments } }))
@@ -349,7 +388,7 @@ export const readCompletion = (payload: Json): Completion => {
 
   const content: { kind: "text"; text: string }[] = []
   if (typeof message["content"] === "string" && message["content"] !== "") {
-    const spoken = message["content"].replace(MIMICKED_STAMP, "")
+    const spoken = message["content"].replace(ADDRESS_COLUMN_ECHO, "")
     if (spoken !== "") content.push({ kind: "text", text: spoken })
   }
 

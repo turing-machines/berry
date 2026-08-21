@@ -160,8 +160,9 @@ freezes is the framing and these extension rules, never the field count.
 ## 4. The Cycle and the Stop Vocabulary
 
 ```
-compile   fold the chain from tip down to its base (or `after`) → context
-          (pure, byte-deterministic given the registers: this is microcode —
+compile   fold the chain from tip down to its base (or `after`), then apply
+          the installed context-address projection → context
+          (pure, byte-deterministic given those operands: this is microcode —
           the era's context engineering, mechanized)
 complete  one pass of the model — the cycle's only designed stochasticity
 append    the output goes onto the tape; memory assigns the address
@@ -203,8 +204,10 @@ The machine's formal shape: one tape, one chain, one register file, one finite
 control. The **chain** is the recorded trace: outputs and results linked along
 `parents[0]`; the first output is its base. In the era's words the chain is
 the transcript — a session is a growing transcript — and, exported across
-harnesses, a trajectory; the window the compile walks (the tip back to
-`after`) is the era's context window. The **registers** are the
+harnesses, a trajectory. A bare processor's window is the walk from the tip
+back to `after`; the monitor projects that walk onto the non-contiguous
+segments attributed to the current context, while the global chain remains
+the audit order. The **registers** are the
 processor's own state — what a cycle is configured by, never a derivation of the
 medium. There is no second carrier of chain state: the tip, the terminal and
 the queue fold out of the tape; there is no persistent carrier of register
@@ -312,9 +315,10 @@ unrepresentable: the machine always runs), `put` (the write of a
 VALUE: a quiet stored record, model provenance, activating nothing —
 the medium's own write, append-returning-address, at last in the
 author's hand: every port and handler could write a value, the model
-alone had no road; text, a whole tree manifest and typed references are
-composable operands, so authoring a persistent structure is still this
-one write); NAMING: `bind` (the register file's one write
+alone had no road; text, arbitrary json and typed references are
+composable operands, and the frozen tree manifest is one json value, so
+authoring any persistent structure is still this one write); NAMING:
+`bind` (the register file's one write
 word), `compact` (the cursor's one write bind cannot express — §9's
 compaction-with-snapshot: the visibility cursor moves to the chain
 block before the very call, so the turn that carries the model's
@@ -672,7 +676,10 @@ pending work along the Wheeler edge, performed between machines): a turn that a
 peer's message woke and that IDLES — a halt, no deliver to that peer — is
 returned to it by the machine, its last words travelling as that peer's
 input leading with `{ peer, inReplyTo: <the message it answers> }`, every
-address the words write attached as a named block; the
+typed reference in those words attached by its full address (plus the
+legacy tolerance for a full address written bare in text); a local
+abbreviated address reference therefore crosses only as its canonical
+edge and carries its stored closure; the
 discriminator is structural and derived from the tape alone (the turn's
 drawn inputs hold a peer's message that is not itself a return; its results
 show no deliver to that peer), a RETURN WAKES NO RETURN, so an exchange
@@ -717,30 +724,41 @@ context as memory, not as a transcript: any id is an operand (load it,
 bind it, hand it to any block-taking tool), and quoting is by reference,
 never by copy — the pointer's precision where a copy would drift. The
 machine stamps the column and only the machine: the dialect renders one
-leading `[id]` line per message, and the adapter's reader strips a
-mimicked one from a completion, so the echo class dies at the reader.
+leading `[id]` line per message. A bare twelve-hex `[id]` at byte zero is
+reserved for that column, and the adapter strips its echo even when a
+provider drops the newline before the first output token. An inline
+reference follows its text or uses the full `sha256:` form at byte zero.
 Abbreviation restores at every resolver the way hex case does (§11);
 the system region stays unstamped — the constant prefix is content alone.
-The idioms the manual teaches close the loop: the model CITES its claims
-by id in its prose and the glass follows the citation to the record —
-the answer becomes a documented apparatus over the immutable medium,
-provenance one tap away; a compact summary citing its key records makes
-the cut lossless-by-reference (the summary is an index page); and the
-short form never crosses the port — prefix uniqueness is one tape's
-fact, so a peer is written the full address, always.
+The manual exposes the same mechanism as bracketed address notation.
+Admission resolves `[id]` against the local tape and appends the full
+address as a typed block part. The text token and the graph edge are one
+relation in two representations: the client opens a token only when its
+content also contains one unambiguous typed target, while the parent
+derivation includes that target's closure. A token without that typed edge
+remains text, so stale or ambiguous notation never becomes a dead link. A
+compact summary containing bracketed addresses for its key records makes
+the cut lossless-by-reference (the summary is an index page). The short
+form never crosses federation — prefix uniqueness is one tape's fact, so
+a peer receives the full address. Notation and displayed prefix length are
+client policy; only the full address and typed edge are durable semantics.
 
 The address space is therefore a Merkle GRAPH, never a numeric line.
 There is no successor address, offset or pointer arithmetic to recover:
 navigation follows typed block edges, and an address can only name the
-value whose checksum it is. `put` authors those edges directly. A tree
-put names resolved leaves and carries them as parents; replacing that
+value whose checksum it is. `load` returns `{ loaded, kind, parents }`
+before the content, so the model reads those edges directly; `grep` of a
+full address is the reverse walk without a second instruction (an index
+may accelerate it, never change its answer). `put` authors edges
+directly. A json tree value names resolved leaves and carries them as
+parents; replacing that
 root under a binding is a COMMIT — unchanged leaves and subtrees share
 their old addresses by construction, while every former root remains
 the history. Diff, ancestry and merge-base are graph programs over this
-medium, not new instructions. The same graph is what a citation exposes
-to the operator and what a cited compact summary preserves across the
-window cut. Thus the three idioms — documented answer, versioned library
-and lossless-by-reference compaction — are one consequence of addressed
+medium, not new instructions. The same graph backs inline address links
+and the typed edges retained by an indexed compact summary. Thus the three
+idioms — address-linked output, versioned library and
+lossless-by-reference compaction — are one consequence of addressed
 memory, not three features added beside it.
 
 ## 9. Economics
@@ -757,8 +775,9 @@ truncation stays the emergency it always was.
 
 The tape grows, and every medium is finite — so erasure exists, with a law.
 Content addressing makes the tape a logical entity over tiers: the reach of
-the **watermark** — `after`, the control registers, the queue — is the
-working set; everything outside it can move to cold storage, and what the
+the **watermark** — `after`, the control registers, the queue, plus an active
+called context's spawn boundary until it returns — is the working set;
+everything outside it can move to cold storage, and what the
 machine can never see again a finite medium may EVICT. **Erasure is lawful
 exactly when no future compile changes by a byte.** A cut needs no splice:
 an address is a checksum, never an offset, so the survivors' scan order — a
@@ -773,6 +792,13 @@ descriptors standing as tombstones by construction. Eviction itself is
 never a machine operation: it is the medium's program, run by the monitor's
 policy (§13). Forgetting is unrepresentable within the visible machine;
 distance and erasure live behind its watermark.
+
+A typed reference visible at that watermark extends the working set to its
+target and typed-reference closure, including an indexed summary's records
+and a queued input's attachments, without following trace leads behind the
+cut. A textual address with no typed edge retains nothing. A missing target
+therefore remains an honest tombstone, while a compact summary's typed edges
+keep its indexed records on the live tier by construction.
 
 ## 10. Five Invariants — By Construction
 
@@ -801,7 +827,7 @@ free.
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the referential closure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape notations `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
-| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing) · **put** (write a value: composable text, a whole tree manifest and typed block references become one quiet stored data record with model provenance; the result names its address; store at an address exists for no one) · **grep** (read by content: plain case-insensitive text, newest first, the whole tape; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
+| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context, led by its full address, kind and parents; applies nothing, restores nothing) · **put** (write a value: composable text, arbitrary json and typed block references become one quiet stored data record with model provenance; a tree is the frozen `{ tree: ... }` json convention; the result names its address; store at an address exists for no one) · **grep** (read by content: plain case-insensitive text, newest first, the whole tape; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
 | registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also referenced as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 
@@ -823,8 +849,8 @@ not as claims. Each is a one-line check; together they are the machine.
    operation; the attempt does not compile or does not exist in the API.
 2. **Refold bit-for-bit** — erase all materializations, fold the one tape: the
    same tip, terminal and queue — deep-equal, not "similar".
-3. **Compilation is byte-identical** — the same tip and registers compile to a
-   byte-equal context, twice.
+3. **Compilation is byte-identical** — the same tape, tip, registers and
+   installed context projection compile to a byte-equal context, twice.
 4. **One writer** — trap handlers receive read access only; the architecture
    wall rejects the import of the writing port everywhere but the step and the
    ports.
@@ -839,7 +865,8 @@ not as claims. Each is a one-line check; together they are the machine.
    the same record; second framings of durable bytes do not exist.
 9. **Erasure is invisible** — prune a tape behind the watermark: every
    future compile is byte-identical, the fold's facts are unchanged, and the
-   readers stay total over the holes.
+   readers stay total over the holes; every visible typed-reference closure
+   survives without retaining the trace leads behind the cut.
 
 ## 13. The Monitor — the Next Layer, Not the Machine
 
@@ -852,9 +879,11 @@ the medium's compaction behind the watermark, run on the monitor's
 budget, never by the machine's own hand.
 
 **The first service stands: `switch`** — an extracode configured by the
-composition, zero atoms added. A process is a register image, the pair
-(system, after); the image lives as a stored data record (`{ process:
-{ system, after, mail? } }` — a convention like the tree manifest), so the
+composition, zero atoms added. A process is a register image: system and
+after, plus the stable spawn address that identifies a called context
+independently of its movable visibility cursor. The image lives as a stored
+data record (`{ process: { system, after, spawn?, mail? } }` — an additive
+convention like the tree manifest; old images derive spawn from after), so the
 monitor's state derives from the tape and survives power-off. Switch saves
 the caller's image, writes the target's — a fresh context starts its
 window at the very call ({system}), a saved one restores verbatim ({to}) —
@@ -905,24 +934,21 @@ end-of-task, 1964)** — a CALLED context's idle returns. The processor gains
 one seam, not an atom: a configured idle hook the loop consults when it
 finds no pending work — the classical exit routine that runs when a program falls
 off its end. The monitor's program derives everything from the tape: the
-discriminator is the spawn road (`after` naming a switch call means this
-context was spawned to serve it — a restored image keeps its spawn
-`after`, so the law follows the context through any number of yields,
-while a base context idles freely); the return frame is the spawn
+discriminator is the spawn road (the boundary fold derives the current
+spawn, and new images store it independently of `after`, so compaction
+cannot erase context identity, while a base context idles freely); the return frame is the spawn
 handoff's own `saved` field, never the `caller` register (the shared
 namespace lawfully moves under nesting — the ping-pong rebind). The fire
 saves the idling image, restores the caller's frame, binds `caller` and
-`returned`, and delivers a machine-provenance input: a short excerpt of
-the last words — the window carries the whole guest segment, so the
-input is the activation, not the report — naming the frame it filed
+`returned`, and delivers a machine-provenance input carrying the called
+context's complete last output as its return value — never its internal
+trajectory — and naming the frame it filed
 (`idled`) and the one it consumed (`restored`), the way a switch result
 names `saved` and `switched`: the chain names every frame the monitor
-moves, so the standing images stay a derivation off the tape. The
-excerpt marks itself — an ellipsis at the cut, the note saying the full
-text stands in the caller's window — because a live model read an
-unmarked clip torn mid-sentence as a truncated report and re-entered
-the context to "finish" an output its own window already held whole;
-the same tape showed a restored context, handed "the new context's
+moves, so the standing images stay a derivation off the tape. The return
+input is the boundary value: the global chain keeps every called record for
+audit, while the caller's compile selects only its own segments and this
+explicit crossing. The same tape showed a restored context, handed "the new context's
 first sight" with no new input, re-emit its whole settled report — so
 the switch result's note states the two roads apart: a spawn is a
 first sight, a restore is a resumption. Unwinding pops frame by frame
@@ -976,8 +1002,9 @@ restored context's first sight). The lens itself is the eye's own —
 X11's verdict, mechanism apart from policy: which view stands open is
 the operator's arrangement, never a record. And THE SIGHT: what a
 context sees when it next runs is served at the endpoint by the one
-compiler (§12.3) — the register file's own context bare, a saved
-image's over the same chain by its record — never approximated by a
+compiler (§12.3) with the same address projection production installs —
+the register file's current context bare, a saved image's context by its
+stable spawn address — never approximated by a
 client, because a glass approximation would be a second truth. The
 processes row, the boundary seam and the sight are one family: the
 window list, the job name on the line, and the debugger's memory view
@@ -1017,9 +1044,11 @@ as a machine operation: derive the working set — the control registers with th
 stored closure (the walk descends through data records alone, so a
 pinned chain block keeps its bytes without resurrecting the trace), the
 window from the tip to the watermark with its drawn inputs, the queue's own
-words — and copy the survivors onto a FRESH medium as a subsequence of
+words, and an active called segment back through its spawn boundary and
+caller frame (compaction moves visibility, never restorable identity) — and copy the survivors onto a FRESH medium as a subsequence of
 the tape's order, proving §12.9 before the medium believes it: the
-fold's facts must deep-equal and the compile must return byte-identical,
+fold's facts must deep-equal and both the bare and context-projected compile
+must return byte-identical,
 or the program refuses and nothing is swapped — unlawful erasure is
 unconstructible through this road, and the source is never written. The
 old log stands aside whole as cold storage (Atlas's drum beside the

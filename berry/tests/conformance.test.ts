@@ -1103,6 +1103,22 @@ test("the address column — every compiled message wears its record's short id,
   assert.match(String(results[0]), new RegExp(short))
 })
 
+test("load exposes the graph it read — full parents beside the kind and content", async () => {
+  const leaf = draftOf({ kind: "data", content: [{ kind: "text", text: "evidence" }] }, "world")
+  const root = draftOf({ kind: "data", content: [{ kind: "text", text: "report" }, { kind: "block", block: idOf(leaf) }] }, "world")
+  const { tape, processor, port } = fixture([trap("load", { name: (idOf(root) as string).slice(7, 19) }), say("walked")])
+  port.commit([leaf, root])
+  port.deliver("inspect")
+  await processor.drain()
+  const loaded = [...tape.scan()]
+    .map((address) => processor.read(address))
+    .find((block) => block?.body.kind === "result" && block.body.content.some((part) => part.kind === "json" && JSON.stringify(part.value).includes('"loaded"')))
+  assert.ok(loaded !== undefined && loaded.body.kind === "result")
+  const json = loaded.body.content.find((part) => part.kind === "json")
+  assert.ok(json?.kind === "json")
+  assert.deepEqual(json.value, { loaded: idOf(root) as string, kind: "data", parents: [idOf(leaf) as string] })
+})
+
 test("put authors a tree — the manifest convention verbatim, the path walks it, and a rebind is a commit", async () => {
   const one = draftOf({ kind: "data", content: [{ kind: "text", text: "the first routine" }] }, "world")
   const two = draftOf({ kind: "data", content: [{ kind: "text", text: "the second routine" }] }, "model")
@@ -1111,7 +1127,7 @@ test("put authors a tree — the manifest convention verbatim, the path walks it
     trap("put", { content: "the second routine" }),
     say("stored"),
     // the tree names one value by its SHORT address, one by a bound name
-    trap("put", { tree: { "a.md": shortOne, "b.md": "second" } }),
+    trap("put", { json: { tree: { "a.md": shortOne, "b.md": "second" } } }),
     say("a library"),
     trap("load", { name: "lib/a.md" }),
     say("read through the tree"),
@@ -1144,4 +1160,57 @@ test("put authors a tree — the manifest convention verbatim, the path walks it
   await processor.drain()
   const results = resultsOf(processor, tape)
   assert.match(String(results[results.length - 1]), /the first routine/) // lib\/a.md walked
+})
+
+test("put writes general structured values — json is arbitrary and blocks alone carry its graph", async () => {
+  const source = draftOf({ kind: "data", content: [{ kind: "text", text: "the source" }] }, "world")
+  const short = (idOf(source) as string).slice(7, 19)
+  const { tape, processor, port } = fixture([trap("put", { json: { queue: ["first", 2], settled: false }, blocks: [short] }), say("stored")])
+  port.commit([source])
+  port.deliver("write structure")
+  await processor.drain()
+  const stored = [...tape.scan()]
+    .map((address) => processor.read(address))
+    .find((block) => block?.body.kind === "data" && block.provenance === "model")
+  assert.ok(stored !== undefined && stored.body.kind === "data")
+  assert.deepEqual(stored.body.content, [
+    { kind: "json", value: { queue: ["first", 2], settled: false } },
+    { kind: "block", block: idOf(source) },
+  ])
+  assert.ok(stored.parents.includes(idOf(source)))
+})
+
+test("a bracketed address materializes one typed edge for closure and retention", async () => {
+  const leaf = draftOf({ kind: "data", content: [{ kind: "text", text: "raw evidence" }] }, "world")
+  const source = draftOf(
+    { kind: "data", content: [{ kind: "text", text: "audited report" }, { kind: "block", block: idOf(leaf) }] },
+    "world",
+  )
+  const short = (idOf(source) as string).slice(7, 19)
+  const { tape, processor, port } = fixture([say(`revenue grew [${short}]`)])
+  port.commit([leaf, source])
+  port.deliver("answer with evidence")
+  await processor.drain()
+  const state = processor.state()
+  const output = processor.read(state.chain.tip as Hash)
+  assert.ok(output !== undefined && output.body.kind === "output")
+  assert.deepEqual(output.body.completion.content, [
+    { kind: "text", text: `revenue grew [${short}]` },
+    { kind: "block", block: idOf(source) },
+  ])
+  assert.ok(output.parents.includes(idOf(source)))
+  assert.ok(reach(processor.read, output.id).has(idOf(leaf)))
+  const keep = workingSet(processor.read, state.chain, {})
+  assert.ok(keep.has(idOf(source)) && keep.has(idOf(leaf)))
+})
+
+test("bracketed notation without a standing target remains text and creates no graph edge", async () => {
+  const missing = `sha256:${"f".repeat(64)}`
+  const { processor, port } = fixture([say(`no target [${missing}]`)])
+  port.deliver("write unresolved notation")
+  await processor.drain()
+  const output = processor.read(processor.state().chain.tip as Hash)
+  assert.ok(output !== undefined && output.body.kind === "output")
+  assert.deepEqual(output.body.completion.content, [{ kind: "text", text: `no target [${missing}]` }])
+  assert.equal(output.parents.includes(missing as Hash), false)
 })

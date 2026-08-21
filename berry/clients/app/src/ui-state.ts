@@ -32,9 +32,8 @@ export type PaneJson =
    * eye's caption. A dead key renders an empty thread; the arrangement
    * stands. */
   | Readonly<{ kind: "context"; key: string; label: string }>
-  /** THE RECORD PANE: a citation followed — `address` is what the prose
-   * wrote (full or short; the endpoint resolves). A pruned or ambiguous
-   * address renders a stated miss; the arrangement stands. */
+  /** THE RECORD PANE: persisted state carries the canonical full address.
+   * Abbreviations are tape-local display policy and never durable UI state. */
   | Readonly<{ kind: "record"; address: string }>
 
 export type UiState = Readonly<{
@@ -101,7 +100,7 @@ const readPane = (raw: unknown): PaneJson | null => {
   }
   if (value["kind"] === "record") {
     const address = value["address"]
-    if (typeof address !== "string" || !/^(sha256:)?[0-9a-fA-F]{8,64}$/.test(address)) return null
+    if (typeof address !== "string" || !/^sha256:[0-9a-f]{64}$/.test(address)) return null
     return { kind: "record", address }
   }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null

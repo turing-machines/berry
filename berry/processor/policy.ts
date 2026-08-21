@@ -1,4 +1,4 @@
-import type { Json } from "../tape/hash.ts"
+import type { Hash, Json } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Chain } from "./chain.ts"
@@ -27,7 +27,19 @@ import type { Registers, RegisterWrite } from "./registers.ts"
  * returns one commit's worth of drafts and register writes; undefined
  * is true idle. The machine knows nothing of its reasons. */
 export type IdleAct = Readonly<{ appends: readonly Draft[]; writes?: readonly RegisterWrite[] }>
-export type IdleHook = (view: Readonly<{ read: BlockReader; chain: Chain; registers: Registers }>) => IdleAct | undefined | Promise<IdleAct | undefined>
+export type MachineView = Readonly<{
+  read: BlockReader
+  chain: Chain
+  registers: Registers
+}>
+
+export type IdleHook = (view: MachineView) => IdleAct | undefined | Promise<IdleAct | undefined>
+
+/** A monitor-installed context projection: the processor still compiles
+ * the one chain, while the program above it selects which recorded
+ * addresses belong to the current context. Undefined keeps the bare
+ * processor's contiguous-window semantics. */
+export type WindowSelector = (view: MachineView) => ReadonlySet<Hash> | undefined
 
 /** Several idle hooks, one seam: the first that rules the idle
  * unearned acts; its commit changes what the next look derives, so the
@@ -55,6 +67,8 @@ export type Policy = Readonly<{
   budget?: number
   /** The idle act — the monitor's, the world's, or none. */
   idle?: IdleHook
+  /** The current context's records — monitor policy, never a core atom. */
+  window?: WindowSelector
   telemetry?: Telemetry
   /** The carrier backoff's floor (the legacy failure ladder's redo rung):
    * doubles to a cap, resets on a served cycle (default 1000 ms). */

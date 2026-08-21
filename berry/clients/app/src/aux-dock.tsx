@@ -29,7 +29,7 @@ export const AuxDock = ({
   onSight,
   onContext,
   onMedia,
-  onCite,
+  onOpenRecord,
 }: {
   content: PaneJson
   machine: MachineHandle
@@ -44,8 +44,8 @@ export const AuxDock = ({
   onContext?: (key: string, label: string) => void
   /** media out of a thread: different content takes the slot */
   onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
-  /** follow a citation — the record pane takes the slot */
-  onCite?: (id: string) => void
+  /** Open an address target in the record pane. */
+  onOpenRecord?: (address: string) => void
 }) => {
   const entries = useMemo(
     () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, machine.api.payloadUrl) : []),
@@ -76,7 +76,7 @@ export const AuxDock = ({
             </Text>
           ) : content.kind === "record" ? (
             <Text style={styles.meta} numberOfLines={1}>
-              record — a citation followed
+              record — address target
             </Text>
           ) : entry !== undefined ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -96,10 +96,10 @@ export const AuxDock = ({
           holdKey={content.key}
           onContext={onContext ?? (() => undefined)}
           onOpen={onMedia ?? (() => undefined)}
-          onCite={onCite ?? (() => undefined)}
+          onOpenRecord={onOpenRecord ?? (() => undefined)}
         />
       ) : content.kind === "record" ? (
-        <RecordPane machine={machine} address={content.address} onCite={onCite ?? (() => undefined)} />
+        <RecordPane machine={machine} address={content.address} onOpenRecord={onOpenRecord ?? (() => undefined)} />
       ) : entry === undefined ? (
         <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} />
       ) : (

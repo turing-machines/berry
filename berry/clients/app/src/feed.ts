@@ -15,10 +15,8 @@ import { recordOf } from "./record.ts"
 export type BubbleSegment =
   | Readonly<{ kind: "text"; text: string }>
   | (Readonly<{ kind: "media" }> & MediaRef)
-  /** A CITATION — the model quoted a record by its id, the very notation
-   * the machine stamps on the window; inline in the flow, the glass
-   * follows it to the record. */
-  | Readonly<{ kind: "cite"; id: string }>
+  /** A bracketed notation with a canonical typed target. */
+  | Readonly<{ kind: "address"; address: string; notation: string }>
 
 /** Every item carries the context it ran under — the view filter's key
  * (the spawn call's address, or "base"), folded from the page's
@@ -104,38 +102,49 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha25
  * names the stored file the /file endpoint serves as it is now (a live
  * model wrote ![frame](disk/workspace/frame_01.png) and the paths
  * were true — the mechanism grew onto the prior's road). */
-/** The citation notation in prose — `[<hex>]`, the id form the machine
- * stamps on the window's messages: eight hex the floor, the digest the
- * ceiling. Inline, at its own place in the flow. */
-const PROSE_CITE = /\[([0-9a-fA-F]{8,64})\]/g
+/** Bracketed address notation: eight digest hex is the floor; a full
+ * `sha256:` address is the durable form. */
+const BRACKETED_ADDRESS = /\[((?:sha256:)?[0-9a-fA-F]{8,64})\]/g
+const ADDRESS_COLUMN_ECHO = /^\[[0-9a-fA-F]{12}\](?:\r?\n|[ \t])?/
+const withoutAddressColumnEcho = (text: string): string => text.replace(ADDRESS_COLUMN_ECHO, "")
 
-const proseSegments = (text: string, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
+const targetOfNotation = (notation: string, typedTargets: readonly string[]): string | undefined => {
+  const digest = notation.replace(/^sha256:/i, "").toLowerCase()
+  const matches = typedTargets.filter((address) => address.replace(/^sha256:/, "").toLowerCase().startsWith(digest))
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTargets: readonly string[]): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const pushText = (piece: string): void => {
     const held = piece.replace(/^\n+|\n+$/g, "")
     if (held === "") return
     let at = 0
-    for (const met of held.matchAll(PROSE_CITE)) {
-      const before = held.slice(at, met.index)
+    for (const match of held.matchAll(BRACKETED_ADDRESS)) {
+      const before = held.slice(at, match.index)
+      const notation = (match[1] as string).toLowerCase()
+      const address = targetOfNotation(notation, typedTargets)
+      if (address === undefined) continue
       if (before !== "") out.push({ kind: "text", text: before })
-      out.push({ kind: "cite", id: (met[1] as string).toLowerCase() })
-      at = met.index + met[0].length
+      out.push({ kind: "address", address, notation })
+      at = match.index + match[0].length
     }
     const tail = held.slice(at)
     if (tail !== "") out.push({ kind: "text", text: tail })
   }
+  const normalized = withoutAddressColumnEcho(text)
   let at = 0
-  for (const match of text.matchAll(PROSE_MEDIA)) {
+  for (const match of normalized.matchAll(PROSE_MEDIA)) {
     const target = match[2] ?? match[0]
     const block = target.startsWith("disk/") ? target : served.get(target)
     if (block === undefined) continue
-    pushText(text.slice(at, match.index))
+    pushText(normalized.slice(at, match.index))
     const written = match[1]
     const name = written !== undefined && written !== "" ? written : target.startsWith("disk/") ? target.split("/").pop() : undefined
     out.push({ kind: "media", block, ...(name === undefined ? {} : { name }) })
     at = match.index + match[0].length
   }
-  pushText(text.slice(at))
+  pushText(normalized.slice(at))
   return out
 }
 
@@ -143,10 +152,33 @@ const proseSegments = (text: string, served: ReadonlyMap<string, string>): reado
  * addresses, a typed block part IS a media segment where it stands. */
 const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
+  const typedTargets = [...new Set(content.flatMap((part) => (part.kind === "block" ? [part.block] : [])))]
+  const inlineTargets = new Set<string>()
   for (const part of content) {
-    if (part.kind === "text") out.push(...proseSegments(part.text, served))
+    if (part.kind !== "text") continue
+    for (const match of withoutAddressColumnEcho(part.text).matchAll(BRACKETED_ADDRESS)) {
+      const notation = match[1]
+      if (notation === undefined) continue
+      const target = targetOfNotation(notation, typedTargets)
+      if (target !== undefined) inlineTargets.add(target)
+    }
+  }
+  const drawn = new Set<string>()
+  for (const part of content) {
+    if (part.kind === "text") out.push(...textSegments(part.text, served, typedTargets))
     else if (part.kind === "json") out.push({ kind: "text", text: proseOfJson(part.value) })
-    else if (!out.some((held) => held.kind === "media" && held.block === part.block)) out.push({ kind: "media", block: part.block })
+    else {
+      const media = served.get(part.block)
+      if (media !== undefined && !drawn.has(media)) {
+        drawn.add(media)
+        out.push({ kind: "media", block: media })
+        continue
+      }
+      if (!inlineTargets.has(part.block) && !drawn.has(part.block)) {
+        drawn.add(part.block)
+        out.push({ kind: "address", address: part.block, notation: part.block.replace(/^sha256:/, "").slice(0, 12) })
+      }
+    }
   }
   return out
 }

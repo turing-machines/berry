@@ -36,6 +36,7 @@ import type { State } from "./state.ts"
 export type Datapath = Readonly<{
   read: BlockReader
   state: () => State
+  window: (state: State) => ReadonlySet<Hash> | undefined
   runnable: (state: State) => boolean
   step: (state: State) => Promise<void>
   commit: (drafts: readonly Draft[], expect?: Readonly<{ tip: Hash | undefined }>) => readonly Block[]
@@ -86,7 +87,10 @@ export class Loop {
   private truncateWindow(state: State): boolean {
     // the window IS the compiler's walk: the watchdog commits on a chain
     // block the next compile will meet — never on material the walk skips
-    const walk = [...walkWindow(this.datapath.read, state.chain.tip, state.registers.after)].map((frame) => frame.block.id)
+    const selected = this.datapath.window(state)
+    const walk = [...walkWindow(this.datapath.read, state.chain.tip, state.registers.after)]
+      .filter((frame) => selected === undefined || selected.has(frame.block.id))
+      .map((frame) => frame.block.id)
     const half = walk[Math.floor(walk.length / 2)]
     if (half === undefined) return false // an empty walk: irreducible, the caller backs off
     this.preempt(state, "context_overflow", {

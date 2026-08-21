@@ -15,7 +15,7 @@ import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
-import { VISION_LIMIT_BYTES, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
+import { VISION_LIMIT_BYTES, foldStream, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
 import { INSTRUCTION_TOOLS } from "../processor/instructions.ts"
 import { ChatModel } from "../adapters/chat-model.ts"
 import type { StreamEvent } from "../model/model.ts"
@@ -294,6 +294,22 @@ test("the model streams — ONE road: the watch hears the deltas and the reasoni
   )
   // the transient, in arrival order: the start (the request left), words, the sign of life, the end — never a record of its own
   assert.deepEqual(heard, [{ kind: "start" }, { kind: "delta", text: "Hel" }, { kind: "delta", text: "lo" }, { kind: "reasoning", chars: 3 }, { kind: "done" }])
+})
+
+test("a split address-column echo reaches neither the transient nor the folded completion", async () => {
+  const chunks: Json[] = [
+    { choices: [{ index: 0, delta: { content: "[01aae" }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: { content: "2c46667]" }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: { content: "I have everything" }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+  ]
+  const stream = async function* (): AsyncIterable<Json> {
+    for (const chunk of chunks) yield chunk
+  }
+  const heard: StreamEvent[] = []
+  const folded = await foldStream(stream(), (event) => heard.push(event))
+  assert.deepEqual(heard, [{ kind: "delta", text: "I have everything" }])
+  assert.deepEqual(readCompletion(folded.payload).content, [{ kind: "text", text: "I have everything" }])
 })
 
 test("a stream torn after its first event is the carrier's fault whole — the pass throws, the watch hears the cut, nothing is spliced", async () => {
@@ -784,4 +800,19 @@ test("the address column rides the wire — one leading [id] line per stamped me
   // id-line is mimicry, stripped by the reader before it reaches the tape
   const echoed = readCompletion(vendorSays({ content: "[aabbccddeeff]\nmy answer" }, "stop"))
   assert.deepEqual(echoed.content, [{ kind: "text", text: "my answer" }])
+  const joined = readCompletion(vendorSays({ content: "[aabbccddeeff]my answer" }, "stop"))
+  assert.deepEqual(joined.content, [{ kind: "text", text: "my answer" }])
+  // A bracketed address inside text is not a mimicked address-column line;
+  // the matching typed block reference does not duplicate on the wire.
+  const target = `sha256:aabbccddeeff${"1".repeat(52)}`
+  const referenced = wireMessages({
+    system: [],
+    messages: [{ role: "assistant", content: [{ kind: "text", text: "[aabbccddeeff] supports this" }, { kind: "block", block: target }] }],
+  } as never)
+  assert.equal(referenced[0]?.["content"], "[aabbccddeeff] supports this")
+  const leading = readCompletion(vendorSays({ content: "[aabbccddeeff] supports this" }, "stop"))
+  assert.deepEqual(leading.content, [{ kind: "text", text: "supports this" }])
+  const full = `sha256:aabbccddeeff${"1".repeat(52)}`
+  const explicit = readCompletion(vendorSays({ content: `[${full}] supports this` }, "stop"))
+  assert.deepEqual(explicit.content, [{ kind: "text", text: `[${full}] supports this` }])
 })

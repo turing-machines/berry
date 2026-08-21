@@ -371,6 +371,8 @@ test("the return program for a machine's message — a turn a peer woke that idl
     // — and never delivers; its partition names the frame
     const frameBytes = new Uint8Array([0xff, 0xd8, 0x00, 0x02])
     const frame = draftOf({ kind: "bytes", blob: addressOf(frameBytes), mediaType: "image/jpeg", size: frameBytes.length }, "world")
+    const evidence = draftOf({ kind: "data", content: [{ kind: "text", text: "six rows of seven" }] }, "world")
+    const evidenceShort = (idOf(evidence) as string).slice(7, 19)
     const treeRecord = (entries: Readonly<{ [name: string]: string }>) =>
       draftOf(
         { kind: "data", content: [{ kind: "json", value: { tree: entries } }, ...Object.values(entries).map((block) => ({ kind: "block" as const, block: block as never }))] },
@@ -384,14 +386,14 @@ test("the return program for a machine's message — a turn a peer woke that idl
     // the model writes the frame by the hash a program printed — its
     // PAYLOAD key, not the descriptor's address — as a live model did
     const far = await machine(
-      [say(`42 — and here is the frame: ${addressOf(frameBytes)}`)],
+      [say(`42 [${evidenceShort}] — and here is the frame: ${addressOf(frameBytes)}`)],
       () => TRAP_TABLE,
       [near.name],
       ({ bytes }) => peerReply({ identity: farIdentity, roster: () => farRoster, bytes }),
     )
     closeFar = far.close
     far.bytes.write(frameBytes)
-    far.port.commit([frame, workspace, disk])
+    far.port.commit([evidence, frame, workspace, disk])
     far.processor.writeRegisters([{ name: "disk", block: idOf(disk) }])
     // the near machine asks by deliver and idles; when the return arrives
     // it relays to its operator — and THAT halt must not return again
@@ -417,9 +419,13 @@ test("the return program for a machine's message — a turn a peer woke that idl
     assert.ok(answer !== undefined && answer.body.kind === "input")
     assert.equal(senderOf(answer.body as never), farIdentity.name)
     assert.equal(inReplyToOf(answer.body as never), askedId) // the return names the message it answers
-    assert.match(JSON.stringify(answer.body.content), /42 — and here is the frame/)
+    assert.match(JSON.stringify(answer.body.content), /42 \[[0-9a-f]{12}\] — and here is the frame/)
     // the address the halt written rides as a block, named by the far partition
     assert.ok(answer.body.content.some((part) => part.kind === "block" && part.block === (idOf(frame) as string)))
+    // The abbreviated address crossed as its canonical typed edge; the target
+    // closure committed under the same address on the receiving machine.
+    assert.ok(answer.body.content.some((part) => part.kind === "block" && part.block === (idOf(evidence) as string)))
+    assert.ok(nearMachine.processor.read(idOf(evidence)) !== undefined)
     assert.deepEqual(nearMachine.placed.map((held) => held.name), ["uploads/frame_01.jpg"])
     assert.ok(nearMachine.bytes.has(addressOf(frameBytes)))
     // the act stands on the far chain: the machine's own output, naming

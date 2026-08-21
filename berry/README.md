@@ -194,21 +194,29 @@ npm run arch         # the dependency rules as one executable fact (runs before 
 The client also runs per platform: `cd clients/app && npx expo start`
 (web, iOS, Android from one codebase).
 
-## Addressed documents
+## Address references
 
 The model's window is addressed memory: each message carries a short
-record id. An answer may cite that immutable source inline as `[id]`; the
-client turns the notation into a link and opens the cited root and its
-typed references beside the document. Short ids are local reading sugar;
-closures and peer messages carry full `sha256:` addresses.
+record id. A bracketed address such as `[id]` remains text while the
+processor appends its resolved target as a typed block edge. The client
+renders the token as a link only when that typed edge is present, and opens
+the canonical target root beside the document. Untyped, stale or ambiguous
+notation remains text.
+The edge includes the target closure in the live working set while the
+referencing record is visible. Provenance records who admitted a value,
+not whether it is true. Short ids are local reading sugar; closures and
+peer messages carry full `sha256:` addresses.
 
 The same edges make model-authored values persistent structures. `put`
-composes text, a whole tree manifest and typed block references; binding a
-tree root names a library, and putting a changed root then rebinding it is
-a commit. Unchanged leaves retain their addresses, and old roots retain the
-history. A compact summary uses the same notation as an index page: cite
-the decisions, sources and reports that must remain one `load` away after
-the older window leaves sight.
+composes text, arbitrary JSON and typed block references; `{ tree: ... }`
+is one frozen JSON convention rather than a special write operation.
+Binding a tree root names a library, and putting a changed root then
+rebinding it is a commit. Unchanged leaves retain their addresses, and old
+roots retain the history. `load` returns the root's full parents before its
+content, so forward graph navigation is direct; `grep` by a full address is
+the reverse walk. A compact summary uses the same notation as an index
+page: include bracketed addresses for the decisions, inputs and reports
+that must remain one `load` away after the older window leaves sight.
 
 `BERRY_MODEL` picks the catalog model (a `vendor/model` notation rides
 OpenRouter ad hoc); `BERRY_DIR` places the tape; `BERRY_BIND=0.0.0.0`

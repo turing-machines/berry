@@ -4,7 +4,7 @@ import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Block, Body, Content, Draft, Part } from "../tape/block.ts"
-import { TRACE_KINDS, draftOf, idOf, manifestOf, recordOfContent, textOfBody } from "../tape/block.ts"
+import { TRACE_KINDS, blockAddressesOf, draftOf, idOf, manifestOf, recordOfContent, textOfBody } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import type { Signature } from "../tape/sign.ts"
 import { isKeyName, preimageOf, signedDraft } from "../tape/sign.ts"
@@ -521,7 +521,7 @@ export const rosterRemounting = (handler: Handler, roster: () => Roster): Handle
  * output that is not a model's trap. */
 const isBoundary = (block: Block): boolean => block.body.kind === "output" && block.body.completion.stop !== "trap"
 
-const ADDRESS_IN_PROSE = /sha256:[0-9a-f]{64}/g
+const FULL_ADDRESS_IN_TEXT = /sha256:[0-9a-f]{64}/g
 
 /**
  * THE RETURN PROGRAM FOR A MACHINE'S MESSAGE (§8, §13's pending work along the
@@ -529,8 +529,9 @@ const ADDRESS_IN_PROSE = /sha256:[0-9a-f]{64}/g
  * woke and that IDLES — a halt, no deliver to that peer — is returned to
  * it by the machine: the halt's words travel as that peer's input,
  * leading with `{ peer, inReplyTo: <the message it answers> }`, every
- * address the words write attached as a block (named by the
- * partition). The class this kills was measured live twice on one
+ * typed reference attached by its full address (named by the partition),
+ * with full addresses in older prose still tolerated. The class this
+ * kills was measured live twice on one
  * afternoon: a model answered a machine's question with a halt to its
  * own operator, and the asker waited forever — the very class the
  * monitor's return program kills for a called context (a model that
@@ -569,14 +570,17 @@ export const peerReply = (deps: PeerDeps): IdleHook => {
     }
     const outstanding = [...asked].filter(([peer]) => !answered.has(peer))
     if (outstanding.length === 0) return undefined
-    // the idle turn's words, and every address they write — attached as blocks
+    // The idle turn's words and their typed references travel together.
+    // Full addresses in older text remain tolerated. New abbreviated address
+    // references need no expansion here because admission already appended
+    // the full typed edge. Thus no tape-local prefix crosses federation.
     const text = textOfBody(halt.body)
-    const written = [...new Set(text.match(ADDRESS_IN_PROSE) ?? [])].filter((address) => {
+    const addresses = [...new Set([...(text.match(FULL_ADDRESS_IN_TEXT) ?? []), ...blockAddressesOf(halt.body.completion.content)])].filter((address) => {
       const block = read(address as Hash)
       if (block !== undefined) return !TRACE_KINDS.includes(block.body.kind)
       return inDisk(read, registers, address as Hash) !== undefined // a payload's key the partition names
     })
-    const attachments = attachmentsOf({ read, registers }, written)
+    const attachments = attachmentsOf({ read, registers }, addresses)
     const blocks: Attachments = "refused" in attachments ? { blocks: [], names: {} } : attachments
     const replied: { to: string; over: string; input?: string; fault?: string }[] = []
     for (const [peer, message] of outstanding) {

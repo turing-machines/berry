@@ -1,44 +1,41 @@
 import { useEffect, useState } from "react"
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WireDraft } from "../../../server/wire.ts"
+import { FaultError } from "./api.ts"
 import type { MachineHandle } from "./use-machine.ts"
 import { color, font } from "./theme.ts"
 
-/**
- * THE RECORD PANE — a citation followed: the glass fetches the cited
- * record's closure (the endpoint resolves the model's own short
- * notation, so the pane takes exactly what the prose wrote) and shows
- * the ROOT record verbatim — its kind, its provenance, its parts. A
- * typed block part is itself a citation, tappable, so the reader walks
- * the graph the very way the model does: by reference, never by copy.
- */
-export const RecordPane = ({ machine, address, onCite }: { machine: MachineHandle; address: string; onCite: (id: string) => void }) => {
+/** The record pane resolves an address, reads its closure, and renders the
+ * root record. Typed block parts open their target records. */
+export const RecordPane = ({ machine, address, onOpenRecord }: { machine: MachineHandle; address: string; onOpenRecord: (address: string) => void }) => {
   const [root, setRoot] = useState<WireDraft>()
-  const [miss, setMiss] = useState<string>()
+  const [errorMessage, setErrorMessage] = useState<string>()
   useEffect(() => {
     let stale = false
+    setRoot(undefined)
+    setErrorMessage(undefined)
     machine.api
       .closure(address)
       .then((records) => {
         if (stale) return
         const held = records[records.length - 1] // the closure ends at its root
         setRoot(held)
-        setMiss(held === undefined ? "the closure came back empty" : undefined)
+        setErrorMessage(held === undefined ? "closure response contains no root record" : undefined)
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (stale) return
         setRoot(undefined)
-        setMiss("no record answers this address — a short prefix may be ambiguous, or the record was pruned")
+        setErrorMessage(error instanceof FaultError ? error.message : "closure_request_failed")
       })
     return () => {
       stale = true
     }
   }, [machine.api, address])
 
-  if (miss !== undefined) {
+  if (errorMessage !== undefined) {
     return (
       <View style={styles.empty}>
-        <Text style={styles.missText}>{miss}</Text>
+        <Text style={styles.errorText}>{errorMessage}</Text>
       </View>
     )
   }
@@ -56,6 +53,7 @@ export const RecordPane = ({ machine, address, onCite }: { machine: MachineHandl
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
       <Text style={styles.caption}>{caption}</Text>
+      <Text style={styles.authority}>provenance records admission, not a truth verdict</Text>
       {body.kind === "bytes" ? (
         <Text style={styles.body}>
           {body.mediaType} · {body.size} bytes
@@ -71,8 +69,8 @@ export const RecordPane = ({ machine, address, onCite }: { machine: MachineHandl
               {JSON.stringify(part.value, null, 1)}
             </Text>
           ) : (
-            <Pressable key={at} accessibilityRole="link" onPress={() => onCite(part.block)}>
-              <Text style={styles.cite}>[{part.block.replace("sha256:", "").slice(0, 12)}]</Text>
+            <Pressable key={at} accessibilityRole="link" onPress={() => onOpenRecord(part.block)}>
+              <Text style={styles.addressLink}>[{part.block.replace("sha256:", "").slice(0, 12)}]</Text>
             </Pressable>
           ),
         )
@@ -85,9 +83,10 @@ const styles = StyleSheet.create({
   pane: { flex: 1 },
   inner: { paddingHorizontal: 14, paddingVertical: 10, gap: 6 },
   empty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 20 },
-  missText: { fontSize: 12, color: color.inkMuted, textAlign: "center" },
+  errorText: { fontSize: 12, color: color.inkMuted, textAlign: "center" },
   caption: { fontSize: 11, fontWeight: "600", color: color.inkSection, textTransform: "uppercase", letterSpacing: 0.5 },
+  authority: { fontSize: 10, color: color.inkMuted },
   body: { fontSize: 13, color: color.ink, lineHeight: 19 },
   json: { fontSize: 12, fontFamily: font.mono, color: color.inkSecondary },
-  cite: { fontSize: 13, fontFamily: font.mono, color: color.accent },
+  addressLink: { fontSize: 13, fontFamily: font.mono, color: color.accent },
 })

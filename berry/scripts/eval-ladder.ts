@@ -8,7 +8,7 @@ import { MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { Port } from "../world/port.ts"
-import { SEND_TOOL, SWITCH_TOOL, monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
+import { SEND_TOOL, SWITCH_TOOL, contextWindow, monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
 import { loadDotEnv } from "../infra/env.ts"
 import { readCatalog } from "../model/catalog.ts"
 import { assembleModel } from "../adapters/assemble.ts"
@@ -56,7 +56,7 @@ const fixture = (budget = BUDGET) => {
   const model = assembleModel(catalog, modelName, process.env, wires)
   // the production configuring: the idle hook beside the table — a called
   // context that drops its return tool call is returned by the monitor
-  const processor = new Processor(tape, model, TABLE, { budget, idle: monitorReturn })
+  const processor = new Processor(tape, model, TABLE, { budget, idle: monitorReturn, window: contextWindow })
   const port = new Port(processor)
   return { tape, processor, port }
 }

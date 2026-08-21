@@ -5,6 +5,7 @@ import { contentOfBody, draftOf, idOf, plainSegment, resultOf } from "../tape/bl
 import type { Handler, HandlerOutcome } from "./handler.ts"
 import { argsOf, faultOf, operandOf } from "./handler.ts"
 import { looksAbbreviated, resolve } from "./resolve.ts"
+import { materializeAddressReferences } from "./address-reference.ts"
 import { isControlRegister } from "./registers.ts"
 import { CLOSE } from "./chain.ts"
 
@@ -171,12 +172,20 @@ const load: Handler = ({ read, scan, registers, args }) => {
     // road, then gave up on showing it at all)
     return {
       content: [
-        { kind: "json", value: { loaded: target as string, kind: "bytes", mediaType: block.body.mediaType, size: block.body.size } },
+        {
+          kind: "json",
+          value: { loaded: target as string, kind: "bytes", parents: block.parents as unknown as Json, mediaType: block.body.mediaType, size: block.body.size },
+        },
         { kind: "block", block: target },
       ],
     }
   }
-  return { content: [{ kind: "json", value: { loaded: target as string, kind: block.body.kind } }, ...contentOfBody(block.body)] }
+  return {
+    content: [
+      { kind: "json", value: { loaded: target as string, kind: block.body.kind, parents: block.parents as unknown as Json } },
+      ...contentOfBody(block.body),
+    ],
+  }
 }
 
 /** put: write a VALUE — the medium's own write (append-returning-address)
@@ -188,28 +197,34 @@ const load: Handler = ({ read, scan, registers, args }) => {
  * the result commits before the appends, and a typed edge may only
  * point into the past. Store AT an address stays unrepresentable (§5).
  *
- * Three operands, composable: `content` (a text part), `tree` (the
- * frozen tree-manifest convention, authored whole: names to resolved
- * addresses, each value also a typed block part — so the model builds
- * its own libraries and documents as trees, and REBIND IS A COMMIT:
- * a new root shares its unchanged subtrees by construction, the old
- * roots stay as the history), and `blocks` (typed references riding the
- * value — the exposure law makes them parents, so the closure carries
- * what the note cites). */
+ * Three operands, composable: `content` (a text part), `json` (one
+ * structured part), and `blocks` (typed references riding the value —
+ * the exposure law makes them parents, so the closure carries their
+ * targets). A json `{ tree: {...} }` is the frozen tree convention:
+ * its targets resolve to full addresses and ride as typed parts. The
+ * general write stays general; a tree is one value shape, never an ISA
+ * special case. */
 const put: Handler = ({ read, scan, registers, args }) => {
   const input = argsOf(args)
-  const written = operandOf(args, "content")
-  const tree = input["tree"]
-  const refs = input["blocks"]
-  if (written === undefined && !isJsonRecord(tree)) {
+  const text = operandOf(args, "content")
+  const hasJson = Object.hasOwn(input, "json")
+  const json = input["json"]
+  const blocks = input["blocks"]
+  if (blocks !== undefined && !Array.isArray(blocks)) {
+    return faultOf("blocks_invalid", { expected: "blocks: an array of addresses, bound names, or paths" })
+  }
+  if (text === undefined && !hasJson && (!Array.isArray(blocks) || blocks.length === 0)) {
     return faultOf("content_missing", {
-      expected: 'put { content: "the value" } and/or { tree: { "name.md": "address or name" } } — a quiet stored record; the result names its address',
+      expected: 'put { content?: "text", json?: value, blocks?: ["address or name"] } — at least one value part; the result names its address',
     })
   }
   const parts: Content[number][] = []
-  const carried = new Map<string, Hash>()
-  if (written !== undefined) parts.push({ kind: "text", text: written })
-  if (isJsonRecord(tree)) {
+  const blockTargets = new Map<string, Hash>()
+  if (text !== undefined) parts.push({ kind: "text", text })
+  let jsonValue = json
+  if (hasJson && isJsonRecord(json) && Object.hasOwn(json, "tree")) {
+    const tree = json["tree"]
+    if (!isJsonRecord(tree)) return faultOf("tree_invalid", { expected: 'json.tree: { "plain-name": "address, bound name, or path" }' })
     const manifest: { [name: string]: string } = {}
     for (const [name, ref] of Object.entries(tree)) {
       if (!plainSegment(name)) {
@@ -223,28 +238,34 @@ const put: Handler = ({ read, scan, registers, args }) => {
         return nameUnknown(ref, `tree.${name}: an address (full or short), a bound name, or a path to a standing record`)
       }
       manifest[name] = target as string
-      carried.set(target as string, target)
+      blockTargets.set(target as string, target)
     }
-    parts.push({ kind: "json", value: { tree: manifest } })
+    jsonValue = { ...json, tree: manifest }
   }
-  if (Array.isArray(refs)) {
-    for (const ref of refs) {
-      if (typeof ref !== "string") return faultOf("blocks_invalid", { expected: "blocks: an array of addresses or bound names" })
-      const target = resolve(read, registers, ref, scan)
+  if (hasJson) parts.push({ kind: "json", value: jsonValue as Json })
+  if (Array.isArray(blocks)) {
+    for (const blockOperand of blocks) {
+      if (typeof blockOperand !== "string") return faultOf("blocks_invalid", { expected: "blocks: an array of addresses or bound names" })
+      const target = resolve(read, registers, blockOperand, scan)
       if (target === undefined || read(target) === undefined) {
-        return nameUnknown(ref, "blocks: an address (full or short), a bound name, or a path to a standing record")
+        return nameUnknown(blockOperand, "blocks: an address (full or short), a bound name, or a path to a standing record")
       }
-      carried.set(target as string, target)
+      blockTargets.set(target as string, target)
     }
   }
-  const draft = draftOf({ kind: "data", content: [...parts, ...[...carried.values()].map((block) => ({ kind: "block" as const, block }))] }, "model")
+  const content = materializeAddressReferences(
+    [...parts, ...[...blockTargets.values()].map((block) => ({ kind: "block" as const, block }))],
+    read,
+    scan,
+  )
+  const draft = draftOf({ kind: "data", content }, "model")
   return {
     content: [
       {
         kind: "json",
         value: {
           stored: idOf(draft) as string,
-          ...(written === undefined ? {} : { size: written.length }),
+          ...(text === undefined ? {} : { size: text.length }),
           note: "a quiet value — it activates nothing; bind a name to find it by name, grep finds it by text; a re-put under a moved name is a new version, and the old roots stay",
         },
       },
@@ -379,7 +400,7 @@ export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ descriptio
   },
   load: {
     description:
-      "Read a named or addressed block's content into this result. A path walks tree manifests: disk/system.md loads that leaf. Loading a bytes descriptor (a file, an image) pins the file into the trace — to SHOW it to the operator, write its sha256:… address in your prose after the load and it draws at that spot; never spill bytes into your words. A model that reads the medium SEES the bytes for the cycle that loaded them; afterwards only the address stands — load it again to look again. Applies nothing, restores nothing.",
+      "Read a named or addressed block into this result. The leading json identifies { loaded, kind, parents } with full addresses, then the content follows, so you can navigate the graph itself. A path walks tree manifests: disk/system.md loads that leaf. Loading a bytes descriptor pins the file into the trace — to SHOW it, write its address in your prose after the load. A model that reads the medium SEES those bytes for this cycle; load again to look again. Applies nothing, restores nothing.",
     parameters: {
       type: "object",
       properties: { name: { type: "string", description: "a bound name, a register (system), a sha256:… address, or a path like disk/system.md" } },
@@ -388,13 +409,13 @@ export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ descriptio
   },
   put: {
     description:
-      "Write a VALUE onto the tape — a quiet stored record for your reusable material: a routine, a note, a document, a whole TREE. It activates nothing; the result names its address — bind a name to it (grep finds it by text). content: the text. tree: author a directory in one move — { \"a.md\": \"address or name\" }: each value resolves (short addresses work) and the tree walks by path (bind lib → load lib/a.md). REBIND IS A COMMIT: a new root shares unchanged subtrees, old roots stay as history. blocks: addresses this value cites — they ride its closure. Identical values collapse; there is no store at an address for anyone.",
+      "Write a VALUE onto the tape — one quiet record composed from content (text), json (any structured value), and blocks (typed references carried in its closure). At least one part is required. A json { tree: { \"a.md\": \"address or name\" } } authors the frozen directory convention: targets resolve to full addresses and paths then walk from a bound root (lib/a.md). REBIND IS A COMMIT: a new root shares unchanged subtrees, old roots stay as history. Identical values collapse; there is no store at an address for anyone.",
     parameters: {
       type: "object",
       properties: {
         content: { type: "string", description: "the value's text" },
-        tree: { type: "object", description: 'a directory: { "name.md": "address, short address, or bound name" }' },
-        blocks: { type: "array", items: { type: "string" }, description: "addresses or names this value cites — carried in its closure" },
+        json: { description: "one arbitrary JSON value; { tree: {...} } invokes the frozen manifest convention" },
+        blocks: { type: "array", items: { type: "string" }, description: "addresses or names to append as typed block references" },
       },
     },
   },
@@ -412,7 +433,7 @@ export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ descriptio
   },
   compact: {
     description:
-      "Compact your window: your visibility cursor moves to THIS very turn — everything older leaves your sight, and the text you write BESIDE this call becomes the base of the fresh window, so write your carry-over summary in this same turn — and CITE the key records in it ([id]), so everything dropped stays one load away: the summary is an index page, and the cut loses nothing. The tape keeps everything: grep finds it, load by address reaches behind the cursor, and bind after to a found chain block widens the window again. Use it when your window grows heavy with settled work.",
+      "Compact your window: your visibility cursor moves to THIS very turn — everything older leaves your sight, and the text you write BESIDE this call becomes the base of the fresh window, so write your carry-over summary in this same turn with bracketed addresses for its key records ([id]). Their typed edges keep every target one load away: the summary is an index page, and the cut loses nothing. The tape keeps everything: grep finds it, load by address reaches behind the cursor, and bind after to a found chain block widens the window again. Use it when your window grows heavy with settled work.",
     parameters: { type: "object", properties: {} },
   },
 }

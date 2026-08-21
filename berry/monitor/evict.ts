@@ -3,10 +3,12 @@ import { canonicalText } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { readerOf } from "../tape/closure.ts"
+import { blockAddressesOf, contentOfBody, recordOfContent } from "../tape/block.ts"
 import type { Chain } from "../processor/chain.ts"
 import { foldChain, walkWindow } from "../processor/chain.ts"
 import { compile } from "../processor/compile.ts"
 import type { Registers } from "../processor/registers.ts"
+import { activeContextSpawn, contextRecords } from "./monitor.ts"
 
 /**
  * The eviction program (§9, §13): the medium's compaction behind the
@@ -39,23 +41,69 @@ export type Watermark = Readonly<{
  */
 export const workingSet = (read: BlockReader, chain: Chain, watermark: Watermark): ReadonlySet<Hash> => {
   const keep = new Set<Hash>()
-  // the window: tip back to the watermark, with the inputs its outputs drew
-  for (const { block, drawn } of walkWindow(read, chain.tip, watermark.after)) {
+  // A visible typed reference retains its target and the target's typed-edge
+  // closure, but never follows trace leads across the watermark.
+  const visited = new Set<Hash>()
+  const retainReferenceClosure = (block: ReturnType<BlockReader>): void => {
+    if (block === undefined) return
+    const stack = [...blockAddressesOf(contentOfBody(block.body))]
+    while (stack.length > 0) {
+      const address = stack.pop() as Hash
+      if (visited.has(address)) continue
+      visited.add(address)
+      const held = read(address)
+      if (held === undefined) continue
+      keep.add(address)
+      stack.push(...blockAddressesOf(contentOfBody(held.body)))
+    }
+  }
+  // A called context's spawn boundary is its restorable identity. If its
+  // own compaction moved `after` past that boundary, retain the called
+  // segment until it returns; afterwards the base context's watermark may
+  // erase it whole. This is storage retention, never context visibility.
+  const spawn = activeContextSpawn(read, chain)
+  let saved: Hash | undefined
+  // the window: tip back to the watermark (or active spawn), with the inputs its outputs drew
+  for (const { block, drawn } of walkWindow(read, chain.tip, spawn ?? watermark.after)) {
     keep.add(block.id)
-    for (const input of drawn) keep.add(input)
+    retainReferenceClosure(block)
+    if (spawn !== undefined && block.body.kind === "result" && block.body.call === spawn) {
+      const held = recordOfContent(block.body.content)?.["saved"]
+      if (typeof held === "string") saved = held as Hash
+    }
+    for (const input of drawn) {
+      keep.add(input)
+      retainReferenceClosure(read(input))
+    }
+  }
+  // `walkWindow` stops before its boundary; the return program and the
+  // context projection both need the spawn call, and return needs the
+  // caller image named by its result.
+  for (const address of [spawn, saved]) {
+    if (address === undefined) continue
+    const block = read(address)
+    if (block === undefined) continue
+    keep.add(address)
+    retainReferenceClosure(block)
   }
   // the queue: the world's undrawn words, their bytes alone — an input's
   // lead edge points at the predecessor it arrived after, and walking it would
   // resurrect the trace
-  for (const id of chain.inputQueue) keep.add(id)
+  for (const id of chain.inputQueue) {
+    keep.add(id)
+    retainReferenceClosure(read(id))
+  }
   // the control registers: the pinned reach
   const stack: Hash[] = [...(watermark.system === undefined ? [] : [watermark.system]), ...(watermark.pins ?? [])]
+  const pinWalked = new Set<Hash>()
   while (stack.length > 0) {
     const at = stack.pop() as Hash
-    if (keep.has(at)) continue
+    if (pinWalked.has(at)) continue
+    pinWalked.add(at)
     const block = read(at)
     if (block === undefined) continue
     keep.add(at)
+    retainReferenceClosure(block)
     if (block.body.kind === "data") for (const parent of block.parents) stack.push(parent)
   }
   return keep
@@ -107,6 +155,13 @@ export const evict = (
   if (before !== after) {
     throw new Error(
       "evict: a future compile changed by a byte — the watermark does not cover the working set; widen the control registers or move `after`. Nothing swapped; discard the target",
+    )
+  }
+  const beforeContext = canonicalText(compile(read, chain, registers, contextRecords(read, chain, undefined, watermark.after)) as unknown as Json)
+  const afterContext = canonicalText(compile(targetRead, folded, registers, contextRecords(targetRead, folded, undefined, watermark.after)) as unknown as Json)
+  if (beforeContext !== afterContext) {
+    throw new Error(
+      "evict: the context projection changed behind the watermark — an active spawn boundary or return frame fell outside the working set. Nothing swapped; discard the target",
     )
   }
   return { kept, evicted }

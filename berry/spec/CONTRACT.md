@@ -95,6 +95,12 @@ writes `call`, arity above one writes `calls`, and issue order is the
 law — results answer slots by `at`; one reader merges the two notations,
 no consumer branches on them. A record whose body fails this grammar is
 not a record; a record with an unknown `kind` is a record and is inert.
+When model text contains `[address]`, admission resolves that address
+notation against the local tape and appends each unique standing target
+as a block part without changing the text. Thus bracketed notation and its
+full typed edge represent one relation; unknown or ambiguous prefixes stay
+text. A reader exposes an inline link only when one typed target matches the
+notation; the link carries that full target address, never the local prefix.
 
 ## 5. The tape
 
@@ -160,8 +166,8 @@ pinned below.
 
 **The tree manifest** (frozen convention): a `data` record whose json
 part is `{"tree": {name: address, ...}}`, each address also referenced as a
-typed block part. Names are single path segments — never empty, `.`,
-`..`, or containing a separator.
+typed block part. Without the typed twin it is not a manifest. Names are
+single path segments — never empty, `.`, `..`, or containing a separator.
 
 The short notation is reader tolerance local to one tape. Bundles and
 federated messages carry full `sha256:` addresses: prefix uniqueness is
@@ -212,15 +218,16 @@ free `tools/*` names:
 - **mask** — narrow the `tools` mask: the one monotone write — it only
   ever narrows, never clears a standing mask, and never loses `bind`
   (lockout is unrepresentable).
-- **load** — read a name's record into the result's content. Applies
-  nothing, restores nothing.
+- **load** — read a name's record into the result, led by
+  `{loaded, kind, parents}` with full addresses and followed by its
+  content. Applies nothing, restores nothing.
 - **put** — write a VALUE: a quiet stored `data` record, model
   provenance, activating nothing; the result names its address as a
-  json string. Operands compose: `content` (a text part), `tree` (the
-  tree-manifest convention authored whole — names to resolved
-  full addresses, each value also a typed block part), `blocks` (an
-  array of resolved typed references riding the value). A tree may be
-  written without text; one of `content` or `tree` is required.
+  json string. Operands compose: `content` (a text part), `json` (one
+  arbitrary structured part), and `blocks` (an array of resolved typed
+  references riding the value). A json `{tree: {...}}` invokes the
+  manifest convention: targets resolve to full addresses and ride as
+  block parts. At least one value part is required.
   Identical values collapse; store at an address exists for no one.
 - **grep** — read by CONTENT: plain case-insensitive text over every
   record's words, newest first, the whole tape including behind the
@@ -228,7 +235,8 @@ free `tools/*` names:
   not a regular expression — a hangable pattern would wedge the step.
 - **compact** — move the visibility cursor to the chain block before
   this very call: the compacting turn becomes the window's base and
-  everything older leaves sight (the tape keeps it all); on a chain's
+  everything older leaves sight; write bracketed addresses for key records
+  in the summary so its typed edges retain the index targets. On a chain's
   first turn the cursor unbinds.
 - **close** — end the trace with a terminal, forever: the close trap and
   its result commit as ONE atomic pair, whoever asks — a closed machine

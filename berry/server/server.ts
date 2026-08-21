@@ -26,7 +26,7 @@ import type { Roster } from "../world/peer.ts"
 import { mountRoster, senderOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, checkoutAttachments } from "../world/disk.ts"
-import { boundariesOf, imageContent, processOf, processTable } from "../monitor/monitor.ts"
+import { boundariesOf, contextRecords, imageContent, processOf, processTable, spawnOf } from "../monitor/monitor.ts"
 import { compile } from "../processor/compile.ts"
 import { resolve } from "../processor/resolve.ts"
 import type { WatchableTape } from "../tape/watch.ts"
@@ -338,17 +338,18 @@ export const serve = (deps: ServerDeps): Server => {
       // one compiler (§12.3: compilation is byte-identical), never
       // approximated by a client (a glass approximation would be a second
       // truth). Bare, the register file's own context; ?process=, a saved
-      // image's — the same chain, the image's system and after, the
-      // shared bindings and mask (they are the shared namespace, §13).
+      // image's — the same chain projected by that image's stable spawn,
+      // with its system and after plus the shared bindings and mask (§13).
       const state = processor.state()
       const written = url.searchParams.get("process")
       let registers = state.registers
+      let selected: ReadonlySet<Hash>
       if (written !== null) {
         const target = resolve(processor.read, state.registers, written, () => tape.scan())
         const held = target === undefined ? undefined : processor.read(target)
         const image = held === undefined ? undefined : processOf(held.body)
         if (image === undefined) {
-          fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after } }")
+          fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after, spawn? } }")
           return
         }
         registers = {
@@ -358,8 +359,12 @@ export const serve = (deps: ServerDeps): Server => {
           ...(state.registers.tools === undefined ? {} : { tools: state.registers.tools }),
           bindings: state.registers.bindings,
         }
+        const spawn = spawnOf(processor.read, image.after, image.spawn)
+        selected = contextRecords(processor.read, state.chain, spawn === undefined ? {} : { spawn }, registers.after)
+      } else {
+        selected = contextRecords(processor.read, state.chain, undefined, registers.after)
       }
-      answer(res, 200, compile(processor.read, state.chain, registers) as unknown as Json)
+      answer(res, 200, compile(processor.read, state.chain, registers, selected) as unknown as Json)
       return
     }
 
@@ -385,7 +390,7 @@ export const serve = (deps: ServerDeps): Server => {
       const block = target === undefined ? undefined : processor.read(target)
       const image = block === undefined ? undefined : processOf(block.body)
       if (target === undefined || image === undefined) {
-        fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after } }")
+        fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after, spawn? } }")
         return
       }
       const successor = port.put(imageContent({ ...image, mail: [...(image.mail ?? []), note] }))
@@ -639,11 +644,10 @@ export const serve = (deps: ServerDeps): Server => {
       // reach of the root in tape order (roots last), then every payload
       // the blob store still holds — a closure leaves as it arrives, and commits
       // on a third machine as the very bytes
-      // the one addressing law answers here too: a full address, a short
-      // prefix (the reader tolerance) or a bound name — the glass follows
-      // a citation by the very notation the model wrote
-      const written = url.searchParams.get("root") ?? ""
-      const root = resolve(processor.read, processor.state().registers, written, () => tape.scan())
+      // The root operand uses the processor's address resolution: full address,
+      // unique digest prefix, bound name, or path.
+      const rootOperand = url.searchParams.get("root") ?? ""
+      const root = resolve(processor.read, processor.state().registers, rootOperand, () => tape.scan())
       if (root === undefined || processor.read(root) === undefined) {
         fault(res, 404, "root_unknown", "GET /closure?root=sha256:… — the root must be a committed record (a short prefix resolves while unique)")
         return

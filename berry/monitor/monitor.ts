@@ -1,9 +1,10 @@
 import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, parseAddress } from "../tape/hash.ts"
-import type { Body, Content, Draft } from "../tape/block.ts"
-import { callsOf, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
+import type { Block, Body, Content, Draft } from "../tape/block.ts"
+import { callsOf, contentOfBody, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { IdleHook } from "../processor/policy.ts"
+import type { IdleHook, WindowSelector } from "../processor/policy.ts"
+import type { Chain } from "../processor/chain.ts"
 import { callOf, walkWindow } from "../processor/chain.ts"
 import type { Handler } from "../processor/handler.ts"
 import type { Registers, RegisterWrite } from "../processor/registers.ts"
@@ -19,8 +20,8 @@ import type { ToolDefinition } from "../processor/handler.ts"
  * register image; the image lives as a stored data record, so the
  * monitor's state derives from the tape and survives power-off.
  *
- * The image is (system, after) — the program and the window — plus its
- * pending mail. The mask and the bindings deliberately stay OUTSIDE the
+ * The image is (system, after, spawn) — the declaration, visibility cursor
+ * and stable context identity — plus its pending mail. The mask and the bindings deliberately stay OUTSIDE the
  * image — the mask because restoring a wider saved mask would widen it
  * (attenuation is monotone, §7); the bindings because they are the shared
  * return-register namespace: `returned` crosses the switch, which is the
@@ -29,10 +30,12 @@ import type { ToolDefinition } from "../processor/handler.ts"
 
 /** The process-record convention, load-bearing like the tree manifest:
  * a stored data record whose json part carries { process: { system?,
- * after?, mail? } } — a saved register image and the notes mailed to it
- * while suspended. Old records simply carry no mail: extension is
- * additive. */
-export const processOf = (body: Body): Readonly<{ system?: Hash; after?: Hash; mail?: readonly string[] }> | undefined => {
+ * after?, spawn?, mail? } } — a saved register image and the notes mailed to it
+ * while suspended. Old records may carry neither optional extension;
+ * both additions are tolerant. */
+export type ProcessImage = Readonly<{ system?: Hash; after?: Hash; spawn?: Hash; mail?: readonly string[] }>
+
+export const processOf = (body: Body): ProcessImage | undefined => {
   if (body.kind !== "data") return undefined
   for (const part of body.content) {
     if (part.kind !== "json" || !isJsonRecord(part.value)) continue
@@ -43,6 +46,7 @@ export const processOf = (body: Body): Readonly<{ system?: Hash; after?: Hash; m
     return {
       ...(typeof image["system"] === "string" ? { system: image["system"] as Hash } : {}),
       ...(typeof image["after"] === "string" ? { after: image["after"] as Hash } : {}),
+      ...(typeof image["spawn"] === "string" ? { spawn: image["spawn"] as Hash } : {}),
       ...(mail.length === 0 ? {} : { mail }),
     }
   }
@@ -51,7 +55,7 @@ export const processOf = (body: Body): Readonly<{ system?: Hash; after?: Hash; m
 
 /** The convention's one diagnostic, shared by every service that reads an
  * image — identical by construction, never by discipline. */
-const PROCESS_HINT = "a process record is stored data with { process: { system, after } }"
+const PROCESS_HINT = "a process record is stored data with { process: { system, after, spawn? } }"
 
 /** The handoff field naming the caller's filed frame — written by switch,
  * read by the return program: one statement. */
@@ -59,12 +63,15 @@ const SAVED = "saved"
 
 /** The spawn road (§13), stated once — the return program's discriminator
  * and the process table's identity: a context is named by the switch call
- * it was spawned to serve (`after` naming a switch output — the id law
- * the world's spawn already wears: an event assigned by the tape, never
- * reused), and a restored image keeps its spawn `after`, so the name
- * follows the context through any number of yields. A base context has
- * no spawn call. */
-export const spawnOf = (read: BlockReader, after: Hash | undefined): Hash | undefined => {
+ * it was spawned to serve — an event assigned by the tape and never reused.
+ * New images store it apart from `after`, because compaction moves
+ * visibility without changing identity; old images derive it from their
+ * original cursor. */
+export const spawnOf = (read: BlockReader, after: Hash | undefined, stored?: Hash): Hash | undefined => {
+  if (stored !== undefined) {
+    const held = read(stored)
+    if (held?.body.kind === "output" && callsOf(held.body.completion).some((call) => call.tool === "switch")) return stored
+  }
   if (after === undefined) return undefined
   const held = read(after)
   if (held?.body.kind !== "output" || !callsOf(held.body.completion).some((call) => call.tool === "switch")) return undefined
@@ -87,7 +94,7 @@ const enterWrites = (image: Readonly<{ system?: Hash; after?: Hash }>, caller: H
  * the reader, typed block parts for the referential closure law (the
  * record's closure carries the declaration). Absence lives here alone:
  * the caller hands its registers as they stand. */
-export const imageContent = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined; mail?: readonly string[] | undefined }>): Content => {
+export const imageContent = (image: Readonly<{ system?: Hash | undefined; after?: Hash | undefined; spawn?: Hash | undefined; mail?: readonly string[] | undefined }>): Content => {
   const mail = image.mail ?? []
   return [
     {
@@ -96,6 +103,7 @@ export const imageContent = (image: Readonly<{ system?: Hash | undefined; after?
         process: {
           ...(image.system === undefined ? {} : { system: image.system as string }),
           ...(image.after === undefined ? {} : { after: image.after as string }),
+          ...(image.spawn === undefined ? {} : { spawn: image.spawn as string }),
           ...(mail.length === 0 ? {} : { mail: [...mail] }),
         },
       },
@@ -155,7 +163,7 @@ export const monitorSwitch: Handler = ({ read, scan, registers, args, call }) =>
       expected: toRaw !== undefined ? "the address or name of a saved process record" : "the address, name or path of a declaration",
     })
   }
-  let image: Readonly<{ system?: Hash; after?: Hash; mail?: readonly string[] }>
+  let image: ProcessImage
   if (toRaw !== undefined) {
     const held = processOf(block.body)
     if (held === undefined) {
@@ -163,11 +171,11 @@ export const monitorSwitch: Handler = ({ read, scan, registers, args, call }) =>
     }
     image = held
   } else {
-    image = { system: target, after: call } // a fresh context: its window starts at this very call
+    image = { system: target, after: call, spawn: call } // a fresh context: its window starts at this very call
   }
 
   // save the caller's image verbatim — the monitor's state is a record
-  const saved = imageDraft({ system: registers.system, after: registers.after })
+  const saved = imageDraft({ system: registers.system, after: registers.after, spawn: activeContextSpawn(read, { tip: call, status: "open", inputQueue: [] }) })
   const appends: Draft[] = [saved]
 
   // the Wheeler return by register: `returned` names the block the
@@ -217,15 +225,6 @@ export const monitorSwitch: Handler = ({ read, scan, registers, args, call }) =>
   }
 }
 
-/** The return excerpt: the input is the activation, the window is the
- * truth — the restored caller reads the whole guest segment in sequence,
- * so the delivered words are a wake-word clip, and `returned` names the
- * full block. The clip MARKS itself — an ellipsis at the cut, the note
- * saying the full text already stands — because a live model read an
- * unmarked clip torn mid-sentence as a truncated report and re-entered
- * the context to "finish" an output its own window held whole. */
-const EXCERPT_CHARS = 400
-
 /**
  * The return program (§13): a CALLED context's idle returns — the pending work
  * along the Wheeler edge, performed by the machine the way OS/360's
@@ -234,11 +233,11 @@ const EXCERPT_CHARS = 400
  * prose inside a halt; announced it and halted), and each strand was
  * this class.
  *
- * The discriminator is the SPAWN road, derived from the tape alone: a
- * context whose `after` names a switch call was spawned to serve it — a
- * restored image keeps its spawn `after`, so the law follows the context
- * through any number of yields — while a base context (power-on, disk)
- * idles freely, which is what lets a coroutine driver stop rallying.
+ * The discriminator is the SPAWN road, derived from the tape's context
+ * boundaries (and stored in new images independently of `after`), so
+ * compaction cannot turn a called context into a base context. A base
+ * context (power-on, disk) idles freely, which is what lets a coroutine
+ * driver stop rallying.
  *
  * The return frame is NOT the caller register — the shared blob store may
  * lawfully move under nesting (the ping-pong rebind) — but the spawn
@@ -249,7 +248,7 @@ const EXCERPT_CHARS = 400
  */
 export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   if (chain.status !== "open" || chain.tip === undefined) return undefined
-  const after = spawnOf(read, registers.after)
+  const after = activeContextSpawn(read, chain) ?? spawnOf(read, registers.after)
   if (after === undefined) return undefined
   // walk the idling segment from the tip to the spawn call — the one
   // window walk: the result that answered the call writes the caller's
@@ -273,7 +272,7 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   // `restored` (consumed), the way a switch result names `saved` and
   // `switched` — so the process table stays a derivation off the tape,
   // never a reading of the volatile registers.
-  const idled = imageDraft({ system: registers.system, after: registers.after })
+  const idled = imageDraft({ system: registers.system, after: registers.after, spawn: after })
   const delivered = draftOf(
     {
       kind: "input",
@@ -284,10 +283,10 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
             returned: chain.tip as string,
             idled: idOf(idled) as string,
             restored: saved as string,
-            note: "the called context went idle without switching back; the monitor returned control — the words riding this input are only an excerpt of its last output (an ellipsis marks a cut): the full text already stands in your window and `returned` names its block, so nothing needs re-entering to finish. The window is YOURS alone — whoever asked reads only the words you write next, so deliver the answer itself, never a pointer to it. `caller` names its saved image (switch { to: \"caller\" } re-enters it for further work)",
+            note: "the called context went idle without switching back; the monitor returned control. Its internal trajectory is outside your context; its complete last output rides this input as the return value, and `returned` names the source block. The operator's base document collapses the called context and does not treat that output as your reply: write the complete requested result in this turn, never say it is above, never merely announce completion, and never return a pointer. `caller` names the saved image (switch { to: \"caller\" } re-enters it for further work)",
           },
         },
-        ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.length > EXCERPT_CHARS ? `${lastWord.slice(0, EXCERPT_CHARS)}…` : lastWord }]),
+        ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord }]),
       ],
     },
     "monitor",
@@ -411,8 +410,9 @@ export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers:
   // switch-in consumes (the image becomes the register file), a send
   // supersedes (the successor inherits the filing), a return files the
   // idler and consumes the caller's frame
+  const order = [...scan]
   const standing = new Map<Hash, "suspended" | "returned">()
-  for (const hash of scan) {
+  for (const hash of order) {
     const block = read(hash)
     if (block === undefined) continue
     if (block.body.kind === "result") {
@@ -456,7 +456,7 @@ export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers:
   // the current context first — its image IS the register file, and its
   // mail is 0 by construction: switch-in drained it, a fresh save writes
   // from the registers, which carry none
-  const currentSpawn = spawnOf(read, registers.after)
+  const currentSpawn = currentContextSpawn(read, order)
   const rows: ProcessRow[] = [
     {
       state: "current",
@@ -469,7 +469,7 @@ export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers:
     const block = read(address)
     const image = block === undefined ? undefined : processOf(block.body)
     if (image === undefined) continue
-    const spawn = spawnOf(read, image.after)
+    const spawn = spawnOf(read, image.after, image.spawn)
     rows.push({
       image: address,
       state,
@@ -484,6 +484,139 @@ export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers:
 /** The context entered at a boundary: its identity and its declaration —
  * a Pick of the row, so the two speak one vocabulary. */
 export type Entered = Pick<ProcessRow, "spawn" | "system">
+
+const enteredOf = (read: BlockReader, image: ProcessImage): Entered => {
+  const spawn = spawnOf(read, image.after, image.spawn)
+  return { ...(spawn === undefined ? {} : { spawn }), ...(image.system === undefined ? {} : { system: image.system }) }
+}
+
+const boundaryOf = (read: BlockReader, block: Block): Entered | undefined => {
+  if (block.body.kind === "result") {
+    if (callOf(read, block.body.call, block.body.at ?? 0)?.tool !== "switch") return undefined
+    const record = recordOfContent(block.body.content) ?? {}
+    const switched = record["switched"]
+    if (typeof switched !== "string") return undefined
+    const target = read(switched as Hash)
+    const image = target === undefined ? undefined : processOf(target.body)
+    return image !== undefined ? enteredOf(read, image) : { spawn: block.body.call, system: switched as Hash }
+  }
+  if (block.body.kind !== "input" || block.provenance !== "monitor") return undefined
+  const record = recordOfContent(block.body.content) ?? {}
+  const restored = record["restored"]
+  if (typeof record["returned"] !== "string" || typeof restored !== "string") return undefined
+  const frame = read(restored as Hash)
+  const image = frame === undefined ? undefined : processOf(frame.body)
+  return image === undefined ? undefined : enteredOf(read, image)
+}
+
+type ContextTransition = Readonly<{ entered: Entered; prior: Hash | undefined }>
+
+/** A context boundary read in reverse: `entered` owns the boundary and the
+ * newer segment; `prior` owns the older segment. Both addresses already
+ * stand in the monitor records, so projection is a chain derivation. */
+const transitionOf = (read: BlockReader, block: Block): ContextTransition | undefined => {
+  const entered = boundaryOf(read, block)
+  if (entered === undefined) return undefined
+  const record = recordOfContent(contentOfBody(block.body)) ?? {}
+  const priorImage = block.body.kind === "result" ? record[SAVED] : record["idled"]
+  if (typeof priorImage !== "string") return { entered, prior: undefined }
+  const held = read(priorImage as Hash)
+  const image = held === undefined ? undefined : processOf(held.body)
+  return { entered, prior: image === undefined ? undefined : spawnOf(read, image.after, image.spawn) }
+}
+
+type ContextFold = Readonly<{
+  boundaries: ReadonlyMap<Hash, Entered>
+  current: Hash | undefined
+}>
+
+/** One fold for operator attribution. Tape order remains the audit order;
+ * boundaries and the context standing at its end derive together. */
+const foldContexts = (read: BlockReader, scan: Iterable<Hash>): ContextFold => {
+  const boundaries = new Map<Hash, Entered>()
+  let current: Hash | undefined
+  for (const hash of scan) {
+    const block = read(hash)
+    if (block === undefined) continue
+    const entered = boundaryOf(read, block)
+    if (entered !== undefined) {
+      boundaries.set(block.id, entered)
+      current = entered.spawn
+    }
+  }
+  return { boundaries, current }
+}
+
+/** The active context's stable identity. It derives from boundary events,
+ * never from `after`: compaction may move the visibility cursor without
+ * changing which context owns the processor. */
+export const currentContextSpawn = (read: BlockReader, scan: Iterable<Hash>): Hash | undefined => foldContexts(read, scan).current
+
+/** The context at the runnable edge. The nearest boundary in the reverse
+ * chain names the segment at the tip; queued return inputs then advance it
+ * in arrival order. This is O(the compiled chain), never O(the tape). */
+export const activeContextSpawn = (read: BlockReader, chain: Chain): Hash | undefined => {
+  let atTip: Hash | undefined
+  let found = false
+  for (const frame of walkWindow(read, chain.tip, undefined)) {
+    const own = transitionOf(read, frame.block)
+    if (own !== undefined) {
+      atTip = own.entered.spawn
+      found = true
+      break
+    }
+    for (const input of [...frame.drawn].reverse()) {
+      const held = read(input)
+      const crossed = held === undefined ? undefined : transitionOf(read, held)
+      if (crossed === undefined) continue
+      atTip = crossed.entered.spawn
+      found = true
+      break
+    }
+    if (found) break
+  }
+  let current = atTip
+  for (const input of chain.inputQueue) {
+    const held = read(input)
+    const crossed = held === undefined ? undefined : transitionOf(read, held)
+    if (crossed !== undefined) current = crossed.entered.spawn
+  }
+  return current
+}
+
+/** The addresses compiled for one context. Omitted selector means the
+ * runnable context; an empty selector means base. The reverse transition
+ * fold skips other contexts without changing the global audit chain. */
+export const contextRecords = (read: BlockReader, chain: Chain, selector?: Readonly<{ spawn?: Hash }>, after?: Hash): ReadonlySet<Hash> => {
+  const target = selector === undefined ? activeContextSpawn(read, chain) : selector.spawn
+  const selected = new Set<Hash>()
+  let current = activeContextSpawn(read, { ...chain, inputQueue: [] })
+  for (const frame of walkWindow(read, chain.tip, after)) {
+    if (current === target) selected.add(frame.block.id)
+    if (frame.block.body.kind === "output") {
+      for (const input of [...frame.drawn].reverse()) {
+        const held = read(input)
+        const crossed = held === undefined ? undefined : transitionOf(read, held)
+        const owner = crossed === undefined ? current : crossed.entered.spawn
+        if (owner === target) selected.add(input)
+        if (crossed !== undefined) current = crossed.prior
+      }
+    }
+    const crossed = transitionOf(read, frame.block)
+    if (crossed !== undefined) current = crossed.prior
+  }
+  current = activeContextSpawn(read, { ...chain, inputQueue: [] })
+  for (const input of chain.inputQueue) {
+    const held = read(input)
+    const crossed = held === undefined ? undefined : transitionOf(read, held)
+    if (crossed !== undefined) current = crossed.entered.spawn
+    if (current === target) selected.add(input)
+  }
+  return selected
+}
+
+/** Production's monitor policy over the processor's generic window seam. */
+export const contextWindow: WindowSelector = ({ read, chain, registers }) => contextRecords(read, chain, undefined, registers.after)
 
 /**
  * THE BOUNDARIES (§13) — the attribution a view filters by (MVC, 1979:
@@ -500,30 +633,5 @@ export type Entered = Pick<ProcessRow, "spawn" | "system">
  * nothing, an unreadable image leaves no boundary.
  */
 export const boundariesOf = (read: BlockReader, scan: Iterable<Hash>): ReadonlyMap<Hash, Entered> => {
-  const out = new Map<Hash, Entered>()
-  const enteredOf = (image: Readonly<{ system?: Hash; after?: Hash }>): Entered => {
-    const spawn = spawnOf(read, image.after)
-    return { ...(spawn === undefined ? {} : { spawn }), ...(image.system === undefined ? {} : { system: image.system }) }
-  }
-  for (const hash of scan) {
-    const block = read(hash)
-    if (block === undefined) continue
-    if (block.body.kind === "result") {
-      if (callOf(read, block.body.call, block.body.at ?? 0)?.tool !== "switch") continue
-      const record = recordOfContent(block.body.content) ?? {}
-      const switched = record["switched"]
-      if (typeof switched !== "string") continue
-      const target = read(switched as Hash)
-      const image = target === undefined ? undefined : processOf(target.body)
-      out.set(block.id, image !== undefined ? enteredOf(image) : { spawn: block.body.call, system: switched as Hash })
-    } else if (block.body.kind === "input" && block.provenance === "monitor") {
-      const record = recordOfContent(block.body.content) ?? {}
-      const restored = record["restored"]
-      if (typeof record["returned"] !== "string" || typeof restored !== "string") continue
-      const frame = read(restored as Hash)
-      const image = frame === undefined ? undefined : processOf(frame.body)
-      if (image !== undefined) out.set(block.id, enteredOf(image))
-    }
-  }
-  return out
+  return foldContexts(read, scan).boundaries
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import type { TracePage, WireBlock } from "../server/wire.ts"
 import { pump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
+import { readUiState } from "../clients/app/src/ui-state.ts"
 
 /**
  * The client's pure folds, pinned from outside the client: the pump —
@@ -99,7 +100,7 @@ test("a faulted switch stays a card — the boundary never draws over a refusal"
   assert.ok(items[0]?.kind === "card" && items[0].tone === "bad")
 })
 
-test("the return program's input folds into a chip — its excerpt and json never bubble as the document", () => {
+test("the return program's input folds into a chip — its return value and json never bubble as the document", () => {
   const items = buildFeed(
     pageOf(
       [
@@ -265,24 +266,90 @@ test("a monitor input that carries no return stays the document — mail and fir
   assert.equal(items[0]?.kind, "bubble")
 })
 
-test("a citation in prose becomes an inline segment — the id at its own place in the flow, the case folded", () => {
+test("a stale address-column echo is removed from an existing record instead of becoming a dead link", () => {
   const items = buildFeed(
     pageOf([
       {
         id: "out1",
         parents: [],
         provenance: "model",
-        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "revenue grew 40% [AB12CD34EF56] against [9f3e2d1c0b4a], see above" }] } },
+        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "[01aae2c46667]I have everything I need" }] } },
       },
     ]),
   )
   assert.equal(items.length, 1)
   assert.ok(items[0]?.kind === "bubble")
+  assert.deepEqual(items[0].segments, [{ kind: "text", text: "I have everything I need" }])
+})
+
+test("bracketed text without a typed target remains text", () => {
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "out1",
+        parents: [],
+        provenance: "model",
+        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }] } },
+      },
+    ]),
+  )
+  assert.ok(items[0]?.kind === "bubble")
+  assert.deepEqual(items[0].segments, [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }])
+})
+
+test("persisted record panes require a canonical full address", () => {
+  const short = readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address: "01aae2c46667" } }))
+  assert.equal(short.pane, null)
+  const address = `sha256:${"a".repeat(64)}`
+  const full = readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address } }))
+  assert.deepEqual(full.pane, { kind: "record", address })
+})
+
+test("a typed block reference matching an inline address is not rendered twice", () => {
+  const target = `sha256:ab12cd34ef56${"1".repeat(52)}`
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "out1",
+        parents: [target],
+        provenance: "model",
+        body: {
+          kind: "output",
+          completion: {
+            stop: "halt",
+            content: [{ kind: "text", text: "evidence [AB12CD34EF56]" }, { kind: "block", block: target }],
+          },
+        },
+      },
+    ]),
+  )
+  assert.ok(items[0]?.kind === "bubble")
   assert.deepEqual(items[0].segments, [
-    { kind: "text", text: "revenue grew 40% " },
-    { kind: "cite", id: "ab12cd34ef56" },
-    { kind: "text", text: " against " },
-    { kind: "cite", id: "9f3e2d1c0b4a" },
-    { kind: "text", text: ", see above" },
+    { kind: "text", text: "evidence " },
+    { kind: "address", address: target, notation: "ab12cd34ef56" },
+  ])
+})
+
+test("an ambiguous bracketed prefix remains text while its typed targets remain explicit links", () => {
+  const one = `sha256:ab12cd34${"1".repeat(56)}`
+  const two = `sha256:ab12cd34${"2".repeat(56)}`
+  const items = buildFeed(
+    pageOf([
+      {
+        id: "out1",
+        parents: [one, two],
+        provenance: "model",
+        body: {
+          kind: "output",
+          completion: { stop: "halt", content: [{ kind: "text", text: "evidence [ab12cd34]" }, { kind: "block", block: one }, { kind: "block", block: two }] },
+        },
+      },
+    ]),
+  )
+  assert.ok(items[0]?.kind === "bubble")
+  assert.deepEqual(items[0].segments, [
+    { kind: "text", text: "evidence [ab12cd34]" },
+    { kind: "address", address: one, notation: "ab12cd341111" },
+    { kind: "address", address: two, notation: "ab12cd342222" },
   ])
 })

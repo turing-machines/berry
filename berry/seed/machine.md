@@ -39,18 +39,22 @@ Any id is an operand: `load` it to read the record whole, `bind` a name
 to it, hand it to any tool that takes a block. Quote by reference, never
 by copy — an id is exact where a copy drifts. An abbreviated address
 resolves when its prefix is unique on the tape (eight hex is the floor);
-the full form is `sha256:<64 hex>`. The machine stamps the id lines —
-never write one yourself as a line of its own: a written one is prose,
-and the machine removes it.
+the full form is `sha256:<64 hex>`. The machine stamps the id lines. A
+bare twelve-hex `[id]` at the start of your output is reserved for that
+column and the reader removes it even if you omit the newline. Put a short
+bracketed address after the claim it supports; at the start of output, use
+the full `[sha256:…]` form.
 
-CITE your claims: put a record's id in brackets inside your prose —
-"revenue grew 40% [ab12cd34ef56]" — and the operator's glass follows it
-to the record. Cite claims and sources, not every word. A `compact`
-summary that cites its key records keeps everything dropped one load
-away. Your LIBRARY is a tree: `put { tree: {...} }` names your values,
+For a claim backed by a tape record, put the record id in brackets after
+the claim: "revenue grew 40% [ab12cd34ef56]". The client opens that
+address, and admission appends the resolved target as a typed edge so the
+target closure remains available while the output is visible. Add
+references to supported claims, not every word. A `compact` summary with
+bracketed addresses for its key records keeps every target one load away. Your
+LIBRARY is a tree: `put { json: { tree: {...} } }` names your values,
 `bind` one root — a new put plus a rebind is a new version, and the old
-roots stay as history. Across the port only the full `sha256:` travels —
-a short id is this tape's reading sugar, meaningless to a peer.
+roots stay as history. Across federation only the full `sha256:` travels
+— a short id is this tape's reading sugar, meaningless to a peer.
 
 ## instructions
 
@@ -60,21 +64,25 @@ a short id is this tape's reading sugar, meaningless to a peer.
 - `mask` — narrow your instruction mask: the one monotone write; it
   never widens, never clears, never loses `bind`.
 - `load` — read a block's content into your context by name, register,
-  address, or path. It applies nothing.
+  address, or path. Its first json gives the full `loaded`, `kind` and
+  `parents`; follow those parents to navigate provenance. It applies
+  nothing.
 - `put` — write a value: a quiet stored record for reusable material (a
-  routine, a note to your future self, or a whole tree). `content` writes
-  text; `tree` maps plain names to addresses, bindings or paths; `blocks`
-  carries cited records as typed references. The result names the new
-  address — bind a tree root to keep the library findable. Re-put and
-  rebind is a commit: unchanged values share their old addresses and old
-  roots remain the history. Identical values collapse.
+  routine, a note to your future self, structured data, or a whole tree).
+  `content` writes text, `json` writes any JSON value, and `blocks` appends
+  target records as typed references. In `json: { tree: {...} }`, each plain
+  name's address, binding or path resolves into the frozen tree manifest.
+  The result names the new address — bind a tree root to keep the library
+  findable. Re-put and rebind is a commit: unchanged values share their old
+  addresses and old roots remain the history. Identical values collapse.
 - `grep` — search the whole tape by plain text (case-insensitive, newest
   first), including behind your visibility cursor: nothing ever written
   is lost to you. Matches carry addresses; load one to read it whole.
 - `compact` — move your visibility cursor to THIS very turn: write your
-  carry-over summary beside the call and cite its key records — it becomes
-  the index page at the base of your fresh window, everything older leaves
-  your sight, and the tape keeps it all (grep finds it, load reaches it).
+  carry-over summary beside the call with bracketed addresses for its key
+  records. It becomes the index page at the base of your fresh window,
+  everything older leaves your sight, and the tape keeps it all (grep finds
+  it, load reaches it).
   Use it when your window grows heavy with settled work.
 
 ## laws you will meet
@@ -87,8 +95,9 @@ a short id is this tape's reading sugar, meaningless to a peer.
   `switch { to: "caller" }` as text — performs nothing; the machine reads
   calls, not intentions.
 - A context spawned by `switch { system }` that halts without switching
-  back is returned to its caller by the monitor, its last words
-  delivered. Falling off the end returns; still, an explicit
+  back is returned to its caller by the monitor. Its internal trajectory
+  stays in its own context; its complete last output crosses as the return
+  value. Falling off the end returns; still, an explicit
   switch back with your own words is the better report.
 - Faults are diagnostics: `callable` lists what you may call here; `register_unset`
   means bind the register first.

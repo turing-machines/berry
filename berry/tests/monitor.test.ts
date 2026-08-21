@@ -4,11 +4,14 @@ import { canonicalText, isJsonRecord } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { MemoryTape } from "../adapters/memory-storage.ts"
 import { draftOf, idOf } from "../tape/block.ts"
+import { readerOf } from "../tape/closure.ts"
 import { Processor } from "../processor/processor.ts"
+import { foldChain } from "../processor/chain.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { boundariesOf, imageContent, monitorReturn, monitorSend, monitorSwitch, processOf, processTable } from "../monitor/monitor.ts"
+import { activeContextSpawn, boundariesOf, contextWindow, imageContent, monitorReturn, monitorSend, monitorSwitch, processOf, processTable } from "../monitor/monitor.ts"
+import { evict } from "../monitor/evict.ts"
 
 /**
  * The monitor (§13): its services, observed. A process is a register
@@ -32,7 +35,7 @@ const resultsOf = (processor: Processor, tape: MemoryTape): string[] => {
 const fixture = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
-  const processor = new Processor(tape, model, TABLE)
+  const processor = new Processor(tape, model, TABLE, { window: contextWindow })
   const port = new Port(processor)
   return { tape, model, processor, port }
 }
@@ -41,7 +44,7 @@ const fixture = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
 const supervisedFixture = (reel: ConstructorParameters<typeof ScriptedModel>[0]) => {
   const tape = new MemoryTape()
   const model = new ScriptedModel(reel)
-  const processor = new Processor(tape, model, TABLE, { idle: monitorReturn })
+  const processor = new Processor(tape, model, TABLE, { idle: monitorReturn, window: contextWindow })
   const port = new Port(processor)
   return { tape, model, processor, port }
 }
@@ -132,14 +135,15 @@ test("switch restores a saved image verbatim and `returned` carries the Wheeler 
   const record = processor.read(savedRoot)
   assert.ok(record !== undefined)
   assert.deepEqual(processOf(record.body), { system: rootPin })
-  // the Wheeler register: `returned` names the worker's last block, and the
-  // resumed root sees the whole terminal history (its window was unbounded)
+  // the Wheeler register: `returned` names the worker's last block, while
+  // the restored context excludes the worker's private trajectory
   const returned = registers.bindings.get("returned")
   assert.ok(returned !== undefined)
   const home = model.contexts[model.contexts.length - 1]
   const text = canonicalText(home as unknown as Json)
   assert.match(text, /hello from root/) // its own history is back
-  assert.match(text, /worker done/) // and the guest segment reads in sequence — the terminal truth
+  assert.doesNotMatch(text, /worker done/) // another context never enters this compile
+  assert.match(text, /returned/) // the explicit return register crosses the boundary
 })
 
 test("the mask never crosses a switch — attenuation is monotone through the monitor", async () => {
@@ -286,7 +290,7 @@ test("the monitor's state derives from the tape — a saved process survives pow
   port.deliver("go")
   await processor.drain()
   // power-off: registers die with the machine; the record does not
-  const reborn = new Processor(tape, new ScriptedModel([trap("switch", { to: "saved" }), say("restored")]), TABLE)
+  const reborn = new Processor(tape, new ScriptedModel([trap("switch", { to: "saved" }), say("restored")]), TABLE, { window: contextWindow })
   const rebornPort = new Port(reborn)
   const saved = idOf({
     parents: [rootPin],
@@ -392,9 +396,7 @@ test("a base context idles freely — a bound caller alone owes no return", asyn
   assert.equal(processor.runnable(processor.state()), false)
 })
 
-test("the return's excerpt marks its cut — an ellipsis, and the note says the full text stands", async () => {
-  // a live model read an unmarked clip torn mid-sentence as a truncated
-  // report and re-entered the context to "finish" a settled output
+test("the return carries one complete value, never the called context's trajectory", async () => {
   const report = `the market report: ${"a very long line of findings. ".repeat(20)}`
   const { tape, processor, port } = supervisedFixture([
     trap("switch", { system: "worker-pin", input: "work" }),
@@ -409,7 +411,7 @@ test("the return's excerpt marks its cut — an ellipsis, and the note says the 
   ])
   port.deliver("go")
   await processor.drain()
-  let excerpt = ""
+  let returned = ""
   let note = ""
   for (const hash of tape.scan()) {
     const block = processor.read(hash)
@@ -418,12 +420,65 @@ test("the return's excerpt marks its cut — an ellipsis, and the note says the 
     if (record?.kind !== "json" || !isJsonRecord(record.value) || typeof record.value["returned"] !== "string") continue
     note = String(record.value["note"])
     const words = block.body.content.find((part) => part.kind === "text")
-    excerpt = words?.kind === "text" ? words.text : ""
+    returned = words?.kind === "text" ? words.text : ""
   }
-  assert.equal(excerpt.length, 401) // the cap plus the mark
-  assert.ok(excerpt.endsWith("…"))
-  assert.match(note, /only an excerpt/)
-  assert.match(note, /full text already stands/)
+  assert.equal(returned, report.trim())
+  assert.match(note, /internal trajectory is outside your context/)
+  assert.match(note, /complete last output rides this input/)
+  assert.match(note, /operator's base document collapses the called context/)
+  assert.match(note, /never say it is above/)
+})
+
+test("compact moves a called context's cursor without erasing its stable spawn identity", async () => {
+  const { tape, processor, model, port } = supervisedFixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    trap("compact", {}),
+    say("worker result after compaction"),
+    say("root received the result"),
+  ])
+  const rootPin = port.put("root declaration")
+  const workerPin = port.put("worker declaration")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  assert.equal(processor.state().registers.system, rootPin)
+  assert.equal(returnsOn(processor, tape), 1)
+  const home = canonicalText(model.contexts[model.contexts.length - 1] as unknown as Json)
+  assert.match(home, /worker result after compaction/) // the return value crosses
+  assert.doesNotMatch(home, /worker declaration/) // the called context itself does not
+})
+
+test("eviction retains an active called context's spawn boundary after compact", async () => {
+  const { tape, processor, port } = fixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    trap("compact", {}),
+    say("worker waits after compaction"),
+  ])
+  const rootPin = port.put("root declaration")
+  const workerPin = port.put("worker declaration")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  const state = processor.state()
+  const spawn = activeContextSpawn(processor.read, state.chain)
+  assert.ok(spawn !== undefined)
+  assert.notEqual(state.registers.after, spawn) // compact moved visibility past identity
+  const compacted = new MemoryTape()
+  evict(tape, compacted, {
+    ...(state.registers.system === undefined ? {} : { system: state.registers.system }),
+    ...(state.registers.after === undefined ? {} : { after: state.registers.after }),
+    pins: [...state.registers.bindings.values()],
+  })
+  const read = readerOf(compacted)
+  const chain = foldChain(compacted, read)
+  assert.equal(activeContextSpawn(read, chain), spawn)
+  assert.ok(read(spawn) !== undefined)
 })
 
 test("a restore states a resumption, never a first sight — the two roads of switch speak apart", async () => {

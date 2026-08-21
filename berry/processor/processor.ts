@@ -7,12 +7,13 @@ import { readerOf, tapeEdges } from "../tape/closure.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import { advanceFold, chainOf, freshFold, unansweredTrap } from "./chain.ts"
 import { compile } from "./compile.ts"
+import { materializeAddressReferences } from "./address-reference.ts"
 import { Loop } from "./loop.ts"
 import { TurnAborted, WriteConflict } from "./exceptions.ts"
 import type { Handler, HandlerOutcome } from "./handler.ts"
 import { faultOf } from "./handler.ts"
 import { TRAP_TABLE } from "./instructions.ts"
-import type { Policy } from "./policy.ts"
+import type { Policy, WindowSelector } from "./policy.ts"
 import type { Registers, RegisterWrite } from "./registers.ts"
 import { writeRegister } from "./registers.ts"
 import type { State } from "./state.ts"
@@ -42,6 +43,7 @@ export class Processor {
   private readonly tape: Tape
   private readonly model: Model
   private readonly table: Readonly<{ [tool: string]: Handler }>
+  private readonly selectWindow: WindowSelector | undefined
   /** The loop (processor/loop.ts), driving this datapath under the policy
    * the composition installed. */
   private readonly loop: Loop
@@ -61,6 +63,7 @@ export class Processor {
     this.tape = tape
     this.model = model
     this.table = table
+    this.selectWindow = policy.window
     this.read = readerOf(tape)
     this.registers = { bindings: new Map() }
     this.loop = new Loop(this, policy)
@@ -101,6 +104,13 @@ export class Processor {
   state(): State {
     advanceFold(this.tape, this.read, this.checkpoint)
     return { chain: chainOf(this.checkpoint), registers: this.registers }
+  }
+
+  /** The monitor's projection of the one global trace onto the context that
+   * currently owns the processor. A bare processor selects nothing and its
+   * compiler therefore keeps the canonical contiguous window. */
+  window(state: State): ReadonlySet<Hash> | undefined {
+    return this.selectWindow?.({ read: this.read, ...state })
   }
 
   /** Erase every materialization; the next look refolds from the tape. */
@@ -202,7 +212,7 @@ export class Processor {
    * chooses, and never re-checks the pending work its one caller just
    * read. */
   async step(state: State): Promise<void> {
-    const context = compile(this.read, state.chain, state.registers)
+    const context = compile(this.read, state.chain, state.registers, this.window(state))
     // the turn's lifetime spans the completion AND the handler: the
     // console interrupt reaches whichever is in flight — a discarded
     // completion throws, an interrupted handler pairs its own stated fault
@@ -218,6 +228,8 @@ export class Processor {
       }
       // §4: watchdog and policy are faults, not halts — a faulted turn does
       // NOT consume the queue; the pending work stays outstanding and readable
+      const content = materializeAddressReferences(completion.content, this.read, () => this.tape.scan())
+      completion = content === completion.content ? completion : { ...completion, content }
       const settled = completion.stop === "halt" || completion.stop === "trap"
       const consumed = settled ? state.chain.inputQueue : []
       const leads = state.chain.tip === undefined ? consumed : [state.chain.tip, ...consumed]

@@ -195,7 +195,7 @@ test("the bundle form refuses a repeated record and a child before its parent �
   }
 })
 
-test("the tree reader refuses names that walk — a manifest names children by plain segments only", () => {
+test("the tree reader refuses a malformed manifest — names are plain and every target rides as a typed edge", () => {
   const tape = new MemoryTape()
   const processor = new Processor(tape, new ScriptedModel([]))
   const port = new Port(processor)
@@ -215,7 +215,12 @@ test("the tree reader refuses names that walk — a manifest names children by p
     } satisfies Draft,
   ])
   assert.ok(evil !== undefined)
-  assert.throws(() => readTree(processor.read, evil.id), /not a plain segment/)
+  assert.throws(() => readTree(processor.read, evil.id), /not a tree record/)
+  const [untyped] = port.commit([
+    draftOf({ kind: "data", content: [{ kind: "json", value: { tree: { "leaf.md": leaf.id as string } } }] }, "world"),
+  ])
+  assert.ok(untyped !== undefined)
+  assert.throws(() => readTree(processor.read, untyped.id), /not a tree record/)
 })
 
 test("a leaf is text or it is refused — binary never commits garbled", () => {
