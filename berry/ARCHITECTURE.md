@@ -842,21 +842,54 @@ end-of-task, 1964)** — a CALLED context's idle returns. The processor gains
 one seam, not an atom: a configured idle hook the loop consults when it
 finds no pending work — the classical exit routine that runs when a program falls
 off its end. The monitor's program derives everything from the tape: the
-discriminator is the birth road (`after` naming a switch call means this
-context was spawned to serve it — a restored image keeps its birth
+discriminator is the spawn road (`after` naming a switch call means this
+context was spawned to serve it — a restored image keeps its spawn
 `after`, so the law follows the context through any number of yields,
-while a base context idles freely); the return frame is the birth
+while a base context idles freely); the return frame is the spawn
 handoff's own `saved` field, never the `caller` register (the shared
 namespace lawfully moves under nesting — the ping-pong rebind). The fire
 saves the idling image, restores the caller's frame, binds `caller` and
 `returned`, and delivers a machine-provenance input: a short excerpt of
 the last words — the window carries the whole guest segment, so the
-input is the activation, not the report. Unwinding pops frame by frame
+input is the activation, not the report — naming the frame it filed
+(`idled`) and the one it consumed (`restored`), the way a switch result
+names `saved` and `switched`: the chain names every frame the monitor
+moves, so the standing images stay a derivation off the tape. The
+excerpt marks itself — an ellipsis at the cut, the note saying the full
+text stands in the caller's window — because a live model read an
+unmarked clip torn mid-sentence as a truncated report and re-entered
+the context to "finish" an output its own window already held whole;
+the same tape showed a restored context, handed "the new context's
+first sight" with no new input, re-emit its whole settled report — so
+the switch result's note states the two roads apart: a spawn is a
+first sight, a restore is a resumption. Unwinding pops frame by frame
 to the base and terminates by construction; firing rewrites `after`, so
 a fire cannot repeat. The class this kills was measured live: a model
 that wrote its return tool call as prose inside a halt, and one that
 announced the switch and halted — each strand was a dropped return, and
 falling off the end now returns, as a subroutine always has.
+
+**The process table stands (CDC 6600's DSD, 1964; Unix's `ps`, 1971)** —
+the operator's display of contexts: a derivation, never a report. History
+settled the shape three times over — the 6600's console was drawn by a
+peripheral processor reading central memory, `ps` read the kernel's own
+working structures, and the raw-layout road (`/dev/kmem`) lost to the
+published projection (`/proc`) — so the truth is what the services
+already write as their work (the frames each act names on the chain, above),
+and one fold reads the standing images out of the trace in tape order:
+the current context first (the register file's own — Linux's `current`;
+its mail is 0 by construction, drained at switch-in), then each standing
+image with its declaration and mail — suspended by a switch or a send,
+returned by the return program. Identity is the spawn call: a context is
+named by the switch call it was spawned to serve — the id law the
+world's spawn already wears — and a base context has none; images are values
+(§2.1), so identical saves collapse and the table is the set of
+re-enterable values, never a counter of events. The endpoint serves the
+table ON the page — one fold moment at one tip, so the table, the
+registers and the trace are one coherent frame (the DSD repainted its
+whole screen; a second endpoint would race the page) — and the glass
+draws rows, knowing nothing of the convention. Zero atoms: the monitor
+owns the layout, the reader stands beside it, the client reads.
 
 **A named future organ: the projection namespace.** The compile already
 projects one tape block forever — the `system` declaration — and the

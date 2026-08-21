@@ -25,6 +25,7 @@ import type { Roster } from "../world/peer.ts"
 import { mountRoster, senderOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, checkoutAttachments } from "../world/disk.ts"
+import { processTable } from "../monitor/monitor.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import type { BlobReceipt, MailPage, Notification, StateView, TracePage, WireStreamEvent, WireBlock } from "./wire.ts"
 import { HEARTBEAT_MS, BUNDLE_TYPE, mediaTypeOfPath } from "./wire.ts"
@@ -50,8 +51,9 @@ export type ServerDeps = Readonly<{
   /** The blob store (§3): payloads beside the tape, served by descriptor. */
   bytes: BlobStore
   model: string
-  /** The record line (§5.13): the machine's birth identity — the peer
-   * key's public half already carries exactly this lifetime. */
+  /** The record line (§5.13): the machine's identity, assigned at first
+   * power-on — the peer key's public half already carries exactly this
+   * lifetime. */
   machineId: string
   /** Extra allowed Origin values beside loopback; native clients send none. */
   origins?: readonly string[]
@@ -318,6 +320,9 @@ export const serve = (deps: ServerDeps): Server => {
         queue: state.chain.inputQueue.map((held) => held as string),
         busy: processor.busy(state),
         state: stateView(),
+        // the process table rides the same fold moment as the page — one
+        // coherent frame at one tip (§13: the DSD repainted its whole screen)
+        processes: processTable(processor.read, tape.scan(), state.registers),
         descriptors: [...descriptors.values()],
       } satisfies TracePage)
       return

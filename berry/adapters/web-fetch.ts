@@ -28,7 +28,7 @@ const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.te
  * code, never the partition (the workspace is content, writable by programs). */
 export const WEB_FETCH_TOOL: ToolDefinition = {
   "name": "web-fetch",
-  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering (pipe through run for refinement). The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary goes to the blob store and the result carries { record, head } — load the record's address or run a program over it. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
+  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering (pipe through run for refinement). The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary is stored and the result carries { record, head }. `head` is the readable slice; a media payload (image, video) shows itself on `load` to a model that reads it, while a LARGE TEXTUAL body is a program's business — fetch it into a file inside `run` (curl -o, then grep/sed) and refine there; the stored record is not a file a program can open. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
   "parameters": {
     "type": "object",
     "properties": {

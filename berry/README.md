@@ -38,8 +38,9 @@ never atoms of the machine.
   the architectural state (`state.ts`) and the exceptions (`exceptions.ts`
   — the write conflict, the page fault, the interrupt)
 - `monitor/` — the resident software over the processor (§13): the switch
-  and send services, the return program, the eviction program — zero
-  atoms, state derived from the tape
+  and send services, the return program, the eviction program, and the
+  process table (the operator's display of contexts, folded off the tape
+  and served with the page) — zero atoms, state derived from the tape
 - `model/` — the compute organ interface, a scripted model for tests,
   the model catalog reader
 - `adapters/` — dialect adapters (§4): vendor notations die here; the trap

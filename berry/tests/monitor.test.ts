@@ -8,7 +8,7 @@ import { Processor } from "../processor/processor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Port } from "../world/port.ts"
-import { monitorReturn, monitorSend, monitorSwitch, processOf } from "../monitor/monitor.ts"
+import { monitorReturn, monitorSend, monitorSwitch, processOf, processTable } from "../monitor/monitor.ts"
 
 /**
  * The monitor (§13): its services, observed. A process is a register
@@ -242,6 +242,9 @@ test("send states its shape — missing fields, unknown targets and non-process 
   assert.match(String(results[1]), /send_note_missing/)
   assert.match(String(results[2]), /send_target_unknown/)
   assert.match(String(results[3]), /process_invalid/)
+  // the table's fold is total against the faulted results: none of them
+  // carries the service's keys, so only the current row stands
+  assert.deepEqual(processTable(processor.read, tape.scan(), processor.state().registers), [{ state: "current", mail: 0 }])
 })
 
 test("a raw address pins — send to a written image rebinds nothing and the result writes the successor", async () => {
@@ -352,6 +355,12 @@ test("the return unwinds the whole stack — frame by frame to the base", async 
   const registers = processor.state().registers
   assert.equal(registers.system, rootPin) // unwound to the base
   assert.equal(returnsOn(processor, tape), 2) // one pop per dropped return
+  // the table off the unwound tape: the base current, both idlers standing
+  // re-enterable, every consumed frame gone — the returns named what they moved
+  assert.deepEqual(
+    processTable(processor.read, tape.scan(), registers).map((held) => held.state),
+    ["current", "returned", "returned"],
+  )
   // the outer frame resumed BETWEEN the pops: it saw inner's words
   const text = canonicalText(model.contexts as unknown as Json)
   assert.match(text, /inner says 42/)
@@ -362,7 +371,7 @@ test("the return unwinds the whole stack — frame by frame to the base", async 
 test("a base context idles freely — a bound caller alone owes no return", async () => {
   // the coroutine driver's guard: after a model-issued round trip the
   // root halts with `caller` bound, and the machine goes honestly idle —
-  // the discriminator is the birth road, never the register
+  // the discriminator is the spawn road, never the register
   const { tape, processor, port } = supervisedFixture([
     trap("switch", { system: "worker-pin", input: "work" }),
     trap("switch", { to: "caller" }),
@@ -381,4 +390,153 @@ test("a base context idles freely — a bound caller alone owes no return", asyn
   assert.ok(registers.bindings.get("caller") !== undefined) // bound, and still idling
   assert.equal(returnsOn(processor, tape), 0) // no fire at the base
   assert.equal(processor.runnable(processor.state()), false)
+})
+
+test("the return's excerpt marks its cut — an ellipsis, and the note says the full text stands", async () => {
+  // a live model read an unmarked clip torn mid-sentence as a truncated
+  // report and re-entered the context to "finish" a settled output
+  const report = `the market report: ${"a very long line of findings. ".repeat(20)}`
+  const { tape, processor, port } = supervisedFixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    say(report),
+    say("root concludes"),
+  ])
+  const rootPin = port.put("You are the root persona.")
+  const workerPin = port.put("You are the worker.")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  let excerpt = ""
+  let note = ""
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind !== "input" || block.provenance !== "monitor") continue
+    const record = block.body.content.find((part) => part.kind === "json")
+    if (record?.kind !== "json" || !isJsonRecord(record.value) || typeof record.value["returned"] !== "string") continue
+    note = String(record.value["note"])
+    const words = block.body.content.find((part) => part.kind === "text")
+    excerpt = words?.kind === "text" ? words.text : ""
+  }
+  assert.equal(excerpt.length, 401) // the cap plus the mark
+  assert.ok(excerpt.endsWith("…"))
+  assert.match(note, /only an excerpt/)
+  assert.match(note, /full text already stands/)
+})
+
+test("a restore states a resumption, never a first sight — the two roads of switch speak apart", async () => {
+  // the same tape showed a restored context, met by "the new context's
+  // first sight" with no new input, re-emit its whole settled report
+  const { tape, processor, port } = fixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    trap("switch", { to: "caller" }),
+    say("home"),
+  ])
+  const rootPin = port.put("root declaration")
+  const workerPin = port.put("worker declaration")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  const results = resultsOf(processor, tape)
+  assert.match(String(results[0]), /first sight/) // the spawn road
+  assert.match(String(results[1]), /resumes where it left/) // the restore road
+  assert.ok(!String(results[1]).includes("first sight"))
+})
+
+test("the process table of a bare machine is one current row — the base context, no spawn call", async () => {
+  const { tape, processor, port } = fixture([say("hi")])
+  const pin = port.put("root declaration")
+  processor.writeRegisters([{ name: "system", block: pin }])
+  port.deliver("hello")
+  await processor.drain()
+  assert.deepEqual(processTable(processor.read, tape.scan(), processor.state().registers), [{ state: "current", mail: 0, system: pin }])
+})
+
+test("the process table folds off the tape — a spawn shows the current guest and the caller's standing frame", async () => {
+  const { tape, processor, port } = fixture([
+    say("hello from root"),
+    trap("switch", { system: "worker-pin", input: "work" }),
+    say("working"),
+  ])
+  const rootPin = port.put("root declaration")
+  const workerPin = port.put("worker declaration")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("hi")
+  await processor.drain()
+  port.deliver("spawn")
+  await processor.drain()
+  const registers = processor.state().registers
+  const rows = processTable(processor.read, tape.scan(), registers)
+  assert.equal(rows.length, 2)
+  // the current context: the guest, named by the switch call it serves
+  assert.deepEqual(rows[0], { state: "current", mail: 0, spawn: registers.after, system: workerPin })
+  // the caller's frame, filed by the switch and read off the chain alone —
+  // a base context, so no spawn call names it
+  assert.equal(rows[1]?.state, "suspended")
+  assert.equal(rows[1]?.system, rootPin)
+  assert.equal(rows[1]?.spawn, undefined)
+  assert.equal(rows[1]?.mail, 0)
+  const frame = rows[1]?.image
+  const record = frame === undefined ? undefined : processor.read(frame)
+  assert.ok(record !== undefined)
+  assert.deepEqual(processOf(record.body), { system: rootPin })
+})
+
+test("the process table follows a send — the successor carries the row and the mail counts", async () => {
+  const { tape, processor, port } = fixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    trap("send", { to: "caller", input: "progress: half done" }),
+    say("still working"),
+  ])
+  const rootPin = port.put("root declaration")
+  const workerPin = port.put("worker declaration")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  const rows = processTable(processor.read, tape.scan(), processor.state().registers)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0]?.state, "current")
+  assert.equal(rows[0]?.system, workerPin)
+  // one standing image: the mailed successor, never the superseded frame
+  assert.equal(rows[1]?.state, "suspended")
+  assert.equal(rows[1]?.system, rootPin)
+  assert.equal(rows[1]?.mail, 1)
+})
+
+test("the process table shows a returned idler — filed by the return, the caller's consumed frame gone", async () => {
+  const { tape, processor, port } = supervisedFixture([
+    trap("switch", { system: "worker-pin", input: "work" }),
+    say("the answer is 42"),
+    say("root heard it"),
+  ])
+  const rootPin = port.put("You are the root persona.")
+  const workerPin = port.put("You are the worker.")
+  processor.writeRegisters([
+    { name: "system", block: rootPin },
+    { name: "worker-pin", block: workerPin },
+  ])
+  port.deliver("go")
+  await processor.drain()
+  const registers = processor.state().registers
+  const rows = processTable(processor.read, tape.scan(), registers)
+  assert.equal(rows.length, 2)
+  // the base is back and owes nothing
+  assert.deepEqual(rows[0], { state: "current", mail: 0, system: rootPin })
+  // the idler stands re-enterable, named by its spawn call — the very
+  // frame the `caller` register points at, now readable off the tape alone
+  assert.equal(rows[1]?.state, "returned")
+  assert.equal(rows[1]?.system, workerPin)
+  assert.ok(rows[1]?.spawn !== undefined)
+  assert.equal(rows[1]?.image, registers.bindings.get("caller"))
 })

@@ -23,6 +23,20 @@ export const StatePanel = ({ machine }: { machine: MachineHandle }) => {
       {state?.config.model !== undefined ? <StateRow name="model" value={short(state.config.model)} /> : null}
       {state?.config.after !== undefined ? <StateRow name="after" value={short(state.config.after)} /> : null}
       {state?.config.tools !== undefined ? <StateRow name="tools" value={state.config.tools.join(" ")} /> : null}
+      {page !== undefined && page.processes.length > 0 ? (
+        <>
+          <Text style={[styles.title, styles.later]}>processes</Text>
+          {page.processes.map((row) => (
+            <StateRow
+              key={row.image ?? "current"}
+              name={row.state}
+              value={[row.system === undefined ? undefined : short(row.system), row.mail > 0 ? `mail ${row.mail}` : undefined]
+                .filter((held) => held !== undefined)
+                .join(" · ")}
+            />
+          ))}
+        </>
+      ) : null}
       {state !== undefined && Object.keys(state.bindings).length > 0 ? (
         <>
           <Text style={[styles.title, styles.later]}>bindings</Text>

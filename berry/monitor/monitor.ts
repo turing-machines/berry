@@ -2,10 +2,11 @@ import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord, parseAddress } from "../tape/hash.ts"
 import type { Body, Content, Draft } from "../tape/block.ts"
 import { callsOf, draftOf, idOf, recordOfContent, textOfBody } from "../tape/block.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { IdleHook } from "../processor/policy.ts"
-import { walkWindow } from "../processor/chain.ts"
+import { callOf, walkWindow } from "../processor/chain.ts"
 import type { Handler } from "../processor/handler.ts"
-import type { RegisterWrite } from "../processor/registers.ts"
+import type { Registers, RegisterWrite } from "../processor/registers.ts"
 import { argsOf, faultOf } from "../processor/handler.ts"
 import { resolve } from "../processor/resolve.ts"
 import type { ToolDefinition } from "../processor/handler.ts"
@@ -55,6 +56,20 @@ const PROCESS_HINT = "a process record is stored data with { process: { system, 
 /** The handoff field naming the caller's filed frame — written by switch,
  * read by the return program: one statement. */
 const SAVED = "saved"
+
+/** The spawn road (§13), stated once — the return program's discriminator
+ * and the process table's identity: a context is named by the switch call
+ * it was spawned to serve (`after` naming a switch output — the id law
+ * the world's spawn already wears: an event assigned by the tape, never
+ * reused), and a restored image keeps its spawn `after`, so the name
+ * follows the context through any number of yields. A base context has
+ * no spawn call. */
+export const spawnOf = (read: BlockReader, after: Hash | undefined): Hash | undefined => {
+  if (after === undefined) return undefined
+  const held = read(after)
+  if (held?.body.kind !== "output" || !callsOf(held.body.completion).some((call) => call.tool === "switch")) return undefined
+  return after
+}
 
 /** The register writes that TAKE a context, stated once — switch and
  * the return program enter an image the same way: its system and after,
@@ -173,6 +188,14 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
   for (const note of mail) activate(note)
   if (typeof input["input"] === "string" && input["input"] !== "") activate(input["input"])
 
+  // the two roads state themselves apart: a spawn IS a first sight, a
+  // restore is a resumption — a live model, restored with no new input,
+  // met "the new context's first sight" and re-emitted its whole settled
+  // report instead of resting
+  const note =
+    toRaw !== undefined
+      ? "your saved context resumes where it left; your registers now hold `caller` (the image just saved — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before); with no new input to act on, conclude briefly"
+      : "this reply is the new context's first sight; your registers now hold `caller` (the saved image — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before)"
   return {
     content: [
       {
@@ -181,7 +204,7 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
           switched: target as string,
           [SAVED]: idOf(saved) as string,
           ...(mail.length === 0 ? {} : { delivered: mail.length }),
-          note: "this reply is the new context's first sight; your registers now hold `caller` (the saved image — switch { to: \"caller\" } goes back) and `returned` (the block the caller stood on — load it to read what came before)",
+          note,
         },
       },
     ],
@@ -193,7 +216,10 @@ export const monitorSwitch: Handler = ({ read, registers, args, call }) => {
 /** The return excerpt: the input is the activation, the window is the
  * truth — the restored caller reads the whole guest segment in sequence,
  * so the delivered words are a wake-word clip, and `returned` names the
- * full block. */
+ * full block. The clip MARKS itself — an ellipsis at the cut, the note
+ * saying the full text already stands — because a live model read an
+ * unmarked clip torn mid-sentence as a truncated report and re-entered
+ * the context to "finish" an output its own window held whole. */
 const EXCERPT_CHARS = 400
 
 /**
@@ -204,14 +230,14 @@ const EXCERPT_CHARS = 400
  * prose inside a halt; announced it and halted), and each strand was
  * this class.
  *
- * The discriminator is the BIRTH road, derived from the tape alone: a
+ * The discriminator is the SPAWN road, derived from the tape alone: a
  * context whose `after` names a switch call was spawned to serve it — a
- * restored image keeps its birth `after`, so the law follows the context
+ * restored image keeps its spawn `after`, so the law follows the context
  * through any number of yields — while a base context (power-on, disk)
  * idles freely, which is what lets a coroutine driver stop rallying.
  *
  * The return frame is NOT the caller register — the shared blob store may
- * lawfully move under nesting (the ping-pong rebind) — but the birth
+ * lawfully move under nesting (the ping-pong rebind) — but the spawn
  * handoff's own `saved` field: the frame the spawn itself filed,
  * incorruptible on the tape. Unwinding pops frame by frame to the base
  * and terminates by construction; firing rewrites `after`, so the next
@@ -219,11 +245,9 @@ const EXCERPT_CHARS = 400
  */
 export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   if (chain.status !== "open" || chain.tip === undefined) return undefined
-  const after = registers.after
+  const after = spawnOf(read, registers.after)
   if (after === undefined) return undefined
-  const born = read(after)
-  if (born?.body.kind !== "output" || !callsOf(born.body.completion).some((held) => held.tool === "switch")) return undefined
-  // walk the idling segment from the tip to the birth call — the one
+  // walk the idling segment from the tip to the spawn call — the one
   // window walk: the result that answered the call writes the caller's
   // saved frame, and the walk collects the last words on the way
   let saved: Hash | undefined
@@ -240,7 +264,11 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
   const frame = read(saved)
   const image = frame === undefined ? undefined : processOf(frame.body)
   if (image === undefined) return undefined
-  // the idling context saves too: the caller can re-enter it by name
+  // the idling context saves too: the caller can re-enter it by name.
+  // The chain names every frame the act moved — `idled` (filed) and
+  // `restored` (consumed), the way a switch result names `saved` and
+  // `switched` — so the process table stays a derivation off the tape,
+  // never a reading of the volatile registers.
   const idled = imageDraft({ system: registers.system, after: registers.after })
   const delivered = draftOf(
     {
@@ -250,10 +278,12 @@ export const monitorReturn: IdleHook = ({ read, registers, chain }) => {
           kind: "json",
           value: {
             returned: chain.tip as string,
-            note: "the called context went idle without switching back; the monitor returned control — `returned` names its last block, `caller` its saved image (switch { to: \"caller\" } re-enters it)",
+            idled: idOf(idled) as string,
+            restored: saved as string,
+            note: "the called context went idle without switching back; the monitor returned control — the words riding this input are only an excerpt of its last output (an ellipsis marks a cut): the full text already stands in your window and `returned` names its block, so nothing needs re-entering to finish; `caller` names its saved image (switch { to: \"caller\" } re-enters it for further work)",
           },
         },
-        ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.slice(0, EXCERPT_CHARS) }]),
+        ...(lastWord === "" ? [] : [{ kind: "text" as const, text: lastWord.length > EXCERPT_CHARS ? `${lastWord.slice(0, EXCERPT_CHARS)}…` : lastWord }]),
       ],
     },
     "monitor",
@@ -343,4 +373,94 @@ export const monitorSend: Handler = ({ read, registers, args }) => {
     appends: [mailed],
     ...(named ? { writes: [{ name: to, block: successor }] } : {}),
   }
+}
+
+/** One row of the process table: a context as the operator sees it. */
+export type ProcessRow = Readonly<{
+  /** the saved process record — absent for the current context, whose image is the register file */
+  image?: Hash
+  /** the switch call this context was spawned to serve (the spawn road); absent for a base context */
+  spawn?: Hash
+  /** the declaration it runs on */
+  system?: Hash
+  state: "current" | "suspended" | "returned"
+  mail: number
+}>
+
+/**
+ * THE PROCESS TABLE (§13; CDC 6600's DSD, 1964; Unix's ps, 1971) — the
+ * operator's display of contexts: a derivation, never a report. The truth
+ * is what the services already write as their work — a switch result
+ * names the frame it filed (`saved`) and the image it entered
+ * (`switched`), a send result names the superseded image (`posted`) and
+ * its successor (`process`), the return's input names the frame it filed
+ * (`idled`) and the one it consumed (`restored`) — the chain names every
+ * frame the monitor moves, so the standing images fold out of the trace
+ * in tape order and no second carrier of process state exists. Images
+ * are VALUES (§2.1): identical saves collapse into one record, so the
+ * table is the set of re-enterable values, and identity for the eye is
+ * the spawn call. Total against holes: a faulted result carries none of
+ * the keys, an evicted image reads as nothing — either simply leaves no row.
+ */
+export const processTable = (read: BlockReader, scan: Iterable<Hash>, registers: Registers): readonly ProcessRow[] => {
+  // the standing images and how each was filed, in filing order — a
+  // switch-in consumes (the image becomes the register file), a send
+  // supersedes (the successor inherits the filing), a return files the
+  // idler and consumes the caller's frame
+  const standing = new Map<Hash, "suspended" | "returned">()
+  for (const hash of scan) {
+    const block = read(hash)
+    if (block === undefined) continue
+    if (block.body.kind === "result") {
+      const tool = callOf(read, block.body.call, block.body.at ?? 0)?.tool
+      if (tool !== "switch" && tool !== "send") continue
+      const record = recordOfContent(block.body.content) ?? {}
+      if (tool === "switch") {
+        const entered = record["switched"]
+        const saved = record[SAVED]
+        if (typeof entered === "string") standing.delete(entered as Hash)
+        if (typeof saved === "string") standing.set(saved as Hash, "suspended")
+      } else {
+        const posted = record["posted"]
+        const successor = record["process"]
+        if (typeof posted !== "string" || typeof successor !== "string") continue
+        const held = standing.get(posted as Hash) ?? "suspended"
+        standing.delete(posted as Hash)
+        standing.set(successor as Hash, held)
+      }
+    } else if (block.body.kind === "input" && block.provenance === "monitor") {
+      const record = recordOfContent(block.body.content) ?? {}
+      const idled = record["idled"]
+      const restored = record["restored"]
+      if (typeof record["returned"] !== "string" || typeof idled !== "string") continue
+      if (typeof restored === "string") standing.delete(restored as Hash)
+      standing.set(idled as Hash, "returned")
+    }
+  }
+  // the current context first — its image IS the register file, and its
+  // mail is 0 by construction: switch-in drained it, a fresh save writes
+  // from the registers, which carry none
+  const currentSpawn = spawnOf(read, registers.after)
+  const rows: ProcessRow[] = [
+    {
+      state: "current",
+      mail: 0,
+      ...(currentSpawn === undefined ? {} : { spawn: currentSpawn }),
+      ...(registers.system === undefined ? {} : { system: registers.system }),
+    },
+  ]
+  for (const [address, state] of standing) {
+    const block = read(address)
+    const image = block === undefined ? undefined : processOf(block.body)
+    if (image === undefined) continue
+    const spawn = spawnOf(read, image.after)
+    rows.push({
+      image: address,
+      state,
+      mail: image.mail?.length ?? 0,
+      ...(spawn === undefined ? {} : { spawn }),
+      ...(image.system === undefined ? {} : { system: image.system }),
+    })
+  }
+  return rows
 }

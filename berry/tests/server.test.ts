@@ -22,7 +22,8 @@ import { peerIdentity, peerMessage } from "../world/peer.ts"
 import { DECLARED_TYPES, readTree, treeOf } from "../world/tree.ts"
 import { DISK_REGISTER, partitionOf } from "../world/disk.ts"
 import { resolve } from "../processor/resolve.ts"
-import type { BlobReceipt, Notification, TracePage, WireBlock, WireDraft, WireFault, WireStreamEvent } from "../server/wire.ts"
+import type { BlobReceipt, Notification, ProcessRow, TracePage, WireBlock, WireDraft, WireFault, WireStreamEvent } from "../server/wire.ts"
+import type { ProcessRow as MonitorProcessRow } from "../monitor/monitor.ts"
 import { BUNDLE_TYPE, MEDIA_TYPES } from "../server/wire.ts"
 import { decodeBundle, encodeBundle } from "../tape/bundle.ts"
 
@@ -33,6 +34,9 @@ const _wireHoldsTheRecord: WireBlock = null as unknown as Block
 void _wireHoldsTheRecord
 const _wireHoldsTheDraft: WireDraft = null as unknown as Draft
 void _wireHoldsTheDraft
+// the process table travels as itself: the monitor's row is the wire's row
+const _wireHoldsTheProcessRow: ProcessRow = null as unknown as MonitorProcessRow
+void _wireHoldsTheProcessRow
 
 test("the NAME's declaration is one law — the tree's extension table and the wire's are byte-equal (two statements only by force of the sealed endpoint)", () => {
   assert.deepEqual(DECLARED_TYPES, MEDIA_TYPES)
@@ -98,6 +102,7 @@ test("an endpoint write settles by the pump alone — no route kicks, the tape w
     assert.equal(page.status, "open")
     assert.equal(page.busy, false)
     assert.ok(page.state !== undefined) // the register file rides the page
+    assert.equal(page.processes[0]?.state, "current") // and so does the process table — one fold moment, one tip
     const output = page.trace.find((block) => block.body.kind === "output")
     assert.ok(output !== undefined && output.body.kind === "output")
     assert.match(JSON.stringify(output.body.completion.content), /hello there/)

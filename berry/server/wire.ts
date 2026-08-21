@@ -55,10 +55,26 @@ export type StateView = Readonly<{
   config: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
 }>
 
+/** One row of the process table (§13) — a context as the operator sees
+ * it: the current one (the register file's own — no image), each standing
+ * image with its declaration and mail, a returned idler. Folded by the
+ * monitor off the tape, served with the page — a derivation, never a
+ * report. */
+export type ProcessRow = Readonly<{
+  /** the saved process record — absent for the current context, whose image is the register file */
+  image?: string
+  /** the switch call this context was spawned to serve; absent for a base context */
+  spawn?: string
+  /** the declaration it runs on */
+  system?: string
+  state: "current" | "suspended" | "returned"
+  mail: number
+}>
+
 export type TracePage = Readonly<{
   model: string
   /** The record LINE this page belongs to (§5.13): the machine's own
-   * identity, assigned at its birth and dying with its directory — a
+   * identity, assigned at first power-on and dying with its directory — a
    * DIFFERENT line means the machine was reset, and a client drops
    * everything that references the dead one. */
   machineId: string
@@ -75,6 +91,10 @@ export type TracePage = Readonly<{
    * handler — a cycle is in flight and the stop can reach it. */
   busy: boolean
   state: StateView
+  /** The process table (§13): folded at the same moment as the rest of
+   * the page, so the table, the registers and the trace are one coherent
+   * frame at one tip — a second endpoint would race the page. */
+  processes: readonly ProcessRow[]
   /** The bytes descriptors the trace's parts reference — served with the
    * page so the feed can DRAW an attachment (kind, size) without a
    * second fetch; the payloads themselves stay behind GET /blob. */
