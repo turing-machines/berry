@@ -14,7 +14,7 @@ import type { TracePage } from "./server/wire.ts"
  * The peer road, from the shell: speak to another machine by name.
  *
  *   npx tsx peer.ts id                                    [--dir <machine dir>]
- *   npx tsx peer.ts add <name> [--url <doorUrl>] [--note "…"] [--dir <machine dir>]
+ *   npx tsx peer.ts add <name> [--url <doorUrl>] [--via <relayName>] [--note "…"] [--dir <machine dir>]
  *   npx tsx peer.ts send <name|doorUrl> "<text>" [--block sha256:…]... [--dir <machine dir>]
  *   npx tsx peer.ts land <name|doorUrl> <root> [--from url]      [--dir <machine dir>]
  *
@@ -22,8 +22,9 @@ import type { TracePage } from "./server/wire.ts"
  * identity (peer.key, minted at first use — `id` prints the public name
  * to hand to the far machine) and its ROSTER (peers.json — the machines
  * it knows: `add` introduces one by name, with the place of its door
- * when known; a name without a place may write here and cannot be
- * written to). A far machine is spelled by its NAME where the roster
+ * when known, or the NAME of a relay that holds its mail (`--via` — a
+ * machine behind a wall reads the relay, nobody writes it); a name with
+ * neither may write here and cannot be written to). A far machine is spelled by its NAME where the roster
  * knows its place, or by its door's URL outright. Every request is ONE
  * BUNDLE (tape/bundle.ts — the closure's byte form) landed through the
  * far door's one verb, SIGNED AT THE ROOT: the bundle's top record
@@ -46,20 +47,26 @@ const verb = args[0]
 const dir = flagOf(args, "--dir") ?? process.env["BERRY_DIR"] ?? join(import.meta.dirname, ".berry")
 const identity = peerIdentity(dir)
 
-/** A far machine's door: a roster name resolves to its place; anything else is the URL itself. */
+/** A far machine's landing: a roster name resolves to its door, or to
+ * the mail of the relay it reads; anything else is a door URL itself. */
 const doorOf = (spelled: string): string => {
-  if (!isKeyName(spelled)) return spelled.replace(/\/+$/, "")
-  const entry = readRoster(dir)[spelled]
+  if (!isKeyName(spelled)) return `${spelled.replace(/\/+$/, "")}/closure`
+  const roster = readRoster(dir)
+  const entry = roster[spelled]
   if (entry === undefined) die(`peer: the roster knows no ${spelled.slice(0, 24)}… — peer.ts add <name> --url <doorUrl> introduces it`)
-  if (entry?.url === undefined) die(`peer: the roster knows ${spelled.slice(0, 24)}… but not its place — peer.ts add <name> --url <doorUrl>`)
-  return entry?.url as string
+  if (entry?.url !== undefined) return `${entry.url}/closure`
+  const relay = entry?.via === undefined ? undefined : roster[entry.via]
+  if (relay?.url === undefined) die(`peer: the roster knows ${spelled.slice(0, 24)}… but no place and no relay with a place — peer.ts add <name> --url <doorUrl> | --via <relayName>`)
+  return `${relay?.url as string}/mail?to=${encodeURIComponent(spelled)}`
 }
 
-/** The one landing: a bundle with the signed root on top. */
-const landOn = async (base: string, drafts: readonly Draft[], root: Hash): Promise<readonly string[]> => {
-  const landed = await fetch(`${base}/closure`, { method: "POST", body: await encodeBundle([...drafts, signedDraft(identity.sign(root), "process")]) })
+/** The one landing: a bundle with the signed root on top — into a door,
+ * or into a relay's mail. */
+const landOn = async (landing: string, drafts: readonly Draft[], root: Hash): Promise<readonly string[]> => {
+  const landed = await fetch(landing, { method: "POST", body: await encodeBundle([...drafts, signedDraft(identity.sign(root), "process")]) })
   if (!landed.ok) die(`land refused: ${await landed.text()}`)
-  return ((await landed.json()) as { landed: string[] }).landed
+  const receipt = (await landed.json()) as { landed?: string[]; mail?: string }
+  return receipt.landed ?? [receipt.mail as string]
 }
 
 if (verb === "id") {
@@ -68,40 +75,48 @@ if (verb === "id") {
   const name = args[1]
   if (name === undefined || !isKeyName(name)) die("usage: peer.ts add <ed25519:…> [--url <doorUrl>] [--note \"…\"] — the name `peer.ts id` prints on that machine")
   const url = flagOf(args, "--url")
+  const via = flagOf(args, "--via")
   const note = flagOf(args, "--note")
+  if (via !== undefined && !isKeyName(via)) die("peer.ts add: --via names a machine — ed25519:<64 hex> — whose door holds the mail")
   const roster = readRoster(dir)
   const held = roster[name as string] ?? {}
   writeRoster(dir, {
     ...roster,
-    [name as string]: { ...held, ...(url === undefined ? {} : { url }), ...(note === undefined ? {} : { note }) },
+    [name as string]: { ...held, ...(url === undefined ? {} : { url }), ...(via === undefined ? {} : { via }), ...(note === undefined ? {} : { note }) },
   })
-  console.log(`roster: ${(name as string).slice(0, 24)}… ${url === undefined ? "(no place yet)" : `at ${url}`} — known from now on; its word arrives as an input leading with { peer }`)
+  console.log(
+    `roster: ${(name as string).slice(0, 24)}… ${url !== undefined ? `at ${url}` : via !== undefined ? `via ${via.slice(0, 24)}…` : "(no place yet)"} — known from now on; its word arrives as an input leading with { peer }`,
+  )
 } else if (verb === "send") {
   const far = args[1]
   const text = args[2]
   if (far === undefined || text === undefined || text.startsWith("--")) {
     die('usage: peer.ts send <name|doorUrl> "<text>" [--block sha256:…]... [--dir <machine dir>]')
   }
-  const door = doorOf(far as string)
+  const landing = doorOf(far as string)
   const blocks = flagsOf(args, "--block").map((spelled) => {
     const block = readHashText(spelled)
     if (block === undefined) die(`peer: --block ${spelled} is not an address`)
     return block as Hash
   })
   // the moment this word leads with: the far edge as the sender sees it —
-  // THE MOMENT's one law (momentOf), read off the far trace page
-  const page = await fetch(`${door}/trace`)
-  if (!page.ok) die(`trace refused: ${await page.text()}`)
-  const held = (await page.json()) as TracePage
-  const moment = momentOf({ ...(held.tip === undefined ? {} : { tip: held.tip as Hash }), inputQueue: held.queue as readonly Hash[] })
+  // THE MOMENT's one law (momentOf), read off the far trace page; through
+  // a relay no edge is seen, and the word leads with nothing
+  let moment: Hash | undefined
+  if (landing.endsWith("/closure")) {
+    const page = await fetch(`${landing.slice(0, -"/closure".length)}/trace`)
+    if (!page.ok) die(`trace refused: ${await page.text()}`)
+    const held = (await page.json()) as TracePage
+    moment = momentOf({ ...(held.tip === undefined ? {} : { tip: held.tip as Hash }), inputQueue: held.queue as readonly Hash[] })
+  }
   const input = peerWord(identity.name, [{ kind: "text", text: text as string }, ...blocks.map((block) => ({ kind: "block" as const, block }))], moment)
-  const landed = await landOn(door, [input], idOf(input))
-  console.log(`sent as ${identity.name.slice(0, 24)}… — input ${landed[0]} landed; the far trace shows a word leading with { peer }`)
+  const landed = await landOn(landing, [input], idOf(input))
+  console.log(`sent as ${identity.name.slice(0, 24)}… — ${landing.includes("/mail?") ? `letter ${landed[0]} held by the relay` : `input ${landed[0]} landed; the far trace shows a word leading with { peer }`}`)
 } else if (verb === "land") {
   const far = args[1]
   const root = args[2] === undefined ? undefined : readHashText(args[2] as string)
   if (far === undefined || root === undefined) die("usage: peer.ts land <name|doorUrl> <root> [--from url] [--dir <machine dir>]")
-  const door = doorOf(far as string)
+  const landing = doorOf(far as string)
   const from = flagOf(args, "--from") ?? "http://127.0.0.1:8787"
   // the bundle leaves this door as it will land on that one — records
   // and payloads in one stream; the relay puts its signed root on top
@@ -109,14 +124,14 @@ if (verb === "id") {
   // and stands there as a tombstone)
   const page = await fetch(`${from}/closure?root=${encodeURIComponent(root as string)}`)
   if (!page.ok || page.body === null) die(`read refused: ${await page.text()}`)
-  const landed = await fetch(`${door}/closure`, {
+  const landed = await fetch(landing, {
     method: "POST",
     body: ReadableStream.from(withRoot(page.body as AsyncIterable<Uint8Array>, signedDraft(identity.sign(root as Hash), "process"))),
     duplex: "half",
   } as RequestInit)
   if (!landed.ok) die(`land refused: ${await landed.text()}`)
-  const { landed: ids } = (await landed.json()) as { landed: string[] }
-  console.log(`landed ${ids.length} records on the peer; root ${root} — the same address there as here`)
+  const receipt = (await landed.json()) as { landed?: string[]; mail?: string }
+  console.log(receipt.landed !== undefined ? `landed ${receipt.landed.length} records on the peer; root ${root} — the same address there as here` : `letter ${receipt.mail} held by the relay for the peer; root ${root}`)
 } else {
-  die('usage: peer.ts id | peer.ts add <name> [--url <doorUrl>] | peer.ts send <name|doorUrl> "<text>" | peer.ts land <name|doorUrl> <root>')
+  die('usage: peer.ts id | peer.ts add <name> [--url <doorUrl>] [--via <relayName>] | peer.ts send <name|doorUrl> "<text>" | peer.ts land <name|doorUrl> <root>')
 }

@@ -85,7 +85,11 @@ export const peerIdentity = (dir: string): PeerIdentity => {
  * boot; one that breaks while the machine runs keeps the last good
  * reading — the door never widens on a torn file.
  */
-export type Roster = Readonly<{ [name: string]: Readonly<{ url?: string; note?: string }> }>
+/** An entry: the place of the machine's door (`url`), or the NAME of a
+ * relay that holds its mail (`via` — a machine behind a wall: it reads
+ * the relay, nobody writes it), or neither (it may write here, nothing
+ * reaches it); `note` is the operator's. */
+export type Roster = Readonly<{ [name: string]: Readonly<{ url?: string; via?: string; note?: string }> }>
 
 export const ROSTER_FILE = "peers.json"
 
@@ -112,11 +116,19 @@ export const readRoster = (dir: string): Roster => {
     }
     const row = isJsonRecord(entry) ? entry : {}
     const url = row["url"]
+    const via = row["via"]
     const note = row["note"]
     if (url !== undefined && (typeof url !== "string" || !/^https?:\/\//.test(url))) {
       throw new Error(`roster: ${name.slice(0, 24)}… has no usable url — an absolute http(s) URL of that machine's door, or none`)
     }
-    out[name] = { ...(url === undefined ? {} : { url: url.replace(/\/+$/, "") }), ...(typeof note === "string" ? { note } : {}) }
+    if (via !== undefined && (typeof via !== "string" || !isKeyName(via))) {
+      throw new Error(`roster: ${name.slice(0, 24)}… names no usable relay — via: the NAME of a machine that holds its mail (ed25519:<64 hex>)`)
+    }
+    out[name] = {
+      ...(url === undefined ? {} : { url: url.replace(/\/+$/, "") }),
+      ...(via === undefined ? {} : { via }),
+      ...(typeof note === "string" ? { note } : {}),
+    }
   }
   return out
 }
@@ -328,7 +340,8 @@ const landWord = async (
 ): Promise<Readonly<{ input: Hash; carried: number; payloads: number } | { fault: HandlerOutcome }>> => {
   const fetcher = seat.fetcher ?? globalThis.fetch
   const budgetMs = seat.budgetMs ?? 30_000
-  const entry = seat.roster()[to]
+  const roster = seat.roster()
+  const entry = roster[to]
   if (entry === undefined) {
     return {
       fault: failure("peer_unknown", {
@@ -337,21 +350,30 @@ const landWord = async (
       }),
     }
   }
-  if (entry.url === undefined) {
+  // THE ROAD: the machine's own door when it has a place; else the MAIL
+  // of a relay it reads (the symmetric link, §8: a machine behind a
+  // wall opens the socket itself and pulls); else no road
+  const relay = entry.url === undefined && entry.via !== undefined ? roster[entry.via] : undefined
+  const mailbox = relay?.url
+  if (entry.url === undefined && mailbox === undefined) {
     return {
       fault: failure("peer_unreachable", {
         peer: to,
-        hint: "the roster knows this machine's name but no place — it can write here; nothing can be sent there until the operator adds its url",
+        hint: "the roster knows this machine's name but no place and no relay with a place — it can write here; nothing can be sent there until the operator adds its url or a `via`",
       }),
     }
   }
   try {
     // the moment this word leads with: the far edge as this sender sees
-    // it now — an edge points only at what stands there
-    const far = await fetcher(`${entry.url}/trace`, { signal: AbortSignal.timeout(budgetMs) })
-    if (!far.ok) return { fault: failure("peer_refused", { peer: to, status: far.status, observed: (await far.text()).slice(0, 200) }) }
-    const page = (await far.json()) as Readonly<{ tip?: string; queue?: readonly string[] }>
-    const moment = momentOf({ ...(page.tip === undefined ? {} : { tip: page.tip as Hash }), inputQueue: (page.queue ?? []) as readonly Hash[] })
+    // it now — an edge points only at what stands there; through a relay
+    // no edge is seen, and the word leads with nothing
+    let moment: Hash | undefined
+    if (entry.url !== undefined) {
+      const far = await fetcher(`${entry.url}/trace`, { signal: AbortSignal.timeout(budgetMs) })
+      if (!far.ok) return { fault: failure("peer_refused", { peer: to, status: far.status, observed: (await far.text()).slice(0, 200) }) }
+      const page = (await far.json()) as Readonly<{ tip?: string; queue?: readonly string[] }>
+      moment = momentOf({ ...(page.tip === undefined ? {} : { tip: page.tip as Hash }), inputQueue: (page.queue ?? []) as readonly Hash[] })
+    }
     // what travels: the reach of every carried block, leaves before
     // roots; its payloads cross inside the bundle (a descriptor whose
     // payload is dead here travels as its absence and stands there as a
@@ -370,7 +392,8 @@ const landWord = async (
     const word = peerWord(seat.identity.name, content, moment, returned)
     const top = signedDraft(seat.identity.sign(idOf(word)), "process")
     const records: Draft[] = [...closure.map(({ parents, body, provenance }) => ({ parents, body, provenance })), word, top]
-    const landed = await fetcher(`${entry.url}/closure`, {
+    const door = entry.url !== undefined ? `${entry.url}/closure` : `${mailbox as string}/mail?to=${encodeURIComponent(to)}`
+    const landed = await fetcher(door, {
       method: "POST",
       body: ReadableStream.from(bundleOf(records, seat.bytes)),
       duplex: "half",
@@ -543,5 +566,81 @@ export const peerReturn = (seat: PeerSeat): RestProgram => {
     return {
       appends: [draftOf({ kind: "output", completion: { stop: "policy", content: [{ kind: "json", value: { returned } }] } }, "world", chain.tip)],
     }
+  }
+}
+
+/**
+ * THE SYMMETRIC LINK (§8): a machine behind a wall has a name and no
+ * place — nobody can write its door — so it OPENS the socket itself: for
+ * every relay its roster names (`via`), it holds a WebSocket to that
+ * relay's door (the notices that carry no data) and, on each notice and
+ * on each connect, pulls its mail — the bundles other machines left for
+ * it — and pours each into its OWN door: the sender's signature is
+ * verified here, admission is by this machine's roster, the moment and
+ * the order ride in the records, a repeat is the same record (a restart
+ * re-pulls everything, idempotent). The relay is trusted for
+ * availability alone — it reads what it holds, and sealing the letters
+ * to the recipient's key is a floor of its own. The world's program,
+ * like revival: it lives beside the door, never in the machine.
+ */
+export const pullMail = (
+  seat: Readonly<{ identity: PeerIdentity; roster: () => Roster; door: string; intervalMs?: number; fetcher?: typeof globalThis.fetch }>,
+): (() => void) => {
+  const fetcher = seat.fetcher ?? globalThis.fetch
+  const intervalMs = seat.intervalMs ?? 10_000
+  const seen = new Set<string>()
+  const sockets = new Map<string, WebSocket>()
+  let stopped = false
+  const pull = async (place: string): Promise<void> => {
+    try {
+      const res = await fetcher(`${place}/mail?to=${encodeURIComponent(seat.identity.name)}`, { signal: AbortSignal.timeout(30_000) })
+      if (!res.ok) return
+      const page = (await res.json()) as Readonly<{ mail: readonly Readonly<{ id: string; bundle: string }>[] }>
+      for (const letter of page.mail) {
+        if (seen.has(letter.id)) continue
+        const bundle = await fetcher(`${place}/blob?descriptor=${encodeURIComponent(letter.bundle)}`, { signal: AbortSignal.timeout(600_000) })
+        if (!bundle.ok || bundle.body === null) continue
+        const landed = await fetcher(`${seat.door}/closure`, { method: "POST", body: bundle.body, duplex: "half", signal: AbortSignal.timeout(600_000) } as RequestInit)
+        // landed, or refused by this machine's own door (its diary says why): either way the letter is read
+        if (landed.ok || (landed.status >= 400 && landed.status < 500)) seen.add(letter.id)
+      }
+    } catch {
+      /* the relay is away; the next notice or tick pulls again */
+    }
+  }
+  const tick = (): void => {
+    if (stopped) return
+    const roster = seat.roster()
+    const relays = new Set(Object.values(roster).map((entry) => entry.via).filter((via): via is string => via !== undefined))
+    for (const relay of relays) {
+      const place = roster[relay]?.url
+      if (place === undefined || sockets.has(relay)) continue
+      let socket: WebSocket
+      try {
+        socket = new WebSocket(`${place.replace(/^http/, "ws")}/events`)
+      } catch {
+        continue
+      }
+      sockets.set(relay, socket)
+      socket.addEventListener("open", () => void pull(place))
+      socket.addEventListener("message", (event) => {
+        try {
+          const notice = JSON.parse(String(event.data)) as { kind?: string }
+          if (notice.kind === "tape") void pull(place)
+        } catch {
+          /* not a notice */
+        }
+      })
+      socket.addEventListener("close", () => sockets.delete(relay))
+      socket.addEventListener("error", () => sockets.delete(relay))
+    }
+  }
+  const timer = setInterval(tick, intervalMs)
+  tick()
+  return () => {
+    stopped = true
+    clearInterval(timer)
+    for (const socket of sockets.values()) socket.close()
+    sockets.clear()
   }
 }

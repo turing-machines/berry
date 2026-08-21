@@ -567,9 +567,23 @@ unrepresentable; the act stands on the chain as the machine's own output
 cannot repeat through power-off. The class this kills was measured live
 twice: a seat answered a machine's question with a halt to its own
 operator, and the asker waited forever — the very class the monitor's
-return program kills for a called context. What waits for its live tape
-is the symmetric link: a peer behind a wall receiving through a socket
-it opened.
+return program kills for a called context. **The symmetric link — a machine behind a
+wall**: it has a name and no place, so nobody writes its door; it reads.
+Its roster names a RELAY it trusts for availability (`via`: another
+machine, reachable), and the relay's door HOLDS MAIL (`POST /mail?to=`):
+a bundle left for that name by a key the relay knows — the same signed
+bundle that would have landed through the door — kept as bytes on the
+relay's plane under a quiet mail record; the relay's machine never wakes,
+reads nothing into a context, lands no word. The walled machine opens the
+socket itself — a WebSocket to the relay's door, the notices that carry
+no data — and on each notice pulls its mail (`GET /mail?to=`), pouring
+every letter into its OWN door: the sender's signature is verified there,
+admission is by its own roster, the word leads with nothing or with the
+sender's own prior word (the relay sees no edge), order rides in the
+records, a repeat is the same record, so a restart re-pulls everything
+and lands nothing twice. `deliver` and the return program take the mail
+road by themselves when the roster says `via`. The relay reads what it
+holds — sealing a letter to the recipient's key is a floor of its own.
 
 **The port is the trust boundary.** Content addressing gives the tape integrity
 — bytes match their address — and deliberately nothing more: `provenance` is a

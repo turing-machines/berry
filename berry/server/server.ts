@@ -1,11 +1,13 @@
 import { createReadStream, realpathSync, statSync } from "node:fs"
 import { createServer } from "node:http"
+import { PassThrough } from "node:stream"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { join, sep } from "node:path"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
-import type { Block, Draft } from "../tape/block.ts"
-import { contentOfBody, draftOf, idOf, plainSegment } from "../tape/block.ts"
+import type { Block, Body, Draft } from "../tape/block.ts"
+import { contentOfBody, draftOf, idOf, plainSegment, recordOfContent } from "../tape/block.ts"
+import type { Hash } from "../tape/hash.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { reach, rootsOf, tapeEdges } from "../tape/closure.ts"
 import type { Json } from "../tape/hash.ts"
@@ -15,13 +17,13 @@ import { TOMBSTONE } from "../tape/bytes.ts"
 import type { Processor } from "../processor/processor.ts"
 import { projectRegisters } from "../processor/registers.ts"
 import type { Port } from "../world/port.ts"
-import { signatureOf, verifySignature } from "../tape/sign.ts"
+import { isKeyName, signatureOf, verifySignature } from "../tape/sign.ts"
 import type { Roster } from "../world/peer.ts"
 import { PEERS_REGISTER, rosterTree, speakerOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, placeAttachments } from "../world/disk.ts"
 import type { WatchableTape } from "./watch.ts"
-import type { BlobReceipt, Notice, StateView, TracePage, WireBlock } from "./wire.ts"
+import type { BlobReceipt, MailPage, Notice, StateView, TracePage, WireBlock } from "./wire.ts"
 import { BEAT_MS, BUNDLE_TYPE, mediaTypeOfPath } from "./wire.ts"
 import { bundleOf, openBundle } from "../tape/bundle.ts"
 import { logOf } from "../infra/log.ts"
@@ -168,6 +170,18 @@ const jsonOf = (raw: Buffer): Json => {
   } catch {
     throw new Error("body is not JSON")
   }
+}
+
+/** The mail record's reader: a standing data record whose json part
+ * carries { mail: { to, from, bundle } } — a letter a relay holds. */
+const mailOf = (body: Body): Readonly<{ to: string; from: string; bundle: Hash }> | undefined => {
+  if (body.kind !== "data") return undefined
+  const held = recordOfContent(body.content)?.["mail"]
+  if (!isJsonRecord(held)) return undefined
+  const to = held["to"]
+  const from = held["from"]
+  const bundle = held["bundle"]
+  return typeof to === "string" && typeof from === "string" && isCanonicalAddress(bundle) ? { to, from, bundle } : undefined
 }
 
 /** Trace-bearing kinds: what the conversation page shows. Standing data
@@ -425,6 +439,133 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
+    if (route === "POST /mail") {
+      // THE MAILBOX (§8, the symmetric link): a bundle left for a machine
+      // behind a wall. This door is a RELAY: it holds the letter's bytes
+      // on its plane and a quiet mail record on its tape — the machine
+      // itself never wakes, reads nothing into a context, lands no word
+      // — and the recipient pulls it through the socket it opened. The
+      // price of a write is a relation: the sender's root is SIGNED by a
+      // key this roster knows, and mail is held only for names it knows.
+      const to = url.searchParams.get("to") ?? ""
+      if (!isKeyName(to)) {
+        fault(res, 400, "mail_invalid", "POST /mail?to=<ed25519:…> with a bundle body — a letter for the machine of that name")
+        return
+      }
+      if (roster()[to] === undefined) {
+        fault(res, 403, "mail_refused", "this door holds mail only for machines it knows — the roster (peers.json) lists them")
+        return
+      }
+      // the body pours onto the plane as it is parsed: one stream, two
+      // readers — the record region decodes (the signed root is the last
+      // line of it) while every byte flows to the plane
+      const parse = new PassThrough()
+      const pour = new PassThrough()
+      req.pipe(parse)
+      req.pipe(pour)
+      let size = 0
+      const counted = async function* (): AsyncIterable<Uint8Array> {
+        for await (const chunk of pour) {
+          size += (chunk as Buffer).length
+          yield new Uint8Array(chunk as Buffer)
+        }
+      }
+      const poured = bytes.pour(counted())
+      poured.catch(() => undefined) // a torn pour is answered below, never unhandled
+      const refuse = async (status: number, code: string, hint: string): Promise<void> => {
+        // the request drains to nowhere (the socket stays up to carry the
+        // answer), both readers tear, the torn pour leaves no half-payload
+        req.unpipe()
+        req.resume()
+        parse.destroy()
+        pour.destroy(new Error(code))
+        await poured.catch(() => undefined)
+        fault(res, status, code, hint)
+      }
+      let bundle
+      try {
+        bundle = await openBundle(parse as AsyncIterable<Uint8Array>, JSON_CAP)
+      } catch (error) {
+        await refuse(400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error).slice(0, 200)} — a letter is a bundle; nothing held`)
+        return
+      }
+      const roots = rootsOf(bundle.records)
+      const top = roots.length === 1 ? bundle.records[roots[0] as number] : undefined
+      const signed = top === undefined ? undefined : signatureOf(top.body)
+      if (signed === undefined) {
+        await refuse(403, "mail_unsigned", "a letter is a bundle signed at its root — sign the root you leave")
+        return
+      }
+      if (roster()[signed.key] === undefined) {
+        log.warn("peer_unknown", { peer: signed.key.slice(0, 24) })
+        await refuse(403, "peer_unknown", "this door knows no such machine — the roster (peers.json beside the tape) lists the names it admits")
+        return
+      }
+      if (!verifySignature(signed)) {
+        log.warn("peer_signature_invalid", { peer: signed.key.slice(0, 24) })
+        await refuse(403, "peer_signature_invalid", "the signature does not cover the root's address — sign the root you leave")
+        return
+      }
+      // the rest of the letter flows through: the payloads are the
+      // recipient's to verify — this door keeps the bytes as they came
+      try {
+        for await (const payload of bundle.payloads()) for await (const _chunk of payload.bytes) void _chunk
+      } catch (error) {
+        await refuse(400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error).slice(0, 200)} — nothing held`)
+        return
+      }
+      let key: Hash
+      try {
+        key = await poured
+      } catch (error) {
+        fault(res, 400, "mail_torn", `the letter's bytes did not arrive whole: ${String(error instanceof Error ? error.message : error).slice(0, 120)}`)
+        return
+      }
+      const descriptor = draftOf({ kind: "bytes", blob: key, mediaType: BUNDLE_TYPE, size }, "world")
+      const letter = draftOf(
+        {
+          kind: "data",
+          content: [
+            { kind: "json", value: { mail: { to, from: signed.key, bundle: idOf(descriptor) as string } } },
+            { kind: "block", block: idOf(descriptor) },
+          ],
+        },
+        "world",
+      )
+      port.land([descriptor, letter]) // quiet: the relay's machine never wakes
+      log.info("mail_held", { to: to.slice(0, 24), from: signed.key.slice(0, 24), size })
+      answer(res, 201, { mail: idOf(letter) as string, bundle: idOf(descriptor) as string, size })
+      return
+    }
+
+    if (route === "GET /mail") {
+      // the mail held for one machine, in tape order — the recipient
+      // pulls each bundle by its descriptor through the blob door; `after`
+      // names the last letter it read
+      const to = url.searchParams.get("to") ?? ""
+      const after = url.searchParams.get("after") ?? undefined
+      if (!isKeyName(to)) {
+        fault(res, 400, "mail_invalid", "GET /mail?to=<ed25519:…>[&after=<mail id>] — the letters held for that machine")
+        return
+      }
+      const mail: { id: string; from: string; bundle: string; size: number }[] = []
+      let past = after === undefined
+      for (const hash of tape.scan()) {
+        if (!past) {
+          if ((hash as string) === after) past = true
+          continue
+        }
+        const block = processor.read(hash)
+        if (block === undefined) continue
+        const held = mailOf(block.body)
+        if (held === undefined || held.to !== to) continue
+        const descriptor = processor.read(held.bundle)
+        mail.push({ id: block.id as string, from: held.from, bundle: held.bundle as string, size: descriptor?.body.kind === "bytes" ? descriptor.body.size : 0 })
+      }
+      answer(res, 200, { to, mail } satisfies MailPage)
+      return
+    }
+
     if (route === "GET /closure") {
       // the reading verb answers the same form the landing verb takes: the
       // reach of the root in tape order (roots last), then every payload
@@ -615,7 +756,7 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
-    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= (a bundle) · POST /closure (a bundle) · POST /send · POST /blob · GET /blob?descriptor= · GET /file?path= · POST /interrupt · POST /close · WS /events")
+    fault(res, 404, "route_unknown", "GET /trace · GET /closure?root= (a bundle) · POST /closure (a bundle) · POST /mail?to= (a bundle, held) · GET /mail?to= · POST /send · POST /blob · GET /blob?descriptor= · GET /file?path= · POST /interrupt · POST /close · WS /events")
   }
 
   const server = createServer((req, res) => {

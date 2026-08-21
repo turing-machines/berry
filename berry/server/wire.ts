@@ -97,6 +97,11 @@ export const recordsOfBundle = (text: string): readonly WireDraft[] => {
     .map((line) => JSON.parse(line) as WireDraft)
 }
 
+/** The mail a relay holds for one machine (§8, the symmetric link): each
+ * letter a bundle on the plane, left by a known key — the recipient
+ * pulls the bundle by its descriptor and pours it into its own door. */
+export type MailPage = Readonly<{ to: string; mail: readonly Readonly<{ id: string; from: string; bundle: string; size: number }>[] }>
+
 /** The blob door's receipt (§3): the payload stands on the plane, the
  * descriptor on the tape — reference the descriptor from an input. */
 export type BlobReceipt = Readonly<{ descriptor: string; blob: string; mediaType: string; size: number }>

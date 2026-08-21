@@ -12,7 +12,7 @@ import { switchboard } from "./adapters/switchboard.ts"
 import type { ToolWire } from "./processor/instructions.ts"
 import { readToolWires } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
-import { DELIVER_WIRE, PEERS_REGISTER, peerDeliver, peerIdentity, peerReturn, rosterOf, rosterRemounting, rosterTree } from "./world/peer.ts"
+import { DELIVER_WIRE, PEERS_REGISTER, peerDeliver, peerIdentity, peerReturn, pullMail, rosterOf, rosterRemounting, rosterTree } from "./world/peer.ts"
 import type { PeerSeat } from "./world/peer.ts"
 import { SEND_WIRE, SWITCH_WIRE, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
 import { WEB_SEARCH_WIRE, serperSearch } from "./adapters/serper.ts"
@@ -296,11 +296,18 @@ server.listen(port, bind, () => {
   console.log(`berry door: http://${bind}:${port} — model ${modelName}, tape ${dir}`)
 })
 
+// THE SYMMETRIC LINK (§8): for every relay the roster names (`via`),
+// this machine opens the socket itself and pulls the mail left for it,
+// pouring each letter into its own door — a machine behind a wall
+// needs no place of its own
+const stopMail = pullMail({ identity, roster, door: `http://127.0.0.1:${port}` })
+
 // power-off ends every standing session's group — no daemon outlives its
 // machine as an orphan (revival is the next floor; today's honesty is
 // the TERM)
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
+    stopMail()
     processes.suspendAll()
     process.exit(0)
   })

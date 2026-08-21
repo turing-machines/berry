@@ -18,7 +18,8 @@ import { descriptorOf } from "../tape/bytes.ts"
 import { mintHash } from "../tape/hash.ts"
 import { readTree, treeOf } from "../world/tree.ts"
 import { decodeBundle } from "../tape/bundle.ts"
-import { DELIVER_WIRE, peerDeliver, peerIdentity, peerReturn, peerWord, readRoster, returnedOf, rosterOf, rosterTree, speakerOf, writeRoster } from "../world/peer.ts"
+import { DELIVER_WIRE, peerDeliver, peerIdentity, peerReturn, peerWord, pullMail, readRoster, returnedOf, rosterOf, rosterTree, speakerOf, writeRoster } from "../world/peer.ts"
+import type { MailPage } from "../server/wire.ts"
 import { signedDraft } from "../tape/sign.ts"
 import { encodeBundle } from "../tape/bundle.ts"
 import type { TracePage } from "../server/wire.ts"
@@ -495,5 +496,111 @@ test("the return program stays out of a turn that delivered — the debt is paid
     closeFar?.()
     rmSync(nearDir, { recursive: true, force: true })
     rmSync(farDir, { recursive: true, force: true })
+  }
+})
+
+test("the symmetric link — a machine behind a wall reads a relay: the word waits as mail a known key left, the walled machine pulls it through the socket it opened and answers through the same relay, and the relay's machine never wakes", async () => {
+  const dirs = ["a", "b", "c"].map((name) => mkdtempSync(join(tmpdir(), `berry-${name}-`)))
+  const closers: (() => void)[] = []
+  try {
+    const [A, B, C] = dirs.map((dir) => peerIdentity(dir)) as [ReturnType<typeof peerIdentity>, ReturnType<typeof peerIdentity>, ReturnType<typeof peerIdentity>]
+    // B, the relay: reachable, knows both, holds mail for both, never woken
+    const relay = await machine([], () => TRAP_TABLE, [A.name, C.name])
+    closers.push(relay.close)
+    // A, behind a wall: no place of its own; C is reached via B; it answers a
+    // question with a halt — the return program carries the answer back
+    // through the relay
+    const rosterA = { [B.name]: { url: relay.base }, [C.name]: { via: B.name } }
+    const walled = await machine(
+      [say("42")],
+      () => TRAP_TABLE,
+      [C.name],
+      ({ bytes }) => peerReturn({ identity: A, roster: () => rosterA, bytes }),
+    )
+    closers.push(walled.close)
+    // C, also behind a wall: asks A via B, reads B for the answer
+    const rosterC = { [B.name]: { url: relay.base }, [A.name]: { via: B.name } }
+    const asker = await machine(
+      [trap("deliver", { to: A.name, input: "what is 6*7?" }), say("asked through the relay"), say("the walled machine said 42")],
+      ({ bytes }) => ({ ...TRAP_TABLE, deliver: peerDeliver({ identity: C, roster: () => rosterC, bytes }) }),
+      [A.name],
+    )
+    closers.push(asker.close)
+    // each walled machine opens its own socket to the relay and pulls
+    closers.push(pullMail({ identity: A, roster: () => rosterA, door: walled.base, intervalMs: 200 }))
+    closers.push(pullMail({ identity: C, roster: () => rosterC, door: asker.base, intervalMs: 200 }))
+    asker.port.deliver("ask the walled machine")
+    // the answer arrives at C as a return word that names the question
+    const askerPage = await until(async () => {
+      const held = await pageOf(asker.base)
+      return held.trace.filter((block) => block.body.kind === "output" && block.body.completion.stop === "halt").length === 2 ? held : undefined
+    })
+    const asked = askerPage.trace.find((block) => block.body.kind === "result")
+    assert.ok(asked !== undefined && asked.body.kind === "result" && asked.body.content[0]?.kind === "json")
+    const askedId = (asked.body.content[0].value as { input: string }).input
+    const answer = askerPage.trace.find((block) => block.body.kind === "input" && block.provenance === "process")
+    assert.ok(answer !== undefined && answer.body.kind === "input")
+    assert.equal(speakerOf(answer.body as never), A.name)
+    assert.equal(returnedOf(answer.body as never), askedId)
+    assert.match(JSON.stringify(answer.body.content), /42/)
+    // A: the question landed as C's word (pulled from the relay), answered, returned
+    const walledPage = await pageOf(walled.base)
+    const question = walledPage.trace.find((block) => block.body.kind === "input")
+    assert.ok(question !== undefined && question.body.kind === "input")
+    assert.equal(speakerOf(question.body as never), C.name)
+    assert.equal(question.id, askedId) // the very word C composed — the same address, through the relay
+    assert.ok(walledPage.trace.some((block) => block.body.kind === "output" && block.body.completion.stop === "policy"))
+    // B: two letters held, one for each — and the relay's machine never
+    // woke: no trace at all, the letters are quiet data on its tape
+    const relayPage = await pageOf(relay.base)
+    assert.equal(relayPage.trace.length, 0)
+    const forA = (await (await fetch(`${relay.base}/mail?to=${encodeURIComponent(A.name)}`)).json()) as MailPage
+    const forC = (await (await fetch(`${relay.base}/mail?to=${encodeURIComponent(C.name)}`)).json()) as MailPage
+    assert.equal(forA.mail.length, 1)
+    assert.equal(forA.mail[0]?.from, C.name)
+    assert.equal(forC.mail.length, 1)
+    assert.equal(forC.mail[0]?.from, A.name)
+    assert.ok((forA.mail[0]?.size ?? 0) > 0)
+    // `after` names the last letter read: nothing newer for A
+    const later = (await (await fetch(`${relay.base}/mail?to=${encodeURIComponent(A.name)}&after=${forA.mail[0]?.id}`)).json()) as MailPage
+    assert.equal(later.mail.length, 0)
+  } finally {
+    for (const close of closers.reverse()) close()
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the relay refuses what it must — mail for a machine it does not know, an unsigned letter, a letter from an unknown key; and a known key's letter is held once, idempotently", async () => {
+  const dirs = ["a", "c", "x"].map((name) => mkdtempSync(join(tmpdir(), `berry-${name}-`)))
+  let closeRelay: (() => void) | undefined
+  try {
+    const [A, C, X] = dirs.map((dir) => peerIdentity(dir)) as [ReturnType<typeof peerIdentity>, ReturnType<typeof peerIdentity>, ReturnType<typeof peerIdentity>]
+    const relay = await machine([], () => TRAP_TABLE, [A.name, C.name])
+    closeRelay = relay.close
+    const word = peerWord(C.name, [{ kind: "text", text: "for A" }])
+    const letter = await encodeBundle([word, signedDraft(C.sign(idOf(word)), "process")])
+    const post = (to: string, body: Uint8Array) => fetch(`${relay.base}/mail?to=${encodeURIComponent(to)}`, { method: "POST", body })
+    const codeOf = async (res: Response) => ((await res.json()) as { fault?: { code: string } }).fault?.code
+    assert.equal(await codeOf(await post(X.name, letter)), "mail_refused") // mail only for machines it knows
+    assert.equal(await codeOf(await post(A.name, await encodeBundle([word]))), "mail_unsigned")
+    const strangerWord = peerWord(X.name, [{ kind: "text", text: "for A" }])
+    assert.equal(await codeOf(await post(A.name, await encodeBundle([strangerWord, signedDraft(X.sign(idOf(strangerWord)), "process")]))), "peer_unknown")
+    assert.equal(await codeOf(await post(A.name, new TextEncoder().encode("not a bundle"))), "bundle_undecodable")
+    // nothing held
+    assert.equal(((await (await fetch(`${relay.base}/mail?to=${encodeURIComponent(A.name)}`)).json()) as MailPage).mail.length, 0)
+    // a known key's letter is held — and held ONCE: the same bytes are the same letter
+    const first = await post(A.name, letter)
+    assert.equal(first.status, 201)
+    const again = await post(A.name, letter)
+    assert.equal(again.status, 201)
+    const held = ((await (await fetch(`${relay.base}/mail?to=${encodeURIComponent(A.name)}`)).json()) as MailPage).mail
+    assert.equal(held.length, 1)
+    assert.equal(held[0]?.from, C.name)
+    // the letter reads back as the very bytes
+    const bundle = new Uint8Array(await (await fetch(`${relay.base}/blob?descriptor=${encodeURIComponent(held[0]?.bundle ?? "")}`)).arrayBuffer())
+    assert.deepEqual([...bundle], [...letter])
+  } finally {
+    closeRelay?.()
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
   }
 })

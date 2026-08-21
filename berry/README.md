@@ -124,6 +124,7 @@ words stand (the compile carries content, never provenance).
 ```sh
 npx tsx peer.ts id                                     # this machine's name — hand it to the other side
 npx tsx peer.ts add ed25519:… --url http://host:8787   # know a machine and its door — admitted at once
+npx tsx peer.ts add ed25519:… --via ed25519:…          # a machine behind a wall: reached through that relay's mail
 npx tsx peer.ts send ed25519:… "hello"                 # one signed word onto its tape, from the shell
 npx tsx peer.ts land ed25519:… sha256:…                # carry a closure (payloads included) onto its tape
 ```
@@ -131,10 +132,13 @@ npx tsx peer.ts land ed25519:… sha256:…                # carry a closure (pa
 A machine's word is answered by construction: a turn it woke that rests
 without delivering is returned to it by the machine (the return program
 over the federation edge — the last words, with every address they
-spell carried as a named file), and a return wakes no return. A name
-without a place may write here and cannot be written to — the symmetric
-link (a peer behind a wall receiving through a socket it opened) waits
-for its live tape.
+spell carried as a named file), and a return wakes no return. A machine
+behind a wall (a phone, a laptop behind NAT) has a name and no place: its
+roster names a relay (`peer.ts add <name> --via <relay>`) whose door
+holds mail for it (`POST /mail?to=`, a bundle left by a known key, the
+relay's machine never woken); it opens the socket to the relay itself
+and pulls its letters into its own door — `deliver` and the return take
+that road when the roster says `via`.
 
 ## Server and client
 
