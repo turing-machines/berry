@@ -728,7 +728,7 @@ test("web-fetch: a textual page within the ceiling is context material; the stat
   const fetcher: typeof globalThis.fetch = async () =>
     new Response("hello page", { status: 404, headers: { "content-type": "text/html; charset=utf-8" } })
   const handler = webFetch({ bytes: new MemoryBlobStore(), inlineLimit: 1024, fetcher })
-  const outcome = await handler({ read: () => undefined, registers: { bindings: new Map() }, args: "https://example.test/x", call: "sha256:0" as never })
+  const outcome = await handler({ read: () => undefined, scan: () => [], registers: { bindings: new Map() }, args: "https://example.test/x", call: "sha256:0" as never })
   const part = outcome.content[0]
   assert.ok(part !== undefined && part.kind === "json" && part.value !== null && typeof part.value === "object")
   const fact = part.value as { [key: string]: unknown }
@@ -743,7 +743,7 @@ test("web-fetch: large or binary bodies ride the blob store wearing the server's
     new Response(png, { status: 200, headers: { "content-type": "image/png" } })
   const blobs = new MemoryBlobStore()
   const handler = webFetch({ bytes: blobs, inlineLimit: 1024, fetcher })
-  const outcome = await handler({ read: () => undefined, registers: { bindings: new Map() }, args: { url: "https://example.test/i.png" }, call: "sha256:0" as never })
+  const outcome = await handler({ read: () => undefined, scan: () => [], registers: { bindings: new Map() }, args: { url: "https://example.test/i.png" }, call: "sha256:0" as never })
   const descriptor = (outcome.appends ?? [])[0]
   assert.ok(descriptor !== undefined && descriptor.body.kind === "bytes")
   assert.equal(descriptor.body.mediaType, "image/png") // declared, never sniffed
@@ -758,7 +758,7 @@ test("web-fetch: refusals state — a scheme outside http(s), a torn wire", asyn
     throw new Error("getaddrinfo ENOTFOUND nowhere.test")
   }
   const handler = webFetch({ bytes: new MemoryBlobStore(), inlineLimit: 1024, fetcher: failing })
-  const ctx = (args: unknown) => ({ read: () => undefined, registers: { bindings: new Map() }, args: args as never, call: "sha256:0" as never })
+  const ctx = (args: unknown) => ({ read: () => undefined, scan: () => [], registers: { bindings: new Map() }, args: args as never, call: "sha256:0" as never })
   const scheme = await handler(ctx({ url: "ftp://example.test/x" }))
   assert.match(JSON.stringify(scheme.content), /url_unsupported/)
   const torn = await handler(ctx("https://nowhere.test/"))

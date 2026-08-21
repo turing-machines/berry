@@ -182,8 +182,8 @@ test("§12.5 the write activates — delivery activates the machine without a ha
   assert.ok(tip !== undefined && tip.body.kind === "output" && tip.body.completion.stop === "halt")
 })
 
-test("§11 the contract: the trap table holds exactly bind, mask, load — ending is the operator's", () => {
-  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "load", "mask"])
+test("§11 the contract: the trap table holds exactly the six — movement, naming and privilege; ending is the operator's", () => {
+  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "compact", "grep", "load", "mask", "put"])
 })
 
 test("bind writes a register and the result records the act — the step applies, the tape explains", async () => {
@@ -963,4 +963,103 @@ test("the names fold — the translation table read backwards: a binding claims 
   assert.equal(names.get(routines), "disk/routines")
   assert.equal(names.get(routine), "disk/routines/research.md")
   assert.equal(names.get(leaf), "pinned") // the first claim wins; the walk never overwrites
+})
+
+test("put writes a quiet value — the address returns, identical values collapse, nothing activates", async () => {
+  const tape = new MemoryTape()
+  const processor = new Processor(
+    tape,
+    new ScriptedModel([trap("put", { content: "the reusable routine" }), say("stored"), trap("put", { content: "the reusable routine" }), say("again")]),
+  )
+  const port = new Port(processor)
+  port.deliver("keep this")
+  await processor.drain()
+  port.deliver("keep it again")
+  await processor.drain()
+  const stored: string[] = []
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind !== "result") continue
+    const part = block.body.content.find((held) => held.kind === "json")
+    const value = part?.kind === "json" && typeof part.value === "object" && part.value !== null ? (part.value as { stored?: unknown }) : {}
+    if (typeof value.stored === "string") stored.push(value.stored)
+  }
+  assert.equal(stored.length, 2)
+  assert.equal(stored[0], stored[1]) // identical values collapse into one record
+  const value = processor.read(stored[0] as Hash)
+  assert.ok(value !== undefined)
+  assert.equal(value.body.kind, "data")
+  assert.equal(value.provenance, "model") // the author's own hand
+  assert.equal(processor.runnable(processor.state()), false) // quiet: nothing activated
+})
+
+test("grep reads the tape by content — newest first, addresses beside excerpts, the asking call never itself", async () => {
+  const tape = new MemoryTape()
+  const processor = new Processor(
+    tape,
+    new ScriptedModel([trap("grep", { pattern: "AURORA" }), say("one"), trap("grep", { pattern: "aurora", limit: 1 }), say("two")]),
+  )
+  const port = new Port(processor)
+  const early = port.put("aurora one stands early")
+  const late = port.put("aurora two stands late")
+  port.deliver("go")
+  await processor.drain()
+  port.deliver("go on")
+  await processor.drain()
+  const searches: { matched: number; matches: readonly { block: string; excerpt: string }[] }[] = []
+  for (const hash of tape.scan()) {
+    const block = processor.read(hash)
+    if (block?.body.kind !== "result") continue
+    const part = block.body.content.find((held) => held.kind === "json")
+    const value = part?.kind === "json" ? (part.value as { matched?: unknown; matches?: unknown }) : {}
+    if (typeof value.matched === "number" && Array.isArray(value.matches)) {
+      searches.push({ matched: value.matched, matches: value.matches as { block: string; excerpt: string }[] })
+    }
+  }
+  assert.equal(searches.length, 2)
+  // the first search: both values, newest first, case-insensitive
+  assert.equal(searches[0]?.matched, 2)
+  assert.deepEqual(
+    searches[0]?.matches.map((held) => held.block),
+    [late as string, early as string],
+  )
+  assert.match(String(searches[0]?.matches[0]?.excerpt), /aurora two/)
+  // the second search meets the first search's own result too — and the
+  // limit caps the listing while matched counts the whole tape
+  assert.equal(searches[1]?.matched, 3)
+  assert.equal(searches[1]?.matches.length, 1)
+})
+
+test("compact moves the cursor to its own turn — the carry-over stays at the base, the tape keeps everything", async () => {
+  const tape = new MemoryTape()
+  const compacting = {
+    stop: "trap",
+    content: [{ kind: "text", text: "carry-over: the ancients settled on 42" }],
+    call: { tool: "compact", args: {} },
+  } as ReturnType<typeof say>
+  const processor = new Processor(tape, new ScriptedModel([say("the ancient history speaks at length"), compacting, say("onward")]))
+  const port = new Port(processor)
+  port.deliver("begin")
+  await processor.drain()
+  port.deliver("compact now")
+  await processor.drain()
+  const state = processor.state()
+  assert.ok(state.registers.after !== undefined) // the cursor stands on the chain block before the call
+  const context = canonicalText(compile(processor.read, state.chain, state.registers) as unknown as Json)
+  assert.match(context, /carry-over: the ancients settled on 42/) // the base of the fresh window
+  assert.match(context, /compact now/) // the drawn input of the compacting turn stays
+  assert.ok(!context.includes("the ancient history")) // the settled past left the sight
+  const kept = processor.read(state.registers.after as Hash)
+  assert.ok(kept !== undefined && kept.body.kind === "output") // the tape keeps what the window dropped
+})
+
+test("a compact on the chain's first turn unbinds the cursor — the whole window IS this turn", async () => {
+  const tape = new MemoryTape()
+  const processor = new Processor(tape, new ScriptedModel([trap("compact", {}), say("fresh")]))
+  const port = new Port(processor)
+  port.deliver("go")
+  await processor.drain()
+  assert.equal(processor.state().registers.after, undefined)
+  const context = canonicalText(compile(processor.read, processor.state().chain, processor.state().registers) as unknown as Json)
+  assert.match(context, /"compacted":null/)
 })

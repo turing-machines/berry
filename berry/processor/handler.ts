@@ -8,12 +8,13 @@ import type { Registers, RegisterWrite } from "./registers.ts"
  * The trap handler's ABI (§4, §10.5): what the step hands a handler and
  * what a handler hands back. The model issues a service REQUEST; the
  * table holds the HANDLER that services it — the OS canon's trap handler,
- * a one-shot function, never a daemon. A handler is handed READ access
- * only and returns content, drafts and register writes — the step appends
- * and applies (a trap does not write). Every handler in the machine —
- * the instructions, the world's tools, the monitor's services — speaks
- * this ABI, and composes its faults and reads its operands through the
- * helpers below.
+ * a one-shot function, never a daemon. A handler is handed the READ
+ * ports only — `read` (by address) and `scan` (the tape's order, grep's
+ * road) — and returns content, drafts and register writes: the step
+ * appends and applies (a trap does not write). Every handler in the
+ * machine — the instructions, the world's tools, the monitor's services —
+ * speaks this ABI, and composes its faults and reads its operands
+ * through the helpers below.
  */
 
 /** A tool's definition: the model-facing declaration the table projects —
@@ -23,6 +24,10 @@ export type ToolDefinition = Readonly<{ name: string; description: string; param
 
 export type HandlerContext = Readonly<{
   read: BlockReader
+  /** The tape's own order (machine time) — the second read port: grep
+   * walks it; most handlers never look. Read-only like `read`: a
+   * handler still writes nothing. */
+  scan: () => Iterable<Hash>
   registers: Registers
   args: Json
   /** The trap frame's return address: the trap output's own tape address —

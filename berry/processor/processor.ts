@@ -246,7 +246,7 @@ export class Processor {
           if (handler === undefined) return faultOf("tool_unknown", { tool: call.tool, callable })
           if (registers.tools !== undefined && !registers.tools.includes(call.tool)) return faultOf("tool_masked", { tool: call.tool, callable })
           try {
-            return await handler({ read: this.read, registers, args: call.args, call: output.id, signal: life.signal })
+            return await handler({ read: this.read, scan: () => this.tape.scan(), registers, args: call.args, call: output.id, signal: life.signal })
           } catch (error) {
             return faultOf("tool_failed", { detail: String(error) })
           }

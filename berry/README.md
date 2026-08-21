@@ -26,7 +26,7 @@ never atoms of the machine.
   fold, the window walk, the readers over them), the compiler
   (`compile.ts` — tape and registers into the model's context), the trap
   handler ABI (`handler.ts`), the instruction set (`instructions.ts` —
-  bind · mask · load, and the operator's close), the processor itself
+  bind · mask · load · put · grep · compact, and the operator's close), the processor itself
   (`processor.ts` — the datapath: the arbiter, the step, recovery, the
   register writes, the tape's activation by construction — composed with
   its loop), the loop (`loop.ts` — the agent loop: it looks and steps,
@@ -206,6 +206,7 @@ never printed).
 
 Rebuilt to naked bedrock: the head/process ontology was cut from the core
 (it returns as the monitor layer, §13), the record format shrank to four
-fields, the instruction set to three tool calls, and the register file became
+fields, the instruction set to six tool calls (movement, naming and
+privilege — each axis closed by one word), and the register file became
 what it is in silicon — the processor's own volatile state. Every surviving
 law is pinned by a test.

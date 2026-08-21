@@ -64,7 +64,7 @@ const fixture = (opts?: Readonly<{ watchMs?: number; inlineLimit?: number }>) =>
   const spawn = processSpawn({ computer, blobs, processes: () => processes, watchMs: opts?.watchMs ?? 300 })
   const stdin = processStdin({ processes: () => processes })
   const stop = processStop({ processes: () => processes })
-  const ctx = (args: Json, call: Hash) => ({ read: processor.read, registers: processor.state().registers, args, call })
+  const ctx = (args: Json, call: Hash) => ({ read: processor.read, scan: () => [], registers: processor.state().registers, args, call })
   const drop = (): void => {
     processes.suspendAll() // no test leaves a child holding the event loop
     rmSync(workspace, { recursive: true, force: true })

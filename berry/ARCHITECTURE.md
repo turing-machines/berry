@@ -298,22 +298,43 @@ monitor's (a stored-record convention, the way a process image already
 persists a frame). The values a name points at are eternal on the tape;
 only the pointing is volatile.
 
-**Load/store, with the store unrepresentable.** The instruction set
-reduces to movement, naming and privilege — `load` (the one addressed
-read: tape into context), `bind` (the register file's one write word),
-`mask` (the one monotone narrowing) — and computation is an organ, never
-an opcode: the ALU is the model's whole forward pass, and control
-transfer is judgment, not a jump. The store is not omitted from the
-table; it is UNREPRESENTABLE as an addressed instruction: in a
-content-addressed medium the address is the checksum of the content —
-the OUTPUT of a write, never its operand — so "store at X" does not
-exist as an operation, for the model or for the machine itself. What
-store becomes under this law is the append: the cycle's own completion
-committing at the tip, and the ports' writes from the world. The model
-reads by address and writes only by finishing its turn; memory is
-read-only-by-address and append-only-by-cycle — the homoiconic
-injection class answered at the ISA: an instruction to rewrite history
-exists for no one.
+**The instruction set, with the store unrepresentable.** The set
+reduces to movement, naming and privilege, each axis closed by exactly
+one word — MOVEMENT: `load` (the one addressed read: tape into
+context), `grep` (the read by CONTENT beside it — without it the tape
+is a write-only diary: everything past the cursor or without a binding
+is lost to a model that memorized no address; plain case-insensitive
+text over every record's words, newest first, the whole tape including
+behind the cursor, matches carrying addresses so `load` reads any of
+them whole; deliberately not a regular expression — a pathological
+pattern could wedge the step, and a hangable instruction is
+unrepresentable: the machine always runs), `put` (the write of a
+VALUE: a quiet stored record, model provenance, activating nothing —
+the medium's own write, append-returning-address, at last in the
+author's hand: every port and handler could write a value, the model
+alone had no road); NAMING: `bind` (the register file's one write
+word), `compact` (the cursor's one write bind cannot express — §9's
+compaction-with-snapshot: the visibility cursor moves to the chain
+block before the very call, so the turn that carries the model's
+summary becomes the window's base; the cut lands on a chain block the
+next compile meets BY CONSTRUCTION — the one safe cut point, which the
+model itself could never name, because the compile shows it no chain
+addresses; Wheeler's jump was a convention until the dropped ritual
+hardened into call); PRIVILEGE: `mask` (the one monotone narrowing).
+Computation is an organ, never an opcode: the ALU is the model's whole
+forward pass, and control transfer is judgment, not a jump. The store
+is not omitted from the table; it is UNREPRESENTABLE as an addressed
+instruction: in a content-addressed medium the address is the checksum
+of the content — the OUTPUT of a write, never its operand — so "store
+at X" does not exist as an operation, for the model or for the machine
+itself. What store becomes under this law is the append: the cycle's
+own completion committing at the tip, the model's `put` of a value,
+and the ports' writes from the world. Memory is read-by-address,
+read-by-content and append-only — the homoiconic injection class
+answered at the ISA: an instruction to rewrite history exists for no
+one. The set is CLOSED: a new instruction enters only by proving
+itself inexpressible as a composition of these six, as a tool of the
+world, and as a program of the monitor — and the axes leave no room.
 
 ## 6. Time, Activation, Debt
 
@@ -697,7 +718,9 @@ more than appending to it. An append-only context is therefore price physics, no
 taste — this document gives it a law. The second half: an advertised window is
 capacity, not fidelity — recall degrades non-uniformly as the occupied window
 grows. A bounded, curated working set — `after` plus compaction-with-snapshot at
-the boundary — is the correct design under any window size, not a workaround.
+the boundary — is the correct design under any window size, not a workaround;
+the model performs it itself with `compact` (§5), and the loop's window
+truncation stays the emergency it always was.
 
 The tape grows, and every medium is finite — so erasure exists, with a law.
 Content addressing makes the tape a logical entity over tiers: the reach of
@@ -732,7 +755,7 @@ distance and erasure live behind its watermark.
    policy is an entity of its own.)
 5. **A trap does not write** — a handler returns content, drafts and register
    writes; the step appends and applies. (Confinement by types: a handler is
-   handed only `read`.)
+   handed only the read ports — `read` by address, `scan` in tape order.)
 
 ## 11. The Contract
 
@@ -745,7 +768,7 @@ free.
 | block | the four required fields (§3) and one canonical serializer — for the log, closures, and identity alike; readers ignore unknown envelope fields, so extension is additive (§3 forward compatibility) — the framing and the extension rules freeze, not the field count |
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the referential closure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape notations `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
-| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
+| machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context; applies nothing, restores nothing) · **put** (write a value: a quiet stored data record, model provenance; the result names its address; store at an address exists for no one) · **grep** (read by content: plain case-insensitive text, newest first, the whole tape; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
 | registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also referenced as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 

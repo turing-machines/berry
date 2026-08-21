@@ -54,7 +54,7 @@ const fixture = (opts?: Readonly<{ budgetMs?: number; inlineLimit?: number; grac
   })
   const call = port.put("call frame")
   const run = (args: Json): Promise<HandlerOutcome> =>
-    Promise.resolve(handler({ read: processor.read, registers: processor.state().registers, args, call }))
+    Promise.resolve(handler({ read: processor.read, scan: () => [], registers: processor.state().registers, args, call }))
   const drop = (): void => rmSync(workspace, { recursive: true, force: true })
   return { workspace, processor, port, blobs, run, drop }
 }
@@ -97,7 +97,7 @@ test("run is cuttable from the console — the turn's signal ends the group and 
     })
     const call = port.put("call frame")
     const running = Promise.resolve(
-      handler({ read: processor.read, registers: processor.state().registers, args: "sleep 30", call, signal: life.signal }),
+      handler({ read: processor.read, scan: () => [], registers: processor.state().registers, args: "sleep 30", call, signal: life.signal }),
     )
     setTimeout(() => life.abort(), 150)
     const outcome = await running
@@ -267,7 +267,7 @@ test("a typed descriptor routes by its DECLARED type through the one table", asy
   }
   const handler = computerRun({ computer: fake, bytes: blobs, budgetMs: 1000 })
   const fact = factOf(
-    await handler({ read: processor.read, registers: processor.state().registers, args: { program: "prog", args: ["--x"] }, call: descriptor.id }),
+    await handler({ read: processor.read, scan: () => [], registers: processor.state().registers, args: { program: "prog", args: ["--x"] }, call: descriptor.id }),
   )
   assert.deepEqual(seen.launch?.interpreter, ["python3"])
   assert.deepEqual([...(seen.launch?.bytes ?? [])], [...source])
@@ -343,7 +343,7 @@ test("the filesystem sandbox: the machine's own directory does not exist from in
     const computer = new HostComputer({ workspace, env: scrubbedEnv(process.env, []), graceMs: 500, sandbox: { hide: machine, show: [disk] } })
     const handler = computerRun({ computer, bytes: new MemoryBlobStore(), budgetMs: 10_000 })
     const call = port.put("call frame")
-    const run = (args: Json): Promise<HandlerOutcome> => Promise.resolve(handler({ read: processor.read, registers: processor.state().registers, args, call }))
+    const run = (args: Json): Promise<HandlerOutcome> => Promise.resolve(handler({ read: processor.read, scan: () => [], registers: processor.state().registers, args, call }))
     const fact = factOf(
       await run({
         program:
@@ -364,7 +364,7 @@ test("the filesystem sandbox: the machine's own directory does not exist from in
     // dying children by nature, as it does unsealed — it is a probe,
     // never asserted here)
     const cut = computerRun({ computer, bytes: new MemoryBlobStore(), budgetMs: 300 })
-    const eternal = factOf(await Promise.resolve(cut({ read: processor.read, registers: processor.state().registers, args: { program: "sleep 30 & sleep 30 & wait" }, call })))
+    const eternal = factOf(await Promise.resolve(cut({ read: processor.read, scan: () => [], registers: processor.state().registers, args: { program: "sleep 30 & sleep 30 & wait" }, call })))
     assert.equal(eternal["fault"], "run_budget_exhausted")
     assert.ok(isJsonRecord(eternal["exit"]) && eternal["exit"]["signal"] === "SIGTERM")
   } finally {
@@ -424,7 +424,7 @@ test("a launch that fails is ONE named fault, never a fabricated exit", async ()
   const failing: Computer = { spawn: () => Promise.reject(new Error("ETXTBSY: text file busy")), writeFile: () => undefined }
   const handler = computerRun({ computer: failing, bytes: new MemoryBlobStore(), budgetMs: 1000 })
   const call = port.put("call frame")
-  const fact = factOf(await handler({ read: processor.read, registers: processor.state().registers, args: "echo hi", call }))
+  const fact = factOf(await handler({ read: processor.read, scan: () => [], registers: processor.state().registers, args: "echo hi", call }))
   assert.equal(fact["fault"], "process_spawn_failed")
   assert.match(textOf(fact["observed"]), /ETXTBSY/)
 })
@@ -446,6 +446,7 @@ test("the workspace's mirror: disk/… writes the same files inside a shell comm
     const fact = factOf(
       await handler({
         read: processor.read,
+        scan: () => [],
         registers: processor.state().registers,
         args: { program: "echo mirrored > disk/workspace/note.txt && cat note.txt" },
         call,
@@ -474,9 +475,9 @@ test("the workspace's cwd for the look — a bare file name falls to the workspa
     mountDisk(processor, port, disk)
     const load = cwdFallback(TRAP_TABLE["load"] as NonNullable<(typeof TRAP_TABLE)["load"]>, "disk/workspace")
     const call = port.put("call frame")
-    const hit = await load({ read: processor.read, registers: processor.state().registers, args: { name: "frame.md" }, call })
+    const hit = await load({ read: processor.read, scan: () => [], registers: processor.state().registers, args: { name: "frame.md" }, call })
     assert.match(JSON.stringify(hit.content), /the frame's words/) // the bare name found its workspace home
-    const miss = await load({ read: processor.read, registers: processor.state().registers, args: { name: "nowhere.md" }, call })
+    const miss = await load({ read: processor.read, scan: () => [], registers: processor.state().registers, args: { name: "nowhere.md" }, call })
     assert.match(JSON.stringify(miss.content), /"observed":"nowhere.md"/) // both misses keep the original diagnostic
   } finally {
     rmSync(disk, { recursive: true, force: true })

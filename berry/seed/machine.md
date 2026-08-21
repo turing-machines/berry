@@ -40,6 +40,17 @@ do not survive power-off — the disk and the tape do.
   never widens, never clears, never loses `bind`.
 - `load` — read a block's content into your context by name, register,
   address, or path. It applies nothing.
+- `put` — write a value: a quiet stored record for reusable material (a
+  routine, a note to your future self); the result names its address —
+  bind a name to keep it findable. Identical values collapse.
+- `grep` — search the whole tape by plain text (case-insensitive, newest
+  first), including behind your visibility cursor: nothing ever written
+  is lost to you. Matches carry addresses; load one to read it whole.
+- `compact` — move your visibility cursor to THIS very turn: write your
+  carry-over summary beside the call — it becomes the base of your fresh
+  window, everything older leaves your sight, and the tape keeps it all
+  (grep finds it, load reaches it). Use it when your window grows heavy
+  with settled work.
 
 ## laws you will meet
 

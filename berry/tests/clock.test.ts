@@ -61,7 +61,7 @@ test("the timestamp is the event's second coordinate: the port leads the local w
 test("the read is STORE CLOCK's road: the date tool call's pair carries the reading — now and the weekday — onto the tape; the compile stays a function of the tape", async () => {
   const processor = new Processor(new MemoryTape(), new ScriptedModel([]))
   const handler = dateRead({ clock: fixed(-330) })
-  const outcome = await handler({ read: processor.read, registers: { bindings: new Map() }, args: {}, call: `sha256:${"a".repeat(64)}` as Hash })
+  const outcome = await handler({ read: processor.read, scan: () => [], registers: { bindings: new Map() }, args: {}, call: `sha256:${"a".repeat(64)}` as Hash })
   assert.deepEqual(outcome.content, [{ kind: "json", value: { now: "2026-08-20T21:45:03-05:30", weekday: "Thu" } }])
   assert.equal(DATE_TOOL.name, "date")
 })

@@ -8,7 +8,7 @@ conforming implementation is one that passes the kit (§11).
 
 The contract covers the **medium and the machine**: addresses, the
 canonical serializer, the record, the chain fold, the registers, the
-compile, the stops, the three instructions, pairing and erasure.
+compile, the stops, the instructions, pairing and erasure.
 Everything else — endpoints, transports, monitors, clients, catalogs,
 snapshot formats, retry policies, region layout — is deliberately NOT
 contract and stays free.
@@ -189,14 +189,30 @@ synchronous service request; a result record answers it), `watchdog`
 
 ## 9. The instructions
 
-Exactly three, plus free `tools/*` names:
+Movement, naming and privilege — each axis closed by one word — plus
+free `tools/*` names:
 
 - **bind** — write a register: resolve `value` (§7 resolution), refuse
-  the unresolvable with a diagnostic fault; `null` unbinds; `tools` takes
-  a narrowing mask. The recorded result states the act; the pinned block
-  rides the result as a typed block part.
+  the unresolvable with a diagnostic fault; `null` unbinds; the mask is
+  not bindable — narrowing has its own instruction. The recorded result
+  states the act; the pinned block rides the result as a typed block part.
+- **mask** — narrow the `tools` mask: the one monotone write — it only
+  ever narrows, never clears a standing mask, and never loses `bind`
+  (lockout is unrepresentable).
 - **load** — read a name's record into the result's content. Applies
   nothing, restores nothing.
+- **put** — write a VALUE: a quiet stored `data` record, model
+  provenance, activating nothing; the result names its address as a
+  json string. Identical values collapse; store at an address exists
+  for no one.
+- **grep** — read by CONTENT: plain case-insensitive text over every
+  record's words, newest first, the whole tape including behind the
+  visibility cursor; matches carry addresses and excerpts. Deliberately
+  not a regular expression — a hangable pattern would wedge the step.
+- **compact** — move the visibility cursor to the chain block before
+  this very call: the compacting turn becomes the window's base and
+  everything older leaves sight (the tape keeps it all); on a chain's
+  first turn the cursor unbinds.
 - **close** — end the trace with a terminal, forever: the close trap and
   its result commit as ONE atomic pair, whoever asks — a closed machine
   with an unanswered call is unrepresentable. The tape stays readable;
@@ -238,7 +254,7 @@ files to the reference machine.
 After the first foreign implementation, the following can never change:
 the address form, the record framing and its extension rules, the
 canonical serializer, the body kinds and content parts, the stop
-notations, the three instructions, the register names, the tree
+notations, the instructions of §9, the register names, the tree
 manifest convention, and the fold's semantics as specified here.
 Everything the contract does not name stays free — including how any of
 it is implemented.

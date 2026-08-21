@@ -1,22 +1,26 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import type { Content, Draft, Name, Provenance } from "../tape/block.ts"
+import type { Body, Content, Draft, Name, Provenance } from "../tape/block.ts"
 import { contentOfBody, draftOf, idOf, resultOf } from "../tape/block.ts"
 import type { Handler, HandlerOutcome } from "./handler.ts"
-import { argsOf, faultOf } from "./handler.ts"
+import { argsOf, faultOf, operandOf } from "./handler.ts"
 import { resolve } from "./resolve.ts"
 import { isControlRegister } from "./registers.ts"
 import { CLOSE } from "./chain.ts"
 
 /**
- * The trap table (§4, §11): the machine instructions — bind, mask, load —
- * and the one instruction the operator alone issues, close. The model
- * issues a service REQUEST naming an instruction; the table holds the
- * HANDLER that services it (processor/handler.ts is the ABI they all
- * speak, processor/resolve.ts the addressing law they all read through).
- * The instruction set reduces to movement, naming and privilege (§5):
- * load (the one addressed read), bind (the register file's one write
- * word), mask (the one monotone narrowing) — computation is an organ,
- * never an opcode.
+ * The trap table (§4, §11): the machine instructions and the one
+ * instruction the operator alone issues, close. The model issues a
+ * service REQUEST naming an instruction; the table holds the HANDLER
+ * that services it (processor/handler.ts is the ABI they all speak,
+ * processor/resolve.ts the addressing law they all read through). The
+ * instruction set reduces to movement, naming and privilege (§5), each
+ * axis closed by exactly one word: MOVEMENT — load (read by name),
+ * grep (read by content), put (write a value; store-at-an-address stays
+ * unrepresentable); NAMING — bind (the register file's one write word),
+ * compact (the cursor's one write bind cannot express: the model sees
+ * no chain addresses, so "here" is nameable only by the handler that
+ * holds the call); PRIVILEGE — mask (the one monotone narrowing).
+ * Computation is an organ, never an opcode.
  */
 
 /** The close pair's one content — the operator's port act speaks it;
@@ -172,6 +176,131 @@ const load: Handler = ({ read, registers, args }) => {
   return { content: [{ kind: "json", value: { loaded: target as string, kind: block.body.kind } }, ...contentOfBody(block.body)] }
 }
 
+/** put: write a VALUE — the medium's own write (append-returning-address)
+ * in the author's hand at last: every port and handler could write a
+ * quiet stored record, the model alone had no road (a machine without a
+ * computer device could author nothing reusable). The record wears model
+ * provenance and activates nothing; identical values collapse (§2.1).
+ * The address rides the result as a json string, never a typed part —
+ * the result commits before the appends, and a typed edge may only
+ * point into the past. Store AT an address stays unrepresentable (§5). */
+const put: Handler = ({ args }) => {
+  const written = operandOf(args, "content")
+  if (written === undefined) {
+    return faultOf("content_missing", { expected: 'put { content: "the value" } — a quiet stored record; the result names its address' })
+  }
+  const draft = draftOf({ kind: "data", content: [{ kind: "text", text: written }] }, "model")
+  return {
+    content: [
+      {
+        kind: "json",
+        value: {
+          stored: idOf(draft) as string,
+          size: written.length,
+          note: "a quiet value — it activates nothing; bind a name to find it by name, grep finds it by text",
+        },
+      },
+    ],
+    appends: [draft],
+  }
+}
+
+/** A record's searchable words, one statement for the search: text
+ * speaks, json writes itself, a block part is its address. */
+const wordsOf = (body: Body): string =>
+  contentOfBody(body)
+    .map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? JSON.stringify(part.value) : (part.block as string)))
+    .join("\n")
+
+/** The listing's bounds: the default, the ceiling, and the excerpt each
+ * match rides. */
+const GREP_LIMIT = 8
+const GREP_CAP = 20
+const GREP_EXCERPT = 160
+
+/** grep: read the tape by CONTENT — the sibling of load's read by name;
+ * without it the tape is a write-only diary (a live model re-downloaded
+ * from the web a page its own machine held, for want of finding it).
+ * Plain case-insensitive text, deliberately not a regular expression:
+ * a pathological pattern could wedge the step, and a hangable
+ * instruction is unrepresentable — the machine always runs. Newest
+ * first, the whole tape including behind the visibility cursor;
+ * matches carry addresses, so load reads any of them whole (and bind
+ * after can move the cursor back to a found chain block — the search
+ * completes the window's algebra). The asking call never answers itself. */
+const grep: Handler = ({ read, scan, args, call }) => {
+  const input = argsOf(args)
+  const written = operandOf(args, "pattern")
+  if (written === undefined) {
+    return faultOf("pattern_missing", { expected: 'grep { pattern: "the text to find" } — case-insensitive, the whole tape, newest first' })
+  }
+  const needle = written.toLowerCase()
+  const limitRaw = input["limit"]
+  const limit = typeof limitRaw === "number" && Number.isFinite(limitRaw) ? Math.max(1, Math.min(GREP_CAP, Math.floor(limitRaw))) : GREP_LIMIT
+  const order = [...scan()]
+  const matches: Json[] = []
+  let matched = 0
+  for (let at = order.length - 1; at >= 0; at -= 1) {
+    const address = order[at] as Hash
+    if (address === call) continue
+    const block = read(address)
+    if (block === undefined || block.body.kind === "bytes") continue
+    const text = wordsOf(block.body)
+    const met = text.toLowerCase().indexOf(needle)
+    if (met === -1) continue
+    matched += 1
+    if (matches.length < limit) {
+      const start = Math.max(0, met - Math.floor((GREP_EXCERPT - needle.length) / 2))
+      matches.push({ block: address as string, kind: block.body.kind, excerpt: text.slice(start, start + GREP_EXCERPT) })
+    }
+  }
+  return {
+    content: [
+      {
+        kind: "json",
+        value: {
+          pattern: written,
+          matched,
+          matches,
+          ...(matched === 0
+            ? { hint: "no record's text matches — the search is plain case-insensitive text over every record, newest first; try a shorter pattern" }
+            : { note: "load a block address to read it whole" }),
+        },
+      },
+    ],
+  }
+}
+
+/** compact: the window's own instruction (§9's compaction-with-snapshot,
+ * the era's context compaction) — the visibility cursor moves to the
+ * chain block BEFORE this very call, so this turn — the carry-over the
+ * model wrote beside the call — becomes the base of the fresh window and
+ * everything older leaves sight. The cut lands on a chain block the next
+ * compile meets, by construction: the one safe cut point, which the
+ * model itself could never name (it sees no chain addresses — Wheeler's
+ * jump was a convention until the dropped ritual hardened into call).
+ * The tape keeps everything: load reaches behind the cursor, grep finds
+ * it, and bind after to a found chain block widens the window again. */
+const compact: Handler = ({ read, call }) => {
+  const output = read(call)
+  const previous = output?.parents.find((parent) => {
+    const held = read(parent)
+    return held?.body.kind === "output" || held?.body.kind === "result"
+  })
+  return {
+    content: [
+      {
+        kind: "json",
+        value: {
+          ...(previous === undefined ? { compacted: null } : { compacted: previous as string }),
+          note: "the window now begins at this turn — the words beside this call are its base; the tape keeps everything (grep finds it, load by address reaches behind the cursor)",
+        },
+      },
+    ],
+    writes: [{ name: "after", block: previous ?? null }],
+  }
+}
+
 /** The wire projection of the machine instructions — the diagnostics live
  * BESIDE the table they project (the control law: a dialect consumes the
  * declaration, never defines it). One entry per trap table row — a drift
@@ -209,6 +338,32 @@ export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ descriptio
       required: ["name"],
     },
   },
+  put: {
+    description:
+      "Write a VALUE onto the tape — a quiet stored record for your reusable material: a routine, a note to your future self, a document. It activates nothing and queues nowhere; the result names its sha256:… address — bind a name to it to find it by name (grep finds it by text). Identical values collapse into one record. There is no store at an address, for you or anyone: the address is the OUTPUT of the write.",
+    parameters: {
+      type: "object",
+      properties: { content: { type: "string", description: "the value's text" } },
+      required: ["content"],
+    },
+  },
+  grep: {
+    description:
+      "Search the whole tape by text — the read by content beside load's read by name: every record ever written is findable, including behind your visibility cursor. Plain case-insensitive text (not a regular expression), newest matches first, each with its address and an excerpt — load an address to read the record whole. limit caps the listing (default 8, max 20).",
+    parameters: {
+      type: "object",
+      properties: {
+        pattern: { type: "string", description: "the text to find, case-insensitive" },
+        limit: { type: "number", description: "most matches to list (default 8, max 20)" },
+      },
+      required: ["pattern"],
+    },
+  },
+  compact: {
+    description:
+      "Compact your window: your visibility cursor moves to THIS very turn — everything older leaves your sight, and the text you write BESIDE this call becomes the base of the fresh window, so write your carry-over summary in this same turn. The tape keeps everything: grep finds it, load by address reaches behind the cursor, and bind after to a found chain block widens the window again. Use it when your window grows heavy with settled work.",
+    parameters: { type: "object", properties: {} },
+  },
 }
 
 /** The model's table holds no close: a program EXITS (idling returns it to
@@ -216,4 +371,4 @@ export const INSTRUCTION_TOOLS: Readonly<{ [tool: string]: Readonly<{ descriptio
  * LPSW was privileged for the same reason. Closing is the operator's
  * port act (§8); the terminal pair's composer (closeDrafts) stands
  * above, unchanged, because the §3 record law does not move. */
-export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, mask, load }
+export const TRAP_TABLE: Readonly<{ [tool: string]: Handler }> = { bind, mask, load, put, grep, compact }
