@@ -6,7 +6,7 @@ import type { RefStore } from "./ref.ts"
 import type { Registers } from "./registers.ts"
 import { registersOf, snapshot } from "./registers.ts"
 import type { Model } from "../model/model.ts"
-import type { ToolDefinition, Walk } from "./tools.ts"
+import type { ToolDefinition } from "./tools.ts"
 import { CALL, permittedOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
 import { LIMITS } from "./limits.ts"
@@ -35,8 +35,6 @@ export type ProcessorDeps = Readonly<{
   model: Model
   /** the world's tools — the processor's own instructions are always declared */
   tools: readonly ToolDefinition[]
-  /** the world's path reader for `load { path }`; without it a path is refused */
-  walk?: Walk
   limits?: Limits
   policy?: Policy
 }>
@@ -63,7 +61,6 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
     tools: [...INSTRUCTIONS, ...given.tools],
     limits: given.limits ?? LIMITS,
     policy: given.policy ?? POLICY,
-    ...(given.walk === undefined ? {} : { walk: given.walk }),
   }
   const processor: Processor = {
     genesis: (content) => {

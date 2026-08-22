@@ -1,6 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Call, Content, Draft } from "../tape/block.ts"
 import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
+import { walk } from "../tape/tree.ts"
 import type { Registers } from "./registers.ts"
 import { commit, registersOf } from "./registers.ts"
 import type { Deps, StepResult } from "./step.ts"
@@ -157,9 +158,9 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
         if (call.tool === LOAD) {
           const root = handleArg(call, "handle", result.context.handles) // a visible name stands: the table holds nothing the tape lacks (M3)
           const path = operandOf(call.args, "path")
-          // a path walks the world's tree convention from the visible root (tools.ts Walk); the name it answers is
-          // delivered like any loaded name — verified by the tape's read — and a path that names nothing is refused
-          const target = path === undefined ? root : deps.walk?.(deps.tape.read, root, path)
+          // a path walks the tape's tree form from the visible root (tape/tree.ts); the name it answers is delivered like
+          // any loaded name — verified by the tape's read — and a path that names nothing is refused
+          const target = path === undefined ? root : walk(deps.tape.read, root, path)
           if (target === undefined) throw new ProcessorException("invisible_reference", `${path} names nothing under ${operandOf(call.args, "handle")}`)
           const asked = argsOf(call.args)["from"]
           const from = typeof asked === "number" && asked > 0 ? Math.floor(asked) : 0 // the zipper's focus: the window reads the slice

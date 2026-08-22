@@ -7,7 +7,7 @@ import { compile } from "./compile.ts"
 import type { Completion } from "../tape/block.ts"
 import { callsOf } from "../tape/block.ts"
 import type { Model } from "../model/model.ts"
-import type { ToolDefinition, Walk } from "./tools.ts"
+import type { ToolDefinition } from "./tools.ts"
 import { permittedOf } from "./tools.ts"
 import type { Parsed } from "./parse.ts"
 import { parse } from "./parse.ts"
@@ -25,7 +25,7 @@ import type { Policy } from "./policy.ts"
  * dispatch is the loop's (and the monitor's) — it records what the
  * executor asked for.
  */
-export type Deps = Readonly<{ tape: Tape; model: Model; tools: readonly ToolDefinition[]; limits: Limits; policy: Policy; /** the world's path reader for `load { path }` (tools.ts Walk) */ walk?: Walk }>
+export type Deps = Readonly<{ tape: Tape; model: Model; tools: readonly ToolDefinition[]; limits: Limits; policy: Policy }>
 
 export type StepResult = Readonly<{
   registers: Registers

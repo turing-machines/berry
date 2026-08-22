@@ -9,12 +9,12 @@ import type { Tape } from "../tape/tape.ts"
 import { verifyRead } from "../tape/tape.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { concatBytes, descriptorOf, payloadOf } from "../tape/blob-store.ts"
-import { manifestOf, treeOf, walk } from "./tree.ts"
+import { entriesOf, treeOf, walk } from "../tape/tree.ts"
 
 /**
  * THE DISK — the machine's own files beside its tape, and THE FOLD that
  * carries them into memory: power-on walks the disk into one closure (a
- * tree of trees over the manifest convention, world/tree.ts) and appends
+ * tree of trees over the tape's tree form, tape/tree.ts) and appends
  * it — identical records collapse, so an unchanged disk costs nothing and
  * a changed file costs exactly its path to the root. The root is the name
  * the machine is born holding (the port writes it into the genesis beside
@@ -203,7 +203,7 @@ export const systemOf = (read: BlockReader, disk: Hash): string | undefined => {
 /**
  * CHECKOUT — the fold run backwards: a tree written at a path by the one
  * law a tree becomes files — a tree is a folder (its children under the
- * manifest's names), a payload is a file (its leaves concatenated; a
+ * tree's entries), a payload is a file (its leaves concatenated; a
  * payload whose leaf the store lacks writes nothing), a text record is a
  * file. The shell road's `read` and any endpoint that lays a tree onto a
  * disk write through here. Returns how many files were written.
@@ -211,10 +211,10 @@ export const systemOf = (read: BlockReader, disk: Hash): string | undefined => {
 export const checkout = (read: BlockReader, leaves: Pick<BlobStore, "has" | "read">, root: Hash, at: string): number => {
   const block = read(root)
   if (block === undefined) return 0
-  const manifest = manifestOf(block.body)
-  if (manifest !== undefined) {
+  const entries = entriesOf(block.body)
+  if (entries !== undefined) {
     let written = 0
-    for (const [name, child] of Object.entries(manifest)) written += checkout(read, leaves, child, join(at, name))
+    for (const [name, child] of Object.entries(entries)) written += checkout(read, leaves, child, join(at, name))
     return written
   }
   let bytes: Uint8Array | undefined

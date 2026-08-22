@@ -15,13 +15,14 @@ import type { Model } from "../model/model.ts"
 import type { RefStore } from "../processor/ref.ts"
 import { createProcessor } from "../processor/processor.ts"
 import { handleOf } from "../processor/handles.ts"
-import { TREE_TOOL, isPlainSegment, manifestOf, treeOf, treeStore, walk } from "../world/tree.ts"
+import { entriesOf, isPlainSegment, treeOf, walk } from "../tape/tree.ts"
+import { TREE_TOOL, treeStore } from "../world/tree.ts"
 import { LEAF_CEILING, SYSTEM_FILE, checkout, diskLeaves, mountDisk, treeDrafts } from "../world/disk.ts"
 import { openMachine } from "../machine.ts"
 import { mediaTypeOfPath } from "../server/wire.ts"
 
 /**
- * Trees and the disk, witnessed: the manifest convention (one composer,
+ * Trees and the disk, witnessed: the tree form (one composer,
  * one reader, one walk; names plain, every child a typed edge); a
  * directory folds into a closure — leaves before roots, idempotent, a
  * changed leaf costs exactly its path; a payload rides as a descriptor
@@ -48,10 +49,10 @@ const grove = (): string => {
 const readTree = (read: BlockReader, root: Hash, prefix = ""): Readonly<{ [path: string]: string }> => {
   const block = read(root)
   assert.ok(block !== undefined, `missing record ${root}`)
-  const manifest = manifestOf(block.body)
-  if (manifest === undefined) return { [prefix]: contentOfBody(block.body).map((part) => (part.kind === "text" ? part.text : "")).join("") }
+  const entries = entriesOf(block.body)
+  if (entries === undefined) return { [prefix]: contentOfBody(block.body).map((part) => (part.kind === "text" ? part.text : "")).join("") }
   const out: { [path: string]: string } = {}
-  for (const [name, address] of Object.entries(manifest)) Object.assign(out, readTree(read, address, prefix === "" ? name : `${prefix}/${name}`))
+  for (const [name, address] of Object.entries(entries)) Object.assign(out, readTree(read, address, prefix === "" ? name : `${prefix}/${name}`))
   return out
 }
 
@@ -64,14 +65,14 @@ const rig = () => {
   return { tape, leaves, inner, count }
 }
 
-test("the manifest convention: one composer (sorted names, every child a typed edge), one reader (anything else is no tree), one walk", () => {
+test("the tree form: one composer (sorted names, every child a typed edge), one reader (anything else is no tree), one walk", () => {
   const { tape } = rig()
   const a = tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "a" }] }, "world"))
   const b = tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "b" }] }, "world"))
   const inner = tape.append(treeOf({ "b.md": b }))
   const root = tape.append(treeOf({ "z.md": a, sub: inner, "a.md": a }))
   const block = tape.read(root)!
-  assert.deepEqual(Object.keys(manifestOf(block.body)!), ["a.md", "sub", "z.md"]) // sorted — the form is canonical
+  assert.deepEqual(Object.keys(entriesOf(block.body)!), ["a.md", "sub", "z.md"]) // sorted — the form is canonical
   assert.deepEqual(new Set(block.parents), new Set([a, inner])) // the children are parents: the closure law carries the subtree
   assert.equal(walk(tape.read, root, "sub/b.md"), b)
   assert.equal(walk(tape.read, root, "/a.md/"), a)
@@ -82,9 +83,9 @@ test("the manifest convention: one composer (sorted names, every child a typed e
   assert.throws(() => treeOf({ "../escape": a }), /plain segment/)
   for (const name of ["", ".", "..", "a/b", "a\\b"]) assert.equal(isPlainSegment(name), false)
   const evil = tape.append(draftOf({ kind: "data", content: [{ kind: "json", value: { tree: { "../escape": a } } }, { kind: "block", block: a }] }, "world"))
-  assert.equal(manifestOf(tape.read(evil)!.body), undefined)
+  assert.equal(entriesOf(tape.read(evil)!.body), undefined)
   const untyped = tape.append(draftOf({ kind: "data", content: [{ kind: "json", value: { tree: { "a.md": a } } }] }, "world"))
-  assert.equal(manifestOf(tape.read(untyped)!.body), undefined)
+  assert.equal(entriesOf(tape.read(untyped)!.body), undefined)
 })
 
 test("a directory folds into a closure — leaves before roots, quiet, idempotent; a changed leaf costs exactly its path; machinery and symlinks are not content", async () => {
@@ -197,12 +198,12 @@ test("the genesis names the disk: its root is visible in the system text as a ha
       const disk = handleIn(context.system) ?? "#000000000000"
       if (turn === 1) return load({ handle: disk, path: "steps/deep/three.md" }) // the path walks the tree
       if (turn === 2) return load({ handle: disk, path: "steps/ghost.md" }) // a path that names nothing
-      if (turn === 3) return load({ handle: disk }) // the tree itself: its manifest, children as handles
+      if (turn === 3) return load({ handle: disk }) // the tree itself: its entries, children as handles
       if (turn === 4) return load({ handle: /"steps":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" }) // a name rendered inside the loaded tree
       if (turn === 5) return load({ handle: /"one\.md":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" })
       return say("done")
     })
-    const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [], walk })
+    const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [] })
     const genesis = processor.genesis([{ kind: "text", text: "you are a test machine; your disk: " }, { kind: "block", block: root }])
     const first = processor.compile(genesis)
     assert.match(first.system, /your disk: \[#[0-9a-f]{12} data \d+ch\]$/) // the system block's names render as handles…
@@ -271,7 +272,7 @@ test("the model composes a tree of records it can see (`tree`): a name that is n
     if (turn === 4) return load({ handle: /\[(#[0-9a-f]{12}) data/.exec(lastTool(context))?.[1] ?? "#000000000000", path: "plan.md" })
     return say(lastTool(context).includes("the plan") ? "shelved" : "lost")
   })
-  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [TREE_TOOL], walk })
+  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [TREE_TOOL] })
   const end = await processor.run(processor.genesis([{ kind: "text", text: "sys" }]), { handlers: { tree: treeStore }, budget: 10 })
   assert.match(lastTool(model.seen[2] as Context), /tree_invalid/) // "../escape" is no name
   assert.match(lastTool(model.seen[3] as Context), /\[#[0-9a-f]{12} data/) // the tree's handle came back in the pair

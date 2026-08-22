@@ -19,7 +19,7 @@ import { BUNDLE_TYPE } from "../server/wire.ts"
 import { idOf } from "../tape/block.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
 import { decodeBundle, encodeBundle } from "../tape/bundle.ts"
-import { treeOf } from "../world/tree.ts"
+import { treeOf } from "../tape/tree.ts"
 
 // the compile-time drift pin: the record IS the wire view — every Block is
 // assignable to a WireBlock and every Draft to a WireDraft

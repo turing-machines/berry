@@ -5,7 +5,7 @@ import { idOf } from "./tape/block.ts"
 import { decodeBundle, encodeBundle } from "./tape/bundle.ts"
 import { MemoryBlobStore } from "./adapters/memory-storage.ts"
 import { checkout, diskLeaves, treeDrafts } from "./world/disk.ts"
-import { manifestOf } from "./world/tree.ts"
+import { entriesOf } from "./tape/tree.ts"
 import { BUNDLE_TYPE, mediaTypeOfPath } from "./server/wire.ts"
 import { die, flagOf } from "./infra/cli.ts"
 
@@ -55,7 +55,7 @@ if (verb === "commit") {
   const byId = new Map<string, Block>(records.map((draft) => [idOf(draft) as string, { id: idOf(draft), ...draft }]))
   const read = (hash: Hash): Block | undefined => byId.get(hash as string)
   const tree = read(root as Hash)
-  if (tree === undefined || manifestOf(tree.body) === undefined) die(`read: ${root} is not a tree record — a tree carries a json part { tree: { name: address } }`)
+  if (tree === undefined || entriesOf(tree.body) === undefined) die(`read: ${root} is not a tree record — a tree carries a json part { tree: { name: address } }`)
   const held = { has: (leaf: Hash) => leaves[leaf as string] !== undefined, read: (leaf: Hash) => leaves[leaf as string] as Uint8Array }
   const written = checkout(read, held, root as Hash, resolve(out as string))
   console.log(`read ${written} files from ${root} into ${out}`)

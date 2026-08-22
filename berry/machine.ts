@@ -14,7 +14,7 @@ import { createProcessor } from "./processor/processor.ts"
 import { limitsOf } from "./processor/limits.ts"
 import { DATE_TOOL, dateRead } from "./world/clock.ts"
 import { DISK_DIR, SYSTEM_FILE, diskLeaves, mountDisk, provisionDisk, systemOf } from "./world/disk.ts"
-import { TREE_TOOL, treeStore, walk } from "./world/tree.ts"
+import { TREE_TOOL, treeStore } from "./world/tree.ts"
 import { Port } from "./world/port.ts"
 import { mediaTypeOfPath } from "./server/wire.ts"
 
@@ -94,7 +94,7 @@ export const openMachine = async (options: MachineOptions): Promise<Machine> => 
     ...(searchable ? { [WEB_SEARCH_TOOL.name]: serperSearch({ key: serperKey, budgetMs: options.httpMs }) } : {}),
   }
   // W below the model's own window (catalog `context`, tokens) so the collapse acts before the vendor refuses
-  const processor = createProcessor({ tape, ref, model, tools, walk, limits: limitsOf(catalog.models.get(options.modelName)?.context) })
+  const processor = createProcessor({ tape, ref, model, tools, limits: limitsOf(catalog.models.get(options.modelName)?.context) })
   const port = new Port({
     processor,
     handlers,

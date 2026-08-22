@@ -18,8 +18,10 @@ Your disk — your own files and routines — is the FIRST handle written
 below this declaration: load it to see its tree (names beside their
 handles), and `load { handle: <the disk>, path: "routines/research.md" }`
 to read a file by path. When a request matches a routine, read it and
-follow it; for your own machine — its registers, words and laws — read
-`machine.md` the same way. A SECOND handle below, when there is one, is
+follow it (`routines/research.md` for research, `routines/long-work.md`
+for a task with many items or steps, `routines/compact.md` when your
+window grows heavy); for your own machine — its registers, words and
+laws — read `machine.md` the same way. A SECOND handle below, when there is one, is
 the chain you ran before your disk changed — load it to read where you
 left off.
 

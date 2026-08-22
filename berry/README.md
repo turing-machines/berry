@@ -80,9 +80,10 @@ npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trac
 `seed/` is the boot image; a machine's disk is BORN from it — the first
 power-on copies the seed into `<BERRY_DIR>/disk` (beside the tape and the
 leaves: one directory is one machine), and from then on the disk is the
-machine's own. Power-on FOLDS the disk into one closure over the manifest
-convention (`world/tree.ts`: a data record whose json `{ tree: { name:
-address } }` names its children, each child also a typed block part) and
+machine's own. Power-on FOLDS the disk into one closure over the tree
+form (`tape/tree.ts`, the tape's own vocabulary beside `bytes`: a data
+record whose json `{ tree: { name: address } }` names its children, each
+child also a typed block part) and
 appends it — identical records collapse, so an unchanged disk costs
 nothing and a changed file costs its path to the root. A file that is not
 small UTF-8 text rides as a payload: a chunk-tree descriptor over the
@@ -92,8 +93,7 @@ verified on read). The genesis is the boot block
 as block parts, the disk's root — and on a rebirth the previous head — so
 the closure the machine starts from is the seed's fold and the root
 stands in the system text as a handle: `load` it to see the tree, `load
-{ handle, path }` to read a file by path (the world's `walk`, handed to
-the processor). Power-on is one fixed rule, the reset vector: a root
+{ handle, path }` to read a file by path (`walk`, the tape's one path reader). Power-on is one fixed rule, the reset vector: a root
 restores its line; no root loads the boot block; a root whose line was
 born from another disk loads it again (a changed boot disk is a boot, not
 a resume; the monitor's spawn will switch processes instead). The model is
