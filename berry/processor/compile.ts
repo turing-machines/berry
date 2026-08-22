@@ -8,6 +8,7 @@ import { namesOf } from "./registers.ts"
 import type { Handles } from "./handles.ts"
 import { collapse, handleOf, handlesOf } from "./handles.ts"
 import type { ToolDefinition } from "./tools.ts"
+import { operandOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
 import { ProcessorException } from "./exceptions.ts"
 
@@ -81,8 +82,8 @@ const systemOf = (registers: Registers, read: BlockReader): string => {
     const frame = read(registers.frame)
     if (frame?.body.kind === "output") {
       const call = callsOf(frame.body.completion)[0]
-      const asked = call !== undefined && typeof call.args === "object" && call.args !== null && !Array.isArray(call.args) ? (call.args as { readonly system?: unknown }).system : undefined
-      if (typeof asked === "string") return asked
+      const asked = call === undefined ? undefined : operandOf(call.args, "system")
+      if (asked !== undefined) return asked
     }
   }
   const tagBlock = read(registers.tag)

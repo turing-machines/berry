@@ -33,13 +33,17 @@ export type WireCompletion = Readonly<{
 export const callsOf = (completion: WireCompletion): readonly Readonly<{ tool: string; args: WireJson }>[] =>
   completion.calls ?? (completion.call === undefined ? [] : [completion.call])
 
+/** `tag` names the computation a record belongs to (the processor's tag
+ * register); an output carries the registers after its step (`base`, and
+ * `frame` under a closed call). */
 export type WireBody =
-  | Readonly<{ kind: "input"; content: WireContent }>
+  | Readonly<{ kind: "input"; content: WireContent; tag: string }>
   | Readonly<{ kind: "data"; content: WireContent }>
-  | Readonly<{ kind: "output"; completion: WireCompletion }>
+  | Readonly<{ kind: "output"; completion: WireCompletion; tag: string; base: string; frame?: string }>
   /** `at` names the answered slot of a bundle (absent = 0). */
-  | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number }>
-  | Readonly<{ kind: "bytes"; blob: string; mediaType: string; size: number }>
+  | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number; tag: string }>
+  /** a payload's descriptor: the chunk tree of its leaves (the bytes ride GET /blob) */
+  | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Readonly<{ leaf: string; size: number }>[] }>
 
 export type WireBlock = Readonly<{
   id: string
@@ -48,11 +52,15 @@ export type WireBlock = Readonly<{
   provenance: "model" | "processor" | "monitor" | "world" | "process"
 }>
 
-/** The machine's register file (§5): the processor's own state — control registers,
- * mask and bindings, projected as plain strings. */
+/** The register file as the processor names it (research/processor-foundation §6):
+ * `head` — the chain's tip, the one register whose write commits a step;
+ * `base` — the window's cursor; `tag` — the computation's identity, the
+ * genesis block its system text lives in; `frame` — the call record under
+ * a closed call, absent at the top; `tools` — the step's permissions. A
+ * pinned `model` and the `bindings` are the monitor's (absent until it stands). */
 export type StateView = Readonly<{
   bindings: Readonly<{ [name: string]: string }>
-  config: Readonly<{ system?: string; model?: string; base?: string; tools?: readonly string[] }>
+  config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; model?: string; tools?: readonly string[] }>
 }>
 
 /** One row of the process table (§13) — a context's FRAME as the
@@ -153,9 +161,9 @@ export const recordsOfBundle = (text: string): readonly WireDraft[] => {
  * pulls the bundle by its descriptor and streams it into its own endpoint. */
 export type MailPage = Readonly<{ to: string; mail: readonly Readonly<{ id: string; from: string; bundle: string; size: number }>[] }>
 
-/** The blob endpoint's receipt (§3): the payload stands on the blob store, the
- * descriptor on the tape — reference the descriptor from an input. */
-export type BlobReceipt = Readonly<{ descriptor: string; blob: string; mediaType: string; size: number }>
+/** The blob endpoint's receipt: the payload's leaves stand on the blob
+ * store, the descriptor on the tape — reference the descriptor from an input. */
+export type BlobReceipt = Readonly<{ descriptor: string; mediaType: string; size: number }>
 
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 

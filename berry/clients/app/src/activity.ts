@@ -74,12 +74,14 @@ export type Activity =
   /** the loop's word: the pass could not run — retrying, or stated */
   | Readonly<{ kind: "fault"; fault: string; hint?: string; backoffMs?: number }>
 
-/** The tools a trap output declared, in issue order. */
+/** The tools the tip's output called, in issue order — an unanswered call
+ * at the tip is a handler running. */
 const toolsOf = (page: TracePage): readonly string[] | undefined => {
   if (page.tip === undefined) return undefined
   const tip = page.trace.find((block) => block.id === page.tip)
-  if (tip === undefined || tip.body.kind !== "output" || tip.body.completion.stop !== "trap") return undefined
-  return callsOf(tip.body.completion).map((held) => held.tool)
+  if (tip === undefined || tip.body.kind !== "output") return undefined
+  const tools = callsOf(tip.body.completion).map((held) => held.tool)
+  return tools.length === 0 ? undefined : tools
 }
 
 export const activityOf = (page: TracePage | undefined, transient: Transient | undefined): Activity => {

@@ -4,7 +4,7 @@ import type { MediaRef } from "./api.ts"
 import { recordOf } from "./record.ts"
 
 /**
- * The feed: a fold of the trace into rows. A trap output and its result
+ * The feed: a fold of the trace into rows. A calling output and its result
  * collapse into ONE card, paired by the result's own call address — the
  * machine's topology, no counters. Pending rows are the server's queue.
  */
@@ -105,7 +105,7 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha25
 /** Bracketed address notation: eight digest hex is the floor; a full
  * `sha256:` address is the durable form. */
 const BRACKETED_ADDRESS = /\[((?:sha256:)?[0-9a-fA-F]{8,64})\]/g
-const ADDRESS_COLUMN_ECHO = /^\[[0-9a-fA-F]{12}\](?:\r?\n|[ \t])?/
+const ADDRESS_COLUMN_ECHO = /^\[#?[0-9a-fA-F]{12}\](?:\r?\n|[ \t])?/
 const withoutAddressColumnEcho = (text: string): string => text.replace(ADDRESS_COLUMN_ECHO, "")
 
 const targetOfNotation = (notation: string, typedTargets: readonly string[]): string | undefined => {
@@ -199,10 +199,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   // by the descriptor's id or by its payload key (the content hash a
   // program can compute for itself)
   const served = new Map<string, string>()
-  for (const held of page.descriptors) {
-    served.set(held.id, held.id)
-    if (held.body.kind === "bytes") served.set(held.body.blob, held.id)
-  }
+  for (const held of page.descriptors) served.set(held.id, held.id)
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
   // context boundaries (the OS/360 console's job name, drawn at the
@@ -307,23 +304,22 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     } else if (body.kind === "output") {
       const completion = body.completion
       const segments = segmentsOf(completion.content, served)
-      if (completion.stop === "trap") {
+      const bundle = callsOf(completion)
+      if (bundle.length > 0) {
+        // a turn that asks: its words, then one card per SLOT of the bundle
+        // (arity one is a one-slot bundle); each result routes to its own card by `at`
         if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, context, side: "assistant", segments })
-        // one card per SLOT of the bundle (arity one is a one-slot
-        // bundle); each result routes to its own card by `at`
-        const bundle = callsOf(completion)
-        const slots = bundle.length === 0 ? [undefined] : bundle
-        slots.forEach((held, at) => {
+        bundle.forEach((held, at) => {
           const card: FeedItem & { kind: "card" } = {
             kind: "card",
             id: `${block.id}#${at}`,
             context,
-            title: held?.tool ?? "trap",
-            body: held === undefined ? "" : JSON.stringify(held.args, null, 1),
+            title: held.tool,
+            body: JSON.stringify(held.args, null, 1),
             tone: "pending",
           }
           cards.set(card.id, card)
-          if (held?.tool === "switch" || held?.tool === "attach") {
+          if (held.tool === "switch" || held.tool === "attach") {
             const args = recordOf(held.args)
             const target = args?.["system"] ?? args?.["to"]
             entering.set(card.id, typeof target === "string" ? target : "")

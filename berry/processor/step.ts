@@ -33,11 +33,12 @@ export type StepResult = Readonly<{
   parsed: Parsed | ProcessorException
 }>
 
-const complete = async (deps: Deps, context: Context): Promise<Completion> => {
+const complete = async (deps: Deps, context: Context, signal: AbortSignal | undefined): Promise<Completion> => {
   let failure: unknown
   for (let attempt = 0; attempt <= deps.policy.exceptions.inferRetries; attempt += 1) {
+    if (signal?.aborted) throw new ProcessorException("watchdog", "the run was cut before the oracle answered") // the operator's counter expired: no retry
     try {
-      return await deps.model.complete(context)
+      return await deps.model.complete(context, signal)
     } catch (error) {
       failure = error
     }
@@ -53,10 +54,10 @@ const isTerminal = (deps: Deps, registers: Registers): boolean => {
   return head?.body.kind === "output" && head.body.completion.stop === "halt" && head.body.completion.call === undefined && head.body.completion.calls === undefined && registers.frame === undefined
 }
 
-export const step = async (deps: Deps, registers: Registers): Promise<StepResult> => {
+export const step = async (deps: Deps, registers: Registers, signal?: AbortSignal): Promise<StepResult> => {
   if (isTerminal(deps, registers)) throw new ProcessorException("halted", `${registers.head} is a terminal record — the run has ended`)
   const context = compile(deps.tape.read, registers, deps.tools, deps.policy.compile, deps.limits) // fetch
-  const completion = await complete(deps, context) // execute — exactly one accepted sample
+  const completion = await complete(deps, context, signal) // execute — exactly one accepted sample
   let parsed: Parsed | ProcessorException
   try {
     parsed = parse(completion, deps.tools, context.handles) // decode

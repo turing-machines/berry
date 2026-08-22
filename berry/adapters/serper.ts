@@ -1,9 +1,8 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
-import type { Handler } from "../processor/handler.ts"
-import { faultOf, messageOf, operandOf } from "../processor/handler.ts"
+import type { Handler, ToolDefinition } from "../processor/tools.ts"
+import { faultOf, messageOf, operandOf } from "../processor/tools.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolDefinition } from "../processor/handler.ts"
 
 const log = logOf("wire")
 

@@ -17,7 +17,7 @@ import type { ExceptionPolicy } from "./exceptions.ts"
  * D9  unrecognized output → stop: "trap" + trap-record; the oracle asked
  *     twice more before infer_failed
  * D10 frames = call records (no second node); `frame` register = a link
- * D11 the nonce source is the world's (nonce.ts)
+ * D11 the nonce source is the world's — the monitor's spawn takes it; a closed call needs none
  * D13 one writer per head
  * D14 HALT = the terminal record (stop: "halt" with no calls under HALT)
  * D16 own reads trusted (the tape verifies anyway); imports verified at the port

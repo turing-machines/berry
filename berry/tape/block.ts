@@ -270,11 +270,10 @@ export const resultOf = (call: Hash, tag: Hash, content: Content, slot?: Readonl
     : draftOf({ kind: "result", call, content, tag, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
 
 /** The machine's own boundary output: an external counter expired — the
- * budget's, the window's, the operator's — standing on the tip it ends and
- * consuming the inputs it answers. One composer; `tag` names the cut
- * computation. */
-export const watchdogOf = (content: Content, provenance: Provenance, registers: Readonly<{ tag: Hash; base: Hash; frame?: Hash | undefined }>, tip: Hash | undefined, consumed: readonly Hash[] = []): Draft =>
-  draftOf({ kind: "output", completion: { stop: "watchdog", content }, tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
+ * budget's, the operator's — standing on the head it ends, wearing the
+ * registers of the cut computation. One composer, whoever cuts. */
+export const watchdogOf = (content: Content, provenance: Provenance, registers: Readonly<{ head: Hash; tag: Hash; base: Hash; frame?: Hash | undefined }>): Draft =>
+  draftOf({ kind: "output", completion: { stop: "watchdog", content }, tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) }, provenance, registers.head)
 
 /** An address is a function of content alone: a draft's identity assigns
  * before it commits — closures and atomic pairs write themselves ahead of

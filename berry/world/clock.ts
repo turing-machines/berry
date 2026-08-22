@@ -1,6 +1,6 @@
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Content } from "../tape/block.ts"
-import type { Handler, ToolDefinition } from "../processor/handler.ts"
+import type { Handler, ToolDefinition } from "../processor/tools.ts"
 
 /**
  * THE CLOCK — a device of the world (§8), never a part of the processor.

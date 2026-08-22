@@ -1,14 +1,24 @@
 import type { Json } from "../tape/hash.ts"
-import { clipChars, textOr } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
-import type { Handler } from "../processor/handler.ts"
-import { faultOf, messageOf, operandOf } from "../processor/handler.ts"
+import type { Handler, ToolDefinition } from "../processor/tools.ts"
+import { faultOf, messageOf, operandOf } from "../processor/tools.ts"
 import { logOf } from "../infra/log.ts"
-import type { ToolDefinition } from "../processor/handler.ts"
 
 const log = logOf("wire")
+
+/** The payload's words, if it IS words: a strict UTF-8 decode, or nothing. */
+const textOr = (bytes: Uint8Array): string | undefined => {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
+/** The readable head of a payload: its first characters, decoded leniently. */
+const clipChars = (bytes: Uint8Array, chars: number): string => new TextDecoder().decode(bytes.subarray(0, chars * 4)).slice(0, chars)
 
 /** A declared type whose body is context material when it decodes. */
 const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.test(mediaType.split(";")[0] ?? "")
@@ -28,7 +38,7 @@ const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.te
  * code, never the partition (the workspace is content, writable by programs). */
 export const WEB_FETCH_TOOL: ToolDefinition = {
   "name": "web-fetch",
-  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering (pipe through run for refinement). The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary is stored and the result carries { record, head }. `head` is the readable slice; a media payload (image, video) shows itself on `load` to a model that reads it, while a LARGE TEXTUAL body is a program's business — fetch it into a file inside `run` (curl -o, then grep/sed) and refine there; the stored record is not a file a program can open. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
+  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering. The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary is stored on the tape and the result carries its handle beside `head`, the readable first characters. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -92,9 +102,10 @@ export const webFetch = (
       if (text !== undefined) return { content: [{ kind: "json", value: { ...fact, text } }] }
     }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
-    const descriptor = descriptorOf(deps.bytes, payload, mediaType, "world")
+    // the stored payload: its descriptor stands before the pair, named in the pair by handle (a block part)
+    const descriptor = await descriptorOf(deps.bytes, [payload], mediaType, "world")
     return {
-      content: [{ kind: "json", value: { ...fact, record: idOf(descriptor) as string, head: clipChars(payload, 400) } }],
+      content: [{ kind: "json", value: { ...fact, head: clipChars(payload, 400) } }, { kind: "block", block: idOf(descriptor) }],
       appends: [descriptor],
     }
   }

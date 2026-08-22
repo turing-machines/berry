@@ -1,21 +1,22 @@
 import type { Hash } from "../tape/hash.ts"
-import type { Call } from "../tape/block.ts"
+import type { Call, Draft } from "../tape/block.ts"
 import { resultOf, watchdogOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
 import { commit, registersOf } from "./registers.ts"
-import type { Deps } from "./step.ts"
+import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, trapRecord } from "./exceptions.ts"
 import { isHandle } from "./handles.ts"
 import type { Context } from "./compile.ts"
-import type { Serve } from "./tools.ts"
+import type { Handlers, ToolDefinition } from "./tools.ts"
+import { operandOf } from "./tools.ts"
 
 /**
  * THE LOOP (P§6): run = unfold step. Dispatch after each step: calls are
  * served in issue order (the bundle law) and each answer is a result record
  * paired to the step's record; the built-in instructions of the processor
  * — load, set_base, call — are served here; every other tool is the
- * world's or the monitor's, served through `serve`. A step with no calls
+ * world's or the monitor's, served through the handler table. A step with no calls
  * halts: under HALT the run stops (the terminal record, D14); under a
  * frame it RETURNS — the closed call is the processor's mechanism (PC T5):
  * the call record is the frame, the child runs from it as head and base
@@ -24,16 +25,55 @@ import type { Serve } from "./tools.ts"
  * writes the resume record on the caller's
  * chain (the value rides as a link) and restores the caller's registers
  * from the frame. A budget of steps is the watchdog (stop: "watchdog").
+ *
+ * THE INBOX: during a run the loop is the chain's one writer (W), so the
+ * world's words that arrive meanwhile cannot be appended by the world —
+ * the port hands the loop composers awaiting the head, and the loop
+ * appends them before its next step; the next window shows them. `signal`
+ * is the run's lifetime — the operator's cut reaches the oracle call and
+ * the running handlers through it. `onCommit` hears every head write as it
+ * happens — the register file is the machine's one mutable state, and
+ * whoever shows the machine (the port, the page) mirrors it per commit,
+ * not per run: a calling output stands on the page while its handler runs.
  */
-export type RunOptions = Readonly<{ serve: Serve; budget: number }>
+export type RunOptions = Readonly<{
+  handlers: Handlers
+  budget: number
+  signal?: AbortSignal
+  inbox?: () => readonly ((head: Hash) => Draft)[]
+  onCommit?: (registers: Registers) => void
+}>
 
 export const LOAD = "load"
 export const SET_BASE = "set_base"
 export const CALL = "call"
 
+/** The processor's own words, declared where they are served: the three
+ * definitions every composition's list carries unless a monitor narrows it
+ * (D17 — the list is the permission; the ISA is in the table as a CPU's
+ * instructions are in its decoder). */
+export const LOAD_TOOL: ToolDefinition = {
+  name: LOAD,
+  description:
+    "Read one record in full: the handle (#…) written at the start of every message, inside a result, or in a collapsed line expands into your next window, its bytes verified by their own address. Call it when a collapsed or referenced record matters to the answer.",
+  parameters: { type: "object", properties: { handle: { type: "string", description: "the record's handle exactly as written: #<12 hex>" } }, required: ["handle"] },
+}
+export const SET_BASE_TOOL: ToolDefinition = {
+  name: SET_BASE,
+  description:
+    "Move the window's cursor: from the next turn on, the window shows the records from this handle up to the head; everything older leaves the window but stays reachable by handle through load. Call it to drop a finished stretch of work from view.",
+  parameters: { type: "object", properties: { handle: { type: "string", description: "a visible record's handle: #<12 hex>" } }, required: ["handle"] },
+}
+export const CALL_TOOL: ToolDefinition = {
+  name: CALL,
+  description:
+    "A closed call: a child computation runs with the system text you give it, starting from this very record, and its final words come back as this call's result. It stands alone in its turn. The child sees only this record and its own work, so put everything it needs — role, task, what to return — into `system`.",
+  parameters: { type: "object", properties: { system: { type: "string", description: "the child's complete system text" } }, required: ["system"] },
+}
+export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, SET_BASE_TOOL, CALL_TOOL]
+
 const handleArg = (call: Call, key: string, handles: Context["handles"]): Hash => {
-  const args = call.args as { readonly [key: string]: unknown }
-  const value = args[key]
+  const value = operandOf(call.args, key)
   if (!isHandle(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be a handle`)
   const hash = handles.get(value)
   if (hash === undefined) throw new ProcessorException("invisible_reference", `${value} names nothing in the window`)
@@ -42,9 +82,24 @@ const handleArg = (call: Call, key: string, handles: Context["handles"]): Hash =
 
 export const run = async (deps: Deps, start: Registers, options: RunOptions): Promise<Registers> => {
   let registers = start
+  /** every head write, reported as it happens */
+  const move = (next: Registers): Registers => {
+    registers = next
+    options.onCommit?.(next)
+    return next
+  }
   for (let taken = 0; taken < options.budget; taken += 1) {
-    const result = await step(deps, registers)
-    registers = result.registers
+    for (const compose of options.inbox?.() ?? []) move(commit(registers, deps.tape.append(compose(registers.head))))
+    let result: StepResult
+    try {
+      result = await step(deps, registers, options.signal)
+    } catch (error) {
+      // the bare handler (P§6.1): a step's exception the model never sees — the oracle silent, the window
+      // irreducible, the operator's cut — ends the run with a watchdog record naming the class; a monitor installs its own
+      if (!(error instanceof ProcessorException)) throw error
+      return move(commit(registers, deps.tape.append(watchdogOf([{ kind: "json", value: { error: error.code } }, { kind: "text", text: error.message }], "processor", registers))))
+    }
+    move(result.registers)
     if (result.parsed instanceof ProcessorException) continue // the trap-record is the head; the executor sees it next
     const { calls } = result.parsed
     if (calls.length === 0) {
@@ -52,7 +107,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       // RETURN — end_turn under a frame: the resume record on the caller's chain, the caller's registers from the frame
       const caller = registersOf(deps.tape.read, registers.frame)
       const resume = deps.tape.append(resultOf(registers.frame, caller.tag, [{ kind: "block", block: registers.head }]))
-      registers = { head: resume, base: caller.base, tag: caller.tag, frame: caller.frame }
+      move({ head: resume, base: caller.base, tag: caller.tag, frame: caller.frame })
       continue
     }
     for (const [at, call] of calls.entries()) {
@@ -63,29 +118,39 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // the child: the call record is its head, base and frame; the TAG stays the caller's —
           // a closed call is a subroutine of the same computation (CALL keeps the ASID; the frame
           // tells the callee's records apart), never a new process
-          registers = { head: result.record, base: result.record, tag: registers.tag, frame: result.record }
+          move({ head: result.record, base: result.record, tag: registers.tag, frame: result.record })
           break
         }
         if (call.tool === SET_BASE) {
           const target = handleArg(call, "handle", result.context.handles)
           const answer = deps.tape.append(resultOf(result.record, registers.tag, [{ kind: "text", text: "base set" }, { kind: "block", block: target }], slot))
-          registers = { ...commit(registers, answer), base: target }
+          move({ ...commit(registers, answer), base: target })
           continue
         }
         if (call.tool === LOAD) {
-          const target = handleArg(call, "handle", result.context.handles)
-          if (deps.tape.read(target) === undefined && !deps.tape.has(target)) throw new ProcessorException("invisible_reference", `${target} does not stand`)
-          registers = commit(registers, deps.tape.append(resultOf(result.record, registers.tag, [{ kind: "block", block: target }], slot)))
+          const target = handleArg(call, "handle", result.context.handles) // a visible name stands: the table holds nothing the tape lacks (M3)
+          move(commit(registers, deps.tape.append(resultOf(result.record, registers.tag, [{ kind: "block", block: target }], slot))))
           continue
         }
-        const content = await options.serve(call, registers, result.context)
-        registers = commit(registers, deps.tape.append(resultOf(result.record, registers.tag, content, slot)))
+        const handler = options.handlers[call.tool]
+        if (handler === undefined) throw new ProcessorException("stuck", `${call.tool} is declared but no handler answers it`)
+        const outcome = await handler({
+          read: deps.tape.read,
+          registers,
+          handles: result.context.handles,
+          args: call.args,
+          call: result.record,
+          ...(at === 0 ? {} : { at }),
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        })
+        for (const draft of outcome.appends ?? []) deps.tape.append(draft) // the handler's records stand before the pair that names them
+        move(commit(registers, deps.tape.append(resultOf(result.record, registers.tag, outcome.content, slot))))
       } catch (error) {
         if (!(error instanceof ProcessorException)) throw error
-        registers = commit(registers, deps.tape.append(trapRecord(result.record, registers, error.code, error.message, slot)))
+        move(commit(registers, deps.tape.append(trapRecord(result.record, registers, error.code, error.message, slot))))
       }
     }
   }
   // the budget expired: the watchdog's record, standing on the tip it ends
-  return commit(registers, deps.tape.append(watchdogOf([{ kind: "text", text: `the budget of ${options.budget} steps expired` }], "processor", registers, registers.head)))
+  return move(commit(registers, deps.tape.append(watchdogOf([{ kind: "text", text: `the budget of ${options.budget} steps expired` }], "processor", registers))))
 }

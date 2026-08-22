@@ -6,6 +6,7 @@ import { digestOf, addressOf, textOfBytes } from "../tape/hash.ts"
 import type { Medium } from "../tape/tape.ts"
 import { verifyRead } from "../tape/tape.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
+import type { RefStore } from "../processor/ref.ts"
 
 /** The durable media: one log file for the records, one file per leaf for
  * the leaf store — both replayed and verified through the same laws. */
@@ -145,5 +146,36 @@ export class FileBlobStore implements BlobStore {
 
   has(hash: Hash): boolean {
     return existsSync(this.pathOf(hash))
+  }
+}
+
+/**
+ * The durable root (processor/ref.ts): one file beside the tape holding
+ * one address — the head that survives a restart. Written whole or not at
+ * all: a staging sibling and ONE rename, the directory entry fsync'd after
+ * it, so a torn write leaves the previous root standing. An absent file is
+ * no root: the machine boots from genesis.
+ */
+export class FileRef implements RefStore {
+  private readonly dir: string
+  private readonly path: string
+
+  constructor(dir: string) {
+    this.dir = dir
+    this.path = join(dir, "head")
+    mkdirSync(dir, { recursive: true })
+  }
+
+  read(): Hash | undefined {
+    if (!existsSync(this.path)) return undefined
+    const held = readFileSync(this.path, "utf8").trim()
+    return held === "" ? undefined : (held as Hash)
+  }
+
+  write(hash: Hash): void {
+    const staging = join(this.dir, `.head-${process.pid}-${randomBytes(6).toString("hex")}`)
+    writeFileSync(staging, `${hash}\n`, { flush: true })
+    renameSync(staging, this.path)
+    syncDir(this.dir)
   }
 }

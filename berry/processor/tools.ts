@@ -1,7 +1,9 @@
-import type { Json } from "../tape/hash.ts"
-import type { Call, Content, ToolName } from "../tape/block.ts"
+import type { Hash, Json } from "../tape/hash.ts"
+import { isJsonRecord } from "../tape/hash.ts"
+import type { Content, Draft, ToolName } from "../tape/block.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
-import type { Context } from "./compile.ts"
+import type { Handles } from "./handles.ts"
 
 /**
  * The step's tool definitions are its PERMISSIONS (D17, P§4.8): there is
@@ -9,10 +11,64 @@ import type { Context } from "./compile.ts"
  * a step is the list of tools handed to it. compile renders only that
  * list, parse admits a call only from it; a call outside it is a trap,
  * never an execution. The shape faces the wire (name, description,
- * parameters — JSON schema), as the world's tools declare it. Serving a
- * tool is never the processor's: the loop hands the call to `serve` — the
- * world's or the monitor's hand — and records the answer.
+ * parameters — JSON schema), as the world's tools declare it. A tool's
+ * definition lives WITH its handler — the processor's own words beside
+ * their service in the loop, a world tool's beside its device.
  */
 export type ToolDefinition = Readonly<{ name: ToolName; description: string; parameters: Json }>
 
-export type Serve = (call: Call, registers: Registers, context: Context) => Promise<Content>
+/**
+ * THE HANDLER ABI — how a tool outside the processor answers a call. A
+ * handler READS and RETURNS; the loop appends (W: the step is the one
+ * writer of the chain). It is handed the read port, the registers, the
+ * visible set (the handles the model may designate — an operand naming a
+ * record resolves here and nowhere else), its trap frame — the operands,
+ * the call record's address, the bundle slot it answers — and the run's
+ * lifetime signal, so the operator's cut ends a running handler.
+ */
+export type HandlerContext = Readonly<{
+  read: BlockReader
+  registers: Registers
+  handles: Handles
+  args: Json
+  call: Hash
+  at?: number
+  signal?: AbortSignal
+}>
+
+/** What a handler returns: the pair's content and the records it composed.
+ * The appends stand BEFORE the pair (M3: the pair names them — a stored
+ * value rides the content as a block part and the model reads it by
+ * handle, never by a typed edge). */
+export type HandlerOutcome = Readonly<{ content: Content; appends?: readonly Draft[] }>
+
+export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>
+
+/** The table the loop dispatches through: tool name → handler. The model's
+ * view of it is the definitions list; a name declared but not served is
+ * `stuck` at dispatch, never a silent success. */
+export type Handlers = Readonly<{ [tool: ToolName]: Handler }>
+
+/** THE FAULT — ONE ENVELOPE, one composer: a flat json part
+ * `{ fault: the name of the violated law, ...the fix at the point of
+ * failure }`. Every refusal of every world tool speaks this envelope — a
+ * second form of diagnosis is unrepresentable because a second composer
+ * does not exist. */
+export const faultOf = (fault: string, detail: Readonly<{ [key: string]: Json }> = {}): HandlerOutcome => ({
+  content: [{ kind: "json", value: { fault, ...detail } }],
+})
+
+/** An error's words, whatever was thrown — for the `observed` of a fault. */
+export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** The operands as a record — a tolerant reader: anything but a record is
+ * no operands. */
+export const argsOf = (args: Json): Readonly<{ [key: string]: Json }> => (isJsonRecord(args) ? args : {})
+
+/** One string operand by key — and a BARE STRING is the operand itself
+ * (`load "#…"`, `web-search "words"`): the model's shorthand, read once here. */
+export const operandOf = (args: Json, key: string): string | undefined => {
+  if (typeof args === "string") return args
+  const held = argsOf(args)[key]
+  return typeof held === "string" ? held : undefined
+}

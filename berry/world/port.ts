@@ -1,127 +1,116 @@
 import type { Hash } from "../tape/hash.ts"
-import type { Block, Content, Draft } from "../tape/block.ts"
-import { draftOf, watchdogOf } from "../tape/block.ts"
+import type { Content, Draft } from "../tape/block.ts"
+import { draftOf } from "../tape/block.ts"
+import type { Tape } from "../tape/tape.ts"
 import type { Processor } from "../processor/processor.ts"
-import { predecessorOf, unansweredTrap } from "../processor/chain.ts"
-import { closeDrafts } from "../processor/instructions.ts"
-import { faultOf } from "../processor/handler.ts"
+import type { RefStore } from "../processor/ref.ts"
+import type { Registers } from "../processor/registers.ts"
+import { commit } from "../processor/registers.ts"
+import type { Handlers } from "../processor/tools.ts"
 import type { Clock } from "./clock.ts"
 import { timestamped } from "./clock.ts"
 
 /**
- * A port (§8): the world writing onto the tape — in the same format the
- * machine's own traps use, so the record reads in one vocabulary whoever
- * the author was; authorship rides in provenance. Ports and the step are
- * the only writers (§12.4). Registers are not written here: power-on is
- * the machine's own power-on — a register write, not a record.
+ * THE PORT — the world's hand on one computation. It holds the
+ * computation's register file between runs (the machine's one mutable cell
+ * beside the durable root) and is the world's one way of speaking onto the
+ * chain. A delivered input is an EVENT: it leads with the head it arrived
+ * after and carries the clock's reading as its leading { at } (the port is
+ * the hand nearest the local world's event). The write is the activation:
+ * an idle port appends and runs; while a run holds the chain the loop is
+ * its one writer (W), so the port hands the words to the loop's inbox and
+ * the loop appends them before its next step. The register file mirrors
+ * every head write of the run as it happens — a calling output stands on
+ * the page while its handler runs. The operator's cut aborts the run's
+ * signal; the loop records the cut and the port runs on if words wait.
+ * Power-on restores the register file from the durable root, or writes
+ * genesis.
  */
-/** The port's tolerance, stated once: bare words are one text part. */
-const partsOf = (content: Content | string): Content =>
-  typeof content === "string" ? [{ kind: "text", text: content }] : content
+/** The genesis text a machine is born with when the composition names none. */
+export const DEFAULT_SYSTEM = [
+  "You are Berry, a machine whose memory is an append-only tape: every message in your window is a record, and each begins with its handle, like [#1a2b3c4d5e6f].",
+  "A handle is an address. `load` reads that record in full into your next window; `set_base` makes your window start at it, dropping everything older from view (still reachable by handle).",
+  "Your tool calls and their results are records too. Speak plainly to the operator; call a tool only when the answer needs it, and answer in the operator's language.",
+].join("\n")
+
+export type PortDeps = Readonly<{
+  processor: Processor
+  tape: Tape
+  ref: RefStore
+  handlers: Handlers
+  budget: number
+  /** the genesis system text — read once, at genesis (a restored machine keeps its own) */
+  system?: string
+  clock?: Clock
+  /** A run that threw past the loop's own handler — a bug, not a step's exception; the composition hears it (the head stands where the ref last saw it). */
+  onFault?: (error: unknown) => void
+}>
 
 export class Port {
-  private readonly processor: Processor
-  /** The world's clock (world/clock.ts), configured by the composition: the
-   * port timestamps the local world's messages with the event's second coordinate;
-   * unwired, it timestamps nothing — a lawful machine with no time sense. */
-  private readonly clock: Clock | undefined
+  readonly #deps: PortDeps
+  #registers: Registers
+  #running: AbortController | undefined
+  #inbox: ((head: Hash) => Draft)[] = []
+  #idle: (() => void)[] = []
 
-  constructor(processor: Processor, clock?: Clock) {
-    this.processor = processor
-    this.clock = clock
+  constructor(deps: PortDeps) {
+    this.#deps = deps
+    const root = deps.ref.read()
+    this.#registers = root === undefined ? deps.processor.genesis(deps.system ?? DEFAULT_SYSTEM) : deps.processor.restore(root)
+    if (root === undefined) deps.ref.write(this.#registers.head)
   }
 
-  /** Commit stored data on the tape: a data record belongs to no trace and
-   * queues nowhere — inert until fetched, readable by address, referenced
-   * by registers; committed twice is one block (§2.1). The address is the return. */
-  put(content: Content | string): Hash {
-    return this.commitOne(draftOf({ kind: "data", content: partsOf(content) }, "world"))
+  get registers(): Registers {
+    return this.#registers
   }
 
-  /** One record's commit, its address the return: the tape assigns exactly
-   * one block per draft (commit throws otherwise) — put and deliver
-   * read their address here, never re-checking the arbiter's own law. */
-  private commitOne(draft: Draft): Hash {
-    return (this.commit([draft])[0] as Block).id
+  /** A run holds the chain. */
+  get busy(): boolean {
+    return this.#running !== undefined
   }
 
-  /** Commit a closure bundle: pre-composed records, leaves before roots (an
-   * edge can only point at what is written). Stored data commits QUIET —
-   * it activates nothing; an input among the drafts activates (§6), and
-   * a CLOSED trace takes no input, whoever composed it — the one
-   * notation of that law: the local composer (deliver) and the endpoint's
-   * bundles refuse through here. Idempotent: identical records collapse. */
-  commit(drafts: readonly Draft[]): readonly Block[] {
-    if (drafts.some((draft) => draft.body.kind === "input") && this.processor.state().chain.status !== "open") {
-      throw new Error("port: the machine is closed — the trace stays readable but takes no input")
-    }
-    return this.processor.commit(drafts)
+  /** Settles when no run holds the chain and no words wait. */
+  whenIdle(): Promise<void> {
+    return this.#running === undefined && this.#inbox.length === 0 ? Promise.resolve() : new Promise((done) => this.#idle.push(done))
   }
 
-  /** Deliver an input — the write is the activation (§6); authorship rides
-   * in provenance: this port admits the world, and — verified at the
-   * endpoint — its peers, whose words wear `process`: an external machine
-   * spoke, and the trace says so. A record is an EVENT (§2.1): the input
-   * leads with the predecessor it arrived after — the last queued
-   * input, else the chain's tip — so the same words at two moments are
-   * two events, never one collapsed block — and CARRIES the event's
-   * second coordinate, the clock's reading, as its leading `{ at }` when a
-   * clock is configured (world/clock.ts: the port is the hand nearest the
-   * local world's event). The address is the return: a deliverer that
-   * must NAME the event (a respawn binds its record as the session's id)
-   * reads it here, never re-writing the predecessor. */
-  deliver(content: Content | string, author: "world" | "process" = "world", spawn?: Hash): Hash {
-    const predecessor = predecessorOf(this.processor.state().chain)
-    return this.commitOne(
-      draftOf({ kind: "input", content: timestamped(partsOf(content), this.clock), ...(spawn === undefined ? {} : { spawn }) }, author, ...(predecessor === undefined ? [] : [predecessor])),
-    )
+  /** Deliver an input — the write is the activation; authorship rides in
+   * provenance (the local world, or an external machine's words). */
+  deliver(content: Content, author: "world" | "process" = "world"): void {
+    const stamped = timestamped(content, this.#deps.clock)
+    this.#inbox.push((head) => draftOf({ kind: "input", content: stamped, tag: this.#registers.tag }, author, head))
+    if (this.#running === undefined) void this.#drain()
   }
 
-  /** The console interrupt (§8): the operator cuts the RUNNING turn — a
-   * world-authored watchdog output commits consuming the queue (the cut is
-   * the answer to those words; they stand drawn on the tape), the
-   * in-flight completion aborts, and its late commit loses the arbiter
-   * race. A trap held unanswered is a HANDLER in flight: the cut reaches
-   * it through the turn's lifetime signal and the step pairs the stated
-   * fault — the pairing law stays total, the port commits nothing (a live
-   * 120s run once held the machine mute and uncuttable). An idle machine
-   * and a closed trace refuse: there is nothing to cut. Three hands may
-   * cut a turn, and provenance tells them apart — the vendor's (model),
-   * the supervisor's (processor), the operator's (world). */
+  /** The console interrupt: cut the running turn — the run's signal
+   * aborts; the loop records the cut on the head it ended. Nothing runs:
+   * nothing to cut. */
   interrupt(): boolean {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const state = this.processor.state()
-      if (state.chain.status !== "open") return false
-      if (unansweredTrap(this.processor.read, state.chain) !== undefined) {
-        this.processor.interrupt() // best effort: the ack is the ask — the step's pair is the truth
-        return true
-      }
-      if (!this.processor.runnable(state.chain)) return false
-      const cut = watchdogOf(
-        faultOf("operator_interrupt", {
-          hint: "the operator cut this turn; the words it consumed stand drawn on the tape — nothing is lost, and the machine idles until the world writes",
-        }).content,
-        "world",
-        state.chain.tip,
-        state.chain.inputQueue,
-      )
-      try {
-        this.processor.commit([cut], { tip: state.chain.tip })
-      } catch {
-        continue // the arbiter chose the turn's own commit — re-read and re-judge
-      }
-      this.processor.interrupt() // best effort: free the wire now, not at the backoff
-      return true
-    }
-    return false
+    if (this.#running === undefined) return false
+    this.#running.abort()
+    return true
   }
 
-  /** Close from the world (§8): the same atomic trap/result pair the
-   * machine's own tool call leaves, composed by the one composer, wearing
-   * world provenance — one close mechanism, and it is a port act (§12.4). */
-  close(): void {
-    const chain = this.processor.state().chain
-    if (chain.status !== "open") return
-    this.processor.commit(closeDrafts(chain.tip, "world"), { tip: chain.tip })
+  async #drain(): Promise<void> {
+    while (this.#inbox.length > 0) {
+      const controller = new AbortController()
+      this.#running = controller
+      try {
+        for (const compose of this.#inbox.splice(0)) this.#registers = commit(this.#registers, this.#deps.tape.append(compose(this.#registers.head)))
+        this.#deps.ref.write(this.#registers.head) // the words stand before the run: a power loss keeps them
+        this.#registers = await this.#deps.processor.run(this.#registers, {
+          handlers: this.#deps.handlers,
+          budget: this.#deps.budget,
+          signal: controller.signal,
+          inbox: () => this.#inbox.splice(0),
+          onCommit: (registers) => void (this.#registers = registers), // the page reads the register file per commit, not per run
+        })
+      } catch (error) {
+        this.#deps.onFault?.(error)
+      } finally {
+        this.#running = undefined
+      }
+    }
+    for (const done of this.#idle.splice(0)) done()
   }
 }

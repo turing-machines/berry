@@ -1,14 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { Hash } from "../tape/hash.ts"
-import type { Call, Completion, Content } from "../tape/block.ts"
+import type { Completion, Content } from "../tape/block.ts"
 import { callsOf, draftOf, idOf } from "../tape/block.ts"
 import type { Tape } from "../tape/tape.ts"
 import { openTape } from "../tape/tape.ts"
 import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
 import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
-import type { ToolDefinition } from "../processor/tools.ts"
+import type { Handler, Handlers, ToolDefinition } from "../processor/tools.ts"
 import type { RefStore } from "../processor/ref.ts"
 import { handleOf } from "../processor/handles.ts"
 import { namesOf } from "../processor/registers.ts"
@@ -50,9 +50,6 @@ const memoryRef = (): RefStore & { value: Hash | undefined } => {
 }
 
 const TOOLS: readonly ToolDefinition[] = [
-  { name: "load", description: "expand a visible handle into the next window", parameters: { type: "object", properties: { handle: { type: "string" } } } },
-  { name: "set_base", description: "move the window's base to a visible handle", parameters: { type: "object", properties: { handle: { type: "string" } } } },
-  { name: "call", description: "a closed call: run a child computation with its own system text and return its result", parameters: { type: "object", properties: { system: { type: "string" } } } },
   { name: "echo", description: "a world tool: answers its argument", parameters: { type: "object", properties: { text: { type: "string" } } } },
 ]
 
@@ -62,7 +59,7 @@ const use = (text: string, ...calls: readonly { tool: string; args: Record<strin
 /** the adapter could not complete the turn: the wire cut it at the output bound */
 const cut = (text: string): Completion => ({ stop: "trap", content: [{ kind: "json", value: { fault: "max_tokens" } }, { kind: "text", text }] })
 
-const echo = async (call: Call): Promise<Content> => [{ kind: "text", text: `echo: ${String((call.args as { text?: string }).text ?? "")}` }]
+const echo: Handler = ({ args }) => ({ content: [{ kind: "text", text: `echo: ${String((args as { text?: string }).text ?? "")}` }] })
 
 const rig = (table: (context: Context, turn: number) => Completion, tape: Tape = openTape(new MemoryMedium(), new MemoryBlobStore())) => {
   const model = scripted(table)
@@ -77,7 +74,7 @@ const lastUser = (context: Context): string =>
 test("I5/I6 — compile is a deterministic projection of the registers' closure: system = the tag block's text, messages = base..head, handles ⊆ closure, names(R) visible, size ≤ W", async () => {
   const { processor, tape } = rig((_, turn) => (turn === 1 ? use("working", { tool: "echo", args: { text: "one" } }) : say("done")))
   const genesis = processor.genesis("you are a test machine")
-  const end = await processor.run(genesis, { serve: echo, budget: 5 })
+  const end = await processor.run(genesis, { handlers: { echo }, budget: 5 })
   const context = processor.compile(end)
   assert.equal(context.system, "you are a test machine")
   assert.deepEqual(context.messages.map((m) => m.role), ["assistant", "tool", "assistant"])
@@ -105,7 +102,7 @@ test("I7/I8 — the step's record: parents[0] = the previous head, the other par
 test("I9 — replay: every window the oracle saw is recomputed from the log without the oracle; two runs with equal logs are indistinguishable", async () => {
   const table = (_: Context, turn: number): Completion => (turn === 1 ? use("ask", { tool: "echo", args: { text: "x" } }) : turn === 2 ? use("again", { tool: "echo", args: { text: "y" } }) : say("bye"))
   const { processor, model } = rig(table)
-  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 10 })
+  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 10 })
   const replayed = processor.replay(end.head)
   assert.equal(replayed.length, model.seen.length)
   replayed.forEach((r, i) => assert.deepEqual(r.context.messages, model.seen[i]!.messages))
@@ -115,7 +112,7 @@ test("I9 — replay: every window the oracle saw is recomputed from the log with
 test("I10/I17 — snapshot = the head's name; restore reads the registers from it; the ref survives a restart (a new processor over the same tape restores the same registers)", async () => {
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
   const { processor, ref } = rig((_, turn) => (turn === 1 ? use("go", { tool: "echo", args: { text: "a" } }) : say("end")), tape)
-  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 5 })
+  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 5 })
   assert.equal(ref.value, processor.snapshot(end))
   assert.deepEqual(processor.restore(processor.snapshot(end)), end)
   const again = createProcessor({ tape, ref, model: scripted(() => say("never")), tools: TOOLS })
@@ -130,7 +127,7 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
     say("recovered"),
   ]
   const { processor, model, tape } = rig((_, turn) => outputs[turn - 1] as Completion)
-  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 10 })
+  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 10 })
   assert.equal(model.calls, 4)
   const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
   assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
@@ -147,9 +144,8 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
 const handleIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64})\]/.exec(text)?.[1]
 
 test("I14/I15/I19 — old content is reached only by a visible handle (load expands it into the next window); the base is a second name register: once it moves past a record, that record's references are invisible and a load of them is refused", async () => {
-  const store = async (): Promise<Content> => [{ kind: "block", block: secret }]
   let secret: Hash = "" as Hash
-  const serve = async (call: Call): Promise<Content> => (call.tool === "store" ? store() : echo(call))
+  const handlers: Handlers = { echo, store: () => ({ content: [{ kind: "block", block: secret }] }) }
   const tools: readonly ToolDefinition[] = [...TOOLS, { name: "store", description: "the world stores a secret block and answers with its handle", parameters: { type: "object" } }]
   const refOf = (context: Context): string | undefined => {
     // the stored block stands in the window as its handle line inside the tool result
@@ -164,7 +160,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
   secret = tapeA.append(draftOf({ kind: "data", content: [{ kind: "text", text: "secret-42" }] }, "world"))
   const modelA = scripted(a)
   const procA = createProcessor({ tape: tapeA, ref: memoryRef(), model: modelA, tools })
-  const endA = await procA.run(procA.genesis("sys"), { serve, budget: 10 })
+  const endA = await procA.run(procA.genesis("sys"), { handlers, budget: 10 })
   assert.match((tapeA.read(endA.head)!.body as { completion: { content: Content } }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /found/)
   // scene B: the base moves past the result that showed the handle — the reference leaves the window, and the load is invisible_reference
   const b = (context: Context, turn: number): Completion => {
@@ -186,7 +182,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
   })
   const procB = createProcessor({ tape: tapeB, ref: memoryRef(), model: modelB, tools })
   const genesisB = procB.genesis("sys")
-  const endB = await procB.run(genesisB, { serve, budget: 10 })
+  const endB = await procB.run(genesisB, { handlers, budget: 10 })
   assert.ok(remembered) // the handle WAS visible before the base moved
   assert.notEqual(endB.base, genesisB.base) // the base moved (the second name register)
   assert.notEqual(endB.head, endB.base) // and records kept growing at the head
@@ -196,7 +192,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
 
 test("I16 — a terminal record ends the run: stepping a halted head is refused (halted), never asked of the oracle", async () => {
   const { processor, model } = rig(() => say("the end"))
-  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 3 })
+  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 3 })
   await assert.rejects(() => processor.step(end), (error: unknown) => error instanceof ProcessorException && error.code === "halted")
   assert.equal(model.calls, 1)
 })
@@ -206,8 +202,8 @@ test("I18/I21 — equal logs, equal records: two runs from one genesis with one 
   const a = rig(table)
   const b = rig(table)
   b.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "unrelated noise" }] }, "world"))
-  const endA = await a.processor.run(a.processor.genesis("same"), { serve: echo, budget: 5 })
-  const endB = await b.processor.run(b.processor.genesis("same"), { serve: echo, budget: 5 })
+  const endA = await a.processor.run(a.processor.genesis("same"), { handlers: { echo }, budget: 5 })
+  const endB = await b.processor.run(b.processor.genesis("same"), { handlers: { echo }, budget: 5 })
   assert.equal(endA.head, endB.head)
   assert.deepEqual(endA, endB)
 })
@@ -219,7 +215,7 @@ test("the closed call is the processor's mechanism: the call record is the child
   }
   const { processor, tape, model } = rig(table)
   const genesis = processor.genesis("parent")
-  const end = await processor.run(genesis, { serve: echo, budget: 10 })
+  const end = await processor.run(genesis, { handlers: { echo }, budget: 10 })
   // windows seen: parent (turn 1), child (its own system), parent again with the resume
   assert.deepEqual(model.seen.map((c) => c.system), ["parent", "child", "parent"])
   const last = tape.read(end.head)

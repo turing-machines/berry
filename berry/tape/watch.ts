@@ -30,17 +30,14 @@ export class WatchableTape implements Tape {
     return () => this.watchers.delete(watcher)
   }
 
-  append(draft: Draft): Hash {
+  // the port's functions stand alone (`tape.read` is handed around as a BlockReader), so each is bound
+  readonly append = (draft: Draft): Hash => {
     const hash = this.inner.append(draft)
     for (const watcher of this.watchers) watcher(hash)
     return hash
   }
 
-  read(hash: Hash): Block | undefined {
-    return this.inner.read(hash)
-  }
+  readonly read = (hash: Hash): Block | undefined => this.inner.read(hash)
 
-  has(hash: Hash): boolean {
-    return this.inner.has(hash)
-  }
+  readonly has = (hash: Hash): boolean => this.inner.has(hash)
 }

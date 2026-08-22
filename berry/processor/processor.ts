@@ -13,7 +13,7 @@ import { POLICY } from "./policy.ts"
 import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import type { RunOptions } from "./loop.ts"
-import { run } from "./loop.ts"
+import { INSTRUCTIONS, run } from "./loop.ts"
 import type { Replayed } from "./replay.ts"
 import { replay } from "./replay.ts"
 import type { Context } from "./compile.ts"
@@ -21,12 +21,13 @@ import { compile } from "./compile.ts"
 
 /**
  * THE PROCESSOR — the composition (P§14): the tape, the register file, the
- * durable root, the model, the step's tool definitions (its permissions),
- * the limits and the policy, assembled once. The composites of P§5 are
+ * durable root, the model, the step's tool definitions (its permissions —
+ * the processor's own three words first, then the world's), the limits and
+ * the policy, assembled once. The composites of P§5 are
  * one-liners over the core: snapshot is the head's name, restore reads
  * it, genesis is one data block that is its own base and tag.
  */
-export type ProcessorDeps = Readonly<{ tape: Tape; ref: RefStore; model: Model; tools: readonly ToolDefinition[]; limits?: Limits; policy?: Policy }>
+export type ProcessorDeps = Readonly<{ tape: Tape; ref: RefStore; model: Model; /** the world's tools — the processor's own instructions are always declared */ tools: readonly ToolDefinition[]; limits?: Limits; policy?: Policy }>
 
 export type Processor = Readonly<{
   /** the first block of a computation: its system text; it is its own base and tag */
@@ -43,7 +44,7 @@ export type Processor = Readonly<{
 }>
 
 export const createProcessor = (given: ProcessorDeps): Processor => {
-  const deps: Deps = { tape: given.tape, model: given.model, tools: given.tools, limits: given.limits ?? LIMITS, policy: given.policy ?? POLICY }
+  const deps: Deps = { tape: given.tape, model: given.model, tools: [...INSTRUCTIONS, ...given.tools], limits: given.limits ?? LIMITS, policy: given.policy ?? POLICY }
   const processor: Processor = {
     genesis: (system) => {
       const head = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: system }] }, "processor"))

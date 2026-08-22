@@ -19,7 +19,9 @@ import type { Policy } from "./policy.ts"
  */
 export type Replayed = Readonly<{ record: Hash; context: Context }>
 
-export const replay = (read: BlockReader, head: Hash, tools: readonly ToolDefinition[], policy: Policy, limits: Limits): readonly Replayed[] => {
+/** THE CHAIN of a computation: from its head back to its genesis along
+ * parents[0] — the spine every record leads with — read genesis-first. */
+export const chainOf = (read: BlockReader, head: Hash): readonly Block[] => {
   const chain: Block[] = []
   let at: Hash | undefined = head
   while (at !== undefined) {
@@ -28,9 +30,12 @@ export const replay = (read: BlockReader, head: Hash, tools: readonly ToolDefini
     chain.push(block)
     at = block.parents[0]
   }
-  chain.reverse()
+  return chain.reverse()
+}
+
+export const replay = (read: BlockReader, head: Hash, tools: readonly ToolDefinition[], policy: Policy, limits: Limits): readonly Replayed[] => {
   const out: Replayed[] = []
-  for (const block of chain) {
+  for (const block of chainOf(read, head)) {
     if (block.body.kind !== "output") continue
     const before = block.parents[0]
     if (before === undefined) continue

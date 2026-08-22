@@ -4,10 +4,13 @@ import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
 import { color, font } from "./theme.ts"
 
-const short = (address: string): string => address.replace("sha256:", "").slice(0, 10)
+/** An address for the eye in the machine's own handle notation — `#` and
+ * the first twelve hex digits, the very token the window writes. */
+const short = (address: string): string => `#${address.replace("sha256:", "").slice(0, 12)}`
 
 /** The state panel: the machine's register file, folded straight from the
- * tape — tip, status, queue, control registers, mask, bindings. The machine is the only
+ * tape — status, queue, the registers (head, base, tag, frame), the step's
+ * tools, the monitor's bindings. The machine is the only
  * truth; this panel renders it and edits nothing. Chrome belongs to
  * whoever hosts it (the aux dock, the narrow overlay). The process rows
  * double as the view switcher (tmux's status line): a tap attaches the
@@ -36,12 +39,13 @@ export const StatePanel = ({
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
       <Text style={styles.title}>registers</Text>
-      {page?.tip !== undefined ? <StateRow name="tip" value={short(page.tip)} /> : null}
       {page !== undefined ? <StateRow name="status" value={[page.status, activityLabel(machine.activity, machine.currentModel) ?? (page.busy ? "busy" : undefined)].filter((held) => held !== undefined).join(" · ")} /> : null}
       {page !== undefined && page.queue.length > 0 ? <StateRow name="queue" value={String(page.queue.length)} /> : null}
-      {state?.config.system !== undefined ? <StateRow name="system" value={nameOf(state.config.system)} /> : null}
-      {state?.config.model !== undefined ? <StateRow name="model" value={nameOf(state.config.model)} /> : null}
+      {state?.config.head !== undefined ? <StateRow name="head" value={nameOf(state.config.head)} /> : null}
       {state?.config.base !== undefined ? <StateRow name="base" value={nameOf(state.config.base)} /> : null}
+      {state?.config.tag !== undefined ? <StateRow name="tag" value={nameOf(state.config.tag)} /> : null}
+      {state?.config.frame !== undefined ? <StateRow name="frame" value={nameOf(state.config.frame)} /> : null}
+      {state?.config.model !== undefined ? <StateRow name="model" value={nameOf(state.config.model)} /> : null}
       {state?.config.tools !== undefined ? <StateRow name="tools" value={state.config.tools.join(" ")} /> : null}
       {page !== undefined && page.processes.length > 0 ? (
         <>

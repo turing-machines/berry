@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "tsx main.ts",
+    "console": "tsx scripts/console.ts",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh",
     "test": "LOG=off tsx --test tests/*.test.ts",

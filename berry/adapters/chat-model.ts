@@ -2,12 +2,10 @@ import OpenAI from "openai"
 import type { Json } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
 import type { Context } from "../processor/compile.ts"
-import { ContextOverflow } from "../processor/exceptions.ts"
+import { ProcessorException } from "../processor/exceptions.ts"
 import type { Model, Listener } from "../model/model.ts"
 import type { Protocol } from "../model/catalog.ts"
 import { logOf } from "../infra/log.ts"
-import type { Vision } from "./chat-wire.ts"
-import type { ToolDefinition } from "../processor/handler.ts"
 import { foldStream, readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
 
 const log = logOf("wire")
@@ -59,9 +57,9 @@ const stripped = (payload: Json): Json => {
  * retry policy. */
 const TIMEOUT_MS = 240_000
 
-/** The page fault's vendor notations: each dialect words its window
- * refusal its own way; the signs map them all onto the ONE typed fault
- * the loop answers with the window truncation. */
+/** The overflow's vendor notations: each dialect words its window
+ * refusal its own way; the signs map them all onto the ONE processor
+ * exception (context_overflow) the monitor handles. */
 const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
 
 const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; scrub?: (payload: Json) => Json }> }> = {
@@ -79,11 +77,6 @@ export type ChatModelOptions = Readonly<{
   baseUrl?: string
   maxOutput?: number
   temperature?: number
-  /** User tool wires configured at composition — they project beside the
-   * machine instructions under the same mask. */
-  tools?: readonly ToolDefinition[]
-  /** The blob store reader for a model that reads media (§4 vision). */
-  vision?: Vision
   /** The transient's watch (model/model.ts): hears the pass as it forms;
    * unwired, the pass still streams and the fold still assembles. */
   listener?: Listener
@@ -118,10 +111,10 @@ export class ChatModel implements Model {
   async complete(context: Context, signal?: AbortSignal): Promise<Completion> {
     const options = this.options
     const dialect = DIALECTS[options.protocol]
-    const tools = wireTools(context.tools, options.tools)
+    const tools = wireTools(context.tools)
     const request: { [key: string]: unknown } = {
       model: options.wire,
-      messages: wireMessages(context, options.vision),
+      messages: wireMessages(context),
       stream: true,
       stream_options: { include_usage: true }, // the provider's final word on usage rides the last chunk
       ...(tools.length === 0 ? {} : { tools }),
@@ -147,7 +140,7 @@ export class ChatModel implements Model {
       options.listener?.({ kind: "abort" })
       log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
       const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
-      if (OVERFLOW_SIGNS.test(written)) throw new ContextOverflow(written) // the page fault, typed at the vendor boundary
+      if (OVERFLOW_SIGNS.test(written)) throw new ProcessorException("context_overflow", written) // typed at the vendor boundary
       throw new Error(written)
     }
   }
