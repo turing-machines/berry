@@ -29,7 +29,7 @@ is the disk's concern, never the medium's.
 Vocabulary discipline (prose, not contract): "closure" always means *transitive*
 closure — the bigram "block closure" is forbidden; where a bare API noun is
 needed, use `reach`. The core knows no processes and no heads: those are the
-monitor's words (§13), data over the tape, never atoms of the machine.
+monitor's words (§13), data over the tape, never atoms of the processor.
 
 Two words carry the hardware split and never substitute: **the machine** is
 the whole — tape, processor, monitor, endpoints, disk — the thing a peer sees as
@@ -50,7 +50,7 @@ the instructions the processor decodes.)
 | **output** | There is no output device: ports and clients *read* the tape. The world is an outside medium, connected only through ports. | The one truth is read, never duplicated. |
 
 Beside the organs stands the **register file** — not an organ of memory but the
-processor's own state: `tip` (the chain's tip), `system`, `model`, `after`,
+processor's own state: `tip` (the chain's tip), `system`, `model`, `base`,
 `tools`, and the bindings. Registers are written, never derived; the tape is
 derived, never written-at.
 
@@ -160,7 +160,7 @@ freezes is the framing and these extension rules, never the field count.
 ## 4. The Cycle and the Stop Vocabulary
 
 ```
-compile   fold the chain from tip down to its base (or `after`), then apply
+compile   fold the chain from tip down to its genesis (or `base`), then apply
           the installed context-address projection → context
           (pure, byte-deterministic given those operands: this is microcode —
           the era's context engineering, mechanized)
@@ -198,6 +198,14 @@ Retry ladders are the loop's policy, never the step's mechanics. **History is
 never executed:** a completion on the tape is data forever; the model is called
 only at the tip of the tape; replay is a theorem, not an engine feature.
 
+The step's ONE operand is the complete configuration — Turing's own
+word: the instantaneous description — the chain's facts, the register
+file the cycle runs with, the tag its records will wear, and the
+selection it sees. The step chooses nothing; whoever composed the
+configuration chose. The queue slice a settled turn draws is DERIVED
+from the tag on the configuration's own snapshot — the computable is
+never carried.
+
 ## 5. The Register File and the Chain
 
 The machine's formal shape: one tape, one chain, one register file, one finite
@@ -205,7 +213,7 @@ control. The **chain** is the recorded trace: outputs and results linked along
 `parents[0]`; the first output is its base. In the era's words the chain is
 the transcript — a session is a growing transcript — and, exported across
 harnesses, a trajectory. A bare processor's window is the walk from the tip
-back to `after`; the monitor projects that walk onto the non-contiguous
+back to `base`; the monitor projects that walk onto the non-contiguous
 segments attributed to the current context, while the global chain remains
 the audit order. The **registers** are the
 processor's own state — what a cycle is configured by, never a derivation of the
@@ -217,16 +225,23 @@ state: power-on writes the file from the disk and `bind` re-writes it.
 writing (the address is the output of the write), so the chain cannot travel —
 it stands at its tip and moves only by growth. Each cycle the machine draws
 the visible trace through the model and grows the tip. The claim is about the
-write position alone: *visibility* moves freely in both directions — `after` is
+write position alone: *visibility* moves freely in both directions — `base` is
 a projection choice over the past, not a seek, and moving it never moves the
-tip.
+tip. The classical PC decomposes here, and the split is a theorem of the
+append-only medium, never a choice: the auto-increment stays on the
+spine (`tip` — the fold's fact, advanced only by append; a writable tip
+would be a reorg, unrepresentable by the record law), while the JUMP
+moves into the visibility coordinates — a write of `base` and the
+selection. Finality by construction, one CAS point for the arbiter and
+the audit's total order fall out of the split for free — what
+blockchains buy with consensus, the geometry gives.
 
 | Register | Contents | Sole reader |
 |---|---|---|
 | `tip` | the chain's tip — a growth mark, not a cursor (derived, cached) | the step |
 | `system` | the system declaration's address | the compiler; the control registers also answer name resolution — memory-mapped (`bind system` writes the register, so `load system` reads it) |
 | `model` | the compute selection | the composition's model |
-| `after` | visibility cursor: context begins after this block (§9) | the compiler |
+| `base` | visibility cursor — the window is the range `base..tip` (git's own notation; base-and-bounds, the CDC 6600's RA): context begins after this block (§9) | the compiler |
 | `tools` | the mask: which trap-table entries project; narrows monotonically | enforcement's operand |
 | bindings | name → address; free names and paths (`disk/system.md` resolves its first segment here, then walks tree manifests — late at the root, pinned below; the exact bound word always wins over a walk) | name resolution |
 
@@ -240,7 +255,7 @@ type Chain = Readonly<{
 type Registers = {                   // volatile: written, never derived
   system?: Hash
   model?: Hash
-  after?: Hash
+  base?: Hash
   tools?: readonly Name[]
   bindings: Map<Name, Hash>
 }
@@ -280,7 +295,7 @@ write breaks a cycle exactly when it extends the chain the cycle stands on.
 address space, and `bind` is its one write word — the PDP-11 road: where memory
 and registers share an address space, the ISA gives one MOV and the address
 discriminates. A reserved name sets a control register (LCTL's road);
-any other name enters the **translation table** — the machine's own
+any other name enters the **translation table** — the processor's own
 virtual memory: a NAME follows re-bind, a sha256 ADDRESS pins forever
 (virtual against physical), and a path resolves by walking manifests the
 way a page walk descends tables. The table is processor-resident, not
@@ -341,6 +356,11 @@ answered at the ISA: an instruction to rewrite history exists for no
 one. The set is CLOSED: a new instruction enters only by proving
 itself inexpressible as a composition of these six, as a tool of the
 world, and as a program of the monitor — and the axes leave no room.
+The table's seventh word is `close`, the terminal: the fold reads a
+cleanly answered close pair as the chain's end, so the word must exist
+in the table — but ending is the operator's act, never the model's, and
+the composition masks it off the model's set: the fold's word, not the
+model's.
 
 ## 6. Time, Activation, Debt
 
@@ -372,7 +392,7 @@ doubling backoff to a cap, a served cycle resets it, and the log hears
 the why through the composition's telemetry. The page fault: a model that
 refuses the compiled context as larger than its window raises the one
 typed fault at the vendor boundary — only the model knows its tokenizer —
-and the loop answers with the window truncation: `after` advances to the
+and the loop answers with the window truncation: `base` advances to the
 middle of the window and a machine watchdog output records the act (the
 window was the external counter that expired). The truncation consumes nothing,
 the turn retries smaller, repeated overflows halve again, and an
@@ -403,7 +423,7 @@ unrepresentable. Escalation is unrepresentable at every seam.
 ## 8. The World
 
 The world is outside the device, connected only through ports. An input port
-writes onto the tape in the same format the machine's own traps use — the record
+writes onto the tape in the same format the processor's own traps use — the record
 reads in one vocabulary whoever the author was (authorship rides in provenance).
 A client is a reader of the tape, never a second truth.
 
@@ -768,14 +788,14 @@ cost a fraction of writes, and mutating the prefix costs an order of magnitude
 more than appending to it. An append-only context is therefore price physics, not
 taste — this document gives it a law. The second half: an advertised window is
 capacity, not fidelity — recall degrades non-uniformly as the occupied window
-grows. A bounded, curated working set — `after` plus compaction-with-snapshot at
+grows. A bounded, curated working set — `base` plus compaction-with-snapshot at
 the boundary — is the correct design under any window size, not a workaround;
 the model performs it itself with `compact` (§5), and the loop's window
 truncation stays the emergency it always was.
 
 The tape grows, and every medium is finite — so erasure exists, with a law.
 Content addressing makes the tape a logical entity over tiers: the reach of
-the **watermark** — `after`, the control registers, the queue, plus an active
+the **watermark** — `base`, the control registers, the queue, plus an active
 called context's spawn boundary until it returns — is the working set;
 everything outside it can move to cold storage, and what the
 machine can never see again a finite medium may EVICT. **Erasure is lawful
@@ -828,7 +848,7 @@ free.
 | body kinds | `input · data · output · result · bytes`; unknown kinds inert. Content parts: `text · json · block` — the typed block part carries the referential closure law |
 | stop | concepts halt · trap · watchdog · policy; canonical tape notations `halt · trap · watchdog · policy` — vendor dialects map into them at adapters |
 | machine instructions | **bind** (the one write word over the register file: a reserved name sets a control register, any other enters the translation table; null unbinds) · **mask** (narrow the instruction mask — the one monotone write; never widens, never clears, never loses bind) · **load** (read a name's block into context, led by its full address, kind and parents; applies nothing, restores nothing) · **put** (write a value: composable text, arbitrary json and typed block references become one quiet stored data record with model provenance; a tree is the frozen `{ tree: ... }` json convention; the result names its address; store at an address exists for no one) · **grep** (read by content: plain text folded case- and diacritic-insensitively in any script, newest first, the whole tape; the asking turn's own records never answer; never a regular expression — a hangable instruction is unrepresentable) · **compact** (the visibility cursor moves to the chain block before the call — the compacting turn is the fresh window's base; the cut must speak: a turn with no words beside the call refuses; unbinds on a chain's first turn); everything else is `tools/*`. Closing is NOT an instruction: a program exits (rest returns it — the monitor's road) and never shuts the machine down, the way LPSW was privileged; the terminal close pair is the operator's port act (§8) |
-| registers | `system · model · after · tools` and the bindings; `after` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
+| registers | `system · model · base · tools` and the bindings; `base` — the visibility cursor: context begins after this block, everything before it drops out (moving it forward is choosing to forget); registers are volatile by declaration |
 | tree manifest | a `data` record's json part `{ tree: { name: address } }`, each address also referenced as a typed block part — load-bearing for path resolution, so the form freezes with the vocabulary |
 
 Deliberately *not* contract: the snapshot format (a cache), region layout
@@ -868,22 +888,23 @@ not as claims. Each is a one-line check; together they are the machine.
    readers stay total over the holes; every visible typed-reference closure
    survives without retaining the trace leads behind the cut.
 
-## 13. The Monitor — the Next Layer, Not the Machine
+## 13. The Monitor — the Next Layer, Not the Processor
 
 Everything plural lives above the core, as data and programs over the tape,
-never as atoms of the machine: processes (named contexts with their own
+never as atoms of the processor: processes (named contexts with their own
 register images), spawn and send between them, waiting on another's terminal,
 the return of a terminated context's answer (the pending work program along the
 Wheeler edge), budgets and policies — including the eviction program (§9):
 the medium's compaction behind the watermark, run on the monitor's
-budget, never by the machine's own hand.
+budget, never by the processor's own hand.
 
 **The first service stands: `switch`** — an extracode configured by the
 composition, zero atoms added. A process is a register image: system and
-after, plus the stable spawn address that identifies a called context
+base, plus the stable spawn address that identifies a called context
 independently of its movable visibility cursor. The image lives as a stored
-data record (`{ process: { system, after, spawn?, mail? } }` — an additive
-convention like the tree manifest; old images derive spawn from after), so the
+data record (`{ process: { system, base, spawn?, mail?, tools? } }` — an additive
+convention like the tree manifest; the reader tolerates the elder key
+`after`, and old images derive spawn from the cursor), so the
 monitor's state derives from the tape and survives power-off. Switch saves
 the caller's image, writes the target's — a fresh context starts its
 window at the very call ({system}), a saved one restores verbatim ({to}) —
@@ -920,7 +941,7 @@ by the scheduler: a turn may spend at most a configured number of cycles before
 the loop refuses the next slice. The count is a derivation, never a
 counter — model cycles since the turn's last boundary (a halt, or a
 previous preemption), read off the chain: the supervisor's clock is the tape.
-The preemption is the machine's own watchdog output (§4: an external counter
+The preemption is the processor's own watchdog output (§4: an external counter
 expired; provenance tells it from a vendor's) and it consumes
 nothing — the world's messages stay queued — while standing as the next
 slice's boundary, so outstanding work buys a fresh slice and a pure trap
@@ -931,11 +952,11 @@ switch back to the caller) rides the diagnostic.
 
 **The return program stands (the pending work along the Wheeler edge; OS/360
 end-of-task, 1964)** — a CALLED context's idle returns. The processor gains
-one seam, not an atom: a configured idle hook the loop consults when it
-finds no pending work — the classical exit routine that runs when a program falls
-off its end. The monitor's program derives everything from the tape: the
+no atom and no second seam: the one choice seam already stands, and the
+dispatcher rules an idle unearned — the commit branch of its decision is
+the classical exit routine that runs when a program falls off its end. The monitor's program derives everything from the tape: the
 discriminator is the spawn road (the boundary fold derives the current
-spawn, and new images store it independently of `after`, so compaction
+spawn, and new images store it independently of `base`, so compaction
 cannot erase context identity, while a base context idles freely); the return frame is the spawn
 handoff's own `saved` field, never the `caller` register (the shared
 namespace lawfully moves under nesting — the ping-pong rebind). The fire
@@ -961,7 +982,7 @@ requested result, never a pointer). Measured live: a researcher put its
 report and dutifully switched home, the restore result carried no value,
 and the resumed base told the operator the finished work was still
 pending. Unwinding pops frame by frame
-to the base and terminates by construction; firing rewrites `after`, so
+to the root and terminates by construction; firing rewrites `base`, so
 a fire cannot repeat. The class this kills was measured live: a model
 that wrote its return tool call as prose inside a halt, and one that
 announced the switch and halted — each strand was a dropped return, and
@@ -973,15 +994,15 @@ are not features the machine copies from the classics: they are the
 points of a small configuration space, and the classics converge with
 this machine because both solve the same constraint system — state
 bases of the same dimension (their PC · SP/FP · address-space id;
-this machine's chain position · `after` · frame identity) admit the
+this machine's chain position · `base` · frame identity) admit the
 same lattice of solutions. The basis: a frame is configured by the
-pair **(system, after)** — which declaration rules, what the window
+pair **(system, base)** — which declaration rules, what the window
 sees — beside two discrete axes: the bank ROW the cycle runs on (the
 caller's own, or a new one beside it) and whether a return FRAME is
 filed. The tip is not configuration — it is the medium's own fact, the
 fold's. Every control form is one point of the product:
 
-| system | after | row | frame filed | form | the canon's name for the point |
+| system | base | row | frame filed | form | the canon's name for the point |
 |---|---|---|---|---|---|
 | same | same | mine | — | `load` | open subroutine — macro expansion |
 | same | := the block before the call | mine | — | `compact` | the cut — the copying collector's flip |
@@ -991,6 +1012,17 @@ fold's. Every control form is one point of the product:
 | from the image | from the image | mine | yes | `switch {to}` | restore — the coroutine transfer |
 | new | := here | new | no | `attach` | ATTACH — the parallel task |
 | new | KEPT | new | no | the inheriting attach | fork — the concurrent collector (a named road, unbuilt) |
+| same | low — the snapshot rides the SELECTION | new | no | the branch | git branch; the era's regenerate/edit, best-of-N, Tree-of-Thought (a named road, unbuilt) |
+| new | low — the snapshot rides the SELECTION | new | no | the counterfactual | the same past, another declaration — A/B on real history (a named road, unbuilt) |
+| — | a turn drawing several returns | mine | — | the merge | git merge (octopus) — already expressed: the consumption law itself |
+
+The branching coordinate is precise: the shared past lies deep below the
+tip, so `base` stays low and the cut — the past to X plus my own records
+— rides the SELECTION: the same snapshot law the inheriting attach waits
+on (the concurrent collector's write barrier), one law covering three
+cells. XCTL is likewise no service — `bind system` plus `compact` in one
+bundle. The lattice thus stands fully expressed or named over the
+mechanism: no form demands a new support.
 
 The lattice explains what a ladder could only list. The machine has no
 program counter, so the smallest saveable point of control is the
@@ -1000,7 +1032,7 @@ free: a popped frame never dies (addressable, re-enterable — the
 cactus stack Simula and Interlisp bought with heap allocation), and
 the collector cells need no copy (the tape is its own from-space
 forever). The closed call is one coordinate moved — `system` swapped,
-`after` KEPT: the callee reads the caller's whole memory, works in its
+`base` KEPT: the callee reads the caller's whole memory, works in its
 own frame, and the pop drops its trajectory from the caller's view
 while only the return value crosses; its frame will carry the STATIC
 LINK (`scope` — the ALGOL activation record's own field; the dynamic
@@ -1012,9 +1044,9 @@ cell is the concurrent collector, whose snapshot law (the child sees
 the caller's memory only to the call point) the canon confirms as the
 write barrier. Offsets never enter the basis: the chain is a
 hash-linked list, not an array, and the window is ADDRESSED (§8) —
-`bind after <id>` reaches any cut point by absolute address, relative
+`bind base <id>` reaches any cut point by absolute address, relative
 reckoning being the reader's derivation, exactly as a hardware register
-holds the resolved address whatever addressing mode wrote it. `after`
+holds the resolved address whatever addressing mode wrote it. `base`
 is this machine's SP — the boundary register of the live region, the
 records behind it the bytes below the stack pointer, out of scope yet
 unerased; a frame's cleanup is lifetime, never protection, and the
@@ -1037,7 +1069,7 @@ instructions inlined into the context (`load`), subagents (`attach`),
 the harness fork that inherits the conversation (the inheriting
 attach) — and built no intra-context closed call, having no program
 counter either. One asymmetry stays deliberate: the classical epilogue
-restored SP machine-side, while moving `after` past a finished routine
+restored SP machine-side, while moving `base` past a finished routine
 is the model's own `compact` — policy, hardening into mechanism only
 if live tapes measure the ritual dropped (the Wheeler rule).
 
@@ -1133,10 +1165,17 @@ grammar-pinned on both implementations, a parent by the closure law,
 inert to the fold and the compile; untagged is the base stream, whose
 seam attribution stands unchanged, and the two never mix (the seam
 folds skip tagged records; the selection has a tag road beside the seam
-road). THE BANKS (processor; TX-2's sequences, the 6600's barrel, SMT):
-row "" is the base thread every transfer rewrites; an attached thread
-holds a row beside it, materialized from its image when first named —
-the tape stays the truth, power-off loses only the cache. `attach`
+road); the mechanism never dereferences the tag — stamp and equality
+only, the ASID to the monitor's pid: the notation's field name `spawn`
+is the upper floor's word for what the mark holds. ONE REGISTER FILE
+(the surviving canon: the OS holds a non-running task's registers in
+its PCB/TCB; hardware task state — TSS, LDPCTX — lost): the processor
+owns exactly its own file, multiplicity is the SCHEDULER'S state — a
+cache of files rebuilt from the images on the tape, so power-off loses
+only cache — and a cycle runs with the file its CONFIGURATION carries
+(Turing's instantaneous description: chain, registers, tag, selection —
+the step's one operand). Banks in the mechanism would be a map where a
+parameter suffices. `attach`
 (monitor; ATTACH beside switch's LINK): spawns a context that runs
 BESIDE the caller — no frame saved, no register moved; the child's
 identity is the SPAWN EVENT record (per slot — one bundle fans out
@@ -1145,9 +1184,14 @@ several), its image carries the caller's mask minus `switch` and
 construction; an attached thread is a leaf: its one tag is its whole
 attribution, and nested attach stays lawful — a new thread needs no
 seam). THE DISPATCHER (monitor, installed as policy): derives the live
-threads off the attach filings, hands the loop one runnable cycle —
-that thread's row, tag and queue slice (the step draws its context's
-slice, stated once) — and performs the attached end-of-task itself,
+threads off the attach filings and hands the loop ONE DECISION — a sum
+by type: commit these drafts, or run this configuration, or true idle,
+so no precedence rule can exist; the bare machine is the DEFAULT
+dispatcher hardwired into the loop, and FOREGROUND FIRST (CTSS, 1961)
+rules the pick: the operator's untagged stream preempts the
+round-robin, the attached threads rotate behind it (measured: an
+operator's word once waited out a researcher's whole stretch under
+plain rotation). The dispatcher performs the attached end-of-task itself,
 exactly where OS/360 kept it: the return is a MESSAGE to the attaching
 context (SIGCHLD, the era's task notification) — the complete last
 output under the one relay law, no restore, no discriminator in the
@@ -1158,7 +1202,7 @@ rung is SMP: the commit rebase (out-of-order's store buffer — a
 completion whose compiled selection admitted no new record re-parents
 onto the moved tip instead of recompiling) and the width dial beside
 the slice; until then completions serialize and everything else —
-banks, tags, selection, delivery — already speaks the parallel law. No
+files, tags, selection, delivery — already speaks the parallel law. No
 preemption between contexts, no priorities before evidence.
 
 **The eviction program stands (Atlas, 1962)** — the medium's compaction
