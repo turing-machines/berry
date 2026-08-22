@@ -2,15 +2,29 @@ import type { Hash, Json } from "./hash.ts"
 import { canonicalBytes, isCanonicalAddress, isJsonRecord, addressOf, textOfBytes } from "./hash.ts"
 
 /**
- * The record format (§3): four fields, no fifth. A block's id IS its tape
- * address — identity is assigned by the write, never supplied. The medium
- * knows no processes: its own fold reads no owner — the spawn tag a body
- * may carry is the processor's attribution notation, inert to every
- * derivation of the medium itself. Unknown body kinds are inert: the tape
- * reads forward-compatibly.
+ * The record format: three fields, no fourth — `{ parents, body,
+ * provenance }`. A block's id IS its tape address — identity is assigned
+ * by the write, never supplied (M1). The medium knows no processes: its
+ * own fold reads no owner. Unknown body kinds are inert: the tape reads
+ * forward-compatibly.
+ *
+ * THE TAG. Every record of a computation — input, output, result — names
+ * the computation it belongs to in `spawn`: the value of the processor's
+ * `tag` register (the ASID: stamped, compared for equality, never
+ * interpreted by the processor; the monitor reads it as a pid). It is
+ * mandatory — attribution is never derived from tape order, because the
+ * tape has no order to read (M4). It is a typed address and therefore a
+ * parent by the closure law.
+ *
+ * LEAVES. A large payload is a chunk tree: its bytes are cut into leaf
+ * blocks (raw bytes under the same address law, held by the leaf store)
+ * and a `bytes` descriptor names them in order. The leaves are parents
+ * (closure law), so a descriptor can only be appended when every leaf
+ * stands (M3) — there is no tombstone.
  */
 
-export type Name = string
+/** The name of a tool as the model calls it. */
+export type ToolName = string
 
 export type Part =
   | Readonly<{ kind: "text"; text: string }>
@@ -23,14 +37,13 @@ export type Content = readonly Part[]
  * through a port, or an external process. */
 export type Provenance = "model" | "processor" | "monitor" | "world" | "process"
 
-export type Call = Readonly<{ tool: Name; args: Json }>
+export type Call = Readonly<{ tool: ToolName; args: Json }>
 
 /** THE BUNDLE (VLIW, not superscalar): the MODEL declares parallel
  * service requests — the machine never invents parallelism. Arity one
  * writes `call` (the lone-call grammar); arity above one writes `calls`,
  * and ISSUE ORDER IS THE LAW: pairs commit on the chain in the bundle's
- * own order, each result naming its slot by `at`. Handlers only read
- * (§10.5), so execution may overlap; effects retire in order. */
+ * own order, each result naming its slot by `at`. */
 export type Completion = Readonly<{
   stop: "halt" | "trap" | "watchdog" | "policy"
   content: Content
@@ -43,21 +56,20 @@ export type Completion = Readonly<{
 export const callsOf = (completion: Completion): readonly Call[] =>
   completion.calls ?? (completion.call === undefined ? [] : [completion.call])
 
+/** One leaf of a chunk tree: its address and its length in bytes. */
+export type Chunk = Readonly<{ leaf: Hash; size: number }>
+
 export type Body =
-  /** `spawn` on an input or output is the CONTEXT TAG (Tomasulo's tag, the
-   * TLB's ASID): the spawn call of the context the record belongs to —
-   * written when contexts interleave on one tape, because tape order then
-   * no longer encodes attribution. Absent = the untagged stream (the base
-   * context, or a segment the seam law attributes). Additive — old readers
-   * pass it through whole (§3 forward compatibility) — and, like every
-   * typed address a body names, a parent by the closure law. */
-  | Readonly<{ kind: "input"; content: Content; spawn?: Hash }> // the world spoke — the activation
-  | Readonly<{ kind: "data"; content: Content }> // stored data — inert until fetched
-  | Readonly<{ kind: "output"; completion: Completion; spawn?: Hash }>
-  /** `at` names the answered slot of a BUNDLE (absent = 0): additive —
-   * old readers pass it through whole (§3 forward compatibility). */
-  | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number }>
-  | Readonly<{ kind: "bytes"; blob: Hash; mediaType: string; size: number }>
+  /** the world spoke — the activation; `spawn` = the computation it is delivered to */
+  | Readonly<{ kind: "input"; content: Content; spawn: Hash }>
+  /** stored data — inert until fetched; extensional, no tag */
+  | Readonly<{ kind: "data"; content: Content }>
+  /** the model spoke — the step's record; `spawn` = the computation's tag */
+  | Readonly<{ kind: "output"; completion: Completion; spawn: Hash }>
+  /** a service's answer, paired through `call`; `at` names the answered slot of a bundle (absent = 0) */
+  | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number; spawn: Hash }>
+  /** a chunk-tree descriptor: the payload's bytes are the concatenation of its leaves, in order */
+  | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Chunk[] }>
 
 export type Block = Readonly<{
   id: Hash
@@ -66,10 +78,9 @@ export type Block = Readonly<{
   provenance: Provenance
 }>
 
-/** The trace-bearing kinds, one statement (§3, §8): what the endpoint's page
- * shows, and what never travels to another machine — a trace record
- * enters a tape only through its own tool call; stored data and
- * descriptors are the exchangeable rest. */
+/** The trace-bearing kinds, one statement: the records of a computation —
+ * what a page shows, what never travels to another machine except through
+ * its own tool call; stored data and descriptors are the exchangeable rest. */
 export const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
 
 /** A block before the tape assigns its identity — the same shape, minus id. */
@@ -94,29 +105,34 @@ const isContent = (value: Json | undefined): value is Content =>
 
 const STOPS: readonly string[] = ["halt", "trap", "watchdog", "policy"]
 
+const isCall = (value: Json | undefined): boolean => isJsonRecord(value) && typeof value["tool"] === "string" && "args" in value
+
+const isChunks = (value: Json | undefined): value is readonly Chunk[] =>
+  Array.isArray(value) &&
+  value.every((held) => isJsonRecord(held) && isCanonicalAddress(held["leaf"]) && typeof held["size"] === "number" && Number.isInteger(held["size"]) && (held["size"] as number) >= 0)
+
 /** Known kinds decode totally — a junk record can never crash a fold;
- * unknown kinds pass through inert (§3 forward compatibility). */
+ * unknown kinds pass through inert (forward compatibility). */
 const wellFormed = (body: { [key: string]: Json }): boolean => {
   switch (body["kind"]) {
     case "input":
-      return isContent(body["content"]) && (body["spawn"] === undefined || isCanonicalAddress(body["spawn"]))
+      return isContent(body["content"]) && isCanonicalAddress(body["spawn"])
     case "data":
       return isContent(body["content"])
     case "output": {
-      if (body["spawn"] !== undefined && !isCanonicalAddress(body["spawn"])) return false
+      if (!isCanonicalAddress(body["spawn"])) return false
       const completion = body["completion"]
       if (!isJsonRecord(completion)) return false
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
       if (!isContent(completion["content"])) return false
-      const call = completion["call"]
-      if (call !== undefined && !(isJsonRecord(call) && typeof call["tool"] === "string")) return false
+      if (completion["call"] !== undefined && !isCall(completion["call"])) return false
       const calls = completion["calls"]
-      return calls === undefined || (Array.isArray(calls) && calls.every((held) => isJsonRecord(held) && typeof held["tool"] === "string"))
+      return calls === undefined || (Array.isArray(calls) && calls.every((held) => isCall(held)))
     }
     case "result":
-      return isCanonicalAddress(body["call"]) && isContent(body["content"]) && (body["at"] === undefined || typeof body["at"] === "number")
+      return isCanonicalAddress(body["call"]) && isContent(body["content"]) && (body["at"] === undefined || typeof body["at"] === "number") && isCanonicalAddress(body["spawn"])
     case "bytes":
-      return isCanonicalAddress(body["blob"]) && typeof body["mediaType"] === "string" && typeof body["size"] === "number"
+      return typeof body["mediaType"] === "string" && typeof body["size"] === "number" && isChunks(body["chunks"])
     default:
       return true // unknown kinds are inert
   }
@@ -129,7 +145,7 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   try {
     value = JSON.parse(textOfBytes(bytes)) as Json
   } catch {
-    return undefined // not a record — byte-blob store material stays inert to the fold
+    return undefined // not a record — leaf bytes stay inert to every fold
   }
   if (!isJsonRecord(value)) return undefined
   const parents = value["parents"]
@@ -152,46 +168,49 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   }
 }
 
-/**
- * The referential closure law (§3): every typed address a body names is a direct
- * parent, so the graph carries data flow and a closure is a subgraph.
- */
-/** The typed edges content itself names — unlike a record's parent list this
- * excludes trace leads, result pairing and blob-store keys. Retention uses
- * this view so a referencing record preserves its targets without retaining
- * the chain on which it was committed. */
+/** The typed edges content itself names. */
 export const blockAddressesOf = (content: Content): readonly Hash[] => {
   const out: Hash[] = []
   for (const part of content) if (part.kind === "block" && !out.includes(part.block)) out.push(part.block)
   return out
 }
 
+/** The leaves of a chunk-tree descriptor, in order; empty for other bodies. */
+export const leavesOf = (body: Body): readonly Hash[] => (body.kind === "bytes" ? body.chunks.map((chunk) => chunk.leaf) : [])
+
+/**
+ * THE REFERENTIAL CLOSURE LAW: every typed address a body names is a
+ * direct parent — block parts, a result's `call`, the `spawn` tag, a
+ * descriptor's leaves — so the graph carries data flow and a closure is a
+ * subgraph, and M3 can hold every named thing to stand.
+ */
 const referencedAddresses = (body: Body): readonly Hash[] => {
   const out: Hash[] = []
-  const push = (text: string | undefined): void => {
-    if (isCanonicalAddress(text) && !out.includes(text)) out.push(text)
+  const push = (address: Hash): void => {
+    if (!out.includes(address)) out.push(address)
   }
   const pushContent = (content: Content): void => {
-    for (const address of blockAddressesOf(content)) push(address as string)
+    for (const address of blockAddressesOf(content)) push(address)
   }
   switch (body.kind) {
     case "input":
       pushContent(body.content)
-      push(body.spawn as string | undefined)
+      push(body.spawn)
       break
     case "data":
       pushContent(body.content)
       break
     case "output":
       pushContent(body.completion.content)
-      push(body.spawn as string | undefined)
+      push(body.spawn)
       break
     case "result":
-      push(body.call as string)
+      push(body.call)
       pushContent(body.content)
+      push(body.spawn)
       break
     case "bytes":
-      push(body.blob as string)
+      for (const leaf of leavesOf(body)) push(leaf)
       break
   }
   return out
@@ -199,8 +218,7 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
 
 /** The manifest reader — the tree convention's one statement, load-bearing
  * for path resolution: a stored data record whose json part carries
- * { tree: { name: address } }, or nothing. The addresses inside are
- * canonical or the record would not have decoded. */
+ * { tree: { name: address } }, or nothing. */
 export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | undefined => {
   if (body.kind !== "data") return undefined
   const typedTargets = new Set(blockAddressesOf(body.content))
@@ -218,20 +236,12 @@ export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | u
   return undefined
 }
 
-/** The manifest's segment law, stated once beside its reader: a tree
- * names children by single path segments — anything else is a record
- * trying to walk out of its directory. The composer refuses to write
- * one, the reader refuses to follow one, and every endpoint that commits a
- * NAME inside a directory (the workspace's place, the file endpoint) guards
- * through here — the filesystem is a different machine's memory, and
- * a name that walks out of its folder is the one class of name it
- * must never take. */
+/** The manifest's segment law: a tree names children by single path
+ * segments — anything else is a record trying to walk out of its directory. */
 export const plainSegment = (name: string): boolean =>
   name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
 
-/** The one content reader: what a body offers as content. Every consumer —
- * the compiler, the load instruction — reads through here; a second
- * extraction would drift. */
+/** The one content reader: what a body offers as content. */
 export const contentOfBody = (body: Body): Content => {
   switch (body.kind) {
     case "input":
@@ -246,17 +256,14 @@ export const contentOfBody = (body: Body): Content => {
   }
 }
 
-/** The record reader, stated once: the FIRST json part of a content,
- * when its value is a record — the convention every structured reader
- * (the fold's close check, the monitor's frames, the session derivation)
- * follows; a leading non-record json part answers nothing. */
+/** The record reader, stated once: the FIRST json part of a content, when
+ * its value is a record. */
 export const recordOfContent = (content: Content): { readonly [key: string]: Json } | undefined => {
   const part = content.find((held) => held.kind === "json")
   return part?.kind === "json" && isJsonRecord(part.value) ? part.value : undefined
 }
 
-/** The one text reader: a body's text parts, joined. Tree leaves and
- * pinned name records read through here — a second joining would drift. */
+/** The one text reader: a body's text parts, joined. */
 export const textOfBody = (body: Body): string =>
   contentOfBody(body)
     .filter((part): part is Extract<Part, { kind: "text" }> => part.kind === "text")
@@ -264,9 +271,9 @@ export const textOfBody = (body: Body): string =>
     .join("")
 
 /**
- * THE ONE PARENT RULE (§3): parents are the leading trace/base edges plus
- * everything the body references — no draft composes its parents by hand, so
- * the closure law cannot be violated at any seam.
+ * THE ONE PARENT RULE: parents are the leading trace/base edges plus
+ * everything the body references — no draft composes its parents by hand,
+ * so the closure law cannot be violated at any seam.
  */
 export const draftOf = (body: Body, provenance: Provenance, ...leads: readonly Hash[]): Draft => {
   const parents: Hash[] = []
@@ -276,27 +283,23 @@ export const draftOf = (body: Body, provenance: Provenance, ...leads: readonly H
   return { parents, body, provenance }
 }
 
-/** The §3 pair of a call, stated once: a result draft whose first
- * parent extends the trace — the call itself for a lone pair (the
- * referential closure law lays it), or the bundle's prior pair when `lead` names
- * one; `at` marks the answered slot of a bundle. One composer, whoever
- * pairs — the step, recovery, or a close. */
-export const resultOf = (call: Hash, content: Content, slot?: Readonly<{ at: number; lead: Hash }>): Draft =>
+/** The pair of a call, stated once: a result draft whose first parent
+ * extends the trace — the call itself for a lone pair, or the bundle's
+ * prior pair when `lead` names one; `at` marks the answered slot. One
+ * composer, whoever pairs — the step, recovery, or a close. */
+export const resultOf = (call: Hash, spawn: Hash, content: Content, slot?: Readonly<{ at: number; lead: Hash }>): Draft =>
   slot === undefined
-    ? draftOf({ kind: "result", call, content }, "processor")
-    : draftOf({ kind: "result", call, content, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
+    ? draftOf({ kind: "result", call, content, spawn }, "processor")
+    : draftOf({ kind: "result", call, content, spawn, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
 
-/** The machine's own boundary output (§4 watchdog: an external counter
- * expired — the budget's, the window's, the operator's): a watchdog output
- * carrying the fault that states why, standing on the tip it ends and
- * consuming the inputs it answers (the console interrupt's). One composer;
- * three hands may cut a turn, and provenance tells them apart. `spawn`
- * tags the cut turn's context — a preemption of a parallel thread wears
- * that thread's tag like any of its outputs. */
-export const watchdogOf = (content: Content, provenance: Provenance, tip: Hash | undefined, consumed: readonly Hash[] = [], spawn?: Hash): Draft =>
-  draftOf({ kind: "output", completion: { stop: "watchdog", content }, ...(spawn === undefined ? {} : { spawn }) }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
+/** The machine's own boundary output: an external counter expired — the
+ * budget's, the window's, the operator's — standing on the tip it ends and
+ * consuming the inputs it answers. One composer; `spawn` tags the cut
+ * computation. */
+export const watchdogOf = (content: Content, provenance: Provenance, spawn: Hash, tip: Hash | undefined, consumed: readonly Hash[] = []): Draft =>
+  draftOf({ kind: "output", completion: { stop: "watchdog", content }, spawn }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
 
-/** An address is a function of content alone (§2.1): a draft's identity
- * assigns before it commits — closures and atomic pairs write themselves
- * ahead of the tape. */
+/** An address is a function of content alone: a draft's identity assigns
+ * before it commits — closures and atomic pairs write themselves ahead of
+ * the tape. */
 export const idOf = (draft: Draft): Hash => addressOf(encodeDraft(draft))

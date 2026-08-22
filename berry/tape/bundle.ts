@@ -4,40 +4,39 @@ import type { Draft } from "./block.ts"
 import { decodeBlock, encodeDraft, idOf } from "./block.ts"
 import type { BlobStore } from "./blob-store.ts"
 import { concatBytes } from "./blob-store.ts"
-import { tapeEdges } from "./closure.ts"
 
 /**
- * THE BUNDLE — the one byte form of a closure (§8), the legacy's form
- * re-derived: a pure restatement of the records with zero facts of its
- * own. Record lines in commit order (leaves before roots) — each line
- * the record's own canonical bytes, so its address IS the line's hash —
- * then one empty line, then each payload the sender's blob store holds, in
- * first-descriptor order, led by its ADDRESS line and running exactly
- * the size its descriptor claims. No header, no count, no manifest:
- * identities from the lines, sizes from the descriptors, presence from
- * the blob store — and a hole, a reorder, a byte flip, a truncation or a
- * trailing byte is UNDECODABLE, never a smaller bundle. A payload the
- * blob store has lost is simply absent (its descriptor travels and stands as
- * a tombstone, §9). The same bytes are the body of the commit verb, the
- * answer of the reading verb, a file on a flash drive, a signed relay —
- * and they STREAM: a video never stands whole in memory on either side.
+ * THE BUNDLE — the one byte form of a closure: a pure restatement of the
+ * records with zero facts of its own. Record lines in commit order (leaves
+ * before roots) — each line the record's own canonical bytes, so its
+ * address IS the line's hash — then one empty line, then each LEAF the
+ * sender's leaf store holds, in first-descriptor order, led by its ADDRESS
+ * line and running exactly the size its chunk claims. No header, no count,
+ * no manifest: identities from the lines, sizes from the descriptors,
+ * presence from the leaf store — and a hole, a reorder, a byte flip, a
+ * truncation or a trailing byte is UNDECODABLE, never a smaller bundle.
+ * A bundle may travel without its leaves (the record region alone — a
+ * text tree, a message); the receiver's append then refuses a descriptor
+ * whose leaf does not stand (M3) — fetch the leaves first. The same bytes
+ * are the body of the commit verb, the answer of the reading verb, a file
+ * on a flash drive, a signed relay — and they STREAM.
  */
 
 const NL = 0x0a
 const NEWLINE = new Uint8Array([NL])
 const utf8 = new TextEncoder()
 
-/** The payloads a record set names, each at the size its FIRST
- * descriptor claims — the one table both the writer and the reader of
- * the form frame payloads by. */
-const payloadSizes = (records: readonly Draft[]): ReadonlyMap<string, number> => {
+/** The leaves a record set names, each at the size its FIRST chunk claims
+ * — the one table both the writer and the reader of the form frame
+ * payloads by. */
+const leafSizes = (records: readonly Draft[]): ReadonlyMap<string, number> => {
   const sized = new Map<string, number>()
-  for (const { body } of records) if (body.kind === "bytes" && !sized.has(body.blob as string)) sized.set(body.blob as string, body.size)
+  for (const { body } of records) if (body.kind === "bytes") for (const chunk of body.chunks) if (!sized.has(chunk.leaf as string)) sized.set(chunk.leaf as string, chunk.size)
   return sized
 }
 
-/** The bundle, streamed: records, the empty line, the present payloads.
- * Without a blob store, the record region alone (a text tree, a message). */
+/** The bundle, streamed: records, the empty line, the present leaves.
+ * Without a leaf store, the record region alone. */
 export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "readRange">): AsyncIterable<Uint8Array> {
   for (const record of records) {
     yield encodeDraft(record)
@@ -45,17 +44,17 @@ export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStor
   }
   yield NEWLINE
   if (blobs === undefined) return
-  for (const [blob, size] of payloadSizes(records)) {
-    if (!blobs.has(blob as Hash)) continue
-    yield utf8.encode(`${blob}\n`)
+  for (const [leaf, size] of leafSizes(records)) {
+    if (!blobs.has(leaf as Hash)) continue
+    yield utf8.encode(`${leaf}\n`)
     let served = 0
-    for await (const chunk of blobs.readRange(blob as Hash)) {
+    for await (const chunk of blobs.readRange(leaf as Hash)) {
       served += chunk.length
       yield chunk
     }
-    // the descriptor claims, the bytes decide — and decide the same, or
-    // the form is undecodable on the other side; refuse to emit it
-    if (served !== size) throw new Error(`bundle: ${blob} served ${served} bytes against a descriptor of ${size}`)
+    // the chunk claims, the bytes decide — and decide the same, or the
+    // form is undecodable on the other side; refuse to emit it
+    if (served !== size) throw new Error(`bundle: ${leaf} served ${served} bytes against a chunk of ${size}`)
   }
 }
 
@@ -116,7 +115,7 @@ class ByteReader {
   async *take(n: number): AsyncIterable<Uint8Array> {
     let left = n
     while (left > 0) {
-      if (this.at >= this.buffer.length && !(await this.fill())) throw new Error(`bundle: the bytes end ${left} short of a payload`)
+      if (this.at >= this.buffer.length && !(await this.fill())) throw new Error(`bundle: the bytes end ${left} short of a leaf`)
       const chunk = this.buffer.subarray(this.at, Math.min(this.buffer.length, this.at + left))
       this.at += chunk.length
       left -= chunk.length
@@ -137,14 +136,14 @@ class ByteReader {
   }
 }
 
-export type Payload = Readonly<{ blob: Hash; size: number; bytes: AsyncIterable<Uint8Array> }>
+export type Leaf = Readonly<{ leaf: Hash; size: number; bytes: AsyncIterable<Uint8Array> }>
 
-/** A bundle opened for reading: its records stand decoded (the region
- * is bounded by `recordsCap`) and its payloads follow, each framed by
- * its address line and its descriptor's size — pull them in order and
- * drain each before the next. Anything that is not the form is
- * undecodable, and says so. */
-export type Bundle = Readonly<{ records: readonly Draft[]; payloads: () => AsyncIterable<Payload> }>
+/** A bundle opened for reading: its records stand decoded (the region is
+ * bounded by `recordsCap`) and its leaves follow, each framed by its
+ * address line and its chunk's size — pull them in order and drain each
+ * before the next. Anything that is not the form is undecodable, and
+ * says so. */
+export type Bundle = Readonly<{ records: readonly Draft[]; leaves: () => AsyncIterable<Leaf> }>
 
 export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: number): Promise<Bundle> => {
   const reader = new ByteReader(chunks)
@@ -159,7 +158,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     if (spent > recordsCap) throw new Error(`bundle: the record region is over ${recordsCap} bytes`)
     // a record line is the record's own canonical bytes: its address is
     // the hash of the line — a flipped byte, a reordered key, a stray
-    // space is not a record (the legacy recomputed the id the same way)
+    // space is not a record
     const id = addressOf(line)
     const block = decodeBlock(id, line)
     if (block === undefined) throw new Error(`bundle: line ${records.length + 1} is not a record`)
@@ -174,53 +173,53 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
   // before its child (a parent that does not travel is the receiver's to
   // have — the bundle may be the changed path alone)
   for (const [at, draft] of records.entries()) {
-    for (const parent of tapeEdges(draft)) {
+    for (const parent of draft.parents) {
       const earlier = position.get(parent as string)
       if (earlier !== undefined && earlier > at) throw new Error(`bundle: line ${at + 1} names a record that travels after it — leaves before roots`)
     }
   }
-  const sized = payloadSizes(records)
+  const sized = leafSizes(records)
   const seen = new Set<string>()
-  const payloads = async function* (): AsyncIterable<Payload> {
+  const leaves = async function* (): AsyncIterable<Leaf> {
     for (;;) {
       const line = await reader.line(128)
       if (line === undefined) return
       const address = textOfBytes(line)
-      if (!isCanonicalAddress(address)) throw new Error("bundle: a payload is led by its address line")
+      if (!isCanonicalAddress(address)) throw new Error("bundle: a leaf is led by its address line")
       const size = sized.get(address)
-      if (size === undefined) throw new Error(`bundle: payload ${address} — no descriptor in the bundle names it`)
-      if (seen.has(address)) throw new Error(`bundle: payload ${address} twice`)
+      if (size === undefined) throw new Error(`bundle: leaf ${address} — no descriptor in the bundle names it`)
+      if (seen.has(address)) throw new Error(`bundle: leaf ${address} twice`)
       seen.add(address)
-      yield { blob: address, size, bytes: reader.take(size) }
+      yield { leaf: address, size, bytes: reader.take(size) }
     }
   }
-  return { records, payloads }
+  return { records, leaves }
 }
 
 /** A bundle read whole, in memory — the shell roads and the tests:
- * the records and each present payload's bytes by address. */
+ * the records and each present leaf's bytes by address. */
 export const decodeBundle = async (
   bytes: Uint8Array,
   recordsCap = 1_000_000,
-): Promise<Readonly<{ records: readonly Draft[]; payloads: Readonly<{ [blob: string]: Uint8Array }> }>> => {
+): Promise<Readonly<{ records: readonly Draft[]; leaves: Readonly<{ [leaf: string]: Uint8Array }> }>> => {
   const bundle = await openBundle(
     (async function* () {
       yield bytes
     })(),
     recordsCap,
   )
-  const payloads: { [blob: string]: Uint8Array } = {}
-  for await (const payload of bundle.payloads()) {
+  const leaves: { [leaf: string]: Uint8Array } = {}
+  for await (const leaf of bundle.leaves()) {
     const held: Uint8Array[] = []
-    for await (const chunk of payload.bytes) held.push(chunk)
-    payloads[payload.blob as string] = concatBytes(held)
+    for await (const chunk of leaf.bytes) held.push(chunk)
+    leaves[leaf.leaf as string] = concatBytes(held)
   }
-  return { records: bundle.records, payloads }
+  return { records: bundle.records, leaves }
 }
 
 /** A bundle RE-ROOTED for the relay: one record commits on top of the
  * record region — a machine's signature over the root it forwards — and
- * everything else passes through untouched, payloads streaming. */
+ * everything else passes through untouched, leaves streaming. */
 export async function* withRoot(chunks: AsyncIterable<Uint8Array>, top: Draft, recordsCap = 1_000_000): AsyncIterable<Uint8Array> {
   const reader = new ByteReader(chunks)
   for (;;) {

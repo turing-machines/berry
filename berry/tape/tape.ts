@@ -1,21 +1,57 @@
 import type { Hash } from "./hash.ts"
 import { addressOf } from "./hash.ts"
+import type { Block, Draft } from "./block.ts"
+import { decodeBlock, encodeDraft } from "./block.ts"
+import type { BlobStore } from "./blob-store.ts"
 
 /**
- * The tape (§1, §3): one memory, append-only. The write port is inverted —
- * it takes bytes and returns the address; overwriting does not exist as an
- * operation (§12.1). The read port is self-verifying: bytes are re-hashed
- * and compared on the way out. Tape order is machine time (§2.4).
+ * THE TAPE — the one memory, append-only, content-addressed. This file is
+ * the single home of the medium's laws (M1–M4 of the foundation); the
+ * media beneath it (memory, file — adapters/) hold bytes and know no law.
  *
- * This is the port alone; the media live in adapters (memory, file).
+ * M1  the address is the hash of the record's canonical bytes — the write
+ *     RETURNS the address, it is never supplied (idOf before, addressOf
+ *     after — the same function).
+ * M2  the store only grows: there is no overwrite, no delete, no is-free.
+ * M3  the insertion discipline: one record per append, and every parent it
+ *     names must already STAND — a record or a leaf — or the append
+ *     refuses. Acyclicity needs no cryptography after this; the closure of
+ *     any name is total.
+ * M4  access by name only: no enumeration, no "latest", no scan. The tip
+ *     of a computation lives in a register outside the tape (the ref),
+ *     never in a node and never in a walk over the medium.
+ *
+ * Identical content collapses into one record (linking never copies); a
+ * repeated append is the identity. The same address with DIFFERENT bytes
+ * is a collision witness — the one trap the medium can raise — and it
+ * throws. The append never says whether the record was new: that answer
+ * would lift the store above consensus number 1 (Herlihy).
+ *
+ * Leaves: large payloads are chunk trees whose leaves are raw byte blocks
+ * under the same address law; the leaf store is a physical adapter of the
+ * tape (tape.leaves), a leaf stands like a record (M3 checks both), and a
+ * leaf can never be missing under a reachable descriptor — there is no
+ * tombstone. Reclamation is a re-root above plus garbage collection of
+ * what no ref reaches, never a hole.
  */
+
+/** The port. Two kinds of bytes stand under one address law: records
+ * (append/read) and leaves (the leaf store). `has` answers the M3 question
+ * for both. */
 export interface Tape {
+  append(draft: Draft): Hash
+  read(hash: Hash): Block | undefined
+  has(hash: Hash): boolean
+  readonly leaves: BlobStore
+}
+
+/** A byte medium: records by address, no order, no law — the adapters. */
+export interface Medium {
+  /** Store the bytes under their address (idempotent); returns the address. */
   append(bytes: Uint8Array): Hash
-  read(hash: Hash): Uint8Array
-  /** The scan IS the order (§2.4: tape order is machine time), readable
-   * by position — the fold's checkpoint resumes from where it stood
-   * instead of re-walking history it already holds. */
-  scan(): readonly Hash[]
+  /** The bytes behind an address, or nothing. */
+  read(hash: Hash): Uint8Array | undefined
+  has(hash: Hash): boolean
 }
 
 /** The read law, written at the port: wrong bytes cannot be served —
@@ -23,4 +59,64 @@ export interface Tape {
 export const verifyRead = (hash: Hash, bytes: Uint8Array): Uint8Array => {
   if (addressOf(bytes) !== hash) throw new Error(`tape: bytes no longer hash to ${hash}`)
   return bytes
+}
+
+/** The decode memo's bound: enough for any working window; misses re-decode. */
+const DECODED = 4096
+
+/** The tape over a medium and a leaf store — the laws, once. */
+export const openTape = (medium: Medium, leaves: BlobStore): Tape => {
+  const decoded = new Map<string, Block>()
+  const has = (hash: Hash): boolean => medium.has(hash) || leaves.has(hash)
+  return {
+    leaves,
+    has,
+    /**
+     * APPEND — the one write. Refuses a draft whose parent does not stand
+     * (M3); collapses identical content (idempotent); throws on a collision
+     * witness (same address, different bytes). Returns the address.
+     */
+    append(draft: Draft): Hash {
+      for (const parent of draft.parents) {
+        if (!has(parent)) throw new Error(`tape: an edge points only at what is written — ${parent} does not stand`)
+      }
+      const bytes = encodeDraft(draft)
+      const hash = addressOf(bytes)
+      const standing = medium.read(hash)
+      if (standing !== undefined) {
+        if (!sameBytes(standing, bytes)) throw new Error(`tape: collision witness at ${hash} — two contents under one address`)
+        return hash
+      }
+      return medium.append(bytes)
+    },
+    /**
+     * READ — a name answers its record, or nothing. Nothing means: no
+     * record stands under this name here (a leaf, or a name this tape never
+     * held); absence is never cached — an address unknown now may commit
+     * later. The bytes behind an address are immutable, so a cached decode
+     * can never be wrong.
+     */
+    read(hash: Hash): Block | undefined {
+      const hit = decoded.get(hash as string)
+      if (hit !== undefined) {
+        decoded.delete(hash as string) // recency rides the Map's insertion order
+        decoded.set(hash as string, hit)
+        return hit
+      }
+      const bytes = medium.read(hash)
+      if (bytes === undefined) return undefined
+      const block = decodeBlock(hash, verifyRead(hash, bytes))
+      if (block !== undefined) {
+        decoded.set(hash as string, block)
+        if (decoded.size > DECODED) decoded.delete(decoded.keys().next().value as string)
+      }
+      return block
+    },
+  }
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false
+  for (let at = 0; at < a.length; at += 1) if (a[at] !== b[at]) return false
+  return true
 }

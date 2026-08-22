@@ -1,42 +1,46 @@
 import type { Hash } from "./hash.ts"
+import type { Block, Draft } from "./block.ts"
 import type { Tape } from "./tape.ts"
+import type { BlobStore } from "./blob-store.ts"
 
 /**
- * The watchable tape: a decorator over any tape (§6, §8). THE TAPE
- * ACTIVATES — a subscription rides the append itself, so nothing needs a
- * second mechanism to learn of a write: a processor built over it takes
- * its look from every append, and the endpoint notifies its clients
- * off the same append. The tape itself stays untouched: watching is a
- * reader's concern. A deduplicated append notifies nobody — identical
- * content is not a new write.
+ * The watchable tape: a decorator over any tape. THE TAPE ACTIVATES — a
+ * subscription rides the append itself, so nothing needs a second
+ * mechanism to learn of a write: a monitor's wait is a monotone predicate
+ * re-evaluated on every append. The notification carries the address and
+ * nothing else — not whether it was new, not who wrote it (the append
+ * itself never answers "was it new": Herlihy level 1) — so a repeated
+ * append notifies too; monotone predicates do not mind.
  */
 export class WatchableTape implements Tape {
   private readonly inner: Tape
-  private readonly emitter = new Set<(hash: Hash) => void>()
+  private readonly watchers = new Set<(hash: Hash) => void>()
 
   constructor(inner: Tape) {
     this.inner = inner
   }
 
-  /** Subscribe to every committed write; returns the unsubscribe. */
+  get leaves(): BlobStore {
+    return this.inner.leaves
+  }
+
+  /** Subscribe to every append; returns the unsubscribe. */
   watch(watcher: (hash: Hash) => void): () => void {
-    this.emitter.add(watcher)
-    return () => this.emitter.delete(watcher)
+    this.watchers.add(watcher)
+    return () => this.watchers.delete(watcher)
   }
 
-  append(bytes: Uint8Array): Hash {
-    // the scan IS the order: a new write lengthens it, a repeat does not
-    const before = this.inner.scan().length
-    const committed = this.inner.append(bytes)
-    if (this.inner.scan().length !== before) for (const watcher of this.emitter) watcher(committed)
-    return committed
+  append(draft: Draft): Hash {
+    const hash = this.inner.append(draft)
+    for (const watcher of this.watchers) watcher(hash)
+    return hash
   }
 
-  read(hash: Hash): Uint8Array {
+  read(hash: Hash): Block | undefined {
     return this.inner.read(hash)
   }
 
-  scan(): readonly Hash[] {
-    return this.inner.scan()
+  has(hash: Hash): boolean {
+    return this.inner.has(hash)
   }
 }
