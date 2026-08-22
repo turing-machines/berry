@@ -86,19 +86,19 @@ test("M4 — the tape exposes no enumeration: the port is append/read/has and th
   assert.equal("scan" in tape, false)
 })
 
-test("the tag is mandatory on the records of a computation: input/output/result without a canonical spawn are not records; data and bytes carry none", () => {
+test("the tag is mandatory on the records of a computation: input/output/result without a canonical tag are not records; data and bytes carry none", () => {
   const tape = memoryTape()
   const genesis = tape.append(text("genesis"))
-  const output = draftOf({ kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "hi" }] }, spawn: genesis }, "model", genesis)
+  const output = draftOf({ kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "hi" }] }, tag: genesis }, "model", genesis)
   const id = tape.append(output)
   assert.ok(tape.read(id)?.parents.includes(genesis)) // the tag is a parent by the closure law
   // the same record without its tag is not a record
   const untagged = canonicalBytes({ parents: [genesis], body: { kind: "output", completion: { stop: "halt", content: [] } }, provenance: "model" })
   assert.equal(decodeBlock(addressOf(untagged), untagged), undefined)
-  const malformed = canonicalBytes({ parents: [], body: { kind: "input", content: [], spawn: "not-an-address" }, provenance: "world" })
+  const malformed = canonicalBytes({ parents: [], body: { kind: "input", content: [], tag: "not-an-address" }, provenance: "world" })
   assert.equal(decodeBlock(addressOf(malformed), malformed), undefined)
   // a result pairs with its call and names its computation
-  const call = tape.append(draftOf({ kind: "output", completion: { stop: "halt", content: [], call: { tool: "spawn", args: {} } }, spawn: genesis }, "model", id))
+  const call = tape.append(draftOf({ kind: "output", completion: { stop: "halt", content: [], call: { tool: "spawn", args: {} } }, tag: genesis }, "model", id))
   const result = resultOf(call, genesis, [{ kind: "text", text: "done" }])
   assert.deepEqual(result.parents, [call, genesis])
   const block = tape.read(tape.append(result))

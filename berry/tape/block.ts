@@ -9,9 +9,13 @@ import { canonicalBytes, isCanonicalAddress, isJsonRecord, addressOf, textOfByte
  * forward-compatibly.
  *
  * THE TAG. Every record of a computation — input, output, result — names
- * the computation it belongs to in `spawn`: the value of the processor's
- * `tag` register (the ASID: stamped, compared for equality, never
- * interpreted by the processor; the monitor reads it as a pid). It is
+ * the computation it belongs to in `tag`: the value of the processor's
+ * `tag` register — the field and the register share one name, as the
+ * memory and the CPU share one address bus (the ASID: stamped, compared
+ * for equality, never interpreted by the processor; the monitor reads it
+ * as a pid; its value is the address of the block that spawned the
+ * computation — the monitor's spawn block, or the genesis block before
+ * a monitor exists). It is
  * mandatory — attribution is never derived from tape order, because the
  * tape has no order to read (M4). It is a typed address and therefore a
  * parent by the closure law.
@@ -60,14 +64,14 @@ export const callsOf = (completion: Completion): readonly Call[] =>
 export type Chunk = Readonly<{ leaf: Hash; size: number }>
 
 export type Body =
-  /** the world spoke — the activation; `spawn` = the computation it is delivered to */
-  | Readonly<{ kind: "input"; content: Content; spawn: Hash }>
+  /** the world spoke — the activation; `tag` = the computation it is delivered to */
+  | Readonly<{ kind: "input"; content: Content; tag: Hash }>
   /** stored data — inert until fetched; extensional, no tag */
   | Readonly<{ kind: "data"; content: Content }>
-  /** the model spoke — the step's record; `spawn` = the computation's tag */
-  | Readonly<{ kind: "output"; completion: Completion; spawn: Hash }>
+  /** the model spoke — the step's record; `tag` = the computation's tag */
+  | Readonly<{ kind: "output"; completion: Completion; tag: Hash }>
   /** a service's answer, paired through `call`; `at` names the answered slot of a bundle (absent = 0) */
-  | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number; spawn: Hash }>
+  | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number; tag: Hash }>
   /** a chunk-tree descriptor: the payload's bytes are the concatenation of its leaves, in order */
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Chunk[] }>
 
@@ -116,11 +120,11 @@ const isChunks = (value: Json | undefined): value is readonly Chunk[] =>
 const wellFormed = (body: { [key: string]: Json }): boolean => {
   switch (body["kind"]) {
     case "input":
-      return isContent(body["content"]) && isCanonicalAddress(body["spawn"])
+      return isContent(body["content"]) && isCanonicalAddress(body["tag"])
     case "data":
       return isContent(body["content"])
     case "output": {
-      if (!isCanonicalAddress(body["spawn"])) return false
+      if (!isCanonicalAddress(body["tag"])) return false
       const completion = body["completion"]
       if (!isJsonRecord(completion)) return false
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
@@ -130,7 +134,7 @@ const wellFormed = (body: { [key: string]: Json }): boolean => {
       return calls === undefined || (Array.isArray(calls) && calls.every((held) => isCall(held)))
     }
     case "result":
-      return isCanonicalAddress(body["call"]) && isContent(body["content"]) && (body["at"] === undefined || typeof body["at"] === "number") && isCanonicalAddress(body["spawn"])
+      return isCanonicalAddress(body["call"]) && isContent(body["content"]) && (body["at"] === undefined || typeof body["at"] === "number") && isCanonicalAddress(body["tag"])
     case "bytes":
       return typeof body["mediaType"] === "string" && typeof body["size"] === "number" && isChunks(body["chunks"])
     default:
@@ -180,7 +184,7 @@ export const leavesOf = (body: Body): readonly Hash[] => (body.kind === "bytes" 
 
 /**
  * THE REFERENTIAL CLOSURE LAW: every typed address a body names is a
- * direct parent — block parts, a result's `call`, the `spawn` tag, a
+ * direct parent — block parts, a result's `call`, the `tag`, a
  * descriptor's leaves — so the graph carries data flow and a closure is a
  * subgraph, and M3 can hold every named thing to stand.
  */
@@ -195,19 +199,19 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
   switch (body.kind) {
     case "input":
       pushContent(body.content)
-      push(body.spawn)
+      push(body.tag)
       break
     case "data":
       pushContent(body.content)
       break
     case "output":
       pushContent(body.completion.content)
-      push(body.spawn)
+      push(body.tag)
       break
     case "result":
       push(body.call)
       pushContent(body.content)
-      push(body.spawn)
+      push(body.tag)
       break
     case "bytes":
       for (const leaf of leavesOf(body)) push(leaf)
@@ -287,17 +291,17 @@ export const draftOf = (body: Body, provenance: Provenance, ...leads: readonly H
  * extends the trace — the call itself for a lone pair, or the bundle's
  * prior pair when `lead` names one; `at` marks the answered slot. One
  * composer, whoever pairs — the step, recovery, or a close. */
-export const resultOf = (call: Hash, spawn: Hash, content: Content, slot?: Readonly<{ at: number; lead: Hash }>): Draft =>
+export const resultOf = (call: Hash, tag: Hash, content: Content, slot?: Readonly<{ at: number; lead: Hash }>): Draft =>
   slot === undefined
-    ? draftOf({ kind: "result", call, content, spawn }, "processor")
-    : draftOf({ kind: "result", call, content, spawn, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
+    ? draftOf({ kind: "result", call, content, tag }, "processor")
+    : draftOf({ kind: "result", call, content, tag, ...(slot.at === 0 ? {} : { at: slot.at }) }, "processor", slot.lead)
 
 /** The machine's own boundary output: an external counter expired — the
  * budget's, the window's, the operator's — standing on the tip it ends and
- * consuming the inputs it answers. One composer; `spawn` tags the cut
+ * consuming the inputs it answers. One composer; `tag` names the cut
  * computation. */
-export const watchdogOf = (content: Content, provenance: Provenance, spawn: Hash, tip: Hash | undefined, consumed: readonly Hash[] = []): Draft =>
-  draftOf({ kind: "output", completion: { stop: "watchdog", content }, spawn }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
+export const watchdogOf = (content: Content, provenance: Provenance, tag: Hash, tip: Hash | undefined, consumed: readonly Hash[] = []): Draft =>
+  draftOf({ kind: "output", completion: { stop: "watchdog", content }, tag }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
 
 /** An address is a function of content alone: a draft's identity assigns
  * before it commits — closures and atomic pairs write themselves ahead of
