@@ -17,6 +17,7 @@ import { ProcessorException } from "../processor/exceptions.ts"
 import { LIMITS } from "../processor/limits.ts"
 import { handlesOf } from "../processor/handles.ts"
 import { createProcessor } from "../processor/processor.ts"
+import { treeOf } from "../tape/tree.ts"
 
 /**
  * The processor's invariants (P§9), witnessed: the window is a deterministic
@@ -140,9 +141,15 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
   assert.match((classes[2] as { content: string }).content, /output_overflow/)
   const head = tape.read(end.head)
   assert.ok(head?.body.kind === "output" && head.body.completion.stop === "halt")
-  // the raw unparseable outputs stand in the log with stop: "trap"
+  // the raw unparseable outputs stand in the log with stop: "trap" — the turn AS SPOKEN, its calls included: the operator
+  // reads what was asked, and the executor's next window shows its own call (a tool_use) beside the refusal that answers it
   const traps = processor.replay(end.head).map((r) => tape.read(r.record)).filter((b) => b?.body.kind === "output" && b.body.completion.stop === "trap")
   assert.equal(traps.length, 3)
+  assert.deepEqual(traps.map((b) => (b?.body.kind === "output" ? callsOf(b.body.completion).map((c) => c.tool) : [])), [["nope"], ["load"], []])
+  assert.deepEqual(traps.map((b) => b?.parents.length), [1, 2, 2]) // a refused turn designates nothing: the chain and the tag (the genesis, one name at first) alone
+  const asked = model.seen[2]!.messages.at(-2)
+  assert.ok(asked?.role === "assistant" && asked.blocks.some((b) => b.type === "tool_use" && b.name === "load")) // the refused call stands in the window…
+  assert.ok(model.seen[2]!.messages.at(-1)?.blocks[0]?.type === "tool_result") // …paired with the trap-record that answers it
 })
 
 const handleIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64})\]/.exec(text)?.[1]
@@ -356,6 +363,49 @@ test("a visible handle the executor WRITES in its words is a designation: the na
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept" }) // …and the report stayed one load away
 })
 
+test("a handle written INSIDE an operand is a designation too — a stored note's text, a child's system: the output carries the edge, the stored note carries the named record as a parent (a tree with prose), so once the base moved past the words a load of the note brings its names back into view; and the child of a call whose system writes a handle can load it", async () => {
+  let report: string | undefined // the stored report's handle, as its pair showed it
+  let notePair: string | undefined // the note's pair — the base moves here: the words that wrote the note leave the window
+  const table = (context: Context, turn: number): Completion => {
+    if (context.system.startsWith("child")) {
+      const handed = /(#[0-9a-f]{12,64})/.exec(context.system)?.[1] // the handle the parent wrote into the system text
+      return toolText(context) === "" ? use("read what I was handed", { tool: "load", args: { handle: handed ?? "#000000000000" } }) : say(toolText(context).includes("the report") ? "child read it" : "child lost it")
+    }
+    if (turn === 1) return use("keep", { tool: "store", args: { text: "the report" } })
+    if (turn === 2) {
+      report = shownIn(toolText(context))
+      return use("note the state", { tool: "store", args: { text: `state: report ${report ?? "#000000000000"} done` } }) // the handle written inside the operand
+    }
+    if (turn === 3) {
+      notePair = handleIn(toolText(context))
+      return use("forget the stretch", { tool: "set_base", args: { handle: notePair ?? "#000000000000" } })
+    }
+    if (turn === 4) return use("try the report directly", { tool: "load", args: { handle: report ?? "#000000000000" } }) // two hops behind the base: out of view
+    if (turn === 5) return use("read the note", { tool: "load", args: { handle: notePair ?? "#000000000000" } }) // the pair is a pointer to the note; the note's names come into view
+    if (turn === 6) return use("the report again", { tool: "load", args: { handle: report ?? "#000000000000" } })
+    if (turn === 7) return use(toolText(context).includes("the report") ? "kept" : "lost", { tool: "call", args: { system: `child — read ${report ?? "#000000000000"} and say what it holds` } })
+    return say(lastUser(context).includes("child read it") ? "kept by both" : "lost")
+  }
+  const { processor, tape, model } = rig(table)
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 16 })
+  const records = processor.replay(end.head).map((r) => tape.read(r.record)!)
+  const reportHash = model.seen[1]!.handles.get(report as string) as Hash
+  // the turn-2 output designated the report through the store's text: an edge of the record
+  const noting = records[1]!
+  assert.ok(noting.body.kind === "output" && noting.parents.includes(reportHash))
+  // the stored note carries the report as a block part — its parent — beside the words: a tree with prose
+  const pair = tape.read(model.seen[2]!.handles.get(notePair as string) as Hash)!
+  assert.ok(pair.body.kind === "result" && pair.body.content[0]?.kind === "block")
+  const note = tape.read((pair.body.content[0] as { block: Hash }).block)!
+  assert.ok(note.body.kind === "data" && note.body.content.length === 2 && note.body.content[0]?.kind === "text" && note.body.content[0].text.startsWith("state:"))
+  assert.deepEqual(note.body.content[1], { kind: "block", block: reportHash })
+  assert.ok(note.parents.includes(reportHash))
+  assert.match(lastUser(model.seen[4] as Context), /invisible_reference/) // turn 4: the report stood two hops behind the base
+  assert.match(toolText(model.seen[5] as Context), /state: report #[0-9a-f]{12} done/) // turn 5: the note read back, its handle live
+  assert.match(toolText(model.seen[6] as Context), /the report/) // turn 6: the report one load away again
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept by both" }) // and the child read it through the system's handle
+})
+
 test("D17 — a closed call narrows the child's permissions: `call { system, tools }` hands the child a subset of the caller's list (its window declares only those; a word outside is unknown_tool), a list that is not a subset is refused, and a call with no list inherits", async () => {
   const handlers: Handlers = { echo, other: () => ({ content: [{ kind: "text", text: "other" }] }) }
   const tools: readonly ToolDefinition[] = [...TOOLS, { name: "other", description: "another world tool", parameters: { type: "object" } }]
@@ -464,5 +514,96 @@ test("D6 — the handle table: a clash of twelve-hex prefixes falls back to the 
   assert.equal(table.get(`#${"ab".repeat(6)}`), a)
   assert.equal(table.get(`#${"ab".repeat(6)}${"1".repeat(52)}`), b)
   assert.equal(new Set(table.values()).size, 2)
+})
+
+test("the base is a cursor into the chain: set_base on a stored value or a tree is refused with the teaching words, set_base on a record of the chain moves the window; and an output's provenance edges are not rendered twice — the window shows the words, not a collapsed line per designated name", async () => {
+  let stored: string | undefined
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("keep", { tool: "store", args: { text: "a value" } })
+    if (turn === 2) {
+      stored = shownIn(toolText(context))
+      return use(`I keep ${stored} in mind`, { tool: "set_base", args: { handle: stored ?? "#000000000000" } }) // a stored value is no cursor
+    }
+    if (turn === 3) {
+      const answering = context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
+      return use("move on", { tool: "set_base", args: { handle: handleIn(answering) ?? "#000000000000" } }) // the input I am answering
+    }
+    return say("done")
+  }
+  const { processor, tape, model } = rig(table)
+  const genesis = processor.genesis(sys("sys"))
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 8 })
+  assert.match(lastUser(model.seen[2] as Context), /parse_failure.*not a record of your chain/)
+  assert.equal(end.base, input) // the second set_base moved the cursor onto the input
+  // the turn-2 output designated the stored value in its words: the edge stands on the record, but the window renders the words alone
+  const cited = tape.read(processor.replay(end.head)[1]!.record)!
+  assert.ok(cited.body.kind === "output" && cited.body.completion.content.some((part) => part.kind === "block"))
+  const shown = model.seen[2]!.messages.find((m) => m.role === "assistant" && m.blocks.some((b) => b.type === "text" && b.text.includes("in mind")))
+  assert.ok(shown !== undefined)
+  assert.doesNotMatch((shown.blocks[0] as { text: string }).text, /\[#[0-9a-f]{12} data/) // no collapsed line for the designated name
+})
+
+test("an empty turn is a trap, never a silent stop: a halt with no words and no call is answered by a trap-record the model sees, and the run goes on; a halt with words ends it", async () => {
+  const { processor, model, tape } = rig((_, turn) => (turn === 1 ? { stop: "halt", content: [] } : turn === 2 ? { stop: "halt", content: [{ kind: "text", text: "   " }] } : say("here I am")))
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 6 })
+  assert.equal(model.calls, 3)
+  assert.match(lastUser(model.seen[1] as Context), /parse_failure.*empty turn/)
+  assert.match(lastUser(model.seen[2] as Context), /empty turn/) // blank words are no words either
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "here I am" })
+})
+
+test("a pair that names one record is a pointer to it: a load of the store's pair reads the stored words, a load of the tree's pair with a path walks the tree; a result with words reads as itself", async () => {
+  let pair: string | undefined
+  let treePair: string | undefined
+  const handlers: Handlers = {
+    tree: ({ args, handles }) => {
+      const entries = Object.fromEntries(Object.entries((args as { tree: Record<string, string> }).tree).map(([name, handle]) => [name, handles.get(handle) as Hash]))
+      const draft = treeOf(entries)
+      return { content: [{ kind: "block", block: idOf(draft) }], appends: [draft] }
+    },
+  }
+  const tools: readonly ToolDefinition[] = [{ name: "tree", description: "compose a tree", parameters: { type: "object" } }]
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("keep", { tool: "store", args: { text: "the stored words" } })
+    if (turn === 2) {
+      pair = handleIn(toolText(context)) // the PAIR's handle — the column the model saw
+      return use("read the pair", { tool: "load", args: { handle: pair ?? "#000000000000" } })
+    }
+    if (turn === 3) return use("shelve", { tool: "tree", args: { tree: { "note.md": shownIn(toolText(context)) ?? pair ?? "#000000000000" } } })
+    if (turn === 4) {
+      treePair = handleIn(toolText(context))
+      return use("walk from the pair", { tool: "load", args: { handle: treePair ?? "#000000000000", path: "note.md" } })
+    }
+    return say(toolText(context).includes("the stored words") ? "read" : "lost")
+  }
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const model = scripted(table)
+  const processor = createProcessor({ tape, ref: memoryRef(), model, tools })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers, budget: 8 })
+  assert.match(toolText(model.seen[2] as Context), /the stored words/) // the pair read as its value
+  assert.match(toolText(model.seen[4] as Context), /the stored words/) // the path walked from the tree behind its pair
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "read" })
+})
+
+test("the echo of the column in the words: a bracketed `[#…]` that names nothing visible leaves the record; a bracketed handle that IS visible stays as a citation (and an edge); a name in place of a handle is refused with the teaching words", async () => {
+  let stored: string | undefined
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("keep", { tool: "store", args: { text: "kept" } })
+    if (turn === 2) {
+      stored = shownIn(toolText(context))
+      return use(`loading:[#ad4eb29bfb07] see [${stored ?? "#000000000000"}] there [#0123456789ab]`, { tool: "load", args: { handle: "disk" } })
+    }
+    return say("done")
+  }
+  const { processor, tape, model } = rig(table)
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 6 })
+  const cited = tape.read(processor.replay(end.head)[1]!.record)!
+  assert.ok(cited.body.kind === "output")
+  const words = cited.body.completion.content.find((part) => part.kind === "text")
+  assert.ok(words?.kind === "text")
+  assert.equal(words.text, `loading:see [${stored}] there `) // the two echoes left; the visible citation stayed
+  assert.ok(cited.body.completion.content.some((part) => part.kind === "block")) // and it is an edge
+  assert.match(lastUser(model.seen[2] as Context), /parse_failure.*must be a handle.*#<12 hex>.*"disk".*disk's handle/)
 })
 

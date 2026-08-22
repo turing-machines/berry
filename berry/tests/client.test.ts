@@ -330,7 +330,7 @@ test("a typed block reference matching an inline address is not rendered twice",
   ])
 })
 
-test("an ambiguous bracketed prefix remains text while its typed targets remain explicit links", () => {
+test("an ambiguous bracketed prefix remains text — and an output's edges draw only where its words cite them, never as a chip row after the text", () => {
   const one = `sha256:ab12cd34${"1".repeat(56)}`
   const two = `sha256:ab12cd34${"2".repeat(56)}`
   const items = buildFeed(
@@ -347,9 +347,38 @@ test("an ambiguous bracketed prefix remains text while its typed targets remain 
     ]),
   )
   assert.ok(items[0]?.kind === "bubble")
-  assert.deepEqual(items[0].segments, [
-    { kind: "text", text: "evidence [ab12cd34]" },
-    { kind: "address", address: one, notation: "ab12cd341111" },
-    { kind: "address", address: two, notation: "ab12cd342222" },
-  ])
+  assert.deepEqual(items[0].segments, [{ kind: "text", text: "evidence [ab12cd34]" }])
+})
+
+test("a result with no card to land on is a card of its own — the trap-record's error as the title, its words as the body, tone bad; a trap output that kept its call gets the call's card and the trap-record lands on it", () => {
+  const nothingAsked = buildFeed(
+    pageOf([
+      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "on to q4" }] } } },
+      { id: "res1", parents: ["out1"], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "json", value: { error: "parse_failure" } }, { kind: "text", text: "parse_failure: an empty turn" }] } },
+    ]),
+  )
+  assert.deepEqual(nothingAsked.map((item) => item.kind), ["bubble", "card"])
+  const card = nothingAsked[1]
+  assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
+  const refusedCall = buildFeed(
+    pageOf([
+      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { handle: "#5ebd40dc7de5" } } } } },
+      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { error: "invisible_reference" } }, { kind: "text", text: "invisible_reference: #5ebd40dc7de5 names nothing in the window" }] } },
+    ]),
+  )
+  assert.deepEqual(refusedCall.map((item) => item.kind), ["bubble", "card"])
+  const loadCard = refusedCall[1]
+  assert.ok(loadCard?.kind === "card" && loadCard.title === "load" && loadCard.tone === "bad" && /→ .*names nothing/s.test(loadCard.body))
+})
+
+test("a pair's block part writes its handle on the card — the name the machine answered a store or a load with, never the thing", () => {
+  const stored = `sha256:${"b".repeat(64)}`
+  const items = buildFeed(
+    pageOf([
+      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { text: "a note" } } } } },
+      { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }] } },
+    ]),
+  )
+  const card = items[0]
+  assert.ok(card?.kind === "card" && card.tone === "ok" && card.body.endsWith(`→ #${"b".repeat(12)}`))
 })

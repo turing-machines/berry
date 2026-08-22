@@ -85,8 +85,13 @@ export const faultOf = (fault: string, detail: Readonly<{ [key: string]: Json }>
   content: [{ kind: "json", value: { fault, ...detail } }],
 })
 
-/** An error's words, whatever was thrown — for the `observed` of a fault. */
-export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+/** An error's words, whatever was thrown — for the `observed` of a fault;
+ * a wrapped cause follows in parentheses (a fetch that "failed" names the
+ * socket's own word: a reset, a refused connect, an unknown host). */
+export const messageOf = (error: unknown): string => {
+  if (!(error instanceof Error)) return String(error)
+  return error.cause === undefined ? error.message : `${error.message} (${messageOf(error.cause)})`
+}
 
 /** The operands as a record — a tolerant reader: anything but a record is
  * no operands. */

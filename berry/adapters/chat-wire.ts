@@ -101,6 +101,15 @@ export const wireTools = (tools: readonly ToolDefinition[]): readonly Json[] =>
 const COLUMN = /^\[#[0-9a-f]{12}\](?:\r?\n|[ \t])?/i
 const COLUMN_PREFIX = /^\[#?[0-9a-f]{0,12}\]?$/i
 const COLUMN_CHARS = 15
+/** THE WORDS BEGIN AT THEIR FIRST CHARACTER: leading whitespace is no
+ * word — the blank lines a provider leaves where a think wrapper was cut,
+ * a model's opening newline — and neither is a mimicked column. The same
+ * law at the payload's reader, after every provider scrub: a reasoning
+ * model that opens with a think wrapper puts its mimicked column past
+ * byte zero, where the stream fold cannot see it; a model that mimics the
+ * column writes one, two, three — whitespace and columns at the start,
+ * in any order, all die. */
+const COLUMNS_AT_START = /^(?:\s+|\[#[0-9a-f]{12}\])+/i
 
 /**
  * THE STREAM FOLD: the dialect's chunks into the ONE payload shape
@@ -110,47 +119,115 @@ const COLUMN_CHARS = 15
  * watch as it arrives (the transient; the record is what the fold
  * assembled — never what was watched). Reasoning is aliveness, never
  * content: its running size reaches the watch, and it never enters the
- * payload. A delta field nobody consumed is counted by name and handed
- * back, so the caller can warn at the end — a silently vanished channel
- * is the same lie as a silent empty success.
+ * payload — whether the provider sends it as a `reasoning` field or LEAKS
+ * it into the content inside a think wrapper (`<think>…</think>`,
+ * `<mm:think>…`, a dangling closing tag whose opening half the provider
+ * stripped): the wrapper and what it holds are reasoning here too, so
+ * neither the watch nor the record ever sees them, and the handle
+ * column is read at the start of the WORDS — after any wrapper. A delta
+ * field nobody consumed is counted by name and handed back, so the
+ * caller can warn at the end — a silently vanished channel is the same
+ * lie as a silent empty success.
  */
 export const foldStream = async (
   chunks: AsyncIterable<Json>,
   listener?: Listener,
 ): Promise<Readonly<{ payload: Json; unconsumed: Readonly<{ [field: string]: number }> }>> => {
   let content = ""
-  let textPrefix: "candidate" | "separator" | "content" = "candidate"
+  let reasoning = 0
+  // the think wrapper's state: inside it, bytes are reasoning until the closing tag
+  let thinking = false
   let textBuffer = ""
-  const appendText = (value: string, final = false): void => {
-    textBuffer += value
+  // the column gate's state at the start of the words
+  let textPrefix: "candidate" | "separator" | "content" = "candidate"
+  let gateBuffer = ""
+  const OPEN = /<([a-z]+:)?think>/i
+  const CLOSE = /<\/([a-z]+:)?think>/i
+  const DANGLING = /^\s*<\/([a-z]+:)?think>/i
+  /** the tail that may still grow into a think tag, held back until the next delta */
+  const heldTag = (text: string): number => {
+    const at = text.lastIndexOf("<")
+    if (at < 0 || text.length - at > 12) return 0
+    return /^<\/?(?:[a-z]+:?)?(?:t(?:h(?:i(?:n(?:k)?)?)?)?)?$/i.test(text.slice(at)) ? text.length - at : 0
+  }
+  const thought = (chars: number): void => {
+    if (chars <= 0) return
+    reasoning += chars
+    listener?.({ kind: "reasoning", chars: reasoning })
+  }
+  /** words through the column gate onto the watch and into the payload */
+  const speak = (piece: string, final: boolean): void => {
+    gateBuffer += piece
     if (textPrefix === "candidate") {
-      if (!final && textBuffer.length < COLUMN_CHARS && COLUMN_PREFIX.test(textBuffer)) return
-      const column = COLUMN.exec(textBuffer)
+      gateBuffer = gateBuffer.replace(/^\s+/, "") // the words begin at their first character: leading whitespace is no word
+      if (!final && (gateBuffer === "" || (gateBuffer.length < COLUMN_CHARS && COLUMN_PREFIX.test(gateBuffer)))) return // nothing yet, or a column still forming: hold
+      const column = COLUMN.exec(gateBuffer)
       if (column !== null && column[0].length === COLUMN_CHARS) {
-        textBuffer = textBuffer.slice(COLUMN_CHARS)
+        gateBuffer = gateBuffer.slice(COLUMN_CHARS)
         textPrefix = "separator"
       } else if (column !== null) {
-        textBuffer = textBuffer.slice(column[0].length)
-        textPrefix = "content"
+        gateBuffer = gateBuffer.slice(column[0].length)
+        textPrefix = "candidate" // a column died: the words begin after it, where another echo may stand — the gate reads again
+        speak("", final)
+        return
       } else {
         textPrefix = "content"
       }
     }
     if (textPrefix === "separator") {
-      if (!final && (textBuffer === "" || textBuffer === "\r")) return
-      textBuffer = textBuffer.replace(/^(?:\r?\n|[ \t])/, "")
-      textPrefix = "content"
+      if (!final && (gateBuffer === "" || gateBuffer === "\r")) return
+      gateBuffer = gateBuffer.replace(/^(?:\r?\n|[ \t])/, "")
+      textPrefix = "candidate" // the words begin after the column's separator, where another echo may stand — the gate reads again
+      speak("", final)
+      return
     }
-    if (textPrefix === "content" && textBuffer !== "") {
-      content += textBuffer
-      listener?.({ kind: "delta", text: textBuffer })
-      textBuffer = ""
+    if (textPrefix === "content" && gateBuffer !== "") {
+      content += gateBuffer
+      listener?.({ kind: "delta", text: gateBuffer })
+      gateBuffer = ""
+    }
+  }
+  const appendText = (value: string, final = false): void => {
+    textBuffer += value
+    for (;;) {
+      if (thinking) {
+        const close = CLOSE.exec(textBuffer)
+        if (close !== null) {
+          thought(close.index)
+          textBuffer = textBuffer.slice(close.index + close[0].length)
+          thinking = false
+          if (content === "") textPrefix = "candidate" // the words begin after the wrapper: the column is read there
+          continue
+        }
+        const keep = final ? 0 : heldTag(textBuffer)
+        thought(textBuffer.length - keep)
+        textBuffer = textBuffer.slice(textBuffer.length - keep)
+        return
+      }
+      if (content === "" && gateBuffer === "") {
+        const dangling = DANGLING.exec(textBuffer)
+        if (dangling !== null) {
+          textBuffer = textBuffer.slice(dangling[0].length)
+          continue
+        }
+      }
+      const open = OPEN.exec(textBuffer)
+      if (open !== null) {
+        speak(textBuffer.slice(0, open.index), true) // the words before the wrapper are whole
+        textBuffer = textBuffer.slice(open.index + open[0].length)
+        thinking = true
+        continue
+      }
+      const keep = final ? 0 : heldTag(textBuffer)
+      const ready = textBuffer.slice(0, textBuffer.length - keep)
+      textBuffer = textBuffer.slice(textBuffer.length - keep)
+      if (ready !== "" || final) speak(ready, final && keep === 0)
+      return
     }
   }
   const calls = new Map<number, { id?: string; name: string; arguments: string }>()
   let finish: Json = null
   let usage: Json | undefined
-  let reasoning = 0
   const unconsumed: { [field: string]: number } = {}
   for await (const chunk of chunks) {
     const root = isJsonRecord(chunk) ? chunk : {}
@@ -175,10 +252,7 @@ export const foldStream = async (
           calls.set(index, slot)
         }
       } else if (field === "reasoning" || field === "reasoning_content") {
-        if (typeof value === "string") {
-          reasoning += value.length
-          listener?.({ kind: "reasoning", chars: reasoning })
-        }
+        if (typeof value === "string") thought(value.length)
       } else if (field !== "reasoning_details") {
         unconsumed[field] = (unconsumed[field] ?? 0) + 1
       }
@@ -212,7 +286,8 @@ export const readCompletion = (payload: Json): Completion => {
   const held = isJsonRecord(choice) ? choice : {}
   const message = isJsonRecord(held["message"]) ? held["message"] : {}
 
-  const content: { kind: "text"; text: string }[] = typeof message["content"] === "string" && message["content"] !== "" ? [{ kind: "text", text: message["content"] }] : []
+  const spoken = typeof message["content"] === "string" ? message["content"].replace(COLUMNS_AT_START, "") : ""
+  const content: { kind: "text"; text: string }[] = spoken === "" ? [] : [{ kind: "text", text: spoken }]
 
   const reason = held["finish_reason"]
   if (reason === "length") return { stop: "trap", content: [{ kind: "json", value: { fault: "max_tokens" } }, ...content] }

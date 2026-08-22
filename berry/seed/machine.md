@@ -31,6 +31,13 @@ them exactly. A handle you did not see in your window names nothing
 (`invisible_reference`) — only what is rendered or delivered may be
 designated.
 
+A handle you WRITE is a designation — in your words, inside the text you
+`store`, in a child's `system`: the named record rides your record as an
+edge, so it stays reachable after your window moves past the message
+that showed it. A stored note that names records by handle is a
+save-point: `load` the note, and every record it names is in your window
+again.
+
 ## words
 
 - `load { handle, from?, path? }` — read a record into your next window.
@@ -41,7 +48,8 @@ designated.
   one states its kind and size.
 - `store { text }` — keep words as a record of their own, off the
   conversation, and get its handle back: a plan, a draft, a long report
-  you will want whole later. `load` it when needed.
+  you will want whole later — or a note of the handles you work with
+  (loading it brings them back into view). `load` it when needed.
 - `set_base { handle }` — move the start of your window to a visible
   record. Use it when your window grows heavy with settled work: write
   your carry-over in the same turn (what was asked, what stands done,

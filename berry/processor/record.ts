@@ -1,5 +1,5 @@
-import type { Content, Draft } from "../tape/block.ts"
-import { completionOf, draftOf } from "../tape/block.ts"
+import type { Completion, Content, Draft } from "../tape/block.ts"
+import { callsOf, completionOf, draftOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
 import type { Parsed } from "./parse.ts"
 
@@ -24,6 +24,9 @@ export const recordOf = (parsed: Parsed, registers: Registers, stop: "halt" | "t
 }
 
 /** The unparseable output, recorded as the trap it is (stop: "trap") —
- * the raw text stands in the log; the trap-record that follows it names
- * the class. */
-export const trapOutputOf = (content: Content, registers: Registers): Draft => recordOf({ content, calls: [], refs: [] }, registers, "trap")
+ * the turn AS SPOKEN stands in the log, words and calls alike (the record
+ * is what the executor said, never what the step admitted of it; the
+ * operator reads what was asked, the executor sees its own call beside
+ * the refusal); it designates nothing — no edge of a refused turn — and
+ * the trap-record that follows it names the class. */
+export const trapOutputOf = (completion: Completion, registers: Registers): Draft => recordOf({ content: completion.content, calls: callsOf(completion), refs: [] }, registers, "trap")

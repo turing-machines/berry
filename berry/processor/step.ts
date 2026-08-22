@@ -70,7 +70,7 @@ export const step = async (deps: Deps, registers: Registers, signal?: AbortSigna
   }
   if (parsed instanceof ProcessorException) {
     // the output stands in the log as the trap it is; the trap-record names the class (D9)
-    const raw = deps.tape.append(trapOutputOf(completion.content, registers))
+    const raw = deps.tape.append(trapOutputOf(completion, registers))
     const trap = deps.tape.append(trapRecord(raw, registers, parsed.code, parsed.message))
     return { registers: commit(registers, trap), record: raw, context, parsed }
   }

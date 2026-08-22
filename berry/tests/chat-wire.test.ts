@@ -51,3 +51,64 @@ test("the stream fold assembles the one payload and strips a streamed handle col
   assert.deepEqual(readCompletion(payload), { stop: "halt", content: [{ kind: "text", text: "hello" }], call: { tool: "date", args: {} } })
   assert.deepEqual(wireTools([{ name: "date", description: "d", parameters: { type: "object" } }]), [{ type: "function", function: { name: "date", description: "d", parameters: { type: "object" } } }])
 })
+
+test("the echo of the column dies at the payload's reader too: a mimicked `[#…]` column — one or several — at the start of the words is not the model's words, wherever a provider's wrapper put it", () => {
+  const one = readCompletion({ choices: [{ message: { content: "[#4b73ec7e1ee1] enough — on to the next" }, finish_reason: "stop" }] })
+  assert.deepEqual(one, { stop: "halt", content: [{ kind: "text", text: "enough — on to the next" }] })
+  const three = readCompletion({ choices: [{ message: { content: "[#01ac6ed43d6c] [#ad1a96e08ba0]\n[#cd9e7f5e7c8b] strange" }, finish_reason: "stop" }] })
+  assert.deepEqual(three, { stop: "halt", content: [{ kind: "text", text: "strange" }] })
+  const cited = readCompletion({ choices: [{ message: { content: "see [#01ac6ed43d6c] for the report" }, finish_reason: "stop" }] }) // a citation inside the words stands
+  assert.deepEqual(cited.content, [{ kind: "text", text: "see [#01ac6ed43d6c] for the report" }])
+  const empty = readCompletion({ choices: [{ message: { content: "[#01ac6ed43d6c] " }, finish_reason: "stop" }] })
+  assert.deepEqual(empty, { stop: "halt", content: [] }) // nothing but the echo: an empty turn (the processor traps it)
+})
+
+test("the stream fold keeps a leaked think wrapper out of the words: the wrapper and what it holds are reasoning (the volume reaches the watch), a dangling closing tag dies, a wrapper mid-sentence dies, and the mimicked column after a wrapper dies like the one at byte zero", async () => {
+  const stream = (...pieces: string[]): AsyncIterable<Json> => (async function* () { for (const text of pieces) yield { choices: [{ delta: { content: text } }] } })()
+  const heard: string[] = []
+  let volume = 0
+  const watch = (event: { kind: string; text?: string; chars?: number }): void => {
+    if (event.kind === "delta") heard.push(event.text as string)
+    if (event.kind === "reasoning") volume = event.chars as number
+  }
+  const wrapped = await foldStream(stream("<mm:think>let me see", " … more thought</mm:th", "ink>[#abcdefabcdef] hello", " world"), watch as never)
+  assert.equal(heard.join(""), "hello world")
+  assert.ok(volume > 20)
+  assert.deepEqual(readCompletion(wrapped.payload), { stop: "halt", content: [{ kind: "text", text: "hello world" }] })
+  heard.length = 0
+  const dangling = await foldStream(stream("</mm:think>[#abcdefabcdef] ", "hi there"), watch as never)
+  assert.equal(heard.join(""), "hi there")
+  assert.deepEqual(readCompletion(dangling.payload).content, [{ kind: "text", text: "hi there" }])
+  heard.length = 0
+  const mid = await foldStream(stream("a thought: <think>hmm</think> b", "<c>"), watch as never)
+  assert.equal(heard.join(""), "a thought:  b<c>") // a real tag stays; only the wrapper dies
+  assert.deepEqual(readCompletion(mid.payload).content, [{ kind: "text", text: "a thought:  b<c>" }])
+  heard.length = 0
+  const open = await foldStream(stream("words <mm:think>and then only thinking to the end"), watch as never)
+  assert.equal(heard.join(""), "words ")
+  assert.deepEqual(readCompletion(open.payload).content, [{ kind: "text", text: "words " }])
+})
+
+
+test("the words begin at their first character: leading whitespace — the blank lines a cut wrapper leaves, an opening newline — is no word, and a mimicked column behind it dies; columns repeated through the stream die one after another; the payload's reader agrees", async () => {
+  const stream = (...pieces: string[]): AsyncIterable<Json> => (async function* () { for (const text of pieces) yield { choices: [{ delta: { content: text } }] } })()
+  const heard: string[] = []
+  const watch = (event: { kind: string; text?: string }): void => void (event.kind === "delta" && heard.push(event.text as string))
+  const cut = await foldStream(stream("<think>x</think>\n\n[#abcdefabcdef] hello"), watch as never)
+  assert.equal(heard.join(""), "hello")
+  assert.deepEqual(readCompletion(cut.payload).content, [{ kind: "text", text: "hello" }])
+  heard.length = 0
+  const opening = await foldStream(stream("\n", "\nplain words"), watch as never)
+  assert.equal(heard.join(""), "plain words")
+  assert.deepEqual(readCompletion(opening.payload).content, [{ kind: "text", text: "plain words" }])
+  heard.length = 0
+  const three = await foldStream(stream("[#01ac6ed43d6c] [#ad1a96e08b", "a0]\n[#cd9e7f5e7c8b] strange"), watch as never)
+  assert.equal(heard.join(""), "strange")
+  heard.length = 0
+  const blank = await foldStream(stream("  ", "\n"), watch as never)
+  assert.deepEqual(heard, [])
+  assert.deepEqual(readCompletion(blank.payload).content, []) // nothing but whitespace: an empty turn (the processor traps it)
+  assert.deepEqual(readCompletion({ choices: [{ message: { content: "\n\n[#01ac6ed43d6c] words" }, finish_reason: "stop" }] }).content, [{ kind: "text", text: "words" }])
+  assert.deepEqual(readCompletion({ choices: [{ message: { content: "\n  hi" }, finish_reason: "stop" }] }).content, [{ kind: "text", text: "hi" }])
+  assert.deepEqual(readCompletion({ choices: [{ message: { content: "mid [#01ac6ed43d6c] cite" }, finish_reason: "stop" }] }).content, [{ kind: "text", text: "mid [#01ac6ed43d6c] cite" }]) // a citation inside the words stands
+})

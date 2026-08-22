@@ -18,12 +18,18 @@ window small.
    unchanged child keeps its address). Write the three handles — queue,
    results, the name you finished — in your words every turn: a handle
    you write stays reachable after your window moves.
-4. Move the window: after each item, `set_base { handle }` on the input
-   you are answering. Your last words (with the three handles) stay in
-   view; the finished item's text leaves it; the tape keeps everything.
+4. Move the window: after each item, write the three handles in your
+   words and, in the same turn, `set_base { handle }` on the last result
+   you received — the message just above your words; its handle heads
+   it. Your words stay in view; the finished item's text leaves it; the
+   tape keeps everything. (`set_base` on the input you are answering keeps
+   the whole stretch since it in view — right for a short task, too much
+   for a long one.)
 5. Finish by reference: compose the final answer as one record (`store`),
    cite it by handle, and end with a short summary. Whoever asked loads
    the record; you never re-print the parts.
 
 If the machine restarts mid-work, your last words name the queue and
-the results: `load` them and continue from the next name.
+the results: `load` them and continue from the next name. A state note
+you `store` (queue, results, what stands done, by handle) is a
+save-point: load it and every handle it names is in your window again.

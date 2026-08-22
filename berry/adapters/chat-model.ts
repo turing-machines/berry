@@ -22,32 +22,6 @@ const log = logOf("wire")
  * library's opinion of it.
  */
 
-/** The openrouter row's own quirk, dying in its own row: some
- * OpenRouter-served reasoning models (minimax) leak thinking wrappers into
- * content — a matched <think>/<mm:think> block, a dangling closing tag at
- * the start (its opening half stripped upstream), or a dangling opening
- * tag with reasoning to the end. None of it is content; nor is the outer
- * whitespace the excision leaves — including the bare leading newlines an
- * upstream strip leaves when the whole block was already cut. */
-const stripReasoningTags = (text: string): string =>
-  text
-    .replace(/<([a-z]+:)?think>[\s\S]*?<\/([a-z]+:)?think>/gi, "")
-    .replace(/^\s*<\/([a-z]+:)?think>/i, "")
-    .replace(/<([a-z]+:)?think>[\s\S]*$/i, "")
-    .trim()
-
-/** The quirk applied where the choice's content lives; everything else
- * passes to the one reader untouched. */
-const stripped = (payload: Json): Json => {
-  const held = payload as { choices?: { message?: { content?: unknown } }[] }
-  const spoken = held.choices?.[0]?.message?.content
-  if (typeof spoken !== "string") return payload
-  const content = stripReasoningTags(spoken)
-  const message = held.choices?.[0]?.message as { content?: unknown }
-  message.content = content === "" ? null : content
-  return payload
-}
-
 /** The model's timeout: a hung request becomes an error the loop's
  * carrier road owns — the SDK's own retries are disabled, one owner of
  * retry policy. */
@@ -59,14 +33,16 @@ const TIMEOUT_MS = 240_000
 const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
 
 /** The dialect table: everything one protocol writes differently from
- * another — the default endpoint, this endpoint's own output-cap word,
- * and the provider's own noise scrub. One row per catalog protocol; a
- * second statement of any difference would let the models drift. */
-const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; scrub?: (payload: Json) => Json }> }> = {
+ * another — the default endpoint and this endpoint's own output-cap word
+ * (a provider's noise — a think wrapper leaked into content — dies at the
+ * stream fold, the one reader of the raw text, for every row). One row
+ * per catalog protocol; a second statement of any difference would let
+ * the models drift. */
+const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string }> }> = {
   // this endpoint caps output with max_completion_tokens; a baseUrl models
   // any OpenAI-compatible server (vLLM, ollama) on the same row
   openai: { cap: "max_completion_tokens" },
-  openrouter: { baseUrl: "https://openrouter.ai/api/v1", cap: "max_tokens", scrub: stripped },
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", cap: "max_tokens" },
 }
 
 export type ChatModelOptions = Readonly<{
@@ -133,7 +109,7 @@ export class ChatModel implements Model {
         ms: Date.now() - started,
         ...(usage === undefined ? {} : { prompt: usage.prompt_tokens, completion: usage.completion_tokens }),
       })
-      return readCompletion(dialect.scrub === undefined ? payload : dialect.scrub(payload))
+      return readCompletion(payload)
     } catch (error) {
       options.listener?.({ kind: "abort" })
       log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })

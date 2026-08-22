@@ -5,11 +5,12 @@ import type { HandlerOutcome } from "../processor/tools.ts"
 import { MemoryBlobStore } from "../adapters/memory-storage.ts"
 import { webFetch } from "../adapters/web-fetch.ts"
 
-/** The fetch adapter's answers, witnessed: a textual page within the
- * ceiling arrives as the fact and the page's words (a text part — words
- * in the window, never a string inside the json); a larger or binary page
- * rides the leaf store as a descriptor named by a block part, its first
- * characters as `head`; the wire's refusal is the one fault envelope. */
+/** The fetch adapter's answers, witnessed: a page arrives as the fact,
+ * its WORDS (an HTML page with its markup taken off — a text part, words
+ * in the window, never a string inside the json) and the handle of its
+ * own bytes, always stored as a descriptor; a page whose words pass the
+ * ceiling, or a binary one, gives `head` — its first characters — beside
+ * the handle; the wire's refusal is the one fault envelope. */
 
 const fetcher =
   (body: Uint8Array | string, type: string, status = 200): typeof globalThis.fetch =>
@@ -21,19 +22,23 @@ const run = (fetch: typeof globalThis.fetch, inlineLimit = 1000): Promise<Handle
   return Promise.resolve(handler({ read: () => undefined, registers: { head: "" as Hash, base: "" as Hash, tag: "" as Hash, frame: undefined }, handles: new Map(), args: { url: "https://example.test/page" }, call: "sha256:0" as Hash }))
 }
 
-test("a textual page within the ceiling: the fact as json, the page as a text part", async () => {
-  const { content } = await run(fetcher("<html>hello</html>", "text/html; charset=utf-8"))
-  assert.equal(content.length, 2)
-  assert.ok(content[0]?.kind === "json" && (content[0].value as { status: number; size: number }).status === 200 && (content[0].value as { size: number }).size === 18)
-  assert.deepEqual(content[1], { kind: "text", text: "<html>hello</html>" })
+test("a textual page within the ceiling: the fact as json, the page's words as a text part (markup taken off), its own bytes as a descriptor named beside", async () => {
+  const { content, appends } = await run(fetcher("<html><head><style>p{}</style><script>x()</script></head><body><h1>Title</h1><p>hello &amp; <b>welcome</b></p><!-- note --></body></html>", "text/html; charset=utf-8"))
+  assert.equal(content.length, 3)
+  assert.ok(content[0]?.kind === "json" && (content[0].value as { status: number }).status === 200)
+  assert.deepEqual(content[1], { kind: "text", text: "Title\nhello & welcome" })
+  assert.ok(content[2]?.kind === "block" && appends?.[0]?.body.kind === "bytes" && appends[0].body.mediaType === "text/html; charset=utf-8") // the bytes stand whole
+  const plain = await run(fetcher("just words", "text/plain"))
+  assert.deepEqual(plain.content[1], { kind: "text", text: "just words" })
 })
 
-test("a page over the ceiling, or a binary one, rides the leaf store: a descriptor named by a block part, `head` the readable first characters", async () => {
+test("a page whose words pass the ceiling, or a binary one: `head` — the readable first characters — beside the descriptor's handle", async () => {
   const big = await run(fetcher("x".repeat(5000), "text/plain; charset=utf-8"), 1000)
   assert.equal(big.content.length, 2)
   assert.ok(big.content[0]?.kind === "json" && (big.content[0].value as { head: string }).head === "x".repeat(400))
   assert.ok(big.content[1]?.kind === "block" && big.appends?.[0]?.body.kind === "bytes" && big.appends[0].body.size === 5000)
   const png = await run(fetcher(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png"))
+  assert.equal(png.content.length, 2)
   assert.ok(png.content[1]?.kind === "block" && png.appends?.[0]?.body.kind === "bytes" && png.appends[0].body.mediaType === "image/png")
 })
 

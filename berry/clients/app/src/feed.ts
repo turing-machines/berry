@@ -76,13 +76,14 @@ const recordOfContent = (content: WireContent): Readonly<{ [key: string]: unknow
  * key — enough to tell two peers apart, never the whole 72 characters. */
 export const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)
 
-/** A content's words alone: text speaks, json writes itself, a block
- * part says nothing here — the card is work chrome, and a result's
- * typed parts draw only where the model's own document writes them. */
+/** A content's words: text speaks, json writes itself, a block part
+ * writes its HANDLE — the name the machine answered (a stored note's, a
+ * loaded record's), never the thing: the card is work chrome, and a
+ * result's typed parts draw only where the model's own document writes
+ * them. */
+const handleOf = (address: string): string => `#${address.replace(/^sha256:/, "").slice(0, 12)}`
 const wordsOf = (content: WireContent): string =>
-  content
-    .flatMap((part) => (part.kind === "text" ? [part.text] : part.kind === "json" ? [proseOfJson(part.value)] : []))
-    .join("\n")
+  content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : handleOf(part.block))).join("\n")
 
 /** Markdown image or link over an address or a `disk/…` path, or a
  * bare address — the notations a text-only wire can put a picture into
@@ -102,9 +103,12 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha25
  * names the stored file the /file endpoint serves as it is now (a live
  * model wrote ![frame](disk/workspace/frame_01.png) and the paths
  * were true — the mechanism grew onto the prior's road). */
-/** Bracketed address notation: eight digest hex is the floor; a full
- * `sha256:` address is the durable form. */
-const BRACKETED_ADDRESS = /\[((?:sha256:)?[0-9a-fA-F]{8,64})\]/g
+/** The address notations the model writes: the window's HANDLE `#<12 hex>`
+ * (the machine's own spelling of a visible record), the bracketed short
+ * address of the earlier vocabulary, and a full `sha256:` address. Any of
+ * them draws as a link when a typed part of the same record names the
+ * target — the edge is the promise, the notation only points. */
+const BRACKETED_ADDRESS = /\[((?:sha256:)?[0-9a-fA-F]{8,64})\]|#([0-9a-f]{12}(?:[0-9a-f]{52})?)\b/g
 const ADDRESS_COLUMN_ECHO = /^\[#?[0-9a-fA-F]{12}\](?:\r?\n|[ \t])?/
 const withoutAddressColumnEcho = (text: string): string => text.replace(ADDRESS_COLUMN_ECHO, "")
 
@@ -122,11 +126,11 @@ const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTa
     let at = 0
     for (const match of held.matchAll(BRACKETED_ADDRESS)) {
       const before = held.slice(at, match.index)
-      const notation = (match[1] as string).toLowerCase()
-      const address = targetOfNotation(notation, typedTargets)
+      const written = ((match[1] ?? match[2]) as string).toLowerCase()
+      const address = targetOfNotation(written, typedTargets)
       if (address === undefined) continue
       if (before !== "") out.push({ kind: "text", text: before })
-      out.push({ kind: "address", address, notation })
+      out.push({ kind: "address", address, notation: match[1] === undefined ? `#${written}` : written })
       at = match.index + match[0].length
     }
     const tail = held.slice(at)
@@ -148,21 +152,15 @@ const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTa
   return out
 }
 
-/** A content's segments in source order: prose splits around its drawn
- * addresses, a typed block part IS a media segment where it stands. */
+/** An OUTPUT's segments in source order: prose splits around its drawn
+ * addresses, a served typed part IS a media segment where it stands. The
+ * record's other block parts are its provenance edges — the names its
+ * words and calls designated, already written where they were designated
+ * — so they draw only where the words cite them (a link over the written
+ * handle), never as a row of chips after the text. */
 const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const typedTargets = [...new Set(content.flatMap((part) => (part.kind === "block" ? [part.block] : [])))]
-  const inlineTargets = new Set<string>()
-  for (const part of content) {
-    if (part.kind !== "text") continue
-    for (const match of withoutAddressColumnEcho(part.text).matchAll(BRACKETED_ADDRESS)) {
-      const notation = match[1]
-      if (notation === undefined) continue
-      const target = targetOfNotation(notation, typedTargets)
-      if (target !== undefined) inlineTargets.add(target)
-    }
-  }
   const drawn = new Set<string>()
   for (const part of content) {
     if (part.kind === "text") out.push(...textSegments(part.text, served, typedTargets))
@@ -172,21 +170,19 @@ const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>): 
       if (media !== undefined && !drawn.has(media)) {
         drawn.add(media)
         out.push({ kind: "media", block: media })
-        continue
-      }
-      if (!inlineTargets.has(part.block) && !drawn.has(part.block)) {
-        drawn.add(part.block)
-        out.push({ kind: "address", address: part.block, notation: part.block.replace(/^sha256:/, "").slice(0, 12) })
       }
     }
   }
   return out
 }
 
+/** The refusal a result leads with: a world tool's `{ fault }` or the
+ * processor's trap-record `{ error }` — one reading, the card turns bad. */
 const faultOf = (content: WireContent): string | undefined => {
   for (const part of content) {
     if (part.kind !== "json") continue
-    const code = recordOf(part.value)?.["fault"]
+    const record = recordOf(part.value)
+    const code = record?.["fault"] ?? record?.["error"]
     if (typeof code === "string") return code
   }
   return undefined
@@ -369,7 +365,10 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           }
         }
       } else {
-        out.push({ kind: "chip", id: block.id, context, label: fault === undefined ? "result" : `result · ${fault}` })
+        // a result with no card to land on — the answer to a turn that asked nothing (a trap-record answering an
+        // empty turn, a refused stop), or a pair whose call stands outside the page — is a card of its own: its
+        // refusal as the title, its words as the body; a bare label would hide what the machine said
+        out.push({ kind: "card", id: block.id, context, title: fault ?? "result", body: answer, tone: fault === undefined ? "ok" : "bad" })
       }
       const entered = boundaries[block.id]
       if (entered !== undefined) current = keyOf(entered) // a result boundary speaks for the blocks after it

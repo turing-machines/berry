@@ -8,6 +8,7 @@ import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
 import { isHandle } from "./handles.ts"
+import { designatedIn } from "./parse.ts"
 import type { Context } from "./compile.ts"
 import type { Handlers, ToolDefinition } from "./tools.ts"
 import { CALL, LOAD, SET_BASE, STORE, argsOf, operandOf } from "./tools.ts"
@@ -91,12 +92,38 @@ export const CALL_TOOL: ToolDefinition = {
 }
 export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_BASE_TOOL, CALL_TOOL]
 
+/** Whether a name stands on the chain behind a head — the spine along parents[0]. */
+const onChain = (read: Deps["tape"]["read"], head: Hash, name: Hash): boolean => {
+  let at: Hash | undefined = head
+  while (at !== undefined) {
+    if (at === name) return true
+    at = read(at)?.parents[0]
+  }
+  return false
+}
+
+/** A PAIR THAT NAMES ONE RECORD IS A POINTER TO IT: the answer of store,
+ * tree or load is a result whose content is that one block part (a json
+ * of metadata beside at most), and the executor keeps the PAIR's handle —
+ * the column it saw — where it means the value. A load of such a pair
+ * reads the record it names (one hop of the harness, as a path is), so
+ * `load { handle: <the pair> }` shows the stored words, and `load { handle:
+ * <the tree's pair>, path }` walks the tree. Any other result — words, a
+ * fact, a fault — is read as itself. */
+const valueOf = (read: Deps["tape"]["read"], name: Hash): Hash => {
+  const block = read(name)
+  if (block?.body.kind !== "result") return name
+  const parts = block.body.content
+  const named = parts.filter((part) => part.kind === "block")
+  return named.length === 1 && named[0]?.kind === "block" && parts.every((part) => part.kind !== "text") ? named[0].block : name
+}
+
 /** A handle operand's name: parse admitted the call, so every handle in its
  * operands stands in the table (the one gate of the visible set) — here only
  * the shape is read. */
 const handleArg = (call: Call, key: string, handles: Context["handles"]): Hash => {
   const value = operandOf(call.args, key)
-  if (!isHandle(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be a handle`)
+  if (!isHandle(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be a handle — the #<12 hex> written at the start of a message, inside a result or in a collapsed line; copy it exactly (a name like "${String(value ?? "").slice(0, 24)}" is not one). Your disk's handle stands under your declaration.`)
   return handles.get(value) as Hash
 }
 
@@ -152,16 +179,21 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
         }
         if (call.tool === SET_BASE) {
           const target = handleArg(call, "handle", result.context.handles)
+          // the base is the window's cursor INTO THE CHAIN: a record on the spine behind the head (an input, an output, a
+          // result); a stored value or a tree is no cursor — the range base..head would drop nothing
+          if (!onChain(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "handle")} is not a record of your chain — the base is an input, an output or a result you can see; to drop a finished stretch from view, set the base to the last input you are answering`)
           move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: target }])), base: target })
           continue
         }
         if (call.tool === LOAD) {
-          const root = handleArg(call, "handle", result.context.handles) // a visible name stands: the table holds nothing the tape lacks (M3)
+          const root = valueOf(deps.tape.read, handleArg(call, "handle", result.context.handles)) // a visible name stands: the table holds nothing the tape lacks (M3); a pair reads as its value
           const path = operandOf(call.args, "path")
           // a path walks the tape's tree form from the visible root (tape/tree.ts); the name it answers is delivered like
           // any loaded name — verified by the tape's read — and a path that names nothing is refused
-          const target = path === undefined ? root : walk(deps.tape.read, root, path)
-          if (target === undefined) throw new ProcessorException("invisible_reference", `${path} names nothing under ${operandOf(call.args, "handle")}`)
+          const walked = path === undefined ? root : walk(deps.tape.read, root, path)
+          if (walked === undefined) throw new ProcessorException("invisible_reference", `${path} names nothing under ${operandOf(call.args, "handle")}`)
+          const target = valueOf(deps.tape.read, walked) // a path that lands on a pair reads the record the pair names
+
           const asked = argsOf(call.args)["from"]
           const from = typeof asked === "number" && asked > 0 ? Math.floor(asked) : 0 // the zipper's focus: the window reads the slice
           const slice = { ...(from === 0 ? {} : { from }), ...(path === undefined ? {} : { path }) }
@@ -169,10 +201,14 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           continue
         }
         if (call.tool === STORE) {
-          // APPEND of a data block under the model's hand: the value stands off the chain, the pair names it by handle
+          // APPEND of a data block under the model's hand: the value stands off the chain, the pair names it by handle.
+          // THE NOTE IS A SAVE-POINT: the handles written in the stored text are its designations — typed block parts of
+          // the stored record, its parents by the closure law (a tree with prose) — so a load of the note, however far
+          // the base has moved, brings every record it names back into the visible set
           const text = operandOf(call.args, "text")
           if (text === undefined) throw new ProcessorException("parse_failure", "store: text must be a string")
-          const stored = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text }] }, "model"))
+          const named = designatedIn(text, result.context.handles).map((block): Content[number] => ({ kind: "block", block }))
+          const stored = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text }, ...named] }, "model"))
           move(commit(registers, pair([{ kind: "block", block: stored }])))
           continue
         }

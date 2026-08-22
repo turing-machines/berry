@@ -103,6 +103,7 @@ const readableOf = (block: Block, store: Store, spell: Spell): string => {
 /** The zipper: the focus `from`..`from + zipper` of a text and, when more
  * remains, the tail that names the next focus — `load { handle, from }`. */
 const zipperOf = (text: string, handle: string, from: number, limits: Limits): string => {
+  if (from > 0 && from >= text.length) return `…(the record has ${text.length} characters; from ${from} is past its end)`
   const at = Math.max(0, Math.min(from, text.length))
   const end = Math.min(text.length, at + limits.zipper)
   const focus = text.slice(at, end)
@@ -136,7 +137,9 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
   const body = block.body
   if (body.kind === "input") return { role: "user", blocks: [{ type: "text", text: headed(block, textOf(body.content, read, spell), limits, spell) }] }
   if (body.kind === "output") {
-    const text = textOf(body.completion.content, read, spell)
+    // the record's block parts are the names its words and calls designated — provenance edges (record.ts), already
+    // written where they were designated; rendering them again would teach the executor to copy collapsed lines
+    const text = textOf(body.completion.content.filter((part) => part.kind !== "block"), read, spell)
     const uses = callsOf(body.completion).map((call, at): MessageBlock => ({ type: "tool_use", id: `${spell(block.id)}:${at}`, name: call.tool, input: call.args }))
     return { role: "assistant", blocks: [{ type: "text", text: headed(block, text, limits, spell) }, ...uses] }
   }
@@ -189,9 +192,13 @@ const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: read
 export const compile = (store: Store, registers: Registers, tools: readonly ToolDefinition[], limits: Limits): Context => {
   const { read } = store
   const records = range(read, [registers.base], [registers.head])
-  // THE VISIBLE SET: names(R); the system block's names; every rendered record and its parents; the names inside every block the window expands
+  // THE VISIBLE SET: names(R); the names the system text renders — the parents of the block whose content it is: the tag block at
+  // the top, and under a frame the call record, whose `system` operand is the child's text (the handles the caller wrote into it
+  // ride the call record as edges, so the caller hands the child records by writing their handles); every rendered record and
+  // its parents; the names inside every block the window expands
   const visible = new Set<Hash>(namesOf(registers))
   for (const parent of read(registers.tag)?.parents ?? []) visible.add(parent)
+  for (const parent of (registers.frame === undefined ? undefined : read(registers.frame))?.parents ?? []) visible.add(parent)
   for (const block of records) {
     visible.add(block.id)
     for (const parent of block.parents) visible.add(parent)

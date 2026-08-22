@@ -22,14 +22,40 @@ const textOr = (bytes: Uint8Array): string | undefined => {
 /** The readable head of a payload: its first characters, decoded leniently. */
 const clipChars = (bytes: Uint8Array, chars: number): string => new TextDecoder().decode(bytes.subarray(0, chars * 4)).slice(0, chars)
 
+/** THE WORDS OF A PAGE: an HTML page's text with its markup taken off —
+ * scripts, styles, comments and tags gone, block ends as line breaks, the
+ * common entities decoded, whitespace folded. A deterministic reading
+ * aid for the model's eyes; the page's OWN bytes stand beside it as the
+ * descriptor for a program to take whole. Any other textual type is its
+ * words already. */
+const wordsOf = (text: string, mediaType: string): string =>
+  /html/.test(mediaType.split(";")[0] ?? "")
+    ? text
+        .replace(/<(script|style|noscript|template)[\s\S]*?<\/\1>/gi, " ")
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .replace(/<\/(p|div|li|ul|ol|h[1-6]|tr|td|th|section|article|header|footer|blockquote|pre|table|dd|dt)>/gi, "\n")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\s*\n\s*/g, "\n")
+        .trim()
+    : text
+
 /**
- * The URL fetch adapter: one GET as a user tool. The answer is the
- * page's OWN bytes — no extraction, no rendering: refinement is a
- * program's business (run). A declared-textual body within the inline
- * ceiling is context material; anything larger, binary, or not UTF-8
- * rides the leaf store, the descriptor wearing the media type the SERVER
- * declared (content-type — a declaration, never a sniff), named in the
- * result by a block part (the descriptor stands before the pair that names it).
+ * The URL fetch adapter: one GET as a user tool. The answer is the fact
+ * (url, status, media type, size), the page's WORDS for the model's eyes
+ * (an HTML page with its markup taken off, within the inline ceiling;
+ * past it, the readable first characters as `head`), and the page's OWN
+ * bytes — always — as a descriptor on the leaf store, the media type the
+ * SERVER declared (content-type — a declaration, never a sniff), named in
+ * the result by a block part (the descriptor stands before the pair that
+ * names it): a program takes the bytes whole, the model reads the words.
  * A non-2xx status is a FACT beside its body, never a fault — the model
  * judges; only a wire that refused or outlived the budget faults.
  */
@@ -37,7 +63,7 @@ const clipChars = (bytes: Uint8Array, chars: number): string => new TextDecoder(
  * code, never the partition (the workspace is content, writable by programs). */
 export const WEB_FETCH_TOOL: ToolDefinition = {
   "name": "web-fetch",
-  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering. The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling follows as the page's text (a long one in slices — load the result with `from` to read on); anything larger or binary is stored on the tape and the result carries its handle beside `head`, the readable first characters (load the handle to read it). The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
+  "description": "Fetch one URL with a GET. The result is { url, status, mediaType, size } followed by the page's WORDS (an HTML page with its markup taken off; a long page in slices — load the result with `from` to read on; a very long one gives `head`, its first characters) and the handle of the page's own bytes stored on the tape (load that handle for the raw page). The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -95,17 +121,16 @@ export const webFetch = (
       mediaType,
       size: payload.length,
     }
-    if (isTextual(mediaType) && payload.length <= deps.inlineLimit) {
-      // declared text in a non-UTF-8 charset: the leaf store keeps it whole
-      const text = textOr(payload)
-      // the fact as json, the page's words as a TEXT part beside it — read as words in the window (the zipper slices them), never as an escaped string inside the json
-      if (text !== undefined) return { content: [{ kind: "json", value: fact }, { kind: "text", text }] }
-    }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
-    // the stored payload: its descriptor stands before the pair, named in the pair by handle (a block part)
+    // the page's own bytes: the descriptor stands before the pair, named in the pair by handle (a block part)
     const descriptor = await descriptorOf(deps.bytes, [payload], mediaType, "world")
+    const named = { kind: "block" as const, block: idOf(descriptor) }
+    // the words for the model's eyes: declared text that decodes as UTF-8 (a non-UTF-8 charset reads only as bytes)
+    const text = isTextual(mediaType) ? textOr(payload) : undefined
+    const words = text === undefined ? undefined : wordsOf(text, mediaType)
+    if (words !== undefined && words.length <= deps.inlineLimit) return { content: [{ kind: "json", value: fact }, { kind: "text", text: words }, named], appends: [descriptor] }
     return {
-      content: [{ kind: "json", value: { ...fact, head: clipChars(payload, 400) } }, { kind: "block", block: idOf(descriptor) }],
+      content: [{ kind: "json", value: { ...fact, head: words === undefined ? clipChars(payload, 400) : words.slice(0, 400) } }, named],
       appends: [descriptor],
     }
   }

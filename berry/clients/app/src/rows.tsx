@@ -139,7 +139,7 @@ export const FeedRow = ({
                     style={styles.addressLink}
                     {...(onOpenRecord === undefined ? {} : { onPress: () => onOpenRecord(part.address), accessibilityRole: "link" as const })}
                   >
-                    [{part.notation.replace(/^sha256:/, "")}]
+                    {part.notation.startsWith("#") ? part.notation : `[${part.notation.replace(/^sha256:/, "")}]`}
                   </Text>
                 ),
               )}
