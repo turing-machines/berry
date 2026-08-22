@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import type { Model, Listener } from "./model/model.ts"
+import type { Listener } from "./model/model.ts"
 import { readCatalog } from "./model/catalog.ts"
 import { assembleModel } from "./adapters/assemble.ts"
 import { FileBlobStore, FileMedium, FileRef } from "./adapters/file-storage.ts"
@@ -39,12 +40,32 @@ export type MachineOptions = Readonly<{
 
 export type Machine = Readonly<{
   tape: WatchableTape
-  ref: FileRef
-  model: Model
   processor: Processor
   port: Port
   missing: readonly Readonly<{ tool: string; hint: string }>[]
 }>
+
+/** The genesis system text as a flag or the environment states it: the
+ * words themselves, or `@path` — a file read once, at genesis. */
+export const systemTextOf = (written: string | undefined): string | undefined =>
+  written === undefined ? undefined : written.startsWith("@") ? readFileSync(written.slice(1), "utf8") : written
+
+/** The knobs the environment sets, read ONCE for every composition root
+ * (the endpoint, the console): BERRY_DIR (default `.berry` under the repo
+ * root), BERRY_MODEL, BERRY_BUDGET, BERRY_HTTP_MS, BERRY_INLINE_LIMIT,
+ * BERRY_SYSTEM (the text, or @path). A root overrides what its flags name. */
+export const optionsOfEnv = (env: Readonly<{ [key: string]: string | undefined }>, root: string): Pick<MachineOptions, "dir" | "modelName" | "budget" | "httpMs" | "inlineLimit" | "env" | "system"> => {
+  const system = systemTextOf(env["BERRY_SYSTEM"])
+  return {
+    dir: env["BERRY_DIR"] ?? join(root, ".berry"),
+    modelName: env["BERRY_MODEL"] ?? "gpt-4o-mini",
+    budget: Number(env["BERRY_BUDGET"] ?? 64),
+    httpMs: Number(env["BERRY_HTTP_MS"] ?? 30_000),
+    inlineLimit: Number(env["BERRY_INLINE_LIMIT"] ?? 65536),
+    env,
+    ...(system === undefined ? {} : { system }),
+  }
+}
 
 export const openMachine = (options: MachineOptions): Machine => {
   const catalog = readCatalog(join(import.meta.dirname, "catalog", "models.yaml"))
@@ -62,13 +83,11 @@ export const openMachine = (options: MachineOptions): Machine => {
   const processor = createProcessor({ tape, ref, model, tools })
   const port = new Port({
     processor,
-    tape,
-    ref,
     handlers,
     budget: options.budget,
     clock: hostClock,
     ...(options.system === undefined ? {} : { system: options.system }),
     ...(options.onFault === undefined ? {} : { onFault: options.onFault }),
   })
-  return { tape, ref, model, processor, port, missing: searchable ? [] : [{ tool: WEB_SEARCH_TOOL.name, hint: "SERPER_API_KEY is not in the environment" }] }
+  return { tape, processor, port, missing: searchable ? [] : [{ tool: WEB_SEARCH_TOOL.name, hint: "SERPER_API_KEY is not in the environment" }] }
 }

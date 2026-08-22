@@ -1,9 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
-import type { Tape } from "../tape/tape.ts"
 import type { Processor } from "../processor/processor.ts"
-import type { RefStore } from "../processor/ref.ts"
 import type { Registers } from "../processor/registers.ts"
 import { commit } from "../processor/registers.ts"
 import type { Handlers } from "../processor/tools.ts"
@@ -34,9 +32,8 @@ export const DEFAULT_SYSTEM = [
 ].join("\n")
 
 export type PortDeps = Readonly<{
+  /** the one computation's processor — its tape and its durable root are read through it */
   processor: Processor
-  tape: Tape
-  ref: RefStore
   handlers: Handlers
   budget: number
   /** the genesis system text — read once, at genesis (a restored machine keeps its own) */
@@ -55,9 +52,9 @@ export class Port {
 
   constructor(deps: PortDeps) {
     this.#deps = deps
-    const root = deps.ref.read()
+    const root = deps.processor.ref.read()
     this.#registers = root === undefined ? deps.processor.genesis(deps.system ?? DEFAULT_SYSTEM) : deps.processor.restore(root)
-    if (root === undefined) deps.ref.write(this.#registers.head)
+    if (root === undefined) deps.processor.ref.write(this.#registers.head)
   }
 
   get registers(): Registers {
@@ -74,11 +71,10 @@ export class Port {
     return this.#running === undefined && this.#inbox.length === 0 ? Promise.resolve() : new Promise((done) => this.#idle.push(done))
   }
 
-  /** Deliver an input — the write is the activation; authorship rides in
-   * provenance (the local world, or an external machine's words). */
-  deliver(content: Content, author: "world" | "process" = "world"): void {
+  /** Deliver the local world's input — the write is the activation. */
+  deliver(content: Content): void {
     const stamped = timestamped(content, this.#deps.clock)
-    this.#inbox.push((head) => draftOf({ kind: "input", content: stamped, tag: this.#registers.tag }, author, head))
+    this.#inbox.push((head) => draftOf({ kind: "input", content: stamped, tag: this.#registers.tag }, "world", head))
     if (this.#running === undefined) void this.#drain()
   }
 
@@ -96,8 +92,8 @@ export class Port {
       const controller = new AbortController()
       this.#running = controller
       try {
-        for (const compose of this.#inbox.splice(0)) this.#registers = commit(this.#registers, this.#deps.tape.append(compose(this.#registers.head)))
-        this.#deps.ref.write(this.#registers.head) // the words stand before the run: a power loss keeps them
+        for (const compose of this.#inbox.splice(0)) this.#registers = commit(this.#registers, this.#deps.processor.deps.tape.append(compose(this.#registers.head)))
+        this.#deps.processor.ref.write(this.#registers.head) // the words stand before the run: a power loss keeps them
         this.#registers = await this.#deps.processor.run(this.#registers, {
           handlers: this.#deps.handlers,
           budget: this.#deps.budget,

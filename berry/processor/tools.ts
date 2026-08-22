@@ -17,6 +17,15 @@ import type { Handles } from "./handles.ts"
  */
 export type ToolDefinition = Readonly<{ name: ToolName; description: string; parameters: Json }>
 
+/** The names of the processor's own words — the ISA's memory pair (LOAD,
+ * STORE), the cursor (SET_BASE) and the closed call (CALL); their
+ * definitions stand where they are served (loop.ts), and every reader of a
+ * recorded call (compile, restore) names them from here. */
+export const LOAD = "load"
+export const STORE = "store"
+export const SET_BASE = "set_base"
+export const CALL = "call"
+
 /**
  * THE HANDLER ABI — how a tool outside the processor answers a call. A
  * handler READS and RETURNS; the loop appends (W: the step is the one
@@ -65,10 +74,8 @@ export const messageOf = (error: unknown): string => (error instanceof Error ? e
  * no operands. */
 export const argsOf = (args: Json): Readonly<{ [key: string]: Json }> => (isJsonRecord(args) ? args : {})
 
-/** One string operand by key — and a BARE STRING is the operand itself
- * (`load "#…"`, `web-search "words"`): the model's shorthand, read once here. */
+/** One string operand by key, or nothing. */
 export const operandOf = (args: Json, key: string): string | undefined => {
-  if (typeof args === "string") return args
   const held = argsOf(args)[key]
   return typeof held === "string" ? held : undefined
 }

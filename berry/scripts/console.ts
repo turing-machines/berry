@@ -1,5 +1,4 @@
 import { createInterface } from "node:readline"
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { loadDotEnv } from "../infra/env.ts"
 import { flagOf } from "../infra/cli.ts"
@@ -7,7 +6,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import { callsOf, contentOfBody } from "../tape/block.ts"
 import { handleOf } from "../processor/handles.ts"
-import { openMachine } from "../machine.ts"
+import { openMachine, optionsOfEnv, systemTextOf } from "../machine.ts"
 
 /**
  * THE CONSOLE — the operator's terminal over one machine: the same
@@ -23,11 +22,15 @@ import { openMachine } from "../machine.ts"
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
 const args = process.argv.slice(2)
-const dir = flagOf(args, "--dir") ?? process.env["BERRY_DIR"] ?? join(import.meta.dirname, "..", ".berry")
-const modelName = flagOf(args, "--model") ?? process.env["BERRY_MODEL"] ?? "gpt-4o-mini"
-const budget = Number(flagOf(args, "--budget") ?? process.env["BERRY_BUDGET"] ?? 32)
-const systemArg = flagOf(args, "--system") ?? process.env["BERRY_SYSTEM"]
-const system = systemArg === undefined ? undefined : systemArg.startsWith("@") ? readFileSync(systemArg.slice(1), "utf8") : systemArg
+const fromEnv = optionsOfEnv(process.env, join(import.meta.dirname, ".."))
+const system = systemTextOf(flagOf(args, "--system")) ?? fromEnv.system
+const options = {
+  ...fromEnv,
+  dir: flagOf(args, "--dir") ?? fromEnv.dir,
+  modelName: flagOf(args, "--model") ?? fromEnv.modelName,
+  budget: Number(flagOf(args, "--budget") ?? fromEnv.budget),
+  ...(system === undefined ? {} : { system }),
+}
 
 const dim = (text: string): string => (process.stderr.isTTY ? `\x1b[2m${text}\x1b[0m` : text)
 const note = (text: string): void => void process.stderr.write(`${dim(text)}\n`)
@@ -35,12 +38,7 @@ const note = (text: string): void => void process.stderr.write(`${dim(text)}\n`)
 // the model's words stream to stdout as they form; the record follows on the tape
 let spoke = false
 const machine = openMachine({
-  dir,
-  modelName,
-  budget,
-  httpMs: Number(process.env["BERRY_HTTP_MS"] ?? 30_000),
-  inlineLimit: Number(process.env["BERRY_INLINE_LIMIT"] ?? 65536),
-  env: process.env,
+  ...options,
   listener: (event) => {
     if (event.kind === "delta") {
       process.stdout.write(event.text)
@@ -51,7 +49,6 @@ const machine = openMachine({
     }
   },
   onFault: (error) => note(`fault: ${error instanceof Error ? error.message : String(error)}`),
-  ...(system === undefined ? {} : { system }),
 })
 for (const held of machine.missing) note(`tool ${held.tool} not declared: ${held.hint}`)
 const { tape, processor, port } = machine
@@ -76,7 +73,7 @@ tape.watch((hash: Hash) => {
   const block = tape.read(hash)
   if (block !== undefined) note(`  ${lineOf(block)}`)
 })
-note(`machine ${handleOf(port.registers.tag)} at ${handleOf(port.registers.head)} — ${modelName}, ${dir}`)
+note(`machine ${handleOf(port.registers.tag)} at ${handleOf(port.registers.head)} — ${options.modelName}, ${options.dir}`)
 note(`tools: ${processor.deps.tools.map((tool) => tool.name).join(", ")}`)
 
 const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "> " })

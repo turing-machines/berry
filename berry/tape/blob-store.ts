@@ -81,6 +81,6 @@ export const descriptorOf = async (
 
 /** The payload of a descriptor, leaf by leaf, in order — the one reader;
  * a whole payload is concatBytes([...payloadOf(...)]). */
-export function* payloadOf(blobs: BlobStore, body: Extract<Body, { kind: "bytes" }>): Iterable<Uint8Array> {
+export function* payloadOf(blobs: Pick<BlobStore, "read">, body: Extract<Body, { kind: "bytes" }>): Iterable<Uint8Array> {
   for (const chunk of body.chunks) yield blobs.read(chunk.leaf)
 }

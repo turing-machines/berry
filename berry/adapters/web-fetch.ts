@@ -1,4 +1,5 @@
 import type { Json } from "../tape/hash.ts"
+import { textOfBytes } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
@@ -9,10 +10,10 @@ import { logOf } from "../infra/log.ts"
 
 const log = logOf("wire")
 
-/** The payload's words, if it IS words: a strict UTF-8 decode, or nothing. */
+/** The payload's words, if it IS words: the tape's strict UTF-8 decode, or nothing. */
 const textOr = (bytes: Uint8Array): string | undefined => {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    return textOfBytes(bytes)
   } catch {
     return undefined
   }
@@ -21,15 +22,14 @@ const textOr = (bytes: Uint8Array): string | undefined => {
 /** The readable head of a payload: its first characters, decoded leniently. */
 const clipChars = (bytes: Uint8Array, chars: number): string => new TextDecoder().decode(bytes.subarray(0, chars * 4)).slice(0, chars)
 
-
 /**
  * The URL fetch adapter: one GET as a user tool. The answer is the
  * page's OWN bytes — no extraction, no rendering: refinement is a
  * program's business (run). A declared-textual body within the inline
  * ceiling is context material; anything larger, binary, or not UTF-8
- * rides the blob store, the descriptor wearing the media type the SERVER
- * declared (content-type — a declaration, never a sniff), its address
- * written in the result as a string (the result commits before the appends).
+ * rides the leaf store, the descriptor wearing the media type the SERVER
+ * declared (content-type — a declaration, never a sniff), named in the
+ * result by a block part (the descriptor stands before the pair that names it).
  * A non-2xx status is a FACT beside its body, never a fault — the model
  * judges; only a wire that refused or outlived the budget faults.
  */

@@ -1,6 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import { callsOf, contentOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
+import { SET_BASE } from "./tools.ts"
 
 /**
  * The register file (P§6): the only mutable state of the processor, and
@@ -57,7 +58,7 @@ export const registersOf = (read: BlockReader, head: Hash): Registers => {
         const call = read(result.body.call)
         if (call === undefined || call.body.kind !== "output") continue
         const use = callsOf(call.body.completion)[result.body.at ?? 0]
-        if (use?.tool !== "set_base") continue
+        if (use?.tool !== SET_BASE) continue
         const target = contentOfBody(result.body).find((part) => part.kind === "block")
         if (target?.kind === "block") base = target.block
       }

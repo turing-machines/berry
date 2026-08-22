@@ -1,5 +1,5 @@
 import type { Content, Draft } from "../tape/block.ts"
-import { draftOf } from "../tape/block.ts"
+import { completionOf, draftOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
 import type { Parsed } from "./parse.ts"
 
@@ -16,10 +16,8 @@ import type { Parsed } from "./parse.ts"
  */
 export const recordOf = (parsed: Parsed, registers: Registers, stop: "halt" | "trap" = "halt"): Draft => {
   const content: Content = [...parsed.content, ...parsed.refs.map((block): Content[number] => ({ kind: "block", block }))]
-  const completion =
-    parsed.calls.length === 0 ? { stop, content } : parsed.calls.length === 1 ? { stop, content, call: parsed.calls[0]! } : { stop, content, calls: parsed.calls }
   return draftOf(
-    { kind: "output", completion, tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) },
+    { kind: "output", completion: completionOf(stop, content, parsed.calls), tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) },
     "model",
     registers.head,
   )

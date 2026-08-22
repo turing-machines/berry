@@ -156,11 +156,6 @@ export const recordsOfBundle = (text: string): readonly WireDraft[] => {
     .map((line) => JSON.parse(line) as WireDraft)
 }
 
-/** The mail a relay holds for one machine (§8, the symmetric link): each
- * message a bundle on the blob store, left by a known key — the recipient
- * pulls the bundle by its descriptor and streams it into its own endpoint. */
-export type MailPage = Readonly<{ to: string; mail: readonly Readonly<{ id: string; from: string; bundle: string; size: number }>[] }>
-
 /** The blob endpoint's receipt: the payload's leaves stand on the blob
  * store, the descriptor on the tape — reference the descriptor from an input. */
 export type BlobReceipt = Readonly<{ descriptor: string; mediaType: string; size: number }>
@@ -170,9 +165,7 @@ export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string
 /** THE STREAM ENDPOINT (GET /stream, server-sent events): the cycle in
  * flight, watched — the pass's start (the request on the wire, no token
  * yet), the model's words as they form, the volume of its reasoning while
- * no words come, the stream's end or cut, and the loop's word when a pass
- * could not run (a carrier backoff, an interrupt). Provisional by
- * definition: a reader draws it and REPLACES it with the record the tape
+ * no words come, the stream's end or cut. Provisional by definition: a reader draws it and REPLACES it with the record the tape
  * notification brings; nothing of it is truth — what the tape sees (the
  * queue, a trap under its running handlers) the page carries. `turn` is
  * the chain's tip the cycle stands on — absent on an empty chain. */
@@ -182,7 +175,6 @@ export type WireStreamEvent =
   | Readonly<{ kind: "reasoning"; turn?: string; chars: number }>
   | Readonly<{ kind: "done"; turn?: string }>
   | Readonly<{ kind: "abort"; turn?: string }>
-  | Readonly<{ kind: "fault"; turn?: string; fault: string; detail: Readonly<{ [key: string]: WireJson }> }>
 
 /** Notifications carry no payload data — a tape notification says "the tape moved,
  * re-read your endpoints"; the heartbeat proves the wire lives. */

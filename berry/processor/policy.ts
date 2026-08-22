@@ -1,4 +1,3 @@
-import type { CompilePolicy } from "./compile.ts"
 import type { ExceptionPolicy } from "./exceptions.ts"
 
 /**
@@ -11,11 +10,11 @@ import type { ExceptionPolicy } from "./exceptions.ts"
  * D2  block limits — limits.ts (constants)
  * D3/D6 handles — prefix table (handles.ts), names are atoms to the executor
  * D4  replay from the record only; no seeds
- * D5  window: base cursor + handles (links); oldest-first collapse; the
- *     suffix window is forbidden (T11)
+ * D5  window: base cursor + handles (links); oldest-first collapse (the
+ *     one truncation, compile.ts); the suffix window is forbidden (T11)
  * D8  one record per step; parents[0] = the previous head; tag mandatory
- * D9  unrecognized output → stop: "trap" + trap-record; the oracle asked
- *     twice more before infer_failed
+ * D9  unrecognized output → stop: "trap" + trap-record (step.ts); the
+ *     oracle asked `inferRetries` more times before infer_failed
  * D10 frames = call records (no second node); `frame` register = a link
  * D11 the nonce source is the world's — the monitor's spawn takes it; a closed call needs none
  * D13 one writer per head
@@ -23,9 +22,6 @@ import type { ExceptionPolicy } from "./exceptions.ts"
  * D16 own reads trusted (the tape verifies anyway); imports verified at the port
  * D17 the step's tool definitions are its permissions; a call outside them is a trap
  */
-export type Policy = Readonly<{ compile: CompilePolicy; exceptions: ExceptionPolicy }>
+export type Policy = Readonly<{ exceptions: ExceptionPolicy }>
 
-export const POLICY: Policy = {
-  compile: { truncation: "collapse-oldest" },
-  exceptions: { unrecognized: "trap-record", inferRetries: 2 },
-}
+export const POLICY: Policy = { exceptions: { inferRetries: 2 } }

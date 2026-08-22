@@ -67,6 +67,12 @@ export type Completion = Readonly<{
 export const callsOf = (completion: Completion): readonly Call[] =>
   completion.calls ?? (completion.call === undefined ? [] : [completion.call])
 
+/** The one writer of the notation — arity one writes `call`, arity above
+ * one writes `calls`, none writes neither; whoever composes a completion
+ * (the step's record, the wire's reader) spells it here. */
+export const completionOf = (stop: Completion["stop"], content: Content, calls: readonly Call[]): Completion =>
+  calls.length === 0 ? { stop, content } : calls.length === 1 ? { stop, content, call: calls[0] as Call } : { stop, content, calls }
+
 /** One leaf of a chunk tree: its address and its length in bytes. */
 export type Chunk = Readonly<{ leaf: Hash; size: number }>
 

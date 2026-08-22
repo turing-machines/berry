@@ -1,5 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
-import type { Call, Draft } from "../tape/block.ts"
+import type { Call, Content, Draft } from "../tape/block.ts"
 import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
 import { commit, registersOf } from "./registers.ts"
@@ -9,7 +9,7 @@ import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
 import { isHandle } from "./handles.ts"
 import type { Context } from "./compile.ts"
 import type { Handlers, ToolDefinition } from "./tools.ts"
-import { argsOf, operandOf } from "./tools.ts"
+import { CALL, LOAD, SET_BASE, STORE, argsOf, operandOf } from "./tools.ts"
 
 /**
  * THE LOOP (P§6): run = unfold step. Dispatch after each step: calls are
@@ -43,11 +43,6 @@ export type RunOptions = Readonly<{
   inbox?: () => readonly ((head: Hash) => Draft)[]
   onCommit?: (registers: Registers) => void
 }>
-
-export const LOAD = "load"
-export const STORE = "store"
-export const SET_BASE = "set_base"
-export const CALL = "call"
 
 /** The processor's own words, declared where they are served: the four
  * definitions every composition's list carries unless a monitor narrows it
@@ -87,12 +82,13 @@ export const CALL_TOOL: ToolDefinition = {
 }
 export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_BASE_TOOL, CALL_TOOL]
 
+/** A handle operand's name: parse admitted the call, so every handle in its
+ * operands stands in the table (the one gate of the visible set) — here only
+ * the shape is read. */
 const handleArg = (call: Call, key: string, handles: Context["handles"]): Hash => {
   const value = operandOf(call.args, key)
   if (!isHandle(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be a handle`)
-  const hash = handles.get(value)
-  if (hash === undefined) throw new ProcessorException("invisible_reference", `${value} names nothing in the window`)
-  return hash
+  return handles.get(value) as Hash
 }
 
 export const run = async (deps: Deps, start: Registers, options: RunOptions): Promise<Registers> => {
@@ -128,6 +124,8 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
     }
     for (const [at, call] of calls.entries()) {
       const slot = at === 0 ? undefined : { at, lead: registers.head }
+      /** the pair of this call: a result record on the chain, by the pairing law (tape/block.ts resultOf) */
+      const pair = (content: Content): Hash => deps.tape.append(resultOf(result.record, registers.tag, content, slot))
       try {
         if (call.tool === CALL) {
           if (calls.length !== 1) throw new ProcessorException("parse_failure", "a closed call stands alone in its step")
@@ -139,15 +137,14 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
         }
         if (call.tool === SET_BASE) {
           const target = handleArg(call, "handle", result.context.handles)
-          const answer = deps.tape.append(resultOf(result.record, registers.tag, [{ kind: "text", text: "base set" }, { kind: "block", block: target }], slot))
-          move({ ...commit(registers, answer), base: target })
+          move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: target }])), base: target })
           continue
         }
         if (call.tool === LOAD) {
           const target = handleArg(call, "handle", result.context.handles) // a visible name stands: the table holds nothing the tape lacks (M3)
           const asked = argsOf(call.args)["from"]
           const from = typeof asked === "number" && asked > 0 ? Math.floor(asked) : 0 // the zipper's focus: the window reads the slice
-          move(commit(registers, deps.tape.append(resultOf(result.record, registers.tag, [...(from === 0 ? [] : [{ kind: "json" as const, value: { from } }]), { kind: "block", block: target }], slot))))
+          move(commit(registers, pair([...(from === 0 ? [] : [{ kind: "json" as const, value: { from } }]), { kind: "block", block: target }])))
           continue
         }
         if (call.tool === STORE) {
@@ -155,7 +152,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           const text = operandOf(call.args, "text")
           if (text === undefined) throw new ProcessorException("parse_failure", "store: text must be a string")
           const stored = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text }] }, "model"))
-          move(commit(registers, deps.tape.append(resultOf(result.record, registers.tag, [{ kind: "block", block: stored }], slot))))
+          move(commit(registers, pair([{ kind: "block", block: stored }])))
           continue
         }
         const handler = options.handlers[call.tool]
@@ -170,7 +167,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         })
         for (const draft of outcome.appends ?? []) deps.tape.append(draft) // the handler's records stand before the pair that names them
-        move(commit(registers, deps.tape.append(resultOf(result.record, registers.tag, outcome.content, slot))))
+        move(commit(registers, pair(outcome.content)))
       } catch (error) {
         const typed = exceptionOf(error)
         if (typed === undefined) throw error

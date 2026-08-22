@@ -26,7 +26,6 @@ export type Provider = Readonly<{
 }>
 
 export type ModelEntry = Readonly<{
-  name: string
   provider: Provider
   wire: string
   /** The modalities the model reads (in) and emits (out); text is the floor. */
@@ -109,7 +108,6 @@ export const parseCatalog = (text: string): Catalog => {
     const reads = modalitiesOr(`models.${name}.reads`, held["reads"]) ?? ["text"]
     const emits = modalitiesOr(`models.${name}.emits`, held["emits"]) ?? ["text"]
     models.set(name, {
-      name,
       provider: provider as Provider,
       wire: wire as string,
       reads,

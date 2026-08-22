@@ -1,4 +1,3 @@
-import type { Json } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
 import type { Context } from "../processor/compile.ts"
 
@@ -25,8 +24,7 @@ export interface Model {
 
 /**
  * THE TRANSIENT — the cycle in flight, watched (research/streaming.md):
- * the organ speaks its pass as it forms, and a configured watch hears it;
- * the loop's word on a pass that could not run rides the same channel.
+ * the organ speaks its pass as it forms, and a configured watch hears it.
  * Never a commit path: the record is what the model's fold assembled and
  * the step appended; what the watch heard is withdrawable — a reader
  * draws it provisionally and replaces it with the record (the tape is
@@ -48,11 +46,6 @@ export type StreamEvent =
   | Readonly<{ kind: "done" }>
   /** The stream tore or was cut: nothing commits — the transient is withdrawn. */
   | Readonly<{ kind: "abort" }>
-  /** The loop's word on a pass that could not run or was cut — a carrier
-   * backoff, the operator's interrupt, an irreducible overflow: nothing
-   * commits, and the watch hears why (the composition fans the loop's
-   * telemetry into the transient). */
-  | Readonly<{ kind: "fault"; fault: string; detail: Readonly<{ [key: string]: Json }> }>
 
 export type Listener = (event: StreamEvent) => void
 

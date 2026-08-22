@@ -36,8 +36,6 @@ const rig = (table: (context: Context, turn: number) => Completion, gate?: () =>
   const processor = createProcessor({ tape, ref, model: scripted(table), tools: [{ name: "echo", description: "answers its argument", parameters: { type: "object" } }] })
   const port = new Port({
     processor,
-    tape,
-    ref,
     budget: 8,
     system: "sys",
     handlers: {

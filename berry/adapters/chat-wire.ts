@@ -1,6 +1,7 @@
 import type { Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Call, Completion } from "../tape/block.ts"
+import { completionOf } from "../tape/block.ts"
 import type { Context, MessageBlock } from "../processor/compile.ts"
 import type { ToolDefinition } from "../processor/tools.ts"
 import type { Listener } from "../model/model.ts"
@@ -198,8 +199,9 @@ export const foldStream = async (
  * bundle of calls the model issued, in its own order; a turn the wire cut
  * at the output cap is `trap` leading with `{ fault: "max_tokens" }` (the
  * processor reads it as output_overflow); a refusal by the provider's
- * filter is `policy`. Arguments parse tolerantly — the handlers read and
- * state on the fault. Vendor QUIRKS do not live here — a provider's own
+ * filter is `policy`. Arguments that are not JSON ride as the raw string —
+ * the processor's parse states on the fault (parse_failure), never a
+ * handler. Vendor QUIRKS do not live here — a provider's own
  * noise dies in that provider's adapter, and the stream fold is the one
  * reader of the raw text, before this reader.
  */
@@ -231,14 +233,14 @@ export const readCompletion = (payload: Json): Completion => {
         try {
           args = JSON.parse(raw) as Json
         } catch {
-          args = raw // the services read tolerantly and state on the fault
+          args = raw // the processor's parse states on the fault
         }
       } else if (raw !== undefined) {
         args = raw
       }
       return { tool, args }
     })
-    return bundle.length === 1 ? { stop: "halt", content, call: bundle[0] as Call } : { stop: "halt", content, calls: bundle }
+    return completionOf("halt", content, bundle)
   }
   return { stop: "halt", content }
 }

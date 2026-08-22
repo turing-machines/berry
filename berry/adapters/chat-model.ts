@@ -48,10 +48,6 @@ const stripped = (payload: Json): Json => {
   return payload
 }
 
-/** The dialect table: everything one protocol writes differently from
- * another — the default endpoint, this endpoint's own output-cap word,
- * and the provider's own noise scrub. One row per catalog protocol; a
- * second statement of any difference would let the models drift. */
 /** The model's timeout: a hung request becomes an error the loop's
  * carrier road owns — the SDK's own retries are disabled, one owner of
  * retry policy. */
@@ -62,6 +58,10 @@ const TIMEOUT_MS = 240_000
  * exception (context_overflow) the monitor handles. */
 const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
 
+/** The dialect table: everything one protocol writes differently from
+ * another — the default endpoint, this endpoint's own output-cap word,
+ * and the provider's own noise scrub. One row per catalog protocol; a
+ * second statement of any difference would let the models drift. */
 const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; scrub?: (payload: Json) => Json }> }> = {
   // this endpoint caps output with max_completion_tokens; a baseUrl models
   // any OpenAI-compatible server (vLLM, ollama) on the same row
@@ -85,13 +85,11 @@ export type ChatModelOptions = Readonly<{
 }>
 
 export class ChatModel implements Model {
-  readonly protocol: Protocol
   private readonly options: ChatModelOptions
   private readonly client: OpenAI
 
   constructor(options: ChatModelOptions) {
     this.options = options
-    this.protocol = options.protocol
     const baseUrl = options.baseUrl ?? DIALECTS[options.protocol].baseUrl
     this.client = new OpenAI({
       apiKey: options.key,

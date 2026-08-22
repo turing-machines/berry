@@ -11,7 +11,7 @@ import { namesOf } from "./registers.ts"
 import type { Handles } from "./handles.ts"
 import { collapse, handleOf, handlesOf } from "./handles.ts"
 import type { ToolDefinition } from "./tools.ts"
-import { operandOf } from "./tools.ts"
+import { CALL, LOAD, operandOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
 import { ProcessorException } from "./exceptions.ts"
 
@@ -48,8 +48,6 @@ export type Message = Readonly<{ role: "user" | "assistant" | "tool"; blocks: re
 
 export type Context = Readonly<{ system: string; tools: readonly ToolDefinition[]; messages: readonly Message[]; handles: Handles; size: number }>
 
-export type CompilePolicy = Readonly<{ truncation: "collapse-oldest" }>
-
 /** What the window reads from: the decoded blocks and the leaves their descriptors name. */
 export type Store = Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read"> }>
 
@@ -71,7 +69,7 @@ const readableOf = (block: Block, store: Store): string => {
   const body: Body = block.body
   if (body.kind !== "bytes") return textOf(contentOfBody(body), store.read)
   if (!isTextual(body.mediaType)) return `${collapse(block)} — a binary payload: a program or a reading model takes it`
-  return textOfBytes(concatBytes([...payloadOf(store.leaves as BlobStore, body)]))
+  return textOfBytes(concatBytes([...payloadOf(store.leaves, body)]))
 }
 
 /** The zipper: the focus `from`..`from + zipper` of a text and, when more
@@ -107,12 +105,12 @@ const messageOf = (block: Block, store: Store, limits: Limits): Message | undefi
     const target = body.content.find((part) => part.kind === "block")
     const named = target?.kind === "block" ? read(target.block) : undefined
     let content: string
-    if (use?.tool === "load" && named !== undefined && error === undefined) {
+    if (use?.tool === LOAD && named !== undefined && error === undefined) {
       // a load's answer: the named block's readable text, the slice the call asked for; a binary payload's statement stands whole
       const from = typeof record?.["from"] === "number" ? record["from"] : 0
       const stated = named.body.kind === "bytes" && !isTextual(named.body.mediaType)
       content = `[${handleOf(block.id)}] ${stated ? readableOf(named, store) : zipperOf(readableOf(named, store), handleOf(named.id), from, limits)}`
-    } else if (use?.tool === "call" && named !== undefined && error === undefined) {
+    } else if (use?.tool === CALL && named !== undefined && error === undefined) {
       // a closed call's result: the child's terminal record expands one level — the value, not a pointer to it
       content = headed(block, textOf(contentOfBody(named.body), read), limits)
     } else {
@@ -142,7 +140,7 @@ const systemOf = (registers: Registers, read: BlockReader): string => {
 const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: readonly Message[]): number =>
   system.length + JSON.stringify(tools).length + JSON.stringify(messages).length
 
-export const compile = (store: Store, registers: Registers, tools: readonly ToolDefinition[], policy: CompilePolicy, limits: Limits): Context => {
+export const compile = (store: Store, registers: Registers, tools: readonly ToolDefinition[], limits: Limits): Context => {
   const { read } = store
   const system = systemOf(registers, read)
   const records = range(read, [registers.base], [registers.head])
@@ -161,14 +159,8 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
     }
   }
   // truncation (D5): collapse the oldest messages to their handle lines until the window fits; the head's message never collapses
-  if (policy.truncation === "collapse-oldest") {
-    let at = 0
-    while (sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1) {
-      const id = sources[at] as Hash
-      const block = read(id) as Block
-      messages[at] = { role: messages[at]!.role, blocks: [{ type: "text", text: collapse(block) }] }
-      at += 1
-    }
+  for (let at = 0; sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1; at += 1) {
+    messages[at] = { role: messages[at]!.role, blocks: [{ type: "text", text: collapse(read(sources[at] as Hash) as Block) }] }
   }
   const size = sizeOf(system, tools, messages)
   if (size > limits.contextWindow) throw new ProcessorException("context_overflow", `the irreducible window (system, tools, the head's record) is ${size} characters against a window of ${limits.contextWindow}`)

@@ -22,7 +22,7 @@ import { compile } from "./compile.ts"
 /**
  * THE PROCESSOR — the composition (P§14): the tape, the register file, the
  * durable root, the model, the step's tool definitions (its permissions —
- * the processor's own three words first, then the world's), the limits and
+ * the processor's own four words first, then the world's), the limits and
  * the policy, assembled once. The composites of P§5 are
  * one-liners over the core: snapshot is the head's name, restore reads
  * it, genesis is one data block that is its own base and tag.
@@ -56,8 +56,8 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
       given.ref.write(end.head)
       return end
     },
-    replay: (head) => replay(deps.tape, head, deps.tools, deps.policy, deps.limits),
-    compile: (registers) => compile(deps.tape, registers, deps.tools, deps.policy.compile, deps.limits),
+    replay: (head) => replay(deps.tape, head, deps.tools, deps.limits),
+    compile: (registers) => compile(deps.tape, registers, deps.tools, deps.limits),
     snapshot,
     restore: (head) => registersOf(deps.tape.read, head),
     ref: given.ref,

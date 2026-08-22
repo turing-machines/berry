@@ -83,7 +83,7 @@ export const ContextPane = ({
         )}
         {tail !== undefined && (
           <FeedRow
-            item={{ kind: "chip", id: "activity", context: holdKey, label: tail, busy: machine.activity.kind !== "fault" || machine.activity.backoffMs !== undefined }}
+            item={{ kind: "chip", id: "activity", context: holdKey, label: tail, busy: true }}
             blob={machine.api.payloadUrl}
             descriptors={machine.descriptors}
             onOpen={onOpen}

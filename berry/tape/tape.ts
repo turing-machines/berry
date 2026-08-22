@@ -55,9 +55,6 @@ export interface Medium {
   has(hash: Hash): boolean
 }
 
-/** The read law, written once: wrong bytes cannot be served. The port
- * applies it to every record it reads or compares; the leaf store, which
- * has no port above it, applies it to every leaf it reads. */
 /** The tape's refusals, typed by the law they enforce: `parents_missing` —
  * M3, an edge at what is not written; `name_clash` — M1, two contents under
  * one address (the collision witness); `read_law` — bytes that no longer
@@ -71,6 +68,9 @@ export class TapeError extends Error {
   }
 }
 
+/** The read law, written once: wrong bytes cannot be served. The port
+ * applies it to every record it reads or compares; the leaf store, which
+ * has no port above it, applies it to every leaf it reads. */
 export const verifyRead = (hash: Hash, bytes: Uint8Array): Uint8Array => {
   if (addressOf(bytes) !== hash) throw new TapeError("read_law", `tape: bytes no longer hash to ${hash}`)
   return bytes

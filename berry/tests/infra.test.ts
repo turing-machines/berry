@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { makeLog, readLogSpec } from "../infra/log.ts"
@@ -43,35 +43,7 @@ test("the blob store speaks the address discipline — collapse, verification, r
   assert.equal(first, second) // identical payloads collapse
   assert.deepEqual(blobs.read(first), payload)
   assert.ok(blobs.has(first))
-  assert.throws(() => blobs.read(addressOf(new Uint8Array([1])) as Hash), /unknown payload/)
-})
-
-test("the streaming intake assigns the same address as write; the outlet serves ranges; a torn stream leaves nothing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "berry-stream-"))
-  try {
-    const blobs = new FileBlobStore(dir)
-    const encode = new TextEncoder()
-    const chunks = [encode.encode("alpha-"), encode.encode("beta-"), encode.encode("gamma")]
-    const whole = encode.encode("alpha-beta-gamma")
-    const streamed = await blobs.writeStream((async function* () { yield* chunks })())
-    assert.equal(streamed, blobs.write(whole)) // ONE address law: addressStream = addressOf
-    assert.deepEqual(blobs.read(streamed), whole)
-    const collect = async (held: AsyncIterable<Uint8Array>): Promise<Uint8Array> => {
-      const out: number[] = []
-      for await (const chunk of held) out.push(...chunk)
-      return new Uint8Array(out)
-    }
-    assert.deepEqual(await collect(blobs.readRange(streamed, 6, 11)), encode.encode("beta-")) // half-open [start, end)
-    assert.deepEqual(await collect(blobs.readRange(streamed)), whole) // a full range equals the read
-    // a torn stream leaves no half-payload behind
-    await assert.rejects(
-      blobs.writeStream((async function* (): AsyncGenerator<Uint8Array> { yield chunks[0] as Uint8Array; throw new Error("torn wire") })()),
-      /torn wire/,
-    )
-    assert.deepEqual(readdirSync(dir).filter((held) => held.startsWith(".staging")), [])
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+  assert.throws(() => blobs.read(addressOf(new Uint8Array([1])) as Hash), /unknown leaf/)
 })
 
 test("the durable blob store survives reopen and refuses tampered bytes", () => {

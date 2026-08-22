@@ -7,8 +7,7 @@ import { callsOf } from "../../../server/wire.ts"
  * panel's status). Two sources, one reading: the PAGE is the tape's truth
  * (a queued input, a trap standing under its running handlers, the halt,
  * the close) and the TRANSIENT is the cycle in flight (the pass started,
- * the reasoning's volume, the words as they form, the loop's word when a
- * pass could not run). Provisional where the transient is, exact where
+ * the reasoning's volume, the words as they form). Provisional where the transient is, exact where
  * the tape is — and the tape always wins: a page whose tip moved past the
  * transient's turn withdraws it.
  */
@@ -20,13 +19,11 @@ export type Transient = Readonly<{
   started: boolean
   text: string
   reasoning: number
-  /** the loop's last word on this turn — a pass that could not run */
-  fault?: Readonly<{ fault: string; hint?: string; backoffMs?: number }>
 }>
 
 /** One event folded into the transient — the reader's fold of the stream
  * endpoint's frames, newest wins, `abort` withdraws the words and keeps
- * the turn so the loop's word that follows it lands on the same turn. */
+ * the turn. */
 export const transientOf = (held: Transient | undefined, event: WireStreamEvent): Transient | undefined => {
   const fresh: Transient = { ...(event.turn === undefined ? {} : { turn: event.turn }), started: false, text: "", reasoning: 0 }
   const same = held !== undefined && held.turn === event.turn ? held : fresh
@@ -41,21 +38,6 @@ export const transientOf = (held: Transient | undefined, event: WireStreamEvent)
       return held // the record follows: the tape notification replaces the ghost
     case "abort":
       return { ...same, started: false, text: "", reasoning: 0 }
-    case "fault": {
-      const hint = event.detail["hint"]
-      const backoffMs = event.detail["backoffMs"]
-      return {
-        ...same,
-        started: false,
-        text: "",
-        reasoning: 0,
-        fault: {
-          fault: event.fault,
-          ...(typeof hint === "string" ? { hint } : {}),
-          ...(typeof backoffMs === "number" ? { backoffMs } : {}),
-        },
-      }
-    }
   }
 }
 
@@ -71,8 +53,6 @@ export type Activity =
   | Readonly<{ kind: "answer"; text: string }>
   /** a trap stands unanswered under its running handlers — read off the tip */
   | Readonly<{ kind: "trap"; tools: readonly string[] }>
-  /** the loop's word: the pass could not run — retrying, or stated */
-  | Readonly<{ kind: "fault"; fault: string; hint?: string; backoffMs?: number }>
 
 /** The tools the tip's output called, in issue order — an unanswered call
  * at the tip is a handler running. */
@@ -87,7 +67,6 @@ const toolsOf = (page: TracePage): readonly string[] | undefined => {
 export const activityOf = (page: TracePage | undefined, transient: Transient | undefined): Activity => {
   if (page === undefined) return { kind: "idle" }
   if (page.status === "closed") return { kind: "closed" }
-  if (transient?.fault !== undefined) return { kind: "fault", ...transient.fault }
   if (transient !== undefined && transient.text !== "") return { kind: "answer", text: transient.text }
   if (transient !== undefined && transient.reasoning > 0) return { kind: "reasoning", chars: transient.reasoning }
   if (transient?.started === true) return { kind: "request" }
@@ -112,11 +91,5 @@ export const activityLabel = (activity: Activity, model: string): string | undef
       return `thinking · ${activity.chars}`
     case "trap":
       return activity.tools.length === 0 ? "running the trap" : `running ${activity.tools.join(", ")}`
-    case "fault":
-      return activity.backoffMs !== undefined
-        ? `${activity.fault} — retrying in ${Math.max(1, Math.round(activity.backoffMs / 1000))} s`
-        : activity.hint !== undefined
-          ? `${activity.fault} — ${activity.hint}`
-          : activity.fault
   }
 }

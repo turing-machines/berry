@@ -23,6 +23,18 @@ const syncDir = (dir: string): void => {
   }
 }
 
+/** A file written WHOLE OR NOT AT ALL — the one spelling for the leaf and
+ * the durable root: the bytes flush into a uniquely named staging sibling
+ * (concurrent writers of one name never share a half-written file), ONE
+ * rename makes them the file, and the directory entry fsyncs after it — a
+ * torn write leaves the previous file standing, or none. */
+const replaceWhole = (dir: string, path: string, bytes: Uint8Array | string): void => {
+  const staging = join(dir, `.staging-${process.pid}-${randomBytes(6).toString("hex")}`)
+  writeFileSync(staging, bytes, { flush: true })
+  renameSync(staging, path)
+  syncDir(dir)
+}
+
 /**
  * The durable record medium: one log file, one record per line, each line
  * being the canonical text of the record itself — the log rides THE ONE
@@ -95,10 +107,9 @@ export class FileMedium implements Medium {
 
 /**
  * One file per leaf, named by its digest; a write commits whole or not at
- * all (a uniquely named staging sibling, ONE rename), and writing twice is
- * the same file. The data flushes before the rename and the directory
- * entry fsyncs after it — a durable descriptor naming a leaf whose entry a
- * power loss dropped would be a boot brick.
+ * all (replaceWhole), and writing twice is the same file — a durable
+ * descriptor naming a leaf whose entry a power loss dropped would be a
+ * boot brick.
  */
 export class FileBlobStore implements BlobStore {
   private readonly dir: string
@@ -112,21 +123,10 @@ export class FileBlobStore implements BlobStore {
     return join(this.dir, digestOf(hash))
   }
 
-  /** The staging sibling is unique per write — concurrent spillers of
-   * one leaf never share a half-written file. */
-  private staging(): string {
-    return join(this.dir, `.staging-${process.pid}-${randomBytes(6).toString("hex")}`)
-  }
-
   write(bytes: Uint8Array): Hash {
     const hash = addressOf(bytes)
     const path = this.pathOf(hash)
-    if (!existsSync(path)) {
-      const staging = this.staging()
-      writeFileSync(staging, bytes, { flush: true })
-      renameSync(staging, path)
-      syncDir(this.dir)
-    }
+    if (!existsSync(path)) replaceWhole(this.dir, path, bytes)
     return hash
   }
 
@@ -152,9 +152,8 @@ export class FileBlobStore implements BlobStore {
 /**
  * The durable root (processor/ref.ts): one file beside the tape holding
  * one address — the head that survives a restart. Written whole or not at
- * all: a staging sibling and ONE rename, the directory entry fsync'd after
- * it, so a torn write leaves the previous root standing. An absent file is
- * no root: the machine boots from genesis.
+ * all (replaceWhole), so a torn write leaves the previous root standing. An
+ * absent file is no root: the machine boots from genesis.
  */
 export class FileRef implements RefStore {
   private readonly dir: string
@@ -173,9 +172,6 @@ export class FileRef implements RefStore {
   }
 
   write(hash: Hash): void {
-    const staging = join(this.dir, `.head-${process.pid}-${randomBytes(6).toString("hex")}`)
-    writeFileSync(staging, `${hash}\n`, { flush: true })
-    renameSync(staging, this.path)
-    syncDir(this.dir)
+    replaceWhole(this.dir, this.path, `${hash}\n`)
   }
 }

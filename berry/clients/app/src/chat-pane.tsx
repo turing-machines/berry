@@ -193,7 +193,7 @@ export const ChatPane = ({
                 id: "activity",
                 context: currentKey,
                 label: activityLabel(machine.activity, machine.currentModel) as string,
-                busy: machine.activity.kind !== "fault" || machine.activity.backoffMs !== undefined,
+                busy: true,
               }}
               blob={machine.api.payloadUrl}
               descriptors={machine.descriptors}

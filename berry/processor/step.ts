@@ -5,6 +5,7 @@ import { commit } from "./registers.ts"
 import type { Context } from "./compile.ts"
 import { compile } from "./compile.ts"
 import type { Completion } from "../tape/block.ts"
+import { callsOf } from "../tape/block.ts"
 import type { Model } from "../model/model.ts"
 import type { ToolDefinition } from "./tools.ts"
 import type { Parsed } from "./parse.ts"
@@ -51,12 +52,12 @@ const complete = async (deps: Deps, context: Context, signal: AbortSignal | unde
  * record is the run's end; a budget cut (watchdog) is not terminal. */
 const isTerminal = (deps: Deps, registers: Registers): boolean => {
   const head = deps.tape.read(registers.head)
-  return head?.body.kind === "output" && head.body.completion.stop === "halt" && head.body.completion.call === undefined && head.body.completion.calls === undefined && registers.frame === undefined
+  return head?.body.kind === "output" && head.body.completion.stop === "halt" && callsOf(head.body.completion).length === 0 && registers.frame === undefined
 }
 
 export const step = async (deps: Deps, registers: Registers, signal?: AbortSignal): Promise<StepResult> => {
   if (isTerminal(deps, registers)) throw new ProcessorException("halted", `${registers.head} is a terminal record — the run has ended`)
-  const context = compile(deps.tape, registers, deps.tools, deps.policy.compile, deps.limits) // fetch
+  const context = compile(deps.tape, registers, deps.tools, deps.limits) // fetch
   const completion = await complete(deps, context, signal) // execute — exactly one accepted sample
   let parsed: Parsed | ProcessorException
   try {
@@ -68,7 +69,6 @@ export const step = async (deps: Deps, registers: Registers, signal?: AbortSigna
   if (parsed instanceof ProcessorException) {
     // the output stands in the log as the trap it is; the trap-record names the class (D9)
     const raw = deps.tape.append(trapOutputOf(completion.content, registers))
-    if (deps.policy.exceptions.unrecognized === "stuck") throw new ProcessorException("stuck", parsed.message)
     const trap = deps.tape.append(trapRecord(raw, registers, parsed.code, parsed.message))
     return { registers: commit(registers, trap), record: raw, context, parsed }
   }

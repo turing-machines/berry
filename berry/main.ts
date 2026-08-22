@@ -1,10 +1,9 @@
 import { join } from "node:path"
-import { readFileSync } from "node:fs"
 import { loadDotEnv } from "./infra/env.ts"
 import { logOf } from "./infra/log.ts"
 import { emitter } from "./model/model.ts"
 import { handleOf } from "./processor/handles.ts"
-import { openMachine } from "./machine.ts"
+import { openMachine, optionsOfEnv } from "./machine.ts"
 import { serve } from "./server/server.ts"
 
 const log = logOf("berry")
@@ -32,30 +31,17 @@ const log = logOf("berry")
 
 loadDotEnv(join(import.meta.dirname, "..", ".env"))
 
-const dir = process.env["BERRY_DIR"] ?? join(import.meta.dirname, ".berry")
-const modelName = process.env["BERRY_MODEL"] ?? "gpt-4o-mini"
+const options = optionsOfEnv(process.env, import.meta.dirname)
 const port = Number(process.env["BERRY_PORT"] ?? 8787)
 const bind = process.env["BERRY_BIND"] ?? "127.0.0.1"
 const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) => held !== "")
-const budget = Number(process.env["BERRY_BUDGET"] ?? 64)
-const httpMs = Number(process.env["BERRY_HTTP_MS"] ?? 30_000)
-const inlineLimit = Number(process.env["BERRY_INLINE_LIMIT"] ?? 65536)
-const systemArg = process.env["BERRY_SYSTEM"]
-
-const system = systemArg === undefined ? undefined : systemArg.startsWith("@") ? readFileSync(systemArg.slice(1), "utf8") : systemArg
 
 // THE TRANSIENT: the model's pass in flight fans out to the endpoint (GET /stream) — provisional, never a commit path
 const stream = emitter()
 const machine = openMachine({
-  dir,
-  modelName,
-  budget,
-  httpMs,
-  inlineLimit,
-  env: process.env,
+  ...options,
   listener: stream.emit,
   onFault: (error) => log.fault("run_failed", { hint: String(error).slice(0, 300) }),
-  ...(system === undefined ? {} : { system }),
 })
 for (const held of machine.missing) log.warn("tool_not_configured", held)
 const { tape, processor, port: berryPort } = machine
@@ -65,13 +51,13 @@ const server = serve({
   processor,
   port: berryPort,
   tape,
-  model: modelName,
+  model: options.modelName,
   origins,
   stream,
   ...(process.env["BERRY_BLOB_MAX"] === undefined ? {} : { blobCap: Number(process.env["BERRY_BLOB_MAX"]) }),
 })
 server.listen(port, bind, () => {
-  console.log(`berry endpoint: http://${bind}:${port} — model ${modelName}, tape ${dir}`)
+  console.log(`berry endpoint: http://${bind}:${port} — model ${options.modelName}, tape ${options.dir}`)
 })
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

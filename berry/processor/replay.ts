@@ -6,7 +6,6 @@ import { compile } from "./compile.ts"
 import { registersOf } from "./registers.ts"
 import type { ToolDefinition } from "./tools.ts"
 import type { Limits } from "./limits.ts"
-import type { Policy } from "./policy.ts"
 
 /**
  * REPLAY (T13): the configuration is a function of the log; every window
@@ -33,13 +32,13 @@ export const chainOf = (read: BlockReader, head: Hash): readonly Block[] => {
   return chain.reverse()
 }
 
-export const replay = (store: Store, head: Hash, tools: readonly ToolDefinition[], policy: Policy, limits: Limits): readonly Replayed[] => {
+export const replay = (store: Store, head: Hash, tools: readonly ToolDefinition[], limits: Limits): readonly Replayed[] => {
   const out: Replayed[] = []
   for (const block of chainOf(store.read, head)) {
     if (block.body.kind !== "output") continue
     const before = block.parents[0]
     if (before === undefined) continue
-    out.push({ record: block.id, context: compile(store, registersOf(store.read, before), tools, policy.compile, limits) })
+    out.push({ record: block.id, context: compile(store, registersOf(store.read, before), tools, limits) })
   }
   return out
 }
