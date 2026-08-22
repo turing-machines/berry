@@ -9,6 +9,14 @@ import { createHash } from "node:crypto"
  * one strict reader; how the model spells an address is the processor's
  * business (the handle table), not the medium's.
  *
+ * THE DOMAINS (D1, I2 — RFC 9162 §2.1.1): two kinds of bytes stand under
+ * the address law — a LEAF (raw payload bytes) and a RECORD (canonical
+ * record bytes) — and each is hashed under its own first byte, so the
+ * bytes of one kind can never carry the name of the other (a leaf that
+ * happens to spell a record is not that record): the encoding is
+ * injective across kinds, second-preimage resistant between them. The
+ * tag rides the hash input alone; the notation of an address is one.
+ *
  * The canonical serializer is single: sorted keys, no whitespace, UTF-8.
  * The log, closures and identity all ride it — a second framing of durable
  * bytes does not exist.
@@ -29,8 +37,13 @@ const STRICT = /^sha256:[0-9a-f]{64}$/
 const utf8 = new TextEncoder()
 const utf8back = new TextDecoder("utf-8", { fatal: true })
 
-export const addressOf = (bytes: Uint8Array): Hash =>
-  `sha256:${createHash("sha256").update(bytes).digest("hex")}` as Hash
+/** The kind of bytes an address names. */
+export type Domain = "leaf" | "record"
+
+const DOMAIN_TAG: Readonly<{ [domain in Domain]: Uint8Array }> = { leaf: new Uint8Array([0x00]), record: new Uint8Array([0x01]) }
+
+export const addressOf = (domain: Domain, bytes: Uint8Array): Hash =>
+  `sha256:${createHash("sha256").update(DOMAIN_TAG[domain]).update(bytes).digest("hex")}` as Hash
 
 /** The bare hex of an address — the one place the dress is cut: a leaf's
  * file name writes the digest and never learns where the prefix ends. */

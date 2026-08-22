@@ -76,7 +76,8 @@ export class Port {
     this.#deps = deps
     const { processor, boot } = deps
     const root = processor.ref.read()
-    const restored = root === undefined ? undefined : processor.restore(root)
+    // a root the tape does not read is no root (a foreign or outdated name): the machine is born, not wedged
+    const restored = root === undefined || processor.deps.tape.read(root) === undefined ? undefined : processor.restore(root)
     if (restored === undefined) {
       this.boot = "born"
       this.#registers = processor.genesis(genesisOf(boot))

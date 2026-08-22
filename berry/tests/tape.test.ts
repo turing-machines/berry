@@ -40,7 +40,7 @@ test("M1 — the address is a function of content: idOf before the write equals 
   assert.equal(b, a)
   assert.deepEqual(tape.read(a)?.body, draft.body)
   // the address is the hash of the canonical bytes, nothing else
-  assert.equal(a, addressOf(encodeDraft(draft)))
+  assert.equal(a, addressOf("record", encodeDraft(draft)))
 })
 
 test("M3 — an edge points only at what is written: a missing parent refuses the append; a parent that stands admits it; a leaf stands like a record", async () => {
@@ -68,16 +68,30 @@ test("the read law has one gate: forged bytes are never served, in a read or in 
   ;(medium as unknown as { held: Map<string, Uint8Array> }).held.set(id as string, canonicalBytes({ forged: true }))
   assert.throws(() => tape.append(draft), /no longer hash/) // corruption is the read law, not a collision
   assert.throws(() => tape.read(id), (error: unknown) => error instanceof TapeError && error.code === "read_law" && /no longer hash/.test(error.message))
-  assert.throws(() => verifyRead(id, canonicalBytes({ forged: true })), /no longer hash/)
+  assert.throws(() => verifyRead("record", id, canonicalBytes({ forged: true })), /no longer hash/)
   // a lying medium (raw bytes that do not hash to their address) is the same case
   const lying = new Map<string, Uint8Array>()
   const liar = openTape(
-    { append: (bytes) => { const h = addressOf(bytes); if (!lying.has(h)) lying.set(h, bytes); return h }, read: (h) => lying.get(h), has: (h) => lying.has(h) },
+    { append: (bytes) => { const h = addressOf("record", bytes); if (!lying.has(h)) lying.set(h, bytes); return h }, read: (h) => lying.get(h), has: (h) => lying.has(h) },
     new MemoryBlobStore(),
   )
   const again = liar.append(draft)
   lying.set(again as string, canonicalBytes({ other: "content" }))
   assert.throws(() => liar.append(draft), /no longer hash/)
+})
+
+test("I2 — domain separation: a leaf and a record are hashed under their own first byte, so the bytes of one never carry the name of the other — a leaf that spells a canonical record is not that record, and the record does not stand because the leaf does", () => {
+  const tape = memoryTape()
+  const draft = text("twin")
+  const bytes = encodeDraft(draft)
+  const leaf = tape.leaves.write(bytes) // the very bytes of a record, written as a leaf
+  assert.notEqual(leaf, idOf(draft)) // two names: the kinds never collide
+  assert.notEqual(addressOf("leaf", bytes), addressOf("record", bytes))
+  assert.equal(tape.read(leaf), undefined) // the leaf is not a record
+  assert.equal(tape.has(idOf(draft)), false) // and the record does not stand until it is appended as one
+  assert.throws(() => tape.append(draftOf({ kind: "data", content: [{ kind: "block", block: idOf(draft) }] }, "world")), /does not stand/)
+  assert.equal(tape.append(draft), idOf(draft))
+  assert.throws(() => verifyRead("record", leaf, bytes), /no longer hash/) // the leaf's name does not verify as a record's
 })
 
 test("M4 — the tape exposes no enumeration: the port is append/read/has and the leaf store — no scan, no latest", () => {
@@ -94,9 +108,9 @@ test("the tag is mandatory on the records of a computation: input/output/result 
   assert.ok(tape.read(id)?.parents.includes(genesis)) // the tag is a parent by the closure law
   // the same record without its tag is not a record
   const untagged = canonicalBytes({ parents: [genesis], body: { kind: "output", completion: { stop: "halt", content: [] }, base: genesis }, provenance: "model" })
-  assert.equal(decodeBlock(addressOf(untagged), untagged), undefined)
+  assert.equal(decodeBlock(addressOf("record", untagged), untagged), undefined)
   const malformed = canonicalBytes({ parents: [], body: { kind: "input", content: [], tag: "not-an-address" }, provenance: "world" })
-  assert.equal(decodeBlock(addressOf(malformed), malformed), undefined)
+  assert.equal(decodeBlock(addressOf("record", malformed), malformed), undefined)
   // a result pairs with its call and names its computation
   const call = tape.append(draftOf({ kind: "output", completion: { stop: "halt", content: [], call: { tool: "spawn", args: {} } }, tag: genesis, base: genesis }, "model", id))
   const result = resultOf(call, genesis, [{ kind: "text", text: "done" }])

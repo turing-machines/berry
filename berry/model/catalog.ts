@@ -33,6 +33,8 @@ export type ModelEntry = Readonly<{
   emits: readonly string[]
   maxOutput?: number
   temperature?: number
+  /** the model's context window in tokens — the compile's W is set below it (processor/limits.ts limitsOf) */
+  context?: number
 }>
 
 export type Catalog = Readonly<{
@@ -105,6 +107,7 @@ export const parseCatalog = (text: string): Catalog => {
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
     const maxOutput = numberOr(`models.${name}.max_output`, held["max_output"])
     const temperature = numberOr(`models.${name}.temperature`, held["temperature"])
+    const context = numberOr(`models.${name}.context`, held["context"])
     const reads = modalitiesOr(`models.${name}.reads`, held["reads"]) ?? ["text"]
     const emits = modalitiesOr(`models.${name}.emits`, held["emits"]) ?? ["text"]
     models.set(name, {
@@ -114,6 +117,7 @@ export const parseCatalog = (text: string): Catalog => {
       emits,
       ...(maxOutput === undefined ? {} : { maxOutput }),
       ...(temperature === undefined ? {} : { temperature }),
+      ...(context === undefined ? {} : { context }),
     })
   }
 

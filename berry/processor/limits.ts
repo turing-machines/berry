@@ -11,3 +11,13 @@
 export type Limits = Readonly<{ contextWindow: number; zipper: number }>
 
 export const LIMITS: Limits = { contextWindow: 160_000, zipper: 20_000 }
+
+/** The characters one token is worth at the conservative end (mixed
+ * scripts, Cyrillic, code) — W in characters stays BELOW the model's
+ * window in tokens, so the collapse (D5) acts before the vendor refuses. */
+export const CHARS_PER_TOKEN = 2.5
+
+/** The limits for a model whose window is known in tokens: W = the policy's
+ * W, or less when the model's window is smaller; the zipper is the policy's. */
+export const limitsOf = (contextTokens?: number): Limits =>
+  contextTokens === undefined ? LIMITS : { ...LIMITS, contextWindow: Math.min(LIMITS.contextWindow, Math.floor(contextTokens * CHARS_PER_TOKEN)) }

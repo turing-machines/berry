@@ -15,8 +15,8 @@ import type { Model } from "../model/model.ts"
 import type { RefStore } from "../processor/ref.ts"
 import { createProcessor } from "../processor/processor.ts"
 import { handleOf } from "../processor/handles.ts"
-import { isPlainSegment, manifestOf, treeOf, walk } from "../world/tree.ts"
-import { LEAF_CEILING, SYSTEM_FILE, diskLeaves, mountDisk, treeDrafts } from "../world/disk.ts"
+import { TREE_TOOL, isPlainSegment, manifestOf, treeOf, treeStore, walk } from "../world/tree.ts"
+import { LEAF_CEILING, SYSTEM_FILE, checkout, diskLeaves, mountDisk, treeDrafts } from "../world/disk.ts"
 import { openMachine } from "../machine.ts"
 import { mediaTypeOfPath } from "../server/wire.ts"
 
@@ -115,6 +115,24 @@ test("a directory folds into a closure — leaves before roots, quiet, idempoten
     assert.equal(walk(tape.read, root, "steps/one.md"), walk(tape.read, revised, "steps/one.md")) // the unchanged path is shared
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("checkout — the fold run backwards: a tree lays itself onto a disk as folders and files, text leaves and payloads alike, and folds back to the very same root", async () => {
+  const dir = grove()
+  const out = mkdtempSync(join(tmpdir(), "berry-out-"))
+  try {
+    writeFileSync(join(dir, "steps", "shot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d]))
+    const { tape, leaves } = rig()
+    const root = await mountDisk(tape, dir, leaves, mediaTypeOfPath)
+    assert.equal(checkout(tape.read, tape.leaves, root, out), 5)
+    assert.equal(readFileSync(join(out, "steps", "deep", "three.md"), "utf8"), "step three")
+    assert.deepEqual([...readFileSync(join(out, "steps", "shot.png"))], [0x89, 0x50, 0x4e, 0x47, 0x0d])
+    const again = rig()
+    assert.equal(await mountDisk(again.tape, out, again.leaves, mediaTypeOfPath), root) // the same files, the same root
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(out, { recursive: true, force: true })
   }
 })
 
@@ -241,3 +259,23 @@ test("birth from the seed: a new machine copies the seed into its disk and its g
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("the model composes a tree of records it can see (`tree`): a name that is not a segment or a value that is not a visible handle is refused, the tree stands before the pair that names it, and it reads back as a tree the model can walk", async () => {
+  const { tape } = rig()
+  let stored: string | undefined // the stored record's handle, as the store's pair showed it
+  const model = scripted((context, turn) => {
+    if (turn === 2) stored = /\[(#[0-9a-f]{12}) data/.exec(lastTool(context))?.[1]
+    if (turn === 1) return { stop: "halt", content: [{ kind: "text", text: "keep" }], call: { tool: "store", args: { text: "the plan" } } }
+    if (turn === 2) return { stop: "halt", content: [{ kind: "text", text: "shelve" }], call: { tool: "tree", args: { tree: { "plan.md": stored ?? "#000000000000", "../escape": stored ?? "#000000000000" } } } }
+    if (turn === 3) return { stop: "halt", content: [{ kind: "text", text: "shelve" }], call: { tool: "tree", args: { tree: { "plan.md": stored ?? "#000000000000" } } } }
+    if (turn === 4) return load({ handle: /\[(#[0-9a-f]{12}) data/.exec(lastTool(context))?.[1] ?? "#000000000000", path: "plan.md" })
+    return say(lastTool(context).includes("the plan") ? "shelved" : "lost")
+  })
+  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [TREE_TOOL], walk })
+  const end = await processor.run(processor.genesis([{ kind: "text", text: "sys" }]), { handlers: { tree: treeStore }, budget: 10 })
+  assert.match(lastTool(model.seen[2] as Context), /tree_invalid/) // "../escape" is no name
+  assert.match(lastTool(model.seen[3] as Context), /\[#[0-9a-f]{12} data/) // the tree's handle came back in the pair
+  assert.match(lastTool(model.seen[4] as Context), /the plan/) // and the path walked into it
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "shelved" })
+})
+

@@ -1,6 +1,6 @@
 /**
  * The shell roads' shared scaffold, stated once: the argv flag reader
- * and the diagnostic exit — every repo-root script (closure, peer, evict)
+ * and the diagnostic exit — every repo-root script (closure, the console)
  * reads its flags and refuses through here.
  */
 

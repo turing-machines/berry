@@ -1,4 +1,4 @@
-import type { Hash } from "./hash.ts"
+import type { Domain, Hash } from "./hash.ts"
 import { addressOf } from "./hash.ts"
 import type { Block, Draft } from "./block.ts"
 import { decodeBlock, encodeDraft } from "./block.ts"
@@ -48,7 +48,7 @@ export interface Tape {
 /** A byte medium: records by address, no order, no law — the adapters.
  * It serves raw bytes; the port verifies them (the read law has one gate). */
 export interface Medium {
-  /** Store the bytes under their address (idempotent); returns the address. */
+  /** Store a record's bytes under their address — the record domain (idempotent); returns the address. */
   append(bytes: Uint8Array): Hash
   /** The bytes behind an address, or nothing. */
   read(hash: Hash): Uint8Array | undefined
@@ -68,11 +68,12 @@ export class TapeError extends Error {
   }
 }
 
-/** The read law, written once: wrong bytes cannot be served. The port
- * applies it to every record it reads or compares; the leaf store, which
- * has no port above it, applies it to every leaf it reads. */
-export const verifyRead = (hash: Hash, bytes: Uint8Array): Uint8Array => {
-  if (addressOf(bytes) !== hash) throw new TapeError("read_law", `tape: bytes no longer hash to ${hash}`)
+/** The read law, written once: wrong bytes cannot be served — under the
+ * domain the name was written in. The port applies it to every record it
+ * reads or compares; the leaf store, which has no port above it, applies
+ * it to every leaf it reads. */
+export const verifyRead = (domain: Domain, hash: Hash, bytes: Uint8Array): Uint8Array => {
+  if (addressOf(domain, bytes) !== hash) throw new TapeError("read_law", `tape: bytes no longer hash to ${hash}`)
   return bytes
 }
 
@@ -96,12 +97,12 @@ export const openTape = (medium: Medium, leaves: BlobStore): Tape => {
         if (!has(parent)) throw new TapeError("parents_missing", `tape: an edge points only at what is written — ${parent} does not stand`)
       }
       const bytes = encodeDraft(draft)
-      const hash = addressOf(bytes)
+      const hash = addressOf("record", bytes)
       const standing = medium.read(hash)
       if (standing !== undefined) {
         // corruption reads as the read law (wrong bytes are never served);
         // what survives it and still differs is a true collision witness
-        if (!sameBytes(verifyRead(hash, standing), bytes)) throw new TapeError("name_clash", `tape: collision witness at ${hash} — two contents under one address`)
+        if (!sameBytes(verifyRead("record", hash, standing), bytes)) throw new TapeError("name_clash", `tape: collision witness at ${hash} — two contents under one address`)
         return hash
       }
       return medium.append(bytes)
@@ -122,7 +123,7 @@ export const openTape = (medium: Medium, leaves: BlobStore): Tape => {
       }
       const bytes = medium.read(hash)
       if (bytes === undefined) return undefined
-      const block = decodeBlock(hash, verifyRead(hash, bytes))
+      const block = decodeBlock(hash, verifyRead("record", hash, bytes))
       if (block !== undefined) {
         decoded.set(hash as string, block)
         if (decoded.size > DECODED) decoded.delete(decoded.keys().next().value as string)

@@ -58,7 +58,7 @@ const writtenRefsOf = (content: Content, handles: Handles, out: Hash[]): void =>
 export const parse = (completion: Completion, tools: readonly ToolDefinition[], handles: Handles): Parsed => {
   if (completion.stop !== "halt") {
     const fault = recordOfContent(completion.content)?.["fault"]
-    if (fault === "max_tokens") throw new ProcessorException("output_overflow", "the output was cut at the output bound — continue it or split the work")
+    if (fault === "max_tokens") throw new ProcessorException("output_overflow", "the output was cut at the output bound — write in parts: `store` each part and cite its handle, then go on from there; never repeat what already stands")
     throw new ProcessorException("parse_failure", `the model's turn did not complete (${typeof fault === "string" ? fault : completion.stop})`)
   }
   const refs: Hash[] = []

@@ -143,6 +143,10 @@ export type WireDraft = Omit<WireBlock, "id">
  * line — the body of POST /closure and the answer of GET /closure alike. */
 export const BUNDLE_TYPE = "application/x-berry-bundle"
 
+/** The import door's receipt (POST /closure): every record the bundle
+ * carried, in commit order — the root last. */
+export type ClosureReceipt = Readonly<{ committed: readonly string[] }>
+
 /** The record region of a bundle read as text — what a client needs of a
  * stored tree (the closure read back ends at its ROOT: the reach in
  * tape order commits roots last). Payload bytes, if any, follow the empty

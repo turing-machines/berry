@@ -78,8 +78,15 @@ export const SET_BASE_TOOL: ToolDefinition = {
 export const CALL_TOOL: ToolDefinition = {
   name: CALL,
   description:
-    "A closed call: a child computation runs with the system text you give it, starting from this very record, and its final words come back as this call's result. It stands alone in its turn. The child sees only this record and its own work, so put everything it needs — role, task, what to return — into `system`.",
-  parameters: { type: "object", properties: { system: { type: "string", description: "the child's complete system text" } }, required: ["system"] },
+    "A closed call: a child computation runs with the system text you give it, starting from this very record, and its final words come back as this call's result. It stands alone in its turn. The child sees only this record and its own work, so put everything it needs — role, task, what to return — into `system`. `tools` narrows what the child may call (a subset of your own tools, by name); left out, it inherits yours.",
+  parameters: {
+    type: "object",
+    properties: {
+      system: { type: "string", description: "the child's complete system text" },
+      tools: { type: "array", items: { type: "string" }, description: "the names of the tools the child may call — a subset of yours" },
+    },
+    required: ["system"],
+  },
 }
 export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_BASE_TOOL, CALL_TOOL]
 
@@ -130,6 +137,12 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       try {
         if (call.tool === CALL) {
           if (calls.length !== 1) throw new ProcessorException("parse_failure", "a closed call stands alone in its step")
+          // D17: the child's list is a subset of this step's — narrowing is monotone along the frames
+          const asked = argsOf(call.args)["tools"]
+          if (asked !== undefined) {
+            const own = new Set(result.context.tools.map((tool) => tool.name))
+            if (!Array.isArray(asked) || !asked.every((name) => typeof name === "string" && own.has(name))) throw new ProcessorException("parse_failure", `call: tools must name a subset of this step's tools — ${[...own].join(", ")}`)
+          }
           // the child: the call record is its head, base and frame; the TAG stays the caller's —
           // a closed call is a subroutine of the same computation (CALL keeps the ASID; the frame
           // tells the callee's records apart), never a new process

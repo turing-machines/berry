@@ -15,6 +15,7 @@ import { handleOf } from "../processor/handles.ts"
 import { namesOf } from "../processor/registers.ts"
 import { ProcessorException } from "../processor/exceptions.ts"
 import { LIMITS } from "../processor/limits.ts"
+import { handlesOf } from "../processor/handles.ts"
 import { createProcessor } from "../processor/processor.ts"
 
 /**
@@ -239,6 +240,10 @@ test("the closed call is the processor's mechanism: the call record is the child
   assert.equal(childBody.frame, callRecord.id) // the frame tells the callee's records apart
   assert.equal(last.body.frame, undefined) // and the caller is back at the top
   assert.equal(idOf({ parents: resume.parents, body: resume.body, provenance: resume.provenance }), resume.id)
+  // restore of the call record itself is the child about to run (a power-off between the call and the child's first step)
+  assert.deepEqual(processor.restore(callRecord.id), { head: callRecord.id, base: callRecord.id, tag: genesis.tag, frame: callRecord.id })
+  // and replay recompiles the child's windows under the child's own frame: the system it saw, not the parent's
+  assert.deepEqual(processor.replay(end.head).map((r) => r.context.system), model.seen.map((c) => c.system))
 })
 
 const toolText = (context: Context): string => [...context.messages].reverse().find((m) => m.role === "tool")?.blocks.map((b) => (b.type === "tool_result" ? b.content : "")).join("") ?? ""
@@ -349,5 +354,115 @@ test("a visible handle the executor WRITES in its words is a designation: the na
   const end = await processor.run({ ...cited, head: second }, { handlers: {}, budget: 12 })
   assert.notEqual(end.base, genesis.base) // the base moved past the store's pair…
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept" }) // …and the report stayed one load away
+})
+
+test("D17 — a closed call narrows the child's permissions: `call { system, tools }` hands the child a subset of the caller's list (its window declares only those; a word outside is unknown_tool), a list that is not a subset is refused, and a call with no list inherits", async () => {
+  const handlers: Handlers = { echo, other: () => ({ content: [{ kind: "text", text: "other" }] }) }
+  const tools: readonly ToolDefinition[] = [...TOOLS, { name: "other", description: "another world tool", parameters: { type: "object" } }]
+  const table = (context: Context, turn: number): Completion => {
+    const names = context.tools.map((tool) => tool.name).join(",")
+    if (context.system === "narrow") return turn === 2 ? use("try other", { tool: "other", args: {} }) : say(`child sees ${names}`)
+    if (context.system === "wide") return say(`child sees ${names}`)
+    if (turn === 1) return use("delegate narrowly", { tool: "call", args: { system: "narrow", tools: ["echo", "load"] } })
+    if (turn === 4) return use("delegate widely", { tool: "call", args: { system: "wide" } })
+    if (turn === 6) return use("overreach", { tool: "call", args: { system: "wide", tools: ["echo", "spawn"] } })
+    return say("done")
+  }
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const model = scripted(table)
+  const processor = createProcessor({ tape, ref: memoryRef(), model, tools })
+  const end = await processor.run(processor.genesis(sys("parent")), { handlers, budget: 20 })
+  const seen = model.seen
+  assert.equal(seen.length, 7)
+  assert.deepEqual(seen[1]!.tools.map((tool) => tool.name), ["load", "echo"]) // the child's window: the subset, in the list's own order
+  assert.match(lastUser(seen[2] as Context), /unknown_tool/) // `other` is not the child's word
+  assert.match(lastUser(seen[3] as Context), /child sees load,echo/) // the child's words came back to the parent
+  assert.deepEqual(seen[4]!.tools.map((tool) => tool.name), ["load", "store", "set_base", "call", "echo", "other"]) // no list: the child inherits
+  assert.match(lastUser(seen[6] as Context), /parse_failure/) // a list beyond the caller's is refused
+  assert.ok(tape.read(end.head)?.body.kind === "output")
+  // the sight and the replay agree with the step on every permission
+  for (const [at, replayed] of processor.replay(end.head).entries()) assert.deepEqual(replayed.context.tools.map((t) => t.name), seen[at]!.tools.map((t) => t.name))
+})
+
+test("the projection of a loaded record shows the names behind it: `parents:` lists the parents its words do not already name, spelled by the table and visible — the chain behind any record is one load away", async () => {
+  let first: string | undefined
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return say("one")
+    if (turn === 2) {
+      first = handleIn(lastUser(context)) // the input's handle — the second input, whose parents[0] is the first output
+      return use("look back", { tool: "load", args: { handle: first ?? "#000000000000" } })
+    }
+    if (turn === 3) {
+      const behind = /parents: (#[0-9a-f]{12})/.exec(toolText(context))?.[1] // the loaded input's parents[0]: the first output
+      return use("and further back", { tool: "load", args: { handle: behind ?? "#000000000000" } })
+    }
+    return say(toolText(context).includes("] one") ? "reached" : "lost")
+  }
+  const { processor, tape } = rig(table)
+  const genesis = processor.genesis(sys("sys"))
+  const start = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
+  const one = await processor.run({ ...genesis, head: start }, { handlers: {}, budget: 4 })
+  const next = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "again" }], tag: genesis.tag }, "world", one.head))
+  const end = await processor.run({ ...one, head: next }, { handlers: {}, budget: 8 })
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "reached" })
+})
+
+test("I11 — exactly one accepted sample per step: an oracle that fails is asked again inside the step (ExceptionPolicy.inferRetries), one record results; an oracle that never answers ends the run with a watchdog record naming infer_failed, and the model never sees it", async () => {
+  let failures = 0
+  const flaky = scripted((_, turn) => (turn <= 2 ? (failures += 1, (() => { throw new Error("carrier down") })()) : say("at last")))
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const processor = createProcessor({ tape, ref: memoryRef(), model: flaky, tools: [] })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 5 })
+  assert.equal(failures, 2)
+  assert.equal(flaky.calls, 3) // asked three times…
+  assert.equal(processor.replay(end.head).length, 1) // …one record
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "at last" })
+  // the oracle silent for good: the bare handler's watchdog record, the class named, the run over
+  const mute = scripted(() => { throw new Error("no carrier") })
+  const other = createProcessor({ tape: openTape(new MemoryMedium(), new MemoryBlobStore()), ref: memoryRef(), model: mute, tools: [] })
+  const cut = await other.run(other.genesis(sys("sys")), { handlers: {}, budget: 5 })
+  const record = other.deps.tape.read(cut.head)!.body as { completion: Completion }
+  assert.equal(record.completion.stop, "watchdog")
+  assert.deepEqual(record.completion.content[0], { kind: "json", value: { error: "infer_failed" } })
+  assert.equal(mute.calls, 3) // inferRetries + 1, then the run ends — no further step
+})
+
+test("I23 — the exceptions the model never sees end the run as a watchdog record naming the class: an irreducible window (context_overflow) is never shown to the oracle; a head with a terminal record refuses to step (halted)", async () => {
+  const { processor, model, tape } = rig(() => say("never"))
+  const tiny = createProcessor({ tape, ref: memoryRef(), model, tools: TOOLS, limits: { contextWindow: 10, zipper: 5 } })
+  const end = await tiny.run(tiny.genesis(sys("a system text far longer than ten characters")), { handlers: {}, budget: 3 })
+  assert.equal(model.calls, 0) // the oracle was never asked
+  const record = tape.read(end.head)!.body as { completion: Completion }
+  assert.equal(record.completion.stop, "watchdog")
+  assert.deepEqual(record.completion.content[0], { kind: "json", value: { error: "context_overflow" } })
+  assert.equal(processor.deps.tape, tape)
+})
+
+test("D5 — the window collapses the oldest messages to their handle lines until it fits; the head's message never collapses; handles stay visible through the collapse", async () => {
+  const long = "x".repeat(400)
+  const table = (_: Context, turn: number): Completion => (turn <= 3 ? use(long, { tool: "echo", args: { text: long } }) : say("fin"))
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const model = scripted(table)
+  // W holds the core (system, the tool definitions, the head's message) and little more: the older messages must collapse
+  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: TOOLS, limits: { contextWindow: 6000, zipper: 1000 } })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 8 })
+  const last = model.seen.at(-1) as Context
+  assert.equal(model.calls, 4) // every step was taken: the window always fit after the collapse
+  assert.ok(last.size <= 6000)
+  const collapsed = last.messages.filter((m) => m.blocks.length === 1 && m.blocks[0]?.type === "text" && /^\[#[0-9a-f]{12} (output|result)/.test(m.blocks[0].text))
+  assert.ok(collapsed.length > 0) // the oldest stand as handle lines
+  const head = last.messages.at(-1)!
+  assert.ok(!(head.blocks[0]?.type === "text" && /^\[#[0-9a-f]{12} (output|result)/.test(head.blocks[0].text))) // the head's message stands whole
+  for (const m of last.messages) for (const b of m.blocks) if (b.type === "text") for (const h of b.text.matchAll(/#[0-9a-f]{12}/g)) assert.ok(last.handles.has(h[0]), `${h[0]} rendered but not visible`)
+  assert.ok(tape.read(end.head)?.body.kind === "output")
+})
+
+test("D6 — the handle table: a clash of twelve-hex prefixes falls back to the full digest for the later name; the table is injective on the visible set", () => {
+  const a = `sha256:${"ab".repeat(6)}${"0".repeat(52)}` as Hash
+  const b = `sha256:${"ab".repeat(6)}${"1".repeat(52)}` as Hash
+  const table = handlesOf([a, b])
+  assert.equal(table.get(`#${"ab".repeat(6)}`), a)
+  assert.equal(table.get(`#${"ab".repeat(6)}${"1".repeat(52)}`), b)
+  assert.equal(new Set(table.values()).size, 2)
 })
 

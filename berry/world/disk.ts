@@ -1,5 +1,5 @@
-import { cpSync, closeSync, createReadStream, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { cpSync, closeSync, createReadStream, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
 import { addressOf, textOfBytes } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
@@ -8,8 +8,8 @@ import type { BlockReader } from "../tape/closure.ts"
 import type { Tape } from "../tape/tape.ts"
 import { verifyRead } from "../tape/tape.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
-import { descriptorOf } from "../tape/blob-store.ts"
-import { treeOf, walk } from "./tree.ts"
+import { concatBytes, descriptorOf, payloadOf } from "../tape/blob-store.ts"
+import { manifestOf, treeOf, walk } from "./tree.ts"
 
 /**
  * THE DISK — the machine's own files beside its tape, and THE FOLD that
@@ -106,7 +106,7 @@ export const diskLeaves = (inner: BlobStore): DiskLeaves => {
       } catch {
         throw new Error(`bytes: unknown leaf ${hash}`) // the file died unread: no leaf answers for it
       }
-      verifyRead(hash, bytes)
+      verifyRead("leaf", hash, bytes)
       inner.write(bytes)
       return bytes
     },
@@ -118,7 +118,7 @@ export const diskLeaves = (inner: BlobStore): DiskLeaves => {
       // the walk's write port for this file: the one cutter (descriptorOf) names the leaves; this port records where each stands
       const indexing: BlobStore = {
         write: (leaf) => {
-          const hash = addressOf(leaf)
+          const hash = addressOf("leaf", leaf)
           index.set(hash as string, { path, offset, size: leaf.length, mtimeMs: stat.mtimeMs, fileSize: stat.size })
           offset += leaf.length
           return hash
@@ -199,3 +199,33 @@ export const systemOf = (read: BlockReader, disk: Hash): string | undefined => {
     .map((part) => (part.kind === "text" ? part.text : ""))
     .join("")
 }
+
+/**
+ * CHECKOUT — the fold run backwards: a tree written at a path by the one
+ * law a tree becomes files — a tree is a folder (its children under the
+ * manifest's names), a payload is a file (its leaves concatenated; a
+ * payload whose leaf the store lacks writes nothing), a text record is a
+ * file. The shell road's `read` and any endpoint that lays a tree onto a
+ * disk write through here. Returns how many files were written.
+ */
+export const checkout = (read: BlockReader, leaves: Pick<BlobStore, "has" | "read">, root: Hash, at: string): number => {
+  const block = read(root)
+  if (block === undefined) return 0
+  const manifest = manifestOf(block.body)
+  if (manifest !== undefined) {
+    let written = 0
+    for (const [name, child] of Object.entries(manifest)) written += checkout(read, leaves, child, join(at, name))
+    return written
+  }
+  let bytes: Uint8Array | undefined
+  if (block.body.kind === "bytes") {
+    if (block.body.chunks.every((chunk) => leaves.has(chunk.leaf))) bytes = concatBytes([...payloadOf(leaves, block.body)])
+  } else if (block.body.kind === "data") {
+    bytes = new TextEncoder().encode(contentOfBody(block.body).map((part) => (part.kind === "text" ? part.text : "")).join(""))
+  }
+  if (bytes === undefined) return 0
+  mkdirSync(dirname(at), { recursive: true })
+  writeFileSync(at, bytes)
+  return 1
+}
+

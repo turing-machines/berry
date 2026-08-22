@@ -8,6 +8,7 @@ import type { Completion } from "../tape/block.ts"
 import { callsOf } from "../tape/block.ts"
 import type { Model } from "../model/model.ts"
 import type { ToolDefinition, Walk } from "./tools.ts"
+import { permittedOf } from "./tools.ts"
 import type { Parsed } from "./parse.ts"
 import { parse } from "./parse.ts"
 import { recordOf, trapOutputOf } from "./record.ts"
@@ -57,11 +58,12 @@ const isTerminal = (deps: Deps, registers: Registers): boolean => {
 
 export const step = async (deps: Deps, registers: Registers, signal?: AbortSignal): Promise<StepResult> => {
   if (isTerminal(deps, registers)) throw new ProcessorException("halted", `${registers.head} is a terminal record — the run has ended`)
-  const context = compile(deps.tape, registers, deps.tools, deps.limits) // fetch
+  const tools = permittedOf(deps.tape.read, deps.tools, registers) // the step's permissions (D17): the frame narrows
+  const context = compile(deps.tape, registers, tools, deps.limits) // fetch
   const completion = await complete(deps, context, signal) // execute — exactly one accepted sample
   let parsed: Parsed | ProcessorException
   try {
-    parsed = parse(completion, deps.tools, context.handles) // decode
+    parsed = parse(completion, tools, context.handles) // decode
   } catch (error) {
     if (!(error instanceof ProcessorException)) throw error
     parsed = error

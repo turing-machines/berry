@@ -145,7 +145,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     // a record line is the record's own canonical bytes: its address is
     // the hash of the line — a flipped byte, a reordered key, a stray
     // space is not a record
-    const id = addressOf(line)
+    const id = addressOf("record", line)
     const block = decodeBlock(id, line)
     if (block === undefined) throw new Error(`bundle: line ${records.length + 1} is not a record`)
     const draft: Draft = { parents: block.parents, body: block.body, provenance: block.provenance }

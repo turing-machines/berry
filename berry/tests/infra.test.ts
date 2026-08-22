@@ -43,7 +43,7 @@ test("the blob store speaks the address discipline — collapse, verification, r
   assert.equal(first, second) // identical payloads collapse
   assert.deepEqual(blobs.read(first), payload)
   assert.ok(blobs.has(first))
-  assert.throws(() => blobs.read(addressOf(new Uint8Array([1])) as Hash), /unknown leaf/)
+  assert.throws(() => blobs.read(addressOf("leaf", new Uint8Array([1])) as Hash), /unknown leaf/)
 })
 
 test("the durable blob store survives reopen and refuses tampered bytes", () => {

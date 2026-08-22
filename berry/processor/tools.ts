@@ -1,6 +1,7 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Content, Draft, ToolName } from "../tape/block.ts"
+import { callsOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
 import type { Handles } from "./handles.ts"
@@ -52,6 +53,23 @@ export type HandlerContext = Readonly<{
 export type HandlerOutcome = Readonly<{ content: Content; appends?: readonly Draft[] }>
 
 export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>
+
+/** THE PERMISSIONS OF A STEP (D17): the composition's whole list at the
+ * top; under a frame, the names the call asked for (`call { system, tools
+ * }`) — a subset of the caller's, checked when the call was served, so
+ * narrowing is monotone along every chain of frames: no child ever holds
+ * a word its caller lacked. A call that asked for no list inherits the
+ * caller's. The operand is the frame record's own: the permission is
+ * data of the log (Rep), never a register. */
+export const permittedOf = (read: BlockReader, all: readonly ToolDefinition[], registers: Registers): readonly ToolDefinition[] => {
+  if (registers.frame === undefined) return all
+  const frame = read(registers.frame)
+  const call = frame?.body.kind === "output" ? callsOf(frame.body.completion)[0] : undefined
+  const asked = call === undefined ? undefined : argsOf(call.args)["tools"]
+  if (!Array.isArray(asked)) return all
+  const names = new Set(asked.filter((held): held is string => typeof held === "string"))
+  return all.filter((tool) => names.has(tool.name))
+}
 
 /** THE WALK — the world's reader of a PATH under a visible root: the tree
  * convention (a record whose payload names its children) is the world's

@@ -12,7 +12,7 @@ export class MemoryMedium implements Medium {
   private readonly held = new Map<string, Uint8Array>()
 
   append(bytes: Uint8Array): Hash {
-    const hash = addressOf(bytes)
+    const hash = addressOf("record", bytes)
     // identical content collapses into one record — linking never copies
     if (!this.held.has(hash)) this.held.set(hash, bytes.slice())
     return hash
@@ -31,7 +31,7 @@ export class MemoryBlobStore implements BlobStore {
   private readonly held = new Map<string, Uint8Array>()
 
   write(bytes: Uint8Array): Hash {
-    const hash = addressOf(bytes)
+    const hash = addressOf("leaf", bytes)
     if (!this.held.has(hash)) this.held.set(hash, bytes.slice())
     return hash
   }
@@ -39,7 +39,7 @@ export class MemoryBlobStore implements BlobStore {
   read(hash: Hash): Uint8Array {
     const bytes = this.held.get(hash)
     if (bytes === undefined) throw new Error(`bytes: unknown leaf ${hash}`)
-    return verifyRead(hash, bytes)
+    return verifyRead("leaf", hash, bytes)
   }
 
   has(hash: Hash): boolean {

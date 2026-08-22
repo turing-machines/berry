@@ -1,12 +1,13 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Content } from "../tape/block.ts"
-import { draftOf } from "../tape/block.ts"
+import { callsOf, draftOf } from "../tape/block.ts"
 import type { RefStore } from "./ref.ts"
 import type { Registers } from "./registers.ts"
 import { registersOf, snapshot } from "./registers.ts"
 import type { Model } from "../model/model.ts"
 import type { ToolDefinition, Walk } from "./tools.ts"
+import { CALL, permittedOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
 import { LIMITS } from "./limits.ts"
 import type { Policy } from "./policy.ts"
@@ -76,9 +77,16 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
       return end
     },
     replay: (head) => replay(deps.tape, head, deps.tools, deps.limits),
-    compile: (registers) => compile(deps.tape, registers, deps.tools, deps.limits),
+    compile: (registers) => compile(deps.tape, registers, permittedOf(deps.tape.read, deps.tools, registers), deps.limits),
     snapshot,
-    restore: (head) => registersOf(deps.tape.read, head),
+    restore: (head) => {
+      const registers = registersOf(deps.tape.read, head)
+      // a closed call's record standing as the head is a child about to run: the record is its head, base and frame
+      // (the loop enters the child the moment the call is recorded; a power-off in between restores the same)
+      const block = deps.tape.read(head)
+      const call = block?.body.kind === "output" ? callsOf(block.body.completion) : []
+      return call.length === 1 && call[0]?.tool === CALL ? { head, base: head, tag: registers.tag, frame: head } : registers
+    },
     ref: given.ref,
     deps,
   }

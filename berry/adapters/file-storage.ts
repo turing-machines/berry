@@ -67,7 +67,7 @@ export class FileMedium implements Medium {
       let start = 0
       for (let at = 0; at <= log.length; at += 1) {
         if (at !== log.length && log[at] !== 0x0a) continue
-        if (at > start) this.index(addressOf(log.subarray(start, at)), start, at - start)
+        if (at > start) this.index(addressOf("record", log.subarray(start, at)), start, at - start)
         start = at + 1
       }
       this.end = log.length
@@ -82,7 +82,7 @@ export class FileMedium implements Medium {
   append(bytes: Uint8Array): Hash {
     const line = textOfBytes(bytes)
     if (line.includes("\n")) throw new Error("tape: a record is one line")
-    const hash = addressOf(bytes)
+    const hash = addressOf("record", bytes)
     if (!this.held.has(hash as string)) {
       writeSync(this.fd, `${line}\n`)
       fsyncSync(this.fd)
@@ -124,7 +124,7 @@ export class FileBlobStore implements BlobStore {
   }
 
   write(bytes: Uint8Array): Hash {
-    const hash = addressOf(bytes)
+    const hash = addressOf("leaf", bytes)
     const path = this.pathOf(hash)
     if (!existsSync(path)) replaceWhole(this.dir, path, bytes)
     return hash
@@ -141,7 +141,7 @@ export class FileBlobStore implements BlobStore {
       // would carry paths and layout, which stay private adapter detail
       throw new Error(`bytes: storage failed (${code ?? "unknown"})`)
     }
-    return verifyRead(hash, new Uint8Array(raw)) // the port serves Uint8Array, never a Buffer subtype
+    return verifyRead("leaf", hash, new Uint8Array(raw)) // the port serves Uint8Array, never a Buffer subtype
   }
 
   has(hash: Hash): boolean {

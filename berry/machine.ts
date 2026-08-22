@@ -11,9 +11,10 @@ import { openTape } from "./tape/tape.ts"
 import { WatchableTape } from "./tape/watch.ts"
 import type { Processor } from "./processor/processor.ts"
 import { createProcessor } from "./processor/processor.ts"
+import { limitsOf } from "./processor/limits.ts"
 import { DATE_TOOL, dateRead } from "./world/clock.ts"
 import { DISK_DIR, SYSTEM_FILE, diskLeaves, mountDisk, provisionDisk, systemOf } from "./world/disk.ts"
-import { walk } from "./world/tree.ts"
+import { TREE_TOOL, treeStore, walk } from "./world/tree.ts"
 import { Port } from "./world/port.ts"
 import { mediaTypeOfPath } from "./server/wire.ts"
 
@@ -85,13 +86,15 @@ export const openMachine = async (options: MachineOptions): Promise<Machine> => 
   const model = assembleModel(catalog, options.modelName, options.env, options.listener)
   const serperKey = options.env["SERPER_API_KEY"]
   const searchable = serperKey !== undefined && serperKey !== ""
-  const tools = [DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : [])]
+  const tools = [TREE_TOOL, DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : [])]
   const handlers = {
+    [TREE_TOOL.name]: treeStore,
     [DATE_TOOL.name]: dateRead({ clock: hostClock }),
     [WEB_FETCH_TOOL.name]: webFetch({ bytes: tape.leaves, inlineLimit: options.inlineLimit, budgetMs: options.httpMs }),
     ...(searchable ? { [WEB_SEARCH_TOOL.name]: serperSearch({ key: serperKey, budgetMs: options.httpMs }) } : {}),
   }
-  const processor = createProcessor({ tape, ref, model, tools, walk })
+  // W below the model's own window (catalog `context`, tokens) so the collapse acts before the vendor refuses
+  const processor = createProcessor({ tape, ref, model, tools, walk, limits: limitsOf(catalog.models.get(options.modelName)?.context) })
   const port = new Port({
     processor,
     handlers,

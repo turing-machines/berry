@@ -6,6 +6,10 @@
 #
 # reads / emits name the model's modalities (text is the baseline and the
 # default): a model that reads image unfolds image descriptors at the wire.
+#
+# context is the model's window in tokens — the compile's W is set BELOW it
+# (processor/limits.ts), so the window collapses before the vendor refuses;
+# a model without it runs under the policy's default W.
 
 providers:
   openai:
@@ -17,40 +21,47 @@ providers:
 
 models:
   gpt-5:
+    context: 400000
     provider: openai
     wire: gpt-5
     max_output: 32768
     reads: [text, image]
     emits: [text]
   gpt-5-mini:
+    context: 400000
     provider: openai
     wire: gpt-5-mini
     max_output: 32768
     reads: [text, image]
     emits: [text]
   gpt-4o-mini:
+    context: 128000
     provider: openrouter
     wire: openai/gpt-4o-mini
     max_output: 16384
     reads: [text, image]
     emits: [text]
   claude-sonnet:
+    context: 200000
     provider: openrouter
     wire: anthropic/claude-sonnet-4
     max_output: 32768
     reads: [text, image]
     emits: [text]
   minimax-m3:
+    context: 200000
     provider: openrouter
     wire: minimax/minimax-m3
     max_output: 32768
     reads: [text, image, video]
     emits: [text]
   qwen3-coder:
+    context: 262144
     provider: openrouter
     wire: qwen/qwen3-coder
     max_output: 32768
   deepseek-chat:
+    context: 128000
     provider: openrouter
     wire: deepseek/deepseek-chat
     max_output: 8192

@@ -3,19 +3,19 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Content } from "../tape/block.ts"
-import { contentOfBody } from "../tape/block.ts"
+import { contentOfBody, idOf } from "../tape/block.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { isCanonicalAddress, isJsonRecord } from "../tape/hash.ts"
 import { closureOf } from "../tape/closure.ts"
-import { bundleOf } from "../tape/bundle.ts"
-import { descriptorOf, payloadOf } from "../tape/blob-store.ts"
+import { bundleOf, openBundle } from "../tape/bundle.ts"
+import { LEAF_BYTES, concatBytes, descriptorOf, payloadOf } from "../tape/blob-store.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Message } from "../processor/compile.ts"
 import { chainOf } from "../processor/replay.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { Port } from "../world/port.ts"
-import type { BlobReceipt, Notification, SightPage, TracePage, WireJson, WireStreamEvent, WireBlock } from "./wire.ts"
+import type { BlobReceipt, ClosureReceipt, Notification, SightPage, TracePage, WireJson, WireStreamEvent, WireBlock } from "./wire.ts"
 import { BUNDLE_TYPE, HEARTBEAT_MS } from "./wire.ts"
 import { logOf } from "../infra/log.ts"
 
@@ -289,6 +289,40 @@ export const serve = (deps: ServerDeps): Server => {
       return
     }
 
+    if (route === "POST /closure") {
+      // IMPORT = VERIFY ∘ APPEND (I20, forced under the open world): the body is a bundle — record lines verified by
+      // their own addresses at the open (a line is a record only if its address is the hash of the line), leaves verified
+      // by theirs at the write. The door admits the world's STORED VALUES alone — data and bytes records of world
+      // provenance (trace records are the chain's: the step's and the port's); every parent must stand here or travel
+      // earlier in the bundle (M3 at the far end); the whole bundle commits, or nothing does.
+      let bundle: Awaited<ReturnType<typeof openBundle>>
+      try {
+        bundle = await openBundle(req as AsyncIterable<Uint8Array>, JSON_CAP)
+      } catch (error) {
+        return fault(res, 400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error)} — nothing committed`)
+      }
+      for await (const leaf of bundle.leaves()) {
+        if (leaf.size > LEAF_BYTES) return fault(res, 400, "bundle_undecodable", `leaf ${leaf.leaf} claims ${leaf.size} bytes — a leaf is at most ${LEAF_BYTES}; nothing committed`)
+        const pieces: Uint8Array[] = []
+        for await (const piece of leaf.bytes) pieces.push(piece)
+        if (tape.leaves.write(concatBytes(pieces)) !== leaf.leaf) return fault(res, 400, "bundle_undecodable", `leaf ${leaf.leaf} does not hash to its address — nothing committed`)
+      }
+      const traveling = new Set<string>()
+      for (const [at, draft] of bundle.records.entries()) {
+        if ((draft.body.kind !== "data" && draft.body.kind !== "bytes") || draft.provenance !== "world") {
+          return fault(res, 400, "closure_forbidden", `line ${at + 1}: the door admits the world's stored values — data and bytes records of world provenance; a trace record is the chain's own — nothing committed`)
+        }
+        for (const parent of draft.parents) {
+          if (!tape.has(parent) && !traveling.has(parent as string)) return fault(res, 400, "closure_broken", `line ${at + 1} names ${parent}, which neither stands here nor travels earlier in the bundle — nothing committed`)
+        }
+        traveling.add(idOf(draft) as string)
+      }
+      const committed = bundle.records.map((draft) => tape.append(draft) as string)
+      log.info("closure_committed", { records: committed.length })
+      answer(res, 201, { committed } satisfies ClosureReceipt)
+      return
+    }
+
     if (route === "GET /closure") {
       // the reach of one committed root as a bundle (tape/bundle.ts): records leaves-before-roots, then the leaves
       const written = url.searchParams.get("root") ?? ""
@@ -328,7 +362,7 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "GET /events") return fault(res, 426, "upgrade_required", "GET /events speaks WebSocket — connect with a ws client")
 
-    fault(res, 404, "route_unknown", "GET /trace · GET /compile · POST /send · POST /blob · GET /blob?descriptor= · GET /closure?root= (a bundle) · POST /interrupt · GET /stream (SSE) · WS /events")
+    fault(res, 404, "route_unknown", "GET /trace · GET /compile · POST /send · POST /blob · GET /blob?descriptor= · GET /closure?root= (a bundle) · POST /closure (a bundle) · POST /interrupt · GET /stream (SSE) · WS /events")
   }
 
   const server = createServer((req, res) => {

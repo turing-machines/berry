@@ -146,11 +146,15 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
     const expanded = expandedOf(block, read)
     let content: string
     if (expanded?.tool === LOAD) {
-      // a load's answer: the named block's readable text, the slice the call asked for; a binary payload's statement stands whole
+      // a load's answer: the named block's readable text, the slice the call asked for; a binary payload's statement stands whole.
+      // THE PROJECTION SHOWS THE CHILDREN'S NAMES (Miller): the record's parents its words do not already name — the previous
+      // record, its tag, its base, its frame — follow as `parents:` so the chain behind a loaded record is one load away
       const { named } = expanded
       const from = typeof record?.["from"] === "number" ? record["from"] : 0
       const stated = named.body.kind === "bytes" && !isTextual(named.body.mediaType)
-      content = `[${spell(block.id)}] ${stated ? readableOf(named, store, spell) : zipperOf(readableOf(named, store, spell), spell(named.id), from, limits)}`
+      const inWords = new Set(contentOfBody(named.body).flatMap((part) => (part.kind === "block" ? [part.block] : [])))
+      const links = named.parents.filter((parent) => !inWords.has(parent) && read(parent) !== undefined)
+      content = `[${spell(block.id)}] ${stated ? readableOf(named, store, spell) : zipperOf(readableOf(named, store, spell), spell(named.id), from, limits)}${links.length === 0 ? "" : `\nparents: ${links.map(spell).join(" ")}`}`
     } else if (expanded?.tool === CALL) {
       // a closed call's result: the child's terminal record expands one level — the value, not a pointer to it
       content = headed(block, textOf(contentOfBody(expanded.named.body), read, spell), limits, spell)

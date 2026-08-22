@@ -284,4 +284,4 @@ export const watchdogOf = (content: Content, provenance: Provenance, registers: 
 /** An address is a function of content alone: a draft's identity assigns
  * before it commits — closures and atomic pairs write themselves ahead of
  * the tape. */
-export const idOf = (draft: Draft): Hash => addressOf(encodeDraft(draft))
+export const idOf = (draft: Draft): Hash => addressOf("record", encodeDraft(draft))

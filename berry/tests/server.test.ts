@@ -14,7 +14,12 @@ import type { RefStore } from "../processor/ref.ts"
 import { createProcessor } from "../processor/processor.ts"
 import { Port } from "../world/port.ts"
 import { serve } from "../server/server.ts"
-import type { BlobReceipt, Notification, SightPage, TracePage, WireBlock, WireDraft } from "../server/wire.ts"
+import type { BlobReceipt, ClosureReceipt, Notification, SightPage, TracePage, WireBlock, WireDraft } from "../server/wire.ts"
+import { BUNDLE_TYPE } from "../server/wire.ts"
+import { idOf } from "../tape/block.ts"
+import { descriptorOf } from "../tape/blob-store.ts"
+import { decodeBundle, encodeBundle } from "../tape/bundle.ts"
+import { treeOf } from "../world/tree.ts"
 
 // the compile-time drift pin: the record IS the wire view — every Block is
 // assignable to a WireBlock and every Draft to a WireDraft
@@ -127,3 +132,87 @@ test("the page is live per commit, not per run: while a handler runs, the callin
   assert.equal(page.busy, false)
   server.close()
 })
+
+test("IMPORT = VERIFY ∘ APPEND (POST /closure): a bundle of the world's stored values commits whole — records by their own addresses, leaves by theirs, roots last — and reads back as the same closure; a junk line, a forged leaf, a trace record, a foreign author or a dangling parent refuses the whole bundle, and nothing commits", async () => {
+  const { server, tape } = rig(() => ({ stop: "halt", content: [{ kind: "text", text: "quiet" }] }))
+  const base = await listen(server)
+  const blobs = new MemoryBlobStore()
+  const payload = new Uint8Array(300).fill(3)
+  const described = await descriptorOf(blobs, [payload], "image/png", "world")
+  const leaf = draftOf({ kind: "data", content: [{ kind: "text", text: "# routine\nread widely." }] }, "world")
+  const root = treeOf({ "ROUTINE.md": idOf(leaf), "shot.png": idOf(described) })
+  const post = async (body: Uint8Array) => fetch(`${base}/closure`, { method: "POST", headers: { "content-type": BUNDLE_TYPE }, body })
+  // whole: records leaves-before-roots, then the payload's leaves
+  const committed = await post(await encodeBundle([leaf, described, root], blobs))
+  assert.equal(committed.status, 201)
+  const { committed: ids } = (await committed.json()) as ClosureReceipt
+  assert.deepEqual(ids, [idOf(leaf), idOf(described), idOf(root)])
+  assert.ok(tape.read(idOf(root))?.body.kind === "data")
+  assert.ok(described.body.kind === "bytes" && tape.leaves.has(described.body.chunks[0]!.leaf)) // the leaf stands on the far tape
+  const back = await decodeBundle(new Uint8Array(await (await fetch(`${base}/closure?root=${encodeURIComponent(idOf(root))}`)).arrayBuffer()))
+  assert.deepEqual(back.records.map(idOf), [idOf(leaf), idOf(described), idOf(root)])
+  assert.deepEqual(back.leaves[described.body.chunks[0]!.leaf as string], payload)
+  // nothing commits through any refusal
+  const codeOf = async (body: Uint8Array) => {
+    const answer = await post(body)
+    return { status: answer.status, ...((await answer.json()) as { fault?: { code: string; hint?: string } }) }
+  }
+  const fine = draftOf({ kind: "data", content: [{ kind: "text", text: "fine" }] }, "world")
+  const junk = new TextEncoder().encode('{"parents":["not-an-address"],"body":{"kind":"junk"},"provenance":"world"}\n\n')
+  const whole = await encodeBundle([fine])
+  const torn = new Uint8Array(whole.length - 1 + junk.length)
+  torn.set(whole.subarray(0, whole.length - 1), 0)
+  torn.set(junk, whole.length - 1)
+  const undecodable = await codeOf(torn)
+  assert.equal(undecodable.fault?.code, "bundle_undecodable")
+  assert.match(String(undecodable.fault?.hint), /nothing committed/)
+  assert.equal(tape.has(idOf(fine)), false)
+  const spaced = new TextEncoder().encode('{"parents": [],"body":{"kind":"data","content":[]},"provenance":"world"}\n\n')
+  assert.equal((await codeOf(spaced)).fault?.code, "bundle_undecodable") // a stray space is not the record's canonical bytes
+  const smuggled = draftOf({ kind: "input", content: [{ kind: "text", text: "smuggled" }], tag: idOf(fine) }, "world", idOf(fine))
+  assert.equal((await codeOf(await encodeBundle([fine, smuggled]))).fault?.code, "closure_forbidden") // a trace record
+  assert.equal(tape.has(idOf(fine)), false) // …and the fine record before it did not commit either
+  assert.equal((await codeOf(await encodeBundle([draftOf({ kind: "data", content: [{ kind: "text", text: "x" }] }, "model")]))).fault?.code, "closure_forbidden") // a spoofed author
+  assert.equal((await codeOf(await encodeBundle([draftOf({ kind: "data", content: [] }, "world", ("sha256:" + "7".repeat(64)) as Hash)]))).fault?.code, "closure_broken") // a dangling parent
+  // a forged leaf: the bytes do not hash to the address the bundle announces
+  const forging = { has: () => true, read: () => new Uint8Array(300).fill(4) }
+  assert.equal((await codeOf(await encodeBundle([described], forging))).fault?.code, "bundle_undecodable")
+  assert.equal(tape.has(idOf(described)) || false, true) // (it stood from the whole commit above)
+  server.close()
+})
+
+test("THE INBOX: words delivered while a run holds the chain are appended by the loop before its next step — the world never writes the chain under a run; and the operator's cut ends the run with a watchdog record on the head it reached", async () => {
+  let release: () => void = () => undefined
+  const held = new Promise<void>((done) => (release = done))
+  const { port, server, tape } = rig((context, turn) => (turn === 1 ? { stop: "halt", content: [], call: { tool: "echo", args: { text: lastUser(context) } } } : { stop: "halt", content: [{ kind: "text", text: `saw ${lastUser(context)}` }] }), () => held)
+  const base = await listen(server)
+  const calling = new Promise<Hash>((got) => tape.watch((hash) => void (tape.read(hash)?.body.kind === "output" && got(hash))))
+  await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "first" }) })
+  await calling // the handler holds the run
+  await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "second" }) }) // the world speaks under the run: the inbox, not the chain
+  assert.equal(port.busy, true)
+  release()
+  await port.whenIdle()
+  const page = (await (await fetch(`${base}/trace`)).json()) as TracePage
+  assert.deepEqual(page.trace.map((block) => block.body.kind), ["input", "output", "result", "input", "output"]) // the second word entered after the pair, before the next step
+  assert.ok(page.trace.at(-1)?.body.kind === "output" && JSON.stringify(page.trace.at(-1)?.body).includes("saw") && JSON.stringify(page.trace.at(-1)?.body).includes("second"))
+  // the cut
+  let cut: () => void = () => undefined
+  const gated = new Promise<void>((done) => (cut = done))
+  const second = rig((context, turn) => (turn === 1 ? { stop: "halt", content: [], call: { tool: "echo", args: { text: lastUser(context) } } } : { stop: "halt", content: [{ kind: "text", text: "after" }] }), () => gated)
+  const base2 = await listen(second.server)
+  const calling2 = new Promise<Hash>((got) => second.tape.watch((hash) => void (second.tape.read(hash)?.body.kind === "output" && got(hash))))
+  await fetch(`${base2}/send`, { method: "POST", body: JSON.stringify({ text: "go" }) })
+  await calling2
+  assert.equal((await fetch(`${base2}/interrupt`, { method: "POST" })).status, 200)
+  cut()
+  await second.port.whenIdle()
+  const after = (await (await fetch(`${base2}/trace`)).json()) as TracePage
+  const tip = after.trace.at(-1)!
+  assert.ok(tip.body.kind === "output" && tip.body.completion.stop === "watchdog") // the run ended with the watchdog record
+  assert.equal(after.busy, false)
+  server.close()
+  second.server.close()
+  void cut
+})
+
