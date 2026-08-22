@@ -7,7 +7,7 @@ import type { Context } from "../processor/compile.ts"
 import type { ToolDefinition } from "../processor/handler.ts"
 import { INSTRUCTION_TOOLS } from "../processor/instructions.ts"
 import type { Listener } from "../model/model.ts"
-import { BRACKETED_ADDRESS_REFERENCE } from "../processor/address-reference.ts"
+import { referencesOf } from "../processor/resolve.ts"
 
 /**
  * The chat dialect (§4), transport-free: the one translation between the
@@ -36,9 +36,7 @@ export const textOfParts = (content: Json): string => {
   const inlineAddresses: string[] = []
   for (const part of content) {
     if (!isJsonRecord(part) || part["kind"] !== "text" || typeof part["text"] !== "string") continue
-    for (const match of part["text"].matchAll(BRACKETED_ADDRESS_REFERENCE)) {
-      if (match[1] !== undefined) inlineAddresses.push(match[1].replace(/^sha256:/i, "").toLowerCase())
-    }
+    for (const token of referencesOf(part["text"])) inlineAddresses.push(token.replace(/^sha256:/i, "").toLowerCase())
   }
   const out: string[] = []
   for (const part of content) {

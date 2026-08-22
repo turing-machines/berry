@@ -41,7 +41,7 @@ export const StatePanel = ({
       {page !== undefined && page.queue.length > 0 ? <StateRow name="queue" value={String(page.queue.length)} /> : null}
       {state?.config.system !== undefined ? <StateRow name="system" value={nameOf(state.config.system)} /> : null}
       {state?.config.model !== undefined ? <StateRow name="model" value={nameOf(state.config.model)} /> : null}
-      {state?.config.after !== undefined ? <StateRow name="after" value={nameOf(state.config.after)} /> : null}
+      {state?.config.base !== undefined ? <StateRow name="base" value={nameOf(state.config.base)} /> : null}
       {state?.config.tools !== undefined ? <StateRow name="tools" value={state.config.tools.join(" ")} /> : null}
       {page !== undefined && page.processes.length > 0 ? (
         <>

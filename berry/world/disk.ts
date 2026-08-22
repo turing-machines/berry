@@ -5,6 +5,7 @@ import type { Hash } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import type { Processor } from "../processor/processor.ts"
+import { writeRegister } from "../processor/registers.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Handler } from "../processor/handler.ts"
 import type { Port } from "./port.ts"
@@ -236,10 +237,9 @@ export const partitionOf = (
 export const mountDisk = (processor: Processor, port: Port, dir: string, blobs?: PartitionBlobStore): Readonly<{ root: Hash }> => {
   const { root, system, drafts } = partitionOf(dir, blobs)
   port.commit(drafts)
-  processor.writeRegisters([
-    { name: DISK_REGISTER, block: root },
-    ...(system === undefined ? [] : [{ name: "system", block: system }]),
-  ])
+  const registers = processor.state().registers
+  writeRegister(registers, { name: DISK_REGISTER, block: root })
+  if (system !== undefined) writeRegister(registers, { name: "system", block: system })
   return { root }
 }
 

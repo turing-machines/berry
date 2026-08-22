@@ -2,7 +2,7 @@ import { isAbsolute, join, relative, sep } from "node:path"
 import { FileBlobStore, FileTape } from "./adapters/file-storage.ts"
 import type { BlockReader } from "./tape/closure.ts"
 import { Processor } from "./processor/processor.ts"
-import { idleHooks } from "./processor/policy.ts"
+import { writeRegister } from "./processor/registers.ts"
 import { Port } from "./world/port.ts"
 import { DISK_REGISTER, WORKSPACE_DIR, mirrorWorkspace, mountDisk, provisionDisk, remounting, lazyBlobStore, cwdFallback } from "./world/disk.ts"
 import { loadDotEnv } from "./infra/env.ts"
@@ -16,8 +16,6 @@ import { readToolDefinitions } from "./world/tools.ts"
 import { treeOf } from "./world/tree.ts"
 import { DELIVER_TOOL, mountRoster, peerDeliver, peerIdentity, peerReply, pullMail, rosterOf, rosterRemounting } from "./world/peer.ts"
 import type { PeerDeps } from "./world/peer.ts"
-import { ATTACH_TOOL, SEND_TOOL, SWITCH_TOOL, contextWindow, monitorAttach, monitorReturn, monitorSend, monitorSwitch } from "./monitor/monitor.ts"
-import { dispatcherOf } from "./monitor/dispatch.ts"
 import { WEB_SEARCH_TOOL, serperSearch } from "./adapters/serper.ts"
 import { INLINE_LIMIT, RUN_TOOL, computerRun, scrubbedEnv } from "./world/computer.ts"
 import { WEB_FETCH_TOOL, webFetch } from "./adapters/web-fetch.ts"
@@ -169,11 +167,6 @@ const tools: readonly Readonly<{ tool: ToolDefinition; handler: (env: Readonly<{
   // tool call, the reading returns as the result (STORE CLOCK's road); the
   // same host clock timestamps every message the world speaks through the port
   { tool: DATE_TOOL, handler: () => dateRead({ clock: hostClock }) },
-  // the monitor's services (§13): extracodes — no key, no world; programs
-  // over what the machine already hands a handler
-  { tool: SWITCH_TOOL, handler: () => monitorSwitch },
-  { tool: ATTACH_TOOL, handler: () => monitorAttach },
-  { tool: SEND_TOOL, handler: () => monitorSend },
   // the peer road (§8): deliver an input to another machine by name —
   // the port's own act on a far tape, a world tool like run
   { tool: DELIVER_TOOL, handler: () => withWorkspace(peerDeliver(peerDeps)) },
@@ -240,24 +233,21 @@ const backendOf = (name: string): Model | undefined => {
 // it closes over the machine built one line below; the first completion
 // runs long after both stand
 const model = switchboard({ register: () => processor.state().registers.model, read, fallback, backend: backendOf })
-// the monitor's idle hook rides beside the budget: a called context's
-// idling returns it to its caller — the pending work along the Wheeler edge (§13)
-// …and a turn a peer's message woke that idles without answering returns
-// to that peer — the same pending work over the federation edge (world/peer.ts)
-// THE POLICY (§6, §13; processor/policy.ts): the supervisor's slice, the
-// idle acts (the monitor's return, the peer's reply) and its ear, the
-// telemetry — installed into the processor by the composition, the way OS/360
-// installed its vectors and timer values. The telemetry fans out: the log hears
-// every fault (a drain that threw at fault level, the rest as warnings) and
-// the transient carries it to whoever watches — a carrier backoff is what
-// the machine is doing now
+// THE POLICY (§6; processor/policy.ts): the supervisor's slice, the ONE
+// choice seam and its ear, the telemetry — installed into the processor by
+// the composition, the way OS/360 installed its vectors and timer values.
+// The dispatcher: the spine runs on the processor's own file whenever it
+// has work; idle, the peer's return program may commit — a turn a peer's
+// message woke that idles without answering returns to that peer (the
+// pending work over the federation edge, world/peer.ts). The monitor, when
+// it stands again, installs its own dispatcher here (§13). The telemetry
+// fans out: the log hears every fault (a drain that threw at fault level,
+// the rest as warnings) and the transient carries it to whoever watches —
+// a carrier backoff is what the machine is doing now
+const reply = peerReply(peerDeps, read)
 processor = new Processor(tape, model, table, {
   budget,
-  idle: idleHooks(peerReply(peerDeps), monitorReturn),
-  window: contextWindow,
-  // the dispatcher (§13, MVT): attached threads run beside the base —
-  // schedule, queue slices and end-of-task all derive from the tape
-  dispatch: dispatcherOf(),
+  dispatch: (state) => (processor.runnable(state.chain) ? { run: { chain: state.chain, registers: state.registers } } : reply(state)),
   telemetry: (fault, detail) => {
     ;(fault === "drain_failed" ? log.fault : log.warn)(fault, detail)
     stream.emit({ kind: "fault", fault, detail })
@@ -278,13 +268,13 @@ console.log(`disk ${disk.root.slice(0, 18)}… — registers written from the mo
 // `bind model models/<name>` moves the compute organ next cycle
 const catalogTree = treeOf(Object.fromEntries([...catalog.models.keys()].map((name) => [name, name])))
 berryPort.commit(catalogTree.drafts)
-processor.writeRegisters([{ name: "models", block: catalogTree.root }])
+writeRegister(processor.state().registers, { name: "models", block: catalogTree.root })
 
 // the roster commits as a partition too: `load peers` lists the machines
 // this one knows, `deliver { to: <name> }` speaks to one — the file beside
 // the tape stays the truth (the endpoint admits by it), the register is a view,
 // refreshed with every tool call that looks at the workspace
-mountRoster(processor, berryPort, roster())
+mountRoster(processor.state().registers, berryPort, roster())
 
 // power-on reconciles the running sessions the way recovery reconciles
 // the results (init's respawn): each power death is recorded in the exit
@@ -295,7 +285,7 @@ const respawned = await respawnSessions({
   read,
   registers: () => processor.state().registers,
   chain: () => processor.state().chain,
-  bind: (name, block) => processor.writeRegisters([{ name, block }]),
+  bind: (name, block) => writeRegister(processor.state().registers, { name, block }),
   port: berryPort,
   blobs: bytes,
   computer,

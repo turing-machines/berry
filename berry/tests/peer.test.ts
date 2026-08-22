@@ -6,7 +6,9 @@ import { join } from "node:path"
 import type { AddressInfo } from "node:net"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
-import type { IdleHook } from "../processor/policy.ts"
+import { writeRegister } from "../processor/registers.ts"
+import type { Dispatcher } from "../processor/policy.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { Handler } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { Port } from "../world/port.ts"
@@ -38,12 +40,19 @@ const machine = (
   reel: ConstructorParameters<typeof ScriptedModel>[0],
   tableOf: (own: Readonly<{ bytes: MemoryBlobStore }>) => Readonly<{ [tool: string]: Handler }>,
   peers: readonly string[],
-  idle?: (own: Readonly<{ bytes: MemoryBlobStore }>) => IdleHook,
+  reply?: (own: Readonly<{ bytes: MemoryBlobStore; read: BlockReader }>) => Dispatcher,
 ) => {
   const tape = new WatchableTape(new MemoryTape())
   const bytes = new MemoryBlobStore()
-  const hook = idle?.({ bytes })
-  const processor = new Processor(tape, new ScriptedModel(reel), tableOf({ bytes }), hook === undefined ? {} : { idle: hook })
+  // the return program on the one seam: the spine runs when it has work; idle, the reply may commit
+  const read: BlockReader = (hash) => processor.read(hash)
+  const idle = reply?.({ bytes, read })
+  const processor: Processor = new Processor(
+    tape,
+    new ScriptedModel(reel),
+    tableOf({ bytes }),
+    idle === undefined ? {} : { dispatch: (state) => (processor.runnable(state.chain) ? { run: { chain: state.chain, registers: state.registers } } : idle(state)) },
+  )
   const port = new Port(processor)
   const placed: { name: string; bytes: Uint8Array }[] = []
   const roster = () => Object.fromEntries(peers.map((name) => [name, {}]))
@@ -306,11 +315,11 @@ test("deliver carries a closure — a folder and a file travel with the message:
     nearMachine.bytes.write(clipBytes)
     nearMachine.bytes.write(frameBytes)
     nearMachine.port.commit([...drafts, shot, clip, frame, uploads, workspace, disk])
-    nearMachine.processor.writeRegisters([
+    for (const write of [
       { name: "trip", block: root },
       { name: "shot.png", block: idOf(shot) },
       { name: "disk", block: idOf(disk) },
-    ])
+    ]) writeRegister(nearMachine.processor.state().registers, write)
     nearMachine.port.deliver("carry the plan over")
     const nearPage = await until(async () => {
       const held = await pageOf(nearMachine.base)
@@ -389,19 +398,19 @@ test("the return program for a machine's message — a turn a peer woke that idl
       [say(`42 [${evidenceShort}] — and here is the frame: ${addressOf(frameBytes)}`)],
       () => TRAP_TABLE,
       [near.name],
-      ({ bytes }) => peerReply({ identity: farIdentity, roster: () => farRoster, bytes }),
+      ({ bytes, read }) => peerReply({ identity: farIdentity, roster: () => farRoster, bytes }, read),
     )
     closeFar = far.close
     far.bytes.write(frameBytes)
     far.port.commit([evidence, frame, workspace, disk])
-    far.processor.writeRegisters([{ name: "disk", block: idOf(disk) }])
+    writeRegister(far.processor.state().registers, { name: "disk", block: idOf(disk) })
     // the near machine asks by deliver and idles; when the return arrives
     // it relays to its operator — and THAT halt must not return again
     const nearMachine = await machine(
       [trap("deliver", { to: farIdentity.name, input: "what is 6*7?" }), say("asked, waiting"), say("the machine replied: 42")],
       ({ bytes }) => ({ ...TRAP_TABLE, deliver: peerDeliver({ identity: near, roster: () => ({ [farIdentity.name]: { url: far.base } }), bytes }) }),
       [farIdentity.name],
-      ({ bytes }) => peerReply({ identity: near, roster: () => ({ [farIdentity.name]: { url: far.base } }), bytes }),
+      ({ bytes, read }) => peerReply({ identity: near, roster: () => ({ [farIdentity.name]: { url: far.base } }), bytes }, read),
     )
     closeNear = nearMachine.close
     farRoster[near.name] = { url: nearMachine.base }
@@ -470,7 +479,7 @@ test("the return program stays out of a turn that delivered — the pending work
       [trap("deliver", { to: near.name, input: "42" }), say("answered by deliver"), say("a word to my own operator")],
       ({ bytes }) => ({ ...TRAP_TABLE, deliver: peerDeliver({ identity: farIdentity, roster: () => farRoster, bytes }) }),
       [near.name],
-      ({ bytes }) => peerReply({ identity: farIdentity, roster: () => farRoster, bytes }),
+      ({ bytes, read }) => peerReply({ identity: farIdentity, roster: () => farRoster, bytes }, read),
     )
     closeFar = far.close
     const nearMachine = await machine(
@@ -523,7 +532,7 @@ test("the symmetric link — a machine behind a wall reads a relay: the message 
       [say("42")],
       () => TRAP_TABLE,
       [C.name],
-      ({ bytes }) => peerReply({ identity: A, roster: () => rosterA, bytes }),
+      ({ bytes, read }) => peerReply({ identity: A, roster: () => rosterA, bytes }, read),
     )
     closers.push(walled.close)
     // C, also behind a wall: asks A via B, reads B for the answer

@@ -13,6 +13,7 @@ import { treeOf } from "../world/tree.ts"
 import type { Context } from "../processor/compile.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
+import { writeRegister } from "../processor/registers.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { VISION_LIMIT_BYTES, foldStream, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
@@ -101,9 +102,9 @@ test("arguments read tolerantly — unparseable args pass through raw, a prefixe
   assert.equal(completion.call?.args, "not json") // the service reads tolerantly and states on the fault
 })
 
-test("the trap table projects whole and the wire never drifts from it — one test pins both tables", () => {
-  assert.deepEqual(Object.keys(INSTRUCTION_TOOLS).sort(), Object.keys(TRAP_TABLE).sort())
-  assert.equal(wireTools(undefined).length, Object.keys(TRAP_TABLE).length)
+test("the declared set projects whole and the wire never drifts from it — the table minus the fold's word (close), one test pins both", () => {
+  assert.deepEqual(Object.keys(INSTRUCTION_TOOLS).sort(), Object.keys(TRAP_TABLE).filter((name) => name !== "close").sort())
+  assert.equal(wireTools(undefined).length, Object.keys(INSTRUCTION_TOOLS).length)
   const narrowed = wireTools(["bind", "load"]) as readonly { [key: string]: Json }[]
   assert.equal(narrowed.length, 2)
 })
@@ -231,7 +232,7 @@ test("the openai model rides the official library — request carries model, too
   assert.equal(seen.body["model"], "gpt-x")
   assert.equal(seen.body["max_completion_tokens"], 512) // the dialect nuance lives in the vendor adapter
   assert.equal(seen.body["temperature"], 0)
-  assert.equal((seen.body["tools"] as Json[]).length, Object.keys(TRAP_TABLE).length)
+  assert.equal((seen.body["tools"] as Json[]).length, Object.keys(INSTRUCTION_TOOLS).length)
 })
 
 test("the openrouter model speaks the REST wire — the endpoint's own notations, no client-library opinion between", async () => {
@@ -265,7 +266,7 @@ test("the openrouter model speaks the REST wire — the endpoint's own notations
   assert.match(seen.url, /openrouter/)
   assert.equal(seen.body["model"], "vendor/model")
   assert.equal(seen.body["max_tokens"], 256) // this endpoint's own cap notation
-  assert.equal((seen.body["tools"] as Json[]).length, Object.keys(TRAP_TABLE).length)
+  assert.equal((seen.body["tools"] as Json[]).length, Object.keys(INSTRUCTION_TOOLS).length)
 })
 
 test("the model streams — ONE road: the watch hears the deltas and the reasoning's volume in order, and the fold assembles the very completion the whole answer would have been, a bundle's call fragments joined by slot", async () => {
@@ -603,7 +604,7 @@ test("vision is the LIVE region's — bytes unfold only behind the last assistan
 test("a user tool projects beside the machine instructions and narrows under the same mask", () => {
   const extra = [{ name: "web-search", description: "search the web", parameters: { type: "object" } }]
   const whole = wireTools(undefined, extra) as readonly { [key: string]: Json }[]
-  assert.equal(whole.length, Object.keys(TRAP_TABLE).length + 1)
+  assert.equal(whole.length, Object.keys(INSTRUCTION_TOOLS).length + 1)
   const narrowed = wireTools(["bind", "web-search"], extra)
   assert.equal(narrowed.length, 2)
   assert.equal(wireTools(["bind"], extra).length, 1) // the mask hides the tool like any instruction
@@ -699,7 +700,7 @@ test("bind model moves the compute organ next cycle — the expensive model plan
   // the catalog's projection: a one-level tree of model names, bound `models`
   const catalogTree = treeOf({ cheap: "cheap" })
   port.commit(catalogTree.drafts)
-  processor.writeRegisters([{ name: "models", block: catalogTree.root }])
+  writeRegister(processor.state().registers, { name: "models", block: catalogTree.root })
   port.deliver("plan")
   await processor.drain()
   // the expensive model bound the cheap one; the very NEXT cycle ran on it

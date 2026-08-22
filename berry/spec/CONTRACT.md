@@ -136,7 +136,7 @@ against junk, holes and forks:
 1. Walk the tape in scan order; skip undecodable records.
 2. An `input` joins the candidate queue.
 3. An `output` or `result` extends the chain only from its tip: the
-   first `output` seen is the base (a `result` cannot start a chain);
+   first `output` seen is the genesis (a `result` cannot start a chain);
    after that a record extends only if `parents[0]` equals the current
    tip. Anything else is inert.
 4. When an `output` extends, all of its parents are marked consumed —
@@ -157,7 +157,10 @@ not a chain record and never moves the tip.
 ## 7. The registers
 
 Volatile processor state, never derived from the tape and never stored
-on it: `system`, `model`, `after` (control registers — each holds one address),
+on it: `system`, `model`, `base` (control registers — each holds one address;
+`base` is the visibility cursor — the window is the range `base..tip`, git's
+own notation; elder texts and images spelled it `after`, and a reader of an
+image tolerates the elder key),
 `tools` (a mask — instruction names), and free `bindings`
 (name → address). One write road: a reserved name configures, any other
 name binds, `null` unbinds. The `tools` mask only ever narrows, is never
@@ -190,10 +193,10 @@ registers compile to byte-identical output, always:
 1. **Standing part**: if `system` is pinned, its record's content (as
    parts, verbatim). Then, if any register is set or any binding stands,
    one region part:
-   `[{"kind":"json","value":{"processor":{"bindings":{...},"system"?,"model"?,"after"?,"tools"?}}}]`
+   `[{"kind":"json","value":{"processor":{"bindings":{...},"system"?,"model"?,"base"?,"tools"?}}}]`
    with addresses as plain strings.
 2. **The window**: walk from the tip backwards; stop before reading the
-   record `after` names, or at the chain's base. Every window message
+   record `base` names, or at the chain's genesis. Every window message
    carries the ADDRESS COLUMN — `"id"`: the first twelve hex of its own
    record's digest — so the compiled context is addressed memory, not a
    transcript. An `output` becomes

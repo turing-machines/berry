@@ -288,9 +288,9 @@ def compile_context(records, chain, registers):
     if registers.get("system") is not None:
         block = read(registers["system"])
         system.append(content_of(block["body"]) if block is not None else [])
-    if bindings or any(registers.get(register) is not None for register in ("system", "model", "after", "tools")):
+    if bindings or any(registers.get(register) is not None for register in ("system", "model", "base", "tools")):
         region = {"processor": {"bindings": dict(bindings)}}
-        for register in ("system", "model", "after"):
+        for register in ("system", "model", "base"):
             if registers.get(register) is not None:
                 region["processor"][register] = registers[register]
         if registers.get("tools") is not None:
@@ -305,7 +305,7 @@ def compile_context(records, chain, registers):
     window = []
     cursor = chain.get("tip")
     while cursor is not None:
-        if registers.get("after") is not None and cursor == registers["after"]:
+        if registers.get("base") is not None and cursor == registers["base"]:
             break
         block = read(cursor)
         if block is None:

@@ -31,7 +31,7 @@ test("the published kit IS the machine — regeneration matches the checked-in b
 test("this implementation passes its own published kit — fold and compile from the files alone", () => {
   const tape = new FileTape(KIT)
   const read = readerOf(tape)
-  const chain = foldChain(tape, read)
+  const chain = foldChain(() => tape.scan(), read)
   assert.equal(canonicalText(chain as unknown as Json), readFileSync(join(KIT, "chain.json"), "utf8").trimEnd())
   const published = JSON.parse(readFileSync(join(KIT, "compiles.json"), "utf8")) as readonly Json[]
   for (const held of published) {
@@ -41,7 +41,7 @@ test("this implementation passes its own published kit — fold and compile from
     const bindings = isJsonRecord(written["bindings"]) ? written["bindings"] : {}
     const registers: Registers = {
       ...(typeof written["system"] === "string" ? { system: written["system"] as Hash } : {}),
-      ...(typeof written["after"] === "string" ? { after: written["after"] as Hash } : {}),
+      ...(typeof written["base"] === "string" ? { base: written["base"] as Hash } : {}),
       ...(Array.isArray(written["tools"]) ? { tools: written["tools"] as string[] } : {}),
       bindings: new Map(Object.entries(bindings).map(([name, pin]) => [name, pin as Hash])),
     }

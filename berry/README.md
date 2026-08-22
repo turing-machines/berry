@@ -33,14 +33,15 @@ never atoms of the machine.
   preempts past the slice, answers the page fault, backs off the carrier,
   reschedules on a wake; it drives the datapath through its operations
   alone), the policy (`policy.ts` — installed by the composition: the
-  supervisor's decisions — the slice, the idle act, the backoff — and its
-  ear, the telemetry),
+  supervisor's slice, the ONE choice seam — the dispatcher — the backoff,
+  and its ear, the telemetry),
   the architectural state (`state.ts`) and the exceptions (`exceptions.ts`
   — the write conflict, the page fault, the interrupt)
-- `monitor/` — the resident software over the processor (§13): the switch
-  and send services, the return program, the eviction program, and the
-  process table (the operator's display of contexts, folded off the tape
-  and served with the page) — zero atoms, state derived from the tape
+- `monitor/` — the next layer over the processor (§13): the services
+  (switch, attach, send), the return program, the scheduler, the eviction
+  program and the process table. NOT IN THIS TREE YET: the processor was
+  rebuilt from scratch on its derived foundation, and the monitor is
+  rebuilt next over it; until it stands the page's process table is empty
 - `model/` — the compute organ interface, a scripted model for tests,
   the model catalog reader
 - `adapters/` — dialect adapters (§4): vendor notations die here; the trap

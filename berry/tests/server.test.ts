@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net"
 import WebSocket from "ws"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
+import { writeRegister } from "../processor/registers.ts"
 import { Port } from "../world/port.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { WatchableTape } from "../tape/watch.ts"
@@ -23,8 +24,6 @@ import { DECLARED_TYPES, readTree, treeOf } from "../world/tree.ts"
 import { DISK_REGISTER, partitionOf } from "../world/disk.ts"
 import { resolve } from "../processor/resolve.ts"
 import type { BlobReceipt, Notification, ProcessRow, SightPage, TracePage, WireBlock, WireDraft, WireFault, WireStreamEvent } from "../server/wire.ts"
-import type { ProcessRow as MonitorProcessRow } from "../monitor/monitor.ts"
-import { monitorSend, monitorSwitch } from "../monitor/monitor.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import type { Context } from "../processor/compile.ts"
 import { BUNDLE_TYPE, MEDIA_TYPES } from "../server/wire.ts"
@@ -37,9 +36,6 @@ const _wireHoldsTheRecord: WireBlock = null as unknown as Block
 void _wireHoldsTheRecord
 const _wireHoldsTheDraft: WireDraft = null as unknown as Draft
 void _wireHoldsTheDraft
-// the process table travels as itself: the monitor's row is the wire's row
-const _wireHoldsTheProcessRow: ProcessRow = null as unknown as MonitorProcessRow
-void _wireHoldsTheProcessRow
 // the sight travels as itself: the compiler's Context is the wire's page
 const _wireHoldsTheSight: SightPage = null as unknown as Context
 void _wireHoldsTheSight
@@ -115,109 +111,11 @@ test("an endpoint write settles by the pump alone — no route kicks, the tape w
     assert.equal(page.status, "open")
     assert.equal(page.busy, false)
     assert.ok(page.state !== undefined) // the register file rides the page
-    assert.equal(page.processes[0]?.state, "current") // and so does the process table — one fold moment, one tip
+    assert.deepEqual(page.processes, []) // the monitor's table rides the page — empty until the monitor stands
     assert.equal(typeof page.names, "object") // and the names map — addr2line for the eye
     const output = page.trace.find((block) => block.body.kind === "output")
     assert.ok(output !== undefined && output.body.kind === "output")
     assert.match(JSON.stringify(output.body.completion.content), /hello there/)
-  } finally {
-    close()
-  }
-})
-
-test("the suspended mail reaches the glass — a send's note counts in the page's process table, the names label the rows", async () => {
-  // the whole road end to end: the monitor's send mails a suspended
-  // image, the fold follows the successor, the page carries the count and
-  // the name — SYSTAT's queue column, served by the endpoint
-  const { base, close, processor, port } = await fixture(
-    [trap("switch", { system: "worker-pin", input: "work" }), trap("send", { to: "caller", input: "progress: half done" }), say("still working")],
-    [],
-    undefined,
-    undefined,
-    undefined,
-    { ...TRAP_TABLE, switch: monitorSwitch, send: monitorSend },
-  )
-  try {
-    const rootPin = port.put("root declaration")
-    const workerPin = port.put("worker declaration")
-    processor.writeRegisters([
-      { name: "system", block: rootPin },
-      { name: "worker-pin", block: workerPin },
-    ])
-    port.deliver("go")
-    await processor.drain()
-    const page = (await (await fetch(`${base}/trace`)).json()) as TracePage
-    assert.equal(page.processes.length, 2)
-    assert.equal(page.processes[0]?.state, "current")
-    assert.equal(page.processes[0]?.system, workerPin as string)
-    assert.equal(page.processes[1]?.state, "suspended")
-    assert.equal(page.processes[1]?.system, rootPin as string)
-    assert.equal(page.processes[1]?.mail, 1) // the pending note, visible before it ever delivers
-    assert.equal(page.names[workerPin as string], "worker-pin") // addr2line over the wire
-    // the boundary rides the page too: the switch result names the entered context
-    const entered = Object.values(page.boundaries)
-    assert.equal(entered.length, 1)
-    assert.equal(entered[0]?.system, workerPin as string)
-    assert.ok(entered[0]?.spawn !== undefined)
-    // THE SIGHT: the compiler itself serves what a context sees — the
-    // register file's own context bare, a saved image's by ?process=
-    const sight = (await (await fetch(`${base}/compile`)).json()) as { system: unknown[]; messages: unknown[] }
-    assert.ok(Array.isArray(sight.messages))
-    assert.match(JSON.stringify(sight.system), /worker declaration/) // the current context runs the worker
-    const frame = page.processes[1]?.image
-    assert.ok(frame !== undefined)
-    const saved = (await (await fetch(`${base}/compile?process=${frame}`)).json()) as { system: unknown[]; messages: unknown[] }
-    assert.match(JSON.stringify(saved.system), /root declaration/) // the suspended context's own sight
-    assert.doesNotMatch(JSON.stringify(saved.messages), /still working|progress: half done/) // no current-context trajectory leaks backward
-    const missing = await fetch(`${base}/compile?process=ghost`)
-    assert.equal(missing.status, 404)
-  } finally {
-    close()
-  }
-})
-
-test("the operator posts mail into a suspended context — the successor commits, one input names the act, the machine wakes", async () => {
-  const { base, close, processor, port } = await fixture(
-    [trap("switch", { system: "worker-pin", input: "work" }), say("working"), say("noted the mail")],
-    [],
-    undefined,
-    undefined,
-    undefined,
-    { ...TRAP_TABLE, switch: monitorSwitch, send: monitorSend },
-  )
-  try {
-    const rootPin = port.put("root declaration")
-    const workerPin = port.put("worker declaration")
-    processor.writeRegisters([
-      { name: "system", block: rootPin },
-      { name: "worker-pin", block: workerPin },
-    ])
-    port.deliver("go")
-    await processor.drain()
-    const before = (await (await fetch(`${base}/trace`)).json()) as TracePage
-    const frame = before.processes[1]?.image
-    assert.ok(frame !== undefined)
-    const posted = await fetch(`${base}/post`, { method: "POST", body: JSON.stringify({ to: frame, input: "wrap up by five" }) })
-    assert.equal(posted.status, 202)
-    const receipt = (await posted.json()) as { posted: string; process: string; mail: number }
-    assert.equal(receipt.posted, frame)
-    assert.equal(receipt.mail, 1)
-    // the wake is the law: the input activates, the current context answers
-    const page = await until(async () => {
-      const held = (await (await fetch(`${base}/trace`)).json()) as TracePage
-      return held.trace.filter((block) => block.body.kind === "output" && block.body.completion.stop === "halt").length === 2 ? held : undefined
-    })
-    // the table follows the successor and counts the note
-    assert.equal(page.processes[1]?.image, receipt.process)
-    assert.equal(page.processes[1]?.mail, 1)
-    // the chain names the act: one world input carrying { posted, process }
-    const act = page.trace.find((block) => block.body.kind === "input" && JSON.stringify(block.body.content).includes('"posted"'))
-    assert.ok(act !== undefined && act.provenance === "world")
-    // a bad target states
-    const missing = await fetch(`${base}/post`, { method: "POST", body: JSON.stringify({ to: "ghost", input: "x" }) })
-    assert.equal(missing.status, 404)
-    const empty = await fetch(`${base}/post`, { method: "POST", body: JSON.stringify({ to: frame }) })
-    assert.equal(empty.status, 400)
   } finally {
     close()
   }
@@ -413,7 +311,7 @@ test("an attachment remounts the workspace as it arrives — the disk register m
     // the partition mounts at power-on; the workspace is empty
     const { root: mounted, drafts } = partitionOf(partition, bytes)
     port.commit(drafts)
-    processor.writeRegisters([{ name: DISK_REGISTER, block: mounted }])
+    writeRegister(processor.state().registers, { name: DISK_REGISTER, block: mounted })
     const before = processor.state().registers.bindings.get(DISK_REGISTER)
     assert.equal(before, mounted)
     // bytes that are no text: the workspace mounts them as a payload descriptor, a video's road

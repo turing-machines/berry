@@ -10,6 +10,7 @@ import { draftOf, idOf } from "../tape/block.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
 import { Processor } from "../processor/processor.ts"
+import { writeRegister } from "../processor/registers.ts"
 import { reach } from "../tape/closure.ts"
 import { Port } from "../world/port.ts"
 import { lazyBlobStore } from "../world/disk.ts"
@@ -63,7 +64,7 @@ test("a tree commits as a closure and reads back whole — quiet, idempotent, ca
     assert.ok(held.size >= drafts.length)
     // quiet: stored data queues nowhere, nothing has a runnable cycle
     assert.equal(processor.state().chain.inputQueue.length, 0)
-    assert.equal(processor.runnable(processor.state()), false)
+    assert.equal(processor.runnable(processor.state().chain), false)
     // idempotent: re-commit the same grove adds nothing and keeps the root
     const before = [...tape.scan()].length
     const again = treeDrafts(dir)
@@ -291,7 +292,7 @@ test("a path is a compound name — late at the root, pinned below; a missing se
     const processor = new Processor(tape, model)
     const port = new Port(processor)
     port.commit(drafts)
-    processor.writeRegisters([{ name: "tree", block: root }])
+    writeRegister(processor.state().registers, { name: "tree", block: root })
     port.deliver("go")
     await processor.drain()
     const results = resultsOf(processor, tape)
@@ -329,10 +330,8 @@ test("the exact bound word wins over a walk, and a re-bound root moves every pat
     writeFileSync(join(dir, "steps", "two.md"), "step two, revised", "utf8")
     const revised = treeDrafts(dir)
     port.commit(revised.drafts)
-    processor.writeRegisters([
-      { name: "tree", block: revised.root },
-      { name: "tree/ROUTINE.md", block: committedDecoy.id },
-    ])
+    writeRegister(processor.state().registers, { name: "tree", block: revised.root })
+    writeRegister(processor.state().registers, { name: "tree/ROUTINE.md", block: committedDecoy.id })
     port.deliver("go")
     await processor.drain()
     const results = resultsOf(processor, tape)

@@ -20,9 +20,10 @@ do not survive power-off — the disk and the tape do.
 - `peers` — the machines this one knows, each by its name (`load
   peers` lists them; `load peers/<name>` reads one); `deliver { to:
   <name>, input }` commits an input on it.
-- `after` — the visibility cursor: your context begins AFTER this block;
-  everything before it drops out of view (moving it forward is choosing
-  to forget — the tape keeps everything regardless).
+- `base` — the visibility cursor: your window is the range `base..tip`,
+  so your context begins AFTER this block; everything before it drops
+  out of view (moving it forward is choosing to forget — the tape keeps
+  everything regardless).
 - `tools` — the mask: which instructions project for you. Narrow it with
   its own instruction (`mask`); it only ever narrows, and it never
   removes `bind`.
@@ -92,20 +93,8 @@ roots stay as history. Across federation only the full `sha256:` travels
   a trace forever.
 
 - A call is real only as a tool call. Spelling one inside your prose —
-  `switch { to: "caller" }` as text — performs nothing; the machine reads
+  `load { name: "disk" }` as text — performs nothing; the machine reads
   calls, not intentions.
-- Return is one law by either road: a spawned context that halts is
-  returned to its caller by the monitor, and `switch { to: "caller" }`
-  returns the same way — in both, your last turn's words and their
-  block cross as the return value. So write the COMPLETE result in the
-  turn you finish on; a mid-work `switch { to: "caller" }` hands back
-  early, with that turn's words as the partial.
-- `attach { system, input }` runs a context BESIDE you where `switch`
-  transfers: no frame is saved, your registers stand, you keep working.
-  Several attach calls in one turn fan out. An attached context's
-  complete last output arrives to you as an input naming its thread —
-  until then, carry on; an attached context itself cannot `switch` or
-  `close`, and it finishes by writing its full result and halting.
 - Faults are diagnostics: `callable` lists what you may call here; `register_unset`
   means bind the register first.
 - Issue INDEPENDENT tool calls together in one turn (parallel
@@ -159,8 +148,7 @@ roots stay as history. Across federation only the full `sha256:` travels
   returns to its caller; a message leading with `{ peer, inReplyTo }` is
   such an answer and wakes no return. `deliver { to, input, blocks }`
   is the explicit road — for files, for words mid-task, for a machine
-  that did not ask; your words to the operator never reach it. `send`
-  mails a process on THIS machine; `deliver` reaches another. To hand a machine a file, a folder or a record,
+  that did not ask; your words to the operator never reach it. To hand a machine a file, a folder or a record,
   CARRY it — `deliver { to, input, blocks: ["disk/workspace/trip"] }`:
   it commits there under the same address and appears in that machine's
   `uploads/trip`; never paste contents into the words. What a machine
@@ -177,5 +165,5 @@ roots stay as history. Across federation only the full `sha256:` travels
   absolute target and drifts a relative one by the downtime.
 - The supervisor cuts a turn that burns its whole slice without a halt:
   a watchdog output ends it and the machine idles until the world writes.
-  Next slice, conclude with what stands or switch back to your caller.
+  Next slice, conclude with what stands.
 - Never present recollection as a search or load you did not run.

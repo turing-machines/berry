@@ -8,6 +8,7 @@ import { isJsonRecord } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
+import { writeRegister } from "../processor/registers.ts"
 import type { HandlerOutcome } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
@@ -275,7 +276,7 @@ test("power-on respawns the running session — the death is recorded and a new 
       read: processor.read,
       registers: () => processor.state().registers,
       chain: () => processor.state().chain,
-      bind: (name, block) => processor.writeRegisters([{ name, block }]),
+      bind: (name, block) => writeRegister(processor.state().registers, { name, block }),
       port,
       blobs,
       computer,

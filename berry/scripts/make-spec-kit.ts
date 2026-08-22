@@ -9,6 +9,7 @@ import { compile } from "../processor/compile.ts"
 import { readerOf } from "../tape/closure.ts"
 import { foldChain } from "../processor/chain.ts"
 import type { Registers } from "../processor/registers.ts"
+import { writeRegister } from "../processor/registers.ts"
 import { canonicalText, addressOf, textOfBytes } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
@@ -33,7 +34,7 @@ export const buildKit = async (): Promise<Kit> => {
   const port = new Port(processor)
 
   const system = port.put("the standing declaration")
-  processor.writeRegisters([{ name: "system", block: system }])
+  writeRegister(processor.state().registers, { name: "system", block: system })
   const grove = treeOf({ "a.md": "alpha", "b.md": "beta" })
   port.commit(grove.drafts)
   port.deliver("hello machine")
@@ -46,7 +47,7 @@ export const buildKit = async (): Promise<Kit> => {
   tape.append(new TextEncoder().encode("not a record at all"))
 
   const read = readerOf(tape)
-  const chain = foldChain(tape, read)
+  const chain = foldChain(() => tape.scan(), read)
   const tapeLog = [...tape.scan()].map((hash) => textOfBytes(tape.read(hash))).join("\n") + "\n"
 
   // the visibility cursor for the second compile: the trap output
@@ -62,8 +63,8 @@ export const buildKit = async (): Promise<Kit> => {
       registers: { system, bindings: new Map([["notes", grove.root]]) },
     },
     {
-      written: { system: system as string, after: cut as string, tools: ["bind", "load"], bindings: {} },
-      registers: { system, after: cut as Hash, tools: ["bind", "load"], bindings: new Map() },
+      written: { system: system as string, base: cut as string, tools: ["bind", "load"], bindings: {} },
+      registers: { system, base: cut as Hash, tools: ["bind", "load"], bindings: new Map() },
     },
   ]
   const compiles = scenarios.map(({ written, registers }) => ({

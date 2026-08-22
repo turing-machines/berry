@@ -13,11 +13,11 @@ import { closureOf } from "../tape/closure.ts"
 import { bundleOf } from "../tape/bundle.ts"
 import { callOf, predecessorOf, walkWindow } from "../processor/chain.ts"
 import type { Handler, HandlerOutcome, ToolDefinition } from "../processor/handler.ts"
-import type { Processor } from "../processor/processor.ts"
-import type { IdleHook } from "../processor/policy.ts"
+import type { Dispatcher } from "../processor/policy.ts"
 import { argsOf, faultOf, messageOf } from "../processor/handler.ts"
 import { resolve } from "../processor/resolve.ts"
 import type { Registers } from "../processor/registers.ts"
+import { writeRegister } from "../processor/registers.ts"
 import { DISK_REGISTER, partitionRemounting } from "./disk.ts"
 import type { Port } from "./port.ts"
 import type { Clock } from "./clock.ts"
@@ -182,10 +182,10 @@ export const rosterTree = (roster: Roster): Readonly<{ root: Hash; drafts: reado
  * unchanged roster appends nothing) and the register moves. Power-on
  * and the endpoint's remount speak through here; a tool call's outcome speaks
  * the same act as appends and writes (rosterRemounting). */
-export const mountRoster = (processor: Pick<Processor, "writeRegisters">, port: Pick<Port, "commit">, roster: Roster): void => {
+export const mountRoster = (registers: Registers, port: Pick<Port, "commit">, roster: Roster): void => {
   const { root, drafts } = rosterTree(roster)
   port.commit(drafts)
-  processor.writeRegisters([{ name: PEERS_REGISTER, block: root }])
+  writeRegister(registers, { name: PEERS_REGISTER, block: root })
 }
 
 /**
@@ -525,7 +525,9 @@ const FULL_ADDRESS_IN_TEXT = /sha256:[0-9a-f]{64}/g
 
 /**
  * THE RETURN PROGRAM FOR A MACHINE'S MESSAGE (§8, §13's pending work along the
- * Wheeler edge, over the federation edge): a turn that a peer's message
+ * Wheeler edge, over the federation edge) — a program on the processor's
+ * ONE choice seam: the dispatcher's commit branch, consulted when the
+ * spine has nothing to run. A turn that a peer's message
  * woke and that IDLES — a halt, no deliver to that peer — is returned to
  * it by the machine: the halt's words travel as that peer's input,
  * leading with `{ peer, inReplyTo: <the message it answers> }`, every
@@ -547,8 +549,8 @@ const FULL_ADDRESS_IN_TEXT = /sha256:[0-9a-f]{64}/g
  * back; a far endpoint that refuses is recorded the same way, once, and the
  * model sees it on its next compile.
  */
-export const peerReply = (deps: PeerDeps): IdleHook => {
-  return async ({ read, registers, chain }) => {
+export const peerReply = (deps: PeerDeps, read: BlockReader): Dispatcher => {
+  return async ({ registers, chain }) => {
     if (chain.status !== "open" || chain.tip === undefined) return undefined
     const halt = read(chain.tip)
     if (halt?.body.kind !== "output" || halt.body.completion.stop !== "halt" || halt.provenance !== "model") return undefined
@@ -588,7 +590,7 @@ export const peerReply = (deps: PeerDeps): IdleHook => {
       replied.push({ to: peer, over: message as string, ...("fault" in committed ? { fault: String(recordOfContent(committed.fault.content)?.["fault"] ?? "peer_unreachable") } : { input: committed.input as string }) })
     }
     return {
-      appends: [draftOf({ kind: "output", completion: { stop: "policy", content: [{ kind: "json", value: { replied } }] } }, "world", chain.tip)],
+      commit: [draftOf({ kind: "output", completion: { stop: "policy", content: [{ kind: "json", value: { replied } }] } }, "world", chain.tip)],
     }
   }
 }

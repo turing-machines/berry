@@ -6,7 +6,7 @@ import { join, sep } from "node:path"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Block, Body, Content, Draft } from "../tape/block.ts"
-import { TRACE_KINDS, contentOfBody, draftOf, idOf, plainSegment, recordOfContent } from "../tape/block.ts"
+import { TRACE_KINDS, contentOfBody, draftOf, idOf, manifestOf, plainSegment, recordOfContent } from "../tape/block.ts"
 import type { Hash } from "../tape/hash.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { reach, rootsOf, tapeEdges } from "../tape/closure.ts"
@@ -17,8 +17,8 @@ import { TOMBSTONE } from "../tape/blob-store.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { StreamEvent } from "../model/model.ts"
 import { messageOf } from "../processor/handler.ts"
-import { projectRegisters } from "../processor/registers.ts"
-import { namesOf } from "../processor/resolve.ts"
+import type { Registers } from "../processor/registers.ts"
+import { projectRegisters, writeRegister } from "../processor/registers.ts"
 import type { Port } from "../world/port.ts"
 import type { Signature } from "../tape/sign.ts"
 import { isKeyName, signatureOf, verifySignature } from "../tape/sign.ts"
@@ -26,7 +26,6 @@ import type { Roster } from "../world/peer.ts"
 import { mountRoster, senderOf } from "../world/peer.ts"
 import type { Computer } from "../world/computer.ts"
 import { DISK_REGISTER, partitionOf, checkoutAttachments } from "../world/disk.ts"
-import { attachedThreads, boundariesOf, contextRecords, imageContent, processOf, processTable, spawnOf } from "../monitor/monitor.ts"
 import { compile } from "../processor/compile.ts"
 import { resolve } from "../processor/resolve.ts"
 import type { WatchableTape } from "../tape/watch.ts"
@@ -84,6 +83,25 @@ export type ServerDeps = Readonly<{
    * nothing transient to show. */
   stream?: Readonly<{ subscribe: (listener: (event: StreamEvent) => void) => () => void }>
 }>
+
+/** The translation table read backwards — addr2line for the eye: every
+ * address a binding, a walked manifest or a control register names, by the
+ * first name that reaches it (a binding's path before a register's word). */
+const namesOf = (read: BlockReader, registers: Registers): ReadonlyMap<string, string> => {
+  const names = new Map<string, string>()
+  const walk = (name: string, address: Hash): void => {
+    if (names.has(address as string)) return
+    names.set(address as string, name)
+    const block = read(address)
+    const manifest = block === undefined ? undefined : manifestOf(block.body)
+    if (manifest === undefined) return
+    for (const [child, target] of Object.entries(manifest)) walk(`${name}/${child}`, target as Hash)
+  }
+  const { bindings, control } = projectRegisters(registers)
+  for (const [name, address] of Object.entries(bindings)) walk(name, address as Hash)
+  for (const [name, address] of Object.entries(control)) walk(name, address as Hash)
+  return names
+}
 
 /** The one Range reading (single range): undefined = whole body,
  * "unsatisfiable" = answer 416 — the blob endpoint and the file endpoint stream
@@ -243,9 +261,9 @@ export const serve = (deps: ServerDeps): Server => {
     if (deps.disk === undefined) return
     const { root, drafts: partition } = partitionOf(deps.disk, bytes)
     port.commit(partition)
-    processor.writeRegisters([{ name: DISK_REGISTER, block: root }])
+    writeRegister(processor.state().registers, { name: DISK_REGISTER, block: root })
     // …and the roster partition, as the file stands now
-    if (deps.roster !== undefined) mountRoster(processor, port, roster())
+    if (deps.roster !== undefined) mountRoster(processor.state().registers, port, roster())
   }
 
   /** THE PRICE OF A WRITE IS A RELATION (§8), one statement for the commit
@@ -321,90 +339,26 @@ export const serve = (deps: ServerDeps): Server => {
         ...(state.chain.tip === undefined ? {} : { tip: state.chain.tip as string }),
         trace,
         queue: state.chain.inputQueue.map((held) => held as string),
-        busy: processor.busy(state),
+        busy: processor.busy(state.chain),
         state: stateView(),
-        // the process table rides the same fold moment as the page — one
-        // coherent frame at one tip (§13: the DSD repainted its whole screen)
-        processes: processTable(processor.read, tape.scan(), state.registers),
+        // the process table and the boundaries are the monitor's rows (§13):
+        // empty until the monitor stands over this processor
+        processes: [],
         names: Object.fromEntries(namesOf(processor.read, state.registers)),
-        boundaries: Object.fromEntries([...boundariesOf(processor.read, tape.scan())].map(([id, held]) => [id as string, held])),
+        boundaries: {},
         descriptors: [...descriptors.values()],
       } satisfies TracePage)
       return
     }
 
     if (route === "GET /compile") {
-      // THE SIGHT: what a context sees when it next runs — served by the
+      // THE SIGHT: what the machine sees when it next runs — served by the
       // one compiler (§12.3: compilation is byte-identical), never
       // approximated by a client (a glass approximation would be a second
-      // truth). Bare, the register file's own context; ?process=, a saved
-      // image's — the same chain projected by that image's stable spawn,
-      // with its system and after plus the shared bindings and mask (§13).
+      // truth). The register file's own context over the chain; a
+      // context's projection by selection is the monitor's road (§13).
       const state = processor.state()
-      const written = url.searchParams.get("process")
-      let registers = state.registers
-      let selected: ReadonlySet<Hash>
-      if (written !== null) {
-        const target = resolve(processor.read, state.registers, written, () => tape.scan())
-        const held = target === undefined ? undefined : processor.read(target)
-        const image = held === undefined ? undefined : processOf(held.body)
-        if (image === undefined) {
-          fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after, spawn? } }")
-          return
-        }
-        registers = {
-          ...(image.system === undefined ? {} : { system: image.system }),
-          ...(state.registers.model === undefined ? {} : { model: state.registers.model }),
-          ...(image.after === undefined ? {} : { after: image.after }),
-          ...(state.registers.tools === undefined ? {} : { tools: state.registers.tools }),
-          bindings: state.registers.bindings,
-        }
-        const spawn = spawnOf(processor.read, image.after, image.spawn)
-        selected = contextRecords(processor.read, state.chain, spawn === undefined ? {} : { spawn }, registers.after)
-      } else {
-        selected = contextRecords(processor.read, state.chain, undefined, registers.after)
-      }
-      answer(res, 200, compile(processor.read, state.chain, registers, selected) as unknown as Json)
-      return
-    }
-
-    if (route === "POST /post") {
-      // THE OPERATOR'S POST (§13): mail a note into a suspended image —
-      // the port's twin of the monitor's send, from the operator's hand.
-      // The successor commits quiet (stored data, world provenance), then
-      // ONE input names the act ({ posted, process }): the chain names
-      // the supersession, the table follows it, and the machine wakes —
-      // an input and an interrupt are one thing (§1), no exceptions.
-      // Delivery stays the switch-in's act, exactly as for the model's send.
-      if (closed(res)) return
-      const body = jsonOf(await readRaw(req, JSON_CAP))
-      const held = isJsonRecord(body) ? body : {}
-      const to = typeof held["to"] === "string" ? held["to"] : undefined
-      const note = typeof held["input"] === "string" ? held["input"] : undefined
-      if (to === undefined || note === undefined || note === "") {
-        fault(res, 400, "post_invalid", 'POST /post takes { to: "process address or name", input: "the note" }')
-        return
-      }
-      const state = processor.state()
-      const target = resolve(processor.read, state.registers, to, () => tape.scan())
-      const block = target === undefined ? undefined : processor.read(target)
-      const image = block === undefined ? undefined : processOf(block.body)
-      if (target === undefined || image === undefined) {
-        fault(res, 404, "process_invalid", "a process record is stored data with { process: { system, after, spawn? } }")
-        return
-      }
-      // A RUNNING target takes delivery NOW (§13): an attached thread
-      // never switches in, so its mailbox would be a dead letter — the
-      // note enters its queue as a tagged input, drawn on its next turn
-      const running = spawnOf(processor.read, image.after, image.spawn)
-      if (running !== undefined && attachedThreads(processor.read, tape.scan()).some((held) => held.spawn === running && !held.ended)) {
-        port.deliver(note, "world", running)
-        answer(res, 202, { delivered: running as string })
-        return
-      }
-      const successor = port.put(imageContent({ ...image, mail: [...(image.mail ?? []), note] }))
-      port.deliver([{ kind: "json", value: { posted: target as string, process: successor as string } }])
-      answer(res, 202, { posted: target as string, process: successor as string, mail: (image.mail?.length ?? 0) + 1 })
+      answer(res, 200, compile(processor.read, state.chain, state.registers) as unknown as Json)
       return
     }
 

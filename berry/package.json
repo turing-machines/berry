@@ -12,7 +12,6 @@
     "desktop": "npm --prefix clients/desktop run win",
     "desktop:renderer": "npm --prefix clients/desktop run renderer",
     "arch": "tsx scripts/arch-check.ts",
-    "eval:ladder": "tsx scripts/eval-ladder.ts",
     "spec:kit": "tsx scripts/make-spec-kit.ts",
     "spec:check": "python3 spec/berry.py check spec/kit",
     "pretest": "npm run arch",

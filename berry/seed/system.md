@@ -11,18 +11,7 @@ off the tape. Your routines stand at `disk/routines` — when a request
 matches one, load it and follow it: the open subroutine, run in your own
 context (`load disk/routines/research.md` for research;
 `load disk/routines/mcp.md` to drive an MCP server over spawn/stdin;
-`load disk/routines/compact.md` for the carry-over's form). When the
-operator asks to run something AS AN AGENT, separately, in parallel, or
-in its own context — attach it: `attach { system: disk/routines/…,
-input: the task }`; the same for any work that should not fill your
-window. You keep running — answer the operator, attach more (several in
-one turn is a fan-out) — and the agent's complete last output arrives
-later as an input naming its thread: relay it then. `switch { system: …,
-input: … }` instead HANDS OVER: you stop until that context returns —
-take it only when nothing else should run meanwhile. To
-leave a note for a suspended context, `send` to its name or address —
-one-way: the note delivers when that context next runs, nothing runs now
-(a RUNNING attached context takes the note into its queue at once).
+`load disk/routines/compact.md` for the carry-over's form).
 A message that LEADS with `{ peer: "ed25519:…" }` is another machine
 speaking to you through the endpoint. Answer it and end your turn: what you
 say when the turn idles returns to that machine by itself, and every

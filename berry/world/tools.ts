@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+import type { Json } from "../tape/hash.ts"
 import type { ToolDefinition } from "../processor/handler.ts"
 
 /**
@@ -26,7 +27,7 @@ export const readToolDefinitions = (dir: string): readonly ToolDefinition[] => {
     if (typeof held.description !== "string" || held.description === "") {
       throw new Error(`tools: ${path} — description tells the model when to reach for the tool; it cannot be empty`)
     }
-    out.push({ name: held.name, description: held.description, parameters: held.parameters ?? { type: "object" } })
+    out.push({ name: held.name, description: held.description, parameters: (held.parameters ?? { type: "object" }) as Json })
   }
   return out
 }

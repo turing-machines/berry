@@ -8,6 +8,7 @@ import { isJsonRecord } from "../tape/hash.ts"
 import { draftOf } from "../tape/block.ts"
 import { MemoryBlobStore, MemoryTape } from "../adapters/memory-storage.ts"
 import { Processor } from "../processor/processor.ts"
+import { writeRegister } from "../processor/registers.ts"
 import type { HandlerOutcome } from "../processor/handler.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { ScriptedModel, say, trap } from "../adapters/scripted-model.ts"
@@ -176,7 +177,7 @@ test("the channel's input side: a tape payload is written under the name the cal
     assert.equal(textOf(fact["stdout"]), "the attached bytes")
     assert.deepEqual(fact["files"], ["clip.mp4"]) // the result states the placement
     // a bound name resolves too; a non-bytes block states
-    processor.writeRegisters([{ name: "clip", block: descriptor.id }])
+    writeRegister(processor.state().registers, { name: "clip", block: descriptor.id })
     const named = factOf(await run({ program: "cat", args: ["also.mp4"], files: { "also.mp4": "clip" } }))
     assert.equal(textOf(named["stdout"]), "the attached bytes")
     const wrong = factOf(await run({ program: "true", files: { "words.txt": port.put("just words") as string } }))
@@ -229,7 +230,7 @@ test("multi-line prose faults with the diagnostic — never guessed into a progr
 test("a #! record runs by name — the bytes are the program", async () => {
   const { processor, port, run, drop } = fixture()
   const record = port.put("#!/bin/sh\necho from-record\n")
-  processor.writeRegisters([{ name: "script", block: record }])
+  writeRegister(processor.state().registers, { name: "script", block: record })
   const fact = factOf(await run({ program: "script" }))
   assert.equal(textOf(fact["stdout"]), "from-record\n")
   drop()
@@ -246,7 +247,7 @@ test("a typed descriptor routes by its DECLARED type through the one table", asy
   const blob = blobs.write(source)
   const [descriptor] = port.commit([draftOf({ kind: "bytes", blob, mediaType: "text/x-python", size: source.length }, "world")])
   assert.ok(descriptor !== undefined)
-  processor.writeRegisters([{ name: "prog", block: descriptor.id }])
+  writeRegister(processor.state().registers, { name: "prog", block: descriptor.id })
   const seen: { launch?: Launch; args?: readonly string[] } = {}
   const fake: Computer = {
     writeFile: () => undefined,
@@ -281,7 +282,7 @@ test("a descriptor whose payload's key died answers as its tombstone", async () 
   assert.ok(!blobs.has(gone))
   const [descriptor] = port.commit([draftOf({ kind: "bytes", blob: gone, mediaType: "text/x-python", size: 8 }, "world")])
   assert.ok(descriptor !== undefined)
-  processor.writeRegisters([{ name: "dead", block: descriptor.id }])
+  writeRegister(processor.state().registers, { name: "dead", block: descriptor.id })
   const fact = factOf(await run({ program: "dead" }))
   assert.equal(fact["fault"], "blob_shredded")
   drop()
@@ -296,7 +297,7 @@ test("the manifest sandbox: an ESM program survives a commonjs workspace manifes
   const blob = blobs.write(source)
   const [descriptor] = port.commit([draftOf({ kind: "bytes", blob, mediaType: "text/javascript", size: source.length }, "world")])
   assert.ok(descriptor !== undefined)
-  processor.writeRegisters([{ name: "esm", block: descriptor.id }])
+  writeRegister(processor.state().registers, { name: "esm", block: descriptor.id })
   const fact = factOf(await run({ program: "esm" }))
   assert.deepEqual(fact["exit"], { code: 0, signal: null })
   assert.equal(textOf(fact["stdout"]), "esm ok\n")

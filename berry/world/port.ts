@@ -96,7 +96,7 @@ export class Port {
         this.processor.interrupt() // best effort: the ack is the ask — the step's pair is the truth
         return true
       }
-      if (!this.processor.runnable(state)) return false
+      if (!this.processor.runnable(state.chain)) return false
       const cut = watchdogOf(
         faultOf("operator_interrupt", {
           hint: "the operator cut this turn; the words it consumed stand drawn on the tape — nothing is lost, and the machine idles until the world writes",

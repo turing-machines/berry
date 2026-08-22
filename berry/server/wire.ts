@@ -52,7 +52,7 @@ export type WireBlock = Readonly<{
  * mask and bindings, projected as plain strings. */
 export type StateView = Readonly<{
   bindings: Readonly<{ [name: string]: string }>
-  config: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
+  config: Readonly<{ system?: string; model?: string; base?: string; tools?: readonly string[] }>
 }>
 
 /** One row of the process table (§13) — a context's FRAME as the
@@ -60,7 +60,8 @@ export type StateView = Readonly<{
  * one (the register file's own — no image), each standing
  * image with its declaration and mail, a returned idler. Folded by the
  * monitor off the tape, served with the page — a derivation, never a
- * report. */
+ * report. Until the monitor stands over the processor the table is
+ * EMPTY: the page carries no rows and no boundaries. */
 export type ProcessRow = Readonly<{
   /** the saved process record — absent for the current context, whose image is the register file */
   image?: string
