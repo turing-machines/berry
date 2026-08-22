@@ -6,7 +6,7 @@ import { contextTagOf, queueSliceOf, unansweredTrap, walkWindow } from "../proce
 import type { Dispatch, Dispatcher, IdleAct, Run } from "../processor/policy.ts"
 import type { RegisterWrite } from "../processor/registers.ts"
 import type { AttachedThread } from "./monitor.ts"
-import { attachEventOf, attachedReturn, attachedThreads, processOf } from "./monitor.ts"
+import { attachEventOf, attachedReturn, attachedThreads, enterWrites, processOf } from "./monitor.ts"
 
 /**
  * THE DISPATCHER (§13; OS/360 MVT, 1967) — a monitor program at the
@@ -40,23 +40,18 @@ const runnableFacts = (facts: Readonly<{ tip: Block | undefined; queue: readonly
   facts.queue.length > 0 || facts.tip?.body.kind === "result"
 
 /** The writes that materialize an attached thread's row from its image —
- * the monitor's entry, handed to the mechanism as init: the declaration,
- * the visibility cursor, the image's own mask (a fresh row's baseline),
- * and `returned` as the block the attacher stood on (the inheritance
- * road: load it to read what came before). No `caller`: no frame was
- * saved — an attached thread returns by message, never by transfer. */
+ * THE CALLING SEQUENCE (monitor.enterWrites, the one composer) with no
+ * caller (no frame was saved — an attached thread returns by message,
+ * never by transfer), `returned` as the block the attacher stood on
+ * (the inheritance road: load it to read what came before), and the
+ * image's own mask as a fresh row's baseline. */
 const initOf = (read: BlockReader, thread: AttachedThread): readonly RegisterWrite[] | undefined => {
   const held = read(thread.image)
   const image = held === undefined ? undefined : processOf(held.body)
   if (image === undefined) return undefined
   const event = attachEventOf(read, thread.spawn)
   const origin = event === undefined ? undefined : read(event.call)?.parents[0]
-  return [
-    { name: "system", block: image.system ?? null },
-    { name: "after", block: image.after ?? null },
-    ...(origin === undefined ? [] : [{ name: "returned", block: origin }]),
-    ...(image.tools === undefined ? [] : [{ name: "tools" as const, tools: image.tools }]),
-  ]
+  return enterWrites(image, undefined, origin)
 }
 
 /** The production dispatcher. The base thread (row "", the untagged

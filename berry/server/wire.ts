@@ -55,8 +55,9 @@ export type StateView = Readonly<{
   config: Readonly<{ system?: string; model?: string; after?: string; tools?: readonly string[] }>
 }>
 
-/** One row of the process table (§13) — a context as the operator sees
- * it: the current one (the register file's own — no image), each standing
+/** One row of the process table (§13) — a context's FRAME as the
+ * operator sees it (the monitor's Frame entity, serialized): the current
+ * one (the register file's own — no image), each standing
  * image with its declaration and mail, a returned idler. Folded by the
  * monitor off the tape, served with the page — a derivation, never a
  * report. */

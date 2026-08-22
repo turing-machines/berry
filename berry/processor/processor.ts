@@ -5,7 +5,8 @@ import { callsOf, draftOf, encodeDraft, idOf, resultOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { readerOf, tapeEdges } from "../tape/closure.ts"
 import type { WatchableTape } from "../tape/watch.ts"
-import { advanceFold, chainOf, freshFold, queueSliceOf, unansweredTrap } from "./chain.ts"
+import type { Chain } from "./chain.ts"
+import { advanceFold, chainOf, freshFold, unansweredTrap } from "./chain.ts"
 import { compile } from "./compile.ts"
 import { materializeAddressReferences } from "./address-reference.ts"
 import { Loop } from "./loop.ts"
@@ -16,7 +17,7 @@ import { TRAP_TABLE } from "./instructions.ts"
 import type { Policy, WindowSelector } from "./policy.ts"
 import type { Registers, RegisterWrite } from "./registers.ts"
 import { writeRegister } from "./registers.ts"
-import type { State } from "./state.ts"
+import type { State, View } from "./state.ts"
 import type { Model } from "../model/model.ts"
 
 /**
@@ -147,11 +148,11 @@ export class Processor {
   }
 
   /** The monitor's projection of the one global trace onto the context
-   * being stepped — the dispatcher's `spawn` operand names a parallel
+   * being stepped — the configuration's `spawn` names a parallel
    * thread's context; absent is the untagged stream. A bare processor
    * selects nothing and its compiler keeps the contiguous window. */
-  window(state: State, spawn?: Hash): ReadonlySet<Hash> | undefined {
-    return this.selectWindow?.({ read: this.read, ...state, ...(spawn === undefined ? {} : { spawn }) })
+  window(view: Readonly<{ chain: Chain; registers: Registers; spawn?: Hash }>): ReadonlySet<Hash> | undefined {
+    return this.selectWindow?.({ read: this.read, chain: view.chain, registers: view.registers, ...(view.spawn === undefined ? {} : { spawn: view.spawn }) })
   }
 
   /** Erase every materialization; the next look refolds from the tape. */
@@ -249,13 +250,12 @@ export class Processor {
   /** One cycle (§4): compile → complete → append; on a trap the handler
    * runs read-only and the step appends its result and drafts and applies
    * its register writes — the step is the one writer of both the tape and
-   * the register file. The loop hands the state it derived and, under a
-   * dispatcher, the thread's operands: which row, which context tag the
-   * output wears, which queue slice a settled turn draws. The step never
-   * chooses, and never re-checks the pending work its one caller just
-   * read. */
-  async step(state: State, run?: Readonly<{ thread?: string; spawn?: Hash; consume?: readonly Hash[] }>): Promise<void> {
-    const context = compile(this.read, state.chain, state.registers, this.window(state, run?.spawn))
+   * the register file. The loop hands THE COMPLETE CONFIGURATION (View,
+   * §5) as the one operand: the state, the row, the tag, the slice. The
+   * step never chooses, and never re-checks the pending work its one
+   * caller just read. */
+  async step(view: View): Promise<void> {
+    const context = compile(this.read, view.chain, view.registers, this.window(view))
     // the turn's lifetime spans the completion AND the handler: the
     // console interrupt reaches whichever is in flight — a discarded
     // completion throws, an interrupted handler pairs its own stated fault
@@ -274,10 +274,10 @@ export class Processor {
       const content = materializeAddressReferences(completion.content, this.read, () => this.tape.scan())
       completion = content === completion.content ? completion : { ...completion, content }
       const settled = completion.stop === "halt" || completion.stop === "trap"
-      const consumed = settled ? (run?.consume ?? queueSliceOf(this.read, state.chain.inputQueue, run?.spawn)) : []
-      const leads = state.chain.tip === undefined ? consumed : [state.chain.tip, ...consumed]
-      const outputDraft = draftOf({ kind: "output", completion, ...(run?.spawn === undefined ? {} : { spawn: run.spawn }) }, "model", ...leads)
-      const output = this.commit([outputDraft], { tip: state.chain.tip })[0] as Block
+      const consumed = settled ? view.consume : []
+      const leads = view.chain.tip === undefined ? consumed : [view.chain.tip, ...consumed]
+      const outputDraft = draftOf({ kind: "output", completion, ...(view.spawn === undefined ? {} : { spawn: view.spawn }) }, "model", ...leads)
+      const output = this.commit([outputDraft], { tip: view.chain.tip })[0] as Block
       if (completion.stop !== "trap") return
       const calls = callsOf(completion)
       if (calls.length === 0) {
@@ -291,7 +291,7 @@ export class Processor {
       // (§10.5), so they run overlapped — and everything RETIRES in
       // issue order: the pairs commit as one atomic commit in the bundle's
       // own order, the register writes apply slot by slot after them.
-      const registers = state.registers
+      const registers = view.registers
       const callable = Object.keys(this.table).filter(
         (name) => registers.tools === undefined || registers.tools.includes(name),
       )
@@ -308,7 +308,7 @@ export class Processor {
         }),
       )
       this.pairTrap(output, outcomes, 0, { tip: output.id })
-      for (const outcome of outcomes) this.writeRegisters(outcome.writes ?? [], run?.thread ?? "")
+      for (const outcome of outcomes) this.writeRegisters(outcome.writes ?? [], view.thread)
     } finally {
       if (this.inflight === life) this.inflight = undefined
     }

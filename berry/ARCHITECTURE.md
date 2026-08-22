@@ -967,37 +967,79 @@ that wrote its return tool call as prose inside a halt, and one that
 announced the switch and halted — each strand was a dropped return, and
 falling off the end now returns, as a subroutine always has.
 
-**The call ladder, and why its lower rungs collapse (Wheeler 1949 →
-Conway 1963 → Unix 1971)** — the classics climbed *open subroutine →
-closed subroutine with a frame → coroutine → process*; this machine has
-exactly two rungs, and the collapse is architectural, not an omission.
-The machine has no program counter: the locus of control is always the
-window's tail, so the smallest saveable point of control is the register
-image — and the smallest callee that can RETURN is therefore a process.
-What survives of each classical rung: the OPEN subroutine is `load` of a
-routine — the code inlined at the use site, no return because nothing
-was called (the seed names it so); the closed form's ECONOMY (one copy
-of code) is the tape's own law — content addressing makes a routine
-loaded from N contexts one record, N references; the closed form's
-FRAME is inline work plus `compact` — `after` is this machine's SP, the
-boundary register of the live region, and the records behind it are the
-bytes below the stack pointer, out of scope yet unerased (the classics
-until overwritten; the tape forever). A frame's cleanup is lifetime,
-never protection — a subroutine sees and can smash its caller's memory,
-which is why the classics needed the process — and here the scarce
-memory is the window itself, so "a call that does not spend the
-caller's memory" has exactly one form: a context of its own. Hence
-`switch { system }` IS this machine's closed call — RPC semantics, a
-value in, a value out, the shared tape immutable behind both — and its
-services live in the monitor, where process services have lived since
-ATTACH. The era confirms the collapse independently: every LLM harness
-converged on the same two rungs — instructions inlined into the
-context, and subagents — and none built an intra-context closed call,
-because none has a program counter either. One asymmetry is kept
-deliberately: the classical epilogue restored SP machine-side, while
-moving `after` past a finished routine is the model's own `compact` —
-policy, hardening into mechanism only if live tapes measure the ritual
-dropped (the Wheeler rule).
+**The form lattice — control forms derived, never imported (Wheeler
+1949 · Conway 1963 · OS/360 1967, met as checksums).** Control forms
+are not features the machine copies from the classics: they are the
+points of a small configuration space, and the classics converge with
+this machine because both solve the same constraint system — state
+bases of the same dimension (their PC · SP/FP · address-space id;
+this machine's chain position · `after` · frame identity) admit the
+same lattice of solutions. The basis: a frame is configured by the
+pair **(system, after)** — which declaration rules, what the window
+sees — beside two discrete axes: the bank ROW the cycle runs on (the
+caller's own, or a new one beside it) and whether a return FRAME is
+filed. The tip is not configuration — it is the medium's own fact, the
+fold's. Every control form is one point of the product:
+
+| system | after | row | frame filed | form | the canon's name for the point |
+|---|---|---|---|---|---|
+| same | same | mine | — | `load` | open subroutine — macro expansion |
+| same | := the block before the call | mine | — | `compact` | the cut — the copying collector's flip |
+| new | := here | mine | yes | `switch {system}` | the process — fork+exec |
+| new | KEPT | mine | yes | the closed call | LINK — the closed subroutine (a named road, unbuilt) |
+| new | := here | mine | no | transfer without return | XCTL / exec |
+| from the image | from the image | mine | yes | `switch {to}` | restore — the coroutine transfer |
+| new | := here | new | no | `attach` | ATTACH — the parallel task |
+| new | KEPT | new | no | the inheriting attach | fork — the concurrent collector (a named road, unbuilt) |
+
+The lattice explains what a ladder could only list. The machine has no
+program counter, so the smallest saveable point of control is the
+register image — the frame IS the pair, filed; and frames are VALUES
+on an append-only tape, so the cells the classics paid dearly for come
+free: a popped frame never dies (addressable, re-enterable — the
+cactus stack Simula and Interlisp bought with heap allocation), and
+the collector cells need no copy (the tape is its own from-space
+forever). The closed call is one coordinate moved — `system` swapped,
+`after` KEPT: the callee reads the caller's whole memory, works in its
+own frame, and the pop drops its trajectory from the caller's view
+while only the return value crosses; its frame will carry the STATIC
+LINK (`scope` — the ALGOL activation record's own field; the dynamic
+link already stands as `saved`/`caller`) so nested closed calls chain
+lexically. Compaction then decomposes onto the lattice as closed call
+plus flip — the collector reads from-space whole, the carry-over is
+the live set, the cut is the semispace flip — and the inheriting-attach
+cell is the concurrent collector, whose snapshot law (the child sees
+the caller's memory only to the call point) the canon confirms as the
+write barrier. Offsets never enter the basis: the chain is a
+hash-linked list, not an array, and the window is ADDRESSED (§8) —
+`bind after <id>` reaches any cut point by absolute address, relative
+reckoning being the reader's derivation, exactly as a hardware register
+holds the resolved address whatever addressing mode wrote it. `after`
+is this machine's SP — the boundary register of the live region, the
+records behind it the bytes below the stack pointer, out of scope yet
+unerased; a frame's cleanup is lifetime, never protection, and the
+scarce memory here is the window, which is why the fresh-memory cells
+carry the protection.
+
+Not every point is lawful: the lattice is the product MINUS the
+constraint surface, which is why real solutions are few and mostly
+unique. The mask restores only narrowed (attenuation is monotone), the
+pairing law is total, the tape appends only, and the inheriting cells
+wait on the snapshot law. THE METHOD this fixes for every future
+control operation: write it first as a combination of register writes
+over the basis — expressible means a monitor program or a composition,
+never an instruction (§5's closure criterion, generalized); a missing
+primitive is the real addition; and the canon is the CHECKSUM — a
+derived point with no classical name suspects the derivation, a
+classical name with no point names the hole (the closed call was found
+exactly so). The era, deriving blind, filled the same cells —
+instructions inlined into the context (`load`), subagents (`attach`),
+the harness fork that inherits the conversation (the inheriting
+attach) — and built no intra-context closed call, having no program
+counter either. One asymmetry stays deliberate: the classical epilogue
+restored SP machine-side, while moving `after` past a finished routine
+is the model's own `compact` — policy, hardening into mechanism only
+if live tapes measure the ritual dropped (the Wheeler rule).
 
 **The process table stands (CDC 6600's DSD, 1964; Unix's `ps`, 1971)** —
 the operator's display of contexts: a derivation, never a report. History
