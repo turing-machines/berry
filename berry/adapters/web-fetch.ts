@@ -3,6 +3,7 @@ import { idOf } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
 import type { Handler, ToolDefinition } from "../processor/tools.ts"
+import { isTextual } from "../processor/compile.ts"
 import { faultOf, messageOf, operandOf } from "../processor/tools.ts"
 import { logOf } from "../infra/log.ts"
 
@@ -20,8 +21,6 @@ const textOr = (bytes: Uint8Array): string | undefined => {
 /** The readable head of a payload: its first characters, decoded leniently. */
 const clipChars = (bytes: Uint8Array, chars: number): string => new TextDecoder().decode(bytes.subarray(0, chars * 4)).slice(0, chars)
 
-/** A declared type whose body is context material when it decodes. */
-const textual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.test(mediaType.split(";")[0] ?? "")
 
 /**
  * The URL fetch adapter: one GET as a user tool. The answer is the
@@ -96,7 +95,7 @@ export const webFetch = (
       mediaType,
       size: payload.length,
     }
-    if (textual(mediaType) && payload.length <= deps.inlineLimit) {
+    if (isTextual(mediaType) && payload.length <= deps.inlineLimit) {
       // declared text in a non-UTF-8 charset: the blob store keeps it whole
       const text = textOr(payload)
       if (text !== undefined) return { content: [{ kind: "json", value: { ...fact, text } }] }

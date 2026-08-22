@@ -1,7 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { Context } from "./compile.ts"
+import type { Context, Store } from "./compile.ts"
 import { compile } from "./compile.ts"
 import { registersOf } from "./registers.ts"
 import type { ToolDefinition } from "./tools.ts"
@@ -33,13 +33,13 @@ export const chainOf = (read: BlockReader, head: Hash): readonly Block[] => {
   return chain.reverse()
 }
 
-export const replay = (read: BlockReader, head: Hash, tools: readonly ToolDefinition[], policy: Policy, limits: Limits): readonly Replayed[] => {
+export const replay = (store: Store, head: Hash, tools: readonly ToolDefinition[], policy: Policy, limits: Limits): readonly Replayed[] => {
   const out: Replayed[] = []
-  for (const block of chainOf(read, head)) {
+  for (const block of chainOf(store.read, head)) {
     if (block.body.kind !== "output") continue
     const before = block.parents[0]
     if (before === undefined) continue
-    out.push({ record: block.id, context: compile(read, registersOf(read, before), tools, policy.compile, limits) })
+    out.push({ record: block.id, context: compile(store, registersOf(store.read, before), tools, policy.compile, limits) })
   }
   return out
 }

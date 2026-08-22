@@ -56,8 +56,8 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
       given.ref.write(end.head)
       return end
     },
-    replay: (head) => replay(deps.tape.read, head, deps.tools, deps.policy, deps.limits),
-    compile: (registers) => compile(deps.tape.read, registers, deps.tools, deps.policy.compile, deps.limits),
+    replay: (head) => replay(deps.tape, head, deps.tools, deps.policy, deps.limits),
+    compile: (registers) => compile(deps.tape, registers, deps.tools, deps.policy.compile, deps.limits),
     snapshot,
     restore: (head) => registersOf(deps.tape.read, head),
     ref: given.ref,

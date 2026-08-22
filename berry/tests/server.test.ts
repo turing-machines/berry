@@ -50,7 +50,8 @@ const rig = (table: (context: Context, turn: number) => Completion, gate?: () =>
   const server = serve({ processor, port, tape, model: "scripted" })
   return { tape, port, server, processor }
 }
-const listen = (server: ReturnType<typeof serve>): Promise<string> => new Promise((ready) => server.listen(0, "127.0.0.1", () => ready(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)))
+const listen = (server: ReturnType<typeof serve>): Promise<string> =>
+  new Promise((ready) => server.listen(0, "127.0.0.1", () => ready(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)).unref()) // a failed witness never holds the process
 const lastUser = (context: Context): string => [...context.messages].reverse().find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
 
 test("the page is a projection of the tape at the port's head: a sent word runs the machine, the trace shows input → calling output → result → halt, the tip is the head, the queue drains, a tape notification rides the socket", async () => {
@@ -62,7 +63,7 @@ test("the page is a projection of the tape at the port's head: a sent word runs 
   const empty = (await (await fetch(`${base}/trace`)).json()) as TracePage
   assert.equal(empty.trace.length, 0)
   assert.equal(empty.tip, undefined)
-  assert.equal(empty.state.config.tools?.join(" "), "load set_base call echo")
+  assert.equal(empty.state.config.tools?.join(" "), "load store set_base call echo")
   const sent = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "hello" }) })
   assert.equal(sent.status, 202)
   assert.equal((await notified).kind, "tape")
@@ -78,7 +79,7 @@ test("the page is a projection of the tape at the port's head: a sent word runs 
   assert.ok(tape.read(page.tip as Hash)?.body.kind === "output")
   const sight = (await (await fetch(`${base}/compile`)).json()) as SightPage
   assert.equal(sight.messages.length, 4)
-  assert.deepEqual(sight.tools, ["load", "set_base", "call", "echo"])
+  assert.deepEqual(sight.tools, ["load", "store", "set_base", "call", "echo"])
   socket.close()
   server.close()
 })

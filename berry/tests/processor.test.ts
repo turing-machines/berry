@@ -6,6 +6,7 @@ import { callsOf, draftOf, idOf } from "../tape/block.ts"
 import type { Tape } from "../tape/tape.ts"
 import { openTape } from "../tape/tape.ts"
 import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
+import { descriptorOf } from "../tape/blob-store.ts"
 import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import type { Handler, Handlers, ToolDefinition } from "../processor/tools.ts"
@@ -145,8 +146,8 @@ const handleIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64})\]/.
 
 test("I14/I15/I19 — old content is reached only by a visible handle (load expands it into the next window); the base is a second name register: once it moves past a record, that record's references are invisible and a load of them is refused", async () => {
   let secret: Hash = "" as Hash
-  const handlers: Handlers = { echo, store: () => ({ content: [{ kind: "block", block: secret }] }) }
-  const tools: readonly ToolDefinition[] = [...TOOLS, { name: "store", description: "the world stores a secret block and answers with its handle", parameters: { type: "object" } }]
+  const handlers: Handlers = { echo, keep: () => ({ content: [{ kind: "block", block: secret }] }) }
+  const tools: readonly ToolDefinition[] = [...TOOLS, { name: "keep", description: "the world keeps a secret block and answers with its handle", parameters: { type: "object" } }]
   const refOf = (context: Context): string | undefined => {
     // the stored block stands in the window as its handle line inside the tool result
     const result = context.messages.find((m) => m.role === "tool")
@@ -155,7 +156,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
   }
   // scene A: the handle is visible — load expands the block and the executor reads the secret
   const a = (context: Context, turn: number): Completion =>
-    turn === 1 ? use("store it", { tool: "store", args: {} }) : turn === 2 ? use("load it", { tool: "load", args: { handle: refOf(context) ?? "#000000000000" } }) : say(lastUser(context).includes("secret-42") ? "found" : "lost")
+    turn === 1 ? use("keep it", { tool: "keep", args: {} }) : turn === 2 ? use("load it", { tool: "load", args: { handle: refOf(context) ?? "#000000000000" } }) : say(lastUser(context).includes("secret-42") ? "found" : "lost")
   const tapeA = openTape(new MemoryMedium(), new MemoryBlobStore())
   secret = tapeA.append(draftOf({ kind: "data", content: [{ kind: "text", text: "secret-42" }] }, "world"))
   const modelA = scripted(a)
@@ -164,7 +165,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
   assert.match((tapeA.read(endA.head)!.body as { completion: { content: Content } }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /found/)
   // scene B: the base moves past the result that showed the handle — the reference leaves the window, and the load is invisible_reference
   const b = (context: Context, turn: number): Completion => {
-    if (turn === 1) return use("store it", { tool: "store", args: {} })
+    if (turn === 1) return use("keep it", { tool: "keep", args: {} })
     if (turn === 2) {
       const result = context.messages.find((m) => m.role === "tool")
       const own = result?.blocks[0]?.type === "tool_result" ? handleIn(result.blocks[0].content) : undefined
@@ -236,4 +237,85 @@ test("the closed call is the processor's mechanism: the call record is the child
   assert.equal(childBody.frame, callRecord.id) // the frame tells the callee's records apart
   assert.equal(last.body.frame, undefined) // and the caller is back at the top
   assert.equal(idOf({ parents: resume.parents, body: resume.body, provenance: resume.provenance }), resume.id)
+})
+
+const toolText = (context: Context): string => [...context.messages].reverse().find((m) => m.role === "tool")?.blocks.map((b) => (b.type === "tool_result" ? b.content : "")).join("") ?? ""
+/** the handle of a block shown by its collapsed line — `[#h data …]`, `[#h bytes …]` — not the message's own */
+const shownIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64}) (?:data|bytes)/.exec(text)?.[1]
+const fromIn = (text: string): number | undefined => {
+  const held = /from: (\d+) \}\]/.exec(text)?.[1]
+  return held === undefined ? undefined : Number(held)
+}
+
+test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block under the model's hand and answers its handle; a block longer than the zipper reads as slices — each tail names the next `from` — and a long input shows the same way; a textual payload reads off the leaves, a binary one states itself", async () => {
+  const digits = "0123456789".repeat(10) // 100 chars against a zipper of 40
+  let payload: Hash = "" as Hash
+  let binary: Hash = "" as Hash
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  payload = tape.append(await descriptorOf(tape.leaves, [new TextEncoder().encode("words on the leaves ".repeat(4))], "text/plain", "world"))
+  binary = tape.append(await descriptorOf(tape.leaves, [new Uint8Array([0, 1, 2, 3])], "application/octet-stream", "world"))
+  const keep = (block: Hash): Handler => () => ({ content: [{ kind: "block", block }] })
+  const seen: string[] = []
+  const table = (context: Context, turn: number): Completion => {
+    const last = toolText(context)
+    seen.push(last)
+    if (turn === 1) return use("store", { tool: "store", args: { text: digits } })
+    if (turn === 2) return use("load it", { tool: "load", args: { handle: shownIn(last) ?? "#000000000000" } })
+    const next = fromIn(last)
+    if (turn <= 4 && next !== undefined) return use("read on", { tool: "load", args: { handle: /handle: "(#[0-9a-f]+)"/.exec(last)?.[1] ?? "#000000000000", from: next } })
+    if (turn === 5) return use("keep the payload", { tool: "payload", args: {} })
+    if (turn === 6) return use("read the payload", { tool: "load", args: { handle: shownIn(last) ?? "#000000000000" } })
+    if (turn === 7) return use("keep the binary", { tool: "binary", args: {} })
+    if (turn === 8) return use("read the binary", { tool: "load", args: { handle: shownIn(last) ?? "#000000000000" } })
+    return say("done")
+  }
+  const processor = createProcessor({
+    tape,
+    ref: memoryRef(),
+    model: scripted(table),
+    tools: [{ name: "payload", description: "a textual payload's descriptor", parameters: { type: "object" } }, { name: "binary", description: "a binary payload's descriptor", parameters: { type: "object" } }],
+    limits: { ...LIMITS, zipper: 40 },
+  })
+  const long = "x".repeat(90)
+  const genesis = processor.genesis("sys")
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: long }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: { payload: keep(payload), binary: keep(binary) }, budget: 12 })
+  const first = processor.replay(end.head)[0]!.context
+  const userText = first.messages.find((m) => m.role === "user")!.blocks.map((b) => (b.type === "text" ? b.text : "")).join("")
+  assert.match(userText, /^\[#[0-9a-f]{12}\] x{40} …\[\+50 chars: load \{ handle: "#[0-9a-f]{12}", from: 40 \}\]$/) // the long input is a zipper from 0
+  assert.match(seen[1]!, /\[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 100ch\]$/) // store answered the handle line
+  assert.match(seen[2]!, /\] 0123456789012345678901234567890123456789 …\[\+60 chars: load \{ handle: "#[0-9a-f]{12}", from: 40 \}\]$/)
+  assert.match(seen[3]!, /\] …\(from 40\) 0123456789012345678901234567890123456789 …\[\+20 chars: load \{ handle: "#[0-9a-f]{12}", from: 80 \}\]$/)
+  assert.match(seen[4]!, /\] …\(from 80\) 01234567890123456789$/) // the last slice: no tail
+  assert.match(seen[6]!, /\] words on the leaves words on the leaves  …\[\+40 chars/) // the payload read off the leaves, zippered too
+  assert.match(seen[8]!, /bytes application\/octet-stream 4b\] — a binary payload/)
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "done" })
+})
+
+test("I14 — the window is not the memory: a finite table runs an unbounded computation through a bounded window, carrying a name by a typed edge (the links road) and reading the oldest record at the end; the tape grows without bound, the window does not", async () => {
+  const N = 25
+  let widest = 0
+  const lastAssistant = (context: Context): string | undefined => {
+    const message = [...context.messages].reverse().find((m) => m.role === "assistant")
+    return message === undefined ? undefined : handleIn(message.blocks.map((b) => (b.type === "text" ? b.text : "")).join(""))
+  }
+  let first: string | undefined
+  const table = (context: Context, turn: number): Completion => {
+    widest = Math.max(widest, context.messages.length)
+    if (turn === 1) {
+      first = handleIn(lastUser(context)) // the input's handle, read once
+      return use("n=1", { tool: "set_base", args: { handle: first ?? "#000000000000", keep: first ?? "" } })
+    }
+    if (turn <= N) return use(`n=${turn}`, { tool: "set_base", args: { handle: lastAssistant(context) ?? "#000000000000", keep: first ?? "" } }) // the pointer rides every step as an edge
+    if (turn === N + 1) return use("look back", { tool: "load", args: { handle: first ?? "#000000000000" } })
+    return say(lastUser(context).includes("start") ? "reached" : "lost")
+  }
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const processor = createProcessor({ tape, ref: memoryRef(), model: scripted(table), tools: [] })
+  const genesis = processor.genesis("count")
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 3 * N })
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "reached" })
+  assert.ok(widest <= 6, `the window held ${widest} messages`) // bounded by a constant, whatever N
+  assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })

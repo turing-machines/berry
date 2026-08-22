@@ -37,11 +37,13 @@ export const namesOf = (registers: Registers): readonly Hash[] =>
 /**
  * RESTORE — the register file from a head name alone: walk back along
  * parents[0] to the nearest output record (it carries base, frame, tag),
- * then re-apply the set_base results that followed it; a head that is no
- * record of a computation (the genesis block) is its own base and tag.
+ * then re-apply the set_base results that followed it; before any output
+ * the computation stands at its genesis — the tag the inputs wear is base
+ * and tag — and the genesis block itself is its own base and tag.
  */
 export const registersOf = (read: BlockReader, head: Hash): Registers => {
   const after: Hash[] = [] // the results between the head and the last output, newest first
+  let tag: Hash | undefined // the computation's tag, read off the first record met — an input before any output names it
   let at: Hash | undefined = head
   while (at !== undefined) {
     const block = read(at)
@@ -62,11 +64,13 @@ export const registersOf = (read: BlockReader, head: Hash): Registers => {
       return { head, base, tag: block.body.tag, frame: block.body.frame }
     }
     if (block.body.kind === "result" || block.body.kind === "input") {
+      tag ??= block.body.tag
       after.push(at)
       at = block.parents[0]
       continue
     }
     break // data / bytes / unknown: a genesis-like block
   }
-  return { head, base: head, tag: head, frame: undefined }
+  // no output yet: the computation stands at its genesis — the tag block is base and tag (a head that is the genesis itself names itself)
+  return { head, base: tag ?? head, tag: tag ?? head, frame: undefined }
 }

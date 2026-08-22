@@ -58,8 +58,21 @@ export interface Medium {
 /** The read law, written once: wrong bytes cannot be served. The port
  * applies it to every record it reads or compares; the leaf store, which
  * has no port above it, applies it to every leaf it reads. */
+/** The tape's refusals, typed by the law they enforce: `parents_missing` —
+ * M3, an edge at what is not written; `name_clash` — M1, two contents under
+ * one address (the collision witness); `read_law` — bytes that no longer
+ * hash to their name (the medium lied). A processor reads the code; a
+ * message alone would be a string to match. */
+export class TapeError extends Error {
+  readonly code: "parents_missing" | "name_clash" | "read_law"
+  constructor(code: "parents_missing" | "name_clash" | "read_law", message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
 export const verifyRead = (hash: Hash, bytes: Uint8Array): Uint8Array => {
-  if (addressOf(bytes) !== hash) throw new Error(`tape: bytes no longer hash to ${hash}`)
+  if (addressOf(bytes) !== hash) throw new TapeError("read_law", `tape: bytes no longer hash to ${hash}`)
   return bytes
 }
 
@@ -80,7 +93,7 @@ export const openTape = (medium: Medium, leaves: BlobStore): Tape => {
      */
     append(draft: Draft): Hash {
       for (const parent of draft.parents) {
-        if (!has(parent)) throw new Error(`tape: an edge points only at what is written — ${parent} does not stand`)
+        if (!has(parent)) throw new TapeError("parents_missing", `tape: an edge points only at what is written — ${parent} does not stand`)
       }
       const bytes = encodeDraft(draft)
       const hash = addressOf(bytes)
@@ -88,7 +101,7 @@ export const openTape = (medium: Medium, leaves: BlobStore): Tape => {
       if (standing !== undefined) {
         // corruption reads as the read law (wrong bytes are never served);
         // what survives it and still differs is a true collision witness
-        if (!sameBytes(verifyRead(hash, standing), bytes)) throw new Error(`tape: collision witness at ${hash} — two contents under one address`)
+        if (!sameBytes(verifyRead(hash, standing), bytes)) throw new TapeError("name_clash", `tape: collision witness at ${hash} — two contents under one address`)
         return hash
       }
       return medium.append(bytes)

@@ -1,6 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { resultOf } from "../tape/block.ts"
+import { TapeError } from "../tape/tape.ts"
 import type { Registers } from "./registers.ts"
 
 /**
@@ -16,7 +17,7 @@ import type { Registers } from "./registers.ts"
  */
 export type ExceptionCode =
   | "context_overflow" // the irreducible window core (system + tools + head) exceeds W — no step
-  | "block_too_large" // one block does not fit W; read as a zipper (collapsed)
+  // block_too_large (P§6.1) never reaches the code: a block larger than the zipper is read as a zipper — totally, by construction (compile.ts)
   | "output_overflow" // the output was cut at W′ (stop_reason max_tokens)
   | "parse_failure" // the output is not in the grammar (malformed call, args off schema)
   | "unknown_tool" // a call to a tool outside the step's definitions — never executed
@@ -36,6 +37,17 @@ export class ProcessorException extends Error {
     super(`${code}: ${message}`)
     this.code = code
   }
+}
+
+/** The step's reading of whatever was thrown: its own exception as it is;
+ * the tape's refusals under the step's names (name_clash — the collision
+ * witness; parents_missing — M3, unrepresentable for the step's own records,
+ * a program error when it happens); anything else is not an outcome of the
+ * step — a bug, thrown on. */
+export const exceptionOf = (error: unknown): ProcessorException | undefined => {
+  if (error instanceof ProcessorException) return error
+  if (error instanceof TapeError && error.code !== "read_law") return new ProcessorException(error.code, error.message)
+  return undefined
 }
 
 /** The trap-record: the step's exception as a record paired to the

@@ -8,7 +8,7 @@ import { addressOf, canonicalBytes } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, leavesOf, resultOf } from "../tape/block.ts"
 import type { Tape } from "../tape/tape.ts"
-import { openTape, verifyRead } from "../tape/tape.ts"
+import { TapeError, openTape, verifyRead } from "../tape/tape.ts"
 import { closureOf, meet, range, reach, tips } from "../tape/closure.ts"
 import { LEAF_BYTES, concatBytes, descriptorOf, payloadOf } from "../tape/blob-store.ts"
 import { decodeBundle, encodeBundle, openBundle } from "../tape/bundle.ts"
@@ -45,7 +45,7 @@ test("M1 — the address is a function of content: idOf before the write equals 
 
 test("M3 — an edge points only at what is written: a missing parent refuses the append; a parent that stands admits it; a leaf stands like a record", async () => {
   const tape = memoryTape()
-  assert.throws(() => tape.append(draftOf({ kind: "data", content: [{ kind: "block", block: ghost("a") }] }, "world")), /does not stand/)
+  assert.throws(() => tape.append(draftOf({ kind: "data", content: [{ kind: "block", block: ghost("a") }] }, "world")), (error: unknown) => error instanceof TapeError && error.code === "parents_missing" && /does not stand/.test(error.message))
   const leaf = tape.append(text("leaf"))
   const root = tape.append(draftOf({ kind: "data", content: [{ kind: "block", block: leaf }] }, "world"))
   assert.deepEqual(tape.read(root)?.parents, [leaf])
@@ -67,7 +67,7 @@ test("the read law has one gate: forged bytes are never served, in a read or in 
   assert.equal(tape.append(draft), id) // the same bytes standing: the identity
   ;(medium as unknown as { held: Map<string, Uint8Array> }).held.set(id as string, canonicalBytes({ forged: true }))
   assert.throws(() => tape.append(draft), /no longer hash/) // corruption is the read law, not a collision
-  assert.throws(() => tape.read(id), /no longer hash/)
+  assert.throws(() => tape.read(id), (error: unknown) => error instanceof TapeError && error.code === "read_law" && /no longer hash/.test(error.message))
   assert.throws(() => verifyRead(id, canonicalBytes({ forged: true })), /no longer hash/)
   // a lying medium (raw bytes that do not hash to their address) is the same case
   const lying = new Map<string, Uint8Array>()
