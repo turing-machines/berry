@@ -1,687 +1,242 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { MemoryTape } from "../adapters/memory-storage.ts"
-import { ScriptedModel, bundle, say, trap } from "../adapters/scripted-model.ts"
-import { WatchableTape } from "../tape/watch.ts"
-import { readerOf } from "../tape/closure.ts"
-import { contentOfBody, draftOf, idOf, manifestOf, recordOfContent, resultOf, textOfBody } from "../tape/block.ts"
-import type { Block, Completion, Content } from "../tape/block.ts"
-import { addressOf, canonicalText, digestOf } from "../tape/hash.ts"
-import type { Hash, Json } from "../tape/hash.ts"
-import type { Model } from "../model/model.ts"
-import { Processor } from "../processor/processor.ts"
-import { ContextOverflow, WriteConflict } from "../processor/exceptions.ts"
-import { advanceFold, callOf, chainOf, cyclesOf, foldChain, foldStart, predecessorOf, queueSliceOf, tagOf, unansweredTrap, walkWindow } from "../processor/chain.ts"
-import type { Chain } from "../processor/chain.ts"
-import { compile } from "../processor/compile.ts"
+import type { Hash } from "../tape/hash.ts"
+import type { Call, Completion, Content } from "../tape/block.ts"
+import { callsOf, draftOf, idOf } from "../tape/block.ts"
+import type { Tape } from "../tape/tape.ts"
+import { openTape } from "../tape/tape.ts"
+import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
 import type { Context } from "../processor/compile.ts"
-import { projectRegisters, writeRegister } from "../processor/registers.ts"
-import type { Registers } from "../processor/registers.ts"
-import { admit, columnOf, referenceOf, referencesOf, resolve } from "../processor/resolve.ts"
-import { INSTRUCTION_TOOLS, TRAP_TABLE, closeDrafts } from "../processor/instructions.ts"
-import { faultOf } from "../processor/handler.ts"
-import type { Handler, HandlerContext, HandlerOutcome } from "../processor/handler.ts"
-import type { Dispatcher } from "../processor/policy.ts"
+import type { Model } from "../model/model.ts"
+import type { ToolDefinition } from "../processor/tools.ts"
+import type { RefStore } from "../processor/ref.ts"
+import { handleOf } from "../processor/handles.ts"
+import { namesOf } from "../processor/registers.ts"
+import { ProcessorException } from "../processor/exceptions.ts"
+import { LIMITS } from "../processor/limits.ts"
+import { createProcessor } from "../processor/processor.ts"
 
 /**
- * The processor's own tests — the invariants of research/processor-foundation.md
- * §14 as executable facts, and ARCHITECTURE.md §12's conformance tests
- * where they fall on this floor. The medium is the in-memory tape; the
- * model is a scripted reel; the world's port is composed here by hand —
- * an input after its predecessor, tagged when asked — exactly the law a
- * port composes by.
+ * The processor's invariants (P§9), witnessed: the window is a deterministic
+ * projection of the registers' closure (I5–I6); a record's parents lie in
+ * the visible set (I7); the head write commits the step (I8); replay
+ * recomputes every window without the oracle (I9); snapshot = name,
+ * restore reads it (I10); one accepted sample per step (I11); an
+ * unrecognized output is a trap, never a crash (I12, I23); the base is a
+ * second name register and old content is reached only by handle (I14,
+ * I15); a terminal record ends the run (I16); the ref survives a restart
+ * (I17); equal logs, equal records (I18); extra blocks never change a run
+ * (I21); the closed call is the processor's own mechanism.
  */
 
-const words = (text: string): Content => [{ kind: "text", text }]
-
-const fresh = (
-  reel: readonly Completion[],
-  table: Readonly<{ [tool: string]: Handler }> = {},
-  policy: ConstructorParameters<typeof Processor>[3] = {},
-): { tape: MemoryTape; model: ScriptedModel; processor: Processor } => {
-  const tape = new MemoryTape()
-  const model = new ScriptedModel(reel)
-  return { tape, model, processor: new Processor(tape, model, table, policy) }
-}
-
-/** The world's input — the port's act: after the predecessor, tagged when asked. */
-const deliver = (processor: Processor, text: string, spawn?: Hash): Hash => {
-  const predecessor = predecessorOf(processor.state().chain)
-  const draft = draftOf({ kind: "input", content: words(text), ...(spawn === undefined ? {} : { spawn }) }, "world", ...(predecessor === undefined ? [] : [predecessor]))
-  return (processor.commit([draft])[0] as Block).id
-}
-
-/** Stored data — quiet, inert until fetched. */
-const store = (processor: Processor, text: string): Hash => (processor.commit([draftOf({ kind: "data", content: words(text) }, "world")])[0] as Block).id
-
-const records = (processor: Processor): readonly Block[] => processor.scan().map((hash) => processor.read(hash)).filter((block): block is Block => block !== undefined)
-const outputs = (processor: Processor): readonly Block[] => records(processor).filter((block) => block.body.kind === "output")
-const results = (processor: Processor): readonly Block[] => records(processor).filter((block) => block.body.kind === "result")
-const stopOf = (block: Block): string | undefined => (block.body.kind === "output" ? block.body.completion.stop : undefined)
-const atOf = (block: Block): number | undefined => (block.body.kind === "result" ? block.body.at : undefined)
-const recordOf = (held: Block | HandlerOutcome): { readonly [key: string]: Json } | undefined => recordOfContent("body" in held ? contentOfBody(held.body) : held.content)
-const faultNameOf = (held: Block | HandlerOutcome): Json | undefined => recordOf(held)?.["fault"]
-
-/** A handler's frame, composed as the step composes it. */
-const frameOf = (processor: Processor, over: Readonly<{ args: Json; call?: Hash; registers?: Registers }>): HandlerContext => ({
-  read: processor.read,
-  scan: processor.scan,
-  registers: over.registers ?? processor.state().registers,
-  args: over.args,
-  call: over.call ?? (processor.scan()[0] as Hash),
-  at: 0,
-})
-const run = (word: string, frame: HandlerContext): Promise<HandlerOutcome> => Promise.resolve((TRAP_TABLE[word] as Handler)(frame))
-const apply = (registers: Registers, outcome: HandlerOutcome): void => {
-  for (const write of outcome.writes ?? []) writeRegister(registers, write)
-}
-const messagesOf = (context: Context): readonly { readonly [key: string]: Json }[] => context.messages.map((held) => held as { readonly [key: string]: Json })
-
-// --- the spine -------------------------------------------------------------
-
-test("the fold — the checkpoint equals the full refold bit for bit; a fork is inert; a clean close closes, a fault close closes nothing", async () => {
-  const { processor, tape } = fresh([say("one"), say("two")])
-  deliver(processor, "A")
-  await processor.drain()
-  deliver(processor, "B")
-  await processor.drain()
-  const tip = processor.state().chain.tip as Hash
-  // a fork — an output standing on an earlier record — is inert by law, not by refusal
-  const genesis = outputs(processor)[0] as Block
-  processor.commit([draftOf({ kind: "output", completion: { stop: "halt", content: words("fork") } }, "model", genesis.id)])
-  assert.equal(processor.state().chain.tip, tip)
-  // the full refold equals the checkpoint — deep-equal and byte-equal
-  const read = readerOf(tape)
-  const full = foldChain(() => tape.scan(), read)
-  assert.deepEqual(full, processor.state().chain)
-  assert.equal(canonicalText(full as unknown as Json), canonicalText(processor.state().chain as unknown as Json))
-  // a checkpoint taken half-way and advanced reads the same
-  const half = foldStart()
-  advanceFold(() => tape.scan().slice(0, 3), read, half)
-  advanceFold(() => tape.scan(), read, half)
-  assert.deepEqual(chainOf(half), full)
-  // both inputs were drawn; the predecessor of the next event is the tip, then the last queued input
-  assert.deepEqual(full.inputQueue, [])
-  assert.equal(predecessorOf(full), tip)
-  const queued = deliver(processor, "C")
-  assert.equal(predecessorOf(processor.state().chain), queued)
-  // a fault close closes nothing
-  const refusing = draftOf({ kind: "output", completion: { stop: "trap", content: [], call: { tool: "close", args: {} } } }, "world", tip)
-  processor.commit([refusing, resultOf(idOf(refusing), faultOf("refused").content)])
-  assert.equal(processor.state().chain.status, "open")
-  // a clean close is the terminal: nothing is runnable past it
-  processor.commit(closeDrafts(processor.state().chain.tip, "world"))
-  const closed = processor.state().chain
-  assert.equal(closed.status, "closed")
-  assert.equal(processor.runnable(closed), false)
-  assert.deepEqual(foldChain(() => tape.scan(), read), closed)
-})
-
-test("the spine's readers — unansweredTrap, callOf, cyclesOf, tagOf, queueSliceOf, walkWindow", async () => {
-  const { processor } = fresh([trap("load", { name: "nothing" }), say("halt")])
-  const thread = store(processor, "a spawn event")
-  deliver(processor, "go")
-  await processor.drain()
-  const [trapped, halted] = outputs(processor) as [Block, Block]
-  const [paired] = results(processor) as [Block]
-  // callOf reads the slot; out of the bundle nothing
-  assert.deepEqual(callOf(processor.read, trapped.id, 0), { tool: "load", args: { name: "nothing" } })
-  assert.equal(callOf(processor.read, trapped.id, 1), undefined)
-  assert.equal(callOf(processor.read, paired.id, 0), undefined)
-  // nothing is owed after the pair; a trap output alone owes its bundle; a result of a wider bundle owes the rest
-  assert.equal(unansweredTrap(processor.read, processor.state().chain), undefined)
-  assert.deepEqual(unansweredTrap(processor.read, { status: "open", inputQueue: [], tip: trapped.id })?.outstanding, [{ tool: "load", args: { name: "nothing" } }])
-  // cycles since the boundary: the halt ends the slice; before it the trap counted one
-  assert.equal(cyclesOf(processor.read, processor.state().chain), 0)
-  assert.equal(cyclesOf(processor.read, { status: "open", inputQueue: [], tip: paired.id }), 1)
-  // tags: untagged records wear none; a tagged input wears its stamp; the slice splits by it
-  assert.equal(tagOf(processor.read, trapped), undefined)
-  assert.equal(tagOf(processor.read, paired), undefined)
-  const tagged = deliver(processor, "for the thread", thread)
-  const plain = deliver(processor, "for the base")
-  const queue = processor.state().chain.inputQueue
-  assert.deepEqual(queue, [tagged, plain])
-  assert.deepEqual(queueSliceOf(processor.read, queue), [plain])
-  assert.deepEqual(queueSliceOf(processor.read, queue, thread), [tagged])
-  assert.equal(tagOf(processor.read, processor.read(tagged) as Block), thread)
-  // the one walk: tip first, the drawn inputs beside their output, stopping before base
-  const walk = [...walkWindow(processor.read, halted.id)]
-  assert.deepEqual(walk.map((step) => step.block.id), [halted.id, paired.id, trapped.id])
-  assert.deepEqual(walk[2]?.drawn, trapped.parents)
-  assert.deepEqual([...walkWindow(processor.read, halted.id, trapped.id)].map((step) => step.block.id), [halted.id, paired.id])
-  assert.deepEqual([...walkWindow(processor.read, undefined)], [])
-})
-
-// --- the cycle -------------------------------------------------------------
-
-test("the cycle — input → trap → pair → halt; the window is addressed memory, compiled byte-identically; registers are volatile, the chain refolds whole", async () => {
-  const { processor, tape, model } = fresh([trap("load", { name: "system" }), say("done")])
-  const declaration = store(processor, "the standing declaration")
-  writeRegister(processor.state().registers, { name: "system", block: declaration })
-  const asked = deliver(processor, "hello")
-  await processor.drain()
-  const [trapped, halted] = outputs(processor) as [Block, Block]
-  const [paired] = results(processor) as [Block]
-  assert.deepEqual(trapped.parents, [asked]) // the genesis stands on no tip and draws the input
-  assert.equal(trapped.provenance, "model")
-  assert.equal(paired.body.kind === "result" && paired.body.call, trapped.id)
-  assert.deepEqual(paired.parents, [trapped.id])
-  assert.equal(paired.provenance, "processor")
-  assert.deepEqual(halted.parents, [paired.id]) // nothing left to draw
-  const state = processor.state()
-  assert.equal(state.chain.tip, halted.id)
-  assert.deepEqual(state.chain.inputQueue, [])
-  assert.equal(processor.runnable(state.chain), false)
-  assert.equal(processor.busy(state.chain), false)
-  // the compile: the declaration verbatim, the region, the addressed window
-  const context = compile(processor.read, state.chain, state.registers)
-  assert.deepEqual(context.system[0], words("the standing declaration"))
-  assert.deepEqual(context.system[1], [{ kind: "json", value: { processor: { bindings: {}, system: declaration } } }])
-  assert.equal(context.tools, undefined)
-  assert.deepEqual(
-    messagesOf(context).map((message) => [message["id"], message["role"]]),
-    [
-      [columnOf(asked), "user"],
-      [columnOf(trapped.id), "assistant"],
-      [columnOf(paired.id), "result"],
-      [columnOf(halted.id), "assistant"],
-    ],
-  )
-  assert.equal(canonicalText(context as unknown as Json), canonicalText(compile(processor.read, state.chain, state.registers) as unknown as Json))
-  // what the model saw on its second cycle: the pair, the load's lead
-  assert.equal(model.contexts.length, 2)
-  const second = messagesOf(model.contexts[1] as Context)
-  assert.deepEqual((second[2]?.["content"] as readonly Json[])[0], { kind: "json", value: { loaded: declaration, kind: "data", parents: [] } })
-  // a new processor over the same tape: a fresh file, the same chain
-  const again = new Processor(tape, new ScriptedModel([]))
-  assert.equal(again.state().registers.system, undefined)
-  assert.deepEqual(again.state().chain, state.chain)
-})
-
-test("the bundle — pairs retire in issue order by slot; a handler's records commit behind its pair and its writes apply after; a masked or unknown word and a throwing handler pair faults", async () => {
-  const boom: Handler = () => {
-    throw new Error("kaput")
-  }
-  const note = draftOf({ kind: "data", content: words("a note to bind") }, "world")
-  const { processor } = fresh(
-    [bundle({ tool: "put", args: { content: "value" } }, { tool: "nope", args: {} }, { tool: "boom", args: {} }, { tool: "bind", args: { name: "note", value: idOf(note) } }), say("ok")],
-    { boom },
-  )
-  processor.commit([note])
-  deliver(processor, "go")
-  await processor.drain()
-  const [trapped, halted] = outputs(processor) as [Block, Block]
-  const paired = results(processor)
-  assert.equal(paired.length, 4)
-  assert.deepEqual(paired.map(atOf), [undefined, 1, 2, 3])
-  assert.ok(paired.every((held) => held.body.kind === "result" && held.body.call === trapped.id))
-  // each pair stands on the last: the output, then pair by pair
-  assert.deepEqual(
-    paired.map((held) => held.parents[0]),
-    [trapped.id, paired[0]?.id, paired[1]?.id, paired[2]?.id],
-  )
-  assert.deepEqual(halted.parents, [paired[3]?.id])
-  // slot 0: the put — the pair names its record by address, and the record stands BEHIND the pair, before the next one
-  const stored = recordOf(paired[0] as Block)?.["put"] as Hash
-  const order = processor.scan()
-  assert.ok(order.indexOf(stored) > order.indexOf((paired[0] as Block).id) && order.indexOf(stored) < order.indexOf((paired[1] as Block).id))
-  assert.equal(textOfBody((processor.read(stored) as Block).body), "value")
-  assert.equal((processor.read(stored) as Block).provenance, "model")
-  // slot 1: not callable — the fault names what may be called here
-  assert.equal(faultNameOf(paired[1] as Block), "tool_not_callable")
-  const callable = recordOf(paired[1] as Block)?.["callable"] as readonly string[]
-  assert.ok(callable.includes("bind") && callable.includes("boom") && !callable.includes("nope"))
-  // slot 2: the handler threw — the pair law never leaks
-  assert.equal(faultNameOf(paired[2] as Block), "handler_failed")
-  assert.equal(recordOf(paired[2] as Block)?.["observed"], "kaput")
-  // slot 3: the bind's write applied after its pair
-  assert.equal(recordOf(paired[3] as Block)?.["bound"], "note")
-  assert.equal(processor.state().registers.bindings.get("note"), idOf(note))
-})
-
-test("recovery — an unanswered trap on the tape pairs with the processor's diagnosis at the first look; the pair law is total across a power cycle", async () => {
-  const tape = new MemoryTape()
-  const first = new Processor(tape, new ScriptedModel([]))
-  const asked = deliver(first, "do it")
-  // the machine died between the call and its result: the trap output stands alone
-  first.commit([draftOf({ kind: "output", completion: { stop: "trap", content: [], calls: [{ tool: "load", args: { name: "x" } }, { tool: "grep", args: { query: "y" } }] } }, "model", asked)])
-  const again = new Processor(tape, new ScriptedModel([say("after the restart")]))
-  assert.equal(again.runnable(again.state().chain), true)
-  assert.equal(unansweredTrap(again.read, again.state().chain)?.outstanding.length, 2)
-  await again.drain()
-  const paired = results(again)
-  assert.equal(paired.length, 2)
-  assert.deepEqual(paired.map(faultNameOf), ["call_unanswered", "call_unanswered"])
-  assert.deepEqual(paired.map(atOf), [undefined, 1])
-  assert.ok(paired.every((held) => held.provenance === "processor"))
-  assert.deepEqual(outputs(again).map(stopOf), ["trap", "halt"])
-  assert.equal(unansweredTrap(again.read, again.state().chain), undefined)
-})
-
-test("consumption by tag — a settled untagged turn draws the untagged slice alone; a tagged input neither runs the bare machine nor is drawn; a faulted turn draws nothing", async () => {
-  const { processor } = fresh([say("base speaks"), say("never")])
-  const thread = store(processor, "a thread's spawn event")
-  const tagged = deliver(processor, "for the thread", thread)
-  const plain = deliver(processor, "for the base")
-  await processor.drain()
-  const [spoken] = outputs(processor) as [Block]
-  assert.deepEqual(spoken.parents, [plain])
-  const after = processor.state().chain
-  assert.deepEqual(after.inputQueue, [tagged])
-  assert.equal(processor.runnable(after), false) // the bare machine idles: the tagged mail is not its own
-  assert.equal(outputs(processor).length, 1)
-  // a faulted turn (policy) consumes nothing: the queue stays outstanding and the next cycle draws it
-  const { processor: refused } = fresh([{ stop: "policy", content: words("declined") }, say("now")])
-  const queued = deliver(refused, "words")
-  await refused.drain()
-  const [declined, answered] = outputs(refused) as [Block, Block]
-  assert.equal(stopOf(declined), "policy")
-  assert.deepEqual(declined.parents, [])
-  assert.deepEqual(answered.parents, [declined.id, queued])
-})
-
-// --- the one seam ----------------------------------------------------------
-
-/** The tag path in miniature: the records wearing the tag, their drawn inputs, the slice. */
-const selectionOf = (processor: Processor, chain: Chain, tag: Hash): ReadonlySet<Hash> => {
-  const selected = new Set<Hash>()
-  for (const { block, drawn } of walkWindow(processor.read, chain.tip)) {
-    if (tagOf(processor.read, block) !== tag) continue
-    selected.add(block.id)
-    for (const input of drawn) selected.add(input)
-  }
-  for (const input of queueSliceOf(processor.read, chain.inputQueue, tag)) selected.add(input)
-  return selected
-}
-
-test("the one seam — a dispatcher's run carries its own file, tag and selection; its commit moves the medium; a commit that moves nothing idles", async () => {
-  const tape = new MemoryTape()
-  const model = new ScriptedModel([trap("load", { name: "system" }), say("thread done")])
-  const note = draftOf({ kind: "data", content: words("the dispatcher's note") }, "monitor")
-  const file: Registers = { bindings: new Map() }
-  let looks = 0
-  const dispatch: Dispatcher = (state) => {
-    looks += 1
-    if (looks === 1) return { commit: [note] }
-    const thread = state.registers.bindings.get("thread") as Hash
-    const slice = queueSliceOf(processor.read, state.chain.inputQueue, thread)
-    const top = state.chain.tip === undefined ? undefined : processor.read(state.chain.tip)
-    const owed = top !== undefined && top.body.kind === "result" && tagOf(processor.read, top) === thread
-    if (slice.length === 0 && !owed) return undefined
-    return { run: { chain: state.chain, registers: file, tag: thread, selected: selectionOf(processor, state.chain, thread) } }
-  }
-  const processor = new Processor(tape, model, {}, { dispatch })
-  const thread = store(processor, "spawn event")
-  const declaration = store(processor, "the thread's declaration")
-  writeRegister(processor.state().registers, { name: "thread", block: thread }) // the test's wiring: the dispatcher reads it off the state
-  writeRegister(file, { name: "system", block: declaration })
-  deliver(processor, "for the base") // never the thread's
-  const task = deliver(processor, "task", thread)
-  await processor.drain()
-  // the dispatcher's commit stands; the thread ran on its own file, tagged, seeing only its own
-  assert.ok(processor.read(idOf(note)) !== undefined)
-  const [trapped, halted] = outputs(processor) as [Block, Block]
-  assert.equal(trapped.body.kind === "output" && trapped.body.spawn, thread)
-  assert.equal(halted.body.kind === "output" && halted.body.spawn, thread)
-  assert.deepEqual(trapped.parents, [task, thread]) // the slice of its tag, never the base's mail; the tag rides as an edge by the closure law
-  const [paired] = results(processor) as [Block]
-  assert.equal(tagOf(processor.read, paired), thread)
-  const seen = messagesOf(model.contexts[0] as Context)
-  assert.deepEqual(seen.map((message) => message["id"]), [columnOf(task)])
-  assert.deepEqual((model.contexts[0] as Context).system[0], words("the thread's declaration"))
-  assert.equal(processor.state().registers.system, undefined) // the processor's own file untouched
-  assert.deepEqual(processor.state().chain.inputQueue.map((held) => textOfBody((processor.read(held) as Block).body)), ["for the base"])
-  assert.ok(looks >= 4)
-  // a commit that moves nothing decided nothing: the loop idles, never livelocks
-  let repeats = 0
-  const { processor: idle } = fresh([], {}, {
-    dispatch: () => {
-      repeats += 1
-      return { commit: [note] }
+/** A deterministic oracle — a finite table from the window to an output —
+ * that also keeps the windows it was shown, for the replay witness. */
+const scripted = (table: (context: Context, turn: number) => Completion): Model & { seen: Context[]; calls: number } => {
+  const model = {
+    seen: [] as Context[],
+    calls: 0,
+    async complete(context: Context): Promise<Completion> {
+      model.calls += 1
+      model.seen.push(context)
+      return table(context, model.calls)
     },
-  })
-  await idle.drain()
-  assert.equal(repeats, 2) // the first moved the medium, the second did not
+  }
+  return model
+}
+
+const memoryRef = (): RefStore & { value: Hash | undefined } => {
+  const ref = { value: undefined as Hash | undefined, read: () => ref.value, write: (hash: Hash) => void (ref.value = hash) }
+  return ref
+}
+
+const TOOLS: readonly ToolDefinition[] = [
+  { name: "load", description: "expand a visible handle into the next window", parameters: { type: "object", properties: { handle: { type: "string" } } } },
+  { name: "set_base", description: "move the window's base to a visible handle", parameters: { type: "object", properties: { handle: { type: "string" } } } },
+  { name: "call", description: "a closed call: run a child computation with its own system text and return its result", parameters: { type: "object", properties: { system: { type: "string" } } } },
+  { name: "echo", description: "a world tool: answers its argument", parameters: { type: "object", properties: { text: { type: "string" } } } },
+]
+
+const say = (text: string): Completion => ({ stop: "halt", content: [{ kind: "text", text }] })
+const use = (text: string, ...calls: readonly { tool: string; args: Record<string, unknown> }[]): Completion =>
+  calls.length === 1 ? { stop: "halt", content: [{ kind: "text", text }], call: { tool: calls[0]!.tool, args: calls[0]!.args as never } } : { stop: "halt", content: [{ kind: "text", text }], calls: calls.map((c) => ({ tool: c.tool, args: c.args as never })) }
+/** the adapter could not complete the turn: the wire cut it at the output bound */
+const cut = (text: string): Completion => ({ stop: "trap", content: [{ kind: "json", value: { fault: "max_tokens" } }, { kind: "text", text }] })
+
+const echo = async (call: Call): Promise<Content> => [{ kind: "text", text: `echo: ${String((call.args as { text?: string }).text ?? "")}` }]
+
+const rig = (table: (context: Context, turn: number) => Completion, tape: Tape = openTape(new MemoryMedium(), new MemoryBlobStore())) => {
+  const model = scripted(table)
+  const ref = memoryRef()
+  const processor = createProcessor({ tape, ref, model, tools: TOOLS })
+  return { tape, model, ref, processor }
+}
+
+const lastUser = (context: Context): string =>
+  [...context.messages].reverse().find((m) => m.role === "tool" || m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : b.type === "tool_result" ? b.content : "")).join("") ?? ""
+
+test("I5/I6 — compile is a deterministic projection of the registers' closure: system = the tag block's text, messages = base..head, handles ⊆ closure, names(R) visible, size ≤ W", async () => {
+  const { processor, tape } = rig((_, turn) => (turn === 1 ? use("working", { tool: "echo", args: { text: "one" } }) : say("done")))
+  const genesis = processor.genesis("you are a test machine")
+  const end = await processor.run(genesis, { serve: echo, budget: 5 })
+  const context = processor.compile(end)
+  assert.equal(context.system, "you are a test machine")
+  assert.deepEqual(context.messages.map((m) => m.role), ["assistant", "tool", "assistant"])
+  assert.ok(context.size <= LIMITS.contextWindow)
+  for (const name of namesOf(end)) assert.equal(context.handles.get(handleOf(name)), name)
+  for (const hash of context.handles.values()) assert.ok(tape.has(hash))
+  // deterministic: the same registers compile to the same window, byte for byte
+  assert.deepEqual(processor.compile(end), context)
 })
 
-// --- the arbiter, the wake, the wires -------------------------------------
-
-test("the arbiter — a commit expecting a moved tip conflicts; an edge into the unwritten refuses; an earlier draft of the batch stands for a later one", () => {
-  const { processor } = fresh([])
-  const asked = deliver(processor, "a")
-  processor.commit([draftOf({ kind: "output", completion: { stop: "halt", content: [] } }, "model", asked)], { tip: undefined })
-  assert.throws(() => processor.commit([draftOf({ kind: "output", completion: { stop: "halt", content: words("late") } }, "model", asked)], { tip: undefined }), WriteConflict)
-  const ghost = idOf(draftOf({ kind: "data", content: words("never written") }, "world"))
-  assert.throws(() => processor.commit([draftOf({ kind: "data", content: [{ kind: "block", block: ghost }] }, "world")]), /not written/)
-  const leaf = draftOf({ kind: "data", content: words("leaf") }, "world")
-  const referencing = draftOf({ kind: "data", content: [{ kind: "block", block: idOf(leaf) }] }, "world")
-  const [first, second] = processor.commit([leaf, referencing]) as [Block, Block]
-  assert.equal(first.id, idOf(leaf))
-  assert.deepEqual(second.parents, [first.id])
+test("I7/I8 — the step's record: parents[0] = the previous head, the other parents are the designated blocks, the tag, the base (the frame under a call); the head write commits the step; registers between steps hold names only", async () => {
+  const { processor, tape } = rig((_, turn) => (turn === 1 ? say("first") : say("second")))
+  const genesis = processor.genesis("sys")
+  const one = await processor.step(genesis)
+  const record = tape.read(one.record)
+  assert.ok(record && record.body.kind === "output")
+  assert.equal(record.parents[0], genesis.head)
+  assert.deepEqual(new Set(record.parents), new Set([genesis.head, genesis.tag])) // base = tag = genesis here: one name
+  assert.equal(one.registers.head, one.record)
+  assert.equal(one.registers.base, genesis.base)
+  assert.equal(one.registers.tag, genesis.tag)
+  for (const value of Object.values(one.registers)) assert.ok(value === undefined || typeof value === "string")
 })
 
-test("the write activates — over a watchable tape a committed input runs the cycle with no wake call anywhere", async () => {
-  const tape = new WatchableTape(new MemoryTape())
-  const processor = new Processor(tape, new ScriptedModel([say("woken")]))
-  deliver(processor, "knock")
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.deepEqual(outputs(processor).map((held) => textOfBody(held.body)), ["woken"])
+test("I9 — replay: every window the oracle saw is recomputed from the log without the oracle; two runs with equal logs are indistinguishable", async () => {
+  const table = (_: Context, turn: number): Completion => (turn === 1 ? use("ask", { tool: "echo", args: { text: "x" } }) : turn === 2 ? use("again", { tool: "echo", args: { text: "y" } }) : say("bye"))
+  const { processor, model } = rig(table)
+  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 10 })
+  const replayed = processor.replay(end.head)
+  assert.equal(replayed.length, model.seen.length)
+  replayed.forEach((r, i) => assert.deepEqual(r.context.messages, model.seen[i]!.messages))
+  assert.equal(model.calls, 3) // and replay made no further call
 })
 
-test("the budget — a pure trap loop is cut by the processor's watchdog after its slice, consuming nothing; outstanding work buys a fresh slice", async () => {
-  const { processor, model } = fresh(
-    Array.from({ length: 8 }, () => trap("load", { name: "system" })),
-    {},
-    { budget: 2 },
-  )
-  writeRegister(processor.state().registers, { name: "system", block: store(processor, "declaration") })
-  deliver(processor, "go")
-  await processor.drain()
-  const first = outputs(processor)
-  assert.deepEqual(first.map(stopOf), ["trap", "trap", "watchdog"])
-  const cut = first[2] as Block
-  assert.equal(cut.provenance, "processor")
-  assert.equal(faultNameOf(cut), "budget_exhausted")
-  assert.equal(model.contexts.length, 2)
-  assert.equal(cyclesOf(processor.read, processor.state().chain), 0)
-  assert.equal(processor.runnable(processor.state().chain), false)
-  deliver(processor, "again")
-  await processor.drain()
-  assert.deepEqual(outputs(processor).map(stopOf), ["trap", "trap", "watchdog", "trap", "trap", "watchdog"])
+test("I10/I17 — snapshot = the head's name; restore reads the registers from it; the ref survives a restart (a new processor over the same tape restores the same registers)", async () => {
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const { processor, ref } = rig((_, turn) => (turn === 1 ? use("go", { tool: "echo", args: { text: "a" } }) : say("end")), tape)
+  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 5 })
+  assert.equal(ref.value, processor.snapshot(end))
+  assert.deepEqual(processor.restore(processor.snapshot(end)), end)
+  const again = createProcessor({ tape, ref, model: scripted(() => say("never")), tools: TOOLS })
+  assert.deepEqual(again.restore(ref.value as Hash), end)
 })
 
-test("the page fault — an overflow halves the live walk, records the act, and the turn retries smaller", async () => {
-  class Narrow implements Model {
-    readonly seen: Context[] = []
-    complete(context: Context): Promise<Completion> {
-      this.seen.push(context)
-      if (context.messages.length > 3) return Promise.reject(new ContextOverflow("too big"))
-      return Promise.resolve(say("fits"))
+test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized output (unknown tool, invisible handle, cut output) is recorded as a trap and answered by a trap-record the executor sees as an error; the run goes on", async () => {
+  const outputs: Completion[] = [
+    use("bad tool", { tool: "nope", args: {} }),
+    use("bad handle", { tool: "load", args: { handle: "#000000000000" } }),
+    cut("cut"),
+    say("recovered"),
+  ]
+  const { processor, model, tape } = rig((_, turn) => outputs[turn - 1] as Completion)
+  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 10 })
+  assert.equal(model.calls, 4)
+  const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
+  assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
+  assert.match((classes[0] as { content: string }).content, /unknown_tool/)
+  assert.match((classes[1] as { content: string }).content, /invisible_reference/)
+  assert.match((classes[2] as { content: string }).content, /output_overflow/)
+  const head = tape.read(end.head)
+  assert.ok(head?.body.kind === "output" && head.body.completion.stop === "halt")
+  // the raw unparseable outputs stand in the log with stop: "trap"
+  const traps = processor.replay(end.head).map((r) => tape.read(r.record)).filter((b) => b?.body.kind === "output" && b.body.completion.stop === "trap")
+  assert.equal(traps.length, 3)
+})
+
+const handleIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64})\]/.exec(text)?.[1]
+
+test("I14/I15/I19 — old content is reached only by a visible handle (load expands it into the next window); the base is a second name register: once it moves past a record, that record's references are invisible and a load of them is refused", async () => {
+  const store = async (): Promise<Content> => [{ kind: "block", block: secret }]
+  let secret: Hash = "" as Hash
+  const serve = async (call: Call): Promise<Content> => (call.tool === "store" ? store() : echo(call))
+  const tools: readonly ToolDefinition[] = [...TOOLS, { name: "store", description: "the world stores a secret block and answers with its handle", parameters: { type: "object" } }]
+  const refOf = (context: Context): string | undefined => {
+    // the stored block stands in the window as its handle line inside the tool result
+    const result = context.messages.find((m) => m.role === "tool")
+    const text = result?.blocks[0]?.type === "tool_result" ? result.blocks[0].content : ""
+    return /(#[0-9a-f]{12,64}) data/.exec(text)?.[1]
+  }
+  // scene A: the handle is visible — load expands the block and the executor reads the secret
+  const a = (context: Context, turn: number): Completion =>
+    turn === 1 ? use("store it", { tool: "store", args: {} }) : turn === 2 ? use("load it", { tool: "load", args: { handle: refOf(context) ?? "#000000000000" } }) : say(lastUser(context).includes("secret-42") ? "found" : "lost")
+  const tapeA = openTape(new MemoryMedium(), new MemoryBlobStore())
+  secret = tapeA.append(draftOf({ kind: "data", content: [{ kind: "text", text: "secret-42" }] }, "world"))
+  const modelA = scripted(a)
+  const procA = createProcessor({ tape: tapeA, ref: memoryRef(), model: modelA, tools })
+  const endA = await procA.run(procA.genesis("sys"), { serve, budget: 10 })
+  assert.match((tapeA.read(endA.head)!.body as { completion: { content: Content } }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /found/)
+  // scene B: the base moves past the result that showed the handle — the reference leaves the window, and the load is invisible_reference
+  const b = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("store it", { tool: "store", args: {} })
+    if (turn === 2) {
+      const result = context.messages.find((m) => m.role === "tool")
+      const own = result?.blocks[0]?.type === "tool_result" ? handleIn(result.blocks[0].content) : undefined
+      return use("move past it", { tool: "set_base", args: { handle: own ?? "#000000000000" } })
     }
+    if (turn === 3) return use("try to load", { tool: "load", args: { handle: remembered ?? "#000000000000" } })
+    return say(lastUser(context).includes("invisible_reference") ? "lost" : "found")
   }
-  const heard: string[] = []
-  const narrow = new Narrow()
-  const processor = new Processor(new MemoryTape(), narrow, {}, { backoffMs: 1, telemetry: (fault) => heard.push(fault) })
-  for (const text of ["a", "b", "c"]) {
-    deliver(processor, text)
-    await processor.drain()
+  let remembered: string | undefined
+  const tapeB = openTape(new MemoryMedium(), new MemoryBlobStore())
+  secret = tapeB.append(draftOf({ kind: "data", content: [{ kind: "text", text: "secret-42" }] }, "world"))
+  const modelB = scripted((context, turn) => {
+    if (turn === 2) remembered = refOf(context)
+    return b(context, turn)
+  })
+  const procB = createProcessor({ tape: tapeB, ref: memoryRef(), model: modelB, tools })
+  const genesisB = procB.genesis("sys")
+  const endB = await procB.run(genesisB, { serve, budget: 10 })
+  assert.ok(remembered) // the handle WAS visible before the base moved
+  assert.notEqual(endB.base, genesisB.base) // the base moved (the second name register)
+  assert.notEqual(endB.head, endB.base) // and records kept growing at the head
+  assert.match((tapeB.read(endB.head)!.body as { completion: { content: Content } }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /lost/)
+  assert.ok(!procB.compile(endB).handles.has(remembered as string)) // outside the window: not in the table
+})
+
+test("I16 — a terminal record ends the run: stepping a halted head is refused (halted), never asked of the oracle", async () => {
+  const { processor, model } = rig(() => say("the end"))
+  const end = await processor.run(processor.genesis("sys"), { serve: echo, budget: 3 })
+  await assert.rejects(() => processor.step(end), (error: unknown) => error instanceof ProcessorException && error.code === "halted")
+  assert.equal(model.calls, 1)
+})
+
+test("I18/I21 — equal logs, equal records: two runs from one genesis with one deterministic oracle append the very same records (hash-consing); unrelated blocks on the tape change nothing", async () => {
+  const table = (_: Context, turn: number): Completion => (turn === 1 ? use("q", { tool: "echo", args: { text: "z" } }) : say("fin"))
+  const a = rig(table)
+  const b = rig(table)
+  b.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "unrelated noise" }] }, "world"))
+  const endA = await a.processor.run(a.processor.genesis("same"), { serve: echo, budget: 5 })
+  const endB = await b.processor.run(b.processor.genesis("same"), { serve: echo, budget: 5 })
+  assert.equal(endA.head, endB.head)
+  assert.deepEqual(endA, endB)
+})
+
+test("the closed call is the processor's mechanism: the call record is the child's head, base, tag and frame; the child's end_turn writes the resume record on the caller's chain with the value as a link and restores the caller's registers", async () => {
+  const table = (context: Context, turn: number): Completion => {
+    if (context.system === "child") return say("child says hi")
+    return turn === 1 ? use("delegating", { tool: "call", args: { system: "child" } }) : say(`parent got: ${lastUser(context)}`)
   }
-  deliver(processor, "d")
-  await processor.drain()
-  const state = processor.state()
-  assert.notEqual(state.registers.base, undefined)
-  const cuts = outputs(processor).filter((held) => stopOf(held) === "watchdog")
-  assert.ok(cuts.length >= 1)
-  assert.ok(cuts.every((held) => faultNameOf(held) === "context_overflow" && held.provenance === "processor"))
-  assert.equal(outputs(processor).filter((held) => stopOf(held) === "halt").length, 4)
-  assert.deepEqual(state.chain.inputQueue, [])
-  assert.ok(heard.includes("context_overflow"))
-  assert.ok(!heard.includes("carrier_backoff"))
-  // the window is the range base..tip: the cursor's own record is out of sight
-  const visible = [...walkWindow(processor.read, state.chain.tip, state.registers.base)].map((step) => step.block.id)
-  assert.ok(!visible.includes(state.registers.base as Hash))
-  // the turn that served saw the halved window; the cuts before it saw the overflowing ones
-  assert.ok((narrow.seen[narrow.seen.length - 1] as Context).messages.length <= 3)
-  assert.ok(narrow.seen.length >= 2 + 4)
-})
-
-test("the carrier — a failing transport commits nothing and retries with a doubling backoff; a served cycle resets it", async () => {
-  let calls = 0
-  const flaky: Model = {
-    complete: () => {
-      calls += 1
-      return calls < 3 ? Promise.reject(new Error("wire down")) : Promise.resolve(say("served"))
-    },
-  }
-  const heard: { fault: string; detail: { readonly [key: string]: Json } }[] = []
-  const processor = new Processor(new MemoryTape(), flaky, {}, { backoffMs: 2, telemetry: (fault, detail) => heard.push({ fault, detail }) })
-  deliver(processor, "x")
-  await processor.drain()
-  assert.deepEqual(outputs(processor).map((held) => textOfBody(held.body)), ["served"])
-  assert.equal(calls, 3)
-  const backoffs = heard.filter((held) => held.fault === "carrier_backoff")
-  assert.deepEqual(backoffs.map((held) => held.detail["waitMs"]), [2, 4])
-})
-
-test("the interrupt — the wire cuts the completion in flight; nothing commits; the loop looks again", async () => {
-  let calls = 0
-  const hanging: Model = {
-    complete: (_context, signal) => {
-      calls += 1
-      if (calls > 1) return Promise.resolve(say("second wind"))
-      return new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))))
-    },
-  }
-  const heard: string[] = []
-  const processor = new Processor(new MemoryTape(), hanging, {}, { telemetry: (fault) => heard.push(fault) })
-  deliver(processor, "x")
-  const draining = processor.drain()
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.equal(processor.busy(processor.state().chain), true)
-  processor.interrupt()
-  await draining
-  assert.deepEqual(outputs(processor).map((held) => textOfBody(held.body)), ["second wind"])
-  assert.ok(heard.includes("turn_interrupted"))
-  assert.equal(processor.busy(processor.state().chain), false)
-})
-
-// --- the instructions ------------------------------------------------------
-
-test("bind — the one write word: names, abbreviations, control registers and paths resolve and pin; null unbinds; the mask is not bindable; ambiguity is never a guess", async () => {
-  const { processor } = fresh([])
-  const leaf = store(processor, "alpha")
-  const manifest = (processor.commit([draftOf({ kind: "data", content: [{ kind: "json", value: { tree: { "a.md": leaf } } }, { kind: "block", block: leaf }] }, "world")])[0] as Block).id
-  const registers = processor.state().registers
-  const bound = await run("bind", frameOf(processor, { args: { name: "notes", value: leaf } }))
-  assert.deepEqual(bound.content, [{ kind: "json", value: { bound: "notes", block: leaf } }, { kind: "block", block: leaf }])
-  assert.deepEqual(bound.writes, [{ name: "notes", block: leaf }])
-  apply(registers, bound)
-  assert.equal(registers.bindings.get("notes"), leaf)
-  // an abbreviation of eight hex — dressed or bare, any case
-  const short = digestOf(leaf).slice(0, 8)
-  assert.equal(recordOf(await run("bind", frameOf(processor, { args: { name: "x", value: short } })))?.["block"], leaf)
-  assert.equal(recordOf(await run("bind", frameOf(processor, { args: { name: "x", value: `sha256:${short.toUpperCase()}` } })))?.["block"], leaf)
-  // a path walks the manifest from a bound root; a control register answers resolution
-  writeRegister(registers, { name: "root", block: manifest })
-  assert.equal(recordOf(await run("bind", frameOf(processor, { args: { name: "system", value: "root/a.md" } })))?.["block"], leaf)
-  writeRegister(registers, { name: "system", block: leaf })
-  assert.equal(recordOf(await run("bind", frameOf(processor, { args: { name: "y", value: "system" } })))?.["block"], leaf)
-  // null unbinds
-  const unbound = await run("bind", frameOf(processor, { args: { name: "notes", value: null } }))
-  assert.deepEqual(unbound.writes, [{ name: "notes", block: null }])
-  assert.equal(recordOf(unbound)?.["unbound"], "notes")
-  apply(registers, unbound)
-  assert.equal(registers.bindings.get("notes"), undefined)
-  // refusals — each the one envelope
-  assert.equal(faultNameOf(await run("bind", frameOf(processor, { args: { name: "tools", value: leaf } }))), "mask_not_bindable")
-  assert.equal(faultNameOf(await run("bind", frameOf(processor, { args: { name: "z" } }))), "value_missing")
-  assert.equal(faultNameOf(await run("bind", frameOf(processor, { args: { value: leaf } }))), "name_missing")
-  assert.equal(faultNameOf(await run("bind", frameOf(processor, { args: { name: "z", value: "no such name" } }))), "name_unknown")
-  // ambiguity: two records sharing the prefix resolve to nothing
-  const one = `sha256:${"ab".repeat(32)}` as Hash
-  const two = `sha256:${"ab".repeat(4)}${"cd".repeat(28)}` as Hash
-  assert.equal(resolve(processor.read, registers, "abababab", () => [one, two]), undefined)
-  assert.equal(resolve(processor.read, registers, "abababab", () => [one]), one)
-  assert.equal(resolve(processor.read, registers, `sha256:${digestOf(one).toUpperCase()}`), one) // wrong hex case restores
-  assert.equal(resolve(processor.read, registers, 42), undefined)
-})
-
-test("mask — the one monotone write: it narrows by intersection, never clears, never loses bind; a masked word pairs tool_not_callable", async () => {
-  const { processor } = fresh([])
-  const registers = processor.state().registers
-  const first = await run("mask", frameOf(processor, { args: { tools: ["bind", "load", "grep", "load"] } }))
-  assert.deepEqual(first.writes, [{ name: "tools", tools: ["bind", "load", "grep"] }])
-  apply(registers, first)
-  assert.equal(faultNameOf(await run("mask", frameOf(processor, { args: { tools: ["load"] } }))), "mask_loses_bind")
-  assert.equal(faultNameOf(await run("mask", frameOf(processor, { args: { tools: [] } }))), "tools_missing")
-  const narrowed = await run("mask", frameOf(processor, { args: { tools: ["bind", "put"] } }))
-  assert.deepEqual(narrowed.writes, [{ name: "tools", tools: ["bind"] }]) // put was never standing
-  apply(registers, narrowed)
-  assert.deepEqual(registers.tools, ["bind"])
-  assert.deepEqual(projectRegisters(registers).mask, ["bind"])
-  // through the machine: the mask projects into the context and gates the table
-  const { processor: masked } = fresh([trap("grep", { query: "x" }), say("end")])
-  writeRegister(masked.state().registers, { name: "tools", tools: ["bind", "load"] })
-  deliver(masked, "go")
-  await masked.drain()
-  const [paired] = results(masked) as [Block]
-  assert.equal(faultNameOf(paired), "tool_not_callable")
-  assert.deepEqual(recordOf(paired)?.["callable"], ["bind", "load"])
-  assert.deepEqual(compile(masked.read, masked.state().chain, masked.state().registers).tools, ["bind", "load"])
-})
-
-test("load and put — a read leads with { loaded, kind, parents } then the content; a value is one quiet record whose address the result names; identical values collapse; a tree resolves into the manifest", async () => {
-  const { processor } = fresh([])
-  const registers = processor.state().registers
-  assert.equal(faultNameOf(await run("load", frameOf(processor, { args: { name: "system" } }))), "register_unset")
-  assert.equal(faultNameOf(await run("load", frameOf(processor, { args: { name: "nothing" } }))), "name_unknown")
-  assert.equal(faultNameOf(await run("load", frameOf(processor, { args: {} }))), "name_missing")
-  const leaf = store(processor, "alpha")
-  writeRegister(registers, { name: "system", block: leaf })
-  const loaded = await run("load", frameOf(processor, { args: "system" })) // a bare string is the operand
-  assert.deepEqual(loaded.content, [{ kind: "json", value: { loaded: leaf, kind: "data", parents: [] } }, { kind: "text", text: "alpha" }])
-  // a descriptor loads with its blob, media type and size beside the lead
-  const blob = addressOf(new TextEncoder().encode("payload"))
-  const descriptor = (processor.commit([draftOf({ kind: "bytes", blob, mediaType: "text/plain", size: 7 }, "world")])[0] as Block).id
-  assert.deepEqual(recordOf(await run("load", frameOf(processor, { args: { name: descriptor } }))), { loaded: descriptor, kind: "bytes", parents: [blob], blob, mediaType: "text/plain", size: 7 })
-  // put: operands compose into one record; the result names its address; identical values collapse
-  const put = await run("put", frameOf(processor, { args: { content: "note", json: { k: 1 } } }))
-  assert.equal(put.appends?.length, 1)
-  const draft = (put.appends ?? [])[0]
-  assert.deepEqual(draft?.body, { kind: "data", content: [{ kind: "text", text: "note" }, { kind: "json", value: { k: 1 } }] })
-  assert.equal(draft?.provenance, "model")
-  assert.deepEqual(put.content, [{ kind: "json", value: { put: idOf(draft as never) } }])
-  assert.deepEqual(await run("put", frameOf(processor, { args: { content: "note", json: { k: 1 } } })), put)
-  // the tree convention: targets resolve to full addresses and ride as typed parts; blocks ride typed, deduplicated
-  writeRegister(registers, { name: "a", block: leaf })
-  const tree = await run("put", frameOf(processor, { args: { json: { tree: { "x.md": "a", "y.md": leaf }, note: "kept" }, blocks: ["a"] } }))
-  const manifest = (tree.appends ?? [])[0]
-  assert.deepEqual(manifest?.body, { kind: "data", content: [{ kind: "json", value: { tree: { "x.md": leaf, "y.md": leaf }, note: "kept" } }, { kind: "block", block: leaf }] })
-  assert.deepEqual(manifestOf((manifest as never as Block).body), { "x.md": leaf, "y.md": leaf })
-  // refusals
-  assert.equal(faultNameOf(await run("put", frameOf(processor, { args: {} }))), "value_missing")
-  assert.equal(faultNameOf(await run("put", frameOf(processor, { args: { json: { tree: { "../x": leaf } } } }))), "tree_name_invalid")
-  assert.equal(faultNameOf(await run("put", frameOf(processor, { args: { json: { tree: { "x": "nowhere" } } } }))), "name_unknown")
-  assert.equal(faultNameOf(await run("put", frameOf(processor, { args: { blocks: [1] } }))), "blocks_invalid")
-  assert.equal(faultNameOf(await run("put", frameOf(processor, { args: { content: 5 } }))), "content_invalid")
-})
-
-test("grep — a read by content: folded case- and diacritic-insensitively, newest first, the whole tape; the asking call and its drawn inputs never answer; excerpts quote the record; the cap says when more stand", async () => {
-  const { processor } = fresh([trap("grep", { query: "unicode words" }), say("end")])
-  const old = store(processor, "Ünïcode Wörds stand here, early on the tape")
-  const newer = store(processor, "later: UNICODE WORDS again")
-  deliver(processor, "find the unicode words")
-  await processor.drain()
-  const [paired] = results(processor) as [Block]
-  const found = recordOf(paired) as { readonly [key: string]: Json }
-  assert.equal(found["query"], "unicode words")
-  const matches = found["matches"] as readonly { readonly [key: string]: Json }[]
-  assert.deepEqual(matches.map((held) => held["address"]), [newer, old])
-  assert.ok(String(matches[1]?.["excerpt"]).includes("Ünïcode Wörds"))
-  assert.equal(found["more"], undefined)
-  // the cap
-  for (let at = 0; at < 21; at += 1) store(processor, `needle ${at}`)
-  const capped = recordOf(await run("grep", frameOf(processor, { args: "needle" }))) as { readonly [key: string]: Json }
-  assert.equal((capped["matches"] as readonly Json[]).length, 20)
-  assert.equal(capped["more"], true)
-  assert.equal(faultNameOf(await run("grep", frameOf(processor, { args: { query: "  " } }))), "query_missing")
-})
-
-test("compact — the cursor moves to the chain block before the call; the cut must speak; a chain's first turn unbinds", async () => {
-  const { processor } = fresh([
-    say("first"),
-    { stop: "trap", content: words("carry-over: the summary"), call: { tool: "compact", args: {} } },
-    say("after the cut"),
-    { stop: "trap", content: [], call: { tool: "compact", args: {} } },
-  ])
-  deliver(processor, "a")
-  await processor.drain()
-  const queued = deliver(processor, "b")
-  await processor.drain()
-  const [first, compacting, after] = outputs(processor) as [Block, Block, Block]
-  const [paired] = results(processor) as [Block]
-  const state = processor.state()
-  assert.equal(state.registers.base, first.id)
-  assert.deepEqual(recordOf(paired), { compacted: compacting.id, base: first.id })
-  assert.match(textOfBody(paired.body), /base now names \[[0-9a-f]{12}\], the record before this turn/) // the result speaks in the model's frame
-  assert.deepEqual(
-    messagesOf(compile(processor.read, state.chain, state.registers)).map((message) => message["id"]),
-    [columnOf(queued), columnOf(compacting.id), columnOf(paired.id), columnOf(after.id)],
-  )
-  // a mute cut refuses, and the cursor stands
-  deliver(processor, "c")
-  await processor.drain()
-  assert.equal(faultNameOf(results(processor)[1] as Block), "carry_over_missing")
-  assert.equal(processor.state().registers.base, first.id)
-  // the first turn of a chain: nothing stands before the call — the cursor unbinds
-  const { processor: young } = fresh([{ stop: "trap", content: words("nothing before me"), call: { tool: "compact", args: {} } }])
-  deliver(young, "x")
-  await young.drain()
-  assert.equal(young.state().registers.base, undefined)
-  assert.equal(recordOf(results(young)[0] as Block)?.["base"], null)
-})
-
-test("close — the terminal pair, one composer whoever asks; the fold reads it; the bare table holds the word, the composition masks it", async () => {
-  const { processor } = fresh([])
-  const pair = closeDrafts(undefined, "world")
-  assert.equal(pair.length, 2)
-  processor.commit(pair)
-  assert.equal(processor.state().chain.status, "closed")
-  assert.equal(processor.runnable(processor.state().chain), false)
-  // the model's own close, unmasked: the bare processor's table holds the word
-  const { processor: bare } = fresh([trap("close", {})])
-  deliver(bare, "end me")
-  await bare.drain()
-  assert.equal(bare.state().chain.status, "closed")
-  // masked off the model's set: the word is not callable, and the trace stays open
-  const { processor: masked } = fresh([trap("close", {}), say("still here")])
-  writeRegister(masked.state().registers, { name: "tools", tools: ["bind", "load"] })
-  deliver(masked, "end me")
-  await masked.drain()
-  assert.equal(masked.state().chain.status, "open")
-  assert.equal(faultNameOf(results(masked)[0] as Block), "tool_not_callable")
-  // the declared set is the six words; the table holds seven
-  assert.deepEqual(Object.keys(INSTRUCTION_TOOLS).sort(), ["bind", "compact", "grep", "load", "mask", "put"])
-  assert.deepEqual(Object.keys(TRAP_TABLE).sort(), ["bind", "close", "compact", "grep", "load", "mask", "put"])
-})
-
-// --- admission, the column, the file -------------------------------------
-
-test("admission — reference tokens in the model's words become typed edges: unique standing targets, the text untouched; unknown tokens stay text", async () => {
-  const one = idOf(draftOf({ kind: "data", content: words("one") }, "world"))
-  const two = idOf(draftOf({ kind: "data", content: words("two") }, "world"))
-  const spoken = `see ${referenceOf(one)} and [${two}] and [deadbeef00] and ${referenceOf(one)} again`
-  const { processor } = fresh([say(spoken)])
-  store(processor, "one")
-  store(processor, "two")
-  deliver(processor, "cite")
-  await processor.drain()
-  const [output] = outputs(processor) as [Block]
-  assert.deepEqual(contentOfBody(output.body), [{ kind: "text", text: spoken }, { kind: "block", block: one }, { kind: "block", block: two }])
-  assert.ok(output.parents.includes(one) && output.parents.includes(two))
-  assert.deepEqual(referencesOf(spoken), [columnOf(one), two, "deadbeef00", columnOf(one)])
-  // the same admission, standing alone; a part already typed is not repeated
-  const content: Content = [{ kind: "text", text: `[${two}]` }, { kind: "block", block: two }]
-  assert.deepEqual(admit(processor.read, processor.scan, content), content)
-})
-
-test("the column and the token — twelve hex of the digest, the token its brackets", () => {
-  const hash = `sha256:${"0123456789abcdef".repeat(4)}` as Hash
-  assert.equal(columnOf(hash), "0123456789ab")
-  assert.equal(referenceOf(hash), "[0123456789ab]")
-})
-
-test("the register file — one flat file, one write road, one projection", () => {
-  const registers: Registers = { bindings: new Map() }
-  const block = `sha256:${"ab".repeat(32)}` as Hash
-  writeRegister(registers, { name: "system", block })
-  writeRegister(registers, { name: "base", block })
-  writeRegister(registers, { name: "notes", block })
-  writeRegister(registers, { name: "tools", tools: ["bind"] })
-  assert.deepEqual(projectRegisters(registers), { bindings: { notes: block }, control: { system: block, base: block }, mask: ["bind"] })
-  writeRegister(registers, { name: "base", block: null })
-  writeRegister(registers, { name: "notes", block: null })
-  writeRegister(registers, { name: "tools", block: null })
-  assert.deepEqual(projectRegisters(registers), { bindings: {}, control: { system: block } })
-  assert.throws(() => writeRegister(registers, { name: "tools", block }), /set, never an address/)
+  const { processor, tape, model } = rig(table)
+  const genesis = processor.genesis("parent")
+  const end = await processor.run(genesis, { serve: echo, budget: 10 })
+  // windows seen: parent (turn 1), child (its own system), parent again with the resume
+  assert.deepEqual(model.seen.map((c) => c.system), ["parent", "child", "parent"])
+  const last = tape.read(end.head)
+  assert.ok(last?.body.kind === "output" && last.body.tag === genesis.tag && last.body.frame === undefined)
+  // the child's record wears the call record as tag and frame
+  const childRecord = model.seen[1]
+  assert.ok(childRecord)
+  const resume = tape.read(last.parents[0] as Hash)
+  assert.ok(resume?.body.kind === "result") // the resume record precedes the parent's last output
+  assert.ok(resume.parents.some((p) => tape.read(p)?.body.kind === "output" && (tape.read(p)!.body as { tag: Hash }).tag !== genesis.tag)) // links the child's terminal record
+  assert.match(lastUser(model.seen[2] as Context), /child says hi/)
+  // the call record itself is the child's tag: every child record names it
+  const childTerminal = resume.parents.find((p) => tape.read(p)?.body.kind === "output" && (tape.read(p)!.body as { tag: Hash }).tag !== genesis.tag) as Hash
+  const childBody = tape.read(childTerminal)!.body as { tag: Hash; frame?: Hash }
+  assert.equal(childBody.tag, childBody.frame)
+  const callRecord = tape.read(childBody.tag)
+  assert.ok(callRecord?.body.kind === "output")
+  if (callRecord.body.kind === "output") assert.equal(callsOf(callRecord.body.completion).length, 1)
+  assert.equal(idOf({ parents: resume.parents, body: resume.body, provenance: resume.provenance }), resume.id)
 })

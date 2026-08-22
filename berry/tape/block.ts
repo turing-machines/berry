@@ -19,6 +19,14 @@ import { canonicalBytes, isCanonicalAddress, isJsonRecord, addressOf, textOfByte
  * tape order, because the tape has no order to read (M4) — and it is a
  * typed address, therefore a parent by the closure law.
  *
+ * THE REGISTERS RIDE THE RECORD. An output record — the step's record —
+ * carries the configuration after the step: `base` (the window's cursor)
+ * and, under a closed call, `frame` (the call record that is the current
+ * continuation). With the record itself as the head and `tag` as the
+ * computation, a record IS the register file — registers as nodes (Rep):
+ * the snapshot of a computation is one name, its head; restore reads it.
+ * Both are typed addresses and therefore parents by the closure law.
+ *
  * LEAVES. A large payload is a chunk tree: its bytes are cut into leaf
  * blocks (raw bytes under the same address law, held by the leaf store)
  * and a `bytes` descriptor names them in order. The leaves are parents
@@ -67,8 +75,8 @@ export type Body =
   | Readonly<{ kind: "input"; content: Content; tag: Hash }>
   /** stored data — inert until fetched; extensional, no tag */
   | Readonly<{ kind: "data"; content: Content }>
-  /** the model spoke — the step's record; `tag` = the computation's tag */
-  | Readonly<{ kind: "output"; completion: Completion; tag: Hash }>
+  /** the model spoke — the step's record; `tag` = the computation's tag; `base` = the window cursor after the step; `frame` = the current call record, if any */
+  | Readonly<{ kind: "output"; completion: Completion; tag: Hash; base: Hash; frame?: Hash }>
   /** a service's answer, paired through `call`; `at` names the answered slot of a bundle (absent = 0) */
   | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number; tag: Hash }>
   /** a chunk-tree descriptor: the payload's bytes are the concatenation of its leaves, in order */
@@ -118,7 +126,8 @@ const wellFormed = (body: { [key: string]: Json }): boolean => {
     case "data":
       return isContent(body["content"])
     case "output": {
-      if (!isCanonicalAddress(body["tag"])) return false
+      if (!isCanonicalAddress(body["tag"]) || !isCanonicalAddress(body["base"])) return false
+      if (body["frame"] !== undefined && !isCanonicalAddress(body["frame"])) return false
       const completion = body["completion"]
       if (!isJsonRecord(completion)) return false
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
@@ -178,8 +187,8 @@ export const leavesOf = (body: Body): readonly Hash[] => (body.kind === "bytes" 
 
 /**
  * THE REFERENTIAL CLOSURE LAW: every typed address a body names is a
- * direct parent — block parts, a result's `call`, the `tag`, a
- * descriptor's leaves — so the graph carries data flow and a closure is a
+ * direct parent — block parts, a result's `call`, the `tag`, the `base`,
+ * the `frame`, a descriptor's leaves — so the graph carries data flow and a closure is a
  * subgraph, and M3 can hold every named thing to stand.
  */
 const referencedAddresses = (body: Body): readonly Hash[] => {
@@ -201,6 +210,8 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
     case "output":
       pushContent(body.completion.content)
       push(body.tag)
+      push(body.base)
+      if (body.frame !== undefined) push(body.frame)
       break
     case "result":
       push(body.call)
@@ -262,8 +273,8 @@ export const resultOf = (call: Hash, tag: Hash, content: Content, slot?: Readonl
  * budget's, the window's, the operator's — standing on the tip it ends and
  * consuming the inputs it answers. One composer; `tag` names the cut
  * computation. */
-export const watchdogOf = (content: Content, provenance: Provenance, tag: Hash, tip: Hash | undefined, consumed: readonly Hash[] = []): Draft =>
-  draftOf({ kind: "output", completion: { stop: "watchdog", content }, tag }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
+export const watchdogOf = (content: Content, provenance: Provenance, registers: Readonly<{ tag: Hash; base: Hash; frame?: Hash | undefined }>, tip: Hash | undefined, consumed: readonly Hash[] = []): Draft =>
+  draftOf({ kind: "output", completion: { stop: "watchdog", content }, tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) }, provenance, ...(tip === undefined ? [] : [tip]), ...consumed)
 
 /** An address is a function of content alone: a draft's identity assigns
  * before it commits — closures and atomic pairs write themselves ahead of

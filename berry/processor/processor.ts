@@ -1,0 +1,66 @@
+import type { Hash } from "../tape/hash.ts"
+import type { Tape } from "../tape/tape.ts"
+import { draftOf } from "../tape/block.ts"
+import type { RefStore } from "./ref.ts"
+import type { Registers } from "./registers.ts"
+import { registersOf, snapshot } from "./registers.ts"
+import type { Model } from "../model/model.ts"
+import type { ToolDefinition } from "./tools.ts"
+import type { Limits } from "./limits.ts"
+import { LIMITS } from "./limits.ts"
+import type { Policy } from "./policy.ts"
+import { POLICY } from "./policy.ts"
+import type { Deps, StepResult } from "./step.ts"
+import { step } from "./step.ts"
+import type { RunOptions } from "./loop.ts"
+import { run } from "./loop.ts"
+import type { Replayed } from "./replay.ts"
+import { replay } from "./replay.ts"
+import type { Context } from "./compile.ts"
+import { compile } from "./compile.ts"
+
+/**
+ * THE PROCESSOR — the composition (P§14): the tape, the register file, the
+ * durable root, the model, the step's tool definitions (its permissions),
+ * the limits and the policy, assembled once. The composites of P§5 are
+ * one-liners over the core: snapshot is the head's name, restore reads
+ * it, genesis is one data block that is its own base and tag.
+ */
+export type ProcessorDeps = Readonly<{ tape: Tape; ref: RefStore; model: Model; tools: readonly ToolDefinition[]; limits?: Limits; policy?: Policy }>
+
+export type Processor = Readonly<{
+  /** the first block of a computation: its system text; it is its own base and tag */
+  genesis(system: string): Registers
+  step(registers: Registers): Promise<StepResult>
+  run(registers: Registers, options: RunOptions): Promise<Registers>
+  replay(head: Hash): readonly Replayed[]
+  compile(registers: Registers): Context
+  snapshot(registers: Registers): Hash
+  restore(head: Hash): Registers
+  /** the durable root: the head that survives a restart */
+  ref: RefStore
+  deps: Deps
+}>
+
+export const createProcessor = (given: ProcessorDeps): Processor => {
+  const deps: Deps = { tape: given.tape, model: given.model, tools: given.tools, limits: given.limits ?? LIMITS, policy: given.policy ?? POLICY }
+  const processor: Processor = {
+    genesis: (system) => {
+      const head = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: system }] }, "processor"))
+      return { head, base: head, tag: head, frame: undefined }
+    },
+    step: (registers) => step(deps, registers),
+    run: async (registers, options) => {
+      const end = await run(deps, registers, options)
+      given.ref.write(end.head)
+      return end
+    },
+    replay: (head) => replay(deps.tape.read, head, deps.tools, deps.policy, deps.limits),
+    compile: (registers) => compile(deps.tape.read, registers, deps.tools, deps.policy.compile, deps.limits),
+    snapshot,
+    restore: (head) => registersOf(deps.tape.read, head),
+    ref: given.ref,
+    deps,
+  }
+  return processor
+}

@@ -1,0 +1,72 @@
+import type { Hash } from "../tape/hash.ts"
+import { callsOf, contentOfBody } from "../tape/block.ts"
+import type { BlockReader } from "../tape/closure.ts"
+
+/**
+ * The register file (P§6): the only mutable state of the processor, and
+ * between steps it holds names alone (Rep). `head` — the tip of the
+ * computation's chain, the one register whose write commits a step (T6:
+ * the tip lives in no node); `base` — the window's cursor, decoupled from
+ * the head (T17: two name registers or no universality; T12: the store may
+ * grow faster than the window advances); `tag` — the computation's
+ * identity, stamped into every record (the ASID: copied and compared,
+ * never read); `frame` — the current call record under a closed call
+ * (PC T5: K ::= HALT | RET h K, the frame is the call record itself), or
+ * nothing at the top.
+ *
+ * Registers as nodes: every output record carries base and frame, and the
+ * record is the head — so the snapshot of a computation is one name and
+ * restore reads it (T3, P§5.2). A set_base result between two outputs
+ * moves the base before the next output records it; restore replays those
+ * results, so the register file is a function of the store at every
+ * moment (T13).
+ */
+export type Registers = Readonly<{ head: Hash; base: Hash; tag: Hash; frame: Hash | undefined }>
+
+/** The head write — the one non-monotone transition, the step's commit point. */
+export const commit = (registers: Registers, head: Hash): Registers => ({ ...registers, head })
+
+/** The snapshot of a computation is its head's name (T3). */
+export const snapshot = (registers: Registers): Hash => registers.head
+
+/** names(R): the registers' names — the initial substitution of the
+ * visible set (Miller Lemma 3): a record may name them as parents. */
+export const namesOf = (registers: Registers): readonly Hash[] =>
+  [registers.head, registers.base, registers.tag, ...(registers.frame === undefined ? [] : [registers.frame])]
+
+/**
+ * RESTORE — the register file from a head name alone: walk back along
+ * parents[0] to the nearest output record (it carries base, frame, tag),
+ * then re-apply the set_base results that followed it; a head that is no
+ * record of a computation (the genesis block) is its own base and tag.
+ */
+export const registersOf = (read: BlockReader, head: Hash): Registers => {
+  const after: Hash[] = [] // the results between the head and the last output, newest first
+  let at: Hash | undefined = head
+  while (at !== undefined) {
+    const block = read(at)
+    if (block === undefined) break
+    if (block.body.kind === "output") {
+      let base = block.body.base
+      // replay the results after the output: a set_base result moves the base
+      for (const id of after.reverse()) {
+        const result = read(id)
+        if (result === undefined || result.body.kind !== "result") continue
+        const call = read(result.body.call)
+        if (call === undefined || call.body.kind !== "output") continue
+        const use = callsOf(call.body.completion)[result.body.at ?? 0]
+        if (use?.tool !== "set_base") continue
+        const target = contentOfBody(result.body).find((part) => part.kind === "block")
+        if (target?.kind === "block") base = target.block
+      }
+      return { head, base, tag: block.body.tag, frame: block.body.frame }
+    }
+    if (block.body.kind === "result" || block.body.kind === "input") {
+      after.push(at)
+      at = block.parents[0]
+      continue
+    }
+    break // data / bytes / unknown: a genesis-like block
+  }
+  return { head, base: head, tag: head, frame: undefined }
+}
