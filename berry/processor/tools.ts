@@ -53,6 +53,14 @@ export type HandlerOutcome = Readonly<{ content: Content; appends?: readonly Dra
 
 export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>
 
+/** THE WALK — the world's reader of a PATH under a visible root: the tree
+ * convention (a record whose payload names its children) is the world's
+ * grammar, never the processor's; the processor hands LOAD's `path` to
+ * this reader and accepts the name it answers (the harness is Miller's
+ * prover: it resolves and delivers, the step's read verifies). Nothing
+ * answers a path that names no record. */
+export type Walk = (read: BlockReader, root: Hash, path: string) => Hash | undefined
+
 /** The table the loop dispatches through: tool name → handler. The model's
  * view of it is the definitions list; a name declared but not served is
  * `stuck` at dispatch, never a silent success. */

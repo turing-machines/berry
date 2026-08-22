@@ -1,11 +1,12 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
+import type { Content } from "../tape/block.ts"
 import { draftOf } from "../tape/block.ts"
 import type { RefStore } from "./ref.ts"
 import type { Registers } from "./registers.ts"
 import { registersOf, snapshot } from "./registers.ts"
 import type { Model } from "../model/model.ts"
-import type { ToolDefinition } from "./tools.ts"
+import type { ToolDefinition, Walk } from "./tools.ts"
 import type { Limits } from "./limits.ts"
 import { LIMITS } from "./limits.ts"
 import type { Policy } from "./policy.ts"
@@ -27,11 +28,22 @@ import { compile } from "./compile.ts"
  * one-liners over the core: snapshot is the head's name, restore reads
  * it, genesis is one data block that is its own base and tag.
  */
-export type ProcessorDeps = Readonly<{ tape: Tape; ref: RefStore; model: Model; /** the world's tools — the processor's own instructions are always declared */ tools: readonly ToolDefinition[]; limits?: Limits; policy?: Policy }>
+export type ProcessorDeps = Readonly<{
+  tape: Tape
+  ref: RefStore
+  model: Model
+  /** the world's tools — the processor's own instructions are always declared */
+  tools: readonly ToolDefinition[]
+  /** the world's path reader for `load { path }`; without it a path is refused */
+  walk?: Walk
+  limits?: Limits
+  policy?: Policy
+}>
 
 export type Processor = Readonly<{
-  /** the first block of a computation: its system text; it is its own base and tag */
-  genesis(system: string): Registers
+  /** the first block of a computation — the closure it starts from: its system text and the names it is born
+   * holding (block parts, parents by the closure law; the window renders them as handles); it is its own base and tag */
+  genesis(content: Content): Registers
   step(registers: Registers): Promise<StepResult>
   run(registers: Registers, options: RunOptions): Promise<Registers>
   replay(head: Hash): readonly Replayed[]
@@ -44,10 +56,17 @@ export type Processor = Readonly<{
 }>
 
 export const createProcessor = (given: ProcessorDeps): Processor => {
-  const deps: Deps = { tape: given.tape, model: given.model, tools: [...INSTRUCTIONS, ...given.tools], limits: given.limits ?? LIMITS, policy: given.policy ?? POLICY }
+  const deps: Deps = {
+    tape: given.tape,
+    model: given.model,
+    tools: [...INSTRUCTIONS, ...given.tools],
+    limits: given.limits ?? LIMITS,
+    policy: given.policy ?? POLICY,
+    ...(given.walk === undefined ? {} : { walk: given.walk }),
+  }
   const processor: Processor = {
-    genesis: (system) => {
-      const head = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: system }] }, "processor"))
+    genesis: (content) => {
+      const head = deps.tape.append(draftOf({ kind: "data", content }, "processor"))
       return { head, base: head, tag: head, frame: undefined }
     },
     step: (registers) => step(deps, registers),

@@ -1,271 +1,201 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync } from "node:fs"
+import { cpSync, closeSync, createReadStream, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { addressOf } from "../tape/hash.ts"
 import type { Hash } from "../tape/hash.ts"
-import { isJsonRecord } from "../tape/hash.ts"
-import type { BlobStore } from "../tape/blob-store.ts"
-import type { Processor } from "../processor/processor.ts"
-import { writeRegister } from "../processor/registers.ts"
+import { addressOf, textOfBytes } from "../tape/hash.ts"
+import type { Draft } from "../tape/block.ts"
+import { contentOfBody, draftOf, idOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import type { Handler } from "../processor/handler.ts"
-import type { Port } from "./port.ts"
-import type { Computer } from "./computer.ts"
-import type { Block, Content, Draft } from "../tape/block.ts"
-import { manifestOf, plainSegment, recordOfContent, textOfBody } from "../tape/block.ts"
-import { treeDrafts } from "./tree.ts"
+import type { Tape } from "../tape/tape.ts"
+import { verifyRead } from "../tape/tape.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
+import { descriptorOf } from "../tape/blob-store.ts"
+import { treeOf, walk } from "./tree.ts"
 
 /**
- * The disk (§7): persistent storage beside the volatile machine. Mounting
- * is power-on's one act over it: the partition commits as a closure onto
- * the tape (disk into memory) and the registers write from its control registers —
- * `system.md` becomes the system declaration, the whole partition
- * stands bound as `disk` to walk. Registers are volatile — EVERY power-on
- * mounts again, the way firmware loads a processor; the tape pays nothing
- * for an unchanged disk: identical records collapse.
+ * THE DISK — the machine's own files beside its tape, and THE FOLD that
+ * carries them into memory: power-on walks the disk into one closure (a
+ * tree of trees over the manifest convention, world/tree.ts) and appends
+ * it — identical records collapse, so an unchanged disk costs nothing and
+ * a changed file costs exactly its path to the root. The root is the name
+ * the machine is born holding (the port writes it into the genesis beside
+ * the system text, `system.md`): the closure the machine starts from IS
+ * the seed's fold.
  *
- * The partition is ALSO the computer's workspace — one filesystem as the
- * shared memory of both machines: a program writes a file, the remount
- * rides the tool call's own outcome, and the model loads it by path; the
- * operator's classical editors close the same workspace.
+ * THE SEED LAW: the repo carries the SEED — the boot image, the system
+ * text and the routines — and a machine's disk is BORN from it,
+ * never shared with it: a new machine's first power-on copies the seed
+ * into `<dir>/disk` (inside the machine's directory, beside the tape and
+ * the leaves: one directory IS one machine), and from that moment the
+ * disk is the machine's own — erasing the directory erases the disk with
+ * the tape, so a fresh start is always a fresh copy of the seed.
  */
+export const DISK_DIR = "disk"
 
-/** The partition's register name — the ONE statement every consumer
- * derives from: the mount writes it, the remount moves it, the workspace's
- * mirror links under it, the composition builds model-facing paths
- * from it. */
-export const DISK_REGISTER = "disk"
+/** The system text a machine is born with — the file at the disk's root. */
+export const SYSTEM_FILE = "system.md"
 
-/** The workspace's directory inside the partition, one statement. */
-export const WORKSPACE_DIR = "workspace"
+/** Directories that are machinery, never content. */
+const NEVER_CONTENT: ReadonlySet<string> = new Set([".git", "node_modules", ".run"])
 
-/** The uploads folder inside the workspace, one statement: everything the
- * endpoint places on arrival commits HERE — the workspace root stays the
- * programs' own ground, never littered by the mail. */
-export const UPLOADS_DIR = "uploads"
+/** A text leaf's ceiling: a small UTF-8 text IS a record of its own
+ * (a routine, a note — context material); a bigger or binary file is a
+ * PAYLOAD — a chunk tree of leaves behind a descriptor, read off the
+ * leaves when loaded. */
+export const LEAF_CEILING = 65536
 
-/** The names an input gives its attached blocks: the json part carrying
- * { attachments: { address: name } } — wherever it stands in the content
- * (a peer's message leads with its sender; the names ride after). */
-export const attachmentNames = (content: Content): Readonly<{ [address: string]: string }> => {
-  for (const part of content) {
-    if (part.kind !== "json" || !isJsonRecord(part.value)) continue
-    const held = part.value["attachments"]
-    if (isJsonRecord(held)) return Object.fromEntries(Object.entries(held).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
-  }
-  return {}
-}
-
-const utf8 = new TextEncoder()
-
-/** A record is written at a path, one law for every endpoint: a TREE as a folder
- * (its children under the manifest's plain segments — the only names it
- * takes — each checked out through here again), a PAYLOAD as a file (a
- * payload the blob store lacks writes nothing — the descriptor stands as its
- * tombstone), a text LEAF as a file; a trace record commits nothing. */
-export const checkout = (read: BlockReader, blobs: Pick<BlobStore, "has" | "read">, computer: Pick<Computer, "writeFile">, path: string, block: Block): void => {
-  const manifest = manifestOf(block.body)
-  if (manifest !== undefined) {
-    for (const [name, address] of Object.entries(manifest)) {
-      const child = read(address as Hash)
-      if (plainSegment(name) && child !== undefined) checkout(read, blobs, computer, `${path}/${name}`, child)
-    }
-  } else if (block.body.kind === "bytes") {
-    if (blobs.has(block.body.blob)) computer.writeFile(path, blobs.read(block.body.blob))
-  } else if (block.body.kind === "data") computer.writeFile(path, utf8.encode(textOfBody(block.body)))
-}
-
-/**
- * THE ATTACHMENT LAW, one statement for every endpoint: an input's NAMED
- * blocks are workspace files from the moment the input arrives — a named
- * payload is written at uploads/<name>, a named TREE is written as the folder
- * uploads/<name>/… — BEFORE the input wakes the machine, so the model
- * reaches for the very name the input's json writes and it is simply
- * there (a live model reached for an attached video by its name on pure
- * instinct and met "No such file"). ONE folder holds the mail (the
- * workspace root stays the programs' own ground), and NAMES only
- * (separators tamed, plain segments): a sha256 address is the language
- * processor's memory, never the computer's. A nameless block stays
- * tape-only; a named text leaf is a file like any leaf of a tree; a
- * payload the blob store lacks writes nothing — the descriptor stands as its
- * tombstone. The operator's composer and a peer's message place through
- * here alike.
- */
-export const checkoutAttachments = (read: BlockReader, blobs: BlobStore, computer: Pick<Computer, "writeFile">, content: Content): void => {
-  for (const [address, written] of Object.entries(attachmentNames(content))) {
-    const name = written.replaceAll(/[/\\]/g, "_")
-    const block = read(address as Hash)
-    if (plainSegment(name) && block !== undefined) checkout(read, blobs, computer, `${UPLOADS_DIR}/${name}`, block)
-  }
-}
-
-/**
- * THE SEED LAW: the seed is the boot IMAGE — the primal declaration,
- * the routines — and a machine's disk is BORN from it, never shared
- * with it. A new machine's first power-on copies the seed into its own
- * disk (inside the machine's directory, beside the tape and the
- * blob store: one directory IS one machine, wherever it runs); from that
- * moment the disk is the machine's own — the model rewrites its
- * prompts, programs write the workspace — and the seed stays pristine.
- * Erasing the machine's directory erases the disk with the tape, so a
- * fresh start is ALWAYS a fresh copy of the seed. Returns whether it
- * provisioned (an existing disk is never touched).
- */
+/** Returns whether it provisioned — an existing disk is never touched. */
 export const provisionDisk = (seedDir: string, diskDir: string): boolean => {
   if (existsSync(diskDir)) return false
-  if (!existsSync(seedDir)) {
-    throw new Error(`disk: no seed at ${seedDir} — a machine is born from the seed; create it with at least system.md`)
-  }
+  if (!existsSync(seedDir)) throw new Error(`disk: no seed at ${seedDir} — a machine is born from the seed; create it with at least ${SYSTEM_FILE}`)
   cpSync(seedDir, diskDir, { recursive: true })
-  mkdirSync(join(diskDir, WORKSPACE_DIR), { recursive: true }) // the workspace starts empty — droppings are the machine's, never the seed's
   return true
 }
 
 /**
- * THE WORKSPACE'S MIRROR: one addressing vocabulary across both worlds.
- * Programs run with the workspace as their working directory, and the
- * model writes machine paths (`disk/workspace/<file>`) — a live model
- * put that very notation into ffmpeg's own argv and met "No such file".
- * One symlink (`<workspace>/disk` → the partition) makes the machine's
- * notation TRUE inside any shell command: `disk/workspace/f` from the
- * workspace IS `f`. Idempotent; the tree walk never follows symlinks,
- * so the loop this creates on the filesystem is unrepresentable on the
- * tape.
+ * THE DISK'S LEAVES: a leaf store that keeps no copy of what the disk
+ * already holds. The walk INDEXES each leaf at its file and offset under a
+ * bond (the file's size and mtime at the walk); `has` answers from the
+ * index while the bond holds (M3 at the descriptor's append); `read`
+ * serves the slice verified by its own address — the read law: a file
+ * that changed cannot answer for the old name — and keeps the copy in the
+ * inner store from then on (a payload the machine actually read stands
+ * like every other leaf). Whatever else is written (a fetched page) goes
+ * to the inner store as before. An unchanged file (same size and mtime)
+ * answers its last descriptor without a read, so a re-walk of a large
+ * disk costs a stat per file.
  */
-export const mirrorWorkspace = (diskDir: string, workspace: string): void => {
-  mkdirSync(workspace, { recursive: true })
-  const at = join(workspace, DISK_REGISTER)
-  try {
-    lstatSync(at) // whatever stands (the mirror, or the user's own entry) stands
-  } catch {
-    symlinkSync(diskDir, at, "dir")
-  }
-}
+export type DiskLeaves = BlobStore &
+  Readonly<{
+    /** the descriptor of one file of the disk — its leaves indexed, never copied */
+    describe: (path: string, mediaType: string) => Promise<Draft>
+  }>
 
-/**
- * The workspace's cwd for the LOOK (§7): a program in the workspace names
- * its files bare, and the model, standing beside it, does the same — a
- * bare name that resolves nowhere retries as `<workspace>/<name>` before
- * its fault stands (a live bundle of six bare loads once stated six
- * name_unknowns for files one prefix away). The retry's pair is the
- * record when it commits; both misses keep the original diagnostic.
- */
-export const cwdFallback = (handler: Handler, cwd: string): Handler => {
-  return async (ctx) => {
-    const outcome = await handler(ctx)
-    const record = recordOfContent(outcome.content)
-    if (record?.["fault"] !== "name_unknown") return outcome
-    const observed = record["observed"]
-    if (typeof observed !== "string" || observed === "" || observed.includes("/") || observed.startsWith("sha256:")) return outcome
-    const retry = await handler({ ...ctx, args: { name: `${cwd}/${observed}` } })
-    return typeof recordOfContent(retry.content)?.["fault"] === "string" ? outcome : retry
-  }
-}
+type Standing = Readonly<{ path: string; offset: number; size: number; mtimeMs: number; fileSize: number }>
 
-/**
- * THE LAZY WORKSPACE'S RESTORER: the refresh assigns a workspace file's key
- * and commits its descriptor, but the payload enters the blob store on first
- * read BY ADDRESS — the disk already holds the stored bytes, and an
- * eager mirror once copied 102 botched ffmpeg frames into the blob store
- * forever (96 never read; `npm install` would be fatal). `index`
- * remembers key → path; a restore verifies the content against its key
- * (the address law: wrong bytes cannot be served), so a changed file
- * simply fails to answer for the OLD key, and a file that died unread
- * answers as a tombstone — §9's own word.
- */
-export type LazyBlobStore = BlobStore & { index: (map: Readonly<{ [blob: string]: string }>) => void }
-
-export const lazyBlobStore = (inner: BlobStore): LazyBlobStore => {
-  let paths: Readonly<{ [blob: string]: string }> = {}
-  const restore = (hash: Hash): boolean => {
-    if (inner.has(hash)) return true
-    const at = paths[hash as string]
-    if (at === undefined) return false
+export const diskLeaves = (inner: BlobStore): DiskLeaves => {
+  const index = new Map<string, Standing>() // leaf → where it stands on the disk
+  const described = new Map<string, Readonly<{ mtimeMs: number; size: number; mediaType: string; draft: Draft }>>() // file → its descriptor under the bond
+  const bonded = (at: Standing): boolean => {
     try {
-      const bytes = new Uint8Array(readFileSync(at))
-      if (addressOf(bytes) !== hash) return false
-      inner.write(bytes)
-      return true
+      const stat = statSync(at.path)
+      return stat.size === at.fileSize && stat.mtimeMs === at.mtimeMs
     } catch {
       return false
     }
   }
+  const sliceOf = (at: Standing): Uint8Array => {
+    const fd = openSync(at.path, "r")
+    try {
+      const bytes = new Uint8Array(at.size)
+      readSync(fd, bytes, 0, at.size, at.offset)
+      return bytes
+    } finally {
+      closeSync(fd)
+    }
+  }
   return {
     write: (bytes) => inner.write(bytes),
-    writeStream: (chunks) => inner.writeStream(chunks),
-    has: (hash) => restore(hash),
+    has: (hash) => inner.has(hash) || (index.has(hash as string) && bonded(index.get(hash as string) as Standing)),
     read: (hash) => {
-      restore(hash)
-      return inner.read(hash)
+      if (inner.has(hash)) return inner.read(hash)
+      const at = index.get(hash as string)
+      if (at === undefined) throw new Error(`bytes: unknown leaf ${hash}`)
+      let bytes: Uint8Array
+      try {
+        bytes = sliceOf(at)
+      } catch {
+        throw new Error(`bytes: unknown leaf ${hash}`) // the file died unread: no leaf answers for it
+      }
+      verifyRead(hash, bytes)
+      inner.write(bytes)
+      return bytes
     },
-    readRange: (hash, start, end) => {
-      restore(hash)
-      return inner.readRange(hash, start, end)
+    describe: async (path, mediaType) => {
+      const stat = statSync(path)
+      const held = described.get(path)
+      if (held !== undefined && held.mtimeMs === stat.mtimeMs && held.size === stat.size && held.mediaType === mediaType) return held.draft
+      let offset = 0
+      // the walk's write port for this file: the one cutter (descriptorOf) names the leaves; this port records where each stands
+      const indexing: BlobStore = {
+        write: (leaf) => {
+          const hash = addressOf(leaf)
+          index.set(hash as string, { path, offset, size: leaf.length, mtimeMs: stat.mtimeMs, fileSize: stat.size })
+          offset += leaf.length
+          return hash
+        },
+        read: (hash) => inner.read(hash),
+        has: (hash) => inner.has(hash),
+      }
+      const draft = await descriptorOf(indexing, createReadStream(path) as AsyncIterable<Uint8Array>, mediaType, "world")
+      described.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, mediaType, draft })
+      return draft
     },
-    // merge, never replace: a stale path fails its verify harmlessly,
-    // while the newest walk always wins the key it re-writes
-    index: (map) => {
-      paths = { ...paths, ...map }
-    },
-  }
-}
-
-/** The blob store a partition commits on: any blob store takes the descriptors; one
- * that can INDEX (the lazy blob store) takes the walk's key → path map
- * too. A plain blob store (a grant fixture, a test) just stays eagerless —
- * nothing restores, tombstones answer. */
-type PartitionBlobStore = BlobStore & Partial<Pick<LazyBlobStore, "index">>
-
-/** The partition's one statement: the closure and its register writes —
- * `system` derives from the root manifest, read from the drafts
- * themselves (an address is a function of content; nothing need commit
- * first). Mounting and remounting both speak through here, and both
- * feed the walk's index to the lazy blob store. */
-export const partitionOf = (
-  dir: string,
-  blobs?: PartitionBlobStore,
-): Readonly<{ root: Hash; system: Hash | undefined; drafts: readonly Draft[] }> => {
-  if (!existsSync(dir)) {
-    throw new Error(`disk: ${dir} does not exist — the machine's disk is provisioned from the seed at power-on (provisionDisk)`)
-  }
-  const { root, drafts, index } = treeDrafts(dir, blobs)
-  blobs?.index?.(index)
-  const rootDraft = drafts[drafts.length - 1]
-  const system = rootDraft === undefined ? undefined : (manifestOf(rootDraft.body)?.["system.md"] as Hash | undefined)
-  return { root, system, drafts }
-}
-
-export const mountDisk = (processor: Processor, port: Port, dir: string, blobs?: PartitionBlobStore): Readonly<{ root: Hash }> => {
-  const { root, system, drafts } = partitionOf(dir, blobs)
-  port.commit(drafts)
-  const registers = processor.state().registers
-  writeRegister(registers, { name: DISK_REGISTER, block: root })
-  if (system !== undefined) writeRegister(registers, { name: "system", block: system })
-  return { root }
-}
-
-/** The one decorator of "a partition rides the tool call's outcome": the
- * snapshot's closure appends after the pair (idempotent — an unchanged
- * partition appends nothing) and the register moves, so the model's next
- * look reads the partition as it stands. The workspace and the roster
- * (world/peer.ts rosterRemounting) remount through this single spelling. */
-export const partitionRemounting = (handler: Handler, register: string, snapshot: () => Readonly<{ root: Hash; drafts: readonly Draft[] }>): Handler => {
-  return async (ctx) => {
-    const outcome = await handler(ctx)
-    const { root, drafts } = snapshot()
-    return {
-      ...outcome,
-      appends: [...(outcome.appends ?? []), ...drafts],
-      writes: [...(outcome.writes ?? []), { name: register, block: root }],
-    }
   }
 }
 
 /**
- * The workspace: wrap a handler whose tool call may touch the shared filesystem
- * so the partition's closure rides its outcome, and the model's next look
- * resolves the new file by path. The `system` register deliberately stays
- * untouched — restoring it is a power-on act, and the running context may
- * be a switched-in process whose declaration is not the disk's.
+ * THE FOLD of a directory into a closure: drafts in commit order (leaves
+ * before roots), every cross-reference pre-assigned — an address is a
+ * function of content alone, so the tree is written before it commits.
+ * Names sorted; machinery and symlinks skipped (a symlink is an alias,
+ * never this tree's content, and a loop is unrepresentable on the tape);
+ * a small UTF-8 file is a text record, anything else a payload whose
+ * media type is the NAME's declaration (`mediaTypeOf` — the world's
+ * naming convention, never a sniff).
  */
-export const remounting = (handler: Handler, dir: string, blobs?: PartitionBlobStore): Handler =>
-  partitionRemounting(handler, DISK_REGISTER, () => partitionOf(dir, blobs))
+export const treeDrafts = async (dir: string, leaves: DiskLeaves, mediaTypeOf: (name: string) => string): Promise<Readonly<{ root: Hash; drafts: readonly Draft[] }>> => {
+  const drafts: Draft[] = []
+  const seen = new Set<string>()
+  const push = (draft: Draft): Hash => {
+    const id = idOf(draft)
+    if (!seen.has(id as string)) {
+      seen.add(id as string)
+      drafts.push(draft)
+    }
+    return id
+  }
+  const walkDir = async (at: string): Promise<Hash> => {
+    const entries: { [name: string]: Hash } = {}
+    for (const name of readdirSync(at).sort()) {
+      if (NEVER_CONTENT.has(name)) continue
+      const path = join(at, name)
+      const stat = lstatSync(path)
+      if (stat.isSymbolicLink()) continue
+      if (stat.isDirectory()) {
+        entries[name] = await walkDir(path)
+        continue
+      }
+      let text: string | undefined
+      if (stat.size <= LEAF_CEILING) {
+        try {
+          text = textOfBytes(new Uint8Array(readFileSync(path)))
+        } catch {
+          text = undefined // not words: a payload
+        }
+      }
+      entries[name] = text === undefined ? push(await leaves.describe(path, mediaTypeOf(name))) : push(draftOf({ kind: "data", content: [{ kind: "text", text }] }, "world"))
+    }
+    return push(treeOf(entries))
+  }
+  const root = await walkDir(dir)
+  return { root, drafts }
+}
+
+/** MOUNT: the disk's fold appended onto the tape — idempotent, leaves
+ * before roots (M3 by construction); answers the root. */
+export const mountDisk = async (tape: Tape, diskDir: string, leaves: DiskLeaves, mediaTypeOf: (name: string) => string): Promise<Hash> => {
+  if (!existsSync(diskDir)) throw new Error(`disk: ${diskDir} does not exist — the machine's disk is provisioned from the seed at power-on (provisionDisk)`)
+  const { root, drafts } = await treeDrafts(diskDir, leaves, mediaTypeOf)
+  for (const draft of drafts) tape.append(draft)
+  return root
+}
+
+/** The system text a mounted disk carries: `system.md` at its root, or nothing. */
+export const systemOf = (read: BlockReader, disk: Hash): string | undefined => {
+  const named = walk(read, disk, SYSTEM_FILE)
+  const block = named === undefined ? undefined : read(named)
+  if (block === undefined) return undefined
+  return contentOfBody(block.body)
+    .map((part) => (part.kind === "text" ? part.text : ""))
+    .join("")
+}

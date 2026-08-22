@@ -1,6 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Content, Draft } from "../tape/block.ts"
-import { draftOf } from "../tape/block.ts"
+import { contentOfBody, draftOf } from "../tape/block.ts"
+import type { BlockReader } from "../tape/closure.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Registers } from "../processor/registers.ts"
 import { commit } from "../processor/registers.ts"
@@ -21,23 +22,42 @@ import { timestamped } from "./clock.ts"
  * every head write of the run as it happens — a calling output stands on
  * the page while its handler runs. The operator's cut aborts the run's
  * signal; the loop records the cut and the port runs on if words wait.
- * Power-on restores the register file from the durable root, or writes
- * genesis.
+ *
+ * POWER-ON is the reset vector — one fixed rule, no policy: read the
+ * durable root; a root restores its line (the register file off the
+ * head, GET along the chain); no root loads the boot block — the genesis
+ * the boot image dictates — and makes it the root; a root whose line was
+ * born from ANOTHER boot image loads the boot block again (a changed boot
+ * disk is a boot, not a resume), the new genesis naming the head of the
+ * line that ran before, so that chain stays one load away. The model is
+ * never called at power-on: the write is the activation.
  */
-/** The genesis text a machine is born with when the composition names none. */
-export const DEFAULT_SYSTEM = [
-  "You are Berry, a machine whose memory is an append-only tape: every message in your window is a record, and each begins with its handle, like [#1a2b3c4d5e6f].",
-  "A handle is an address. `load` reads that record in full into your next window; `set_base` makes your window start at it, dropping everything older from view (still reachable by handle).",
-  "Your tool calls and their results are records too. Speak plainly to the operator; call a tool only when the answer needs it, and answer in the operator's language.",
-].join("\n")
+/** THE BOOT BLOCK — the genesis's layout, written and read here alone:
+ * the system text (the disk's `system.md`), then the names the line is
+ * born holding as block parts — the boot image's root FIRST, and on a
+ * rebirth the previous head SECOND. The system text itself explains the
+ * handles below it; the port writes no words of its own. */
+export type Boot = Readonly<{ system: string; image: Hash }>
+
+const genesisOf = (boot: Boot, previous?: Hash): Content => [
+  { kind: "text", text: boot.system },
+  { kind: "block", block: boot.image },
+  ...(previous === undefined ? [] : [{ kind: "block" as const, block: previous }]),
+]
+
+/** The image a line was born from: the first name its genesis holds. */
+const imageOfBirth = (read: BlockReader, tag: Hash): Hash | undefined => {
+  const genesis = read(tag)
+  return genesis === undefined ? undefined : contentOfBody(genesis.body).find((part) => part.kind === "block")?.block
+}
 
 export type PortDeps = Readonly<{
   /** the one computation's processor — its tape and its durable root are read through it */
   processor: Processor
   handlers: Handlers
   budget: number
-  /** the genesis system text — read once, at genesis (a restored machine keeps its own) */
-  system?: string
+  /** the boot block this power-on reads off the mounted disk */
+  boot: Boot
   clock?: Clock
   /** A run that threw past the loop's own handler — a bug, not a step's exception; the composition hears it (the head stands where the ref last saw it). */
   onFault?: (error: unknown) => void
@@ -49,12 +69,25 @@ export class Port {
   #running: AbortController | undefined
   #inbox: ((head: Hash) => Draft)[] = []
   #idle: (() => void)[] = []
+  /** how power-on went: a line born from the boot image, restored from the root, or reborn over a changed image */
+  readonly boot: "born" | "restored" | "reborn"
 
   constructor(deps: PortDeps) {
     this.#deps = deps
-    const root = deps.processor.ref.read()
-    this.#registers = root === undefined ? deps.processor.genesis(deps.system ?? DEFAULT_SYSTEM) : deps.processor.restore(root)
-    if (root === undefined) deps.processor.ref.write(this.#registers.head)
+    const { processor, boot } = deps
+    const root = processor.ref.read()
+    const restored = root === undefined ? undefined : processor.restore(root)
+    if (restored === undefined) {
+      this.boot = "born"
+      this.#registers = processor.genesis(genesisOf(boot))
+    } else if (imageOfBirth(processor.deps.tape.read, restored.tag) === boot.image) {
+      this.boot = "restored"
+      this.#registers = restored
+    } else {
+      this.boot = "reborn"
+      this.#registers = processor.genesis(genesisOf(boot, restored.head))
+    }
+    if (this.#registers.head !== root) processor.ref.write(this.#registers.head)
   }
 
   get registers(): Registers {

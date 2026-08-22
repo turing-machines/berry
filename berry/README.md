@@ -77,20 +77,27 @@ npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trac
 
 ## The disk
 
-`disk/` is the machine's disk: power-on mounts it — the exchange between
-disk and memory rides closures (a tree commits onto the tape) and the
-register file writes from its control registers — `system.md` becomes the system
-declaration, the whole partition stands bound as `disk`. Registers are
-volatile: every power-on writes them again, the way firmware loads a
-processor; an unchanged disk costs nothing (identical records collapse)
-and the chain always continues from the tape.
-
-User tools live at `disk/tools/*.json` — one wire definition per tool
-(name, description, parameters), committing with the disk closure so the
-model can read its own tools off the tape. The definition is data;
-the capability is a service the composition configures by name (the first:
-`web-search` over Serper, keyed by `SERPER_API_KEY`) — a definition
-without its capability is not projected, and the log says why.
+`seed/` is the boot image; a machine's disk is BORN from it — the first
+power-on copies the seed into `<BERRY_DIR>/disk` (beside the tape and the
+leaves: one directory is one machine), and from then on the disk is the
+machine's own. Power-on FOLDS the disk into one closure over the manifest
+convention (`world/tree.ts`: a data record whose json `{ tree: { name:
+address } }` names its children, each child also a typed block part) and
+appends it — identical records collapse, so an unchanged disk costs
+nothing and a changed file costs its path to the root. A file that is not
+small UTF-8 text rides as a payload: a chunk-tree descriptor over the
+disk's own leaves (`world/disk.ts` — indexed at the walk, never copied,
+verified on read). The genesis is the boot block
+(`world/port.ts`, one layout): the system text (`disk/system.md`) and,
+as block parts, the disk's root — and on a rebirth the previous head — so
+the closure the machine starts from is the seed's fold and the root
+stands in the system text as a handle: `load` it to see the tree, `load
+{ handle, path }` to read a file by path (the world's `walk`, handed to
+the processor). Power-on is one fixed rule, the reset vector: a root
+restores its line; no root loads the boot block; a root whose line was
+born from another disk loads it again (a changed boot disk is a boot, not
+a resume; the monitor's spawn will switch processes instead). The model is
+never called at power-on: the write is the activation.
 
 ## The computer's sandbox
 

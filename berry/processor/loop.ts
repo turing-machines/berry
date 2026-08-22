@@ -52,12 +52,13 @@ export type RunOptions = Readonly<{
 export const LOAD_TOOL: ToolDefinition = {
   name: LOAD,
   description:
-    "Read one record: the handle (#…) written at the start of every message, inside a result, or in a collapsed line expands into your next window, its bytes verified by their own address — a stored payload (a fetched page, a file) reads as its text. A long record shows a slice and ends with where to continue: call again with that `from`. Call it when a collapsed or referenced record matters to the answer.",
+    "Read one record: the handle (#…) written at the start of every message, inside a result, or in a collapsed line expands into your next window, its bytes verified by their own address — a stored payload (a fetched page, a file) reads as its text. A long record shows a slice and ends with where to continue: call again with that `from`. A tree (a record naming children by name) is read by `path` under its handle: `{ handle: <the tree>, path: \"routines/research.md\" }`. Call it when a collapsed or referenced record matters to the answer.",
   parameters: {
     type: "object",
     properties: {
       handle: { type: "string", description: "the record's handle exactly as written: #<12 hex>" },
       from: { type: "integer", description: "where to continue a long record: the character offset the previous slice's tail named (default 0)" },
+      path: { type: "string", description: "a slash-separated path of names under a tree's handle — reads the record the path names" },
     },
     required: ["handle"],
   },
@@ -141,10 +142,16 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           continue
         }
         if (call.tool === LOAD) {
-          const target = handleArg(call, "handle", result.context.handles) // a visible name stands: the table holds nothing the tape lacks (M3)
+          const root = handleArg(call, "handle", result.context.handles) // a visible name stands: the table holds nothing the tape lacks (M3)
+          const path = operandOf(call.args, "path")
+          // a path walks the world's tree convention from the visible root (tools.ts Walk); the name it answers is
+          // delivered like any loaded name — verified by the tape's read — and a path that names nothing is refused
+          const target = path === undefined ? root : deps.walk?.(deps.tape.read, root, path)
+          if (target === undefined) throw new ProcessorException("invisible_reference", `${path} names nothing under ${operandOf(call.args, "handle")}`)
           const asked = argsOf(call.args)["from"]
           const from = typeof asked === "number" && asked > 0 ? Math.floor(asked) : 0 // the zipper's focus: the window reads the slice
-          move(commit(registers, pair([...(from === 0 ? [] : [{ kind: "json" as const, value: { from } }]), { kind: "block", block: target }])))
+          const slice = { ...(from === 0 ? {} : { from }), ...(path === undefined ? {} : { path }) }
+          move(commit(registers, pair([...(Object.keys(slice).length === 0 ? [] : [{ kind: "json" as const, value: slice }]), { kind: "block", block: target }])))
           continue
         }
         if (call.tool === STORE) {

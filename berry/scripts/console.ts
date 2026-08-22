@@ -6,7 +6,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import { callsOf, contentOfBody } from "../tape/block.ts"
 import { handleOf } from "../processor/handles.ts"
-import { openMachine, optionsOfEnv, systemTextOf } from "../machine.ts"
+import { openMachine, optionsOfEnv } from "../machine.ts"
 
 /**
  * THE CONSOLE — the operator's terminal over one machine: the same
@@ -15,21 +15,20 @@ import { openMachine, optionsOfEnv, systemTextOf } from "../machine.ts"
  * commits prints as one line, so what the operator watches IS the log —
  * while the model's words stream to stdout as they form.
  *
- *   tsx scripts/console.ts [--dir DIR] [--model NAME] [--budget N] [--system TEXT|@FILE]
+ *   tsx scripts/console.ts [--dir DIR] [--seed DIR] [--model NAME] [--budget N]
  *
- *   BERRY_DIR, BERRY_MODEL, BERRY_BUDGET, BERRY_SYSTEM, SERPER_API_KEY — as main.ts reads them
+ *   BERRY_DIR, BERRY_SEED, BERRY_MODEL, BERRY_BUDGET, SERPER_API_KEY — as main.ts reads them
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
 const args = process.argv.slice(2)
 const fromEnv = optionsOfEnv(process.env, join(import.meta.dirname, ".."))
-const system = systemTextOf(flagOf(args, "--system")) ?? fromEnv.system
 const options = {
   ...fromEnv,
   dir: flagOf(args, "--dir") ?? fromEnv.dir,
+  seed: flagOf(args, "--seed") ?? fromEnv.seed,
   modelName: flagOf(args, "--model") ?? fromEnv.modelName,
   budget: Number(flagOf(args, "--budget") ?? fromEnv.budget),
-  ...(system === undefined ? {} : { system }),
 }
 
 const dim = (text: string): string => (process.stderr.isTTY ? `\x1b[2m${text}\x1b[0m` : text)
@@ -37,7 +36,7 @@ const note = (text: string): void => void process.stderr.write(`${dim(text)}\n`)
 
 // the model's words stream to stdout as they form; the record follows on the tape
 let spoke = false
-const machine = openMachine({
+const machine = await openMachine({
   ...options,
   listener: (event) => {
     if (event.kind === "delta") {
@@ -73,7 +72,7 @@ tape.watch((hash: Hash) => {
   const block = tape.read(hash)
   if (block !== undefined) note(`  ${lineOf(block)}`)
 })
-note(`machine ${handleOf(port.registers.tag)} at ${handleOf(port.registers.head)} — ${options.modelName}, ${options.dir}`)
+note(`machine ${handleOf(port.registers.tag)} at ${handleOf(port.registers.head)} (${port.boot}) — disk ${handleOf(machine.disk)}, ${options.modelName}, ${options.dir}`)
 note(`tools: ${processor.deps.tools.map((tool) => tool.name).join(", ")}`)
 
 const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "> " })

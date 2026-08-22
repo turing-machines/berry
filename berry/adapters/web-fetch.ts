@@ -37,7 +37,7 @@ const clipChars = (bytes: Uint8Array, chars: number): string => new TextDecoder(
  * code, never the partition (the workspace is content, writable by programs). */
 export const WEB_FETCH_TOOL: ToolDefinition = {
   "name": "web-fetch",
-  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering. The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling arrives as text; anything larger or binary is stored on the tape and the result carries its handle beside `head`, the readable first characters. The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
+  "description": "Fetch one URL with a GET and return the page's OWN bytes — no extraction, no rendering. The result is { url, status, mediaType, size, … }: a textual body within the inline ceiling follows as the page's text (a long one in slices — load the result with `from` to read on); anything larger or binary is stored on the tape and the result carries its handle beside `head`, the readable first characters (load the handle to read it). The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -96,9 +96,10 @@ export const webFetch = (
       size: payload.length,
     }
     if (isTextual(mediaType) && payload.length <= deps.inlineLimit) {
-      // declared text in a non-UTF-8 charset: the blob store keeps it whole
+      // declared text in a non-UTF-8 charset: the leaf store keeps it whole
       const text = textOr(payload)
-      if (text !== undefined) return { content: [{ kind: "json", value: { ...fact, text } }] }
+      // the fact as json, the page's words as a TEXT part beside it — read as words in the window (the zipper slices them), never as an escaped string inside the json
+      if (text !== undefined) return { content: [{ kind: "json", value: fact }, { kind: "text", text }] }
     }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
     // the stored payload: its descriptor stands before the pair, named in the pair by handle (a block part)

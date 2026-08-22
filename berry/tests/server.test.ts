@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import type { AddressInfo } from "node:net"
 import WebSocket from "ws"
 import type { Block, Completion, Draft } from "../tape/block.ts"
+import { draftOf } from "../tape/block.ts"
 import type { Hash } from "../tape/hash.ts"
 import { openTape } from "../tape/tape.ts"
 import { WatchableTape } from "../tape/watch.ts"
@@ -34,10 +35,11 @@ const rig = (table: (context: Context, turn: number) => Completion, gate?: () =>
   const tape = new WatchableTape(openTape(new MemoryMedium(), new MemoryBlobStore()))
   const ref = memoryRef()
   const processor = createProcessor({ tape, ref, model: scripted(table), tools: [{ name: "echo", description: "answers its argument", parameters: { type: "object" } }] })
+  const image = tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "the boot image" }] }, "world")) // the rig's boot disk: one block
   const port = new Port({
     processor,
     budget: 8,
-    system: "sys",
+    boot: { system: "sys", image },
     handlers: {
       echo: async ({ args }) => {
         await gate?.()

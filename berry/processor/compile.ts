@@ -8,7 +8,7 @@ import type { BlobStore } from "../tape/blob-store.ts"
 import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { Registers } from "./registers.ts"
 import { namesOf } from "./registers.ts"
-import type { Handles } from "./handles.ts"
+import type { Handle, Handles } from "./handles.ts"
 import { collapse, handleOf, handlesOf } from "./handles.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { CALL, LOAD, operandOf } from "./tools.ts"
@@ -28,6 +28,17 @@ import { ProcessorException } from "./exceptions.ts"
  * block its tag names (the genesis or spawn block). When the rendering
  * exceeds W the oldest messages collapse to their handle lines first
  * (never the head's); a core that still exceeds W is context_overflow.
+ *
+ * THE VISIBLE SET is the law of what the window may name (§3.10, Miller
+ * Lemma 3): the registers' own names, the records rendered in the window
+ * and their parents, the names the system text renders (the tag block's
+ * parents), and the names rendered INSIDE a block the window expands (a
+ * load's target, a call's value) — the children of a delivered shallow
+ * projection. THE WINDOW SHOWS NO RAW ADDRESS: every visible name the
+ * window writes — the column, a collapsed line, an address inside a
+ * rendered json — is spelled as the table's handle, so what the executor
+ * reads is exactly what it may designate (the relocation map is one
+ * coding for every rendered token, D6).
  *
  * THE ZIPPER (§4.5, D2): no block enters the window whole beyond the
  * zipper bound — a message shows its first `zipper` characters and a tail
@@ -54,21 +65,38 @@ export type Store = Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read"
 /** A declared media type whose payload is words when it decodes. */
 export const isTextual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.test(mediaType.split(";")[0] ?? "")
 
-const textOf = (content: Content, read: BlockReader): string =>
-  content
-    .map((part) => {
-      if (part.kind === "text") return part.text
-      if (part.kind === "json") return JSON.stringify(part.value)
+/** The table's spelling of a name — the one notation the window writes;
+ * `has` tells a visible name from a string that merely looks like one. */
+type Spell = ((hash: Hash) => Handle) & Readonly<{ has: (hash: Hash) => boolean }>
+
+/** A content's words: text as written, a json as its canonical text, a
+ * named block as its handle line (load expands it). Text parts run into
+ * each other exactly as written; parts of different kinds stand one space
+ * apart unless a side already breathes — a json part once glued to the
+ * word after it read as one token. */
+const textOf = (content: Content, read: BlockReader, spell: Spell): string => {
+  let out = ""
+  content.forEach((part, at) => {
+    let spoken: string
+    if (part.kind === "text") spoken = part.text
+    // a visible name inside a json value is written as its handle — the one coding of every rendered token
+    else if (part.kind === "json") spoken = JSON.stringify(part.value, (_key, value: unknown) => (typeof value === "string" && spell.has(value as Hash) ? spell(value as Hash) : value))
+    else {
       const block = read(part.block)
-      return block === undefined ? `[${handleOf(part.block)}]` : collapse(block) // a named block stands as its handle line; load expands it
-    })
-    .join("")
+      spoken = block === undefined ? `[${spell(part.block)}]` : collapse(block, spell(part.block))
+    }
+    const before = content[at - 1]
+    if (before !== undefined && !(before.kind === "text" && part.kind === "text") && out !== "" && spoken !== "" && !/\s$/.test(out) && !/^\s/.test(spoken)) out += " "
+    out += spoken
+  })
+  return out
+}
 
 /** The readable text of one block: its words, or its payload's words. */
-const readableOf = (block: Block, store: Store): string => {
+const readableOf = (block: Block, store: Store, spell: Spell): string => {
   const body: Body = block.body
-  if (body.kind !== "bytes") return textOf(contentOfBody(body), store.read)
-  if (!isTextual(body.mediaType)) return `${collapse(block)} — a binary payload: a program or a reading model takes it`
+  if (body.kind !== "bytes") return textOf(contentOfBody(body), store.read, spell)
+  if (!isTextual(body.mediaType)) return `${collapse(block, spell(block.id))} — a binary payload: a program or a reading model takes it`
   return textOfBytes(concatBytes([...payloadOf(store.leaves, body)]))
 }
 
@@ -86,45 +114,59 @@ const zipperOf = (text: string, handle: string, from: number, limits: Limits): s
  * the list of visible names, and the executor must be able to designate
  * any rendered record (set_base, load) — so the handle is written, never
  * guessed. The record's own words ride the zipper from 0. */
-const headed = (block: Block, text: string, limits: Limits): string => `[${handleOf(block.id)}] ${zipperOf(text, handleOf(block.id), 0, limits)}`
+const headed = (block: Block, text: string, limits: Limits, spell: Spell): string => `[${spell(block.id)}] ${zipperOf(text, spell(block.id), 0, limits)}`
 
-const messageOf = (block: Block, store: Store, limits: Limits): Message | undefined => {
+/** The block a result EXPANDS in the window — the delivered projection
+ * whose own names become visible: a load's target (the record the call
+ * asked for), a closed call's value (the child's terminal record). */
+const expandedOf = (block: Block, read: BlockReader): Readonly<{ tool: string; named: Block }> | undefined => {
+  const body = block.body
+  if (body.kind !== "result") return undefined
+  const call = read(body.call)
+  const use = call?.body.kind === "output" ? callsOf(call.body.completion)[body.at ?? 0] : undefined
+  if (use === undefined || (use.tool !== LOAD && use.tool !== CALL)) return undefined
+  if (recordOfContent(body.content)?.["error"] !== undefined) return undefined
+  const target = body.content.find((part) => part.kind === "block")
+  const named = target?.kind === "block" ? read(target.block) : undefined
+  return named === undefined ? undefined : { tool: use.tool, named }
+}
+
+const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Message | undefined => {
   const { read } = store
   const body = block.body
-  if (body.kind === "input") return { role: "user", blocks: [{ type: "text", text: headed(block, textOf(body.content, read), limits) }] }
+  if (body.kind === "input") return { role: "user", blocks: [{ type: "text", text: headed(block, textOf(body.content, read, spell), limits, spell) }] }
   if (body.kind === "output") {
-    const text = textOf(body.completion.content, read)
-    const uses = callsOf(body.completion).map((call, at): MessageBlock => ({ type: "tool_use", id: `${handleOf(block.id)}:${at}`, name: call.tool, input: call.args }))
-    return { role: "assistant", blocks: [{ type: "text", text: headed(block, text, limits) }, ...uses] }
+    const text = textOf(body.completion.content, read, spell)
+    const uses = callsOf(body.completion).map((call, at): MessageBlock => ({ type: "tool_use", id: `${spell(block.id)}:${at}`, name: call.tool, input: call.args }))
+    return { role: "assistant", blocks: [{ type: "text", text: headed(block, text, limits, spell) }, ...uses] }
   }
   if (body.kind === "result") {
-    const call = read(body.call)
-    const use = call?.body.kind === "output" ? callsOf(call.body.completion)[body.at ?? 0] : undefined
     const record = recordOfContent(body.content)
     const error = record?.["error"]
-    const target = body.content.find((part) => part.kind === "block")
-    const named = target?.kind === "block" ? read(target.block) : undefined
+    const expanded = expandedOf(block, read)
     let content: string
-    if (use?.tool === LOAD && named !== undefined && error === undefined) {
+    if (expanded?.tool === LOAD) {
       // a load's answer: the named block's readable text, the slice the call asked for; a binary payload's statement stands whole
+      const { named } = expanded
       const from = typeof record?.["from"] === "number" ? record["from"] : 0
       const stated = named.body.kind === "bytes" && !isTextual(named.body.mediaType)
-      content = `[${handleOf(block.id)}] ${stated ? readableOf(named, store) : zipperOf(readableOf(named, store), handleOf(named.id), from, limits)}`
-    } else if (use?.tool === CALL && named !== undefined && error === undefined) {
+      content = `[${spell(block.id)}] ${stated ? readableOf(named, store, spell) : zipperOf(readableOf(named, store, spell), spell(named.id), from, limits)}`
+    } else if (expanded?.tool === CALL) {
       // a closed call's result: the child's terminal record expands one level — the value, not a pointer to it
-      content = headed(block, textOf(contentOfBody(named.body), read), limits)
+      content = headed(block, textOf(contentOfBody(expanded.named.body), read, spell), limits, spell)
     } else {
-      content = headed(block, textOf(body.content, read), limits)
+      content = headed(block, textOf(body.content, read, spell), limits, spell)
     }
-    return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: `${handleOf(body.call)}:${body.at ?? 0}`, content, ...(error === undefined ? {} : { is_error: true }) }] }
+    return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: `${spell(body.call)}:${body.at ?? 0}`, content, ...(error === undefined ? {} : { is_error: true }) }] }
   }
   return undefined // data, bytes, unknown kinds: reachable by handle, never a message
 }
 
 /** The system text of a computation: under a frame, the `system` the call
  * asked for (CallPolicy: the program rides the call record); at the top,
- * the content of the block the tag names — the genesis block's text. */
-const systemOf = (registers: Registers, read: BlockReader): string => {
+ * the content of the block the tag names — the genesis block's text, with
+ * the names it holds written as handles. */
+const systemOf = (registers: Registers, read: BlockReader, spell: Spell): string => {
   if (registers.frame !== undefined) {
     const frame = read(registers.frame)
     if (frame?.body.kind === "output") {
@@ -134,7 +176,7 @@ const systemOf = (registers: Registers, read: BlockReader): string => {
     }
   }
   const tagBlock = read(registers.tag)
-  return tagBlock === undefined ? "" : textOf(contentOfBody(tagBlock.body), read)
+  return tagBlock === undefined ? "" : textOf(contentOfBody(tagBlock.body), read, spell)
 }
 
 const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: readonly Message[]): number =>
@@ -142,17 +184,24 @@ const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: read
 
 export const compile = (store: Store, registers: Registers, tools: readonly ToolDefinition[], limits: Limits): Context => {
   const { read } = store
-  const system = systemOf(registers, read)
   const records = range(read, [registers.base], [registers.head])
+  // THE VISIBLE SET: names(R); the system block's names; every rendered record and its parents; the names inside every block the window expands
   const visible = new Set<Hash>(namesOf(registers))
+  for (const parent of read(registers.tag)?.parents ?? []) visible.add(parent)
   for (const block of records) {
     visible.add(block.id)
     for (const parent of block.parents) visible.add(parent)
+    for (const parent of expandedOf(block, read)?.named.parents ?? []) visible.add(parent)
   }
+  const handles = handlesOf(visible)
+  const spelled = new Map<Hash, Handle>()
+  for (const [handle, hash] of handles) spelled.set(hash, handle)
+  const spell: Spell = Object.assign((hash: Hash) => spelled.get(hash) ?? handleOf(hash), { has: (hash: Hash) => spelled.has(hash) })
+  const system = systemOf(registers, read, spell)
   const messages: Message[] = []
   const sources: Hash[] = []
   for (const block of records) {
-    const message = messageOf(block, store, limits)
+    const message = messageOf(block, store, limits, spell)
     if (message !== undefined) {
       messages.push(message)
       sources.push(block.id)
@@ -160,9 +209,10 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   }
   // truncation (D5): collapse the oldest messages to their handle lines until the window fits; the head's message never collapses
   for (let at = 0; sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1; at += 1) {
-    messages[at] = { role: messages[at]!.role, blocks: [{ type: "text", text: collapse(read(sources[at] as Hash) as Block) }] }
+    const id = sources[at] as Hash
+    messages[at] = { role: messages[at]!.role, blocks: [{ type: "text", text: collapse(read(id) as Block, spell(id)) }] }
   }
   const size = sizeOf(system, tools, messages)
   if (size > limits.contextWindow) throw new ProcessorException("context_overflow", `the irreducible window (system, tools, the head's record) is ${size} characters against a window of ${limits.contextWindow}`)
-  return { system, tools, messages, handles: handlesOf(visible), size }
+  return { system, tools, messages, handles, size }
 }

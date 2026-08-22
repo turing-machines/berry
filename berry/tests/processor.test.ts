@@ -54,6 +54,8 @@ const TOOLS: readonly ToolDefinition[] = [
   { name: "echo", description: "a world tool: answers its argument", parameters: { type: "object", properties: { text: { type: "string" } } } },
 ]
 
+/** the first block's content: a system text alone */
+const sys = (text: string): Content => [{ kind: "text", text }]
 const say = (text: string): Completion => ({ stop: "halt", content: [{ kind: "text", text }] })
 const use = (text: string, ...calls: readonly { tool: string; args: Record<string, unknown> }[]): Completion =>
   calls.length === 1 ? { stop: "halt", content: [{ kind: "text", text }], call: { tool: calls[0]!.tool, args: calls[0]!.args as never } } : { stop: "halt", content: [{ kind: "text", text }], calls: calls.map((c) => ({ tool: c.tool, args: c.args as never })) }
@@ -74,7 +76,7 @@ const lastUser = (context: Context): string =>
 
 test("I5/I6 — compile is a deterministic projection of the registers' closure: system = the tag block's text, messages = base..head, handles ⊆ closure, names(R) visible, size ≤ W", async () => {
   const { processor, tape } = rig((_, turn) => (turn === 1 ? use("working", { tool: "echo", args: { text: "one" } }) : say("done")))
-  const genesis = processor.genesis("you are a test machine")
+  const genesis = processor.genesis(sys("you are a test machine"))
   const end = await processor.run(genesis, { handlers: { echo }, budget: 5 })
   const context = processor.compile(end)
   assert.equal(context.system, "you are a test machine")
@@ -88,7 +90,7 @@ test("I5/I6 — compile is a deterministic projection of the registers' closure:
 
 test("I7/I8 — the step's record: parents[0] = the previous head, the other parents are the designated blocks, the tag, the base (the frame under a call); the head write commits the step; registers between steps hold names only", async () => {
   const { processor, tape } = rig((_, turn) => (turn === 1 ? say("first") : say("second")))
-  const genesis = processor.genesis("sys")
+  const genesis = processor.genesis(sys("sys"))
   const one = await processor.step(genesis)
   const record = tape.read(one.record)
   assert.ok(record && record.body.kind === "output")
@@ -103,7 +105,7 @@ test("I7/I8 — the step's record: parents[0] = the previous head, the other par
 test("I9 — replay: every window the oracle saw is recomputed from the log without the oracle; two runs with equal logs are indistinguishable", async () => {
   const table = (_: Context, turn: number): Completion => (turn === 1 ? use("ask", { tool: "echo", args: { text: "x" } }) : turn === 2 ? use("again", { tool: "echo", args: { text: "y" } }) : say("bye"))
   const { processor, model } = rig(table)
-  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 10 })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 10 })
   const replayed = processor.replay(end.head)
   assert.equal(replayed.length, model.seen.length)
   replayed.forEach((r, i) => assert.deepEqual(r.context.messages, model.seen[i]!.messages))
@@ -113,7 +115,7 @@ test("I9 — replay: every window the oracle saw is recomputed from the log with
 test("I10/I17 — snapshot = the head's name; restore reads the registers from it; the ref survives a restart (a new processor over the same tape restores the same registers)", async () => {
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
   const { processor, ref } = rig((_, turn) => (turn === 1 ? use("go", { tool: "echo", args: { text: "a" } }) : say("end")), tape)
-  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 5 })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 5 })
   assert.equal(ref.value, processor.snapshot(end))
   assert.deepEqual(processor.restore(processor.snapshot(end)), end)
   const again = createProcessor({ tape, ref, model: scripted(() => say("never")), tools: TOOLS })
@@ -128,7 +130,7 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
     say("recovered"),
   ]
   const { processor, model, tape } = rig((_, turn) => outputs[turn - 1] as Completion)
-  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 10 })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 10 })
   assert.equal(model.calls, 4)
   const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
   assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
@@ -161,7 +163,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
   secret = tapeA.append(draftOf({ kind: "data", content: [{ kind: "text", text: "secret-42" }] }, "world"))
   const modelA = scripted(a)
   const procA = createProcessor({ tape: tapeA, ref: memoryRef(), model: modelA, tools })
-  const endA = await procA.run(procA.genesis("sys"), { handlers, budget: 10 })
+  const endA = await procA.run(procA.genesis(sys("sys")), { handlers, budget: 10 })
   assert.match((tapeA.read(endA.head)!.body as { completion: { content: Content } }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /found/)
   // scene B: the base moves past the result that showed the handle — the reference leaves the window, and the load is invisible_reference
   const b = (context: Context, turn: number): Completion => {
@@ -182,7 +184,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
     return b(context, turn)
   })
   const procB = createProcessor({ tape: tapeB, ref: memoryRef(), model: modelB, tools })
-  const genesisB = procB.genesis("sys")
+  const genesisB = procB.genesis(sys("sys"))
   const endB = await procB.run(genesisB, { handlers, budget: 10 })
   assert.ok(remembered) // the handle WAS visible before the base moved
   assert.notEqual(endB.base, genesisB.base) // the base moved (the second name register)
@@ -193,7 +195,7 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
 
 test("I16 — a terminal record ends the run: stepping a halted head is refused (halted), never asked of the oracle", async () => {
   const { processor, model } = rig(() => say("the end"))
-  const end = await processor.run(processor.genesis("sys"), { handlers: { echo }, budget: 3 })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 3 })
   await assert.rejects(() => processor.step(end), (error: unknown) => error instanceof ProcessorException && error.code === "halted")
   assert.equal(model.calls, 1)
 })
@@ -203,8 +205,8 @@ test("I18/I21 — equal logs, equal records: two runs from one genesis with one 
   const a = rig(table)
   const b = rig(table)
   b.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "unrelated noise" }] }, "world"))
-  const endA = await a.processor.run(a.processor.genesis("same"), { handlers: { echo }, budget: 5 })
-  const endB = await b.processor.run(b.processor.genesis("same"), { handlers: { echo }, budget: 5 })
+  const endA = await a.processor.run(a.processor.genesis(sys("same")), { handlers: { echo }, budget: 5 })
+  const endB = await b.processor.run(b.processor.genesis(sys("same")), { handlers: { echo }, budget: 5 })
   assert.equal(endA.head, endB.head)
   assert.deepEqual(endA, endB)
 })
@@ -215,7 +217,7 @@ test("the closed call is the processor's mechanism: the call record is the child
     return turn === 1 ? use("delegating", { tool: "call", args: { system: "child" } }) : say(`parent got: ${lastUser(context)}`)
   }
   const { processor, tape, model } = rig(table)
-  const genesis = processor.genesis("parent")
+  const genesis = processor.genesis(sys("parent"))
   const end = await processor.run(genesis, { handlers: { echo }, budget: 10 })
   // windows seen: parent (turn 1), child (its own system), parent again with the resume
   assert.deepEqual(model.seen.map((c) => c.system), ["parent", "child", "parent"])
@@ -277,7 +279,7 @@ test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block un
     limits: { ...LIMITS, zipper: 40 },
   })
   const long = "x".repeat(90)
-  const genesis = processor.genesis("sys")
+  const genesis = processor.genesis(sys("sys"))
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: long }], tag: genesis.tag }, "world", genesis.head))
   const end = await processor.run({ ...genesis, head: input }, { handlers: { payload: keep(payload), binary: keep(binary) }, budget: 12 })
   const first = processor.replay(end.head)[0]!.context
@@ -312,10 +314,40 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   }
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
   const processor = createProcessor({ tape, ref: memoryRef(), model: scripted(table), tools: [] })
-  const genesis = processor.genesis("count")
+  const genesis = processor.genesis(sys("count"))
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
   const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 3 * N })
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "reached" })
   assert.ok(widest <= 6, `the window held ${widest} messages`) // bounded by a constant, whatever N
   assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })
+
+test("a visible handle the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; a handle-shaped token naming nothing is prose", async () => {
+  let remembered: string | undefined // the stored record's handle, as the store's pair showed it
+  let pair: string | undefined // the pair's own handle — the base moves here: the introducing message leaves the window, the citing output stays
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("keep", { tool: "store", args: { text: "the report" } })
+    if (turn === 2) {
+      remembered = shownIn(toolText(context))
+      pair = handleIn(toolText(context))
+      return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe is just prose)`)
+    }
+    if (turn === 3) return use("forget the stretch", { tool: "set_base", args: { handle: pair ?? "#000000000000" } })
+    if (turn === 4) return use("read it back", { tool: "load", args: { handle: remembered ?? "#000000000000" } })
+    return say(lastUser(context).includes("the report") ? "kept" : "lost")
+  }
+  const { processor, tape } = rig(table)
+  const genesis = processor.genesis(sys("sys"))
+  const first = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
+  const cited = await processor.run({ ...genesis, head: first }, { handlers: {}, budget: 12 }) // the run halts at the citing words
+  const citing = tape.read(cited.head)!
+  assert.ok(citing.body.kind === "output" && citing.body.completion.content.some((part) => part.kind === "block")) // the written handle rides as a block part…
+  const stored = citing.parents.map((p) => tape.read(p)).find((b) => b?.body.kind === "data" && b.id !== genesis.tag)
+  assert.ok(stored?.body.kind === "data" && stored.body.content[0]?.kind === "text" && stored.body.content[0].text === "the report") // …and the named record is a parent; the prose token is not
+  assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report — nothing for #deadbeefcafe
+  const second = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "go on" }], tag: genesis.tag }, "world", cited.head))
+  const end = await processor.run({ ...cited, head: second }, { handlers: {}, budget: 12 })
+  assert.notEqual(end.base, genesis.base) // the base moved past the store's pair…
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept" }) // …and the report stayed one load away
+})
+

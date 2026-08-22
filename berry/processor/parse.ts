@@ -20,6 +20,14 @@ import { ProcessorException } from "./exceptions.ts"
  * (parse_failure), a handle outside the table (invisible_reference). The
  * halt/continue split is forced by the calculation; the rest of the
  * grammar is chosen (D9).
+ *
+ * THE REFS are every visible name the output DESIGNATES — an operand of a
+ * call, or a handle written in the words themselves ("the report: #…"):
+ * both ride the record as typed block parts, so the named record is a
+ * parent (how-provenance) and stays designatable after the window moves
+ * past the message that introduced it. An operand outside the table is
+ * refused (invisible_reference); a handle-shaped token in prose that
+ * names nothing is prose.
  */
 export type Parsed = Readonly<{ content: Content; calls: readonly Call[]; refs: readonly Hash[] }>
 
@@ -35,6 +43,18 @@ const refsOf = (value: Json, handles: Handles, out: Hash[]): void => {
   else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, handles, out)
 }
 
+/** The handles written in the words: each that the table holds is a designation. */
+const HANDLE_IN_WORDS = /#[0-9a-f]{12}(?:[0-9a-f]{52})?\b/g
+const writtenRefsOf = (content: Content, handles: Handles, out: Hash[]): void => {
+  for (const part of content) {
+    if (part.kind !== "text") continue
+    for (const match of part.text.matchAll(HANDLE_IN_WORDS)) {
+      const hash = handles.get(match[0])
+      if (hash !== undefined && !out.includes(hash)) out.push(hash)
+    }
+  }
+}
+
 export const parse = (completion: Completion, tools: readonly ToolDefinition[], handles: Handles): Parsed => {
   if (completion.stop !== "halt") {
     const fault = recordOfContent(completion.content)?.["fault"]
@@ -43,6 +63,7 @@ export const parse = (completion: Completion, tools: readonly ToolDefinition[], 
   }
   const refs: Hash[] = []
   const calls: Call[] = []
+  writtenRefsOf(completion.content, handles, refs)
   for (const use of callsOf(completion)) {
     if (!tools.some((tool) => tool.name === use.tool)) throw new ProcessorException("unknown_tool", `${use.tool} is not among this step's tools`)
     if (!isJsonRecord(use.args)) throw new ProcessorException("parse_failure", `${use.tool}: the arguments are not an object`)

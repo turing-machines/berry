@@ -14,14 +14,15 @@ const log = logOf("berry")
  *   npx tsx berry/main.ts
  *
  *   BERRY_DIR       the machine's directory (default: berry/.berry — the
- *                   tape, the leaf store and the durable root: one
+ *                   disk, the tape, the leaf store and the durable root: one
  *                   directory is one machine)
+ *   BERRY_SEED      the boot image a new machine's disk is born from
+ *                   (default: berry/seed)
  *   BERRY_MODEL     catalog model name        (default: gpt-4o-mini)
  *   BERRY_PORT      HTTP port                 (default: 8787)
  *   BERRY_BIND      bind address              (default: 127.0.0.1; 0.0.0.0 opens the LAN)
  *   BERRY_ORIGINS   comma-separated extra allowed Origin values
  *   BERRY_BUDGET    steps per run before the watchdog cuts (default: 64)
- *   BERRY_SYSTEM    the genesis system text, or @path to a file (read once, at genesis)
  *   BERRY_HTTP_MS   wall-clock budget for one web-fetch/web-search (default: 30000)
  *   BERRY_INLINE_LIMIT  the inline ceiling in bytes — a fetched body beyond it
  *                   rides the leaf store as a descriptor (default: 65536)
@@ -38,14 +39,14 @@ const origins = (process.env["BERRY_ORIGINS"] ?? "").split(",").filter((held) =>
 
 // THE TRANSIENT: the model's pass in flight fans out to the endpoint (GET /stream) — provisional, never a commit path
 const stream = emitter()
-const machine = openMachine({
+const machine = await openMachine({
   ...options,
   listener: stream.emit,
   onFault: (error) => log.fault("run_failed", { hint: String(error).slice(0, 300) }),
 })
 for (const held of machine.missing) log.warn("tool_not_configured", held)
 const { tape, processor, port: berryPort } = machine
-console.log(`machine ${handleOf(berryPort.registers.tag)} at ${handleOf(berryPort.registers.head)} — tools ${processor.deps.tools.map((tool) => tool.name).join(", ")}`)
+console.log(`machine ${handleOf(berryPort.registers.tag)} at ${handleOf(berryPort.registers.head)} (${berryPort.boot}) — disk ${handleOf(machine.disk)}, tools ${processor.deps.tools.map((tool) => tool.name).join(", ")}`)
 
 const server = serve({
   processor,

@@ -41,10 +41,11 @@ export const handlesOf = (names: Iterable<Hash>): Handles => {
   return table
 }
 
-/** The one-line stand-in of a block in the window — its handle, its kind,
- * and its size; the executor may load it by the handle. */
-export const collapse = (block: Block): string => {
+/** The one-line stand-in of a block in the window — its handle (as the
+ * table spells it), its kind, and its size; the executor may load it by
+ * the handle. */
+export const collapse = (block: Block, handle: Handle = handleOf(block.id)): string => {
   const content = contentOfBody(block.body)
   const size = content.reduce((n, part) => n + (part.kind === "text" ? part.text.length : part.kind === "json" ? JSON.stringify(part.value).length : 0), 0)
-  return `[${handleOf(block.id)} ${block.body.kind}${block.body.kind === "bytes" ? ` ${block.body.mediaType} ${block.body.size}b` : size > 0 ? ` ${size}ch` : ""}]`
+  return `[${handle} ${block.body.kind}${block.body.kind === "bytes" ? ` ${block.body.mediaType} ${block.body.size}b` : size > 0 ? ` ${size}ch` : ""}]`
 }
