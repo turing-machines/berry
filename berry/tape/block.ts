@@ -15,10 +15,9 @@ import { canonicalBytes, isCanonicalAddress, isJsonRecord, addressOf, textOfByte
  * for equality, never interpreted by the processor; the monitor reads it
  * as a pid; its value is the address of the block that spawned the
  * computation — the monitor's spawn block, or the genesis block before
- * a monitor exists). It is
- * mandatory — attribution is never derived from tape order, because the
- * tape has no order to read (M4). It is a typed address and therefore a
- * parent by the closure law.
+ * a monitor exists). It is mandatory — attribution is never derived from
+ * tape order, because the tape has no order to read (M4) — and it is a
+ * typed address, therefore a parent by the closure law.
  *
  * LEAVES. A large payload is a chunk tree: its bytes are cut into leaf
  * blocks (raw bytes under the same address law, held by the leaf store)
@@ -81,11 +80,6 @@ export type Block = Readonly<{
   body: Body
   provenance: Provenance
 }>
-
-/** The trace-bearing kinds, one statement: the records of a computation —
- * what a page shows, what never travels to another machine except through
- * its own tool call; stored data and descriptors are the exchangeable rest. */
-export const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
 
 /** A block before the tape assigns its identity — the same shape, minus id. */
 export type Draft = Omit<Block, "id">
@@ -173,7 +167,7 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
 }
 
 /** The typed edges content itself names. */
-export const blockAddressesOf = (content: Content): readonly Hash[] => {
+const blockAddressesOf = (content: Content): readonly Hash[] => {
   const out: Hash[] = []
   for (const part of content) if (part.kind === "block" && !out.includes(part.block)) out.push(part.block)
   return out
@@ -220,31 +214,6 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
   return out
 }
 
-/** The manifest reader — the tree convention's one statement, load-bearing
- * for path resolution: a stored data record whose json part carries
- * { tree: { name: address } }, or nothing. */
-export const manifestOf = (body: Body): Readonly<{ [name: string]: string }> | undefined => {
-  if (body.kind !== "data") return undefined
-  const typedTargets = new Set(blockAddressesOf(body.content))
-  for (const part of body.content) {
-    if (part.kind !== "json" || !isJsonRecord(part.value)) continue
-    const tree = part.value["tree"]
-    if (!isJsonRecord(tree)) continue
-    const manifest: { [name: string]: string } = {}
-    for (const [name, target] of Object.entries(tree)) {
-      if (!plainSegment(name) || !isCanonicalAddress(target) || !typedTargets.has(target)) return undefined
-      manifest[name] = target
-    }
-    return manifest
-  }
-  return undefined
-}
-
-/** The manifest's segment law: a tree names children by single path
- * segments — anything else is a record trying to walk out of its directory. */
-export const plainSegment = (name: string): boolean =>
-  name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
-
 /** The one content reader: what a body offers as content. */
 export const contentOfBody = (body: Body): Content => {
   switch (body.kind) {
@@ -266,13 +235,6 @@ export const recordOfContent = (content: Content): { readonly [key: string]: Jso
   const part = content.find((held) => held.kind === "json")
   return part?.kind === "json" && isJsonRecord(part.value) ? part.value : undefined
 }
-
-/** The one text reader: a body's text parts, joined. */
-export const textOfBody = (body: Body): string =>
-  contentOfBody(body)
-    .filter((part): part is Extract<Part, { kind: "text" }> => part.kind === "text")
-    .map((part) => part.text)
-    .join("")
 
 /**
  * THE ONE PARENT RULE: parents are the leading trace/base edges plus

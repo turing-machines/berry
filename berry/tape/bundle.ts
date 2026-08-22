@@ -37,7 +37,7 @@ const leafSizes = (records: readonly Draft[]): ReadonlyMap<string, number> => {
 
 /** The bundle, streamed: records, the empty line, the present leaves.
  * Without a leaf store, the record region alone. */
-export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "readRange">): AsyncIterable<Uint8Array> {
+export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "read">): AsyncIterable<Uint8Array> {
   for (const record of records) {
     yield encodeDraft(record)
     yield NEWLINE
@@ -46,20 +46,17 @@ export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStor
   if (blobs === undefined) return
   for (const [leaf, size] of leafSizes(records)) {
     if (!blobs.has(leaf as Hash)) continue
-    yield utf8.encode(`${leaf}\n`)
-    let served = 0
-    for await (const chunk of blobs.readRange(leaf as Hash)) {
-      served += chunk.length
-      yield chunk
-    }
+    const bytes = blobs.read(leaf as Hash) // one leaf at a time — the stream's granularity
     // the chunk claims, the bytes decide — and decide the same, or the
     // form is undecodable on the other side; refuse to emit it
-    if (served !== size) throw new Error(`bundle: ${leaf} served ${served} bytes against a chunk of ${size}`)
+    if (bytes.length !== size) throw new Error(`bundle: ${leaf} holds ${bytes.length} bytes against a chunk of ${size}`)
+    yield utf8.encode(`${leaf}\n`)
+    yield bytes
   }
 }
 
 /** The bundle whole, in memory — the shell roads and the tests. */
-export const encodeBundle = async (records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "readRange">): Promise<Uint8Array> => {
+export const encodeBundle = async (records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "read">): Promise<Uint8Array> => {
   const chunks: Uint8Array[] = []
   for await (const chunk of bundleOf(records, blobs)) chunks.push(chunk)
   return concatBytes(chunks)
@@ -123,17 +120,6 @@ class ByteReader {
     }
   }
 
-  /** Everything that remains, untouched — the relay's pass-through. */
-  async *rest(): AsyncIterable<Uint8Array> {
-    if (this.at < this.buffer.length) yield this.buffer.subarray(this.at)
-    this.buffer = new Uint8Array(0)
-    this.at = 0
-    for (;;) {
-      const next = await this.source.next()
-      if (next.done === true) return
-      yield next.value
-    }
-  }
 }
 
 export type Leaf = Readonly<{ leaf: Hash; size: number; bytes: AsyncIterable<Uint8Array> }>
@@ -215,22 +201,4 @@ export const decodeBundle = async (
     leaves[leaf.leaf as string] = concatBytes(held)
   }
   return { records: bundle.records, leaves }
-}
-
-/** A bundle RE-ROOTED for the relay: one record commits on top of the
- * record region — a machine's signature over the root it forwards — and
- * everything else passes through untouched, leaves streaming. */
-export async function* withRoot(chunks: AsyncIterable<Uint8Array>, top: Draft, recordsCap = 1_000_000): AsyncIterable<Uint8Array> {
-  const reader = new ByteReader(chunks)
-  for (;;) {
-    const line = await reader.line(recordsCap)
-    if (line === undefined) throw new Error("bundle: no empty line ends the record region")
-    if (line.length === 0) break
-    yield line
-    yield NEWLINE
-  }
-  yield encodeDraft(top)
-  yield NEWLINE
-  yield NEWLINE
-  yield* reader.rest()
 }

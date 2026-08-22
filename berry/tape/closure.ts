@@ -1,14 +1,13 @@
 import type { Hash } from "./hash.ts"
-import type { Block, Draft } from "./block.ts"
-import { idOf } from "./block.ts"
+import type { Block } from "./block.ts"
 
 /**
  * THE CLOSURE: the reach of a set of names — a subgraph of the record
  * graph. The graph is the tape's own: every record names its parents (the
  * closure law lays them, tape/block.ts), so the closure is a derivation of
  * the MEDIUM — never the processor's, never a chain's. One reader, one
- * walk, and the laws a bundle meets at any endpoint: ONE root (rootsOf),
- * leaves before roots (closureOf's order). Cuts (closures) form a lattice
+ * walk, leaves before roots (closureOf's order — the order a bundle
+ * restates). Cuts (closures) form a lattice
  * under union and intersection (Mattern); tips and closures are inverse
  * isomorphisms between finite cuts and finite antichains (the report's
  * T3), so the queries below are one walk each, no state.
@@ -81,14 +80,4 @@ export const meet = (read: BlockReader, a: Hash, b: Hash): readonly Hash[] => {
   const ofA = reach(read, a)
   const common = [...reach(read, b)].filter((name) => ofA.has(name))
   return tips(read, common)
-}
-
-/** The closure law at an endpoint, stated once: a bundle is ONE closure
- * — one root, the record no other record in the bundle names as a
- * parent; the rest stand beneath it. Answers the roots' positions, so a
- * refusal can name them. */
-export const rootsOf = (drafts: readonly Draft[]): readonly number[] => {
-  const named = new Set<string>()
-  for (const draft of drafts) for (const parent of draft.parents) named.add(parent as string)
-  return drafts.flatMap((draft, at) => (named.has(idOf(draft) as string) ? [] : [at]))
 }

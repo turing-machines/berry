@@ -1,4 +1,4 @@
-import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
@@ -84,7 +84,7 @@ export class FileMedium implements Medium {
     if (at === undefined) return undefined
     const bytes = new Uint8Array(at[1])
     readSync(this.readFd, bytes, 0, at[1], at[0])
-    return verifyRead(hash, bytes)
+    return bytes // raw: the port verifies
   }
 
   has(hash: Hash): boolean {
@@ -141,14 +141,6 @@ export class FileBlobStore implements BlobStore {
       throw new Error(`bytes: storage failed (${code ?? "unknown"})`)
     }
     return verifyRead(hash, new Uint8Array(raw)) // the port serves Uint8Array, never a Buffer subtype
-  }
-
-  async *readRange(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
-    const path = this.pathOf(hash)
-    if (!existsSync(path)) throw new Error(`bytes: unknown leaf ${hash}`)
-    if (end !== undefined && end <= start) return
-    const stream = createReadStream(path, { start, ...(end === undefined ? {} : { end: end - 1 }) })
-    for await (const chunk of stream) yield new Uint8Array(chunk as Buffer)
   }
 
   has(hash: Hash): boolean {

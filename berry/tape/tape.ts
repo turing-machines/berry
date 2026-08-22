@@ -45,7 +45,8 @@ export interface Tape {
   readonly leaves: BlobStore
 }
 
-/** A byte medium: records by address, no order, no law — the adapters. */
+/** A byte medium: records by address, no order, no law — the adapters.
+ * It serves raw bytes; the port verifies them (the read law has one gate). */
 export interface Medium {
   /** Store the bytes under their address (idempotent); returns the address. */
   append(bytes: Uint8Array): Hash
@@ -54,8 +55,9 @@ export interface Medium {
   has(hash: Hash): boolean
 }
 
-/** The read law, written at the port: wrong bytes cannot be served —
- * every medium verifies through this one gate. */
+/** The read law, written once: wrong bytes cannot be served. The port
+ * applies it to every record it reads or compares; the leaf store, which
+ * has no port above it, applies it to every leaf it reads. */
 export const verifyRead = (hash: Hash, bytes: Uint8Array): Uint8Array => {
   if (addressOf(bytes) !== hash) throw new Error(`tape: bytes no longer hash to ${hash}`)
   return bytes
@@ -84,7 +86,9 @@ export const openTape = (medium: Medium, leaves: BlobStore): Tape => {
       const hash = addressOf(bytes)
       const standing = medium.read(hash)
       if (standing !== undefined) {
-        if (!sameBytes(standing, bytes)) throw new Error(`tape: collision witness at ${hash} — two contents under one address`)
+        // corruption reads as the read law (wrong bytes are never served);
+        // what survives it and still differs is a true collision witness
+        if (!sameBytes(verifyRead(hash, standing), bytes)) throw new Error(`tape: collision witness at ${hash} — two contents under one address`)
         return hash
       }
       return medium.append(bytes)

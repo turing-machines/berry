@@ -19,8 +19,7 @@ export class MemoryMedium implements Medium {
   }
 
   read(hash: Hash): Uint8Array | undefined {
-    const bytes = this.held.get(hash)
-    return bytes === undefined ? undefined : verifyRead(hash, bytes)
+    return this.held.get(hash) // raw: the port verifies
   }
 
   has(hash: Hash): boolean {
@@ -41,12 +40,6 @@ export class MemoryBlobStore implements BlobStore {
     const bytes = this.held.get(hash)
     if (bytes === undefined) throw new Error(`bytes: unknown leaf ${hash}`)
     return verifyRead(hash, bytes)
-  }
-
-  async *readRange(hash: Hash, start = 0, end?: number): AsyncIterable<Uint8Array> {
-    const whole = this.read(hash)
-    const cut = whole.slice(start, end)
-    if (cut.length > 0) yield cut
   }
 
   has(hash: Hash): boolean {

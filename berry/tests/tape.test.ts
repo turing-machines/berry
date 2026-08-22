@@ -9,8 +9,8 @@ import type { Draft } from "../tape/block.ts"
 import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, leavesOf, resultOf } from "../tape/block.ts"
 import type { Tape } from "../tape/tape.ts"
 import { openTape, verifyRead } from "../tape/tape.ts"
-import { closureOf, meet, range, reach, rootsOf, tips } from "../tape/closure.ts"
-import { LEAF_BYTES, descriptorOf, descriptorOfStream, payloadOf, readPayload } from "../tape/blob-store.ts"
+import { closureOf, meet, range, reach, tips } from "../tape/closure.ts"
+import { LEAF_BYTES, concatBytes, descriptorOf, payloadOf } from "../tape/blob-store.ts"
 import { decodeBundle, encodeBundle, openBundle } from "../tape/bundle.ts"
 import { WatchableTape } from "../tape/watch.ts"
 import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
@@ -43,7 +43,7 @@ test("M1 — the address is a function of content: idOf before the write equals 
   assert.equal(a, addressOf(encodeDraft(draft)))
 })
 
-test("M3 — an edge points only at what is written: a missing parent refuses the append; a parent that stands admits it; a leaf stands like a record", () => {
+test("M3 — an edge points only at what is written: a missing parent refuses the append; a parent that stands admits it; a leaf stands like a record", async () => {
   const tape = memoryTape()
   assert.throws(() => tape.append(draftOf({ kind: "data", content: [{ kind: "block", block: ghost("a") }] }, "world")), /does not stand/)
   const leaf = tape.append(text("leaf"))
@@ -53,23 +53,23 @@ test("M3 — an edge points only at what is written: a missing parent refuses th
   const payload = new Uint8Array(10).fill(7)
   const orphan = draftOf({ kind: "bytes", mediaType: "application/octet-stream", size: 10, chunks: [{ leaf: ghost("b"), size: 10 }] }, "world")
   assert.throws(() => tape.append(orphan), /does not stand/)
-  const described = descriptorOf(tape.leaves, payload, "application/octet-stream", "world")
+  const described = await descriptorOf(tape.leaves, [payload], "application/octet-stream", "world")
   const id = tape.append(described)
   assert.ok(tape.has(leavesOf(tape.read(id)!.body)[0] as Hash))
   assert.equal(tape.read(leavesOf(tape.read(id)!.body)[0] as Hash), undefined) // a leaf is not a record
 })
 
-test("a collision witness is the one trap of the medium: the same address with different bytes throws; forged bytes never get served at all", () => {
-  // a verifying medium turns forgery into the read law: wrong bytes cannot be served
+test("the read law has one gate: forged bytes are never served, in a read or in the append's standing check; the same bytes pass; the collision-witness branch stays for a true sha256 collision, which no test can forge", () => {
   const medium = new MemoryMedium()
   const tape = openTape(medium, new MemoryBlobStore())
   const draft = text("x")
   const id = tape.append(draft)
+  assert.equal(tape.append(draft), id) // the same bytes standing: the identity
   ;(medium as unknown as { held: Map<string, Uint8Array> }).held.set(id as string, canonicalBytes({ forged: true }))
-  assert.throws(() => tape.append(draft), /no longer hash/)
+  assert.throws(() => tape.append(draft), /no longer hash/) // corruption is the read law, not a collision
   assert.throws(() => tape.read(id), /no longer hash/)
   assert.throws(() => verifyRead(id, canonicalBytes({ forged: true })), /no longer hash/)
-  // a medium that does not verify (or a true sha256 collision): two contents under one address — the append witnesses it
+  // a lying medium (raw bytes that do not hash to their address) is the same case
   const lying = new Map<string, Uint8Array>()
   const liar = openTape(
     { append: (bytes) => { const h = addressOf(bytes); if (!lying.has(h)) lying.set(h, bytes); return h }, read: (h) => lying.get(h), has: (h) => lying.has(h) },
@@ -77,7 +77,7 @@ test("a collision witness is the one trap of the medium: the same address with d
   )
   const again = liar.append(draft)
   lying.set(again as string, canonicalBytes({ other: "content" }))
-  assert.throws(() => liar.append(draft), /collision witness/)
+  assert.throws(() => liar.append(draft), /no longer hash/)
 })
 
 test("M4 — the tape exposes no enumeration: the port is append/read/has and the leaf store — no scan, no latest", () => {
@@ -112,7 +112,7 @@ test("leaves — a payload is a chunk tree under one address law: cut at LEAF_BY
   const tape = memoryTape()
   const payload = new Uint8Array(LEAF_BYTES * 2 + 17)
   for (let at = 0; at < payload.length; at += 1) payload[at] = at % 251
-  const described = descriptorOf(tape.leaves, payload, "application/octet-stream", "world")
+  const described = await descriptorOf(tape.leaves, [payload], "application/octet-stream", "world")
   assert.equal(described.body.kind, "bytes")
   if (described.body.kind !== "bytes") return
   assert.equal(described.body.chunks.length, 3)
@@ -120,16 +120,15 @@ test("leaves — a payload is a chunk tree under one address law: cut at LEAF_BY
   assert.equal(described.body.size, payload.length)
   assert.deepEqual(described.parents, described.body.chunks.map((c) => c.leaf)) // leaves are parents
   const id = tape.append(described)
-  assert.deepEqual(readPayload(tape.leaves, tape.read(id)!.body as never), payload)
-  const streamed: Uint8Array[] = []
-  for await (const piece of payloadOf(tape.leaves, tape.read(id)!.body as never)) streamed.push(piece)
-  assert.equal(streamed.reduce((n, p) => n + p.length, 0), payload.length)
-  // the streaming intake cuts the same leaves whatever the chunking of the stream
+  assert.deepEqual(concatBytes([...payloadOf(tape.leaves, tape.read(id)!.body as never)]), payload)
+  const streamed = [...payloadOf(tape.leaves, tape.read(id)!.body as never)]
+  assert.deepEqual(streamed.map((p) => p.length), [LEAF_BYTES, LEAF_BYTES, 17]) // leaf by leaf — the stream's granularity
+  // the one composer cuts the same leaves whatever the chunking of the incoming pieces
   const pieces = [payload.subarray(0, 1000), payload.subarray(1000, LEAF_BYTES + 5), payload.subarray(LEAF_BYTES + 5)]
-  const viaStream = await descriptorOfStream(tape.leaves, (async function* () { for (const p of pieces) yield p })(), "application/octet-stream", "world")
+  const viaStream = await descriptorOf(tape.leaves, (async function* () { for (const p of pieces) yield p })(), "application/octet-stream", "world")
   assert.equal(idOf(viaStream), idOf(described))
-  // the leaf store knows no tombstone: it has write/read/readRange/has and nothing that forgets
-  assert.deepEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(tape.leaves)).filter((n) => n !== "constructor").sort(), ["has", "read", "readRange", "write"])
+  // the leaf store knows no tombstone and no range: write/read/has and nothing that forgets
+  assert.deepEqual(Object.getOwnPropertyNames(Object.getPrototypeOf(tape.leaves)).filter((n) => n !== "constructor").sort(), ["has", "read", "write"])
 })
 
 test("closure — leaves before roots; reach; tips; range base..head; meet — one walk each, no state", () => {
@@ -147,13 +146,12 @@ test("closure — leaves before roots; reach; tips; range base..head; meet — o
   assert.deepEqual(range(tape.read, [merged], [merged]), [])
   assert.deepEqual(meet(tape.read, c, d), [b])
   assert.deepEqual(meet(tape.read, merged, c), [c])
-  assert.deepEqual(rootsOf([text("x"), text("y")]), [0, 1])
 })
 
 test("bundle — a closure restated with zero facts of its own: records leaves-before-roots, then the leaves; a reorder, a repeat or a flipped byte is undecodable", async () => {
   const tape = memoryTape()
   const payload = new Uint8Array(300).fill(3)
-  const described = descriptorOf(tape.leaves, payload, "image/png", "world")
+  const described = await descriptorOf(tape.leaves, [payload], "image/png", "world")
   const leaf = text("leaf")
   const root = draftOf({ kind: "data", content: [{ kind: "block", block: idOf(leaf) }, { kind: "block", block: idOf(described) }] }, "world")
   const bytes = await encodeBundle([leaf, described, root], tape.leaves)
@@ -164,7 +162,7 @@ test("bundle — a closure restated with zero facts of its own: records leaves-b
   const other = memoryTape()
   for (const [hash, held] of Object.entries(decoded.leaves)) assert.equal(other.leaves.write(held), hash)
   for (const record of decoded.records) other.append(record)
-  assert.deepEqual(readPayload(other.leaves, other.read(idOf(described))!.body as never), payload)
+  assert.deepEqual(concatBytes([...payloadOf(other.leaves, other.read(idOf(described))!.body as never)]), payload)
   // the form refuses a child before its parent and a repeated record
   await assert.rejects(openBundle((async function* () { yield await encodeBundle([root, leaf]) })(), 1_000_000), /leaves before roots/)
   await assert.rejects(openBundle((async function* () { yield await encodeBundle([leaf, leaf, root]) })(), 1_000_000), /repeats a record/)
@@ -188,18 +186,18 @@ test("the watchable tape notifies on every append — the address only, no fact 
   assert.ok(tape.has(id))
 })
 
-test("the file media keep the same laws: a log of canonical lines indexed by address on boot, one file per leaf; no order is exposed", () => {
+test("the file media keep the same laws: a log of canonical lines indexed by address on boot, one file per leaf; no order is exposed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "berry-tape-"))
   try {
     const first = openTape(new FileMedium(dir), new FileBlobStore(join(dir, "leaves")))
     const a = first.append(text("a"))
-    const described = descriptorOf(first.leaves, new Uint8Array([1, 2, 3]), "application/octet-stream", "world")
+    const described = await descriptorOf(first.leaves, [new Uint8Array([1, 2, 3])], "application/octet-stream", "world")
     const d = first.append(described)
     assert.throws(() => first.append(draftOf({ kind: "data", content: [{ kind: "block", block: ghost("c") }] }, "world")), /does not stand/)
     // reopen: the boot scan rebuilds the index, the laws hold, nothing enumerates
     const again = openTape(new FileMedium(dir), new FileBlobStore(join(dir, "leaves")))
     assert.deepEqual(again.read(a)?.body, text("a").body)
-    assert.deepEqual(readPayload(again.leaves, again.read(d)!.body as never), new Uint8Array([1, 2, 3]))
+    assert.deepEqual(concatBytes([...payloadOf(again.leaves, again.read(d)!.body as never)]), new Uint8Array([1, 2, 3]))
     assert.equal(again.append(text("a")), a)
     assert.equal("scan" in (again as unknown as Record<string, unknown>), false)
   } finally {
