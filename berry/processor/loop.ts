@@ -18,8 +18,10 @@ import type { Serve } from "./tools.ts"
  * world's or the monitor's, served through `serve`. A step with no calls
  * halts: under HALT the run stops (the terminal record, D14); under a
  * frame it RETURNS — the closed call is the processor's mechanism (PC T5):
- * the call record is the frame, the child runs from it as head, base and
- * tag, and the child's end_turn writes the resume record on the caller's
+ * the call record is the frame, the child runs from it as head and base
+ * under the caller's own tag (a subroutine, not a process — CALL keeps
+ * the ASID; the frame tells its records apart), and the child's end_turn
+ * writes the resume record on the caller's
  * chain (the value rides as a link) and restores the caller's registers
  * from the frame. A budget of steps is the watchdog (stop: "watchdog").
  */
@@ -58,8 +60,10 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       try {
         if (call.tool === CALL) {
           if (calls.length !== 1) throw new ProcessorException("parse_failure", "a closed call stands alone in its step")
-          // the child: the call record is its head, base, tag and frame
-          registers = { head: result.record, base: result.record, tag: result.record, frame: result.record }
+          // the child: the call record is its head, base and frame; the TAG stays the caller's —
+          // a closed call is a subroutine of the same computation (CALL keeps the ASID; the frame
+          // tells the callee's records apart), never a new process
+          registers = { head: result.record, base: result.record, tag: registers.tag, frame: result.record }
           break
         }
         if (call.tool === SET_BASE) {

@@ -212,7 +212,7 @@ test("I18/I21 — equal logs, equal records: two runs from one genesis with one 
   assert.deepEqual(endA, endB)
 })
 
-test("the closed call is the processor's mechanism: the call record is the child's head, base, tag and frame; the child's end_turn writes the resume record on the caller's chain with the value as a link and restores the caller's registers", async () => {
+test("the closed call is the processor's mechanism: the call record is the child's head, base and frame under the caller's own tag (a subroutine, not a process); the child's end_turn writes the resume record on the caller's chain with the value as a link and restores the caller's registers", async () => {
   const table = (context: Context, turn: number): Completion => {
     if (context.system === "child") return say("child says hi")
     return turn === 1 ? use("delegating", { tool: "call", args: { system: "child" } }) : say(`parent got: ${lastUser(context)}`)
@@ -229,14 +229,15 @@ test("the closed call is the processor's mechanism: the call record is the child
   assert.ok(childRecord)
   const resume = tape.read(last.parents[0] as Hash)
   assert.ok(resume?.body.kind === "result") // the resume record precedes the parent's last output
-  assert.ok(resume.parents.some((p) => tape.read(p)?.body.kind === "output" && (tape.read(p)!.body as { tag: Hash }).tag !== genesis.tag)) // links the child's terminal record
   assert.match(lastUser(model.seen[2] as Context), /child says hi/)
-  // the call record itself is the child's tag: every child record names it
-  const childTerminal = resume.parents.find((p) => tape.read(p)?.body.kind === "output" && (tape.read(p)!.body as { tag: Hash }).tag !== genesis.tag) as Hash
-  const childBody = tape.read(childTerminal)!.body as { tag: Hash; frame?: Hash }
-  assert.equal(childBody.tag, childBody.frame)
-  const callRecord = tape.read(childBody.tag)
+  // the child's terminal record: the caller's tag (one computation), the call record as its frame
+  const callRecord = resume.body.kind === "result" ? tape.read(resume.body.call) : undefined
   assert.ok(callRecord?.body.kind === "output")
   if (callRecord.body.kind === "output") assert.equal(callsOf(callRecord.body.completion).length, 1)
+  const childTerminal = resume.parents.find((p) => p !== callRecord.id && tape.read(p)?.body.kind === "output") as Hash
+  const childBody = tape.read(childTerminal)!.body as { tag: Hash; frame?: Hash }
+  assert.equal(childBody.tag, genesis.tag) // CALL keeps the tag — no new process
+  assert.equal(childBody.frame, callRecord.id) // the frame tells the callee's records apart
+  assert.equal(last.body.frame, undefined) // and the caller is back at the top
   assert.equal(idOf({ parents: resume.parents, body: resume.body, provenance: resume.provenance }), resume.id)
 })

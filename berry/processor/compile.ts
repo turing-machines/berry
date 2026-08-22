@@ -73,25 +73,27 @@ const messageOf = (block: Block, read: BlockReader): Message | undefined => {
   return undefined // data, bytes, unknown kinds: reachable by handle, never a message
 }
 
-/** The system text of a computation: the content of the block its tag
- * names — the genesis block's text, or, for a child of a closed call, the
- * `system` the call asked for (CallPolicy: the program rides the call
- * record). */
-const systemOf = (tagBlock: Block | undefined, read: BlockReader): string => {
-  if (tagBlock === undefined) return ""
-  if (tagBlock.body.kind === "output") {
-    const call = callsOf(tagBlock.body.completion)[0]
-    const asked = call !== undefined && typeof call.args === "object" && call.args !== null && !Array.isArray(call.args) ? (call.args as { readonly system?: unknown }).system : undefined
-    if (typeof asked === "string") return asked
+/** The system text of a computation: under a frame, the `system` the call
+ * asked for (CallPolicy: the program rides the call record); at the top,
+ * the content of the block the tag names — the genesis block's text. */
+const systemOf = (registers: Registers, read: BlockReader): string => {
+  if (registers.frame !== undefined) {
+    const frame = read(registers.frame)
+    if (frame?.body.kind === "output") {
+      const call = callsOf(frame.body.completion)[0]
+      const asked = call !== undefined && typeof call.args === "object" && call.args !== null && !Array.isArray(call.args) ? (call.args as { readonly system?: unknown }).system : undefined
+      if (typeof asked === "string") return asked
+    }
   }
-  return textOf(contentOfBody(tagBlock.body), read, false)
+  const tagBlock = read(registers.tag)
+  return tagBlock === undefined ? "" : textOf(contentOfBody(tagBlock.body), read, false)
 }
 
 const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: readonly Message[]): number =>
   system.length + JSON.stringify(tools).length + JSON.stringify(messages).length
 
 export const compile = (read: BlockReader, registers: Registers, tools: readonly ToolDefinition[], policy: CompilePolicy, limits: Limits): Context => {
-  const system = systemOf(read(registers.tag), read)
+  const system = systemOf(registers, read)
   const records = range(read, [registers.base], [registers.head])
   const visible = new Set<Hash>(namesOf(registers))
   for (const block of records) {
