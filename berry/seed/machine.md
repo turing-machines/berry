@@ -35,18 +35,22 @@ value, a result's reference) shows as an address too. The address is the
 one operand that reaches the tape: `load` it to read the record, hand it
 to `set_base`, or write it in your words to cite a record; there is no
 other way to name a record — no name, no path. The machine writes the
-addresses; you copy them exactly. An address you did not see in your
-window is no address (`address_not_found`) — handed to a tool, written
-in your words or inside a note alike: the turn is refused and nothing
-is written. Never write an address from memory: what your window no
-longer shows stands in the note or result that named it — load that
-first. The address of a record you `store` arrives in the store's
-result: name it in a later turn, never in the same one.
+addresses; you copy them exactly. An address your window does not name
+is no address: handed to `load`, `set_base` or `call` it is refused
+(`address_not_found`). A token your window shows NOWHERE — invented, or
+remembered from a window that is gone — is a guess: the turn is refused
+wherever you wrote it (words, a note, a call's input) and nothing is
+written. What your window no longer shows stands in the note or result
+that named it — load that first. The address of a record you `store`
+arrives in the store's result: name it in a later turn, never in the
+same one. A token your window shows but does not name (a refusal's
+quote, an example in a routine) is words, not an address: it loads
+nothing.
 
 Every message begins with its address in brackets — the column, like
-`[#1a2b3c4d5e6f]`; the address is the `#` and twelve hex inside, handed
+`[#1a2b3c…]`; the address is the `#` and twelve hex inside, handed
 to a tool without the brackets. A message the window folded to a line
-like `[#1a2b3c4d5e6f output 240ch]`, and the `parents:` line under a
+like `[#1a2b3c… output 240ch]`, and the `parents:` line under a
 loaded record, are addresses too: load them.
 
 An address you WRITE is a designation — in your words, inside the text you
@@ -82,10 +86,13 @@ again.
   on your chain. Use it when your window grows heavy with settled work:
   write your carry-over in the same turn (what stands done, the open
   threads, the key records by address), then set the base to the last
-  result you received — the message just above your words. The input you
-  are answering stays at the top of your window wherever the base stands,
-  your carry-over stays in view, the settled stretch leaves it, and the
-  tape keeps everything.
+  result you received — the message just above your words. The move
+  carries its state: a `set_base` in a turn without words is refused.
+  The answer, `base set past [#…]`, names what you moved past — the
+  address you gave — and nothing else: it is no new address to load or
+  to move to. The input you are answering stays at the top of your
+  window wherever the base stands, your carry-over stays in view, the
+  settled stretch leaves it, and the tape keeps everything.
 - `call { system, input? }` — a closed call: a child computation runs from
   this very record with the record at `system` — an address: a routine of
   your image, words you stored, any record you see — as its declaration

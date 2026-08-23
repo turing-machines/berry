@@ -168,28 +168,30 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
   const outputs: Completion[] = [
     use("bad tool", { tool: "nope", args: {} }),
     use("bad address", { tool: "load", args: { address: "#000000000000" } }),
-    use("a note with a forged name", { tool: "store", args: { text: "queue:\nitem-01 #000000000001" } }),
+    use("a note with an invented name", { tool: "store", args: { text: "queue:\nitem-01 #000000000001" } }),
+    use("the refused address again", { tool: "load", args: { address: "#000000000000" } }), // the window shows it now (the trap quoted it) — a dereference of a non-name is refused all the same
     cut("cut"),
     say("recovered"),
   ]
   const { processor, model, tape } = rig((_, turn) => outputs[turn - 1] as Completion)
   const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 10 })
-  assert.equal(model.calls, 5)
+  assert.equal(model.calls, 6)
   const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
   assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
   assert.match((classes[0] as { content: string }).content, /unknown_tool/)
   assert.match((classes[1] as { content: string }).content, /address_not_found: #000000000000 names nothing/)
-  assert.match((classes[2] as { content: string }).content, /address_not_found: #000000000001 names nothing/) // the note was never stored: no record with a dead name
-  assert.match((classes[3] as { content: string }).content, /output_overflow/)
+  assert.match((classes[2] as { content: string }).content, /address_not_found: #000000000001 stands nowhere in your window — a guess/) // the note was never stored: no record with an invented name
+  assert.match((classes[3] as { content: string }).content, /address_not_found: #000000000000 names nothing/)
+  assert.match((classes[4] as { content: string }).content, /output_overflow/)
   const head = tape.read(end.head)
   assert.ok(head?.body.kind === "output" && head.body.completion.stop === "halt")
   // the raw unparseable outputs stand in the log with stop: "trap" — the turn AS SPOKEN, its calls included: the operator
   // reads what was asked, and the executor's next window shows its own call (a tool_use) beside the refusal that answers it
   const traps = processor.replay(end.head).map((r) => tape.read(r.record)).filter((b) => b?.body.kind === "output" && b.body.completion.stop === "trap")
-  assert.equal(traps.length, 4)
-  assert.deepEqual(traps.map((b) => (b?.body.kind === "output" ? callsOf(b.body.completion).map((c) => c.tool) : [])), [["nope"], ["load"], ["store"], []])
-  assert.deepEqual(traps.map((b) => b?.parents.length), [1, 2, 2, 2]) // a refused turn designates nothing: the chain and the tag (the genesis, one name at first) alone
-  assert.ok(![...reach(tape.read, end.head)].some((hash) => tape.read(hash)?.body.kind === "data" && JSON.stringify(tape.read(hash)?.body).includes("queue:"))) // the forged note was refused before it was written: the refused turn stands as spoken, no data record behind the head holds the note
+  assert.equal(traps.length, 5)
+  assert.deepEqual(traps.map((b) => (b?.body.kind === "output" ? callsOf(b.body.completion).map((c) => c.tool) : [])), [["nope"], ["load"], ["store"], ["load"], []])
+  assert.deepEqual(traps.map((b) => b?.parents.length), [1, 2, 2, 2, 2]) // a refused turn designates nothing: the chain and the tag (the genesis, one name at first) alone
+  assert.ok(![...reach(tape.read, end.head)].some((hash) => tape.read(hash)?.body.kind === "data" && JSON.stringify(tape.read(hash)?.body).includes("queue:"))) // the invented note was refused before it was written: the refused turn stands as spoken, no data record behind the head holds the note
   const asked = model.seen[2]!.messages.at(-2)
   assert.ok(asked?.role === "assistant" && asked.blocks.some((b) => b.type === "tool_use" && b.name === "load")) // the refused call stands in the window…
   assert.ok(model.seen[2]!.messages.at(-1)?.blocks[0]?.type === "tool_result") // …paired with the trap-record that answers it
@@ -444,7 +446,7 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })
 
-test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; an address-shaped token naming nothing is a forged pointer — the turn is refused (address_not_found) and stands as a trap that designates nothing", async () => {
+test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; a token the window shows nowhere is a guess — the turn is refused (address_not_found) and stands as a trap that designates nothing; a token the window shows but does not name (the refusal's own quote) is a copy — prose, admitted, no edge", async () => {
   let remembered: string | undefined // the stored record's address, as the store's pair showed it
   let pair: string | undefined // the pair's own address — the base moves here: the introducing message leaves the window, the citing output stays
   const table = (context: Context, turn: number): Completion => {
@@ -452,9 +454,9 @@ test("a visible address the executor WRITES in its words is a designation: the n
     if (turn === 2) {
       remembered = shownIn(toolText(context))
       pair = addressIn(toolText(context))
-      return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe, which I recall)`) // the window shows no #deadbeefcafe: refused
+      return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe, which I recall)`) // the window shows no #deadbeefcafe: a guess, refused
     }
-    if (turn === 3) return say(`full report: ${remembered ?? "#000000000000"}`)
+    if (turn === 3) return say(`full report: ${remembered ?? "#000000000000"} (#deadbeefcafe was a guess)`) // the refused turn and its trap show the token now: a copy, prose
     if (turn === 4) return use("forget the stretch", { tool: "set_base", args: { address: pair ?? "#000000000000" } })
     if (turn === 5) return use("read it back", { tool: "load", args: { address: remembered ?? "#000000000000" } })
     return say(lastUser(context).includes("the report") ? "kept" : "lost")
@@ -466,7 +468,7 @@ test("a visible address the executor WRITES in its words is a designation: the n
   // the forged name refused the turn: the trap names the token and teaches where addresses come from; the refused turn designates nothing
   const refusal = model.seen[2]!.messages.at(-1)?.blocks[0]
   assert.ok(refusal?.type === "tool_result" && refusal.is_error === true)
-  assert.match(refusal.content, /address_not_found: #deadbeefcafe names nothing in your window/)
+  assert.match(refusal.content, /address_not_found: #deadbeefcafe stands nowhere in your window — a guess/)
   const trap = tape.read(tape.read(cited.head)!.parents[0]!)!.parents[0]! // citing ← trap-record ← the refused output
   assert.ok(tape.read(trap)?.body.kind === "output" && (tape.read(trap)!.body as { completion: Completion }).completion.stop === "trap")
   assert.deepEqual(new Set(tape.read(trap)!.parents.slice(1)), new Set([genesis.tag])) // the chain and the tag alone: the report was NOT designated by the refused turn
@@ -474,7 +476,8 @@ test("a visible address the executor WRITES in its words is a designation: the n
   assert.ok(citing.body.kind === "output" && citing.body.completion.content.some((part) => part.kind === "block")) // the written address rides as a block part…
   const stored = citing.parents.map((p) => tape.read(p)).find((b) => b?.body.kind === "data" && b.id !== genesis.tag)
   assert.ok(stored?.body.kind === "data" && stored.body.content[0]?.kind === "text" && stored.body.content[0].text === "the report") // …and the named record is a parent
-  assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report
+  assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report — nothing for the quoted #deadbeefcafe
+  assert.match((citing.body as { completion: Completion }).completion.content.map((part) => (part.kind === "text" ? part.text : "")).join(""), /#deadbeefcafe was a guess/) // the quote stands in the words
   const second = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "go on" }], tag: genesis.tag }, "world", cited.head))
   const end = await processor.run({ ...cited, head: second }, { handlers: {}, budget: 12 })
   assert.notEqual(end.base, genesis.base) // the base moved past the store's pair…
@@ -662,14 +665,16 @@ test("the base is a cursor into the chain and a RATCHET, and every visible addre
     if (turn === 5) return use("further", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // the last result: forward
     if (turn === 6) return use("back", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input stands pinned, visible — and before the base: refused
     if (turn === 7) return use("a name of no place here", { tool: "set_base", args: { address: /"tools":"(#[0-9a-f]{12})"/.exec(context.system)?.[1] ?? "#000000000000" } }) // the declarations: visible (the system text names it), named by no message of the window — no position
+    if (turn === 8) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // a mute move: refused — the move carries its state in its words
     return say("done")
   }
   const { processor, tape, model } = rig(table)
   const genesis = processor.genesis(sys("sys"))
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
-  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 14 })
+  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 16 })
   const pairHash = model.seen[1]!.addresses.get(pair as string) as Hash
-  assert.match(toolText(model.seen[2] as Context), /base set/) // the value's address moved the cursor…
+  assert.match(toolText(model.seen[2] as Context), new RegExp(`base set past \\[${stored} data`)) // the answer names what the executor named — the value, in its own terms — never the chain position
+  assert.doesNotMatch(toolText(model.seen[2] as Context), new RegExp(`${pair}`)) // the position is the register, not the answer
   assert.equal(processor.restore(processor.replay(end.head)[2]!.record).base, pairHash) // …to the pair that answered the store: the value's place on the chain
   assert.equal(processor.replay(end.head)[2]!.context.messages[0]!.role, "user") // the input, pinned, still heads the window
   assert.match(lastUser(model.seen[3] as Context), /at or before your base.*moves forward only/) // the input lies before the base now
@@ -678,6 +683,7 @@ test("the base is a cursor into the chain and a RATCHET, and every visible addre
   assert.notEqual(movedTo, pairHash) // turn 5 moved forward onto the last result…
   assert.match(lastUser(model.seen[6] as Context), /at or before your base/) // …turn 6's move back onto the pinned input was refused…
   assert.match(lastUser(model.seen[7] as Context), /has no place on your chain in this window/) // …and a visible name no message of the window names has no position here
+  assert.match(lastUser(model.seen[8] as Context), /set_base with no words: the move carries your state/) // a mute move is refused
   assert.equal(end.base, movedTo) // the base stands where the forward move left it
   // the turn-2 output designated the stored value in its words: the edge stands on the record, but the window renders the words alone
   const cited = tape.read(processor.replay(end.head)[1]!.record)!
@@ -687,13 +693,13 @@ test("the base is a cursor into the chain and a RATCHET, and every visible addre
   assert.doesNotMatch((shown.blocks[0] as { text: string }).text, /\[#[0-9a-f]{12} data/) // no collapsed line for the designated name
 })
 
-test("THE ARGUMENT STANDS — the input the run answers heads the window wherever the base stands: once the base moves past it (even with empty words, the live failure) it is the first message, the settled stretch is gone, it never collapses, and a second run's input replaces it; a child under a frame sees its own argument (the call's input) first, never the caller's", async () => {
+test("THE ARGUMENT STANDS — the input the run answers heads the window wherever the base stands: once the base moves past it (the live failure: a move that carried no word of it) it is the first message, the settled stretch is gone, it never collapses, and a second run's input replaces it; a child under a frame sees its own argument (the call's input) first, never the caller's", async () => {
   const firstUser = (context: Context): string => context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
   const table = (context: Context, turn: number): Completion => {
     if (context.system === "child") return say(firstUser(context).includes("find the agents") ? "saw the caller's input" : `saw: ${firstUser(context)}`)
     if (turn === 1) return use("working", { tool: "echo", args: { text: "one" } })
-    if (turn === 2) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // mute move past the input
-    if (turn === 3) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // and again: the argument is pinned, not carried
+    if (turn === 2) return use("moving past the input", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // a move past the input (the live failure: the input gone with it)
+    if (turn === 3) return use("and again", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // and again: the argument is pinned, not carried
     if (turn === 4) return use("", { tool: "store", args: { text: "child" } }) // the child's declaration, a record
     if (turn === 5) return use("", { tool: "call", args: { system: addressIn(toolText(context)) ?? "#000000000000", input: "the child's own task" } })
     if (turn === 7) return say(firstUser(context).includes("find the agents") ? "kept" : "lost")

@@ -1,6 +1,8 @@
 import type { TracePage, WireContent } from "../../../server/wire.ts"
 import { callsOf } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
+import type { AddressPiece } from "./address.ts"
+import { piecesOf } from "./address.ts"
 import { recordOf } from "./record.ts"
 
 /**
@@ -13,10 +15,9 @@ import { recordOf } from "./record.ts"
  * message put it — the markdown law: an image renders IN the flow, at
  * the place its reference stood, never detached beside the text. */
 export type BubbleSegment =
-  | Readonly<{ kind: "text"; text: string }>
   | (Readonly<{ kind: "media" }> & MediaRef)
-  /** A bracketed notation with a canonical typed target. */
-  | Readonly<{ kind: "address"; address: string; notation: string }>
+  /** words, or an address notation with a canonical typed target (address.ts: the glass's one reader) */
+  | AddressPiece
 
 /** Every item carries the context it ran under — the view filter's key
  * (the spawn call's address, or "base"), folded from the page's
@@ -103,38 +104,19 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha25
  * names the stored file the /file endpoint serves as it is now (a live
  * model wrote ![frame](disk/workspace/frame_01.png) and the paths
  * were true — the mechanism grew onto the prior's road). */
-/** The address notations the model writes: the window's HANDLE `#<12 hex>`
- * (the machine's own spelling of a visible record), the bracketed short
- * address of the earlier vocabulary, and a full `sha256:` address. Any of
- * them draws as a link when a typed part of the same record names the
- * target — the edge is the promise, the notation only points. */
-const BRACKETED_ADDRESS = /\[((?:sha256:)?[0-9a-fA-F]{8,64})\]|#([0-9a-f]{12}(?:[0-9a-f]{52})?)\b/g
+/** The address notations the model writes are read by the glass's one
+ * reader (address.ts): any of them draws as a link when a typed part of
+ * the same record names the target — the edge is the promise, the
+ * notation only points. The column echo at a message's start is the
+ * window's own notation copied back and leaves the words. */
 const ADDRESS_COLUMN_ECHO = /^\[#?[0-9a-fA-F]{12}\](?:\r?\n|[ \t])?/
 const withoutAddressColumnEcho = (text: string): string => text.replace(ADDRESS_COLUMN_ECHO, "")
-
-const targetOfNotation = (notation: string, typedTargets: readonly string[]): string | undefined => {
-  const digest = notation.replace(/^sha256:/i, "").toLowerCase()
-  const matches = typedTargets.filter((address) => address.replace(/^sha256:/, "").toLowerCase().startsWith(digest))
-  return matches.length === 1 ? matches[0] : undefined
-}
 
 const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTargets: readonly string[]): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const pushText = (piece: string): void => {
     const held = piece.replace(/^\n+|\n+$/g, "")
-    if (held === "") return
-    let at = 0
-    for (const match of held.matchAll(BRACKETED_ADDRESS)) {
-      const before = held.slice(at, match.index)
-      const written = ((match[1] ?? match[2]) as string).toLowerCase()
-      const address = targetOfNotation(written, typedTargets)
-      if (address === undefined) continue
-      if (before !== "") out.push({ kind: "text", text: before })
-      out.push({ kind: "address", address, notation: match[1] === undefined ? `#${written}` : written })
-      at = match.index + match[0].length
-    }
-    const tail = held.slice(at)
-    if (tail !== "") out.push({ kind: "text", text: tail })
+    if (held !== "") out.push(...piecesOf(held, typedTargets))
   }
   const normalized = withoutAddressColumnEcho(text)
   let at = 0

@@ -1,6 +1,8 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
+import type { AddressPiece } from "./address.ts"
+import { Pieces } from "./address-link.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Gallery, entriesOf } from "./attachments.tsx"
 import type { FeedItem } from "./feed.ts"
@@ -113,8 +115,8 @@ export const FeedRow = ({
       </View>
     )
   }
-  // One flow group preserves the position of text and bracketed addresses.
-  const groups: (Readonly<{ kind: "flow"; parts: (Readonly<{ kind: "text"; text: string }> | Readonly<{ kind: "address"; address: string; notation: string }>)[] }> | Readonly<{ kind: "media"; refs: MediaRef[] }>)[] = []
+  // One flow group preserves the position of text and addresses.
+  const groups: (Readonly<{ kind: "flow"; parts: AddressPiece[] }> | Readonly<{ kind: "media"; refs: MediaRef[] }>)[] = []
   for (const segment of item.segments) {
     const last = groups[groups.length - 1]
     if (segment.kind === "media") {
@@ -130,19 +132,7 @@ export const FeedRow = ({
         if (group.kind === "flow") {
           return (
             <Text key={at} style={styles.assistantText}>
-              {group.parts.map((part, inner) =>
-                part.kind === "text" ? (
-                  part.text
-                ) : (
-                  <Text
-                    key={inner}
-                    style={styles.addressLink}
-                    {...(onOpenRecord === undefined ? {} : { onPress: () => onOpenRecord(part.address), accessibilityRole: "link" as const })}
-                  >
-                    {part.notation.startsWith("#") ? part.notation : `[${part.notation.replace(/^sha256:/, "")}]`}
-                  </Text>
-                ),
-              )}
+              <Pieces pieces={group.parts} {...(onOpenRecord === undefined ? {} : { onOpen: onOpenRecord })} />
             </Text>
           )
         }
@@ -171,7 +161,6 @@ const styles = StyleSheet.create({
   },
   bubbleUserText: { color: color.accentGroundInk, fontSize: 15, lineHeight: 21 },
   assistantText: { color: color.ink, fontSize: 15, lineHeight: 21 },
-  addressLink: { color: color.accent, fontFamily: font.mono, fontSize: 13 },
   warn: { color: color.warn, fontSize: 11 },
   card: {
     borderWidth: 1,

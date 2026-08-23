@@ -3,6 +3,7 @@ import { useMemo } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
+import { spell } from "./address.ts"
 import { ContextPane } from "./context-pane.tsx"
 import { RecordPane } from "./record-pane.tsx"
 import { SightPanel } from "./sight-panel.tsx"
@@ -30,6 +31,10 @@ export const AuxDock = ({
   onContext,
   onMedia,
   onOpenRecord,
+  canBack,
+  canForward,
+  onBack,
+  onForward,
 }: {
   content: PaneJson
   machine: MachineHandle
@@ -46,6 +51,11 @@ export const AuxDock = ({
   onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
   /** Open an address target in the record pane. */
   onOpenRecord?: (address: string) => void
+  /** the browser's two moves over the dock's pages (ui-state: the history) */
+  canBack?: boolean
+  canForward?: boolean
+  onBack?: () => void
+  onForward?: () => void
 }) => {
   const entries = useMemo(
     () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, machine.api.payloadUrl) : []),
@@ -56,12 +66,20 @@ export const AuxDock = ({
   return (
     <View style={styles.pane}>
       <View style={styles.header}>
+        <View style={styles.nav}>
+          <Pressable role="button" accessibilityLabel="back" disabled={canBack !== true} style={styles.action} onPress={onBack} hitSlop={6}>
+            <Ionicons name="chevron-back" size={16} color={canBack === true ? color.inkSecondary : color.border} />
+          </Pressable>
+          <Pressable role="button" accessibilityLabel="forward" disabled={canForward !== true} style={styles.action} onPress={onForward} hitSlop={6}>
+            <Ionicons name="chevron-forward" size={16} color={canForward === true ? color.inkSecondary : color.border} />
+          </Pressable>
+        </View>
         <View style={styles.titleBlock}>
           <Text style={styles.title} numberOfLines={1}>
             {content.kind === "sight" || content.kind === "context"
               ? content.label
               : content.kind === "record"
-                ? `[${content.address.replace("sha256:", "").slice(0, 12)}]`
+                ? spell(content.address)
                 : entry === undefined
                   ? "state"
                   : entry.name}
@@ -123,6 +141,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: color.border,
   },
+  nav: { flexDirection: "row", alignItems: "center", marginLeft: -6 },
   titleBlock: { flex: 1, gap: 1 },
   title: { fontSize: 14, fontWeight: "600", color: color.ink },
   meta: { fontSize: 11, color: color.inkMuted },

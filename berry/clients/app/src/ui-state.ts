@@ -36,11 +36,20 @@ export type PaneJson =
    * Abbreviations are tape-local display policy and never durable UI state. */
   | Readonly<{ kind: "record"; address: string }>
 
+/** THE DOCK'S HISTORY, the browser's law: every content that takes the
+ * slot is a page; opening pushes the standing page behind, back and
+ * forward walk the stack — a reader follows addresses as links through
+ * the records and returns the way it came. Bounded; the fold (✕) and a
+ * rebound line drop it with the pane. */
+export type PaneHistory = Readonly<{ back: readonly PaneJson[]; forward: readonly PaneJson[] }>
+
 export type UiState = Readonly<{
   /** The aux dock (trailing side). */
   aux: DockUiState
   /** The dock's standing pane; null means the slot is empty. */
   pane: PaneJson | null
+  /** The pages behind and ahead of the standing pane. */
+  history: PaneHistory
   /** The appearance: follow the system, or pin one color scheme. */
   theme: "system" | "light" | "dark"
   /** The machine's endpoint this client speaks to; "" means the default. */
@@ -58,9 +67,15 @@ export type UiState = Readonly<{
 export const DOCK_MIN_WIDTH = 280
 export const DOCK_MAX_WIDTH = 3840
 
+/** How many pages the dock remembers behind the standing one. */
+export const HISTORY_CAP = 64
+
+const NO_HISTORY: PaneHistory = { back: [], forward: [] }
+
 export const DEFAULT_UI_STATE: UiState = {
   aux: { open: false, width: 400 },
   pane: null,
+  history: NO_HISTORY,
   theme: "system",
   server: "",
   machineId: "",
@@ -78,8 +93,38 @@ export const rebindMachine = (state: UiState, machineId: string): UiState => (ma
  * the content whole, never hides it (a zero-sized living element keeps
  * its video playing). The ✕, ⌘J, the header buttons and a rebound line
  * all move the slot through here. */
-export const withPane = (state: UiState, pane: PaneJson): UiState => ({ ...state, pane, aux: { ...state.aux, open: true } })
-export const withoutPane = (state: UiState): UiState => ({ ...state, pane: null, aux: { ...state.aux, open: false } })
+export const withPane = (state: UiState, pane: PaneJson): UiState => {
+  const standing = state.aux.open ? state.pane : null
+  if (standing !== null && samePane(standing, pane)) return { ...state, pane, aux: { ...state.aux, open: true } } // the same page again is no move
+  const back = standing === null ? state.history.back : [...state.history.back, standing].slice(-HISTORY_CAP)
+  return { ...state, pane, aux: { ...state.aux, open: true }, history: { back, forward: [] } }
+}
+export const withoutPane = (state: UiState): UiState => ({ ...state, pane: null, aux: { ...state.aux, open: false }, history: NO_HISTORY })
+
+/** Back and forward — the browser's two moves over the dock's pages: the standing page steps onto the other stack, the
+ * nearest page of the walked stack takes the slot; nothing to walk to is no move. */
+export const backPane = (state: UiState): UiState => {
+  const target = state.history.back.at(-1)
+  if (target === undefined) return state
+  return {
+    ...state,
+    pane: target,
+    aux: { ...state.aux, open: true },
+    history: { back: state.history.back.slice(0, -1), forward: state.pane === null ? state.history.forward : [state.pane, ...state.history.forward].slice(0, HISTORY_CAP) },
+  }
+}
+export const forwardPane = (state: UiState): UiState => {
+  const target = state.history.forward[0]
+  if (target === undefined) return state
+  return {
+    ...state,
+    pane: target,
+    aux: { ...state.aux, open: true },
+    history: { back: state.pane === null ? state.history.back : [...state.history.back, state.pane].slice(-HISTORY_CAP), forward: state.history.forward.slice(1) },
+  }
+}
+
+const samePane = (a: PaneJson, b: PaneJson): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 const readPane = (raw: unknown): PaneJson | null => {
   const value = recordOf(raw)
@@ -116,6 +161,13 @@ const readPane = (raw: unknown): PaneJson | null => {
   return { kind: "media", refs, index: typeof index === "number" ? Math.min(Math.max(0, Math.round(index)), refs.length - 1) : 0 }
 }
 
+const readHistory = (raw: unknown): PaneHistory => {
+  const value = recordOf(raw)
+  if (value === undefined) return NO_HISTORY
+  const pages = (held: unknown): readonly PaneJson[] => (Array.isArray(held) ? held.flatMap((item) => readPane(item) ?? []) : [])
+  return { back: pages(value["back"]).slice(-HISTORY_CAP), forward: pages(value["forward"]).slice(0, HISTORY_CAP) }
+}
+
 const readDock = (raw: unknown, fallback: DockUiState): DockUiState => {
   const value = recordOf(raw)
   if (value === undefined) return fallback
@@ -139,6 +191,7 @@ export const readUiState = (text: string | null): UiState => {
   return {
     aux: readDock(parsed["aux"], DEFAULT_UI_STATE.aux),
     pane: readPane(parsed["pane"]),
+    history: readHistory(parsed["history"]),
     theme: parsed["theme"] === "light" || parsed["theme"] === "dark" ? parsed["theme"] : DEFAULT_UI_STATE.theme,
     server: typeof parsed["server"] === "string" ? parsed["server"] : DEFAULT_UI_STATE.server,
     machineId: typeof parsed["machineId"] === "string" ? parsed["machineId"] : DEFAULT_UI_STATE.machineId,

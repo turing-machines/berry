@@ -4,7 +4,8 @@ Follow these steps when your window grows heavy with settled work, or
 when the operator asks for a compaction.
 
 1. Write the carry-over IN THE SAME TURN as the `set_base` call — the
-   turn's words stay in your fresh window; a mute cut loses the thread.
+   turn's words stay in your fresh window; a mute cut loses the thread
+   (the machine refuses a `set_base` without words).
 2. The carry-over is an INDEX PAGE, never a retelling:
    - what stands done (what was asked stays at the top of your window);
    - the open threads, each with its next step;

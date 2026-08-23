@@ -10,7 +10,7 @@ window small.
    record of its own — in one turn, all of them — then, in the NEXT turn,
    `store` the QUEUE — a note with one line per item, the name and the
    address exactly as the store's results wrote them:
-   `item-01 #1a2b3c4d5e6f` / `item-02 #2b3c4d5e6f7a` — its address is
+   `item-01 #…` / `item-02 #…` (a real address on every line) — its address is
    your queue. A record's address arrives in the store's result, never
    before: a queue written in the same turn as its items can only guess
    the addresses, and a note that names an address your window does not
@@ -51,10 +51,8 @@ the next act ("fixing", "now I will…") and stop — make the call in the
 same turn; words alone are for the finished work.
 
 If the machine restarts mid-work, your last words name the queue and the
-results: `load` them and continue from the next name. If your window
-shows the task but no state line — a move made without one — your state
-is on the tape, not lost: `load` the address the `base set` line names
-and the records it shows, find the queue and the results, and continue
-from the next name; never start the work over. A state note you `store`
-(queue, results, what stands done, by address) is a save-point: load it
-and every address it names is in your window again.
+results: `load` them and continue from the next name; never start the
+work over. A state note you `store` (queue, results, what stands done,
+by address) is a save-point: load it and every address it names is in
+your window again. The `base set past [#…]` line under your move names
+what you moved past — not a new address to load or to move to.

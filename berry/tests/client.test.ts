@@ -4,7 +4,8 @@ import type { TracePage, WireBlock } from "../server/wire.ts"
 import { pump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
 import { activityLabel, activityOf, transientOf } from "../clients/app/src/activity.ts"
-import { readUiState } from "../clients/app/src/ui-state.ts"
+import { backPane, DEFAULT_UI_STATE, forwardPane, readUiState, withPane, withoutPane, writeUiState } from "../clients/app/src/ui-state.ts"
+import { piecesOf, spell } from "../clients/app/src/address.ts"
 
 /**
  * The client's pure folds, pinned from outside the client: the pump —
@@ -401,4 +402,50 @@ test("the activity hears a call forming: after the words the ghost stands and th
   const cut = transientOf(transient, { kind: "abort", turn })
   assert.deepEqual(cut, { turn, started: false, text: "", reasoning: 0 }) // the cut withdraws words and call alike, keeps the turn
   assert.deepEqual(activityOf(page, cut), { kind: "idle" })
+})
+
+test("the glass's one address reader: every notation the model writes — the handle, the bracketed short address, a full sha256, the markdown link over any of them — cuts to the same link when a typed edge answers it; a markdown label that is words stays the label, one that is the address itself gives way to the spelling; an unanswered notation stays prose", () => {
+  const target = `sha256:95309513c949${"a".repeat(52)}`
+  const other = `sha256:e535508932d6${"b".repeat(52)}`
+  assert.equal(spell(target), "#95309513c949")
+  assert.deepEqual(piecesOf("see #95309513c949 and [95309513C949] and [#95309513c949]", [target]), [
+    { kind: "text", text: "see " },
+    { kind: "address", address: target, notation: "95309513c949" },
+    { kind: "text", text: " and " },
+    { kind: "address", address: target, notation: "95309513c949" },
+    { kind: "text", text: " and " },
+    { kind: "address", address: target, notation: "95309513c949" },
+  ])
+  // the markdown link a live model wrote: [#addr](#addr) is one link, not brackets around two
+  assert.deepEqual(piecesOf("> Source: [#95309513c949](#95309513c949)", [target]), [
+    { kind: "text", text: "> Source: " },
+    { kind: "address", address: target, notation: "95309513c949" },
+  ])
+  assert.deepEqual(piecesOf(`[the report](${target})`, [target]), [{ kind: "address", address: target, notation: target.slice(7), label: "the report" }])
+  assert.deepEqual(piecesOf("not mine #e535508932d6", [target]), [{ kind: "text", text: "not mine #e535508932d6" }]) // no edge answers: prose
+  assert.deepEqual(piecesOf("two: #95309513c949 #e535508932d6", [target, other]).filter((p) => p.kind === "address").length, 2)
+})
+
+test("the dock walks its pages like a browser: opening pushes the standing page behind, back and forward step through them, the same page again is no move, a new page after a step back drops the pages ahead, the fold drops the history, and the arrangement round-trips through the store", () => {
+  const a = { kind: "record" as const, address: `sha256:${"1".repeat(64)}` }
+  const b = { kind: "record" as const, address: `sha256:${"2".repeat(64)}` }
+  const c = { kind: "record" as const, address: `sha256:${"3".repeat(64)}` }
+  let state = withPane(DEFAULT_UI_STATE, { kind: "state" })
+  assert.deepEqual(state.history, { back: [], forward: [] }) // the slot was empty: nothing behind
+  state = withPane(state, a)
+  state = withPane(state, b)
+  assert.deepEqual(state.history.back, [{ kind: "state" }, a])
+  assert.deepEqual(withPane(state, b), state) // the same page again is no move
+  state = backPane(state)
+  assert.deepEqual([state.pane, state.history.back, state.history.forward], [a, [{ kind: "state" }], [b]])
+  state = backPane(state)
+  assert.deepEqual([state.pane, state.history.back, state.history.forward], [{ kind: "state" }, [], [a, b]])
+  assert.deepEqual(backPane(state), state) // nothing behind: no move
+  state = forwardPane(state)
+  assert.deepEqual([state.pane, state.history.forward], [a, [b]])
+  state = withPane(state, c) // a new page after a step back: the pages ahead drop
+  assert.deepEqual([state.pane, state.history.back, state.history.forward], [c, [{ kind: "state" }, a], []])
+  assert.deepEqual(readUiState(writeUiState(state)).history, state.history) // the arrangement round-trips
+  assert.deepEqual(withoutPane(state).history, { back: [], forward: [] }) // the fold drops it
+  assert.deepEqual(readUiState(JSON.stringify({ v: 1, pane: a, history: { back: [{ kind: "record", address: "short" }, b], forward: "garbage" } })).history, { back: [b], forward: [] }) // the tolerant reader
 })

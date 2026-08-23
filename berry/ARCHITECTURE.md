@@ -104,11 +104,18 @@ is spelled by the step's table (`processor/address.ts`).
 **The visible set** (Miller's lemma): the executor may write only the
 addresses rendered in its window, delivered to it (a load's target's
 names, a call's value), the names the system text renders, and the
-registers' own; any other token is a preimage guess and is refused
-(`address_not_found`) without a lookup — wherever the executor writes it,
-an operand or an address inside its words or a note's text (one scanner,
-`designatedIn`), and the turn is refused before anything is written, so
-no note with a dead name ever stands. An operand that is one bracketed
+registers' own; an operand that IS an address dereferences — it names a
+record of the table or the call is refused (`address_not_found`) without
+a lookup (forced: the visible-set law). THE COPY LAW (chosen, G3 read
+literally): the window is the executor's one source of tokens — a token it
+writes that the window shows nowhere (invented, or recalled from a window
+that is gone) is a preimage guess, and the turn is refused before anything
+is written, wherever the token stood (words, a note's text, a call's
+input — one scanner, `designatedIn`), so no note with an invented name
+ever stands; a token the window shows but does not name (a routine's
+example, a refusal's quote, a dead name inside a loaded note) is a copy —
+prose that names nothing, admitted, so the executor can speak of what it
+sees (`Context.shown`). An operand that is one bracketed
 address — the column copied whole — reads as the address it shows (the
 one reader of the operand's notation, `processor/parse.ts`); a bracketed
 token inside prose that names nothing visible is the column's echo and
@@ -190,7 +197,15 @@ registers' closure into at most W characters:
   window names has no position and is refused. THE CURSOR IS A RATCHET — a
   position at or before the base is refused; what was moved past is read
   by address, never by moving back (the Lag window of the research:
-  deleted at the left, appended at the right).
+  deleted at the left, appended at the right). THE MOVE CARRIES ITS
+  STATE — between steps the executor holds nothing, so the moving turn's
+  words are the one carrier of the state it brings across (the state
+  line); a `set_base` in a turn without words is refused like the empty
+  turn. THE ANSWER NAMES WHAT THE EXECUTOR NAMED — `base set past [#…]`
+  with the operand as its edge, never the chain position (a record behind
+  the window's edge, in the machine's terms — a live model read it as
+  "the address of a result" and went looking for it); the position is the
+  base register, carried by the next record's own `base` field.
 - `call { system, input?, tools? }` — THE CLOSED CALL IS AN ACTIVATION
   RECORD: the call record is the child's head, base and frame under the
   caller's own tag (a subroutine, not a process); `system` is an ADDRESS

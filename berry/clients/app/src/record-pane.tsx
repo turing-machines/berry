@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react"
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WireDraft } from "../../../server/wire.ts"
+import { piecesOf } from "./address.ts"
+import { AddressLink, Pieces } from "./address-link.tsx"
 import { FaultError } from "./api.ts"
 import type { MachineHandle } from "./use-machine.ts"
 import { color, font } from "./theme.ts"
 
 /** The record pane resolves an address, reads its closure, and renders the
- * root record. Typed block parts open their target records. */
+ * root record — a page of the tape the reader walks like a wiki: every
+ * address the record writes (in its words, inside its json) is a link
+ * where it stands, resolved against the record's own typed edges (the
+ * designation law: a written address rides the record as a block part);
+ * the edges no words name — a pair's pointer, a tree's children when the
+ * json spells them raw — stand under the text as links of their own. The
+ * dock's history walks back and forward over the pages. */
 export const RecordPane = ({ machine, address, onOpenRecord }: { machine: MachineHandle; address: string; onOpenRecord: (address: string) => void }) => {
   const [root, setRoot] = useState<WireDraft>()
   const [errorMessage, setErrorMessage] = useState<string>()
@@ -50,6 +58,21 @@ export const RecordPane = ({ machine, address, onOpenRecord }: { machine: Machin
   const caption =
     body.kind === "output" ? `output · ${body.completion.stop} · ${root.provenance}` : `${body.kind} · ${root.provenance}`
   const parts = body.kind === "output" ? body.completion.content : body.kind === "bytes" ? [] : body.content
+  // the record's typed edges: the targets its notations may point at
+  const edges = [...new Set(parts.flatMap((part) => (part.kind === "block" ? [part.block] : [])))]
+  const cited = new Set<string>()
+  const rendered = parts.flatMap((part, at) => {
+    if (part.kind === "block") return []
+    const text = part.kind === "text" ? part.text : JSON.stringify(part.value, null, 1)
+    const pieces = piecesOf(text, edges)
+    for (const piece of pieces) if (piece.kind === "address") cited.add(piece.address)
+    return [
+      <Text key={at} style={part.kind === "text" ? styles.body : styles.json}>
+        <Pieces pieces={pieces} onOpen={onOpenRecord} />
+      </Text>,
+    ]
+  })
+  const uncited = edges.filter((edge) => !cited.has(edge))
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
       <Text style={styles.caption}>{caption}</Text>
@@ -59,21 +82,16 @@ export const RecordPane = ({ machine, address, onOpenRecord }: { machine: Machin
           {body.mediaType} · {body.size} bytes
         </Text>
       ) : (
-        parts.map((part, at) =>
-          part.kind === "text" ? (
-            <Text key={at} style={styles.body}>
-              {part.text}
+        rendered
+      )}
+      {uncited.length === 0 ? null : (
+        <View style={styles.edges}>
+          {uncited.map((edge) => (
+            <Text key={edge} style={styles.edge}>
+              → <AddressLink address={edge} onOpen={onOpenRecord} />
             </Text>
-          ) : part.kind === "json" ? (
-            <Text key={at} style={styles.json}>
-              {JSON.stringify(part.value, null, 1)}
-            </Text>
-          ) : (
-            <Pressable key={at} accessibilityRole="link" onPress={() => onOpenRecord(part.block)}>
-              <Text style={styles.addressLink}>[{part.block.replace("sha256:", "").slice(0, 12)}]</Text>
-            </Pressable>
-          ),
-        )
+          ))}
+        </View>
       )}
     </ScrollView>
   )
@@ -88,5 +106,6 @@ const styles = StyleSheet.create({
   authority: { fontSize: 10, color: color.inkMuted },
   body: { fontSize: 13, color: color.ink, lineHeight: 19 },
   json: { fontSize: 12, fontFamily: font.mono, color: color.inkSecondary },
-  addressLink: { fontSize: 13, fontFamily: font.mono, color: color.accent },
+  edges: { marginTop: 4, gap: 2 },
+  edge: { fontSize: 13, fontFamily: font.mono, color: color.inkMuted },
 })

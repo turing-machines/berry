@@ -33,6 +33,11 @@ export const addressOf = (hash: Hash): Address => `#${digestOf(hash).slice(0, 12
 
 export const isAddress = (text: unknown): text is Address => typeof text === "string" && /^#[0-9a-f]{12}(?:[0-9a-f]{52})?$/.test(text)
 
+/** Every address-shaped token a text shows, in order of writing — the one
+ * reader of the notation out of prose (the window's text, the executor's). */
+const ADDRESS_TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?\b/g
+export const addressTokensOf = (text: string): readonly Address[] => [...text.matchAll(ADDRESS_TOKEN)].map((match) => match[0])
+
 /** The relocation table: address ↦ name, over the visible set. */
 export type Addresses = ReadonlyMap<Address, Hash>
 

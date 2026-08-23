@@ -67,13 +67,13 @@ export const LOAD_TOOL: ToolDefinition = {
 export const STORE_TOOL: ToolDefinition = {
   name: STORE,
   description:
-    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage — and for every structure you keep: a note that names records by address (one name and its address per line — a list, a queue, a table of results; a symbol and one address — a cell of a chain) IS that structure: every address written in it is an edge, and loading the note brings every record it names back into your window. Write only addresses your window shows — a note naming an address it does not show is refused (address_not_found), never stored: the address of a record you store arrives in the store's result, so a note that names stored records is written in a later turn; to revise a note whose names left your window, load it first. To revise, store a new note; the old one stays as history.",
+    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage — and for every structure you keep: a note that names records by address (one name and its address per line — a list, a queue, a table of results; a symbol and one address — a cell of a chain) IS that structure: every address written in it is an edge, and loading the note brings every record it names back into your window. Write only addresses your window shows — a note writing a token your window shows nowhere (invented, remembered) is refused (address_not_found), never stored: the address of a record you store arrives in the store's result, so a note that names stored records is written in a later turn; to revise a note whose names left your window, load it first. To revise, store a new note; the old one stays as history.",
   parameters: { type: "object", properties: { text: { type: "string", description: "the words to store" } }, required: ["text"] },
 }
 export const SET_BASE_TOOL: ToolDefinition = {
   name: SET_BASE,
   description:
-    "Move the window's cursor forward: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. Any visible address works: a message's own (the column it begins with) moves the cursor there; a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. The cursor only advances — a place at or before it is refused. Call it to drop a finished stretch of work from view.",
+    "Move the window's cursor forward: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. Any visible address works: a message's own (the column it begins with) moves the cursor there; a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. The cursor only advances — a place at or before it is refused. The move carries your state: write, in the same turn's words, what you bring across — the state line (what stands done, what is next, the queue and the results by address) — a move without words is refused. Call it to drop a finished stretch of work from view.",
   parameters: { type: "object", properties: { address: { type: "string", description: "a visible address: #<12 hex> — a message's own, or a value a message of this window answered with" } }, required: ["address"] },
 }
 export const CALL_TOOL: ToolDefinition = {
@@ -159,6 +159,11 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           break
         }
         if (call.tool === SET_BASE) {
+          // THE MOVE CARRIES ITS STATE: between steps the executor holds nothing (E3) — what survives a move is what stands
+          // after the target, and the moving turn's own words are the one place the executor writes the state it brings
+          // across (the state line: the queue, the results, what stands done — by address); a move with no words is the
+          // empty turn of the cursor — refused as the empty turn is (D9: a silent outcome the operator cannot read)
+          if (result.parsed.content.every((part) => part.kind !== "text" || part.text.trim() === "")) throw new ProcessorException("parse_failure", "set_base with no words: the move carries your state — write the state line (what stands done, what is next, the queue and the results by address) in the same turn as the call, then move; a mute move drops your own thread")
           const named = addressArg(call, "address", result.context.addresses)
           // the base is the window's cursor INTO THE CHAIN, and any visible address has a position on it: a record of the
           // chain stands for itself, a value hanging off the chain (a stored note, a loaded record) stands where the
@@ -171,7 +176,11 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // The input the run answers stands visible wherever the base is (compile: the argument), so it is a lawful operand
           // of load and citation, and a refused target here
           if (target === registers.base || !onSpine(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
-          move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: target }])), base: target })
+          // THE ANSWER NAMES WHAT THE EXECUTOR NAMED: the pair says "base set past" and names the operand — the value or the
+          // message the executor moved past, in its own terms — never the chain position (a record behind the window's edge,
+          // in the machine's terms: a live model read `base set [#… result]` as "the address of a result" and went looking
+          // for it); the position is the base register, carried by the next record's own `base` field (registers as nodes)
+          move({ ...commit(registers, pair([{ kind: "text", text: "base set past" }, { kind: "block", block: named }])), base: target })
           continue
         }
         if (call.tool === LOAD) {
@@ -186,11 +195,12 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // APPEND of a data block under the model's hand: the value stands off the chain, the pair names it by address.
           // THE NOTE IS A SAVE-POINT: the addresses written in the stored text are its designations — typed block parts of
           // the stored record, its parents by the closure law (a tree with prose) — so a load of the note, however far
-          // the base has moved, brings every record it names back into the visible set; every name is real: parse refused
-          // the turn if the text named anything the window does not show, so no note with a dead name is ever written
+          // the base has moved, brings every record it names back into the visible set. Every edge is real and no name
+          // was invented: parse refused the turn if the text wrote a token the window shows nowhere (a token it shows
+          // but does not name is prose in the note — copied, naming nothing)
           const text = operandOf(call.args, "text")
           if (text === undefined) throw new ProcessorException("parse_failure", "store: text must be a string")
-          const named = designatedIn(text, result.context.addresses).map((block): Content[number] => ({ kind: "block", block }))
+          const named = designatedIn(text, result.context.addresses, result.context.shown).map((block): Content[number] => ({ kind: "block", block }))
           const stored = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text }, ...named] }, "model"))
           move(commit(registers, pair([{ kind: "block", block: stored }])))
           continue

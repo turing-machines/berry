@@ -14,7 +14,7 @@ import { DARK, LIGHT } from "./src/palette.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
 import { draftStore } from "./src/composer.tsx"
 import { documentOf, useKeydown } from "./src/dom.ts"
-import { DEFAULT_UI_STATE, loadUiState, rebindMachine, saveUiState, withPane, withoutPane, type PaneJson, type UiState } from "./src/ui-state.ts"
+import { DEFAULT_UI_STATE, backPane, forwardPane, loadUiState, rebindMachine, saveUiState, withPane, withoutPane, type PaneJson, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
 /**
@@ -113,9 +113,15 @@ export default function App() {
     setUi((prior) => rebindMachine(prior, machineId))
   }, [machineId, ui.machineId])
 
-  // ⌘/Ctrl+J toggles the dock, ⌘/Ctrl+, the settings (web).
+  // ⌘/Ctrl+J toggles the dock, ⌘/Ctrl+, the settings (web); Alt+←/→ walk
+  // the dock's pages — the browser's back and forward over the records.
   useKeydown(
     useCallback((event: KeyboardEvent) => {
+      if (event.altKey && !event.metaKey && !event.ctrlKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        event.preventDefault()
+        setUi(event.key === "ArrowLeft" ? backPane : forwardPane)
+        return
+      }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return
       const key = event.key.toLowerCase()
       if (key === "j") {
@@ -139,6 +145,20 @@ export default function App() {
   const stateOpen = auxOpen && pane?.kind === "state"
 
   const openDock = (content: PaneJson): void => setUi((prior) => withPane(prior, content))
+  // the browser's two moves over the dock's pages (ui-state: the history)
+  const goBack = (): void => setUi(backPane)
+  const goForward = (): void => setUi(forwardPane)
+  // a mouse's back/forward buttons walk the pages too (web)
+  useEffect(() => {
+    const doc = documentOf()
+    if (doc === undefined) return
+    const onMouse = (event: MouseEvent): void => {
+      if (event.button === 3) setUi(backPane)
+      else if (event.button === 4) setUi(forwardPane)
+    }
+    doc.addEventListener("mouseup", onMouse)
+    return () => doc.removeEventListener("mouseup", onMouse)
+  }, [])
   // one media opener for the document and the context pane alike:
   // different content takes the slot
   const mediaDock = (entries: readonly AttachmentEntry[], index: number): void =>
@@ -163,6 +183,10 @@ export default function App() {
         onContext={openContext}
         onMedia={mediaDock}
         onOpenRecord={openRecord}
+        canBack={ui.history.back.length > 0}
+        canForward={ui.history.forward.length > 0}
+        onBack={goBack}
+        onForward={goForward}
       />
     )
 

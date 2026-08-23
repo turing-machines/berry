@@ -2,7 +2,8 @@ import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
 import type { Call, Completion, Content } from "../tape/block.ts"
 import { callsOf, recordOfContent } from "../tape/block.ts"
-import type { Addresses } from "./address.ts"
+import type { Address, Addresses } from "./address.ts"
+import { addressTokensOf, isAddress } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { ProcessorException } from "./exceptions.ts"
 
@@ -26,50 +27,67 @@ import { ProcessorException } from "./exceptions.ts"
  * `store`, a child's `system`, a query): all ride the record as typed
  * block parts, so the named record is a parent (how-provenance) and stays
  * designatable after the window moves past the message that introduced
- * it. AN ADDRESS THE EXECUTOR WRITES NAMES A VISIBLE RECORD, wherever it
- * writes it — the window is its one source of addresses (G3: never a
- * guess, never a recollection), so an address-shaped token the table lacks
- * is a forged pointer, and the turn is refused (address_not_found) before
- * it stands: a note that named it would carry a dead name forever, and the
- * executor's next turn would follow it. One scanner, one gate, for an
- * operand that IS an address and for the address inside any text alike.
+ * it. THE VISIBLE-SET LAW (forced, G3): an operand that IS an address is
+ * a dereference — it names a record of the table or the call is refused
+ * (address_not_found), the tape never consulted; an edge is only ever a
+ * visible name. THE COPY LAW (chosen, D9, G3 read literally): the window
+ * is the executor's one source of tokens — a token it writes that the
+ * window shows nowhere is a preimage guess (an invented pointer, a name
+ * recalled from a window that is gone) and the turn is refused before
+ * anything is written, so no note with an invented name ever stands; a
+ * token the window shows but does not name (a routine's example, a
+ * refusal's quote, a dead name in a loaded note) is a COPY — prose that
+ * names nothing, admitted, so the executor can speak of what it sees.
  */
 export type Parsed = Readonly<{ content: Content; calls: readonly Call[]; refs: readonly Hash[] }>
 
-/** An address outside the table: address not found — the address said
- * literally (the tape is never consulted for a guess, G3) and where
- * addresses come from: the window, and the notes and results it shows. */
+/** A dereference of a name outside the table: address not found — the address said literally (the tape is never consulted
+ * for a guess, G3) and where names come from. */
 const unwritten = (value: string): ProcessorException =>
-  new ProcessorException(
-    "address_not_found",
-    `${value} names nothing in your window — an address is copied from the window, never guessed or recalled: a store's address arrives in its result (name stored records in a later turn), and a name your window no longer shows stands in the note or result that named it — load that first`,
-  )
+  new ProcessorException("address_not_found", `${value} names nothing in your window — an address is copied from a message's column, a result or a loaded note; a name your window no longer shows stands in the note or result that named it — load that first`)
+
+/** A token the window shows nowhere: a guess — refused before it stands anywhere. */
+const guessed = (token: string): ProcessorException =>
+  new ProcessorException("address_not_found", `${token} stands nowhere in your window — a guess, not a copy: write only addresses your window shows; a store's address arrives in its result (name stored records in a later turn), and a name your window no longer shows stands in the note or result that named it — load that first`)
 
 /** THE ADDRESSES WRITTEN IN A TEXT — the one scanner of the executor's
- * writing: each names a record of the table, in order of first writing;
- * one the table lacks refuses the turn (address_not_found). */
-const ADDRESS_IN_WORDS = /#[0-9a-f]{12}(?:[0-9a-f]{52})?\b/g
-export const designatedIn = (text: string, addresses: Addresses): readonly Hash[] => {
+ * writing: each that the table names is a designation, in order of first
+ * writing; one the window merely shows is a copy (prose); one the window
+ * shows nowhere refuses the turn. */
+export const designatedIn = (text: string, addresses: Addresses, shown: ReadonlySet<Address>): readonly Hash[] => {
   const out: Hash[] = []
-  for (const match of text.matchAll(ADDRESS_IN_WORDS)) {
-    const hash = addresses.get(match[0])
-    if (hash === undefined) throw unwritten(match[0])
+  for (const token of addressTokensOf(text)) {
+    const hash = addresses.get(token)
+    if (hash === undefined) {
+      if (!shown.has(token)) throw guessed(token)
+      continue
+    }
     if (!out.includes(hash)) out.push(hash)
   }
   return out
 }
 
-/** The refs inside an operand — an address whole, or written inside a text, at any depth of the json. */
-const refsOf = (value: Json, addresses: Addresses, out: Hash[]): void => {
-  if (typeof value === "string") for (const hash of designatedIn(value, addresses)) (out.includes(hash) ? undefined : out.push(hash))
-  else if (Array.isArray(value)) for (const held of value) refsOf(held, addresses, out)
-  else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, addresses, out)
+/** The refs inside an operand, at any depth of the json: an operand that IS an address dereferences (the table names it
+ * or the call is refused); a text carries the addresses written inside it by the words' law. */
+const refsOf = (value: Json, addresses: Addresses, shown: ReadonlySet<Address>, out: Hash[]): void => {
+  if (typeof value === "string") {
+    if (isAddress(value)) {
+      const hash = addresses.get(value)
+      if (hash === undefined) throw unwritten(value)
+      if (!out.includes(hash)) out.push(hash)
+      return
+    }
+    for (const hash of designatedIn(value, addresses, shown)) if (!out.includes(hash)) out.push(hash)
+    return
+  }
+  if (Array.isArray(value)) for (const held of value) refsOf(held, addresses, shown, out)
+  else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, addresses, shown, out)
 }
 
-const writtenRefsOf = (content: Content, addresses: Addresses, out: Hash[]): void => {
+const writtenRefsOf = (content: Content, addresses: Addresses, shown: ReadonlySet<Address>, out: Hash[]): void => {
   for (const part of content) {
     if (part.kind !== "text") continue
-    for (const hash of designatedIn(part.text, addresses)) if (!out.includes(hash)) out.push(hash)
+    for (const hash of designatedIn(part.text, addresses, shown)) if (!out.includes(hash)) out.push(hash)
   }
 }
 
@@ -98,7 +116,7 @@ const BRACKETED_IN_WORDS = /\[(#[0-9a-f]{12}(?:[0-9a-f]{52})?)\][ \t]*/g
 const withoutEcho = (content: Content, addresses: Addresses): Content =>
   content.map((part) => (part.kind === "text" ? { kind: "text", text: part.text.replace(BRACKETED_IN_WORDS, (whole, address: string) => (addresses.has(address) ? whole : "")) } : part))
 
-export const parse = (completion: Completion, tools: readonly ToolDefinition[], addresses: Addresses): Parsed => {
+export const parse = (completion: Completion, tools: readonly ToolDefinition[], addresses: Addresses, shown: ReadonlySet<Address>): Parsed => {
   if (completion.stop !== "halt") {
     const fault = recordOfContent(completion.content)?.["fault"]
     if (fault === "max_tokens") throw new ProcessorException("output_overflow", "the output was cut at the output bound — write in parts: `store` each part and cite its address, then go on from there; never repeat what already stands")
@@ -111,12 +129,12 @@ export const parse = (completion: Completion, tools: readonly ToolDefinition[], 
   const content = withoutEcho(completion.content, addresses)
   const refs: Hash[] = []
   const calls: Call[] = []
-  writtenRefsOf(content, addresses, refs)
+  writtenRefsOf(content, addresses, shown, refs)
   for (const use of callsOf(completion)) {
     if (!tools.some((tool) => tool.name === use.tool)) throw new ProcessorException("unknown_tool", `${use.tool} is not among this step's tools`)
     if (!isJsonRecord(use.args)) throw new ProcessorException("parse_failure", `${use.tool}: the arguments are not an object`)
     const args = withoutColumn(use.args) as { readonly [key: string]: Json }
-    refsOf(args, addresses, refs)
+    refsOf(args, addresses, shown, refs)
     calls.push({ tool: use.tool, args })
   }
   return { content, calls, refs }

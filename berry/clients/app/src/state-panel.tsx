@@ -2,11 +2,9 @@ import { Ionicons } from "@expo/vector-icons"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
+import { spell } from "./address.ts"
 import { color, font } from "./theme.ts"
 
-/** An address for the eye in the machine's own handle notation — `#` and
- * the first twelve hex digits, the very token the window writes. */
-const short = (address: string): string => `#${address.replace("sha256:", "").slice(0, 12)}`
 
 /** The state panel: the machine's register file, folded straight from the
  * tape — status, queue, the registers (head, base, tag, frame), the step's
@@ -34,7 +32,7 @@ export const StatePanel = ({
   const state = page?.state
   // addr2line for the eye: the page's names label what the panel draws,
   // the short hash stands where no name does
-  const nameOf = (address: string): string => page?.names[address] ?? short(address)
+  const nameOf = (address: string): string => page?.names[address] ?? spell(address)
 
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
@@ -88,7 +86,7 @@ export const StatePanel = ({
         <>
           <Text style={[styles.title, styles.later]}>bindings</Text>
           {Object.entries(state.bindings).map(([name, pin]) => (
-            <StateRow key={name} name={name} value={short(pin)} />
+            <StateRow key={name} name={name} value={spell(pin)} />
           ))}
         </>
       ) : null}

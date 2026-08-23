@@ -8,7 +8,7 @@ import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { Registers } from "./registers.ts"
 import { namesOf, spineOf } from "./registers.ts"
 import type { Address, Addresses } from "./address.ts"
-import { collapse, addressOf, addressesOf, isAddress } from "./address.ts"
+import { collapse, addressOf, addressesOf, addressTokensOf, isAddress } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { CALL, LOAD, frameCallOf, operandOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
@@ -94,7 +94,11 @@ export type MessageBlock =
 
 export type Message = Readonly<{ role: "user" | "assistant" | "tool"; blocks: readonly MessageBlock[] }>
 
-export type Context = Readonly<{ system: string; tools: readonly ToolDefinition[]; messages: readonly Message[]; addresses: Addresses; size: number }>
+/** The window as the oracle reads it. `addresses` is the relocation table — the VISIBLE SET, every name the executor may
+ * designate; `shown` is every address-shaped token the window's text shows — the names, and the tokens standing inside
+ * texts without naming anything (a routine's example, a refusal's quote, a dead name in a loaded note): what the executor
+ * may COPY. A token in neither is a guess (G3) — parse refuses it. */
+export type Context = Readonly<{ system: string; tools: readonly ToolDefinition[]; messages: readonly Message[]; addresses: Addresses; shown: ReadonlySet<Address>; size: number }>
 
 /** What the window reads from: the decoded blocks and the leaves their descriptors name. */
 export type Store = Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read" | "has"> }>
@@ -361,5 +365,6 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   }
   const size = sizeOf(system, tools, messages)
   if (size > limits.contextWindow) throw new ProcessorException("context_overflow", `the irreducible window (system, tools, the input answered, the head's record) is ${size} characters against a window of ${limits.contextWindow}`)
-  return { system, tools, messages, addresses, size }
+  const shown = new Set<Address>(addressTokensOf(system + JSON.stringify(tools) + JSON.stringify(messages))) // the window as rendered, after the collapse
+  return { system, tools, messages, addresses, shown, size }
 }
