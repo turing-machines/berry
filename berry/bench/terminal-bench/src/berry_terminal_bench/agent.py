@@ -1,0 +1,112 @@
+"""
+Harbor agent adapter for Berry — the language machine as a Terminal-Bench agent.
+
+The agent is INSTALLED in the task container (node via nvm, the repo at a
+pinned ref, the seed folded into an image) and RUN once per task: the
+instruction is the machine's input, the machine runs to idle with the shell
+device composed (BERRY_SHELL=1 — the container is the sandbox), and the tape
+it leaves under /logs/agent/berry is the whole record of the attempt: every
+step replayable, every command and its output a record.
+
+    harbor run -d terminal-bench@2.0 \
+      --agent-import-path berry_terminal_bench:BerryAgent \
+      -m berry/minimax-m3 -l 3 -k 1 --jobs-dir ./results
+
+The model is a CATALOG name of the machine (catalog/models.yaml) under the
+provider slug `berry`; the keys the catalog reads (OPENROUTER_API_KEY,
+OPENAI_API_KEY) and SERPER_API_KEY pass through from the host environment.
+"""
+
+import json
+import os
+import shlex
+from typing import override
+
+from harbor.agents.installed.base import BaseInstalledAgent
+from harbor.agents.installed.node_install import nvm_node_install_snippet
+from harbor.agents.model_connection import ModelConnectionSpec
+from harbor.environments.base import BaseEnvironment
+from harbor.models.agent.context import AgentContext
+
+REPO = os.environ.get("BERRY_REPO", "https://github.com/turing-machines/berry.git")
+REF = os.environ.get("BERRY_REF", "main")
+BUDGET = os.environ.get("BERRY_BUDGET", "200")
+PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
+
+AGENT_HOME = "$HOME/berry"
+LOGS = "/logs/agent/berry"
+
+
+class BerryAgent(BaseInstalledAgent):
+    MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)
+
+    @staticmethod
+    @override
+    def name() -> str:
+        return "berry"
+
+    @override
+    def get_version_command(self) -> str | None:
+        return f"cd {AGENT_HOME} && git rev-parse --short HEAD"
+
+    @override
+    def parse_version(self, stdout: str) -> str:
+        return stdout.strip().splitlines()[-1].strip()
+
+    @override
+    async def install(self, environment: BaseEnvironment) -> None:
+        await self.ensure_system_dependencies(environment, ("curl", "git", "bash"))
+        await self.exec_as_agent(
+            environment,
+            command=(
+                "set -euo pipefail; "
+                f"{nvm_node_install_snippet()} && "
+                f"rm -rf {AGENT_HOME} && git clone --depth 1 --branch {shlex.quote(REF)} {shlex.quote(REPO)} {AGENT_HOME} && "
+                f"cd {AGENT_HOME} && npm ci --ignore-scripts --no-audit --no-fund && "
+                f"npx tsx scripts/bundle.ts fold seed --out {AGENT_HOME}/image.bundle"
+            ),
+        )
+
+    def _catalog_model(self) -> str:
+        # `berry/<catalog name>`; a bare name passes as is
+        name = self.model_name or "minimax-m3"
+        return name.split("/", 1)[1] if name.startswith("berry/") else name
+
+    @override
+    async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        env: dict[str, str] = dict(self.model_connection.env)
+        for key in PASSTHROUGH_KEYS:
+            value = self._get_env(key)
+            if value:
+                env[key] = value
+        await self.exec_as_agent(environment, command=f"mkdir -p {LOGS}")
+        await self._upload_config_text(environment, content=instruction, remote_path=f"{LOGS}/instruction.md", filename="instruction.md")
+        model = shlex.quote(self._catalog_model())
+        await self.exec_as_agent(
+            environment,
+            command=(
+                f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && "
+                f"cwd=/app; [ -d /app ] || cwd=$HOME; "
+                f"BERRY_SHELL=1 BERRY_SHELL_CWD=$cwd BERRY_DIR={LOGS}/.berry BERRY_IMAGE={AGENT_HOME}/image.bundle "
+                f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} LOG=info "
+                f"npx tsx scripts/task.ts --file {LOGS}/instruction.md "
+                f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out"
+            ),
+            env=env,
+        )
+
+    @override
+    def populate_context_post_run(self, context: AgentContext) -> None:
+        out = self.logs_dir / "berry" / "berry.out"
+        if not out.exists():
+            return
+        for line in reversed(out.read_text(errors="replace").splitlines()):
+            line = line.strip()
+            if not line.startswith('{"berry"'):
+                continue
+            try:
+                summary = json.loads(line)["berry"]
+            except (json.JSONDecodeError, KeyError):
+                return
+            context.metadata = {**(context.metadata or {}), "berry": summary}
+            return

@@ -8,6 +8,7 @@ import { FileBlobStore, FileMedium, FileRef } from "./adapters/file-storage.ts"
 import { hostClock } from "./adapters/host-clock.ts"
 import { WEB_SEARCH_TOOL, serperSearch } from "./adapters/serper.ts"
 import { WEB_FETCH_TOOL, webFetch } from "./adapters/web-fetch.ts"
+import { SHELL_TOOL, shellRun } from "./adapters/shell.ts"
 import { openTape } from "./tape/tape.ts"
 import { WatchableTape } from "./tape/watch.ts"
 import type { Processor } from "./processor/processor.ts"
@@ -107,11 +108,14 @@ export const openMachine = async (options: MachineOptions): Promise<Machine> => 
   const model = assembleModel(catalog, options.modelName, options.env, options.listener, { read: tape.read, leaves: tape.leaves }) // the adapter reads payloads off memory by name
   const serperKey = options.env["SERPER_API_KEY"]
   const searchable = serperKey !== undefined && serperKey !== ""
-  const tools = [DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : [])]
+  // THE SHELL is composed only where the operator means it: BERRY_SHELL=1 (a task container, an operator's own host)
+  const shelled = options.env["BERRY_SHELL"] === "1"
+  const tools = [DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : []), ...(shelled ? [SHELL_TOOL] : [])]
   const handlers = {
     [DATE_TOOL.name]: dateRead({ clock: hostClock }),
     [WEB_FETCH_TOOL.name]: webFetch({ bytes: tape.leaves, inlineLimit: options.inlineLimit, budgetMs: options.httpMs }),
     ...(searchable ? { [WEB_SEARCH_TOOL.name]: serperSearch({ key: serperKey, budgetMs: options.httpMs }) } : {}),
+    ...(shelled ? { [SHELL_TOOL.name]: shellRun({ bytes: tape.leaves, inlineLimit: options.inlineLimit, cwd: options.env["BERRY_SHELL_CWD"] ?? process.cwd() }) } : {}),
   }
   // W below the model's own window (catalog `context`, tokens) so the collapse acts before the vendor refuses
   const processor = createProcessor({ tape, ref, model, tools, limits: limitsOf(catalog.models.get(options.modelName)?.context) })
