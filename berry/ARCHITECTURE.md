@@ -178,11 +178,16 @@ registers' closure into at most W characters:
 - `store { text }` — append a data record under the model's hand; the
   pair names it; the addresses written in the text are its edges (the
   note is a save-point).
-- `set_base { address }` — move the window's cursor forward to a record
-  of the chain: THE CURSOR IS A RATCHET — a target at or before the base
-  is refused; what was moved past is read by address, never by moving
-  back (the Lag window of the research: deleted at the left, appended at
-  the right).
+- `set_base { address }` — move the window's cursor forward. EVERY
+  VISIBLE ADDRESS HAS A POSITION ON THE CHAIN (`positionOf`): a record of
+  the chain stands for itself; a value hanging off the chain — a stored
+  note, a loaded record — stands where it entered the window, the
+  earliest message since the base that names it (the pair that answered
+  the store, the result that loaded it); a visible name no message of the
+  window names has no position and is refused. THE CURSOR IS A RATCHET — a
+  position at or before the base is refused; what was moved past is read
+  by address, never by moving back (the Lag window of the research:
+  deleted at the left, appended at the right).
 - `call { system, input?, tools? }` — THE CLOSED CALL IS AN ACTIVATION
   RECORD: the call record is the child's head, base and frame under the
   caller's own tag (a subroutine, not a process); `system` is an ADDRESS

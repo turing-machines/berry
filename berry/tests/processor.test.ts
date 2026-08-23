@@ -634,31 +634,38 @@ test("D6 — the address table: a clash of twelve-hex prefixes falls back to the
   assert.equal(new Set(table.values()).size, 2)
 })
 
-test("the base is a cursor into the chain and a RATCHET: set_base on a stored value or a tree is refused with the teaching words, set_base on a record of the chain moves the window forward, set_base at or before the base — the pinned input, the base itself — is refused and the base stands; and an output's provenance edges are not rendered twice — the window shows the words, not a collapsed line per designated name", async () => {
+test("the base is a cursor into the chain and a RATCHET, and every visible address has a position on the chain: set_base on a stored value moves the cursor to the pair that answered the store (the value's place on the chain), set_base on a record of the chain moves the window forward, set_base at or before the base — the pinned input, the base itself — is refused and the base stands, a name no message of the window names is refused; and an output's provenance edges are not rendered twice — the window shows the words, not a collapsed line per designated name", async () => {
   let stored: string | undefined
+  let pair: string | undefined
   const answeringOf = (context: Context): string | undefined => addressIn(context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "")
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep", { tool: "store", args: { text: "a value" } })
     if (turn === 2) {
       stored = shownIn(toolText(context))
-      return use(`I keep ${stored} in mind`, { tool: "set_base", args: { address: stored ?? "#000000000000" } }) // a stored value is no cursor
+      pair = addressIn(toolText(context))
+      return use(`I keep ${stored} in mind`, { tool: "set_base", args: { address: stored ?? "#000000000000" } }) // the stored VALUE: its position is the pair that answered the store
     }
-    if (turn === 3) return use("move on", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input I am answering: forward
-    if (turn === 4) return use("and again", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input again: it is the base — no move
+    if (turn === 3) return use("back to the input", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input I am answering: before the base now — refused
+    if (turn === 4) return use("and the base itself", { tool: "set_base", args: { address: addressIn(toolText(context).split("\n")[0] ?? "") === undefined ? "#000000000000" : pair ?? "#000000000000" } }) // the base itself: no move
     if (turn === 5) return use("further", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // the last result: forward
     if (turn === 6) return use("back", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input stands pinned, visible — and before the base: refused
+    if (turn === 7) return use("a name of no place here", { tool: "set_base", args: { address: /"tools":"(#[0-9a-f]{12})"/.exec(context.system)?.[1] ?? "#000000000000" } }) // the declarations: visible (the system text names it), named by no message of the window — no position
     return say("done")
   }
   const { processor, tape, model } = rig(table)
   const genesis = processor.genesis(sys("sys"))
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
-  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 12 })
-  assert.match(lastUser(model.seen[2] as Context), /parse_failure.*not a record of your chain/)
-  assert.equal(processor.replay(end.head)[3]!.context.messages[0]!.role, "user") // the second set_base moved the cursor onto the input: pinned, it still heads the window
-  assert.match(lastUser(model.seen[4] as Context), /parse_failure.*at or before your base.*moves forward only/) // the base itself: no move
-  const movedTo = processor.restore(end.head).base
-  assert.notEqual(movedTo, input) // turn 5 moved forward onto the last result…
-  assert.match(lastUser(model.seen[6] as Context), /at or before your base/) // …and turn 6's move back onto the pinned input was refused
+  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 14 })
+  const pairHash = model.seen[1]!.addresses.get(pair as string) as Hash
+  assert.match(toolText(model.seen[2] as Context), /base set/) // the value's address moved the cursor…
+  assert.equal(processor.restore(processor.replay(end.head)[2]!.record).base, pairHash) // …to the pair that answered the store: the value's place on the chain
+  assert.equal(processor.replay(end.head)[2]!.context.messages[0]!.role, "user") // the input, pinned, still heads the window
+  assert.match(lastUser(model.seen[3] as Context), /at or before your base.*moves forward only/) // the input lies before the base now
+  assert.match(lastUser(model.seen[4] as Context), /at or before your base/) // the base itself: no move
+  const movedTo = processor.restore(processor.replay(end.head)[5]!.record).base
+  assert.notEqual(movedTo, pairHash) // turn 5 moved forward onto the last result…
+  assert.match(lastUser(model.seen[6] as Context), /at or before your base/) // …turn 6's move back onto the pinned input was refused…
+  assert.match(lastUser(model.seen[7] as Context), /has no place on your chain in this window/) // …and a visible name no message of the window names has no position here
   assert.equal(end.base, movedTo) // the base stands where the forward move left it
   // the turn-2 output designated the stored value in its words: the edge stands on the record, but the window renders the words alone
   const cited = tape.read(processor.replay(end.head)[1]!.record)!

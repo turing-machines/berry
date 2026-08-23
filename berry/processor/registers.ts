@@ -63,6 +63,19 @@ export const onSpine = (read: BlockReader, head: Hash, name: Hash): boolean => {
   return false
 }
 
+/** THE POSITION OF A NAME ON THE CHAIN: every record has an address, but a place in time — a position among the
+ * records of the chain — only the chain's records have; a value hanging off the chain (a stored note, a loaded record)
+ * has the position of the chain record that brought it INTO THE WINDOW — the pair that answered the store, the result
+ * that loaded it: the EARLIEST record of the stretch (head down to `until`, exclusive) whose parents hold the name, so
+ * the cursor set to a value drops the stretch up to where the value entered and keeps what followed — the words that
+ * cite it among them. A name of the chain stands for itself; a name no record of the stretch names has no position. */
+export const positionOf = (read: BlockReader, head: Hash, until: Hash, name: Hash): Hash | undefined => {
+  if (onSpine(read, head, name)) return name
+  let earliest: Hash | undefined
+  for (const block of spineOf(read, head, until)) if (block.parents.includes(name)) earliest = block.id
+  return earliest
+}
+
 /**
  * RESTORE — the register file from a head name alone: walk the spine to
  * the nearest output record (it carries base, frame, tag), then re-apply

@@ -2,7 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Call, Content, Draft } from "../tape/block.ts"
 import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
-import { commit, onSpine, registersOf } from "./registers.ts"
+import { commit, onSpine, positionOf, registersOf } from "./registers.ts"
 import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
@@ -73,8 +73,8 @@ export const STORE_TOOL: ToolDefinition = {
 export const SET_BASE_TOOL: ToolDefinition = {
   name: SET_BASE,
   description:
-    "Move the window's cursor forward: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. The cursor only advances — a record at or before it is refused. Call it to drop a finished stretch of work from view.",
-  parameters: { type: "object", properties: { address: { type: "string", description: "a visible record's address: #<12 hex>" } }, required: ["address"] },
+    "Move the window's cursor forward: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. Any visible address works: a message's own (the column it begins with) moves the cursor there; a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. The cursor only advances — a place at or before it is refused. Call it to drop a finished stretch of work from view.",
+  parameters: { type: "object", properties: { address: { type: "string", description: "a visible address: #<12 hex> — a message's own, or a value a message of this window answered with" } }, required: ["address"] },
 }
 export const CALL_TOOL: ToolDefinition = {
   name: CALL,
@@ -159,10 +159,13 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           break
         }
         if (call.tool === SET_BASE) {
-          const target = addressArg(call, "address", result.context.addresses)
-          // the base is the window's cursor INTO THE CHAIN: a record on the spine behind the head (an input, an output, a
-          // result); a stored value or a tree is no cursor — the range base..head would drop nothing
-          if (!onSpine(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is not a record of your chain (a stored value, a tree) — the base is the address at the HEAD of a message, its column: an input, an output or a result; to drop a finished stretch from view, set the base to the last result you received — the address heading the message just above your words — the input you are answering stays at the top of your window wherever the base stands`)
+          const named = addressArg(call, "address", result.context.addresses)
+          // the base is the window's cursor INTO THE CHAIN, and any visible address has a position on it: a record of the
+          // chain stands for itself, a value hanging off the chain (a stored note, a loaded record) stands where the
+          // chain named it last — the pair that answered, the result that loaded it (registers.ts positionOf)
+          const before = deps.tape.read(result.record)?.parents[0] as Hash // the head the step compiled under: the stretch is the window, not this turn's own records
+          const target = positionOf(deps.tape.read, before, registers.base, named)
+          if (target === undefined) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} has no place on your chain in this window — no message since your base names it; to drop a finished stretch from view, set the base to a message's address (the column it begins with) or to a value a message of this window answered with — the input you are answering stays at the top of your window wherever the base stands`)
           // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward along
           // the chain only — a record at or before it is no move; what was moved past is read by address, never by moving back.
           // The input the run answers stands visible wherever the base is (compile: the argument), so it is a lawful operand

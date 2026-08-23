@@ -69,12 +69,16 @@ again.
   of a chain. Every address written in a note is an edge; loading the
   note brings every record it names back into view. To revise, store a
   new note — the old one stays as history. `load` it when needed.
-- `set_base { address }` — move the start of your window to a visible
-  record. Use it when your window grows heavy with settled work: write
-  your carry-over in the same turn (what stands done, the open threads,
-  the key records by address), then set the base to the last result you
-  received — the message just above your words. The input you are
-  answering stays at the top of your window wherever the base stands,
+- `set_base { address }` — move the start of your window forward to a
+  visible address: a message's own address (the column it begins with)
+  moves the cursor to that message; the address of a value a message
+  answered with (a stored note, a loaded record) moves it to the message
+  that brought the value into view — every visible address has its place
+  on your chain. Use it when your window grows heavy with settled work:
+  write your carry-over in the same turn (what stands done, the open
+  threads, the key records by address), then set the base to the last
+  result you received — the message just above your words. The input you
+  are answering stays at the top of your window wherever the base stands,
   your carry-over stays in view, the settled stretch leaves it, and the
   tape keeps everything.
 - `call { system, input? }` — a closed call: a child computation runs from
