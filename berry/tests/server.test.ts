@@ -132,7 +132,8 @@ test("THE PAGE IS THE LINEAGE AND THE FRAME STACK: a closed call's child records
   assert.ok(child.body.kind === "output" && child.body.frame === call.id && (child.body.completion.content[0] as { text: string }).text === "child done")
   assert.ok(page.trace[5]!.body.kind === "result" && (page.trace[5]!.body as { call: string }).call === call.id) // the resume pairs the call
   assert.equal((page.trace[6]!.body as { frame?: string }).frame, undefined) // the top again
-  assert.deepEqual(page.frames, [{ state: "current" }, { frame: call.id, system: declaration, state: "returned" }])
+  const declarationHash = page.trace[2]!.body.kind === "result" ? (page.trace[2]!.body.content.find((part) => part.kind === "block") as { block: string }).block : undefined // the store's pair names the declaration record
+  assert.deepEqual(page.frames, [{ state: "current" }, { frame: call.id, system: declarationHash, state: "returned" }]) // the declaration's full address, never the operand's spelling
   server.close()
 })
 

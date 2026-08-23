@@ -12,8 +12,9 @@ import { descriptorOf, payloadOf } from "../tape/blob-store.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Message } from "../processor/compile.ts"
+import { declarationOf } from "../processor/compile.ts"
 import { lineageOf } from "../processor/replay.ts"
-import { CALL, frameCallOf, operandOf } from "../processor/tools.ts"
+import { CALL, frameCallOf } from "../processor/tools.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { Port } from "../world/port.ts"
 import { ClosureRefused, RECORDS_CAP, importBundle } from "../world/bundle.ts"
@@ -193,9 +194,11 @@ export const serve = (deps: ServerDeps): Server => {
       for (const block of chain) {
         const use = block.body.kind === "output" ? frameCallOf(tape.read, block.id) : undefined
         if (use?.tool !== CALL) continue
-        const system = operandOf(use.args, "system")
+        // the declaration's ADDRESS (the record the call's `system` operand names, resolved as compile resolves it) — the
+        // page carries full addresses, the glass spells them
+        const system = declarationOf(tape.read, block.id)?.id
         const state = returned.has(block.id as string) ? "returned" : registers.frame === block.id ? "current" : ancestors.has(block.id as string) ? "suspended" : "current"
-        frames.push({ frame: block.id as string, ...(system === undefined ? {} : { system }), state })
+        frames.push({ frame: block.id as string, ...(system === undefined ? {} : { system: system as string }), state })
       }
       answer(res, 200, {
         model,
