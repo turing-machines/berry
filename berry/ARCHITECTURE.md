@@ -36,7 +36,7 @@ history before this file's rewrite.
 | Organ | What it is | Where |
 |---|---|---|
 | **tape** | the memory: a Merkle DAG of records, append-only, content-addressed; leaves for payloads; the closure and its byte form, the bundle; the tree form | `tape/` |
-| **processor** | the CPU: one step = compile → infer → parse → append → commit; registers head/base/tag/frame; the ISA `load / store / set_base / call`; exceptions; replay and restore | `processor/` |
+| **processor** | the CPU: one step = compile → infer → parse → append → commit; registers head/base/tag/frame/env; the ISA `load / store / set / call` (LD / ST / MOV / CALL); exceptions; replay and restore | `processor/` |
 | **world** | the ports and devices: the port (inputs as events, the boot block, the reset rule), the bundle door (the import law), the clock; the devices `date`, `web-fetch`, `web-search` | `world/`, `adapters/web-fetch.ts`, `adapters/serper.ts` |
 | **adapters** | dialects and media: the chat dialect and its stream fold, the model catalog, the vendor seats, file and memory storage | `adapters/`, `model/`, `catalog/` |
 | **machine** | the composition: one directory is one machine (`tape.log`, `blobs/`, `head`); the start takes a closure or nothing; firmware, decides nothing | `machine.ts`, `main.ts`, `scripts/console.ts` |
@@ -95,7 +95,7 @@ address in brackets — the column, `[#1a2b3c4d5e6f]` — and every record
 named inside a message shows as an address: `#` and twelve hex of the
 record's hash (a clash inside one visible set falls back to the full
 digest). The address is the one operand that reaches the tape: `load`
-reads a record by it, `set_base` moves the window to it, a written
+reads a record by it, `set { base }` moves the window to it, a written
 address is a citation; there is no other way to name a record — no name,
 no path. **The window shows no raw hash**: every visible name it writes —
 the column, a collapsed line, an address inside a json, a json's keys —
@@ -188,24 +188,44 @@ registers' closure into at most W characters:
 - `store { text }` — append a data record under the model's hand; the
   pair names it; the addresses written in the text are its edges (the
   note is a save-point).
-- `set_base { address }` — move the window's cursor forward. EVERY
+- `set { base?, env? }` — THE REGISTER WRITE (MOV reg): the executor's
+  registers by key, any subset in one call, every one validated before any
+  is written — the call stands whole or is refused whole (the checkpoint
+  and the move in one act, as a database writes its checkpoint record and
+  moves the pointer); head, tag and frame are the machine's, an unknown
+  key is refused. `base` — move the window's cursor forward. EVERY
   VISIBLE ADDRESS HAS A POSITION ON THE CHAIN (`positionOf`): a record of
   the chain stands for itself; a value hanging off the chain — a stored
   note, a loaded record — stands where it entered the window, the
   earliest message since the base that names it (the pair that answered
   the store, the result that loaded it); a visible name no message of the
-  window names has no position and is refused. THE CURSOR IS A RATCHET — a
+  window names has no position and is refused. A REGISTER'S NAME STANDS
+  FOR ITS VALUE AT THE WRITE (`REGISTER_NAMES`, `registerNamed` —
+  MOV base, head; the assembler's `$`, git's HEAD): `head` is the step's
+  own record, the turn being written, which has no spelled address the
+  executor could copy — `set { base: "head" }` moves the cursor to this
+  very turn and the turn leaves the window with the move, so such a cut
+  carries its state in env alone. THE CURSOR IS A RATCHET — a
   position at or before the base is refused; what was moved past is read
   by address, never by moving back (the Lag window of the research:
-  deleted at the left, appended at the right). THE MOVE CARRIES ITS
-  STATE — between steps the executor holds nothing, so the moving turn's
-  words are the one carrier of the state it brings across (the state
-  line); a `set_base` in a turn without words is refused like the empty
-  turn. THE ANSWER NAMES WHAT THE EXECUTOR NAMED — `base set past [#…]`
-  with the operand as its edge, never the chain position (a record behind
-  the window's edge, in the machine's terms — a live model read it as
-  "the address of a result" and went looking for it); the position is the
-  base register, carried by the next record's own `base` field.
+  deleted at the left, appended at the right). `env` — THE ENVIRONMENT
+  (SECD's E): the one register the executor writes and the machine keeps,
+  its saved context — between steps the executor holds nothing (E3), and
+  the state it carries across a move has no home but this: words (stored
+  for it as a data record, the addresses written in them its edges — a
+  save-point) or the address of a record it stored (a pair followed to
+  its value); the record stands in every window under the input the run
+  answers, wherever the base goes, until set again (THE ENVIRONMENT
+  STANDS, `compile.ts`), its names visible; a child under a closed call
+  starts with none, the return restores the caller's. THE MOVE CARRIES
+  ITS STATE — a `base` write with no env (standing, or written in the
+  call) and no words in the turn is the empty turn of the cursor and is
+  refused. THE ANSWER NAMES WHAT THE EXECUTOR NAMED — `base set past [#…]
+  env set [#…]`, the operands as its edges, never the chain position (a
+  record behind the window's edge, in the machine's terms — a live model
+  read it as "the address of a result" and went looking for it); the
+  position is the base register, carried by the next record's own `base`
+  field; restore recomputes it from the pair the way the loop did.
 - `call { system, input?, tools? }` — THE CLOSED CALL IS AN ACTIVATION
   RECORD: the call record is the child's head, base and frame under the
   caller's own tag (a subroutine, not a process); `system` is an ADDRESS
@@ -237,7 +257,7 @@ with a watchdog record the model never sees. The empty turn is a trap,
 never a silent stop.
 
 **Universality** is witnessed (I14): a finite table runs a Turing machine
-on two chains of stored notes through `store / load / set_base` alone, the
+on two chains of stored notes through `store / load / set` alone, the
 window a constant size while the tape grows.
 
 ## 5. Power-on and the world
@@ -357,7 +377,7 @@ the window; the base moving backward; a tool list outside the log.
 | VIEW, window policy D5 (cursor + links), zipper D2, collapse | `compile` (`processor/compile.ts`), `Limits {contextWindow, zipper, reads}` |
 | RECORD, registers as nodes | `recordOf` (`processor/record.ts`), `Registers` |
 | DECODE / TEST, the trap | `parse` (`processor/parse.ts`), `trapRecord` (`processor/exceptions.ts`) |
-| BASE, the Lag cursor | `set_base`, the ratchet (`processor/loop.ts`) |
+| BASE, the Lag cursor; ENV, the environment | `set { base, env }` — the register write, the ratchet, the environment pinned (`processor/loop.ts`, `processor/compile.ts`) |
 | CALL / RET frames, the activation record | `call { system, input?, tools? }`, `frame`, `frameCallOf`, `declarationOf`, `frameArgumentOf` |
 | permissions D17 as a node reachable from tag | `declarationsOf` / `toolsOf` / `permittedOf` (`processor/tools.ts`), the role `tools` |
 | HEAD write, durable root | `commit`, `RefStore` (`processor/ref.ts`) |

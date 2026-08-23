@@ -53,7 +53,7 @@ export const replay = (store: Store, head: Hash, limits: Limits): readonly Repla
     if (block.body.kind !== "output") continue
     const before = block.parents[0]
     if (before === undefined) continue
-    const registers: Registers = { head: before, base: block.body.base, tag: block.body.tag, frame: block.body.frame }
+    const registers: Registers = { head: before, base: block.body.base, tag: block.body.tag, frame: block.body.frame, env: block.body.env }
     out.push({ record: block.id, context: compile(store, registers, permittedOf(store.read, registers), limits) })
   }
   return out

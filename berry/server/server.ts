@@ -197,6 +197,7 @@ export const serve = (deps: ServerDeps): Server => {
             base: registers.base as string,
             tag: registers.tag as string,
             ...(registers.frame === undefined ? {} : { frame: registers.frame as string }),
+            ...(registers.env === undefined ? {} : { env: registers.env as string }),
             tools: processor.deps.tools.map((tool) => tool.name),
           },
         },

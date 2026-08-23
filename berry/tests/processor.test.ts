@@ -91,7 +91,7 @@ test("I5/I6 — compile is a deterministic projection of the registers' closure:
   const context = processor.compile(end)
   // the declaration, then the roles the genesis says — `tools`, the declarations record (the device table in memory) — as addresses
   assert.match(context.system, /^you are a test machine \{"tools":"#[0-9a-f]{12}"\} \[#[0-9a-f]{12} data \d+ch\]$/)
-  assert.deepEqual(context.tools.map((t) => t.name), ["load", "store", "set_base", "call", "echo"]) // read off the tape, not the composition
+  assert.deepEqual(context.tools.map((t) => t.name), ["load", "store", "set", "call", "echo"]) // read off the tape, not the composition
   assert.deepEqual(context.messages.map((m) => m.role), ["assistant", "tool", "assistant"])
   assert.ok(context.size <= LIMITS.contextWindow)
   for (const name of namesOf(end)) assert.equal(context.addresses.get(addressOf(name)), name)
@@ -148,7 +148,7 @@ test("I10/I17 — snapshot = the head's name; restore reads the registers from i
     if (turn === 1) return use("keep", { tool: "store", args: { text: "declaration" } })
     if (turn === 2) {
       declaration = addressIn(toolText(context))
-      return use(`move, keeping ${declaration}`, { tool: "set_base", args: { address: declaration ?? "#000000000000" } })
+      return use(`move, keeping ${declaration}`, { tool: "set", args: { base: declaration ?? "#000000000000" } })
     }
     if (turn === 3) return use("", { tool: "call", args: { system: declaration ?? "#000000000000", input: "go" } })
     return say("parent done")
@@ -158,7 +158,7 @@ test("I10/I17 — snapshot = the head's name; restore reads the registers from i
   for (const r of rich.processor.replay(endRich.head)) {
     const block = rich.tape.read(r.record)!
     assert.ok(block.body.kind === "output")
-    const before = { head: block.parents[0] as Hash, base: block.body.base, tag: block.body.tag, frame: block.body.frame }
+    const before = { head: block.parents[0] as Hash, base: block.body.base, tag: block.body.tag, frame: block.body.frame, env: block.body.env }
     assert.deepEqual(rich.processor.restore(before.head), before) // restore(snapshot(c)) = c, at every step of the lineage
     assert.deepEqual(rich.processor.snapshot(before), before.head)
   }
@@ -179,9 +179,9 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
   const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
   assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
   assert.match((classes[0] as { content: string }).content, /unknown_tool/)
-  assert.match((classes[1] as { content: string }).content, /address_not_found: #000000000000 names nothing/)
+  assert.match((classes[1] as { content: string }).content, /address_not_found: #000000000000 stands nowhere in your window — a guess/) // an operand the window shows nowhere: a guess, told as one
   assert.match((classes[2] as { content: string }).content, /address_not_found: #000000000001 stands nowhere in your window — a guess/) // the note was never stored: no record with an invented name
-  assert.match((classes[3] as { content: string }).content, /address_not_found: #000000000000 names nothing/)
+  assert.match((classes[3] as { content: string }).content, /address_not_found: #000000000000 names nothing/) // the same operand again — the window shows it now (the trap quoted it), still no name: a dereference refused
   assert.match((classes[4] as { content: string }).content, /output_overflow/)
   const head = tape.read(end.head)
   assert.ok(head?.body.kind === "output" && head.body.completion.stop === "halt")
@@ -224,7 +224,7 @@ test("I14/I15/I19 — old content is reached only by a visible address (load exp
     if (turn === 2) {
       const result = context.messages.find((m) => m.role === "tool")
       const own = result?.blocks[0]?.type === "tool_result" ? addressIn(result.blocks[0].content) : undefined
-      return use("move past it", { tool: "set_base", args: { address: own ?? "#000000000000" } })
+      return use("move past it", { tool: "set", args: { base: own ?? "#000000000000" } })
     }
     if (turn === 3) return use("try to load", { tool: "load", args: { address: remembered ?? "#000000000000" } })
     return say(lastUser(context).includes("address_not_found") ? "lost" : "found")
@@ -335,7 +335,7 @@ test("the closed call is the processor's mechanism — an activation record: the
   assert.equal(last.body.frame, undefined) // and the caller is back at the top
   assert.equal(idOf({ parents: resume.parents, body: resume.body, provenance: resume.provenance }), resume.id)
   // restore of the call record itself is the child about to run (a power-off between the call and the child's first step)
-  assert.deepEqual(processor.restore(callRecord.id), { head: callRecord.id, base: callRecord.id, tag: genesis.tag, frame: callRecord.id })
+  assert.deepEqual(processor.restore(callRecord.id), { head: callRecord.id, base: callRecord.id, tag: genesis.tag, frame: callRecord.id, env: undefined })
   // and replay recompiles the child's windows under the child's own frame: the system it saw, not the parent's
   assert.deepEqual(processor.replay(end.head).map((r) => r.context.system), model.seen.map((c) => c.system))
 })
@@ -430,9 +430,9 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
     widest = Math.max(widest, context.messages.length)
     if (turn === 1) {
       first = addressIn(lastUser(context)) // the input's address, read once
-      return use("n=1", { tool: "set_base", args: { address: first ?? "#000000000000", keep: first ?? "" } })
+      return use(`n=1 keep ${first}`, { tool: "set", args: { base: first ?? "#000000000000" } })
     }
-    if (turn <= N) return use(`n=${turn}`, { tool: "set_base", args: { address: lastAssistant(context) ?? "#000000000000", keep: first ?? "" } }) // the pointer rides every step as an edge
+    if (turn <= N) return use(`n=${turn} keep ${first}`, { tool: "set", args: { base: lastAssistant(context) ?? "#000000000000" } }) // the pointer rides every step as an edge of the words
     if (turn === N + 1) return use("look back", { tool: "load", args: { address: first ?? "#000000000000" } })
     return say(lastUser(context).includes("start") ? "reached" : "lost")
   }
@@ -457,7 +457,7 @@ test("a visible address the executor WRITES in its words is a designation: the n
       return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe, which I recall)`) // the window shows no #deadbeefcafe: a guess, refused
     }
     if (turn === 3) return say(`full report: ${remembered ?? "#000000000000"} (#deadbeefcafe was a guess)`) // the refused turn and its trap show the token now: a copy, prose
-    if (turn === 4) return use("forget the stretch", { tool: "set_base", args: { address: pair ?? "#000000000000" } })
+    if (turn === 4) return use("forget the stretch", { tool: "set", args: { base: pair ?? "#000000000000" } })
     if (turn === 5) return use("read it back", { tool: "load", args: { address: remembered ?? "#000000000000" } })
     return say(lastUser(context).includes("the report") ? "kept" : "lost")
   }
@@ -500,7 +500,7 @@ test("an address written INSIDE an operand is a designation too — a stored not
     }
     if (turn === 3) {
       notePair = addressIn(toolText(context))
-      return use("forget the stretch", { tool: "set_base", args: { address: notePair ?? "#000000000000" } })
+      return use("forget the stretch", { tool: "set", args: { base: notePair ?? "#000000000000" } })
     }
     if (turn === 4) return use("try the report directly", { tool: "load", args: { address: report ?? "#000000000000" } }) // two hops behind the base: out of view
     if (turn === 5) return use("read the note", { tool: "load", args: { address: notePair ?? "#000000000000" } }) // the pair is a pointer to the note; the note's names come into view
@@ -560,7 +560,7 @@ test("D17 — a closed call narrows the child's permissions: `call { system, too
   assert.deepEqual(seen[3]!.tools.map((tool) => tool.name), ["load", "echo"]) // the child's window: the subset, in the list's own order
   assert.match(lastUser(seen[4] as Context), /unknown_tool/) // `other` is not the child's word
   assert.match(lastUser(seen[5] as Context), /child sees load,echo/) // the child's words came back to the parent
-  assert.deepEqual(seen[6]!.tools.map((tool) => tool.name), ["load", "store", "set_base", "call", "echo", "other"]) // no list: the child inherits
+  assert.deepEqual(seen[6]!.tools.map((tool) => tool.name), ["load", "store", "set", "call", "echo", "other"]) // no list: the child inherits
   assert.match(lastUser(seen[8] as Context), /parse_failure/) // a list beyond the caller's is refused
   assert.ok(tape.read(end.head)?.body.kind === "output")
   // the sight and the replay agree with the step on every permission
@@ -627,11 +627,11 @@ test("D5 — the window collapses the oldest messages to their address lines unt
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
   const model = scripted(table)
   // W holds the core (system, the tool definitions, the head's message) and little more: the older messages must collapse
-  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: TOOLS, limits: { contextWindow: 6000, zipper: 1000 } })
+  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: TOOLS, limits: { contextWindow: 7000, zipper: 1000 } })
   const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 8 })
   const last = model.seen.at(-1) as Context
   assert.equal(model.calls, 4) // every step was taken: the window always fit after the collapse
-  assert.ok(last.size <= 6000)
+  assert.ok(last.size <= 7000)
   const collapsed = last.messages.filter((m) => m.blocks.length === 1 && m.blocks[0]?.type === "text" && /^\[#[0-9a-f]{12} (output|result)/.test(m.blocks[0].text))
   assert.ok(collapsed.length > 0) // the oldest stand as address lines
   const head = last.messages.at(-1)!
@@ -658,14 +658,14 @@ test("the base is a cursor into the chain and a RATCHET, and every visible addre
     if (turn === 2) {
       stored = shownIn(toolText(context))
       pair = addressIn(toolText(context))
-      return use(`I keep ${stored} in mind`, { tool: "set_base", args: { address: stored ?? "#000000000000" } }) // the stored VALUE: its position is the pair that answered the store
+      return use(`I keep ${stored} in mind`, { tool: "set", args: { base: stored ?? "#000000000000" } }) // the stored VALUE: its position is the pair that answered the store
     }
-    if (turn === 3) return use("back to the input", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input I am answering: before the base now — refused
-    if (turn === 4) return use("and the base itself", { tool: "set_base", args: { address: addressIn(toolText(context).split("\n")[0] ?? "") === undefined ? "#000000000000" : pair ?? "#000000000000" } }) // the base itself: no move
-    if (turn === 5) return use("further", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // the last result: forward
-    if (turn === 6) return use("back", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input stands pinned, visible — and before the base: refused
-    if (turn === 7) return use("a name of no place here", { tool: "set_base", args: { address: /"tools":"(#[0-9a-f]{12})"/.exec(context.system)?.[1] ?? "#000000000000" } }) // the declarations: visible (the system text names it), named by no message of the window — no position
-    if (turn === 8) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // a mute move: refused — the move carries its state in its words
+    if (turn === 3) return use("back to the input", { tool: "set", args: { base: answeringOf(context) ?? "#000000000000" } }) // the input I am answering: before the base now — refused
+    if (turn === 4) return use("and the base itself", { tool: "set", args: { base: addressIn(toolText(context).split("\n")[0] ?? "") === undefined ? "#000000000000" : pair ?? "#000000000000" } }) // the base itself: no move
+    if (turn === 5) return use("further", { tool: "set", args: { base: addressIn(toolText(context)) ?? "#000000000000" } }) // the last result: forward
+    if (turn === 6) return use("back", { tool: "set", args: { base: answeringOf(context) ?? "#000000000000" } }) // the input stands pinned, visible — and before the base: refused
+    if (turn === 7) return use("a name of no place here", { tool: "set", args: { base: /"tools":"(#[0-9a-f]{12})"/.exec(context.system)?.[1] ?? "#000000000000" } }) // the declarations: visible (the system text names it), named by no message of the window — no position
+    if (turn === 8) return use("", { tool: "set", args: { base: addressIn(toolText(context)) ?? "#000000000000" } }) // a mute move: refused — the move carries its state in its words
     return say("done")
   }
   const { processor, tape, model } = rig(table)
@@ -683,7 +683,7 @@ test("the base is a cursor into the chain and a RATCHET, and every visible addre
   assert.notEqual(movedTo, pairHash) // turn 5 moved forward onto the last result…
   assert.match(lastUser(model.seen[6] as Context), /at or before your base/) // …turn 6's move back onto the pinned input was refused…
   assert.match(lastUser(model.seen[7] as Context), /has no place on your chain in this window/) // …and a visible name no message of the window names has no position here
-  assert.match(lastUser(model.seen[8] as Context), /set_base with no words: the move carries your state/) // a mute move is refused
+  assert.match(lastUser(model.seen[8] as Context), /set: a bare move — no env and no words: the move carries your state/) // a mute move is refused
   assert.equal(end.base, movedTo) // the base stands where the forward move left it
   // the turn-2 output designated the stored value in its words: the edge stands on the record, but the window renders the words alone
   const cited = tape.read(processor.replay(end.head)[1]!.record)!
@@ -693,13 +693,120 @@ test("the base is a cursor into the chain and a RATCHET, and every visible addre
   assert.doesNotMatch((shown.blocks[0] as { text: string }).text, /\[#[0-9a-f]{12} data/) // no collapsed line for the designated name
 })
 
+test("THE ENVIRONMENT STANDS — `set { env }` stores the executor's state as a record and names it in the env register; the record heads every window under the input wherever the base goes, its written addresses visible; `set { env: address }` points at a stored record (a pair followed to its value); `set { base, env }` writes both or neither (a refused base writes no env); a bare move with env standing is lawful, a bare move without is refused; an unknown register is refused; a child under a call starts with no env and the return restores the caller's; restore reads env off the record and replays a `set` result (the base's position recomputed, the env read)", async () => {
+  let note: string | undefined // the stored value's address
+  let notePair: string | undefined
+  let envFirst: string | undefined // the first env record's address, as the set's answer showed it
+  let setPair: string | undefined // the pair of the set that wrote base and env together
+  let declPair: string | undefined
+  let freshPair: string | undefined
+  let fresh: string | undefined
+  const envShown = (context: Context): string | undefined => {
+    const second = context.messages[1]
+    return second?.role === "assistant" && second.blocks.length === 1 && second.blocks[0]?.type === "text" ? second.blocks[0].text : undefined
+  }
+  const table = (context: Context, turn: number): Completion => {
+    if (context.system === "child") return say(envShown(context) === undefined ? "child saw no env" : "child saw an env")
+    if (turn === 1) return use("keep a note", { tool: "store", args: { text: "the note" } })
+    if (turn === 2) {
+      note = shownIn(toolText(context))
+      notePair = addressIn(toolText(context))
+      return use("my state", { tool: "set", args: { env: `state: note ${note}, next: item-2` } })
+    }
+    if (turn === 3) {
+      envFirst = shownIn(toolText(context))
+      return use("move and restate", { tool: "set", args: { base: addressIn(toolText(context)) ?? "#000000000000", env: "state: moved, next: item-3" } }) // the set's own pair: forward; both registers in one call
+    }
+    if (turn === 4) {
+      setPair = addressIn(toolText(context))
+      return use("", { tool: "set", args: { base: setPair ?? "#000000000000" } }) // a bare move: lawful — env stands
+    }
+    if (turn === 5) return use("back, with a new env", { tool: "set", args: { base: addressIn(context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "") ?? "#000000000000", env: "never written" } }) // the base refused (the answered input, pinned, lies before): nothing written
+    if (turn === 6) return use("a register that is not mine", { tool: "set", args: { head: "up" } })
+    if (turn === 7) return use("a fresh note", { tool: "store", args: { text: "the fresh note" } })
+    if (turn === 8) {
+      freshPair = addressIn(toolText(context))
+      fresh = shownIn(toolText(context))
+      return use("point env at the fresh note", { tool: "set", args: { env: freshPair ?? "#000000000000" } }) // a pair: followed to its value
+    }
+    if (turn === 9) return use("a declaration", { tool: "store", args: { text: "child" } })
+    if (turn === 10) {
+      declPair = addressIn(toolText(context))
+      return use("", { tool: "call", args: { system: declPair ?? "#000000000000", input: "go" } })
+    }
+    return say("done")
+  }
+  const { processor, tape, model } = rig(table)
+  const genesis = processor.genesis(sys("sys"))
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 20 })
+  // turn 2's set answered with the env record; from turn 3 on the env heads the window under the input
+  assert.match(toolText(model.seen[2]!), /^\[#[0-9a-f]{12}\] env set \[#[0-9a-f]{12} data \d+ch\]$/)
+  assert.equal(model.seen[2]!.messages[0]!.role, "user")
+  assert.match(envShown(model.seen[2]!) ?? "", new RegExp(`^\\[${envFirst}\\] state: note ${note}, next: item-2$`)) // the executor's own words, its column
+  assert.ok(model.seen[2]!.addresses.has(note as string)) // the env's written address is visible: an edge of the env record
+  const envRecord = model.seen[2]!.addresses.get(envFirst as string) as Hash
+  assert.ok(tape.read(envRecord)?.parents.includes(model.seen[2]!.addresses.get(note as string) as Hash)) // the note is the env record's parent
+  // turn 3 wrote base and env together: the answer names both, the base's block first; the next window begins after the set's pair, the new env pinned
+  assert.match(toolText(model.seen[3]!), /base set past \[#[0-9a-f]{12} result \d+ch\] env set \[#[0-9a-f]{12} data \d+ch\]/)
+  assert.match(envShown(model.seen[3]!) ?? "", /state: moved, next: item-3$/)
+  assert.equal(model.seen[3]!.messages.length, 4) // the input, the env, the moving turn, its answer — the stretch before left
+  // turn 4: a bare move with env standing — lawful
+  assert.match(toolText(model.seen[4]!), /^\[#[0-9a-f]{12}\] base set past/)
+  // turn 5: the base refused, so the env was not written either — atomic
+  assert.match(lastUser(model.seen[5]!), /at or before your base/)
+  assert.match(envShown(model.seen[5]!) ?? "", /state: moved, next: item-3$/)
+  assert.ok(![...reach(tape.read, end.head)].some((hash) => tape.read(hash)?.body.kind === "data" && JSON.stringify(tape.read(hash)?.body).includes("never written")))
+  // turn 6: a register that is not the executor's
+  assert.match(lastUser(model.seen[6]!), /set: head — the registers you may write are base and env/)
+  // turn 8: env pointed at the fresh note's pair — followed to the value; the window pins the note itself
+  assert.match(envShown(model.seen[8]!) ?? "", new RegExp(`^\\[${fresh}\\] the fresh note$`))
+  // the child saw no env; the return restored the caller's
+  const childSaid = model.seen.find((c) => c.system === "child")
+  assert.ok(childSaid !== undefined)
+  assert.equal(envShown(childSaid), undefined)
+  const freshHash = model.seen[8]!.addresses.get(fresh as string) as Hash
+  assert.equal(end.env, freshHash)
+  assert.equal(processor.restore(end.head).env, freshHash) // restore reads env off the record
+  // restore from the pair of a `set` that moved base and env (a power-off between the pair and the next output): the base's
+  // position is recomputed, the env read — the same register file the loop ran under next
+  const pairHash = model.seen[4]!.addresses.get(setPair as string) as Hash
+  const nextRecord = tape.read(processor.replay(end.head)[3]!.record)!.body as { base: Hash; env?: Hash } // turn 4's record: the file after turn 3's set
+  const restored = processor.restore(pairHash)
+  assert.equal(restored.base, nextRecord.base)
+  assert.equal(restored.env, nextRecord.env)
+  // every output record carries the env it compiled under (registers as nodes)
+  assert.equal((tape.read(processor.replay(end.head)[2]!.record)!.body as { env?: Hash }).env, envRecord) // turn 3 compiled under the first env
+})
+
+test("MOV base, head — a register's name stands for its value at the write: `set { base: \"head\" }` moves the cursor to this very turn (no address to copy: the turn has none yet), the turn itself leaves the window with the move, so the call must carry env (standing or written) — words go with the turn; the answer names the turn; restore reads the position off the pair", async () => {
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("working", { tool: "echo", args: { text: "one" } })
+    if (turn === 2) return use("cut here, mute of env", { tool: "set", args: { base: "head" } }) // no env anywhere: refused — the words would go with the turn
+    if (turn === 3) return use("cut here", { tool: "set", args: { env: "state: one done, next: two", base: "head" } })
+    if (turn === 4) return use("what do I see", { tool: "echo", args: { text: context.messages.map((m) => m.role).join(",") } })
+    return say("done")
+  }
+  const { processor, tape, model } = rig(table)
+  const genesis = processor.genesis(sys("sys"))
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: { echo }, budget: 10 })
+  assert.match(lastUser(model.seen[2]!), /set: base head drops this very turn with the move — write env in the same call/)
+  const moving = processor.replay(end.head)[2]!.record // turn 3's record: the head the move named
+  assert.match(toolText(model.seen[3]!), new RegExp(`^\\[#[0-9a-f]{12}\\] base set past \\[${addressOf(moving)} output \\d+ch\\] env set`)) // the answer names this very turn
+  assert.deepEqual(model.seen[3]!.messages.map((m) => m.role), ["user", "assistant", "tool"]) // the input, the env, the answer — the moving turn and everything before it left
+  assert.equal(processor.restore(processor.replay(end.head)[3]!.record).base, moving) // the file after the move: base = the moving turn's record
+  const pair = tape.read(processor.replay(end.head)[3]!.record)!.parents[0] as Hash // the set's pair, the head between the two outputs
+  assert.equal(processor.restore(pair).base, moving) // restore from the pair reads the same
+})
+
 test("THE ARGUMENT STANDS — the input the run answers heads the window wherever the base stands: once the base moves past it (the live failure: a move that carried no word of it) it is the first message, the settled stretch is gone, it never collapses, and a second run's input replaces it; a child under a frame sees its own argument (the call's input) first, never the caller's", async () => {
   const firstUser = (context: Context): string => context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
   const table = (context: Context, turn: number): Completion => {
     if (context.system === "child") return say(firstUser(context).includes("find the agents") ? "saw the caller's input" : `saw: ${firstUser(context)}`)
     if (turn === 1) return use("working", { tool: "echo", args: { text: "one" } })
-    if (turn === 2) return use("moving past the input", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // a move past the input (the live failure: the input gone with it)
-    if (turn === 3) return use("and again", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // and again: the argument is pinned, not carried
+    if (turn === 2) return use("moving past the input", { tool: "set", args: { base: addressIn(toolText(context)) ?? "#000000000000" } }) // a move past the input (the live failure: the input gone with it)
+    if (turn === 3) return use("and again", { tool: "set", args: { base: addressIn(toolText(context)) ?? "#000000000000" } }) // and again: the argument is pinned, not carried
     if (turn === 4) return use("", { tool: "store", args: { text: "child" } }) // the child's declaration, a record
     if (turn === 5) return use("", { tool: "call", args: { system: addressIn(toolText(context)) ?? "#000000000000", input: "the child's own task" } })
     if (turn === 7) return say(firstUser(context).includes("find the agents") ? "kept" : "lost")

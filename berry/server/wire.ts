@@ -39,7 +39,7 @@ export const callsOf = (completion: WireCompletion): readonly Readonly<{ tool: s
 export type WireBody =
   | Readonly<{ kind: "input"; content: WireContent; tag: string }>
   | Readonly<{ kind: "data"; content: WireContent }>
-  | Readonly<{ kind: "output"; completion: WireCompletion; tag: string; base: string; frame?: string }>
+  | Readonly<{ kind: "output"; completion: WireCompletion; tag: string; base: string; frame?: string; env?: string }>
   /** `at` names the answered slot of a bundle (absent = 0). */
   | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number; tag: string }>
   /** a payload's descriptor: the chunk tree of its leaves (the bytes ride GET /blob) */
@@ -60,7 +60,7 @@ export type WireBlock = Readonly<{
  * pinned `model` and the `bindings` are the monitor's (absent until it stands). */
 export type StateView = Readonly<{
   bindings: Readonly<{ [name: string]: string }>
-  config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; model?: string; tools?: readonly string[] }>
+  config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; env?: string; model?: string; tools?: readonly string[] }>
 }>
 
 /** One row of the process table (§13) — a context's FRAME as the

@@ -19,13 +19,16 @@ import type { Addresses } from "./address.ts"
 export type ToolDefinition = Readonly<{ name: ToolName; description: string; parameters: Json }>
 
 /** The names of the processor's own words — the ISA's memory pair (LOAD,
- * STORE), the cursor (SET_BASE) and the closed call (CALL); their
+ * STORE), the register write (SET: the executor's registers `base` and
+ * `env`, by key) and the closed call (CALL) — LD / ST / MOV / CALL; their
  * definitions stand where they are served (loop.ts), and every reader of a
  * recorded call (compile, restore) names them from here. */
 export const LOAD = "load"
 export const STORE = "store"
-export const SET_BASE = "set_base"
+export const SET = "set"
 export const CALL = "call"
+/** The registers the executor may write through SET, by key — the cursor and the environment; head, tag and frame are the machine's. */
+export const SET_REGISTERS = ["base", "env"] as const
 
 /**
  * THE HANDLER ABI — how a tool outside the processor answers a call. A

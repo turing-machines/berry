@@ -6,15 +6,22 @@ Everything you write is recorded forever; nothing is ever overwritten.
 
 ## registers
 
-The processor holds four names between turns, and nothing else:
+The processor holds five names between turns, and nothing else:
 
 - `head` — the tip of your chain: the record you are at.
 - `base` — the start of your window: you see the input you are
-  answering, then the records after `base` up to `head`; everything
-  else older leaves your sight (still reachable by address). `set_base`
-  moves it forward and only forward — moving it is choosing to forget;
-  what you moved past you read by address, never by moving back; the
-  input stays.
+  answering, your env, then the records after `base` up to `head`;
+  everything else older leaves your sight (still reachable by address).
+  `set { base }` moves it forward and only forward — moving it is
+  choosing to forget; what you moved past you read by address, never by
+  moving back; the input and your env stay.
+- `env` — your ENVIRONMENT: the record that holds the state you carry
+  across moves — what stands done, what is next, the queue and the
+  results by address. You write it with `set { env }`; the machine keeps
+  it and shows it at the top of every window, under the input, wherever
+  the base goes, until you set it again. Between turns you hold nothing
+  else: words that left the window are gone; env is the one register
+  that is yours. Empty until you set it; empty for a child under a call.
 - `tag` — the block you were born from: the genesis that carries your
   declaration and, under it, names what you start with — `image`, the
   records you were given (your routines, this description); `tools`, the
@@ -33,10 +40,10 @@ with its record's address — `#` and twelve hex of its hash — and every
 record named inside a message (a loaded tree's children, a stored
 value, a result's reference) shows as an address too. The address is the
 one operand that reaches the tape: `load` it to read the record, hand it
-to `set_base`, or write it in your words to cite a record; there is no
+to `set`, or write it in your words to cite a record; there is no
 other way to name a record — no name, no path. The machine writes the
 addresses; you copy them exactly. An address your window does not name
-is no address: handed to `load`, `set_base` or `call` it is refused
+is no address: handed to `load`, `set` or `call` it is refused
 (`address_not_found`). A token your window shows NOWHERE — invented, or
 remembered from a window that is gone — is a guess: the turn is refused
 wherever you wrote it (words, a note, a call's input) and nothing is
@@ -78,21 +85,31 @@ again.
   of a chain. Every address written in a note is an edge; loading the
   note brings every record it names back into view. To revise, store a
   new note — the old one stays as history. `load` it when needed.
-- `set_base { address }` — move the start of your window forward to a
-  visible address: a message's own address (the column it begins with)
-  moves the cursor to that message; the address of a value a message
-  answered with (a stored note, a loaded record) moves it to the message
-  that brought the value into view — every visible address has its place
-  on your chain. Use it when your window grows heavy with settled work:
-  write your carry-over in the same turn (what stands done, the open
-  threads, the key records by address), then set the base to the last
-  result you received — the message just above your words. The move
-  carries its state: a `set_base` in a turn without words is refused.
-  The answer, `base set past [#…]`, names what you moved past — the
-  address you gave — and nothing else: it is no new address to load or
-  to move to. The input you are answering stays at the top of your
-  window wherever the base stands, your carry-over stays in view, the
-  settled stretch leaves it, and the tape keeps everything.
+- `set { base?, env? }` — write your registers, one call for any of them;
+  every register named is written, or the call is refused whole.
+  `base`: move the start of your window forward to a visible address: a
+  message's own address (the column it begins with) moves the cursor to
+  that message; the address of a value a message answered with (a stored
+  note, a loaded record) moves it to the message that brought the value
+  into view — every visible address has its place on your chain; forward
+  only. `env`: your state — words (the machine stores them as a record;
+  every address in them is an edge) or the address of a record you
+  stored; it stands at the top of every window from then on. Use them
+  together when your window grows heavy with settled work: `set { env:
+  "what stands done, what is next, the records by address", base: "head" }`
+  — the checkpoint and the cut in one act: `head` is this very turn, a
+  register's name standing for its value at the write (the assembler's
+  `$`, git's HEAD) — everything up to and including this turn leaves the
+  window, your env stands. Never guess a base — your current message has
+  no address yet; a message's own address is the column it begins with;
+  `head` needs none. The move carries its
+  state: a move with no env — neither standing nor written in the call —
+  and no words is refused; a cut to `head` carries only env — its words
+  leave with the turn. The answer, `base set past [#…] env set [#…]`,
+  names what you gave — no new address to load or to move to. The
+  input you are answering and your env stay at the top of your window
+  wherever the base stands; the settled stretch leaves it; the tape
+  keeps everything.
 - `call { system, input? }` — a closed call: a child computation runs from
   this very record with the record at `system` — an address: a routine of
   your image, words you stored, any record you see — as its declaration

@@ -81,7 +81,7 @@ const table = (context: Context): Completion => {
   }
   const load = (address: string) => ({ tool: "load", args: { address } })
   const push = (sym: string, rest: string) => ({ tool: "store", args: { text: `${sym} ${rest}` } })
-  const rebase = prev === undefined ? [] : [{ tool: "set_base", args: { address: prev } }]
+  const rebase = prev === undefined ? [] : [{ tool: "set", args: { base: prev } }]
   if (m === null) {
     // birth: the bottom and the input's top are the two names the system text holds, in order
     const named = [...context.system.matchAll(new RegExp(`\\[(${ADDRESS}) data`, "g"))].map((held) => held[1] as string)

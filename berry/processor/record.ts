@@ -17,7 +17,7 @@ import type { Parsed } from "./parse.ts"
 export const recordOf = (parsed: Parsed, registers: Registers, stop: "halt" | "trap" = "halt"): Draft => {
   const content: Content = [...parsed.content, ...parsed.refs.map((block): Content[number] => ({ kind: "block", block }))]
   return draftOf(
-    { kind: "output", completion: completionOf(stop, content, parsed.calls), tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) },
+    { kind: "output", completion: completionOf(stop, content, parsed.calls), tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }), ...(registers.env === undefined ? {} : { env: registers.env }) },
     "model",
     registers.head,
   )

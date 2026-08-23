@@ -1,8 +1,8 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Call, Content, Draft } from "../tape/block.ts"
-import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
+import { draftOf, idOf, resultOf, watchdogOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
-import { commit, onSpine, positionOf, registersOf } from "./registers.ts"
+import { commit, isRegisterName, onSpine, positionOf, registerNamed, registersOf } from "./registers.ts"
 import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
@@ -11,13 +11,13 @@ import { designatedIn } from "./parse.ts"
 import type { Context } from "./compile.ts"
 import { declarationOf, valueOf } from "./compile.ts"
 import type { Handlers, ToolDefinition } from "./tools.ts"
-import { CALL, LOAD, SET_BASE, STORE, argsOf, operandOf } from "./tools.ts"
+import { CALL, LOAD, SET, SET_REGISTERS, STORE, argsOf, operandOf } from "./tools.ts"
 
 /**
  * THE LOOP (P§6): run = unfold step. Dispatch after each step: calls are
  * served in issue order (the bundle law) and each answer is a result record
  * paired to the step's record; the built-in instructions of the processor
- * — load, store, set_base, call — are served here; every other tool is the
+ * — load, store, set, call — are served here; every other tool is the
  * world's or the monitor's, served through the handler table. A step with no calls
  * halts: under HALT the run stops (the terminal record, D14); under a
  * frame it RETURNS — the closed call is the processor's mechanism (PC T5):
@@ -70,11 +70,17 @@ export const STORE_TOOL: ToolDefinition = {
     "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage — and for every structure you keep: a note that names records by address (one name and its address per line — a list, a queue, a table of results; a symbol and one address — a cell of a chain) IS that structure: every address written in it is an edge, and loading the note brings every record it names back into your window. Write only addresses your window shows — a note writing a token your window shows nowhere (invented, remembered) is refused (address_not_found), never stored: the address of a record you store arrives in the store's result, so a note that names stored records is written in a later turn; to revise a note whose names left your window, load it first. To revise, store a new note; the old one stays as history.",
   parameters: { type: "object", properties: { text: { type: "string", description: "the words to store" } }, required: ["text"] },
 }
-export const SET_BASE_TOOL: ToolDefinition = {
-  name: SET_BASE,
+export const SET_TOOL: ToolDefinition = {
+  name: SET,
   description:
-    "Move the window's cursor forward: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. Any visible address works: a message's own (the column it begins with) moves the cursor there; a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. The cursor only advances — a place at or before it is refused. The move carries your state: write, in the same turn's words, what you bring across — the state line (what stands done, what is next, the queue and the results by address) — a move without words is refused. Call it to drop a finished stretch of work from view.",
-  parameters: { type: "object", properties: { address: { type: "string", description: "a visible address: #<12 hex> — a message's own, or a value a message of this window answered with" } }, required: ["address"] },
+    "Write your registers, `base` and `env`, in one call — all named are written, or the call is refused whole. `base`: the window's cursor — move it forward to a visible address; from the next turn the window shows the input you are answering, your env, then the records after that place up to the head; what is older leaves the window and stays one load away. A message's own address moves the cursor there; the address of a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. Forward only: a place at or before the cursor is refused. `base: \"head\"` moves the cursor to this very turn — everything up to and including it leaves the window, so write env in the same call. `env`: your ENVIRONMENT — the state you carry across moves (what stands done, what is next, the queue and the results by address): words, stored for you as a record (every address in them an edge), or the address of a record you stored; it stands at the top of every window under the input, wherever the base goes, until you set it again — once per stretch of work, not every turn. A move carries its state: base with env standing or written here, or with words in the turn; a bare move is refused.",
+  parameters: {
+    type: "object",
+    properties: {
+      base: { type: "string", description: "a visible address: #<12 hex> — a message's own, or a value a message of this window answered with; the cursor moves forward to its place — or `head`: this very turn, the whole window up to and including it leaves (write env in the same call)" },
+      env: { type: "string", description: "your state — words (stored for you), or the address of a visible record holding it" },
+    },
+  },
 }
 export const CALL_TOOL: ToolDefinition = {
   name: CALL,
@@ -90,7 +96,7 @@ export const CALL_TOOL: ToolDefinition = {
     required: ["system"],
   },
 }
-export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_BASE_TOOL, CALL_TOOL]
+export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_TOOL, CALL_TOOL]
 
 /** An address operand's name: parse admitted the call, so every address in its
  * operands stands in the table (the one gate of the visible set) — here only
@@ -129,7 +135,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       // RETURN — end_turn under a frame: the resume record on the caller's chain, the caller's registers from the frame
       const caller = registersOf(deps.tape.read, registers.frame)
       const resume = deps.tape.append(resultOf(registers.frame, caller.tag, [{ kind: "block", block: registers.head }]))
-      move({ head: resume, base: caller.base, tag: caller.tag, frame: caller.frame })
+      move({ head: resume, base: caller.base, tag: caller.tag, frame: caller.frame, env: caller.env })
       continue
     }
     for (const [at, call] of calls.entries()) {
@@ -155,32 +161,77 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // the child: the call record is its head, base and frame; the TAG stays the caller's —
           // a closed call is a subroutine of the same computation (CALL keeps the ASID; the frame
           // tells the callee's records apart), never a new process
-          move({ head: result.record, base: result.record, tag: registers.tag, frame: result.record })
+          move({ head: result.record, base: result.record, tag: registers.tag, frame: result.record, env: undefined })
           break
         }
-        if (call.tool === SET_BASE) {
-          // THE MOVE CARRIES ITS STATE: between steps the executor holds nothing (E3) — what survives a move is what stands
-          // after the target, and the moving turn's own words are the one place the executor writes the state it brings
-          // across (the state line: the queue, the results, what stands done — by address); a move with no words is the
-          // empty turn of the cursor — refused as the empty turn is (D9: a silent outcome the operator cannot read)
-          if (result.parsed.content.every((part) => part.kind !== "text" || part.text.trim() === "")) throw new ProcessorException("parse_failure", "set_base with no words: the move carries your state — write the state line (what stands done, what is next, the queue and the results by address) in the same turn as the call, then move; a mute move drops your own thread")
-          const named = addressArg(call, "address", result.context.addresses)
-          // the base is the window's cursor INTO THE CHAIN, and any visible address has a position on it: a record of the
+        if (call.tool === SET) {
+          // SET — the register write (MOV reg): the executor's registers by key, `base` and `env`, any subset in one call,
+          // every one validated before any is written — the call stands whole or is refused whole (the checkpoint and the
+          // move in one act, as a database writes its checkpoint record and moves the pointer)
+          const args = argsOf(call.args)
+          const keys = Object.keys(args)
+          const unknown = keys.filter((key) => !(SET_REGISTERS as readonly string[]).includes(key))
+          if (unknown.length > 0) throw new ProcessorException("parse_failure", `set: ${unknown.join(", ")} — the registers you may write are ${SET_REGISTERS.join(" and ")}; head, tag and frame are the machine's`)
+          if (keys.length === 0) throw new ProcessorException("parse_failure", `set: name a register to write — ${SET_REGISTERS.join(" or ")}`)
+          const words = result.parsed.content.some((part) => part.kind === "text" && part.text.trim() !== "")
+          // THE BASE: the window's cursor INTO THE CHAIN, and any visible address has a position on it: a record of the
           // chain stands for itself, a value hanging off the chain (a stored note, a loaded record) stands where the
-          // chain named it last — the pair that answered, the result that loaded it (registers.ts positionOf)
-          const before = deps.tape.read(result.record)?.parents[0] as Hash // the head the step compiled under: the stretch is the window, not this turn's own records
-          const target = positionOf(deps.tape.read, before, registers.base, named)
-          if (target === undefined) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} has no place on your chain in this window — no message since your base names it; to drop a finished stretch from view, set the base to a message's address (the column it begins with) or to a value a message of this window answered with — the input you are answering stays at the top of your window wherever the base stands`)
-          // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward along
-          // the chain only — a record at or before it is no move; what was moved past is read by address, never by moving back.
-          // The input the run answers stands visible wherever the base is (compile: the argument), so it is a lawful operand
-          // of load and citation, and a refused target here
-          if (target === registers.base || !onSpine(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
-          // THE ANSWER NAMES WHAT THE EXECUTOR NAMED: the pair says "base set past" and names the operand — the value or the
-          // message the executor moved past, in its own terms — never the chain position (a record behind the window's edge,
-          // in the machine's terms: a live model read `base set [#… result]` as "the address of a result" and went looking
-          // for it); the position is the base register, carried by the next record's own `base` field (registers as nodes)
-          move({ ...commit(registers, pair([{ kind: "text", text: "base set past" }, { kind: "block", block: named }])), base: target })
+          // chain named it — the pair that answered, the result that loaded it (registers.ts positionOf)
+          // A REGISTER'S NAME STANDS FOR ITS VALUE AT THE WRITE (MOV base, head — the assembler's `$`, git's HEAD): `head` is
+          // this very turn's record, which has no spelled address the executor could copy — the one name it may write unseen
+          const valueOf_ = (key: string): Hash => {
+            const given = operandOf(call.args, key)
+            if (isRegisterName(given)) {
+              const value = registerNamed(given, registers, result.record)
+              if (value === undefined) throw new ProcessorException("parse_failure", `set: ${key} ${given} — that register is empty`)
+              return value
+            }
+            return addressArg(call, key, result.context.addresses)
+          }
+          let base: Readonly<{ named: Hash; target: Hash }> | undefined
+          if (args["base"] !== undefined) {
+            const named = valueOf_("base")
+            const before = deps.tape.read(result.record)?.parents[0] as Hash // the head the step compiled under: the stretch is the window, not this turn's own records
+            // `head` — the step's own record: the cursor moves to this very turn, and the turn itself leaves the window with the move
+            const target = named === result.record ? result.record : positionOf(deps.tape.read, before, registers.base, named)
+            if (target === undefined) throw new ProcessorException("parse_failure", `set: base ${operandOf(call.args, "base")} has no place on your chain in this window — no message since your base names it; to drop a finished stretch from view, set the base to a message's address (the column it begins with) or to a value a message of this window answered with — the input you are answering stays at the top of your window wherever the base stands`)
+            // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward
+            // along the chain only — a record at or before it is no move; what was moved past is read by address, never by
+            // moving back. The input the run answers stands visible wherever the base is (compile: the argument), so it is a
+            // lawful operand of load and citation, and a refused target here
+            if (target === registers.base || !onSpine(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set: base ${operandOf(call.args, "base")} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
+            // THE MOVE CARRIES ITS STATE: between steps the executor holds nothing (E3) — what survives a move is what stands
+            // after the target, the env record the machine keeps, and the moving turn's own words; a move with neither env
+            // (standing, or written in this call) nor words is the empty turn of the cursor — refused as the empty turn is
+            // the words of a move to `head` go with the turn: only env carries across such a move
+            const carried = registers.env !== undefined || args["env"] !== undefined || (words && target !== result.record)
+            if (!carried) throw new ProcessorException("parse_failure", target === result.record ? "set: base head drops this very turn with the move — write env in the same call: the state you carry (what stands done, what is next, the queue and the results by address)" : "set: a bare move — no env and no words: the move carries your state; write env (what stands done, what is next, the queue and the results by address) in the same call, or words in the turn, then move")
+            base = { named, target }
+          }
+          // THE ENV: the environment record — words the machine stores for the executor (a data record; the addresses written
+          // in it are its designations, its parents by the closure law — a save-point, as a note is), or a visible record
+          // it names (a pair followed to its value); the register holds the record's name, compile pins it under the input
+          let env: Readonly<{ record: Hash; draft?: Draft }> | undefined
+          if (args["env"] !== undefined) {
+            const given = operandOf(call.args, "env")
+            if (given === undefined || given.trim() === "") throw new ProcessorException("parse_failure", "set: env must be words — your state — or the address of a visible record holding it")
+            if (isAddress(given) || isRegisterName(given)) env = { record: valueOf(deps.tape.read, valueOf_("env")) }
+            else {
+              const named = designatedIn(given, result.context.addresses, result.context.shown).map((block): Content[number] => ({ kind: "block", block }))
+              const draft = draftOf({ kind: "data", content: [{ kind: "text", text: given }, ...named] }, "model")
+              env = { record: idOf(draft), draft }
+            }
+          }
+          // every register validated: write — the env record first (the pair names it), then the pair, then the file
+          if (env?.draft !== undefined) deps.tape.append(env.draft)
+          // THE ANSWER NAMES WHAT THE EXECUTOR NAMED — the base's operand (the value or the message it moved past, in its own
+          // terms, never the chain position: a live model read `base set [#… result]` as "the address of a result" and went
+          // looking for it) and the env record — the base's block first, the env's last (restore reads them in this order)
+          const answer: Content = [
+            ...(base === undefined ? [] : [{ kind: "text" as const, text: "base set past" }, { kind: "block" as const, block: base.named }]),
+            ...(env === undefined ? [] : [{ kind: "text" as const, text: "env set" }, { kind: "block" as const, block: env.record }]),
+          ]
+          move({ ...commit(registers, pair(answer)), ...(base === undefined ? {} : { base: base.target }), ...(env === undefined ? {} : { env: env.record }) })
           continue
         }
         if (call.tool === LOAD) {

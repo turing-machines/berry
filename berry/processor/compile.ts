@@ -176,7 +176,7 @@ const zipperOf = (text: string, address: string, from: number, limits: Limits): 
 
 /** Every rendered record shows its own address first: the window's Env is
  * the list of visible names, and the executor must be able to designate
- * any rendered record (set_base, load) — so the address is written, never
+ * any rendered record (set { base }, load) — so the address is written, never
  * guessed. The record's own words ride the zipper from 0. */
 const headed = (block: Block, text: string, limits: Limits, spell: Spell): string => `[${spell(block.id)}] ${zipperOf(text, spell(block.id), 0, limits)}`
 
@@ -286,6 +286,21 @@ const systemOf = (registers: Registers, store: Store, spell: Spell): string => {
   return declaration === undefined ? "" : readableOf(declaration, store, spell)
 }
 
+/** THE ENVIRONMENT STANDS: the record the env register names — the state the
+ * executor set to carry across moves — heads the window under the input,
+ * wherever the base stands, as the executor's own message (its words, its
+ * column): the process's saved context, read back at every step until it
+ * sets another. Nothing when no env was set. */
+const environmentOf = (registers: Registers, store: Store, limits: Limits, spell: Spell): Message | undefined => {
+  if (registers.env === undefined) return undefined
+  const block = store.read(registers.env)
+  if (block === undefined) return undefined
+  // its words, not its edges: the addresses it wrote stand in the text already (the output's own law — rendering the block
+  // parts again would teach the executor to copy collapsed lines); a record without words reads as the window reads any record
+  const words = contentOfBody(block.body).filter((part) => part.kind !== "block")
+  return { role: "assistant", blocks: [{ type: "text", text: headed(block, words.length === 0 ? readableOf(block, store, spell) : textOf(words, store.read, spell), limits, spell) }] }
+}
+
 /** The frame's argument under a closed call: the call's `input`, the child's
  * first message, headed with the call record's address — the frame is
  * visible (a register's name), so the message's column is a lawful operand. */
@@ -333,6 +348,7 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   for (const parent of read(registers.tag)?.parents ?? []) visible.add(parent)
   for (const parent of (registers.frame === undefined ? undefined : read(registers.frame))?.parents ?? []) visible.add(parent)
   for (const parent of (registers.frame === undefined ? undefined : declarationOf(read, registers.frame))?.parents ?? []) visible.add(parent) // the names the declaration renders
+  for (const parent of (registers.env === undefined ? undefined : read(registers.env))?.parents ?? []) visible.add(parent) // the names the environment writes
   for (const block of records) {
     visible.add(block.id)
     for (const parent of block.parents) visible.add(parent)
@@ -350,17 +366,39 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
     messages.push(framed)
     sources.push(registers.frame as Hash)
   }
-  for (const block of records) {
+  // THE ARGUMENT FIRST, THE ENVIRONMENT UNDER IT, then the stretch: the environment stands right after the input the run
+  // answers — the pinned argument below the base, or the newest input inside the stretch — and at the top when no input is
+  // in view (a child's window, an environment set before any input); neither the argument nor the environment ever collapses
+  const environment = environmentOf(registers, store, limits, spell)
+  const pinned = new Set<Hash>(argument.map((block) => block.id))
+  if (registers.env !== undefined) pinned.add(registers.env)
+  const lastInput = since.map((block) => block.body.kind).lastIndexOf("input")
+  const pushEnvironment = (): void => {
+    if (environment === undefined) return
+    messages.push(environment)
+    sources.push(registers.env as Hash)
+  }
+  for (const block of argument) {
     const message = messageOf(block, store, limits, spell)
     if (message !== undefined) {
       messages.push(message)
       sources.push(block.id)
     }
   }
-  // truncation (D5): collapse the oldest messages to their address lines until the window fits; the argument's messages and the
-  // head's never collapse
-  for (let at = argument.length + (framed === undefined ? 0 : 1); sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1; at += 1) {
+  if (lastInput === -1) pushEnvironment()
+  since.forEach((block, at) => {
+    const message = messageOf(block, store, limits, spell)
+    if (message !== undefined) {
+      messages.push(message)
+      sources.push(block.id)
+    }
+    if (at === lastInput) pushEnvironment()
+  })
+  // truncation (D5): collapse the oldest messages to their address lines until the window fits; the argument's messages, the
+  // environment's and the head's never collapse
+  for (let at = framed === undefined ? 0 : 1; sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1; at += 1) {
     const id = sources[at] as Hash
+    if (pinned.has(id)) continue
     messages[at] = { role: messages[at]!.role, blocks: [{ type: "text", text: collapse(read(id) as Block, spell(id)) }] }
   }
   const size = sizeOf(system, tools, messages)

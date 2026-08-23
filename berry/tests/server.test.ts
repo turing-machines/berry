@@ -88,7 +88,7 @@ test("the page is a projection of the tape at the port's head: a sent word runs 
   const empty = (await (await fetch(`${base}/trace`)).json()) as TracePage
   assert.equal(empty.trace.length, 0)
   assert.equal(empty.tip, undefined)
-  assert.equal(empty.state.config.tools?.join(" "), "load store set_base call echo")
+  assert.equal(empty.state.config.tools?.join(" "), "load store set call echo")
   const sent = await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "hello" }) })
   assert.equal(sent.status, 202)
   assert.equal((await notified).kind, "tape")
@@ -104,7 +104,7 @@ test("the page is a projection of the tape at the port's head: a sent word runs 
   assert.ok(tape.read(page.tip as Hash)?.body.kind === "output")
   const sight = (await (await fetch(`${base}/compile`)).json()) as SightPage
   assert.equal(sight.messages.length, 4)
-  assert.deepEqual(sight.tools, ["load", "store", "set_base", "call", "echo"])
+  assert.deepEqual(sight.tools, ["load", "store", "set", "call", "echo"])
   socket.close()
   server.close()
 })

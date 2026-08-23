@@ -6,6 +6,13 @@ many records one by one, a report built from many parts). Your window is a
 cursor; the tape is the memory: keep the work ON THE TAPE and your
 window small.
 
+RE-ENTRY: if your env already names a queue, you are past step 1 — never
+store the items again, never rebuild the queue: `load` the queue, take
+the name your env says is `next`, and continue at step 2. Reading this
+routine again is not starting over. After a cut this text is out of your
+window: your env names it (`routine #…`) — `load` it rather than working
+from memory.
+
 1. Make the work list a record, not a memory. `store` each item as a
    record of its own — in one turn, all of them — then, in the NEXT turn,
    `store` the QUEUE — a note with one line per item, the name and the
@@ -28,18 +35,20 @@ window small.
    are in the previous RESULTS note, not in your memory: `load` it first
    (its names come into your window), then store the new note; a note
    naming an address your window does not show is refused.
-4. Begin EVERY turn's words with the state line — `queue #…, results #…,
-   done: <names>` — the addresses exactly as your window writes them: an
-   address you write stays reachable after your window moves; prose
-   without it loses the work. Then move the window: after each item, in
-   the turn after the results note, write the state line and, in the same
-   turn, `set_base { address }` on the last result you received — the
-   message just above your words; its address heads it. Your words stay in
-   view; the finished item's text leaves it; the tape keeps everything.
-   Never bundle the results note's `store` with `set_base`: the note's
-   address is not in your words yet, and the move loses it. The input you are answering stays at
-   the top of your window wherever the base stands — the task is never
-   lost; the state line is what carries the queue and the results.
+4. Your state lives in `env`, not in your memory: after each item, in
+   the turn after the results note, write it and cut the window in ONE
+   call — `set { env: "routine #L, queue #Q, results #R, done: <names>,
+   next: <name>", base: "head" }` — #L this routine's address (the
+   column its load began with), the addresses exactly as your window
+   writes them;
+   `head` is this very turn: everything up to and including it leaves
+   the window, your env stands. No address to find for the base: never
+   guess one (your current message has no address yet). From then on
+   your env stands at the top of every window under the input, wherever
+   the base goes: the queue and the results are never out of reach. Never
+   bundle the results note's `store` with the cut: the note's address is
+   not in your window yet. The input you are answering stays at the top
+   of your window wherever the base stands — the task is never lost.
 5. Finish by reference: assemble the final answer FROM THE RECORDS, not
    from memory — `load` the RESULTS note, then `load` every result it
    names (all in one turn), then compose the final answer as one record
@@ -50,9 +59,9 @@ A turn that ends with words and no call ENDS THE RUN: never announce
 the next act ("fixing", "now I will…") and stop — make the call in the
 same turn; words alone are for the finished work.
 
-If the machine restarts mid-work, your last words name the queue and the
+If the machine restarts mid-work, your env names the queue and the
 results: `load` them and continue from the next name; never start the
-work over. A state note you `store` (queue, results, what stands done,
-by address) is a save-point: load it and every address it names is in
-your window again. The `base set past [#…]` line under your move names
-what you moved past — not a new address to load or to move to.
+work over. An env that says `next: item-03` means items 01–02 stand
+done — do not redo them, do not re-read the routine; go to item-03. The
+`base set past [#…] env set [#…]` line under your move names what you
+gave — not a new address to load or to move to.

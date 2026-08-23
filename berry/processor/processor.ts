@@ -86,7 +86,7 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
         ...(blocks.has(declarations as string) ? [] : [{ kind: "block" as const, block: declarations }]),
       ]
       const head = deps.tape.append(draftOf({ kind: "data", content: named }, "processor"))
-      return { head, base: head, tag: head, frame: undefined }
+      return { head, base: head, tag: head, frame: undefined, env: undefined }
     },
     step: (registers) => step(deps, registers),
     run: async (registers, options) => {
@@ -101,7 +101,7 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
       const registers = registersOf(deps.tape.read, head)
       // a closed call's record standing as the head is a child about to run: the record is its head, base and frame
       // (the loop enters the child the moment the call is recorded; a power-off in between restores the same)
-      return frameCallOf(deps.tape.read, head)?.tool === CALL ? { head, base: head, tag: registers.tag, frame: head } : registers
+      return frameCallOf(deps.tape.read, head)?.tool === CALL ? { head, base: head, tag: registers.tag, frame: head, env: undefined } : registers
     },
     ref: given.ref,
     declarations,

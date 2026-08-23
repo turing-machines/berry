@@ -73,7 +73,7 @@ const refsOf = (value: Json, addresses: Addresses, shown: ReadonlySet<Address>, 
   if (typeof value === "string") {
     if (isAddress(value)) {
       const hash = addresses.get(value)
-      if (hash === undefined) throw unwritten(value)
+      if (hash === undefined) throw shown.has(value) ? unwritten(value) : guessed(value) // a dereference of a non-name: a name the window shows elsewhere, or a guess — each told as it is
       if (!out.includes(hash)) out.push(hash)
       return
     }
