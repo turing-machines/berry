@@ -35,9 +35,11 @@ task>" }` — so the routine is the child's system text and never leaves its
 window while the work moves; read it inline only to answer a question
 about it (a routine followed inline leaves your window at the first move,
 and you would start it over). `research.md` for research, `long-work.md`
-for a task with many items or steps, `compact.md` when your window grows
-heavy; for your own machine — its registers, words and laws — read
-`machine.md` the same way. `previous`, when there is one, is the chain you ran before
+for a task with many items or steps, `terminal-work.md` when the work is
+done through a shell (files, builds, tests — follow it inline there: the
+shell needs your own window), `compact.md` when your window grows heavy;
+for your own machine — its registers, words and laws — read `machine.md`
+the same way. `previous`, when there is one, is the chain you ran before
 this start — load it to read where you left off. `tools` is the record of
 the words you may call, as you see them declared — your machine's device
 table; the list beside your window is read from it.

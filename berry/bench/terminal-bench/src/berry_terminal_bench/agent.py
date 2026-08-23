@@ -15,11 +15,16 @@ step replayable, every command and its output a record.
 The model is a CATALOG name of the machine (catalog/models.yaml) under the
 provider slug `berry`; the keys the catalog reads (OPENROUTER_API_KEY,
 OPENAI_API_KEY) and SERPER_API_KEY pass through from the host environment.
+The container gets the repo as a tarball of the local commit (git archive
+HEAD) — no clone, no credential; commit before you run.
 """
 
 import json
 import os
 import shlex
+import subprocess
+import tempfile
+from pathlib import Path
 from typing import override
 
 from harbor.agents.installed.base import BaseInstalledAgent
@@ -28,8 +33,7 @@ from harbor.agents.model_connection import ModelConnectionSpec
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-REPO = os.environ.get("BERRY_REPO", "https://github.com/turing-machines/berry.git")
-REF = os.environ.get("BERRY_REF", "main")
+REPO_ROOT = Path(__file__).resolve().parents[4]
 BUDGET = os.environ.get("BERRY_BUDGET", "200")
 PASSTHROUGH_KEYS = ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "SERPER_API_KEY")
 
@@ -47,21 +51,33 @@ class BerryAgent(BaseInstalledAgent):
 
     @override
     def get_version_command(self) -> str | None:
-        return f"cd {AGENT_HOME} && git rev-parse --short HEAD"
+        return f"cat {AGENT_HOME}/.berry-commit 2>/dev/null"
 
     @override
     def parse_version(self, stdout: str) -> str:
         return stdout.strip().splitlines()[-1].strip()
 
+    @staticmethod
+    def _archive() -> tuple[Path, str]:
+        """The committed tree as one tarball, built once per commit — the container gets the repo without any credential."""
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
+        archive = Path(tempfile.gettempdir()) / f"berry-{commit}.tar.gz"
+        if not archive.exists():
+            subprocess.run(["git", "archive", "--format=tar.gz", "-o", str(archive), "HEAD"], cwd=REPO_ROOT, check=True)
+        return archive, commit
+
     @override
     async def install(self, environment: BaseEnvironment) -> None:
-        await self.ensure_system_dependencies(environment, ("curl", "git", "bash"))
+        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar"))
+        archive, commit = self._archive()
+        await environment.upload_file(archive, "/tmp/berry.tar.gz")
         await self.exec_as_agent(
             environment,
             command=(
                 "set -euo pipefail; "
                 f"{nvm_node_install_snippet()} && "
-                f"rm -rf {AGENT_HOME} && git clone --depth 1 --branch {shlex.quote(REF)} {shlex.quote(REPO)} {AGENT_HOME} && "
+                f"rm -rf {AGENT_HOME} && mkdir -p {AGENT_HOME} && tar -xzf /tmp/berry.tar.gz -C {AGENT_HOME} && "
+                f"echo {shlex.quote(commit)} > {AGENT_HOME}/.berry-commit && "
                 f"cd {AGENT_HOME} && npm ci --ignore-scripts --no-audit --no-fund && "
                 f"npx tsx scripts/bundle.ts fold seed --out {AGENT_HOME}/image.bundle"
             ),
