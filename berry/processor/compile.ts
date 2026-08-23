@@ -45,8 +45,10 @@ import { ProcessorException } from "./exceptions.ts"
  * its argument. Under a closed call the frame is the call record: its
  * `system` operand is an ADDRESS — the record it names, any record, is the
  * child's declaration, its projection the child's system text (a routine
- * of the image, words the caller stored, a tree: named, never copied into
- * the frame) — its `input` operand — when the caller gave one; a procedure
+ * of the image, words the caller stored, a note: named, never copied into
+ * the frame; the top frame, the genesis, IS its declaration — it carries
+ * the words the port composed at power-on, and names itself) — its `input`
+ * operand — when the caller gave one; a procedure
  * of arity zero runs on its declaration alone — the argument. A window that does
  * not show its own argument is not a function of it — so the argument, when
  * the frame carries one, heads the window wherever the base stands: at the
@@ -84,13 +86,18 @@ export type MessageBlock =
   | Readonly<{ type: "text"; text: string }>
   | Readonly<{ type: "tool_use"; id: string; name: string; input: Json }>
   | Readonly<{ type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }>
+  /** A PAYLOAD THE WINDOW NAMES — a binary descriptor the window expands (an input's attachment, a load's target),
+   * beside its stated line: the descriptor's name, its media type and size — never its bytes. The processor knows bytes
+   * and media types and nothing of pictures: the oracle's adapter — a device — reads the payload off memory by this
+   * name and carries it the way its dialect and its model's modalities allow, or does not. */
+  | Readonly<{ type: "payload"; descriptor: Hash; mediaType: string; size: number }>
 
 export type Message = Readonly<{ role: "user" | "assistant" | "tool"; blocks: readonly MessageBlock[] }>
 
 export type Context = Readonly<{ system: string; tools: readonly ToolDefinition[]; messages: readonly Message[]; addresses: Addresses; size: number }>
 
 /** What the window reads from: the decoded blocks and the leaves their descriptors name. */
-export type Store = Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read"> }>
+export type Store = Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read" | "has"> }>
 
 /** A declared media type whose payload is words when it decodes. */
 export const isTextual = (mediaType: string): boolean => /^text\/|json|xml|javascript/.test(mediaType.split(";")[0] ?? "")
@@ -128,6 +135,19 @@ const textOf = (content: Content, read: BlockReader, spell: Spell): string => {
     if (before !== undefined && !(before.kind === "text" && part.kind === "text") && out !== "" && spoken !== "" && !/\s$/.test(out) && !/^\s/.test(spoken)) out += " "
     out += spoken
   })
+  return out
+}
+
+/** THE PAYLOADS a message names: every binary descriptor among the given records — an input's attachment, a load's
+ * target — whose leaves stand; a textual payload is words already (the zipper reads it), a payload whose leaves the
+ * store lacks names nothing (its stated line stands). */
+const payloadsOf = (blocks: readonly Block[], store: Store): MessageBlock[] => {
+  const out: MessageBlock[] = []
+  for (const block of blocks) {
+    if (block.body.kind !== "bytes" || isTextual(block.body.mediaType)) continue
+    if (!block.body.chunks.every((chunk) => store.leaves.has(chunk.leaf))) continue
+    out.push({ type: "payload", descriptor: block.id, mediaType: block.body.mediaType, size: block.body.size })
+  }
   return out
 }
 
@@ -181,7 +201,11 @@ const fromOf = (args: Json): number => {
 const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Message | undefined => {
   const { read } = store
   const body = block.body
-  if (body.kind === "input") return { role: "user", blocks: [{ type: "text", text: headed(block, textOf(body.content, read, spell), limits, spell) }] }
+  if (body.kind === "input") {
+    // an input's attachments — the descriptors it names as block parts — are named beside its words for the oracle's adapter
+    const attached = body.content.flatMap((part) => (part.kind === "block" ? [read(part.block)] : [])).filter((held): held is Block => held !== undefined)
+    return { role: "user", blocks: [{ type: "text", text: headed(block, textOf(body.content, read, spell), limits, spell) }, ...payloadsOf(attached, store)] }
+  }
   if (body.kind === "output") {
     // the record's block parts are the names its words and calls designated — provenance edges (record.ts), already
     // written where they were designated; rendering them again would teach the executor to copy collapsed lines
@@ -204,6 +228,7 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
       const inWords = new Set(contentOfBody(named.body).flatMap((part) => (part.kind === "block" ? [part.block] : [])))
       const links = named.parents.filter((parent) => !inWords.has(parent) && read(parent) !== undefined)
       content = `[${spell(block.id)}] ${stated ? readableOf(named, store, spell) : zipperOf(readableOf(named, store, spell), spell(named.id), from, limits)}${links.length === 0 ? "" : `\nparents: ${links.map(spell).join(" ")}`}`
+      return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: `${spell(body.call)}:${body.at ?? 0}`, content, ...(error === undefined ? {} : { is_error: true }) }, ...payloadsOf([named], store)] }
     } else if (expanded?.tool === CALL) {
       // a closed call's result: the child's terminal record expands one level — the value, not a pointer to it
       content = headed(block, textOf(contentOfBody(expanded.named.body), read, spell), limits, spell)

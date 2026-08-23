@@ -104,7 +104,7 @@ export const openMachine = async (options: MachineOptions): Promise<Machine> => 
   // its root is the last record of the bundle (leaves before roots). No image: the bare genesis.
   const image = options.image === undefined ? undefined : imageRootOf(tape.read, await importBundle(tape, options.image, RECORDS_CAP))
   const ref = new FileRef(options.dir)
-  const model = assembleModel(catalog, options.modelName, options.env, options.listener)
+  const model = assembleModel(catalog, options.modelName, options.env, options.listener, { read: tape.read, leaves: tape.leaves }) // the adapter reads payloads off memory by name
   const serperKey = options.env["SERPER_API_KEY"]
   const searchable = serperKey !== undefined && serperKey !== ""
   const tools = [DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : [])]

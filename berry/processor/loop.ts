@@ -54,7 +54,7 @@ export type RunOptions = Readonly<{
 export const LOAD_TOOL: ToolDefinition = {
   name: LOAD,
   description:
-    "Read one record by its address — the #<12 hex> written at the start of every message, inside a result, or in a collapsed line: the record expands into your next window, its bytes verified by their own hash; a stored payload (a fetched page, a file) reads as its text; a tree (a record naming other records by name) reads as its names beside their addresses — load a child's address to read it. A long record shows a slice and ends with where to continue: call again with that `from`. Call it when a collapsed or referenced record matters to the answer.",
+    "Read one record by its address — the #<12 hex> written at the start of every message, inside a result, or in a collapsed line: the record expands into your next window, its bytes verified by their own hash; a stored payload (a fetched page, a payload you were given) reads as its text, a binary one as itself when your model reads its kind; a tree (a record naming other records by name) reads as its names beside their addresses — load a child's address to read it. A long record shows a slice and ends with where to continue: call again with that `from`. Call it when a collapsed or referenced record matters to the answer.",
   parameters: {
     type: "object",
     properties: {

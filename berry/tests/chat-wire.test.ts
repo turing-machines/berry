@@ -2,7 +2,10 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { Json } from "../tape/hash.ts"
 import type { Context } from "../processor/compile.ts"
-import { foldStream, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
+import { carrierOf, foldStream, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
+import { openTape } from "../tape/tape.ts"
+import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
+import { descriptorOf } from "../tape/blob-store.ts"
 import { ChatModel } from "../adapters/chat-model.ts"
 
 const context = (messages: Context["messages"], system = "sys"): Context => ({ system, tools: [], messages, addresses: new Map(), size: 0 })
@@ -26,6 +29,32 @@ test("an unanswered call writes itself as the assistant's words (a closed call's
   assert.deepEqual(frame[1], { role: "assistant", content: '[#bbbbbbbbbbbb] delegating\ncall {"system":"child"}' })
   const midPair = wireMessages(context([{ role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#bbbbbbbbbbbb:0", content: "[#cccccccccccc] late" }] }]))
   assert.deepEqual(midPair[1], { role: "user", content: "[#cccccccccccc] late" })
+})
+
+test("payloads on the wire: the carrier reads a payload the window names off memory and renders the dialect's part — `image/*` as an image_url data URI when the model reads images — beside the user's words; a payload loaded by a bundle's result follows the bundle after its tool messages (adjacency unbroken) as a delivered user message; a model that reads text alone, or a kind without a carrier, sends the words only", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const picture = tape.append(await descriptorOf(tape.leaves, [png], "image/png", "world"))
+  const clip = tape.append(await descriptorOf(tape.leaves, [new Uint8Array([1, 2, 3])], "video/mp4", "world"))
+  const memory = { read: tape.read, leaves: tape.leaves }
+  const window = context([
+    { role: "user", blocks: [{ type: "text", text: "[#aaaaaaaaaaaa] what is this" }, { type: "payload", descriptor: picture, mediaType: "image/png", size: 4 }, { type: "payload", descriptor: clip, mediaType: "video/mp4", size: 3 }] },
+    { role: "assistant", blocks: [{ type: "text", text: "[#bbbbbbbbbbbb] loading two" }, { type: "tool_use", id: "#bbbbbbbbbbbb:0", name: "load", input: { address: "#111111111111" } }, { type: "tool_use", id: "#bbbbbbbbbbbb:1", name: "load", input: { address: "#222222222222" } }] },
+    { role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#bbbbbbbbbbbb:0", content: "[#cccccccccccc] [#111111111111 bytes image/png 4b] — a binary payload: a program or a reading model takes it" }, { type: "payload", descriptor: picture, mediaType: "image/png", size: 4 }] },
+    { role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#bbbbbbbbbbbb:1", content: "[#dddddddddddd] words" }] },
+  ])
+  const uri = `data:image/png;base64,${Buffer.from(png).toString("base64")}`
+  const seeing = wireMessages(window, carrierOf(["text", "image"], memory))
+  assert.deepEqual(seeing[1], { role: "user", content: [{ type: "text", text: "[#aaaaaaaaaaaa] what is this" }, { type: "image_url", image_url: { url: uri } }] }) // the picture carried, the clip not (no carrier for video)
+  assert.equal((seeing[2] as { role: string }).role, "assistant")
+  assert.deepEqual(seeing[3], { role: "tool", tool_call_id: "call_bbbbbbbbbbbb_0", content: "[#cccccccccccc] [#111111111111 bytes image/png 4b] — a binary payload: a program or a reading model takes it" })
+  assert.deepEqual(seeing[4], { role: "tool", tool_call_id: "call_bbbbbbbbbbbb_1", content: "[#dddddddddddd] words" }) // the bundle's second answer first — adjacency
+  assert.deepEqual(seeing[5], { role: "user", content: [{ type: "image_url", image_url: { url: uri } }] }) // then the payload, delivered
+  assert.equal(seeing.length, 6)
+  const blind = wireMessages(window, carrierOf(["text"], memory))
+  assert.deepEqual(blind[1], { role: "user", content: "[#aaaaaaaaaaaa] what is this" }) // a text model: words alone
+  assert.equal(blind.length, 5)
+  assert.deepEqual(wireMessages(window)[1], { role: "user", content: "[#aaaaaaaaaaaa] what is this" }) // no carrier at all: the same
 })
 
 test("readCompletion: tool calls are a halted turn with its bundle; length is a trap leading with { fault: max_tokens }", () => {

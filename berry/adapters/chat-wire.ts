@@ -3,6 +3,9 @@ import { isJsonRecord } from "../tape/hash.ts"
 import type { Call, Completion } from "../tape/block.ts"
 import { completionOf } from "../tape/block.ts"
 import type { Context, MessageBlock } from "../processor/compile.ts"
+import type { BlockReader } from "../tape/closure.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
+import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { ToolDefinition } from "../processor/tools.ts"
 import type { Listener } from "../model/model.ts"
 
@@ -32,6 +35,32 @@ const textOfBlocks = (blocks: readonly MessageBlock[]): string =>
 /** One call as words — the notation an unpaired call writes itself in. */
 const wordsOfCall = (name: string, input: Json): string => `${name} ${JSON.stringify(input)}`
 
+/** THE CARRIER — how a payload the window names rides the wire: the adapter, a device, reads the bytes off memory
+ * by the descriptor's name and renders them as the dialect's part for that media type under the model's modalities —
+ * or nothing, when the model does not read that kind (its stated line in the words stands). The chat dialect carries
+ * such parts in USER messages alone: a user message with parts sends a content array, and a part beside a tool result
+ * follows the bundle it answers as a user message of its own — delivered information, the way an unpaired result
+ * arrives. */
+export type Carrier = (payload: Extract<MessageBlock, { type: "payload" }>) => Json | undefined
+
+/** The chat dialect's carrier over a memory: `image/*` rides as an `image_url` data URI when the model reads images;
+ * every other kind, or a model that reads text alone, carries nothing. */
+export const carrierOf = (reads: readonly string[], memory: Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read" | "has"> }>): Carrier => (payload) => {
+  if (!payload.mediaType.startsWith("image/") || !reads.includes("image")) return undefined
+  const block = memory.read(payload.descriptor)
+  if (block?.body.kind !== "bytes" || !block.body.chunks.every((chunk) => memory.leaves.has(chunk.leaf))) return undefined
+  const bytes = concatBytes([...payloadOf(memory.leaves, block.body)])
+  return { type: "image_url", image_url: { url: `data:${payload.mediaType};base64,${Buffer.from(bytes).toString("base64")}` } }
+}
+
+const partsOf = (blocks: readonly MessageBlock[], carry: Carrier): Json[] =>
+  blocks.flatMap((held) => {
+    if (held.type !== "payload") return []
+    const part = carry(held)
+    return part === undefined ? [] : [part]
+  })
+const userContent = (text: string, parts: readonly Json[]): Json => (parts.length === 0 ? text : [...(text === "" ? [] : [{ type: "text", text }]), ...parts])
+
 /**
  * Render the compiled window onto the wire. THE DIALECT PAIRS BY ADJACENCY:
  * an assistant's tool_calls must be followed by their tool messages, and a
@@ -41,12 +70,21 @@ const wordsOfCall = (name: string, input: Json): string => `${name} ${JSON.strin
  * child returns): an unpaired call writes itself as the assistant's words,
  * an unpaired result arrives as delivered information — a user message.
  */
-export const wireMessages = (context: Context): readonly WireMessage[] => {
+export const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
   const out: WireMessage[] = []
   if (context.system !== "") out.push({ role: "system", content: context.system })
   // the open bundle: the last assistant message's calls not yet answered on the wire, by wire id
   let open: { at: number; calls: Map<string, { name: string; input: Json }> } | undefined
+  // payloads loaded by the open bundle's results: delivered as one user message once the bundle is answered, so the
+  // dialect's adjacency (assistant tool_calls, then its tool messages, unbroken) holds
+  let pending: Json[] = []
+  const deliver = (): void => {
+    if (pending.length === 0) return
+    out.push({ role: "user", content: userContent("", pending) })
+    pending = []
+  }
   const settle = (): void => {
+    deliver()
     if (open !== undefined && open.calls.size > 0) {
       const assistant = out[open.at] as WireMessage
       const answered = (assistant["tool_calls"] as Json[]).filter((held) => !open!.calls.has((held as { id: string }).id))
@@ -60,7 +98,7 @@ export const wireMessages = (context: Context): readonly WireMessage[] => {
   for (const message of context.messages) {
     if (message.role === "user") {
       settle()
-      out.push({ role: "user", content: textOfBlocks(message.blocks) })
+      out.push({ role: "user", content: userContent(textOfBlocks(message.blocks), partsOf(message.blocks, carry)) })
     } else if (message.role === "assistant") {
       settle()
       const text = textOfBlocks(message.blocks)
@@ -80,6 +118,8 @@ export const wireMessages = (context: Context): readonly WireMessage[] => {
           out.push({ role: "user", content: held.content }) // the window begins mid-pair: delivered information, not a wire pair
         }
       }
+      pending.push(...partsOf(message.blocks, carry)) // the loaded payload itself: delivered after the bundle it answers
+      if (open === undefined || open.calls.size === 0) deliver()
     }
   }
   settle()

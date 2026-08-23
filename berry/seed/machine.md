@@ -58,7 +58,9 @@ again.
   with that `from`. A tree (a record naming other records by name) reads
   as its names beside their addresses — load a child's address to read
   it. A stored payload (a fetched page, a payload you were given) reads
-  as its text; a binary one states its kind and size.
+  as its text; a binary one states its kind and size — and reaches you
+  as itself (a picture you can see) when your model reads its kind: an
+  attachment to a message, a loaded payload, beside that line.
 - `store { text }` — keep words as a record of their own, off the
   conversation, and get its address back: a plan, a draft, a long report
   you will want whole later — and every STRUCTURE you keep: a note that

@@ -2,12 +2,16 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { Hash } from "../tape/hash.ts"
 import type { Completion, Content } from "../tape/block.ts"
+import type { Draft } from "../tape/block.ts"
 import { callsOf, draftOf, idOf } from "../tape/block.ts"
+import { bundleOf } from "../tape/bundle.ts"
+import { treeOf } from "../tape/tree.ts"
+import { importBundle } from "../world/bundle.ts"
 import type { Tape } from "../tape/tape.ts"
 import { openTape } from "../tape/tape.ts"
 import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
-import type { Context } from "../processor/compile.ts"
+import type { Context, MessageBlock } from "../processor/compile.ts"
 import { compile } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import type { Handler, Handlers, ToolDefinition } from "../processor/tools.ts"
@@ -73,6 +77,9 @@ const rig = (table: (context: Context, turn: number) => Completion, tape: Tape =
   return { tape, model, ref, processor }
 }
 
+/** a closure's byte form from drafts alone (no leaves): the stream the import law reads */
+const encodeDrafts = (drafts: readonly Draft[]): AsyncIterable<Uint8Array> => bundleOf(drafts)
+
 const lastUser = (context: Context): string =>
   [...context.messages].reverse().find((m) => m.role === "tool" || m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : b.type === "tool_result" ? b.content : "")).join("") ?? ""
 
@@ -131,6 +138,29 @@ test("I10/I17 — snapshot = the head's name; restore reads the registers from i
   assert.deepEqual(processor.restore(processor.snapshot(end)), end)
   const again = createProcessor({ tape, ref, model: scripted(() => say("never")), tools: TOOLS })
   assert.deepEqual(again.restore(ref.value as Hash), end)
+  // I10 structurally: on a run with moves and a closed call, every record of the lineage restores to the registers the
+  // step compiled under — the registers are nodes (the output carries base/frame/tag), restore reads one record and the
+  // results after it; replay's registers agree, window by window
+  let declaration: string | undefined
+  const rich = rig((context, turn) => {
+    if (context.system === "declaration") return say("child done")
+    if (turn === 1) return use("keep", { tool: "store", args: { text: "declaration" } })
+    if (turn === 2) {
+      declaration = addressIn(toolText(context))
+      return use(`move, keeping ${declaration}`, { tool: "set_base", args: { address: declaration ?? "#000000000000" } })
+    }
+    if (turn === 3) return use("", { tool: "call", args: { system: declaration ?? "#000000000000", input: "go" } })
+    return say("parent done")
+  })
+  const endRich = await rich.processor.run(rich.processor.genesis(sys("top")), { handlers: {}, budget: 10 })
+  assert.ok(rich.model.seen.some((c) => c.system === "declaration")) // the call ran: a child under the stored declaration stands in the lineage
+  for (const r of rich.processor.replay(endRich.head)) {
+    const block = rich.tape.read(r.record)!
+    assert.ok(block.body.kind === "output")
+    const before = { head: block.parents[0] as Hash, base: block.body.base, tag: block.body.tag, frame: block.body.frame }
+    assert.deepEqual(rich.processor.restore(before.head), before) // restore(snapshot(c)) = c, at every step of the lineage
+    assert.deepEqual(rich.processor.snapshot(before), before.head)
+  }
 })
 
 test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized output (unknown tool, invisible address, cut output) is recorded as a trap and answered by a trap-record the executor sees as an error; the run goes on", async () => {
@@ -217,15 +247,29 @@ test("I16 — a terminal record ends the run: stepping a halted head is refused 
   assert.equal(model.calls, 1)
 })
 
-test("I18/I21 — equal logs, equal records: two runs from one genesis with one deterministic oracle append the very same records (hash-consing); unrelated blocks on the tape change nothing", async () => {
-  const table = (_: Context, turn: number): Completion => (turn === 1 ? use("q", { tool: "echo", args: { text: "z" } }) : say("fin"))
+test("I18/I21 — equal logs, equal records: two runs from one genesis with one deterministic oracle append the very same records (hash-consing); unrelated blocks on the tape — before the run or arriving MID-RUN as a foreign closure through the import law — change neither the records nor the windows", async () => {
+  const table = (_: Context, turn: number): Completion => (turn === 1 ? use("q", { tool: "echo", args: { text: "z" } }) : turn === 2 ? use("q2", { tool: "echo", args: { text: "y" } }) : say("fin"))
   const a = rig(table)
   const b = rig(table)
   b.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "unrelated noise" }] }, "world"))
-  const endA = await a.processor.run(a.processor.genesis(sys("same")), { handlers: { echo }, budget: 5 })
-  const endB = await b.processor.run(b.processor.genesis(sys("same")), { handlers: { echo }, budget: 5 })
-  assert.equal(endA.head, endB.head)
+  // mid-run (I21): between b's steps a foreign closure lands — a leaf and a tree of the world's, through the one import law
+  const leaf = draftOf({ kind: "data", content: [{ kind: "text", text: "a stranger's note" }] }, "world")
+  const foreign = encodeDrafts([leaf, treeOf({ "note.md": idOf(leaf) })])
+  let landed = false
+  const echoAndImport: Handler = async (ctx) => {
+    if (!landed) {
+      landed = true
+      await importBundle(b.tape, foreign, 1_000_000)
+    }
+    return echo(ctx)
+  }
+  const endA = await a.processor.run(a.processor.genesis(sys("same")), { handlers: { echo }, budget: 6 })
+  const endB = await b.processor.run(b.processor.genesis(sys("same")), { handlers: { echo: echoAndImport }, budget: 6 })
+  assert.ok(landed && b.tape.has(idOf(leaf))) // the stranger's closure stands on b's tape…
+  assert.equal(endA.head, endB.head) // …and b's run is byte for byte a's
   assert.deepEqual(endA, endB)
+  assert.deepEqual(a.model.seen.map((c) => c.messages), b.model.seen.map((c) => c.messages)) // every window the same: the window reads cl(R), not the tape
+  assert.deepEqual(a.processor.replay(endA.head).map((r) => r.context.messages), b.processor.replay(endB.head).map((r) => r.context.messages))
 })
 
 test("the closed call is the processor's mechanism — an activation record: the call record is the child's head, base and frame under the caller's own tag (a subroutine, not a process), its `system` an address naming the child's declaration (any record; its projection the child's system text) and its `input`, when given, the child's argument — the first message of the child's window, under the call record's address; words in place of an address are refused; a call of arity zero runs on its declaration alone, its first window the system and nothing else; the child's end_turn writes the resume record on the caller's chain with the value as a link and restores the caller's registers", async () => {
@@ -341,6 +385,31 @@ test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block un
   assert.match(seen[6]!, /\] words on the leaves words on the leaves  …\[\+40 chars/) // the payload read off the leaves, zippered too
   assert.match(seen[8]!, /bytes application\/octet-stream 4b\] — a binary payload/)
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "done" })
+})
+
+test("THE WINDOW NAMES ITS PAYLOADS: a binary descriptor the window expands — an input's attachment, a load's target — stands beside its stated line as a payload block (the descriptor's name, media type, size — never its bytes, never a word about pictures); a textual payload is words already; the processor knows bytes and media types, the adapter carries them", async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const picture = tape.append(await descriptorOf(tape.leaves, [png], "image/png", "world"))
+  const words = tape.append(await descriptorOf(tape.leaves, [new TextEncoder().encode("plain words")], "text/plain", "world"))
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("look", { tool: "load", args: { address: shownIn(lastUser(context)) ?? "#000000000000" } }) // the attachment's stated line names the payload
+    return say("seen")
+  }
+  const payloads = (context: Context) => context.messages.flatMap((m) => m.blocks.filter((b): b is Extract<MessageBlock, { type: "payload" }> => b.type === "payload"))
+  const processor = createProcessor({ tape, ref: memoryRef(), model: scripted(table), tools: TOOLS })
+  const genesis = processor.genesis(sys("eyes"))
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "what is this?" }, { kind: "block", block: picture }, { kind: "block", block: words }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 4 })
+  const first = processor.compile({ ...genesis, head: input })
+  assert.deepEqual(payloads(first), [{ type: "payload", descriptor: picture, mediaType: "image/png", size: 8 }]) // the attachment named, the textual one not (it is words)
+  assert.match((first.messages[0]!.blocks[0] as { text: string }).text, /bytes image\/png 8b/) // …beside its stated line
+  const after = processor.compile(end)
+  assert.equal(payloads(after).length, 2) // the load's answer names it too, beside the statement
+  const loaded = after.messages.find((m) => m.role === "tool")!
+  assert.match((loaded.blocks[0] as { content: string }).content, /a binary payload: a program or a reading model takes it/)
+  assert.deepEqual(loaded.blocks[1], { type: "payload", descriptor: picture, mediaType: "image/png", size: 8 })
+  assert.ok(!JSON.stringify(after).includes("image_url") && JSON.stringify(after.messages).length < 6_000) // names, not bytes
 })
 
 test("I14 — the window is not the memory: a finite table runs an unbounded computation through a bounded window, carrying a name by a typed edge (the links road) and reading the oldest record at the end; the tape grows without bound, the window does not", async () => {
@@ -679,7 +748,7 @@ test("a pair that names one record is a pointer to it: a load of the store's pai
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "read" })
 })
 
-test("the echo of the column in the words: a bracketed `[#…]` that names nothing visible leaves the record; a bracketed address that IS visible stays as a citation (and an edge); a name in place of an address is refused with the teaching words", async () => {
+test("the echo of the column in the words: a bracketed `[#…]` that names nothing visible leaves the record; a bracketed address that IS visible stays as a citation (and an edge); a name in place of an address is refused with the teaching words; and the COLUMN handed back as an operand — `[#…]` whole — reads as the address it shows", async () => {
   let stored: string | undefined
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep", { tool: "store", args: { text: "kept" } })
@@ -687,10 +756,15 @@ test("the echo of the column in the words: a bracketed `[#…]` that names nothi
       stored = shownIn(toolText(context))
       return use(`loading:[#ad4eb29bfb07] see [${stored ?? "#000000000000"}] there [#0123456789ab]`, { tool: "load", args: { address: "routines" } })
     }
-    return say("done")
+    if (turn === 3) return use("the column, copied whole", { tool: "load", args: { address: `[${stored ?? "#000000000000"}]` } })
+    return say(toolText(context).includes("kept") ? "read through the column" : "lost")
   }
   const { processor, tape, model } = rig(table)
   const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 6 })
+  assert.match(toolText(model.seen[3] as Context), /kept/) // the column read as its address
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "read through the column" })
+  const columned = tape.read(processor.replay(end.head)[2]!.record)!
+  assert.ok(columned.body.kind === "output" && JSON.stringify(callsOf(columned.body.completion)[0]?.args) === JSON.stringify({ address: stored })) // recorded as the address, the brackets gone
   const cited = tape.read(processor.replay(end.head)[1]!.record)!
   assert.ok(cited.body.kind === "output")
   const words = cited.body.completion.content.find((part) => part.kind === "text")

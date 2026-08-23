@@ -71,6 +71,21 @@ const writtenRefsOf = (content: Content, addresses: Addresses, out: Hash[]): voi
   }
 }
 
+/** THE COLUMN IN AN OPERAND IS THE ADDRESS IT SHOWS: the window writes
+ * every message's address in brackets — the column, `[#…]` — and an
+ * executor that hands the column back whole has copied what the machine
+ * wrote, exactly; so an operand that is one bracketed address reads as
+ * that address (the one reader of the operand's notation, here, before
+ * any other reading). The bracketed token written INSIDE prose stays the
+ * echo law's business below. */
+const COLUMN = /^\s*\[(#[0-9a-f]{12}(?:[0-9a-f]{52})?)\]\s*$/
+const withoutColumn = (value: Json): Json => {
+  if (typeof value === "string") return COLUMN.exec(value)?.[1] ?? value
+  if (Array.isArray(value)) return value.map(withoutColumn)
+  if (isJsonRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, withoutColumn(held)]))
+  return value
+}
+
 /** THE ECHO OF THE COLUMN IN THE WORDS: a bracketed `[#…]` token — the
  * machine's own column notation — that names nothing visible is the
  * executor mimicking its window (a model writes `…loading:[#ad4eb29bfb07]`
@@ -98,8 +113,9 @@ export const parse = (completion: Completion, tools: readonly ToolDefinition[], 
   for (const use of callsOf(completion)) {
     if (!tools.some((tool) => tool.name === use.tool)) throw new ProcessorException("unknown_tool", `${use.tool} is not among this step's tools`)
     if (!isJsonRecord(use.args)) throw new ProcessorException("parse_failure", `${use.tool}: the arguments are not an object`)
-    refsOf(use.args, addresses, refs)
-    calls.push({ tool: use.tool, args: use.args })
+    const args = withoutColumn(use.args) as { readonly [key: string]: Json }
+    refsOf(args, addresses, refs)
+    calls.push({ tool: use.tool, args })
   }
   return { content, calls, refs }
 }

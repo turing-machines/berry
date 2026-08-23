@@ -6,7 +6,9 @@ import { ProcessorException } from "../processor/exceptions.ts"
 import type { Model, Listener } from "../model/model.ts"
 import type { Protocol } from "../model/catalog.ts"
 import { logOf } from "../infra/log.ts"
-import { foldStream, readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
+import { carrierOf, foldStream, readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
+import type { BlockReader } from "../tape/closure.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
 
 const log = logOf("wire")
 
@@ -64,6 +66,10 @@ export type ChatModelOptions = Readonly<{
   listener?: Listener
   /** Tests inject their own fetch; production uses the platform's. */
   fetch?: typeof globalThis.fetch
+  /** The modalities the model reads (the catalog's `reads`; text is the floor) and the memory its adapter reads payloads
+   * off by name — the carrier of the window's payload blocks; without a memory nothing but words rides. */
+  reads?: readonly string[]
+  memory?: Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read" | "has"> }>
 }>
 
 export class ChatModel implements Model {
@@ -94,7 +100,7 @@ export class ChatModel implements Model {
     const tools = wireTools(context.tools)
     const request: { [key: string]: unknown } = {
       model: options.wire,
-      messages: wireMessages(context),
+      messages: wireMessages(context, options.memory === undefined ? undefined : carrierOf(options.reads ?? ["text"], options.memory)),
       stream: true,
       stream_options: { include_usage: true }, // the provider's final word on usage rides the last chunk
       ...(tools.length === 0 ? {} : { tools }),

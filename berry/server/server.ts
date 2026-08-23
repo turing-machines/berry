@@ -130,6 +130,7 @@ const sightOf = (message: Message): WireJson => ({
   content: message.blocks.map((block): WireJson => {
     if (block.type === "text") return { kind: "text", text: block.text }
     if (block.type === "tool_use") return { kind: "json", value: { tool_use: { id: block.id, name: block.name, input: block.input as WireJson } } }
+    if (block.type === "payload") return { kind: "text", text: `[payload ${block.mediaType} ${block.size}b]` } // the sight shows the name the window carries; the bytes are the adapter's
     return { kind: "text", text: block.is_error === true ? `[error] ${block.content}` : block.content }
   }),
 })

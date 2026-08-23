@@ -46,7 +46,15 @@ import { timestamped } from "./clock.ts"
  * edges; the window spells the json's names as addresses). The roles are
  * SAID, never read off a position: a line born under an image and started
  * again with none, or born bare and started under an image, reads its own
- * birth right; changed declarations are a changed birth too. The machine starts from a CLOSURE when one was given — the
+ * birth right; changed declarations are a changed birth too. THE TOP FRAME
+ * IS ITS OWN DECLARATION: the boot block carries the declaration's words
+ * (the port copies `system.md` of the image into it), where a closed call
+ * NAMES its declaration by address — no asymmetry of law, one of
+ * composition: the top activation's declaration is the machine's own
+ * statement at power-on (a record of provenance processor, the genesis,
+ * standing even when no image exists — the bare genesis), the call's is
+ * an existing record the caller reuses; both are "the projection of the
+ * record the frame names", the top frame naming itself (tag = genesis). The machine starts from a CLOSURE when one was given — the
  * image, already on the tape (the closure entered by the import law) — or
  * from the bare genesis when none was: no image, an empty declaration,
  * the processor's own words alone. The declaration is what the image's
