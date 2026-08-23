@@ -5,10 +5,9 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Hash, Json } from "../tape/hash.ts"
-import type { HandlerOutcome } from "../processor/tools.ts"
+import type { Hash } from "../tape/hash.ts"
 import type { Completion } from "../tape/block.ts"
-import { contentOfBody, draftOf } from "../tape/block.ts"
+import { contentOfBody } from "../tape/block.ts"
 import { openTape } from "../tape/tape.ts"
 import { bundleOf } from "../tape/bundle.ts"
 import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
@@ -18,7 +17,6 @@ import type { RefStore } from "../processor/ref.ts"
 import { createProcessor } from "../processor/processor.ts"
 import { addressOf } from "../processor/address.ts"
 import { entriesOf } from "../tape/tree.ts"
-import { TREE_TOOL, treeStore } from "../world/tree.ts"
 import { DECLARATION_ENTRY } from "../world/port.ts"
 import { importBundle } from "../world/bundle.ts"
 import { mappedLeaves, treeDrafts } from "../scripts/directory.ts"
@@ -33,7 +31,7 @@ import { mediaTypeOfPath } from "../server/wire.ts"
  * genesis — an empty declaration, no name under it; a restart restores
  * the line; a changed image births a new line that names the old head;
  * the machine's directory holds the tape, its leaves and the durable root
- * and nothing else. Beside it the world's `tree` word.
+ * and nothing else.
  */
 
 const rig = () => {
@@ -182,53 +180,4 @@ test("the start takes a closure or nothing: from a bundle the machine is born wi
     rmSync(dir, { recursive: true, force: true })
     rmSync(bare, { recursive: true, force: true })
   }
-})
-
-test("the model composes a tree of records it can see (`tree`): a name that is not a segment or a value that is not a visible address is refused, the tree stands before the pair that names it, and it reads back as a tree whose children the model loads by address", async () => {
-  const { tape } = rig()
-  let stored: string | undefined // the stored record's address, as the store's pair showed it
-  const model = scripted((context, turn) => {
-    if (turn === 2) stored = /\[(#[0-9a-f]{12}) data/.exec(lastTool(context))?.[1]
-    if (turn === 1) return { stop: "halt", content: [{ kind: "text", text: "keep" }], call: { tool: "store", args: { text: "the plan" } } }
-    if (turn === 2) return { stop: "halt", content: [{ kind: "text", text: "shelve" }], call: { tool: "tree", args: { tree: { "plan.md": stored ?? "#000000000000", "../escape": stored ?? "#000000000000" } } } }
-    if (turn === 3) return { stop: "halt", content: [{ kind: "text", text: "shelve" }], call: { tool: "tree", args: { tree: { "plan.md": stored ?? "#000000000000" } } } }
-    if (turn === 4) return load({ address: /\[(#[0-9a-f]{12}) data/.exec(lastTool(context))?.[1] ?? "#000000000000" })
-    if (turn === 5) return load({ address: /"plan\.md":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" })
-    return say(lastTool(context).includes("the plan") ? "shelved" : "lost")
-  })
-  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [TREE_TOOL] })
-  const end = await processor.run(processor.genesis([{ kind: "text", text: "sys" }]), { handlers: { tree: treeStore }, budget: 10 })
-  assert.match(lastTool(model.seen[2] as Context), /tree_invalid/) // "../escape" is no name
-  assert.match(lastTool(model.seen[3] as Context), /\[#[0-9a-f]{12} data/) // the tree's address came back in the pair
-  assert.match(lastTool(model.seen[4] as Context), /"plan\.md":"#[0-9a-f]{12}"/) // the tree's entries, the child by address
-  assert.match(lastTool(model.seen[5] as Context), /the plan/) // and the child read
-  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "shelved" })
-})
-
-
-test("the tree's argument reads whole — the object the schema declares and the list spellings a live model's priors write (name/address alternating, `name>#address`, singleton objects, addresses alone named by position); an item that names no record is the one refusal, and it teaches store", () => {
-  const a = `sha256:${"a".repeat(64)}` as Hash
-  const b = `sha256:${"b".repeat(64)}` as Hash
-  const [ha, hb] = [addressOf(a), addressOf(b)]
-  const addresses = new Map<string, Hash>([[ha, a], [hb, b]])
-  const readAs = (tree: Json): Json => {
-    const out = treeStore({ read: () => undefined, registers: { head: a, base: a, tag: a, frame: undefined }, addresses, args: { tree }, call: a }) as HandlerOutcome
-    const first = out.appends?.[0] === undefined ? undefined : contentOfBody(out.appends[0].body)[0]
-    return first?.kind === "json" ? (first.value as { tree: Json }).tree : (out.content[0] as { value: Json }).value
-  }
-  const canonical = { one: a, two: b }
-  assert.deepEqual(readAs({ one: ha, two: hb }), canonical)
-  assert.deepEqual(readAs({ item: ["one", ha, "two", hb] }), canonical)
-  assert.deepEqual(readAs({ item: [`one>${ha}`, `two → ${hb}`] }), canonical)
-  assert.deepEqual(readAs([{ one: ha }, { two: hb }]), canonical)
-  assert.deepEqual(readAs({ item: [ha, hb] }), { "1": a, "2": b })
-  assert.deepEqual(readAs({}), {}) // an empty tree is a tree
-  const names = readAs({ item: ["read-jetbrains", "read-habr"] }) as { fault: string; observed: string; expected: string }
-  assert.equal(names.fault, "tree_invalid")
-  assert.equal(names.observed, '"read-jetbrains"') // the item that read as nothing
-  assert.match(names.expected, /store \{ text \}/)
-  const placeholder = readAs({ "read-habr": "read-habr" }) as { fault: string; observed: string }
-  assert.equal(placeholder.fault, "tree_invalid")
-  assert.match(placeholder.observed, /read-habr/)
-  assert.equal((readAs(undefined as unknown as Json) as { fault: string }).fault, "tree_invalid") // no argument at all
 })

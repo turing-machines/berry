@@ -17,7 +17,6 @@ import { DATE_TOOL, dateRead } from "./world/clock.ts"
 import { RECORDS_CAP, importBundle } from "./world/bundle.ts"
 import type { BlockReader } from "./tape/closure.ts"
 import { tips } from "./tape/closure.ts"
-import { TREE_TOOL, treeStore } from "./world/tree.ts"
 import { Port, bootOf } from "./world/port.ts"
 
 /**
@@ -108,9 +107,8 @@ export const openMachine = async (options: MachineOptions): Promise<Machine> => 
   const model = assembleModel(catalog, options.modelName, options.env, options.listener)
   const serperKey = options.env["SERPER_API_KEY"]
   const searchable = serperKey !== undefined && serperKey !== ""
-  const tools = [TREE_TOOL, DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : [])]
+  const tools = [DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : [])]
   const handlers = {
-    [TREE_TOOL.name]: treeStore,
     [DATE_TOOL.name]: dateRead({ clock: hostClock }),
     [WEB_FETCH_TOOL.name]: webFetch({ bytes: tape.leaves, inlineLimit: options.inlineLimit, budgetMs: options.httpMs }),
     ...(searchable ? { [WEB_SEARCH_TOOL.name]: serperSearch({ key: serperKey, budgetMs: options.httpMs }) } : {}),

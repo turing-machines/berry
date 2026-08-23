@@ -61,8 +61,12 @@ again.
   as its text; a binary one states its kind and size.
 - `store { text }` — keep words as a record of their own, off the
   conversation, and get its address back: a plan, a draft, a long report
-  you will want whole later — or a note of the addresses you work with
-  (loading it brings them back into view). `load` it when needed.
+  you will want whole later — and every STRUCTURE you keep: a note that
+  names records by address, one name and its address per line, is a
+  list, a queue, a table of results; a symbol and one address is a cell
+  of a chain. Every address written in a note is an edge; loading the
+  note brings every record it names back into view. To revise, store a
+  new note — the old one stays as history. `load` it when needed.
 - `set_base { address }` — move the start of your window to a visible
   record. Use it when your window grows heavy with settled work: write
   your carry-over in the same turn (what stands done, the open threads,

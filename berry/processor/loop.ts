@@ -67,7 +67,7 @@ export const LOAD_TOOL: ToolDefinition = {
 export const STORE_TOOL: ToolDefinition = {
   name: STORE,
   description:
-    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage; name it by address and `load` it when needed.",
+    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage — and for every structure you keep: a note that names records by address (one name and its address per line — a list, a queue, a table of results; a symbol and one address — a cell of a chain) IS that structure: every address written in it is an edge, and loading the note brings every record it names back into your window. To revise, store a new note; the old one stays as history.",
   parameters: { type: "object", properties: { text: { type: "string", description: "the words to store" } }, required: ["text"] },
 }
 export const SET_BASE_TOOL: ToolDefinition = {
@@ -162,7 +162,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           const target = addressArg(call, "address", result.context.addresses)
           // the base is the window's cursor INTO THE CHAIN: a record on the spine behind the head (an input, an output, a
           // result); a stored value or a tree is no cursor — the range base..head would drop nothing
-          if (!onSpine(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is not a record of your chain — the base is an input, an output or a result you can see; to drop a finished stretch from view, set the base to the last result you received — the input you are answering stays at the top of your window wherever the base stands`)
+          if (!onSpine(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is not a record of your chain (a stored value, a tree) — the base is the address at the HEAD of a message, its column: an input, an output or a result; to drop a finished stretch from view, set the base to the last result you received — the address heading the message just above your words — the input you are answering stays at the top of your window wherever the base stands`)
           // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward along
           // the chain only — a record at or before it is no move; what was moved past is read by address, never by moving back.
           // The input the run answers stands visible wherever the base is (compile: the argument), so it is a lawful operand

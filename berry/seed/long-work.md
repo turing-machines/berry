@@ -2,34 +2,35 @@
 
 Follow these steps when a task has many items or many steps — more than
 your window comfortably holds (dozens of results to read, a pass over
-a tree record by record, a report built from many parts). Your window is a
+many records one by one, a report built from many parts). Your window is a
 cursor; the tape is the memory: keep the work ON THE TAPE and your
 window small.
 
-1. Make the work list a record, not a memory. Put the items into a tree
-   — one object, one property per item, the value its address exactly as
-   your window writes it: `tree { "tree": { "item-01": "#1a2b3c4d5e6f",
-   "item-02": "#2b3c4d5e6f7a" } }` — its address is your queue. For items
-   that are not records yet, `store` each first and use the addresses the
-   store answers.
-2. Work one item at a time. `load` the queue's tree — its names beside
-   their addresses — pick the next name and `load` its address to read
-   it, do the work, `store` the result. Never hold several items'
-   contents in your words.
-3. Keep the results as a tree too: after each item, `store` the result,
-   then `tree` a results tree that names every result so far (old roots
-   stay as history; an unchanged child keeps its address) — in a turn of
-   its own: you need the tree's address in your words next.
+1. Make the work list a record, not a memory. `store` each item as a
+   record of its own, then `store` the QUEUE — a note with one line per
+   item, the name and the address exactly as your window writes it:
+   `item-01 #1a2b3c4d5e6f` / `item-02 #2b3c4d5e6f7a` — its address is
+   your queue. A note that names records by address is a structure: every
+   address in it is an edge, and loading it brings every named record
+   back into your window.
+2. Work one item at a time. `load` the queue — its names beside their
+   addresses — pick the next name and `load` its address to read it, do
+   the work, `store` the result. Never hold several items' contents in
+   your words.
+3. Keep the results as a note too: after each item, `store` the result,
+   then `store` a RESULTS note naming every result so far, one line per
+   item (the old note stays as history) — in a turn of its own: you need
+   the new note's address in your words next.
 4. Begin EVERY turn's words with the state line — `queue #…, results #…,
-   done: <names>` — the addresses exactly as your window writes them: a
+   done: <names>` — the addresses exactly as your window writes them: an
    address you write stays reachable after your window moves; prose
    without it loses the work. Then move the window: after each item, in
-   the turn after the results tree, write the state line and, in the same
+   the turn after the results note, write the state line and, in the same
    turn, `set_base { address }` on the last result you received — the
    message just above your words; its address heads it. Your words stay in
    view; the finished item's text leaves it; the tape keeps everything.
-   Never bundle `tree` with `set_base`: the tree's address is not in your
-   words yet, and the move loses it. The input you are answering stays at
+   Never bundle the results note's `store` with `set_base`: the note's
+   address is not in your words yet, and the move loses it. The input you are answering stays at
    the top of your window wherever the base stands — the task is never
    lost; the state line is what carries the queue and the results.
 5. Finish by reference: compose the final answer as one record (`store`),

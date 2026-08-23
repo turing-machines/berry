@@ -49,7 +49,7 @@ never atoms of the machine.
   stay in the environment variables the catalog names; an entry may pin the
   upstream hosts a router runs it on (a host that drops tool calls reads as a
   model that halts mid-task)
-- `world/` — ports: the world writing onto the tape; trees, the bundle in (the import law), the port's boot block;
+- `world/` — ports: the world writing onto the tape — the bundle in (the import law), the port's boot block, the clock;
   peers (identity, the roster, the message that names its sender, the far
   road of `send`)
 - `server/` — the endpoint (§8): plain JSON HTTP for reads and writes, one
@@ -247,10 +247,15 @@ window to it (forward only), a written address is a citation — an edge of
 the record that wrote it, so the named record stays reachable after the
 window moves on. Only a visible address may be written: one the window
 rendered or delivered (the visible set); any other token is refused
-(`address_not_found`), never looked up. A tree (`{ tree: { name: address } }`,
-the tape's one convention of named children, composed by the `tree` word
-or by the shell utility's fold) reads as its names beside their
-addresses; every hop is a load. Provenance records who admitted a value,
+(`address_not_found`), never looked up. A STRUCTURE is a stored note that
+names records by address — one name and its address per line (a list, a
+queue, a table of results), a symbol and one address (a cell of a chain):
+every written address is an edge, and loading the note brings every named
+record back into the window — `store` is the one write, the structure is
+the note's form (as a struct of pointers is words in memory). A tree
+(`{ tree: { name: address } }`, the tape's convention of named children
+the shell utility's fold composes for the image) reads as its names beside
+their addresses; every hop is a load. Provenance records who admitted a value,
 not whether it is true. Bundles and peer messages carry full `sha256:`
 hashes; the short address is the window's spelling, relocated by the
 step's table.

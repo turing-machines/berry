@@ -18,7 +18,6 @@ import { ProcessorException } from "../processor/exceptions.ts"
 import { LIMITS } from "../processor/limits.ts"
 import { addressesOf } from "../processor/address.ts"
 import { createProcessor } from "../processor/processor.ts"
-import { treeOf } from "../tape/tree.ts"
 
 /**
  * The processor's invariants (P§9), witnessed: the window is a deterministic
@@ -240,29 +239,20 @@ test("the closed call is the processor's mechanism — an activation record: the
     }
     if (turn === 3) return use("delegating, arity zero", { tool: "call", args: { system: declaration ?? "#000000000000" } })
     if (turn === 5) return use("delegating", { tool: "call", args: { system: declaration ?? "#000000000000", input: "the task: greet" } })
-    if (turn === 7) return use("shelve the declaration", { tool: "tree", args: { tree: { "child.md": declaration ?? "#000000000000" } } })
-    if (turn === 8) return use("delegate to a tree", { tool: "call", args: { system: addressIn(toolText(context)) ?? "#000000000000", input: "any record is a declaration" } })
-    if (context.system.startsWith('{"tree"')) return say(`child under a tree: ${context.system}`)
+    if (turn === 7) return use("shelve the declaration", { tool: "store", args: { text: `child.md ${declaration ?? "#000000000000"}` } }) // a note naming the declaration
+    if (turn === 8) return use("delegate to a note", { tool: "call", args: { system: addressIn(toolText(context)) ?? "#000000000000", input: "any record is a declaration" } })
+    if (context.system.startsWith("child.md")) return say(`child under a note: ${context.system}`)
     return say(`parent got: ${lastUser(context)}`)
   }
-  const handlers: Handlers = {
-    echo,
-    tree: ({ args, addresses }) => {
-      const draft = treeOf(Object.fromEntries(Object.entries((args as { tree: Record<string, string> }).tree).map(([name, address]) => [name, addresses.get(address) as Hash])), "model")
-      return { content: [{ kind: "block", block: idOf(draft) }], appends: [draft] }
-    },
-  }
-  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
-  const model = scripted(table)
-  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [...TOOLS, { name: "tree", description: "compose a tree", parameters: { type: "object" } }] })
+  const { processor, tape, model } = rig(table)
   const genesis = processor.genesis(sys("parent"))
-  const end = await processor.run(genesis, { handlers, budget: 14 })
+  const end = await processor.run(genesis, { handlers: { echo }, budget: 14 })
   // windows seen: parent ×3 (store; words in place of an address refused; the call), child of arity zero (declaration alone), parent, child with its
-  // argument, parent (the resume), parent (the tree), child under a TREE as its declaration (any record: its projection is the system text), parent
-  assert.deepEqual(model.seen.map((c) => (c.system.startsWith('{"tree"') ? "tree" : c.system.startsWith("parent") ? "parent" : c.system)), ["parent", "parent", "parent", "child", "parent", "child", "parent", "parent", "tree", "parent"])
-  const underTree = model.seen[8] as Context
-  assert.match(underTree.system, /^\{"tree":\{"child\.md":"#[0-9a-f]{12}"\}\} \[#[0-9a-f]{12} result\]$/) // the tree's projection: names beside addresses, the child (the store's pair) collapsed — no raw address
-  assert.ok(underTree.addresses.has(/\[(#[0-9a-f]{12})/.exec(underTree.system)?.[1] as string)) // the declaration's names are visible to the child
+  // argument, parent (the resume), parent (the note), child under a NOTE as its declaration (any record: its projection is the system text), parent
+  assert.deepEqual(model.seen.map((c) => (c.system.startsWith("child.md") ? "note" : c.system.startsWith("parent") ? "parent" : c.system)), ["parent", "parent", "parent", "child", "parent", "child", "parent", "parent", "note", "parent"])
+  const underNote = model.seen[8] as Context
+  assert.match(underNote.system, /^child\.md #[0-9a-f]{12} \[#[0-9a-f]{12} result\]$/) // the note's projection: the name beside the address, the named pair collapsed — no raw address
+  assert.ok(underNote.addresses.has(/\[(#[0-9a-f]{12})/.exec(underNote.system)?.[1] as string)) // the declaration's names are visible to the child
   assert.match(lastUser(model.seen[2] as Context), /parse_failure.*call: system must be an address/) // the declaration is named, never copied into the frame
   assert.equal((model.seen[3] as Context).messages.length, 0) // arity zero: the declaration alone
   assert.match(lastUser(model.seen[4] as Context), /child says hi to nobody/)
@@ -660,41 +650,31 @@ test("an empty turn is a trap, never a silent stop: a halt with no words and no 
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "here I am" })
 })
 
-test("a pair that names one record is a pointer to it: a load of the store's pair reads the stored words, a load of the tree's pair reads the tree — its names beside their addresses, each a child to load; a result with words reads as itself", async () => {
+test("a pair that names one record is a pointer to it: a load of the store's pair reads the stored words; a NOTE that names a record by address is a structure — a load of the note's pair reads the note, its names beside their addresses, each a child to load; a result with words reads as itself", async () => {
   let pair: string | undefined
-  let treePair: string | undefined
-  const handlers: Handlers = {
-    tree: ({ args, addresses }) => {
-      const entries = Object.fromEntries(Object.entries((args as { tree: Record<string, string> }).tree).map(([name, address]) => [name, addresses.get(address) as Hash]))
-      const draft = treeOf(entries)
-      return { content: [{ kind: "block", block: idOf(draft) }], appends: [draft] }
-    },
-  }
-  const tools: readonly ToolDefinition[] = [{ name: "tree", description: "compose a tree", parameters: { type: "object" } }]
+  let notePair: string | undefined
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep", { tool: "store", args: { text: "the stored words" } })
     if (turn === 2) {
       pair = addressIn(toolText(context)) // the PAIR's address — the column the model saw
       return use("read the pair", { tool: "load", args: { address: pair ?? "#000000000000" } })
     }
-    if (turn === 3) return use("shelve", { tool: "tree", args: { tree: { "note.md": shownIn(toolText(context)) ?? pair ?? "#000000000000" } } })
+    if (turn === 3) return use("shelve", { tool: "store", args: { text: `note.md ${pair ?? "#000000000000"}` } }) // the note: a name and the address — the structure
     if (turn === 4) {
-      treePair = addressIn(toolText(context))
-      return use("read the tree behind the pair", { tool: "load", args: { address: treePair ?? "#000000000000" } })
+      notePair = addressIn(toolText(context))
+      return use("read the note behind the pair", { tool: "load", args: { address: notePair ?? "#000000000000" } })
     }
     if (turn === 5) {
-      // the tree read as its entries: `note.md` beside the child's address — the child is one load away, by address alone
-      const child = /"note\.md":"(#[0-9a-f]{12,64})"/.exec(toolText(context))?.[1]
+      // the note read as its words: `note.md` beside the child's address — the child is one load away, by address alone
+      const child = /note\.md (#[0-9a-f]{12,64})/.exec(toolText(context))?.[1]
       return use("read the child", { tool: "load", args: { address: child ?? "#000000000000" } })
     }
     return say(toolText(context).includes("the stored words") ? "read" : "lost")
   }
-  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
-  const model = scripted(table)
-  const processor = createProcessor({ tape, ref: memoryRef(), model, tools })
-  const end = await processor.run(processor.genesis(sys("sys")), { handlers, budget: 9 })
+  const { processor, tape, model } = rig(table)
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 9 })
   assert.match(toolText(model.seen[2] as Context), /the stored words/) // the pair read as its value
-  assert.match(toolText(model.seen[4] as Context), /"note\.md":"#[0-9a-f]{12}/) // the tree behind its pair: names beside addresses
+  assert.match(toolText(model.seen[4] as Context), /note\.md #[0-9a-f]{12} \[#[0-9a-f]{12} result\]/) // the note behind its pair: the name beside the address, the child collapsed
   assert.match(toolText(model.seen[5] as Context), /the stored words/) // the child, one load away
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "read" })
 })
