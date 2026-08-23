@@ -1,6 +1,6 @@
 import type { Hash } from "./hash.ts"
 import { isHash, isJsonRecord } from "./hash.ts"
-import type { Body, Content, Draft } from "./block.ts"
+import type { Body, Content, Draft, Provenance } from "./block.ts"
 import { draftOf } from "./block.ts"
 
 /**
@@ -36,15 +36,17 @@ export const TREE = "tree"
 /** A child's name: one plain segment — never empty, never a dot-walk, never a separator (a name is a label, and a slash in it would read as a road). */
 export const isPlainSegment = (name: string): boolean => name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
 
-/** The one composer of a tree record. */
-export const treeOf = (entries: Readonly<{ [name: string]: Hash }>): Draft => {
+/** The one composer of a tree record — whose hand composed it is said by
+ * the provenance: the world's fold writes "world", the model's `tree` word
+ * writes "model" (the door of import admits the world's stored values). */
+export const treeOf = (entries: Readonly<{ [name: string]: Hash }>, provenance: Provenance = "world"): Draft => {
   const names = Object.keys(entries).sort()
   for (const name of names) if (!isPlainSegment(name)) throw new Error(`tree: ${JSON.stringify(name)} is not a plain segment — a tree names its children by single segments`)
   const content: Content = [
     { kind: "json", value: { [TREE]: Object.fromEntries(names.map((name) => [name, entries[name] as string])) } },
     ...names.map((name) => ({ kind: "block" as const, block: entries[name] as Hash })),
   ]
-  return draftOf({ kind: "data", content }, "world")
+  return draftOf({ kind: "data", content }, provenance)
 }
 
 /** The one reader of a tree record: its entries, or nothing — a json

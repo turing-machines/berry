@@ -110,7 +110,7 @@ test("the page is a projection of the tape at the port's head: a sent word runs 
 })
 
 test("a payload streams onto the leaf store and its descriptor onto the tape (POST /blob); GET /blob serves it whole and by Range; an input names it and the page carries the descriptor", async () => {
-  const { port, server } = rig(() => ({ stop: "halt", content: [{ kind: "text", text: "seen" }] }))
+  const { port, server, processor } = rig(() => ({ stop: "halt", content: [{ kind: "text", text: "seen" }] }))
   const base = await listen(server)
   const payload = new Uint8Array(300_000).map((_, at) => at % 251)
   const receipt = (await (await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: payload })).json()) as BlobReceipt
@@ -126,6 +126,11 @@ test("a payload streams onto the leaf store and its descriptor onto the tape (PO
   assert.equal(page.descriptors[0]?.id, receipt.descriptor)
   const input = page.trace[0]!
   assert.ok(input.body.kind === "input" && input.body.content.some((part) => part.kind === "block" && part.block === receipt.descriptor))
+  // THE WINDOW SHOWS NO RAW ADDRESS: the attachment's json names the payload as a KEY — the window spells it as an address
+  const sight = processor.compile(port.registers)
+  const shown = sight.messages.map((m) => m.blocks.map((b) => (b.type === "text" ? b.text : "")).join("")).join("\n")
+  assert.ok(!shown.includes("sha256:"), shown)
+  assert.match(shown, /"attachments":\{"#[0-9a-f]{12}":"x\.bin"\}/)
   assert.equal((await fetch(`${base}/interrupt`, { method: "POST" })).status, 409)
   const missing = await fetch(`${base}/nowhere`)
   assert.equal(missing.status, 404)

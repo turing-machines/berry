@@ -1,4 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
+import type { Block } from "../tape/block.ts"
 import { callsOf, contentOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { SET_BASE } from "./tools.ts"
@@ -36,19 +37,43 @@ export const namesOf = (registers: Registers): readonly Hash[] =>
   [registers.head, registers.base, registers.tag, ...(registers.frame === undefined ? [] : [registers.frame])]
 
 /**
- * RESTORE — the register file from a head name alone: walk back along
- * parents[0] to the nearest output record (it carries base, frame, tag),
- * then re-apply the set_base results that followed it; before any output
- * the computation stands at its genesis — the tag the inputs wear is base
+ * THE SPINE — the chain of a computation, walked down from a name along
+ * parents[0]: inputs, outputs and results, and the block the chain grows
+ * from (the genesis, a data record — the tag), newest first, to `until`
+ * (exclusive) or to the root. A record of another kind ends the walk:
+ * the genesis is the last block yielded, and the image's records it
+ * names are not the chain. The ONE walker — the loop's chain test, the
+ * window's argument, restore, replay's chain and lineage all read the
+ * spine through here (the chain walk has one home).
+ */
+export function* spineOf(read: BlockReader, from: Hash, until?: Hash): Iterable<Block> {
+  let at: Hash | undefined = from
+  while (at !== undefined && at !== until) {
+    const block = read(at)
+    if (block === undefined) return
+    yield block
+    if (block.body.kind !== "input" && block.body.kind !== "output" && block.body.kind !== "result") return
+    at = block.parents[0]
+  }
+}
+
+/** Whether a name stands on the spine behind a head. */
+export const onSpine = (read: BlockReader, head: Hash, name: Hash): boolean => {
+  for (const block of spineOf(read, head)) if (block.id === name) return true
+  return false
+}
+
+/**
+ * RESTORE — the register file from a head name alone: walk the spine to
+ * the nearest output record (it carries base, frame, tag), then re-apply
+ * the set_base results that followed it; before any output the
+ * computation stands at its genesis — the tag the inputs wear is base
  * and tag — and the genesis block itself is its own base and tag.
  */
 export const registersOf = (read: BlockReader, head: Hash): Registers => {
   const after: Hash[] = [] // the results between the head and the last output, newest first
   let tag: Hash | undefined // the computation's tag, read off the first record met — an input before any output names it
-  let at: Hash | undefined = head
-  while (at !== undefined) {
-    const block = read(at)
-    if (block === undefined) break
+  for (const block of spineOf(read, head)) {
     if (block.body.kind === "output") {
       let base = block.body.base
       // replay the results after the output: a set_base result moves the base
@@ -66,11 +91,8 @@ export const registersOf = (read: BlockReader, head: Hash): Registers => {
     }
     if (block.body.kind === "result" || block.body.kind === "input") {
       tag ??= block.body.tag
-      after.push(at)
-      at = block.parents[0]
-      continue
+      after.push(block.id)
     }
-    break // data / bytes / unknown: a genesis-like block
   }
   // no output yet: the computation stands at its genesis — the tag block is base and tag (a head that is the genesis itself names itself)
   return { head, base: tag ?? head, tag: tag ?? head, frame: undefined }

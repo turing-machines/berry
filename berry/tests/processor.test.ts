@@ -82,7 +82,9 @@ test("I5/I6 — compile is a deterministic projection of the registers' closure:
   const genesis = processor.genesis(sys("you are a test machine"))
   const end = await processor.run(genesis, { handlers: { echo }, budget: 5 })
   const context = processor.compile(end)
-  assert.equal(context.system, "you are a test machine")
+  // the declaration, then the roles the genesis says — `tools`, the declarations record (the device table in memory) — as addresses
+  assert.match(context.system, /^you are a test machine \{"tools":"#[0-9a-f]{12}"\} \[#[0-9a-f]{12} data \d+ch\]$/)
+  assert.deepEqual(context.tools.map((t) => t.name), ["load", "store", "set_base", "call", "echo"]) // read off the tape, not the composition
   assert.deepEqual(context.messages.map((m) => m.role), ["assistant", "tool", "assistant"])
   assert.ok(context.size <= LIMITS.contextWindow)
   for (const name of namesOf(end)) assert.equal(context.addresses.get(addressOf(name)), name)
@@ -113,6 +115,13 @@ test("I9 — replay: every window the oracle saw is recomputed from the log with
   assert.equal(replayed.length, model.seen.length)
   replayed.forEach((r, i) => assert.deepEqual(r.context.messages, model.seen[i]!.messages))
   assert.equal(model.calls, 3) // and replay made no further call
+  // THE DECLARATIONS ARE DATA OF THE LOG: a processor composed over the same tape with NO tools at all replays the very same
+  // windows — tools included — because the step's list is read off the record the genesis names, never off the composition
+  const other = createProcessor({ tape: processor.deps.tape, ref: memoryRef(), model: scripted(table), tools: [] })
+  other.replay(end.head).forEach((r, i) => {
+    assert.deepEqual(r.context.tools, model.seen[i]!.tools)
+    assert.equal(r.context.system, model.seen[i]!.system)
+  })
 })
 
 test("I10/I17 — snapshot = the head's name; restore reads the registers from it; the ref survives a restart (a new processor over the same tape restores the same registers)", async () => {
@@ -230,13 +239,30 @@ test("the closed call is the processor's mechanism — an activation record: the
       return use("delegating with words in place of an address", { tool: "call", args: { system: "child" } }) // not an address: refused
     }
     if (turn === 3) return use("delegating, arity zero", { tool: "call", args: { system: declaration ?? "#000000000000" } })
-    return turn === 5 ? use("delegating", { tool: "call", args: { system: declaration ?? "#000000000000", input: "the task: greet" } }) : say(`parent got: ${lastUser(context)}`)
+    if (turn === 5) return use("delegating", { tool: "call", args: { system: declaration ?? "#000000000000", input: "the task: greet" } })
+    if (turn === 7) return use("shelve the declaration", { tool: "tree", args: { tree: { "child.md": declaration ?? "#000000000000" } } })
+    if (turn === 8) return use("delegate to a tree", { tool: "call", args: { system: addressIn(toolText(context)) ?? "#000000000000", input: "any record is a declaration" } })
+    if (context.system.startsWith('{"tree"')) return say(`child under a tree: ${context.system}`)
+    return say(`parent got: ${lastUser(context)}`)
   }
-  const { processor, tape, model } = rig(table)
+  const handlers: Handlers = {
+    echo,
+    tree: ({ args, addresses }) => {
+      const draft = treeOf(Object.fromEntries(Object.entries((args as { tree: Record<string, string> }).tree).map(([name, address]) => [name, addresses.get(address) as Hash])), "model")
+      return { content: [{ kind: "block", block: idOf(draft) }], appends: [draft] }
+    },
+  }
+  const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
+  const model = scripted(table)
+  const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [...TOOLS, { name: "tree", description: "compose a tree", parameters: { type: "object" } }] })
   const genesis = processor.genesis(sys("parent"))
-  const end = await processor.run(genesis, { handlers: { echo }, budget: 12 })
-  // windows seen: parent ×3 (store; words in place of an address refused; the call), child of arity zero (declaration alone), parent, child with its argument, parent again with the resume
-  assert.deepEqual(model.seen.map((c) => c.system), ["parent", "parent", "parent", "child", "parent", "child", "parent"])
+  const end = await processor.run(genesis, { handlers, budget: 14 })
+  // windows seen: parent ×3 (store; words in place of an address refused; the call), child of arity zero (declaration alone), parent, child with its
+  // argument, parent (the resume), parent (the tree), child under a TREE as its declaration (any record: its projection is the system text), parent
+  assert.deepEqual(model.seen.map((c) => (c.system.startsWith('{"tree"') ? "tree" : c.system.startsWith("parent") ? "parent" : c.system)), ["parent", "parent", "parent", "child", "parent", "child", "parent", "parent", "tree", "parent"])
+  const underTree = model.seen[8] as Context
+  assert.match(underTree.system, /^\{"tree":\{"child\.md":"#[0-9a-f]{12}"\}\} \[#[0-9a-f]{12} result\]$/) // the tree's projection: names beside addresses, the child (the store's pair) collapsed — no raw address
+  assert.ok(underTree.addresses.has(/\[(#[0-9a-f]{12})/.exec(underTree.system)?.[1] as string)) // the declaration's names are visible to the child
   assert.match(lastUser(model.seen[2] as Context), /parse_failure.*call: system must be an address/) // the declaration is named, never copied into the frame
   assert.equal((model.seen[3] as Context).messages.length, 0) // arity zero: the declaration alone
   assert.match(lastUser(model.seen[4] as Context), /child says hi to nobody/)
@@ -248,6 +274,10 @@ test("the closed call is the processor's mechanism — an activation record: the
   assert.match(childText, /^\[#[0-9a-f]{12}\] the task: greet$/)
   assert.ok(child.addresses.has(addressIn(childText) as string)) // the column names the call record
   assert.match(lastUser(model.seen[6] as Context), /child says hi to \[#[0-9a-f]{12}\] the task: greet/) // the child read its argument
+  // THE CALLER'S WINDOW IS ITS OWN SPINE: the child's records hang off the resume as a link — the value expands one level in the
+  // resume's tool_result, but no record of the child stands as a message of the caller
+  assert.ok(!(model.seen[6] as Context).messages.some((m) => m.role === "assistant" && m.blocks.some((b) => b.type === "text" && b.text.includes("child says hi"))))
+  assert.deepEqual((model.seen[6] as Context).messages.map((m) => m.role), ["assistant", "tool", "assistant", "tool", "assistant", "tool", "assistant", "tool"])
   const last = tape.read(end.head)
   assert.ok(last?.body.kind === "output" && last.body.tag === genesis.tag && last.body.frame === undefined)
   // the child's record wears the call record as tag and frame

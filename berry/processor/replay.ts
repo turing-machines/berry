@@ -5,7 +5,7 @@ import type { BlockReader } from "../tape/closure.ts"
 import type { Context, Store } from "./compile.ts"
 import { compile } from "./compile.ts"
 import type { Registers } from "./registers.ts"
-import type { ToolDefinition } from "./tools.ts"
+import { spineOf } from "./registers.ts"
 import { CALL, permittedOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
 
@@ -26,17 +26,7 @@ export type Replayed = Readonly<{ record: Hash; context: Context }>
 
 /** THE CHAIN of a computation: from its head back to its genesis along
  * parents[0] — the spine every record leads with — read genesis-first. */
-export const chainOf = (read: BlockReader, head: Hash): readonly Block[] => {
-  const chain: Block[] = []
-  let at: Hash | undefined = head
-  while (at !== undefined) {
-    const block = read(at)
-    if (block === undefined) break
-    chain.push(block)
-    at = block.parents[0]
-  }
-  return chain.reverse()
-}
+export const chainOf = (read: BlockReader, head: Hash): readonly Block[] => [...spineOf(read, head)].reverse()
 
 /** THE LINEAGE of a computation: every record it wrote, oldest first —
  * the spine, and where a resume result pairs a closed call, the child's
@@ -45,10 +35,7 @@ export const chainOf = (read: BlockReader, head: Hash): readonly Block[] => {
  * spine). `until` bounds a child's chain at its call record. */
 export const lineageOf = (read: BlockReader, head: Hash, until?: Hash): readonly Block[] => {
   const newestFirst: Block[] = []
-  let at: Hash | undefined = head
-  while (at !== undefined && at !== until) {
-    const block = read(at)
-    if (block === undefined) break
+  for (const block of spineOf(read, head, until)) {
     newestFirst.push(block)
     if (block.body.kind === "result") {
       const call = read(block.body.call)
@@ -56,19 +43,18 @@ export const lineageOf = (read: BlockReader, head: Hash, until?: Hash): readonly
       const value = block.body.content.find((part) => part.kind === "block")
       if (use?.tool === CALL && value?.kind === "block") newestFirst.push(...[...lineageOf(read, value.block, block.body.call)].reverse())
     }
-    at = block.parents[0]
   }
   return newestFirst.reverse()
 }
 
-export const replay = (store: Store, head: Hash, tools: readonly ToolDefinition[], limits: Limits): readonly Replayed[] => {
+export const replay = (store: Store, head: Hash, limits: Limits): readonly Replayed[] => {
   const out: Replayed[] = []
   for (const block of lineageOf(store.read, head)) {
     if (block.body.kind !== "output") continue
     const before = block.parents[0]
     if (before === undefined) continue
     const registers: Registers = { head: before, base: block.body.base, tag: block.body.tag, frame: block.body.frame }
-    out.push({ record: block.id, context: compile(store, registers, permittedOf(store.read, tools, registers), limits) })
+    out.push({ record: block.id, context: compile(store, registers, permittedOf(store.read, registers), limits) })
   }
   return out
 }

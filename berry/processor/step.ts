@@ -58,7 +58,7 @@ const isTerminal = (deps: Deps, registers: Registers): boolean => {
 
 export const step = async (deps: Deps, registers: Registers, signal?: AbortSignal): Promise<StepResult> => {
   if (isTerminal(deps, registers)) throw new ProcessorException("halted", `${registers.head} is a terminal record — the run has ended`)
-  const tools = permittedOf(deps.tape.read, deps.tools, registers) // the step's permissions (D17): the frame narrows
+  const tools = permittedOf(deps.tape.read, registers) // the step's permissions (D17): the declarations the tag names, the frame narrows
   const context = compile(deps.tape, registers, tools, deps.limits) // fetch
   const completion = await complete(deps, context, signal) // execute — exactly one accepted sample
   let parsed: Parsed | ProcessorException

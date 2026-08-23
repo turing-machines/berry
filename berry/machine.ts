@@ -14,7 +14,9 @@ import type { Processor } from "./processor/processor.ts"
 import { createProcessor } from "./processor/processor.ts"
 import { limitsOf } from "./processor/limits.ts"
 import { DATE_TOOL, dateRead } from "./world/clock.ts"
-import { importBundle } from "./world/bundle.ts"
+import { RECORDS_CAP, importBundle } from "./world/bundle.ts"
+import type { BlockReader } from "./tape/closure.ts"
+import { tips } from "./tape/closure.ts"
 import { TREE_TOOL, treeStore } from "./world/tree.ts"
 import { Port, bootOf } from "./world/port.ts"
 
@@ -82,8 +84,13 @@ export const optionsOfEnv = (env: Readonly<{ [key: string]: string | undefined }
   env,
 })
 
-/** A bundle's record region is decoded whole (its leaves stream); this bounds it (an image is small; a bigger world enters through the door in parts). */
-const IMAGE_CAP = 64_000_000
+/** THE IMAGE IS ONE CLOSURE: the bundle's records reach from one root — exactly one tip among them, by the tape's own
+ * query (tips), never a position in the bundle; several tips, or none, is no image. */
+const imageRootOf = (read: BlockReader, committed: readonly Hash[]): Hash => {
+  const roots = tips(read, committed)
+  if (roots.length !== 1) throw new Error(`image: the bundle holds ${roots.length} roots — an image is one closure with one root; fold one directory, or commit the parts through the door`)
+  return roots[0] as Hash
+}
 
 /** A bundle file opened as the stream the start takes — for the composition roots (BERRY_IMAGE, `--image`). */
 export const bundleFileOf = (path: string): AsyncIterable<Uint8Array> => {
@@ -96,7 +103,7 @@ export const openMachine = async (options: MachineOptions): Promise<Machine> => 
   const tape = new WatchableTape(openTape(new FileMedium(options.dir), new FileBlobStore(join(options.dir, "blobs"))))
   // THE CLOSURE IN: the tape takes the image by the import law — idempotent (identical records collapse), whole or nothing;
   // its root is the last record of the bundle (leaves before roots). No image: the bare genesis.
-  const image = options.image === undefined ? undefined : (await importBundle(tape, options.image, IMAGE_CAP)).at(-1)
+  const image = options.image === undefined ? undefined : imageRootOf(tape.read, await importBundle(tape, options.image, RECORDS_CAP))
   const ref = new FileRef(options.dir)
   const model = assembleModel(catalog, options.modelName, options.env, options.listener)
   const serperKey = options.env["SERPER_API_KEY"]

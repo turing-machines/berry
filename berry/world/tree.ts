@@ -77,7 +77,7 @@ export const treeStore: Handler = ({ args, addresses }) => {
     if (hash === undefined) return faultOf("tree_invalid", { observed: `${JSON.stringify(name)}: ${JSON.stringify(value).slice(0, 200)}`, expected: VALUE_LAW })
     entries[name] = hash
   }
-  const draft = treeOf(entries)
+  const draft = treeOf(entries, "model") // the model composed it: its hand, not the world's
   return { content: [{ kind: "block", block: idOf(draft) }], appends: [draft] }
 }
 

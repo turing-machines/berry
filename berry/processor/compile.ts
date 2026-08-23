@@ -3,11 +3,10 @@ import { digestOf, isJsonRecord, textOfBytes } from "../tape/hash.ts"
 import type { Block, Body, Content } from "../tape/block.ts"
 import { callsOf, contentOfBody, recordOfContent } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
-import { range } from "../tape/closure.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { Registers } from "./registers.ts"
-import { namesOf } from "./registers.ts"
+import { namesOf, spineOf } from "./registers.ts"
 import type { Address, Addresses } from "./address.ts"
 import { collapse, addressOf, addressesOf, isAddress } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
@@ -23,11 +22,17 @@ import { ProcessorException } from "./exceptions.ts"
  * cursor plus addresses: the messages are the records of base..head in
  * commit order; everything older is reachable only by address (LOAD) —
  * never the suffix of the stream (T11: a window that is a function of a
- * bounded suffix makes the processor a finite transducer). What the
- * computation must always see — its system text — is the content of the
- * block its tag names (the genesis or spawn block). When the rendering
- * exceeds W the oldest messages collapse to their address lines first
- * (never the head's); a core that still exceeds W is context_overflow.
+ * bounded suffix makes the processor a finite transducer). THE MESSAGES
+ * ARE THE SPINE: the records from the base (exclusive) up to the head along
+ * parents[0] — this computation's chain alone, O(window) reads per step
+ * (H3); what hangs off the chain (a stored value, a child's records behind
+ * a resume) is reached by address, never rendered. What the computation
+ * must always see — its system text — is the projection of the record its
+ * frame names as the declaration: the block the tag names at the top, the
+ * record at `system` under a closed call. When the rendering exceeds W the
+ * oldest messages collapse to their address lines first (never the
+ * argument's, never the head's); a core that still exceeds W is
+ * context_overflow.
  *
  * THE ARGUMENT STANDS: a computation is an activation — the answer to one
  * record, its frame — and the frame names its DECLARATION and carries its
@@ -56,7 +61,8 @@ import { ProcessorException } from "./exceptions.ts"
  * THE VISIBLE SET is the law of what the window may name (§3.10, Miller
  * Lemma 3): the registers' own names, the records rendered in the window
  * and their parents, the names the system text renders (the tag block's
- * parents), and the names rendered INSIDE a block the window expands (a
+ * parents at the top; the call record's and the declaration's under a
+ * frame), and the names rendered INSIDE a block the window expands (a
  * load's target, a call's value) — the children of a delivered shallow
  * projection. THE WINDOW SHOWS NO RAW ADDRESS: every visible name the
  * window writes — the column, a collapsed line, an address inside a
@@ -93,6 +99,15 @@ export const isTextual = (mediaType: string): boolean => /^text\/|json|xml|javas
  * `has` tells a visible name from a string that merely looks like one. */
 type Spell = ((hash: Hash) => Address) & Readonly<{ has: (hash: Hash) => boolean }>
 
+/** A json with every visible name — wherever it stands, a value or a key —
+ * spelled as the table writes it: the window shows no raw address. */
+const spelledJson = (value: Json, spell: Spell): Json => {
+  if (typeof value === "string") return spell.has(value as Hash) ? spell(value as Hash) : value
+  if (Array.isArray(value)) return value.map((held) => spelledJson(held, spell))
+  if (isJsonRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, held]) => [spell.has(key as Hash) ? spell(key as Hash) : key, spelledJson(held, spell)]))
+  return value
+}
+
 /** A content's words: text as written, a json as its canonical text, a
  * named block as its address line (load expands it). Text parts run into
  * each other exactly as written; parts of different kinds stand one space
@@ -103,8 +118,8 @@ const textOf = (content: Content, read: BlockReader, spell: Spell): string => {
   content.forEach((part, at) => {
     let spoken: string
     if (part.kind === "text") spoken = part.text
-    // a visible name inside a json value is written as its address — the one coding of every rendered token
-    else if (part.kind === "json") spoken = JSON.stringify(part.value, (_key, value: unknown) => (typeof value === "string" && spell.has(value as Hash) ? spell(value as Hash) : value))
+    // a visible name inside a json — a value or a KEY — is written as its address: the one coding of every rendered token
+    else if (part.kind === "json") spoken = JSON.stringify(spelledJson(part.value, spell))
     else {
       const block = read(part.block)
       spoken = block === undefined ? `[${spell(part.block)}]` : collapse(block, spell(part.block))
@@ -259,28 +274,26 @@ const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: read
 /** THE ARGUMENT of the computation when it stands below the base: the input
  * the run answers — the latest input on the chain, with the inputs delivered
  * in the same breath before it (a contiguous group on the spine) — found by
- * walking the spine down from the base; nothing when an input stands inside
- * base..head already (it is a message there), and nothing under a frame (the
- * child's argument is the call's `input` — frameArgumentOf; the spine below
- * its call record is the caller's). The spine holds inputs, outputs and
- * results; a record of another kind (the genesis, a stored value) ends it. */
+ * walking the spine down from the base (registers.ts spineOf); nothing when
+ * an input stands inside base..head already (it is a message there), and
+ * nothing under a frame (the child's argument is the call's `input` —
+ * frameArgumentOf; the spine below its call record is the caller's). */
 const argumentOf = (read: BlockReader, registers: Registers, rendered: readonly Block[]): readonly Block[] => {
   if (registers.frame !== undefined || rendered.some((block) => block.body.kind === "input")) return []
   const inputs: Block[] = []
-  let at: Hash | undefined = registers.base
-  while (at !== undefined) {
-    const block = read(at)
-    if (block === undefined || (block.body.kind !== "input" && block.body.kind !== "output" && block.body.kind !== "result")) break
+  for (const block of spineOf(read, registers.base)) {
     if (block.body.kind === "input") inputs.unshift(block)
     else if (inputs.length > 0) break
-    at = block.parents[0]
   }
   return inputs
 }
 
 export const compile = (store: Store, registers: Registers, tools: readonly ToolDefinition[], limits: Limits): Context => {
   const { read } = store
-  const since = range(read, [registers.base], [registers.head])
+  // THE MESSAGES ARE THE SPINE: the records from the base (exclusive) up to the head along parents[0] — the chain of this
+  // computation alone, O(window) reads per step (H3); the closure behind a record is reached by address, never rendered
+  // (a closed call's child hangs off the resume result as a link, its records are not the caller's window)
+  const since = [...spineOf(read, registers.head, registers.base)].reverse()
   const argument = argumentOf(read, registers, since)
   const records = [...argument, ...since]
   // THE VISIBLE SET: names(R); the names the system text renders — the parents of the block whose content it is: the tag block at

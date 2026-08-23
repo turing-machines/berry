@@ -20,23 +20,21 @@ never atoms of the machine.
   bundle — the closure's one byte form (record lines, an empty line, the
   payloads led by their addresses), streamed through the endpoint and kept
   as a file alike
-- `processor/` — the processor, composed of its subsystems: the register
-  file (`registers.ts` — control registers, mask, bindings), address
-  translation (`resolve.ts`), the chain's derivations (`chain.ts` — the
-  fold, the window walk, the readers over them), the compiler
-  (`compile.ts` — tape and registers into the model's context), the trap
-  handler ABI (`handler.ts`), the instruction set (`instructions.ts` —
-  bind · mask · load · put · grep · compact, and the operator's close), the processor itself
-  (`processor.ts` — the datapath: the arbiter, the step, recovery, the
-  register writes, the tape's activation by construction — composed with
-  its loop), the loop (`loop.ts` — the agent loop: it looks and steps,
-  preempts past the slice, answers the page fault, backs off the carrier,
-  reschedules on a wake; it drives the datapath through its operations
-  alone), the policy (`policy.ts` — installed by the composition: the
-  supervisor's slice, the ONE choice seam — the dispatcher — the backoff,
-  and its ear, the telemetry),
-  the architectural state (`state.ts`) and the exceptions (`exceptions.ts`
-  — the write conflict, the page fault, the interrupt)
+- `processor/` — the processor: the register file (`registers.ts` — head,
+  base, tag, frame; the spine — the one chain walk; restore), the window
+  (`compile.ts` — the tape into the model's context: the declaration the
+  frame names, the argument that stands first, the spine from base to
+  head, the zipper, the collapse, the address table), the address
+  (`address.ts` — `#` and twelve hex, the one operand), decode
+  (`parse.ts` — the output against the step's tools and the visible set,
+  written addresses as designations), the record (`record.ts`), the step
+  (`step.ts` — compile → infer → parse → append → commit), the loop
+  (`loop.ts` — run = unfold step; the processor's own words declared and
+  served there: `load`, `store`, `set_base` (a ratchet), `call` (the
+  activation record: `system` an address, `input` the argument); other
+  words through the handler table), replay and restore (`replay.ts`),
+  permissions and the handler ABI (`tools.ts`), the exception classes
+  (`exceptions.ts`), limits and the policy seam
 - `monitor/` — the next layer over the processor (§13): the services
   (switch, attach, send), the return program, the scheduler, the eviction
   program and the process table. NOT IN THIS TREE YET: the processor was
@@ -123,6 +121,11 @@ the activation.
 
 ## The computer's sandbox
 
+NOT IN THE LIVE COMPOSITION: the computer (`world/computer.ts`, the
+program-running peripheral) stands from the previous core and is not wired
+into the v2 machine; the machine has no disk — a computer, when it returns,
+is a peripheral device beside the tape.
+
 A program runs sandboxed: an empty manifest at the boundary, an environment
 minus every handle the machine itself consumes, its own session and
 process group, and — through bubblewrap — a filesystem in which the
@@ -164,6 +167,13 @@ npx tsx scripts/bundle.ts read sha256:… ./out               # a root's bundle 
 ```
 
 ## Peers
+
+NOT IN THE LIVE COMPOSITION: the federation organs (`world/peer.ts`,
+`peer.ts`, the `deliver` word, the roster, the far road of `send`) stand
+from the previous core and are not wired into the v2 machine yet; the text
+below describes them as they were built and will be rebuilt over the v2
+core (the closure as the unit of exchange holds for them too — a peer's
+message enters by the import law).
 
 A machine's directory holds its identity (`peer.key`, assigned at first
 power-on — the public name `ed25519:<64 hex>` is the machine's name
@@ -226,29 +236,24 @@ npm run arch         # the dependency rules as one executable fact (runs before 
 The client also runs per platform: `cd clients/app && npx expo start`
 (web, iOS, Android from one codebase).
 
-## Address references
+## Addresses
 
-The model's window is addressed memory: each message carries a short
-record id. A bracketed address such as `[id]` remains text while the
-processor appends its resolved target as a typed block edge. The client
-renders the token as a link only when that typed edge is present, and opens
-the canonical target root beside the document. Untyped, stale or ambiguous
-notation remains text.
-The edge includes the target closure in the live working set while the
-referencing record is visible. Provenance records who admitted a value,
-not whether it is true. Short ids are local reading sugar; closures and
-peer messages carry full `sha256:` addresses.
-
-The same edges make model-authored values persistent structures. `put`
-composes text, arbitrary JSON and typed block references; `{ tree: ... }`
-is one frozen JSON convention rather than a special write operation.
-Binding a tree root names a library, and putting a changed root then
-rebinding it is a commit. Unchanged leaves retain their addresses, and old
-roots retain the history. `load` returns the root's full parents before its
-content, so forward graph navigation is direct; `grep` by a full address is
-the reverse walk. A compact summary uses the same notation as an index
-page: include bracketed addresses for the decisions, inputs and reports
-that must remain one `load` away after the older window leaves sight.
+The model's window is addressed memory: every message begins with its
+record's address in brackets — the column — and every record named
+inside a message shows as an address (`#` and twelve hex of the record's
+hash; the window shows no raw `sha256:`). The address is the one operand
+that reaches the tape: `load` reads a record by it, `set_base` moves the
+window to it (forward only), a written address is a citation — an edge of
+the record that wrote it, so the named record stays reachable after the
+window moves on. Only a visible address may be written: one the window
+rendered or delivered (the visible set); any other token is refused
+(`address_not_found`), never looked up. A tree (`{ tree: { name: address } }`,
+the tape's one convention of named children, composed by the `tree` word
+or by the shell utility's fold) reads as its names beside their
+addresses; every hop is a load. Provenance records who admitted a value,
+not whether it is true. Bundles and peer messages carry full `sha256:`
+hashes; the short address is the window's spelling, relocated by the
+step's table.
 
 `BERRY_MODEL` picks the catalog model (a `vendor/model` notation rides
 OpenRouter ad hoc); `BERRY_DIR` places the tape; `BERRY_BIND=0.0.0.0`

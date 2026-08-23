@@ -1,8 +1,8 @@
 # long work
 
 Follow these steps when a task has many items or many steps — more than
-your window comfortably holds (dozens of results to read, a file per
-file pass over a tree, a report built from many parts). Your window is a
+your window comfortably holds (dozens of results to read, a pass over
+a tree record by record, a report built from many parts). Your window is a
 cursor; the tape is the memory: keep the work ON THE TAPE and your
 window small.
 

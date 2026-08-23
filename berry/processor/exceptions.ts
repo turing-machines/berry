@@ -12,8 +12,9 @@ import type { Registers } from "./registers.ts"
  * trap-record: a result record paired to the output that raised it, whose
  * content leads with { error: code } — the wire's tool_result{is_error} is
  * compile's projection of it. What the model never sees (name_clash,
- * parents_missing, halted, stuck, context_overflow) is a named outcome
- * thrown upward. A head write that loses to a second writer has no class:
+ * parents_missing, halted, context_overflow, infer_failed) is a named
+ * outcome thrown upward; `stuck` — a declared word nobody serves — it
+ * sees as a trap like any refusal. A head write that loses to a second writer has no class:
  * one writer per head (D13) makes it unrepresentable.
  */
 export type ExceptionCode =

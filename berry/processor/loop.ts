@@ -2,7 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Call, Content, Draft } from "../tape/block.ts"
 import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
-import { commit, registersOf } from "./registers.ts"
+import { commit, onSpine, registersOf } from "./registers.ts"
 import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
@@ -84,7 +84,7 @@ export const CALL_TOOL: ToolDefinition = {
     type: "object",
     properties: {
       system: { type: "string", description: "the ADDRESS of the record that is the child's declaration — a routine of your image (load the image to see its address), words you stored (role, procedure, what to return), any record you see; its projection becomes the child's system text" },
-      input: { type: "string", description: "the child's argument — its first message: the task, the data, the addresses it works on; a procedure that needs none runs on its system alone" },
+      input: { type: "string", description: "the child's argument — its first message: the task, the data, the addresses it works on; a procedure that needs none runs on its declaration alone" },
       tools: { type: "array", items: { type: "string" }, description: "the names of the tools the child may call — a subset of yours" },
     },
     required: ["system"],
@@ -92,27 +92,12 @@ export const CALL_TOOL: ToolDefinition = {
 }
 export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_BASE_TOOL, CALL_TOOL]
 
-/** Whether a name stands on the chain behind a head — the spine along
- * parents[0]: inputs, outputs, results, and the genesis it grows from; a
- * record of another kind (a stored value, a tree) is off the chain and
- * ends the walk. */
-const onChain = (read: Deps["tape"]["read"], head: Hash, name: Hash): boolean => {
-  let at: Hash | undefined = head
-  while (at !== undefined) {
-    if (at === name) return true
-    const block = read(at)
-    if (block === undefined || (block.body.kind !== "input" && block.body.kind !== "output" && block.body.kind !== "result")) return false
-    at = block.parents[0]
-  }
-  return false
-}
-
 /** An address operand's name: parse admitted the call, so every address in its
  * operands stands in the table (the one gate of the visible set) — here only
  * the shape is read. */
 const addressArg = (call: Call, key: string, addresses: Context["addresses"]): Hash => {
   const value = operandOf(call.args, key)
-  if (!isAddress(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be an address — the #<12 hex> written at the start of a message, inside a result or in a collapsed line; copy it exactly (a name like "${String(value ?? "").slice(0, 24)}" is not one). The address of the records you start with stands under your declaration.`)
+  if (!isAddress(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be an address — the #<12 hex> written at the start of a message, inside a result or in a collapsed line; copy it exactly (a name like "${String(value ?? "").slice(0, 24)}" is not one). The address of your image — the records you start with — stands under your declaration when you were started with one.`)
   return addresses.get(value) as Hash
 }
 
@@ -153,7 +138,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       const pair = (content: Content): Hash => deps.tape.append(resultOf(result.record, registers.tag, content, slot))
       try {
         if (call.tool === CALL) {
-          if (calls.length !== 1) throw new ProcessorException("parse_failure", "a closed call stands alone in its step")
+          if (calls.length !== 1) throw new ProcessorException("parse_failure", "a closed call stands alone in its step — this call is refused and the other calls of the bundle are answered; call again, alone in its turn")
           // THE FRAME NAMES THE DECLARATION AND CARRIES THE ARGUMENT: `system` is an ADDRESS — the record it names, any record,
           // is the child's declaration, its projection the child's system text (the memory is a graph of records; nothing is
           // copied into the frame, it is named) — and `input`, when given, the argument, the first message of the child's
@@ -177,12 +162,12 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           const target = addressArg(call, "address", result.context.addresses)
           // the base is the window's cursor INTO THE CHAIN: a record on the spine behind the head (an input, an output, a
           // result); a stored value or a tree is no cursor — the range base..head would drop nothing
-          if (!onChain(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is not a record of your chain — the base is an input, an output or a result you can see; to drop a finished stretch from view, set the base to the last result you received — the input you are answering stays at the top of your window wherever the base stands`)
+          if (!onSpine(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is not a record of your chain — the base is an input, an output or a result you can see; to drop a finished stretch from view, set the base to the last result you received — the input you are answering stays at the top of your window wherever the base stands`)
           // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward along
           // the chain only — a record at or before it is no move; what was moved past is read by address, never by moving back.
           // The input the run answers stands visible wherever the base is (compile: the argument), so it is a lawful operand
           // of load and citation, and a refused target here
-          if (target === registers.base || !onChain(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
+          if (target === registers.base || !onSpine(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
           move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: target }])), base: target })
           continue
         }

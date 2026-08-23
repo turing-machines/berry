@@ -1,7 +1,7 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { isJsonRecord } from "../tape/hash.ts"
+import { isHash, isJsonRecord } from "../tape/hash.ts"
 import type { Call, Content, Draft, ToolName } from "../tape/block.ts"
-import { callsOf } from "../tape/block.ts"
+import { callsOf, contentOfBody, draftOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
 import type { Addresses } from "./address.ts"
@@ -54,6 +54,36 @@ export type HandlerOutcome = Readonly<{ content: Content; appends?: readonly Dra
 
 export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>
 
+/** THE DECLARATIONS — the device table in memory: every word a step may call,
+ * as the model sees it (the processor's own instructions first, then the
+ * world's tools), written ONCE as a record of the world when the machine is
+ * composed and named by the boot block under the role `tools`. The step
+ * reads its list off that record (toolsOf) — never off the composition — so
+ * the window is a function of the log, replay needs no composition, and
+ * D17's "the list is a node reachable from the tag" holds literally; the
+ * handlers stay devices of the composition (a declared word nobody serves is
+ * `stuck`). One composer, one reader. */
+export const DECLARATIONS = "tools"
+
+export const declarationsOf = (tools: readonly ToolDefinition[]): Draft =>
+  draftOf({ kind: "data", content: [{ kind: "json", value: { [DECLARATIONS]: tools as unknown as Json } }] }, "world")
+
+const isDefinition = (value: Json): value is ToolDefinition & Json =>
+  isJsonRecord(value) && typeof value["name"] === "string" && typeof value["description"] === "string" && isJsonRecord(value["parameters"])
+
+/** The list a computation was born holding: the tag block's roles name the declarations record; its json carries the
+ * definitions. A tag that names none — the bare processor of a test, a genesis composed without the role — declares nothing
+ * but what the step's caller hands in. */
+export const toolsOf = (read: BlockReader, tag: Hash): readonly ToolDefinition[] => {
+  const genesis = read(tag)
+  const roles = genesis === undefined ? undefined : contentOfBody(genesis.body).find((part) => part.kind === "json")
+  const named = roles?.kind === "json" && isJsonRecord(roles.value) ? roles.value[DECLARATIONS] : undefined
+  const record = isHash(named) ? read(named) : undefined
+  const held = record === undefined ? undefined : contentOfBody(record.body).find((part) => part.kind === "json")
+  const list = held?.kind === "json" && isJsonRecord(held.value) ? held.value[DECLARATIONS] : undefined
+  return Array.isArray(list) ? list.filter(isDefinition) : []
+}
+
 /** THE FRAME'S CALL — the one reader of the call record a frame names: the
  * closed call stands alone in its step, so the record's one call carries
  * every operand of the activation — `system` (the declaration, by address),
@@ -64,14 +94,15 @@ export const frameCallOf = (read: BlockReader, frame: Hash): Call | undefined =>
   return block?.body.kind === "output" ? callsOf(block.body.completion)[0] : undefined
 }
 
-/** THE PERMISSIONS OF A STEP (D17): the composition's whole list at the
+/** THE PERMISSIONS OF A STEP (D17): the declarations the tag names at the
  * top; under a frame, the names the call asked for (`call { system, tools
  * }`) — a subset of the caller's, checked when the call was served, so
  * narrowing is monotone along every chain of frames: no child ever holds
  * a word its caller lacked. A call that asked for no list inherits the
- * caller's. The operand is the frame record's own: the permission is
- * data of the log (Rep), never a register. */
-export const permittedOf = (read: BlockReader, all: readonly ToolDefinition[], registers: Registers): readonly ToolDefinition[] => {
+ * caller's. Both are data of the log (Rep) — the declarations record and
+ * the call record's operand — never a register, never the composition. */
+export const permittedOf = (read: BlockReader, registers: Registers): readonly ToolDefinition[] => {
+  const all = toolsOf(read, registers.tag)
   if (registers.frame === undefined) return all
   const call = frameCallOf(read, registers.frame)
   const asked = call === undefined ? undefined : argsOf(call.args)["tools"]

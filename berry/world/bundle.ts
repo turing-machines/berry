@@ -22,6 +22,10 @@ import { LEAF_BYTES, concatBytes } from "../tape/blob-store.ts"
  */
 export type ClosureRefusal = "bundle_undecodable" | "closure_forbidden" | "closure_broken"
 
+/** The record region of a bundle is decoded whole (its leaves stream) — this bounds one record line and the region: the
+ * one cap for the door and the start alike (a bigger world enters in parts). */
+export const RECORDS_CAP = 64_000_000
+
 export class ClosureRefused extends Error {
   readonly kind: ClosureRefusal
   constructor(kind: ClosureRefusal, message: string) {
@@ -39,21 +43,31 @@ export const importBundle = async (tape: Tape, chunks: AsyncIterable<Uint8Array>
   } catch (error) {
     throw new ClosureRefused("bundle_undecodable", `${String(error instanceof Error ? error.message : error)} — nothing committed`)
   }
+  // the records are judged first — the region stands decoded before the first leaf is pulled — so a forbidden or broken
+  // bundle lands nothing, leaves included: provenance, and every parent standing or traveling earlier — a descriptor's own
+  // leaves excepted, which travel AFTER the records in the form and are judged once they land; then the leaves stream into
+  // the store, each verified by its own hash as it is written; then the deferred leaf parents are checked, and the records
+  // append, leaves before roots (M3 holds at every append)
+  const traveling = new Set<string>()
+  const awaited = new Map<string, number>() // a descriptor's leaf parent → the line that needs it to land
+  for (const [at, draft] of bundle.records.entries()) {
+    if ((draft.body.kind !== "data" && draft.body.kind !== "bytes") || draft.provenance !== "world") {
+      throw new ClosureRefused("closure_forbidden", `line ${at + 1}: the door admits the world's stored values — data and bytes records of world provenance; a trace record is the chain's own — nothing committed`)
+    }
+    const own = new Set(draft.body.kind === "bytes" ? draft.body.chunks.map((chunk) => chunk.leaf as string) : [])
+    for (const parent of draft.parents) {
+      if (tape.has(parent) || traveling.has(parent as string)) continue
+      if (own.has(parent as string)) awaited.set(parent as string, at + 1)
+      else throw new ClosureRefused("closure_broken", `line ${at + 1} names ${parent}, which neither stands here nor travels earlier in the bundle — nothing committed`)
+    }
+    traveling.add(idOf(draft) as string)
+  }
   for await (const leaf of bundle.leaves()) {
     if (leaf.size > LEAF_BYTES) throw new ClosureRefused("bundle_undecodable", `leaf ${leaf.leaf} claims ${leaf.size} bytes — a leaf is at most ${LEAF_BYTES}; nothing committed`)
     const pieces: Uint8Array[] = []
     for await (const piece of leaf.bytes) pieces.push(piece)
     if (tape.leaves.write(concatBytes(pieces)) !== leaf.leaf) throw new ClosureRefused("bundle_undecodable", `leaf ${leaf.leaf} does not hash to its address — nothing committed`)
   }
-  const traveling = new Set<string>()
-  for (const [at, draft] of bundle.records.entries()) {
-    if ((draft.body.kind !== "data" && draft.body.kind !== "bytes") || draft.provenance !== "world") {
-      throw new ClosureRefused("closure_forbidden", `line ${at + 1}: the door admits the world's stored values — data and bytes records of world provenance; a trace record is the chain's own — nothing committed`)
-    }
-    for (const parent of draft.parents) {
-      if (!tape.has(parent) && !traveling.has(parent as string)) throw new ClosureRefused("closure_broken", `line ${at + 1} names ${parent}, which neither stands here nor travels earlier in the bundle — nothing committed`)
-    }
-    traveling.add(idOf(draft) as string)
-  }
+  for (const [leaf, line] of awaited) if (!tape.leaves.has(leaf as Hash)) throw new ClosureRefused("closure_broken", `line ${line} names leaf ${leaf}, which neither stands here nor travels in the bundle — nothing committed`)
   return bundle.records.map((draft) => tape.append(draft))
 }

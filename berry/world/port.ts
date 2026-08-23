@@ -1,4 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
+import { isHash, isJsonRecord } from "../tape/hash.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { contentOfBody, draftOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
@@ -7,6 +8,7 @@ import type { Processor } from "../processor/processor.ts"
 import type { Registers } from "../processor/registers.ts"
 import { commit } from "../processor/registers.ts"
 import type { Handlers } from "../processor/tools.ts"
+import { DECLARATIONS } from "../processor/tools.ts"
 import type { Clock } from "./clock.ts"
 import { timestamped } from "./clock.ts"
 
@@ -35,41 +37,57 @@ import { timestamped } from "./clock.ts"
  * the activation.
  */
 /** THE BOOT BLOCK — the genesis's layout, written and read here alone:
- * the declaration (the system text), then the names the line is born
- * holding as block parts — the image's root FIRST when there is one, and
- * on a rebirth the previous head SECOND. The machine starts from a CLOSURE
- * when one was given — the image, already on the tape (the tape is the
- * machine's memory; the closure entered by the import law) — or from the
- * bare genesis when none was: no image, an empty declaration, the
- * processor's own words alone. The declaration is what the image's root
- * names `system.md` (a tree with that entry) — the one boot convention —
- * and nothing when the root names no such record; the system text itself
- * explains the addresses below it, the port writes no words of its own. */
+ * the declaration (the system text), then ONE json part naming the roles
+ * of what the line is born holding — `{ image?, previous?, tools }`: the
+ * image's root when the machine starts from a closure, the previous head
+ * on a rebirth, and `tools` — the declarations record the processor adds
+ * at genesis (tools.ts: the words the model may call, as it sees them —
+ * the device table in memory) — and the same names as block parts (the
+ * edges; the window spells the json's names as addresses). The roles are
+ * SAID, never read off a position: a line born under an image and started
+ * again with none, or born bare and started under an image, reads its own
+ * birth right; changed declarations are a changed birth too. The machine starts from a CLOSURE when one was given — the
+ * image, already on the tape (the closure entered by the import law) — or
+ * from the bare genesis when none was: no image, an empty declaration,
+ * the processor's own words alone. The declaration is what the image's
+ * root names `system.md` (a tree with that entry) — the one boot
+ * convention — and nothing when the root names no such record; the system
+ * text itself explains the names below it, the port writes no words of
+ * its own. */
 export type Boot = Readonly<{ system: string; image?: Hash }>
 
 /** The name of the declaration at the image's root. */
-export const SYSTEM_FILE = "system.md"
+export const DECLARATION_ENTRY = "system.md"
 
-/** The boot block an image dictates: its root's `system.md` as the declaration, the root as the first name. */
+/** The boot block an image dictates: its root's `system.md` as the declaration, the root as the image. */
 export const bootOf = (read: BlockReader, image?: Hash): Boot => {
   if (image === undefined) return { system: "" }
   const root = read(image)
-  const named = root === undefined ? undefined : entriesOf(root.body)?.[SYSTEM_FILE]
+  const named = root === undefined ? undefined : entriesOf(root.body)?.[DECLARATION_ENTRY]
   const declaration = named === undefined ? undefined : read(named)
   const system = declaration === undefined ? "" : contentOfBody(declaration.body).map((part) => (part.kind === "text" ? part.text : "")).join("")
   return { system, image }
 }
 
-const genesisOf = (boot: Boot, previous?: Hash): Content => [
-  { kind: "text", text: boot.system },
-  ...(boot.image === undefined ? [] : [{ kind: "block" as const, block: boot.image }]),
-  ...(previous === undefined ? [] : [{ kind: "block" as const, block: previous }]),
-]
+const genesisOf = (boot: Boot, previous?: Hash): Content => {
+  const roles: { [role: string]: Hash } = { ...(boot.image === undefined ? {} : { image: boot.image }), ...(previous === undefined ? {} : { previous }) }
+  return [
+    { kind: "text", text: boot.system },
+    ...(Object.keys(roles).length === 0 ? [] : [{ kind: "json" as const, value: roles }]),
+    ...Object.values(roles).map((block) => ({ kind: "block" as const, block })),
+  ]
+}
 
-/** The image a line was born under: the first name its genesis holds — none for a bare genesis. */
-const imageOfBirth = (read: BlockReader, tag: Hash): Hash | undefined => {
+/** What a line was born holding: the roles its genesis says — the image and the declarations (`tools`); none of either for a
+ * bare genesis of a bare processor. A line stands (restored) when it was born under the very image AND the very declarations
+ * the power-on holds; otherwise — a changed image, changed declarations — it is born again, naming the previous head. */
+const bornUnder = (read: BlockReader, tag: Hash): Readonly<{ image?: Hash; tools?: Hash }> => {
   const genesis = read(tag)
-  return genesis === undefined ? undefined : contentOfBody(genesis.body).find((part) => part.kind === "block")?.block
+  const roles = genesis === undefined ? undefined : contentOfBody(genesis.body).find((part) => part.kind === "json")
+  const said = roles?.kind === "json" && isJsonRecord(roles.value) ? roles.value : {}
+  const image = said["image"]
+  const tools = said[DECLARATIONS]
+  return { ...(isHash(image) ? { image } : {}), ...(isHash(tools) ? { tools } : {}) }
 }
 
 export type PortDeps = Readonly<{
@@ -90,7 +108,7 @@ export class Port {
   #running: AbortController | undefined
   #inbox: ((head: Hash) => Draft)[] = []
   #idle: (() => void)[] = []
-  /** how power-on went: a line born (from the image, or bare), restored from the root, or reborn over a changed image */
+  /** how power-on went: a line born (from the image, or bare), restored from the root, or reborn over a changed image or changed declarations */
   readonly boot: "born" | "restored" | "reborn"
 
   constructor(deps: PortDeps) {
@@ -102,7 +120,7 @@ export class Port {
     if (restored === undefined) {
       this.boot = "born"
       this.#registers = processor.genesis(genesisOf(boot))
-    } else if (imageOfBirth(processor.deps.tape.read, restored.tag) === boot.image) {
+    } else if (bornUnder(processor.deps.tape.read, restored.tag).image === boot.image && bornUnder(processor.deps.tape.read, restored.tag).tools === processor.declarations) {
       this.boot = "restored"
       this.#registers = restored
     } else {

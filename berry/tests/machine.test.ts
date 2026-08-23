@@ -19,7 +19,7 @@ import { createProcessor } from "../processor/processor.ts"
 import { addressOf } from "../processor/address.ts"
 import { entriesOf } from "../tape/tree.ts"
 import { TREE_TOOL, treeStore } from "../world/tree.ts"
-import { SYSTEM_FILE } from "../world/port.ts"
+import { DECLARATION_ENTRY } from "../world/port.ts"
 import { importBundle } from "../world/bundle.ts"
 import { mappedLeaves, treeDrafts } from "../scripts/directory.ts"
 import { bundleFileOf, openMachine } from "../machine.ts"
@@ -91,7 +91,7 @@ test("the genesis names the image: its root is visible in the system text as an 
     const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [] })
     const genesis = processor.genesis([{ kind: "text", text: "you are a test machine; your image: " }, { kind: "block", block: root }])
     const first = processor.compile(genesis)
-    assert.match(first.system, /your image: \[#[0-9a-f]{12} data \d+ch\]$/) // the system block's names render as addresses…
+    assert.match(first.system, /your image: \{"tools":"#[0-9a-f]{12}"\} \[#[0-9a-f]{12} data \d+ch\] \[#[0-9a-f]{12} data \d+ch\]$/) // the system block's names render as addresses — the image's root, then the declarations the processor added…
     assert.equal(first.addresses.get(addressOf(root)), root) // …and are visible
     await processor.run(genesis, { handlers: {}, budget: 12 })
     assert.equal(model.seen.length, 6)
@@ -111,7 +111,7 @@ test("the start takes a closure or nothing: from a bundle the machine is born wi
   const dir = mkdtempSync(join(tmpdir(), "berry-machine-"))
   const bare = mkdtempSync(join(tmpdir(), "berry-bare-"))
   try {
-    writeFileSync(join(seed, SYSTEM_FILE), "You are a seed-born test machine.", "utf8")
+    writeFileSync(join(seed, DECLARATION_ENTRY), "You are a seed-born test machine.", "utf8")
     writeFileSync(join(seed, "x.md"), "do x", "utf8")
     const options = { dir, modelName: "gpt-4o-mini", budget: 4, httpMs: 1000, inlineLimit: 1000, env: { OPENROUTER_API_KEY: "test-key" } }
     const born = await openMachine({ ...options, image: await folded(seed) })
@@ -129,13 +129,13 @@ test("the start takes a closure or nothing: from a bundle the machine is born wi
     assert.equal(again.port.boot, "restored")
     assert.deepEqual(again.port.registers, born.port.registers)
     // a changed image: the next power-on is a boot, not a resume — a new line naming the old head
-    writeFileSync(join(seed, SYSTEM_FILE), "You are the same machine, reborn.", "utf8")
+    writeFileSync(join(seed, DECLARATION_ENTRY), "You are the same machine, reborn.", "utf8")
     const reborn = await openMachine({ ...options, image: await folded(seed) })
     assert.equal(reborn.port.boot, "reborn")
     assert.notEqual(reborn.port.registers.tag, born.port.registers.tag)
     const rebirth = reborn.tape.read(reborn.port.registers.tag)!
     const named = contentOfBody(rebirth.body).flatMap((part) => (part.kind === "block" ? [part.block] : []))
-    assert.deepEqual(named, [reborn.image, born.port.registers.head]) // the new image, and the chain it ran before
+    assert.deepEqual(named, [reborn.image, born.port.registers.head, reborn.processor.declarations]) // the new image, the chain it ran before, the declarations
     assert.match(reborn.processor.compile(reborn.port.registers).system, /^You are the same machine, reborn\./)
     // and the rebirth is the durable root: a fourth power-on restores it
     const kept = await openMachine({ ...options, image: await folded(seed) })
@@ -146,8 +146,9 @@ test("the start takes a closure or nothing: from a bundle the machine is born wi
     assert.equal(naked.port.boot, "born")
     assert.equal(naked.image, undefined)
     const bareGenesis = naked.tape.read(naked.port.registers.tag)!
-    assert.deepEqual(contentOfBody(bareGenesis.body), [{ kind: "text", text: "" }])
-    assert.equal(naked.processor.compile(naked.port.registers).system, "")
+    // the bare genesis: an empty declaration, no image, no previous — and the one role every machine is born holding: its declarations
+    assert.deepEqual(contentOfBody(bareGenesis.body), [{ kind: "text", text: "" }, { kind: "json", value: { tools: naked.processor.declarations } }, { kind: "block", block: naked.processor.declarations }])
+    assert.match(naked.processor.compile(naked.port.registers).system, /^\{"tools":"#[0-9a-f]{12}"\} \[#[0-9a-f]{12} data \d+ch\]$/)
     // a bundle file is the same start, streamed (BERRY_IMAGE through the composition root)
     const file = join(tmpdir(), `berry-image-${process.pid}.bundle`)
     await pipeline(Readable.from(await folded(seed)), createWriteStream(file))
@@ -158,6 +159,24 @@ test("the start takes a closure or nothing: from a bundle the machine is born wi
     } finally {
       rmSync(file, { force: true })
     }
+    // THE ROLES ARE SAID: a line born under an image and started again with none is reborn once — bare, naming the previous
+    // head — and the next bare start RESTORES it (the genesis says `previous`, not `image`; a position would have lied)
+    const bareAgain = await openMachine(options)
+    assert.equal(bareAgain.port.boot, "reborn")
+    const bareRebirth = bareAgain.tape.read(bareAgain.port.registers.tag)!
+    assert.deepEqual(contentOfBody(bareRebirth.body)[1], { kind: "json", value: { previous: reborn.port.registers.head, tools: bareAgain.processor.declarations } })
+    assert.equal((await openMachine(options)).port.boot, "restored")
+    // and a line born bare, started under an image, is reborn under it
+    const imaged = await openMachine({ ...options, dir: bare, image: await folded(seed) })
+    assert.equal(imaged.port.boot, "reborn")
+    assert.equal(imaged.image !== undefined && contentOfBody(imaged.tape.read(imaged.port.registers.tag)!.body)[1]?.kind === "json", true)
+    // CHANGED DECLARATIONS ARE A CHANGED BIRTH: the same image, the same root, but another device table (web-search now declared —
+    // a key in the environment) — the line is reborn, its genesis naming the new declarations and the previous head
+    const redeclared = await openMachine({ ...options, dir: bare, image: await folded(seed), env: { ...options.env, SERPER_API_KEY: "k" } })
+    assert.equal(redeclared.port.boot, "reborn")
+    assert.notEqual(redeclared.processor.declarations, imaged.processor.declarations)
+    assert.deepEqual(redeclared.processor.compile(redeclared.port.registers).tools.map((t) => t.name).at(-1), "web-search")
+    assert.equal((await openMachine({ ...options, dir: bare, image: await folded(seed), env: { ...options.env, SERPER_API_KEY: "k" } })).port.boot, "restored")
   } finally {
     rmSync(seed, { recursive: true, force: true })
     rmSync(dir, { recursive: true, force: true })

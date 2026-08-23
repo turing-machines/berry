@@ -15,7 +15,7 @@ import type { Message } from "../processor/compile.ts"
 import { chainOf } from "../processor/replay.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { Port } from "../world/port.ts"
-import { ClosureRefused, importBundle } from "../world/bundle.ts"
+import { ClosureRefused, RECORDS_CAP, importBundle } from "../world/bundle.ts"
 import type { BlobReceipt, ClosureReceipt, Notification, SightPage, TracePage, WireJson, WireStreamEvent, WireBlock } from "./wire.ts"
 import { BUNDLE_TYPE, HEARTBEAT_MS } from "./wire.ts"
 import { logOf } from "../infra/log.ts"
@@ -294,7 +294,7 @@ export const serve = (deps: ServerDeps): Server => {
       // THE BUNDLE IN: the body is a closure's byte form; it enters by the one law (world/bundle.ts — verify ∘ append, whole or nothing)
       let committed: readonly Hash[]
       try {
-        committed = await importBundle(tape, req as AsyncIterable<Uint8Array>, JSON_CAP)
+        committed = await importBundle(tape, req as AsyncIterable<Uint8Array>, RECORDS_CAP)
       } catch (error) {
         if (error instanceof ClosureRefused) return fault(res, 400, error.kind, error.message)
         throw error
