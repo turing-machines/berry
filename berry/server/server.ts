@@ -12,11 +12,12 @@ import { descriptorOf, payloadOf } from "../tape/blob-store.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Message } from "../processor/compile.ts"
-import { chainOf } from "../processor/replay.ts"
+import { lineageOf } from "../processor/replay.ts"
+import { CALL, frameCallOf, operandOf } from "../processor/tools.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { Port } from "../world/port.ts"
 import { ClosureRefused, RECORDS_CAP, importBundle } from "../world/bundle.ts"
-import type { BlobReceipt, ClosureReceipt, Notification, SightPage, TracePage, WireJson, WireStreamEvent, WireBlock } from "./wire.ts"
+import type { BlobReceipt, ClosureReceipt, FrameRow, Notification, SightPage, TracePage, WireJson, WireStreamEvent, WireBlock } from "./wire.ts"
 import { BUNDLE_TYPE, HEARTBEAT_MS } from "./wire.ts"
 import { logOf } from "../infra/log.ts"
 
@@ -166,7 +167,8 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "GET /trace") {
       const registers = port.registers
-      const chain = chainOf(tape.read, registers.head)
+      // THE LINEAGE: the spine and every child's chain spliced at its call — the operator reads the whole computation, frames and all
+      const chain = lineageOf(tape.read, registers.head)
       const trace: WireBlock[] = []
       const descriptors = new Map<string, WireBlock>()
       for (const block of chain) {
@@ -182,6 +184,19 @@ export const serve = (deps: ServerDeps): Server => {
       // the queue: the inputs after the last output — delivered, not yet drawn into a window
       const queue: string[] = []
       for (let at = chain.length - 1; at >= 0 && chain[at]!.body.kind !== "output"; at -= 1) if (chain[at]!.body.kind === "input") queue.unshift(chain[at]!.id as string)
+      // THE FRAME STACK: the top, then every call record of the lineage — returned when its resume stands, current when the
+      // head's frame is it, suspended when it waits for a child (an ancestor of the current frame)
+      const ancestors = new Set<string>()
+      for (let at = registers.frame; at !== undefined; at = tape.read(at)?.body.kind === "output" ? (tape.read(at)!.body as { frame?: Hash }).frame : undefined) ancestors.add(at as string)
+      const returned = new Set(chain.flatMap((block) => (block.body.kind === "result" && frameCallOf(tape.read, block.body.call)?.tool === CALL ? [block.body.call as string] : [])))
+      const frames: FrameRow[] = [{ state: registers.frame === undefined ? "current" : "suspended" }]
+      for (const block of chain) {
+        const use = block.body.kind === "output" ? frameCallOf(tape.read, block.id) : undefined
+        if (use?.tool !== CALL) continue
+        const system = operandOf(use.args, "system")
+        const state = returned.has(block.id as string) ? "returned" : registers.frame === block.id ? "current" : ancestors.has(block.id as string) ? "suspended" : "current"
+        frames.push({ frame: block.id as string, ...(system === undefined ? {} : { system }), state })
+      }
       answer(res, 200, {
         model,
         machineId: registers.tag as string, // the record line: the genesis block — a different one is a different machine
@@ -201,9 +216,8 @@ export const serve = (deps: ServerDeps): Server => {
             tools: processor.deps.tools.map((tool) => tool.name),
           },
         },
-        processes: [], // the monitor's rows: empty until it stands
+        frames,
         names: {},
-        boundaries: {},
         descriptors: [...descriptors.values()],
       } satisfies TracePage)
       return

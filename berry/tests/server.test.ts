@@ -109,6 +109,33 @@ test("the page is a projection of the tape at the port's head: a sent word runs 
   server.close()
 })
 
+test("THE PAGE IS THE LINEAGE AND THE FRAME STACK: a closed call's child records stand on the page between the call record and its resume (each carrying its frame), and `frames` lists the top and every call — current while the child holds the machine, returned once its resume stands", async () => {
+  let declaration: string | undefined
+  const addressIn = (text: string): string | undefined => /\[(#[0-9a-f]{12})/.exec(text)?.[1]
+  const { port, server } = rig((context, turn) => {
+    if (context.system === "child") return { stop: "halt", content: [{ kind: "text", text: "child done" }] }
+    if (turn === 1) return { stop: "halt", content: [{ kind: "text", text: "a declaration" }], call: { tool: "store", args: { text: "child" } } }
+    if (turn === 2) {
+      declaration = addressIn([...context.messages].reverse().find((m) => m.role === "tool")?.blocks.map((b) => (b.type === "tool_result" ? b.content : "")).join("") ?? "")
+      return { stop: "halt", content: [{ kind: "text", text: "calling" }], call: { tool: "call", args: { system: declaration ?? "#000000000000", input: "go" } } }
+    }
+    return { stop: "halt", content: [{ kind: "text", text: "back at the top" }] }
+  })
+  const base = await listen(server)
+  await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "run it" }) })
+  await port.whenIdle()
+  const page = (await (await fetch(`${base}/trace`)).json()) as TracePage
+  // input, the store turn and its pair, the call record, THE CHILD'S TURN (its frame = the call record), the resume, the top's last word
+  assert.deepEqual(page.trace.map((block) => block.body.kind), ["input", "output", "result", "output", "output", "result", "output"])
+  const call = page.trace[3]!
+  const child = page.trace[4]!
+  assert.ok(child.body.kind === "output" && child.body.frame === call.id && (child.body.completion.content[0] as { text: string }).text === "child done")
+  assert.ok(page.trace[5]!.body.kind === "result" && (page.trace[5]!.body as { call: string }).call === call.id) // the resume pairs the call
+  assert.equal((page.trace[6]!.body as { frame?: string }).frame, undefined) // the top again
+  assert.deepEqual(page.frames, [{ state: "current" }, { frame: call.id, system: declaration, state: "returned" }])
+  server.close()
+})
+
 test("a payload streams onto the leaf store and its descriptor onto the tape (POST /blob); GET /blob serves it whole and by Range; an input names it and the page carries the descriptor", async () => {
   const { port, server, processor } = rig(() => ({ stop: "halt", content: [{ kind: "text", text: "seen" }] }))
   const base = await listen(server)

@@ -63,23 +63,20 @@ export type StateView = Readonly<{
   config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; env?: string; model?: string; tools?: readonly string[] }>
 }>
 
-/** One row of the process table (§13) — a context's FRAME as the
- * operator sees it (the monitor's Frame entity, serialized): the current
- * one (the register file's own — no image), each standing
- * image with its declaration and mail, a returned idler. Folded by the
- * monitor off the tape, served with the page — a derivation, never a
- * report. Until the monitor stands over the processor the table is
- * EMPTY: the page carries no rows and no boundaries. */
-export type ProcessRow = Readonly<{
-  /** the saved process record — absent for the current context, whose image is the register file */
-  image?: string
-  /** the spawn call this context was spawned to serve (a switch or an attach); absent for a base context */
-  spawn?: string
-  /** the declaration it runs on */
+/** One row of THE FRAME STACK — an activation as the operator sees it:
+ * the top (the register file's own chain — no `frame`), and every closed
+ * call the lineage holds: `frame` is the call record (the child's head,
+ * base and frame register), `system` the address of its declaration,
+ * `state` where it stands — `current` holds the machine (the head's own
+ * frame), `suspended` waits for a child's return (an ancestor of the
+ * current frame), `returned` has its resume on its caller's chain.
+ * Folded off the tape with the page, a derivation, never a report. */
+export type FrameRow = Readonly<{
+  /** the call record — absent for the top frame */
+  frame?: string
+  /** the declaration it runs on — the call's `system` address */
   system?: string
-  /** "running" is an attached thread live beside the current context (§13, the dispatcher) */
-  state: "current" | "running" | "suspended" | "returned"
-  mail: number
+  state: "current" | "suspended" | "returned"
 }>
 
 export type TracePage = Readonly<{
@@ -92,8 +89,11 @@ export type TracePage = Readonly<{
   status: "open" | "closed"
   /** The chain's tip; absent until the first output starts the chain. */
   tip?: string
-  /** Every trace-bearing block, in tape order (stored data stays off
-   * the page — load it by address through the closure endpoint). */
+  /** THE LINEAGE: every trace-bearing record the computation wrote,
+   * oldest first — the spine, and where a resume pairs a closed call, the
+   * child's own chain spliced between the call record and the resume (the
+   * debugger's full trace; each output carries its `frame`). Stored data
+   * stays off the page — load it by address through the closure endpoint. */
   trace: readonly WireBlock[]
   /** Addresses of inputs delivered but not yet drawn into the trace. */
   queue: readonly string[]
@@ -102,20 +102,14 @@ export type TracePage = Readonly<{
    * handler — a cycle is in flight and the stop can reach it. */
   busy: boolean
   state: StateView
-  /** The process table (§13): folded at the same moment as the rest of
-   * the page, so the table, the registers and the trace are one coherent
-   * frame at one tip — a second endpoint would race the page. */
-  processes: readonly ProcessRow[]
+  /** THE FRAME STACK: the top and every closed call the lineage holds,
+   * folded at the same moment as the rest of the page, so the stack, the
+   * registers and the trace are one coherent frame at one tip. */
+  frames: readonly FrameRow[]
   /** The translation table read backwards — addr2line for the eye: the
    * name of every address a binding or a walked manifest names. A client
    * labels the addresses it draws and falls back to the short hash. */
   names: Readonly<{ [address: string]: string }>
-  /** The context boundaries (§13) — what a view filters by (MVC: many
-   * views, one model): each boundary block names the context entered
-   * there. A RESULT boundary speaks for the blocks after it (the pair is
-   * the seam); an INPUT boundary speaks from its own block on (the
-   * return's input is the restored context's first sight). */
-  boundaries: Readonly<{ [blockId: string]: Pick<ProcessRow, "spawn" | "system"> }>
   /** The bytes descriptors the trace's parts reference — served with the
    * page so the feed can DRAW an attachment (kind, size) without a
    * second fetch; the payloads themselves stay behind GET /blob. */

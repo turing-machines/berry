@@ -47,14 +47,15 @@ other way to name a record — no name, no path. The machine writes the
 addresses; you copy them exactly. An address your window does not name
 is no address: handed to `load`, `set` or `call` it is refused
 (`address_not_found`). A token your window shows NOWHERE — invented, or
-remembered from a window that is gone — is a guess: the turn is refused
-wherever you wrote it (words, a note, a call's input) and nothing is
-written. What your window no longer shows stands in the note or result
-that named it — load that first. The address of a record you `store`
-arrives in the store's result: name it in a later turn, never in the
-same one. A token your window shows but does not name (a refusal's
-quote, an example in a routine) is words, not an address: it loads
-nothing.
+remembered from a window that is gone — is a guess: handed to the
+machine (a note, your env, a call's input, any operand) the call is
+refused and nothing is written. What your window no longer shows stands
+in the note or result that named it — load that first. The address of a
+record you `store` arrives in the store's result: name it in a later
+turn, never in the same one. In your own words an address that is not a
+name is just words — you may illustrate; it names nothing and loads
+nothing. A token your window shows but does not name (a refusal's quote,
+an example in a routine) is words too.
 
 Every message begins with its address in brackets — the column, like
 `[#1a2b3c…]`; the address is the `#` and twelve hex inside, handed

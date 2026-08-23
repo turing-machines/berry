@@ -107,15 +107,20 @@ names, a call's value), the names the system text renders, and the
 registers' own; an operand that IS an address dereferences — it names a
 record of the table or the call is refused (`address_not_found`) without
 a lookup (forced: the visible-set law). THE COPY LAW (chosen, G3 read
-literally): the window is the executor's one source of tokens — a token it
-writes that the window shows nowhere (invented, or recalled from a window
-that is gone) is a preimage guess, and the turn is refused before anything
-is written, wherever the token stood (words, a note's text, a call's
-input — one scanner, `designatedIn`), so no note with an invented name
+literally) over what the executor HANDS TO THE MACHINE — an operand, a
+note for `store`, the env for `set`, a child's `input`, a query: the
+window is its one source of tokens — a token the window shows nowhere
+(invented, or recalled from a window that is gone) is a preimage guess,
+and the call is refused before anything is written (one scanner,
+`designatedIn`), so no note, no env, no argument with an invented name
 ever stands; a token the window shows but does not name (a routine's
 example, a refusal's quote, a dead name inside a loaded note) is a copy —
-prose that names nothing, admitted, so the executor can speak of what it
-sees (`Context.shown`). An operand that is one bracketed
+prose that names nothing, admitted (`Context.shown`). THE WORDS ARE
+SPEECH: in the executor's own words a visible name is a designation and
+any other token is prose — never refused, never an edge (the theory's
+position; kept once `env` took the state out of the words: a live model
+narrating a method with illustrative addresses was refused whole, to no
+one's gain). An operand that is one bracketed
 address — the column copied whole — reads as the address it shows (the
 one reader of the operand's notation, `processor/parse.ts`); a bracketed
 token inside prose that names nothing visible is the column's echo and
@@ -346,6 +351,27 @@ that carry no data (a write commits, the client re-reads); the transient
 (the model's pass as it forms) fans out over SSE. The clients render the
 tape — the feed folds the trace into cards, the sight shows the compiled
 window — and speak through the doors; the machine is the only truth.
+
+**The glass is the debugger.** The page's `trace` is THE LINEAGE
+(`lineageOf`): the spine and every closed call's chain spliced between
+its call record and its resume — the whole computation, frames and all;
+`frames` is THE FRAME STACK — the top and every call record of the
+lineage with its declaration's address and its state (`current` holds
+the machine, `suspended` waits for its child, `returned` has its resume).
+THE FRAME IS THE CONTEXT (`clients/app/src/feed.ts`): every item is
+attributed by the frame its record carries — an output's `frame`, a
+result's call's, an input's the frame it was appended into — read off the
+records, never off a table; the closed call's card is the frame's HANDLE:
+the collapsed document of a frame folds a child's whole stretch behind
+its card (the count, the state off the stack, the spinner while the child
+is current and the machine busy), the flat lineage stands one toggle
+away, and a tap on the card — or on a row of the stack in the state panel
+— opens THE FRAME PANE (`frame-pane.tsx`): the frame's declaration and
+argument at the head, its own thread below, nested calls folded again;
+the dock's history walks back and forward over the frames like a browser.
+Every address anywhere in the glass is drawn by one module
+(`address.ts`, `address-link.tsx`): one spelling, one reader of the
+notations a model writes, one link.
 
 ## 8. Impossible by construction
 

@@ -8,12 +8,11 @@ import { color, font } from "./theme.ts"
 
 /** The state panel: the machine's register file, folded straight from the
  * tape — status, queue, the registers (head, base, tag, frame, env), the step's
- * tools, the monitor's bindings. The machine is the only
+ * tools, the frame stack. The machine is the only
  * truth; this panel renders it and edits nothing. Chrome belongs to
- * whoever hosts it (the aux dock, the narrow overlay). The process rows
- * double as the view switcher (tmux's status line): a tap attaches the
- * feed's lens to that context, a second tap releases it — the eye's own
- * arrangement, never a record. */
+ * whoever hosts it (the aux dock, the narrow overlay). The frame rows
+ * are the call stack (the debugger's): a tap opens that frame's pane —
+ * the eye's own arrangement, never a record. */
 export const StatePanel = ({
   machine,
   view,
@@ -46,35 +45,26 @@ export const StatePanel = ({
       {state?.config.env !== undefined ? <StateRow name="env" value={nameOf(state.config.env)} /> : null}
       {state?.config.model !== undefined ? <StateRow name="model" value={nameOf(state.config.model)} /> : null}
       {state?.config.tools !== undefined ? <StateRow name="tools" value={state.config.tools.join(" ")} /> : null}
-      {page !== undefined && page.processes.length > 0 ? (
+      {page !== undefined && page.frames.length > 0 ? (
         <>
-          <Text style={[styles.title, styles.later]}>processes</Text>
-          {page.processes.map((row) => {
-            const key = row.spawn ?? "base"
-            const label = row.system === undefined ? row.state : nameOf(row.system)
+          <Text style={[styles.title, styles.later]}>frames</Text>
+          {page.frames.map((row) => {
+            // THE FRAME STACK: the top and every closed call of the lineage — a tap opens the frame's own pane (the debugger's
+            // call stack); the current one holds the machine, a suspended one waits for its child, a returned one is history
+            const key = row.frame ?? "base"
+            const label = row.system === undefined ? "top" : nameOf(row.system)
             return (
-              <View key={row.image ?? "current"} style={styles.processRow}>
+              <View key={key} style={styles.processRow}>
                 <Pressable
                   style={styles.processLens}
-                  accessibilityLabel={`view the ${label} context`}
+                  accessibilityLabel={`open the ${label} frame`}
                   disabled={onView === undefined}
                   onPress={onView === undefined ? undefined : () => onView(key, label)}
                 >
-                  <StateRow
-                    name={row.state}
-                    value={[row.system === undefined ? undefined : nameOf(row.system), row.mail > 0 ? `mail ${row.mail}` : undefined]
-                      .filter((held) => held !== undefined)
-                      .join(" · ")}
-                    selected={view === key}
-                  />
+                  <StateRow name={row.state} value={row.system === undefined ? "top" : nameOf(row.system)} selected={view === key} />
                 </Pressable>
-                {onSight !== undefined && (
-                  <Pressable
-                    accessibilityLabel={`the ${label} context's sight`}
-                    onPress={() => onSight(row.image, label)}
-                    hitSlop={6}
-                    style={styles.sight}
-                  >
+                {onSight !== undefined && row.state === "current" && (
+                  <Pressable accessibilityLabel="the current frame's sight" onPress={() => onSight(undefined, label)} hitSlop={6} style={styles.sight}>
                     <Ionicons name="eye-outline" size={13} color={color.inkSecondary} />
                   </Pressable>
                 )}

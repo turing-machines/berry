@@ -30,14 +30,21 @@ import { ProcessorException } from "./exceptions.ts"
  * it. THE VISIBLE-SET LAW (forced, G3): an operand that IS an address is
  * a dereference — it names a record of the table or the call is refused
  * (address_not_found), the tape never consulted; an edge is only ever a
- * visible name. THE COPY LAW (chosen, D9, G3 read literally): the window
- * is the executor's one source of tokens — a token it writes that the
- * window shows nowhere is a preimage guess (an invented pointer, a name
- * recalled from a window that is gone) and the turn is refused before
- * anything is written, so no note with an invented name ever stands; a
- * token the window shows but does not name (a routine's example, a
- * refusal's quote, a dead name in a loaded note) is a COPY — prose that
- * names nothing, admitted, so the executor can speak of what it sees.
+ * visible name. THE COPY LAW (chosen, D9, G3 read literally) — over what
+ * the executor HANDS TO THE MACHINE: an operand, a note for `store`, the
+ * env for `set`, a child's `input`, a query — the window is its one source
+ * of tokens: a token the window shows nowhere is a preimage guess (an
+ * invented pointer, a name recalled from a window that is gone) and the
+ * call is refused before anything is written, so no note, no env, no
+ * argument with an invented name ever stands; a token the window shows
+ * but does not name (a routine's example, a refusal's quote, a dead name
+ * in a loaded note) is a COPY — prose that names nothing, admitted. THE
+ * WORDS ARE SPEECH: in the executor's own words a visible name is a
+ * designation (the edge) and any other token is prose — the theory's
+ * position (garbage in prose is prose; refusal at the dereference), kept
+ * once the environment register took the state out of the words: a live
+ * model narrating a method with illustrative addresses was refused whole,
+ * to no one's gain — its state stands in env, validated at the write.
  */
 export type Parsed = Readonly<{ content: Content; calls: readonly Call[]; refs: readonly Hash[] }>
 
@@ -84,10 +91,14 @@ const refsOf = (value: Json, addresses: Addresses, shown: ReadonlySet<Address>, 
   else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, addresses, shown, out)
 }
 
-const writtenRefsOf = (content: Content, addresses: Addresses, shown: ReadonlySet<Address>, out: Hash[]): void => {
+/** The designations in the words: every visible name written there, in order; any other token is prose — speech is never refused. */
+const writtenRefsOf = (content: Content, addresses: Addresses, out: Hash[]): void => {
   for (const part of content) {
     if (part.kind !== "text") continue
-    for (const hash of designatedIn(part.text, addresses, shown)) if (!out.includes(hash)) out.push(hash)
+    for (const token of addressTokensOf(part.text)) {
+      const hash = addresses.get(token)
+      if (hash !== undefined && !out.includes(hash)) out.push(hash)
+    }
   }
 }
 
@@ -129,7 +140,7 @@ export const parse = (completion: Completion, tools: readonly ToolDefinition[], 
   const content = withoutEcho(completion.content, addresses)
   const refs: Hash[] = []
   const calls: Call[] = []
-  writtenRefsOf(content, addresses, shown, refs)
+  writtenRefsOf(content, addresses, refs)
   for (const use of callsOf(completion)) {
     if (!tools.some((tool) => tool.name === use.tool)) throw new ProcessorException("unknown_tool", `${use.tool} is not among this step's tools`)
     if (!isJsonRecord(use.args)) throw new ProcessorException("parse_failure", `${use.tool}: the arguments are not an object`)

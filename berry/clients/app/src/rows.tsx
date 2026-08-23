@@ -19,29 +19,28 @@ export const FeedRow = ({
   blob,
   descriptors,
   onOpen,
-  onContext,
+  onFrame,
   onOpenRecord,
 }: {
   item: FeedItem
   blob: (descriptor: string) => string
   descriptors: ReadonlyMap<string, WireBlock>
   onOpen: (entries: readonly AttachmentEntry[], index: number) => void
-  /** open a context's pane — hands the handle chip its tap; without it a
-   * handle draws as any chip */
-  onContext?: (key: string, label: string) => void
+  /** open a frame's pane — hands a call card and a folded handle chip their tap; without it they draw as any card or chip */
+  onFrame?: (key: string, label: string) => void
   /** Open the record named by an inline address. */
   onOpenRecord?: (address: string) => void
 }) => {
   if (item.kind === "chip") {
     const enter = item.enter
-    const open = enter !== undefined && onContext !== undefined ? () => onContext(enter.key, enter.target) : undefined
+    const open = enter !== undefined && onFrame !== undefined ? () => onFrame(enter.key, enter.target) : undefined
     return (
       <View style={styles.chipRow}>
         <Pressable
           style={styles.chip}
           disabled={open === undefined}
           onPress={open}
-          {...(enter === undefined ? {} : { accessibilityLabel: `open the ${enter.target} context` })}
+          {...(enter === undefined ? {} : { accessibilityLabel: `open the ${enter.target} frame` })}
         >
           {item.busy === true ? <ActivityIndicator size={10} color={color.inkMuted} style={styles.chipSpinner} /> : null}
           <Text style={styles.chipText}>{item.label}</Text>

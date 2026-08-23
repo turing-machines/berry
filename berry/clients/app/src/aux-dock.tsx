@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native"
 import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { spell } from "./address.ts"
-import { ContextPane } from "./context-pane.tsx"
+import { FramePane } from "./frame-pane.tsx"
 import { RecordPane } from "./record-pane.tsx"
 import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
@@ -28,7 +28,7 @@ export const AuxDock = ({
   view,
   onView,
   onSight,
-  onContext,
+  onFrame,
   onMedia,
   onOpenRecord,
   canBack,
@@ -45,8 +45,8 @@ export const AuxDock = ({
   onView?: (key: string, label: string) => void
   /** open a context's sight — handed through to the state panel's rows */
   onSight?: (process: string | undefined, label: string) => void
-  /** open a context's pane — the state panel's rows and a thread's nested handles */
-  onContext?: (key: string, label: string) => void
+  /** open a frame's pane — the stack's rows and a thread's call cards */
+  onFrame?: (key: string, label: string) => void
   /** media out of a thread: different content takes the slot */
   onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
   /** Open an address target in the record pane. */
@@ -76,7 +76,7 @@ export const AuxDock = ({
         </View>
         <View style={styles.titleBlock}>
           <Text style={styles.title} numberOfLines={1}>
-            {content.kind === "sight" || content.kind === "context"
+            {content.kind === "sight" || content.kind === "frame"
               ? content.label
               : content.kind === "record"
                 ? spell(content.address)
@@ -88,9 +88,9 @@ export const AuxDock = ({
             <Text style={styles.meta} numberOfLines={1}>
               sight — what this context sees when it next runs
             </Text>
-          ) : content.kind === "context" ? (
+          ) : content.kind === "frame" ? (
             <Text style={styles.meta} numberOfLines={1}>
-              context — its stretch of the record
+              frame — its stretch of the lineage
             </Text>
           ) : content.kind === "record" ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -108,14 +108,8 @@ export const AuxDock = ({
       </View>
       {content.kind === "sight" ? (
         <SightPanel machine={machine} {...(content.process === undefined ? {} : { process: content.process })} />
-      ) : content.kind === "context" ? (
-        <ContextPane
-          machine={machine}
-          holdKey={content.key}
-          onContext={onContext ?? (() => undefined)}
-          onOpen={onMedia ?? (() => undefined)}
-          onOpenRecord={onOpenRecord ?? (() => undefined)}
-        />
+      ) : content.kind === "frame" ? (
+        <FramePane machine={machine} frame={content.key} onFrame={onFrame ?? (() => undefined)} onOpen={onMedia ?? (() => undefined)} onOpenRecord={onOpenRecord ?? (() => undefined)} />
       ) : content.kind === "record" ? (
         <RecordPane machine={machine} address={content.address} onOpenRecord={onOpenRecord ?? (() => undefined)} />
       ) : entry === undefined ? (

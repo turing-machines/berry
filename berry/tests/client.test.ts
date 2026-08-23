@@ -43,229 +43,58 @@ test("the pump is level-triggered — a burst coalesces into one trailing read, 
 })
 
 /** A minimal page around the given trace — the fold reads nothing else. */
-const pageOf = (trace: readonly WireBlock[], queue: readonly string[] = [], boundaries: TracePage["boundaries"] = {}): TracePage => ({
+const pageOf = (trace: readonly WireBlock[], queue: readonly string[] = [], frames: TracePage["frames"] = [{ state: "current" }], busy = false): TracePage => ({
   model: "scripted",
   machineId: "line",
   status: "open",
   trace,
   queue,
-  busy: false,
+  busy,
   state: { bindings: {}, config: {} },
-  processes: [],
+  frames,
   names: {},
-  boundaries,
   descriptors: [],
 })
 
-const SWITCHED = `sha256:${"a".repeat(64)}`
-const SAVED = `sha256:${"b".repeat(64)}`
+const DECL = `sha256:${"a".repeat(64)}`
+const STORED = `sha256:${"b".repeat(64)}`
 
-test("a clean switch pair folds into a boundary chip wearing the model's own word for the target", () => {
-  const items = buildFeed(
-    pageOf([
-      {
-        id: "out1",
-        parents: [],
-        provenance: "model",
-        body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { system: "disk/routines/research.md", input: "work" } } } },
-      },
-      {
-        id: "res1",
-        parents: ["out1"],
-        provenance: "processor",
-        body: { kind: "result", call: "out1", content: [{ kind: "json", value: { switched: SWITCHED, saved: SAVED, note: "the handoff" } }] },
-      },
-    ]),
-  )
-  assert.deepEqual(items, [{ kind: "chip", id: "out1#0", context: "base", label: "context → disk/routines/research.md" }])
-})
-
-test("a faulted switch stays a card — the boundary never draws over a refusal", () => {
-  const items = buildFeed(
-    pageOf([
-      {
-        id: "out1",
-        parents: [],
-        provenance: "model",
-        body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { to: "ghost" } } } },
-      },
-      {
-        id: "res1",
-        parents: ["out1"],
-        provenance: "processor",
-        body: { kind: "result", call: "out1", content: [{ kind: "json", value: { fault: "switch_target_unknown" } }] },
-      },
-    ]),
-  )
-  assert.equal(items.length, 1)
-  assert.equal(items[0]?.kind, "card")
-  assert.ok(items[0]?.kind === "card" && items[0].tone === "bad")
-})
-
-test("the return program's input folds into a chip — its return value and json never bubble as the document", () => {
-  const items = buildFeed(
-    pageOf(
-      [
-        {
-          id: "in1",
-          parents: [],
-          provenance: "monitor",
-          body: {
-            kind: "input",
-            content: [
-              { kind: "json", value: { returned: SWITCHED, idled: SAVED, restored: SAVED, note: "the monitor returned control" } },
-              { kind: "text", text: "the last words, clipped…" },
-            ],
-          },
-        },
-      ],
-      ["in1"],
-    ),
-  )
-  assert.deepEqual(items, [{ kind: "chip", id: "in1", context: "base", label: "context returned", exit: "base", busy: true }])
-})
-
-test("the collapsed document folds a guest behind its address — count, state and mail on the seam, the return folded in", () => {
-  const page = pageOf(
-    [
-      { id: "in0", parents: [], provenance: "world", body: { kind: "input", content: [{ kind: "text", text: "spawn the worker" }] } },
-      {
-        id: "out1",
-        parents: [],
-        provenance: "model",
-        body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { system: "worker" } } } },
-      },
-      {
-        id: "res1",
-        parents: ["out1"],
-        provenance: "processor",
-        body: { kind: "result", call: "out1", content: [{ kind: "json", value: { switched: SWITCHED, saved: SAVED } }] },
-      },
-      { id: "out2", parents: ["res1"], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the worker's word" }] } } },
-      {
-        id: "in2",
-        parents: [],
-        provenance: "monitor",
-        body: { kind: "input", content: [{ kind: "json", value: { returned: "sha256:x", idled: SAVED, restored: SAVED } }] },
-      },
-      { id: "out3", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the base speaks again" }] } } },
-    ],
-    [],
-    { res1: { spawn: "out1", system: SWITCHED }, in2: {} },
-  )
-  const feed = buildFeed(page)
-  const rows = [
-    { state: "current", mail: 0 },
-    { spawn: "out1", state: "returned", mail: 2 },
-  ]
-  const document = collapsedFeed(feed, "base", rows, false)
-  // the word, the address, the base again — the guest's stretch and its
-  // return seam stand folded behind the one address
-  assert.deepEqual(
-    document.map((held) => held.kind),
-    ["bubble", "chip", "bubble"],
-  )
-  const address = document[1]
-  assert.ok(address?.kind === "chip")
-  assert.equal(address.label, "worker · 1 record · returned · mail 2")
-  assert.notEqual(address.busy, true)
-  // the guest's own thread: its stretch alone
-  assert.deepEqual(
-    collapsedFeed(feed, "out1", rows, false).map((held) => held.kind),
-    ["bubble"],
-  )
-  // a running guest spins on its address when the machine runs
-  const live = collapsedFeed(feed, "base", [{ spawn: "out1", state: "current", mail: 0 }], true)
-  const spinning = live.find((held) => held.kind === "chip")
-  assert.ok(spinning?.kind === "chip" && spinning.busy === true)
-  assert.match(spinning.label, /worker · 1 record · current/)
-})
-
-test("the attribution follows the boundaries — a result boundary speaks after its block, an input boundary from its own", () => {
-  const items = buildFeed(
-    pageOf(
-      [
-        {
-          id: "in0",
-          parents: [],
-          provenance: "world",
-          body: { kind: "input", content: [{ kind: "text", text: "spawn the worker" }] },
-        },
-        {
-          id: "out1",
-          parents: [],
-          provenance: "model",
-          body: { kind: "output", completion: { stop: "trap", content: [], call: { tool: "switch", args: { system: "worker" } } } },
-        },
-        {
-          id: "res1",
-          parents: ["out1"],
-          provenance: "processor",
-          body: { kind: "result", call: "out1", content: [{ kind: "json", value: { switched: SWITCHED, saved: SAVED } }] },
-        },
-        {
-          id: "out2",
-          parents: ["res1"],
-          provenance: "model",
-          body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the worker's word" }] } },
-        },
-        {
-          id: "in2",
-          parents: [],
-          provenance: "monitor",
-          body: { kind: "input", content: [{ kind: "json", value: { returned: "sha256:x", idled: SAVED, restored: SAVED } }] },
-        },
-        {
-          id: "out3",
-          parents: [],
-          provenance: "model",
-          body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "the base speaks again" }] } },
-        },
-      ],
-      [],
-      { res1: { spawn: "out1", system: SWITCHED }, in2: {} },
-    ),
-  )
-  assert.deepEqual(
-    items.map((held) => [held.kind, held.context]),
-    [
-      ["bubble", "base"], // the operator's word, before the seam
-      ["chip", "base"], // the boundary chip keeps the caller's attribution — the pair is the seam
-      ["bubble", "out1"], // the guest's stretch: after the result boundary
-      ["chip", "base"], // the return's input enters the restored base from its own block
-      ["bubble", "base"], // and the base speaks on
-    ],
-  )
-})
-
-test("the operator's post folds into a chip — the act on the chain, the note riding the image alone", () => {
-  const items = buildFeed(
-    pageOf([
-      {
-        id: "in1",
-        parents: [],
-        provenance: "world",
-        body: { kind: "input", content: [{ kind: "json", value: { posted: SWITCHED, process: SAVED } }] },
-      },
-    ]),
-  )
-  assert.equal(items.length, 1)
-  assert.ok(items[0]?.kind === "chip" && items[0].label.startsWith("mail → "))
-})
-
-test("a monitor input that carries no return stays the document — mail and first activations bubble", () => {
-  const items = buildFeed(
-    pageOf([
-      {
-        id: "in1",
-        parents: [],
-        provenance: "monitor",
-        body: { kind: "input", content: [{ kind: "text", text: "progress: half done" }] },
-      },
-    ]),
-  )
-  assert.equal(items.length, 1)
-  assert.equal(items[0]?.kind, "bubble")
+test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is the frame pane's; an input appended inside the child's run belongs to the child", () => {
+  const top = { id: "call1", parents: [], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: DECL, input: "the task" } } }, tag: "g", base: "g" } }
+  const childOut = { id: "c1", parents: ["call1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { text: "x" } } }, tag: "g", base: "call1", frame: "call1" } }
+  const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }], tag: "g" } }
+  const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }], tag: "g" } }
+  const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "done" }] }, tag: "g", base: "call1", frame: "call1" } }
+  const resume = { id: "res", parents: ["call1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "block" as const, block: "c2" }], tag: "g" } }
+  const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "the routine returned" }] }, tag: "g", base: "g" } }
+  // while the child runs: the stack says the child is current, the page is busy
+  const running = pageOf([top, childOut, childResult, aside, childEnd], [], [{ state: "suspended" }, { frame: "call1", system: DECL, state: "current" }], true)
+  const feed = buildFeed(running)
+  assert.deepEqual(feed.map((item) => [item.kind, item.context]), [
+    ["bubble", "base"],
+    ["card", "base"],
+    ["bubble", "call1"],
+    ["card", "call1"],
+    ["bubble", "call1"],
+    ["bubble", "call1"],
+  ]) // the caller's words and its call card at the top; everything the child wrote — and the aside appended into its run — under the child's frame
+  const card = feed[1]
+  assert.ok(card?.kind === "card" && card.enter?.key === "call1" && card.enter.target === DECL && card.tone === "pending")
+  const document = collapsedFeed(feed, "base", running.frames, running.busy)
+  assert.deepEqual(document.map((item) => item.kind), ["bubble", "chip"]) // the top's thread: the child's stretch folded behind the card's handle
+  const handle = document[1]
+  assert.ok(handle?.kind === "chip" && handle.enter?.key === "call1" && handle.busy === true)
+  assert.equal(handle.label, `call #${DECL.slice(7, 19)} · 4 records · current`)
+  assert.deepEqual(collapsedFeed(feed, "call1", running.frames, running.busy).map((item) => item.kind), ["bubble", "card", "bubble", "bubble"]) // the frame pane's own thread
+  // after the return: the resume lands on the call card, the child is returned, the top speaks again
+  const done = pageOf([top, childOut, childResult, aside, childEnd, resume, after], [], [{ state: "current" }, { frame: "call1", system: DECL, state: "returned" }])
+  const later = buildFeed(done)
+  const landed = later.find((item) => item.kind === "card" && item.enter !== undefined)
+  assert.ok(landed?.kind === "card" && landed.tone === "ok" && landed.body.endsWith("→ #c2")) // the resume's block, spelled, on the card
+  const folded = collapsedFeed(later, "base", done.frames, done.busy)
+  assert.deepEqual(folded.map((item) => item.kind), ["bubble", "chip", "bubble"])
+  assert.equal((folded[1] as { label: string }).label, `call #${DECL.slice(7, 19)} · 4 records · returned`)
+  assert.equal((folded[1] as { busy?: boolean }).busy, undefined)
 })
 
 test("a stale address-column echo is removed from an existing record instead of becoming a dead link", () => {

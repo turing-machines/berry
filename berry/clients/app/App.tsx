@@ -52,13 +52,13 @@ export default function App() {
   const [ui, setUi] = useState<UiState>(loadUiState)
   const [container, setContainer] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  // THE CONTEXT PANE opener — a handle chip in the document and a
-  // process row in the panel are the same act (the era's threads beside
-  // the document; the shell's law holds: contextual content never takes
-  // the document away). Tapping the open context's own key closes it.
-  const openContext = useCallback(
+  // THE FRAME PANE opener — a call card in the document and a frame row
+  // in the stack are the same act (the debugger's step into; the shell's
+  // law holds: a frame's thread never takes the document away). Tapping
+  // the open frame's own key closes it.
+  const openFrame = useCallback(
     (key: string, label: string) =>
-      setUi((prior) => (prior.pane?.kind === "context" && prior.pane.key === key && prior.aux.open ? withoutPane(prior) : withPane(prior, { kind: "context", key, label }))),
+      setUi((prior) => (prior.pane?.kind === "frame" && prior.pane.key === key && prior.aux.open ? withoutPane(prior) : withPane(prior, { kind: "frame", key, label }))),
     [],
   )
   const narrow = container > 0 && container < NARROW_BREAKPOINT
@@ -159,7 +159,7 @@ export default function App() {
     doc.addEventListener("mouseup", onMouse)
     return () => doc.removeEventListener("mouseup", onMouse)
   }, [])
-  // one media opener for the document and the context pane alike:
+  // one media opener for the document and the frame pane alike:
   // different content takes the slot
   const mediaDock = (entries: readonly AttachmentEntry[], index: number): void =>
     openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
@@ -177,10 +177,10 @@ export default function App() {
         machine={machine}
         onClose={closeDock}
         onIndex={(index) => setUi((prior) => (prior.pane?.kind === "media" ? { ...prior, pane: { ...prior.pane, index } } : prior))}
-        {...(pane?.kind === "context" ? { view: pane.key } : {})}
-        onView={openContext}
+        {...(pane?.kind === "frame" ? { view: pane.key } : {})}
+        onView={openFrame}
         onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
-        onContext={openContext}
+        onFrame={openFrame}
         onMedia={mediaDock}
         onOpenRecord={openRecord}
         canBack={ui.history.back.length > 0}
@@ -239,7 +239,7 @@ export default function App() {
           {/* keyed by the line: a reset machine remounts the surface
               whole — the composer re-reads the (cleared) draft, the
               feed starts fresh */}
-          <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onContext={openContext} onOpenRecord={openRecord} />
+          <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onFrame={openFrame} onOpenRecord={openRecord} />
         </View>
         {!narrow && auxOpen && (
           <Splitter

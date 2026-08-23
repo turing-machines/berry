@@ -26,12 +26,11 @@ export type PaneJson =
    * is the eye's caption. The image may be consumed by a reload's time:
    * the panel states the miss, the arrangement stands. */
   | Readonly<{ kind: "sight"; process?: string; label: string }>
-  /** THE CONTEXT PANE: one context's thread beside the document (the
-   * era's threads over the one chain) — `key` is the context's
-   * attribution key (its spawn call's address, or "base"), `label` the
-   * eye's caption. A dead key renders an empty thread; the arrangement
-   * stands. */
-  | Readonly<{ kind: "context"; key: string; label: string }>
+  /** THE FRAME PANE: one activation's thread beside the document (the
+   * debugger's stack frame) — `key` is the frame: its call record's
+   * address, or "base" for the top; `label` the eye's caption. A dead key
+   * renders an empty thread; the arrangement stands. */
+  | Readonly<{ kind: "frame"; key: string; label: string }>
   /** THE RECORD PANE: persisted state carries the canonical full address.
    * Abbreviations are tape-local display policy and never durable UI state. */
   | Readonly<{ kind: "record"; address: string }>
@@ -137,11 +136,11 @@ const readPane = (raw: unknown): PaneJson | null => {
     if (process !== undefined && (typeof process !== "string" || !process.startsWith("sha256:"))) return null
     return { kind: "sight", ...(process === undefined ? {} : { process }), label }
   }
-  if (value["kind"] === "context") {
+  if (value["kind"] === "frame") {
     const key = value["key"]
     const label = value["label"]
     if (typeof key !== "string" || key === "" || typeof label !== "string" || label === "") return null
-    return { kind: "context", key, label }
+    return { kind: "frame", key, label }
   }
   if (value["kind"] === "record") {
     const address = value["address"]

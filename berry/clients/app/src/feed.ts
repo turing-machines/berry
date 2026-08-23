@@ -1,8 +1,8 @@
-import type { TracePage, WireContent } from "../../../server/wire.ts"
+import type { FrameRow, TracePage, WireContent } from "../../../server/wire.ts"
 import { callsOf } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
-import { piecesOf } from "./address.ts"
+import { piecesOf, spell } from "./address.ts"
 import { recordOf } from "./record.ts"
 
 /**
@@ -20,8 +20,8 @@ export type BubbleSegment =
   | AddressPiece
 
 /** Every item carries the context it ran under — the view filter's key
- * (the spawn call's address, or "base"), folded from the page's
- * boundaries: MVC's law, many views over the one feed. */
+ * (the call record — the frame, or "base" at the top), read off the
+ * records themselves: MVC's law, many views over the one feed. */
 export type FeedItem =
   | Readonly<{
       kind: "bubble"
@@ -38,7 +38,18 @@ export type FeedItem =
        * leading { at } (RFC 3339); a caption, never prose. */
       at?: string
     }>
-  | { kind: "card"; id: string; context: string; title: string; body: string; tone: "pending" | "ok" | "bad" }
+  | {
+      kind: "card"
+      id: string
+      context: string
+      title: string
+      body: string
+      tone: "pending" | "ok" | "bad"
+      /** A FRAME HANDLE: the card of a closed call — its record is the child's frame; the collapsed document folds the
+       * child's whole stretch behind it (NLS's collapse, the debugger's step-over), a tap opens the frame's own pane.
+       * `key` is the frame (the call record), `target` the declaration's address as the window spells it. */
+      enter?: Readonly<{ key: string; target: string }>
+    }
   /** `busy` draws the spinner beside the label — the activity in flight. */
   | Readonly<{
       kind: "chip"
@@ -82,9 +93,8 @@ export const shortName = (name: string): string => (name.length > 24 ? `${name.s
  * loaded record's), never the thing: the card is work chrome, and a
  * result's typed parts draw only where the model's own document writes
  * them. */
-const handleOf = (address: string): string => `#${address.replace(/^sha256:/, "").slice(0, 12)}`
 const wordsOf = (content: WireContent): string =>
-  content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : handleOf(part.block))).join("\n")
+  content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : spell(part.block))).join("\n")
 
 /** Markdown image or link over an address or a `disk/…` path, or a
  * bare address — the notations a text-only wire can put a picture into
@@ -180,68 +190,23 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   for (const held of page.descriptors) served.set(held.id, held.id)
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
-  // context boundaries (the OS/360 console's job name, drawn at the
-  // boundary): a switch card remembers the model's own word for its
-  // target — a clean pair folds the card into a chip, a faulted switch
-  // stays a card
-  const entering = new Map<string, string>()
-  // the attribution (§13 boundaries): the context every item ran under —
-  // a result boundary speaks for the blocks after it, an input boundary
-  // from its own block on
-  const boundaries = page.boundaries ?? {}
-  const keyOf = (entered: Readonly<{ spawn?: string }>): string => entered.spawn ?? "base"
-  let current = "base"
-  // THE TAG WINS (§13, the dispatcher): a record wearing a spawn tag — or
-  // a result answering a tagged call — belongs to that parallel thread,
-  // wherever it interleaved; the seam attribution below speaks only for
-  // the untagged stream, and a tagged block never moves its state
+  // THE FRAME IS THE CONTEXT: every output carries the frame it ran under (the call record — the child's head, base and
+  // frame register; none at the top, "base"); a result runs under its call's frame; an input under the frame it was
+  // appended into — the one running at that point of the lineage. The attribution is read off the records, never off a table.
   const byId = new Map(page.trace.map((held) => [held.id, held]))
-  const tagOf = (held: (typeof page.trace)[number]): string | undefined => {
-    const body = held.body as { spawn?: string; kind?: string; call?: string }
-    if (typeof body.spawn === "string") return body.spawn
-    if (body.kind !== "result" || typeof body.call !== "string") return undefined
-    const call = byId.get(body.call)?.body as { spawn?: string } | undefined
-    return typeof call?.spawn === "string" ? call.spawn : undefined
+  let current = "base"
+  const frameOf = (held: (typeof page.trace)[number]): string => {
+    const body = held.body as { kind?: string; frame?: string; call?: string }
+    if (body.kind === "output") return body.frame ?? "base"
+    if (body.kind === "result" && typeof body.call === "string") return (byId.get(body.call)?.body as { frame?: string } | undefined)?.frame ?? "base"
+    return current
   }
 
   for (const block of page.trace) {
     const body = block.body
-    const tagged = tagOf(block)
-    let context = tagged ?? current
+    const context = frameOf(block)
+    current = context
     if (body.kind === "input") {
-      const prior = current
-      const entered = boundaries[block.id]
-      if (entered !== undefined) current = keyOf(entered) // the return's input is the restored context's own
-      context = tagged ?? current // an input boundary speaks from its own block on
-      // the return program's word is chrome, never the document: its
-      // excerpt duplicates the guest's own bubble above and its json is
-      // the monitor's ride — one chip marks the boundary back; `exit`
-      // names the context that idled, so the collapsed document folds
-      // the chip into that context's handle
-      const record = recordOfContent(body.content)
-      if (block.provenance === "monitor" && typeof record?.["returned"] === "string") {
-        // `exit` names the context that ended: an attached return says so
-        // itself; a transfer return exits the seam's prior stream
-        const ended = typeof record["attached"] === "string" ? (record["attached"] as string) : prior
-        out.push({ kind: "chip", id: block.id, context, label: "context returned", exit: ended, ...(queued.has(block.id) ? { busy: true } : {}) })
-        continue
-      }
-      // the operator's post is chrome too: one chip names the act — the
-      // note itself rides the successor image and delivers at switch-in
-      if (block.provenance === "world") {
-        const record = recordOfContent(body.content)
-        const posted = record?.["posted"]
-        if (typeof posted === "string" && typeof record?.["process"] === "string") {
-          out.push({
-            kind: "chip",
-            id: block.id,
-            context,
-            label: `mail → ${page.names[posted] ?? shortName(posted)}`,
-            ...(queued.has(block.id) ? { busy: true } : {}),
-          })
-          continue
-        }
-      }
       // words in the bubble, referenced blocks as its gallery; the json
       // part carrying { attachments } is the names' ride, not prose
       const words: string[] = []
@@ -254,7 +219,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         else if (part.kind === "json") {
           // the message's leading record: the names' ride, the sender, the
           // moment — a gallery or a caption, never prose; whatever else
-          // the record carries (a program's { process, stream }) is prose
+          // the record carries is prose
           const record = recordOf(part.value)
           if (record === undefined) {
             words.push(proseOfJson(part.value))
@@ -273,12 +238,6 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         ...blocks.map((held) => ({ kind: "media" as const, block: held, ...(names[held] === undefined ? {} : { name: names[held] }) })),
       ]
       out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
-    } else if (body.kind === "output" && body.completion.stop === "policy" && block.provenance === "world") {
-      // the machine's own act on the chain: a turn a peer woke idled
-      // and its words returned to that peer (the return program)
-      const replied = recordOfContent(body.completion.content)?.["replied"]
-      const names = Array.isArray(replied) ? replied.map((held) => recordOf(held)?.["to"]).filter((held): held is string => typeof held === "string") : []
-      out.push({ kind: "chip", id: block.id, context, label: `returned to ${names.map(shortName).join(", ")}` })
     } else if (body.kind === "output") {
       const completion = body.completion
       const segments = segmentsOf(completion.content, served)
@@ -288,6 +247,9 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         // (arity one is a one-slot bundle); each result routes to its own card by `at`
         if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, context, side: "assistant", segments })
         bundle.forEach((held, at) => {
+          // THE CLOSED CALL'S CARD IS THE FRAME'S HANDLE: the call record is the child's frame, every record the child writes
+          // carries it — the collapsed document folds them behind this card, a tap steps into the frame
+          const system = held.tool === "call" ? recordOf(held.args)?.["system"] : undefined
           const card: FeedItem & { kind: "card" } = {
             kind: "card",
             id: `${block.id}#${at}`,
@@ -295,13 +257,9 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
             title: held.tool,
             body: JSON.stringify(held.args, null, 1),
             tone: "pending",
+            ...(held.tool === "call" ? { enter: { key: block.id, target: typeof system === "string" ? system : "call" } } : {}),
           }
           cards.set(card.id, card)
-          if (held.tool === "switch" || held.tool === "attach") {
-            const args = recordOf(held.args)
-            const target = args?.["system"] ?? args?.["to"]
-            entering.set(card.id, typeof target === "string" ? target : "")
-          }
           out.push(card)
         })
       } else if (completion.stop === "halt") {
@@ -320,87 +278,47 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       if (card !== undefined) {
         card.tone = fault === undefined ? "ok" : "bad"
         card.body = card.body === "" ? answer : `${card.body}\n→ ${answer}`
-        // the boundary chip: everything until the matching return or the
-        // next boundary runs under the entered context; the pair itself
-        // is the seam, so the chip keeps the caller's attribution
-        const target = entering.get(card.id)
-        if (target !== undefined && fault === undefined) {
-          const record = recordOfContent(body.content)
-          const switched = record?.["switched"]
-          const attached = record?.["attached"]
-          const label = target !== "" ? target : typeof switched === "string" ? shortName(switched) : "context"
-          const held = out.indexOf(card)
-          const entered = boundaries[block.id]
-          if (held >= 0) {
-            // the transfer's seam chip (→) or the parallel thread's
-            // handle (∥) — the attach names its thread itself, no seam
-            out[held] =
-              typeof attached === "string"
-                ? { kind: "chip", id: card.id, context: card.context, label: `context ∥ ${label}`, enter: { key: attached, target: label } }
-                : {
-                    kind: "chip",
-                    id: card.id,
-                    context: card.context,
-                    label: `context → ${label}`,
-                    ...(entered === undefined ? {} : { enter: { key: keyOf(entered), target: label } }),
-                  }
-          }
-        }
       } else {
         // a result with no card to land on — the answer to a turn that asked nothing (a trap-record answering an
         // empty turn, a refused stop), or a pair whose call stands outside the page — is a card of its own: its
         // refusal as the title, its words as the body; a bare label would hide what the machine said
         out.push({ kind: "card", id: block.id, context, title: fault ?? "result", body: answer, tone: fault === undefined ? "ok" : "bad" })
       }
-      const entered = boundaries[block.id]
-      if (entered !== undefined) current = keyOf(entered) // a result boundary speaks for the blocks after it
     }
   }
-  // the document's breaks: an answer that follows an answer with nothing
-  // between (no word of the world, no card) takes a dinkus before it
+  // the document's breaks: an answer that follows an answer of the same frame with nothing between (no word of the
+  // world, no card) takes a dinkus before it — read per frame, so a fold never inherits another frame's break
   const separated: FeedItem[] = []
+  const last = new Map<string, FeedItem>()
   for (const item of out) {
-    const prior = separated[separated.length - 1]
+    const prior = last.get(item.context)
     if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
       separated.push({ kind: "divider", id: `${item.id}-before`, context: item.context })
     }
     separated.push(item)
+    last.set(item.context, item)
   }
   return separated
 }
 
 /**
- * THE COLLAPSED DOCUMENT — one context's thread, the call tree's reading
- * of the one chain (NLS's collapse, 1968; the debugger's step-over; the
- * era's threads): the context's own items stand, a child's whole stretch
- * folds behind its handle — the entering seam, rewritten with the
- * summary (the record count off the attribution, the state and mail off
- * the table, the spinner when the child holds the machine and it runs)
- * — and the child's return seam folds into the same handle. A return
- * seam whose context IS this view's own stays (an unattributed page
- * keeps its flat reading). Presentation, never the truth: the flat
- * record in tape order stands one toggle away.
+ * THE COLLAPSED DOCUMENT — one frame's thread, the call tree's reading
+ * of the one lineage (NLS's collapse, 1968; the debugger's step-over):
+ * the frame's own items stand, a child's whole stretch folds behind its
+ * handle — the closed call's card, rewritten with the summary (the
+ * child's record count, its state off the stack, the spinner while the
+ * child holds the machine and it runs) — and nothing of the child shows
+ * but that card. Presentation, never the truth: the flat lineage in tape
+ * order stands one toggle away.
  */
-export const collapsedFeed = (
-  feed: readonly FeedItem[],
-  key: string,
-  processes: readonly Readonly<{ spawn?: string; state: string; mail: number }>[],
-  busy: boolean,
-): readonly FeedItem[] =>
+export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: readonly FrameRow[], busy: boolean): readonly FeedItem[] =>
   feed.flatMap((item): readonly FeedItem[] => {
     if (item.context !== key) return []
-    if (item.kind !== "chip") return [item]
-    if (item.exit !== undefined && item.exit !== key) return [] // folds into its handle
-    if (item.enter === undefined) return [item]
+    if (item.kind !== "card" || item.enter === undefined) return [item]
     const child = item.enter.key
     const count = feed.filter((held) => held.context === child).length
-    const row = processes.find((held) => (held.spawn ?? "base") === child)
-    const running = row?.state === "current"
-    const label = [
-      item.enter.target,
-      `${count} record${count === 1 ? "" : "s"}`,
-      ...(row === undefined ? [] : [row.state]),
-      ...(row !== undefined && row.mail > 0 ? [`mail ${row.mail}`] : []),
-    ].join(" · ")
-    return [{ ...item, label, ...(running && busy ? { busy: true } : {}) }]
+    const row = frames.find((held) => held.frame === child)
+    const running = row?.state === "current" && busy
+    const summary = [`${count} record${count === 1 ? "" : "s"}`, ...(row === undefined ? [] : [row.state])].join(" · ")
+    return [{ kind: "chip", id: item.id, context: item.context, label: `${item.title} ${spell(item.enter.target)} · ${summary}`, enter: item.enter, ...(running ? { busy: true } : {}) }]
   })

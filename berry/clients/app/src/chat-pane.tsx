@@ -36,61 +36,36 @@ const TAIL_GAP = 64
 export const ChatPane = ({
   machine,
   onDock,
-  onContext,
+  onFrame,
   onOpenRecord,
 }: {
   machine: MachineHandle
   /** wide client hands the aux dock's opener; without it the viewer serves */
   onDock?: (entries: readonly AttachmentEntry[], index: number) => void
-  /** open a context's pane beside the document — a handle chip's tap */
-  onContext?: (key: string, label: string) => void
+  /** open a frame's pane beside the document — a call card's tap */
+  onFrame?: (key: string, label: string) => void
   /** Open the record named by an inline address beside the document. */
   onOpenRecord?: (address: string) => void
 }) => {
   const busy = machine.page?.busy === true
   const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
-  // THE DOCUMENT (default): the base context's thread — a guest's whole
-  // stretch folds behind its handle (the call tree's reading of the one
-  // chain); THE RECORD (the toggle): the flat trace in tape order — the
+  // THE DOCUMENT (default): the top frame's thread — a child's whole
+  // stretch folds behind its call card (the call tree's reading of the one
+  // lineage); THE RECORD (the toggle): the flat lineage in tape order — the
   // truth stays one tap away, because the fold is presentation, never
   // the truth
   const [flat, setFlat] = useState(false)
-  const document = useMemo(
-    () => (machine.page === undefined ? [] : collapsedFeed(feed, "base", machine.page.processes, machine.page.busy)),
-    [feed, machine.page],
-  )
+  const document = useMemo(() => (machine.page === undefined ? [] : collapsedFeed(feed, "base", machine.page.frames, machine.page.busy)), [feed, machine.page])
   const items = flat ? feed : document
   const folded = feed.length !== document.length
-  // the running context's key: the table's current row — in the folded
-  // document a running guest spins on its handle, not at the tail
-  const currentKey = machine.page?.processes[0]?.spawn ?? "base"
+  // the current frame: the stack's row that holds the machine — in the folded document a running child spins on its
+  // call card, not at the tail
+  const currentKey = machine.page?.frames.find((held) => held.state === "current")?.frame ?? "base"
   const liveTail = flat || currentKey === "base"
-  // THE COMPOSER SPEAKS TO THE CONTEXT WHOSE VIEW IT STANDS UNDER — the
-  // pane law, now the center's too: the document IS the base thread, so
-  // its words go to base. Base current → the machine's own input; base
-  // away (a guest holds the machine) → the operator's post to base's
-  // standing image, delivered when base returns (measured: an operator's
-  // aside typed mid-research was drawn by the guest and vanished behind
-  // its handle). Steering the RUNNING guest is one tap away — its
-  // spinning handle opens its own pane, whose composer speaks live. The
-  // flat record view stays the raw console: words to the machine.
-  const baseAway = !flat && currentKey !== "base"
-  const baseImage = machine.page?.processes.find((held) => (held.spawn ?? "base") === "base")?.image
-  const send = useCallback(
-    async (text: string, attachments: readonly MediaRef[]): Promise<boolean> => {
-      // attachments need the machine's own road (the workspace commit),
-      // so a gallery send always goes to the machine
-      if (!baseAway || attachments.length > 0 || baseImage === undefined) return machine.send(text, attachments)
-      if (text === "") return false
-      try {
-        await machine.api.post(baseImage, text)
-        return true
-      } catch {
-        return false // the draft stands; the next page states the table's truth
-      }
-    },
-    [machine, baseAway, baseImage],
-  )
+  // THE COMPOSER SPEAKS TO THE MACHINE: the world's words are appended to the chain wherever the head stands — under a
+  // child's run the loop takes them into the child's window (the inbox); the document IS the top frame's thread, the
+  // words go to the machine all the same
+  const send = useCallback(async (text: string, attachments: readonly MediaRef[]): Promise<boolean> => machine.send(text, attachments), [machine])
   const closed = machine.page?.status === "closed"
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
   const scroll = useRef<ScrollView>(null)
@@ -131,9 +106,9 @@ export const ChatPane = ({
           <Text style={styles.viewLabel} numberOfLines={1}>
             {flat
               ? "record · tape order — back to the document"
-              : baseAway
-                ? "document · a context is running — your words mail to base; tap its handle to speak to it live"
-                : "document · contexts folded — show the record"}
+              : currentKey !== "base"
+                ? "document · a frame is running — tap its card to watch it live; show the record"
+                : "document · frames folded — show the record"}
           </Text>
           <Ionicons name={flat ? "contract-outline" : "expand-outline"} size={14} color={color.inkSecondary} />
         </Pressable>
@@ -168,7 +143,7 @@ export const ChatPane = ({
                 blob={machine.api.payloadUrl}
                 descriptors={machine.descriptors}
                 onOpen={open}
-                {...(onContext === undefined ? {} : { onContext })}
+                {...(onFrame === undefined ? {} : { onFrame })}
                 {...(onOpenRecord === undefined ? {} : { onOpenRecord })}
               />
             ))

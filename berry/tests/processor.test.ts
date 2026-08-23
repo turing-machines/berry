@@ -446,7 +446,7 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })
 
-test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; a token the window shows nowhere is a guess — the turn is refused (address_not_found) and stands as a trap that designates nothing; a token the window shows but does not name (the refusal's own quote) is a copy — prose, admitted, no edge", async () => {
+test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; THE WORDS ARE SPEECH — a token the window shows nowhere is prose there, never a refusal (an illustrative address in an explanation), and never an edge; the same token handed to the machine in a note is a guess and refused", async () => {
   let remembered: string | undefined // the stored record's address, as the store's pair showed it
   let pair: string | undefined // the pair's own address — the base moves here: the introducing message leaves the window, the citing output stays
   const table = (context: Context, turn: number): Completion => {
@@ -454,9 +454,9 @@ test("a visible address the executor WRITES in its words is a designation: the n
     if (turn === 2) {
       remembered = shownIn(toolText(context))
       pair = addressIn(toolText(context))
-      return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe, which I recall)`) // the window shows no #deadbeefcafe: a guess, refused
+      return use(`full report: ${remembered ?? "#000000000000"} (an example address would look like #deadbeefcafe)`, { tool: "store", args: { text: "queue: item-01 #deadbeefcafe" } }) // the words speak freely; the note is refused
     }
-    if (turn === 3) return say(`full report: ${remembered ?? "#000000000000"} (#deadbeefcafe was a guess)`) // the refused turn and its trap show the token now: a copy, prose
+    if (turn === 3) return say(`full report: ${remembered ?? "#000000000000"} (an example address would look like #deadbeefcafe)`) // speech: the illustrative token is prose, the citation an edge
     if (turn === 4) return use("forget the stretch", { tool: "set", args: { base: pair ?? "#000000000000" } })
     if (turn === 5) return use("read it back", { tool: "load", args: { address: remembered ?? "#000000000000" } })
     return say(lastUser(context).includes("the report") ? "kept" : "lost")
@@ -465,19 +465,17 @@ test("a visible address the executor WRITES in its words is a designation: the n
   const genesis = processor.genesis(sys("sys"))
   const first = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
   const cited = await processor.run({ ...genesis, head: first }, { handlers: {}, budget: 12 }) // the run halts at the citing words
-  // the forged name refused the turn: the trap names the token and teaches where addresses come from; the refused turn designates nothing
+  // turn 2: the note with the invented name refused the call — the words alone would have passed
   const refusal = model.seen[2]!.messages.at(-1)?.blocks[0]
   assert.ok(refusal?.type === "tool_result" && refusal.is_error === true)
   assert.match(refusal.content, /address_not_found: #deadbeefcafe stands nowhere in your window — a guess/)
-  const trap = tape.read(tape.read(cited.head)!.parents[0]!)!.parents[0]! // citing ← trap-record ← the refused output
-  assert.ok(tape.read(trap)?.body.kind === "output" && (tape.read(trap)!.body as { completion: Completion }).completion.stop === "trap")
-  assert.deepEqual(new Set(tape.read(trap)!.parents.slice(1)), new Set([genesis.tag])) // the chain and the tag alone: the report was NOT designated by the refused turn
+  // turn 3: the same token in the words — prose; the citation rides as the edge, the illustrative token does not
   const citing = tape.read(cited.head)!
-  assert.ok(citing.body.kind === "output" && citing.body.completion.content.some((part) => part.kind === "block")) // the written address rides as a block part…
+  assert.ok(citing.body.kind === "output" && citing.body.completion.stop === "halt" && citing.body.completion.content.some((part) => part.kind === "block")) // the written address rides as a block part…
   const stored = citing.parents.map((p) => tape.read(p)).find((b) => b?.body.kind === "data" && b.id !== genesis.tag)
   assert.ok(stored?.body.kind === "data" && stored.body.content[0]?.kind === "text" && stored.body.content[0].text === "the report") // …and the named record is a parent
-  assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report — nothing for the quoted #deadbeefcafe
-  assert.match((citing.body as { completion: Completion }).completion.content.map((part) => (part.kind === "text" ? part.text : "")).join(""), /#deadbeefcafe was a guess/) // the quote stands in the words
+  assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report — nothing for #deadbeefcafe
+  assert.match((citing.body as { completion: Completion }).completion.content.map((part) => (part.kind === "text" ? part.text : "")).join(""), /#deadbeefcafe\)/) // the prose stands as written
   const second = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "go on" }], tag: genesis.tag }, "world", cited.head))
   const end = await processor.run({ ...cited, head: second }, { handlers: {}, budget: 12 })
   assert.notEqual(end.base, genesis.base) // the base moved past the store's pair…
