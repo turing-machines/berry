@@ -1,5 +1,5 @@
 import type { Hash } from "./hash.ts"
-import { isCanonicalAddress, addressOf, textOfBytes } from "./hash.ts"
+import { isHash, hashOf, textOfBytes } from "./hash.ts"
 import type { Draft } from "./block.ts"
 import { decodeBlock, encodeDraft, idOf } from "./block.ts"
 import type { BlobStore } from "./blob-store.ts"
@@ -19,7 +19,10 @@ import { concatBytes } from "./blob-store.ts"
  * text tree, a message); the receiver's append then refuses a descriptor
  * whose leaf does not stand (M3) — fetch the leaves first. The same bytes
  * are the body of the commit verb, the answer of the reading verb, a file
- * on a flash drive, a signed relay — and they STREAM.
+ * on a flash drive, a signed relay — and they STREAM: the one form has
+ * two ends, `bundleOf` (records and leaves out, a stream) and `openBundle`
+ * (a stream in, records then leaves one at a time), and no whole-in-memory
+ * twin — a closure never stands whole in RAM on its way in or out.
  */
 
 const NL = 0x0a
@@ -53,13 +56,6 @@ export async function* bundleOf(records: readonly Draft[], blobs?: Pick<BlobStor
     yield utf8.encode(`${leaf}\n`)
     yield bytes
   }
-}
-
-/** The bundle whole, in memory — the shell roads and the tests. */
-export const encodeBundle = async (records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "read">): Promise<Uint8Array> => {
-  const chunks: Uint8Array[] = []
-  for await (const chunk of bundleOf(records, blobs)) chunks.push(chunk)
-  return concatBytes(chunks)
 }
 
 /** A byte stream read by lines and by exact counts — the bundle's two
@@ -145,7 +141,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     // a record line is the record's own canonical bytes: its address is
     // the hash of the line — a flipped byte, a reordered key, a stray
     // space is not a record
-    const id = addressOf("record", line)
+    const id = hashOf("record", line)
     const block = decodeBlock(id, line)
     if (block === undefined) throw new Error(`bundle: line ${records.length + 1} is not a record`)
     const draft: Draft = { parents: block.parents, body: block.body, provenance: block.provenance }
@@ -171,7 +167,7 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
       const line = await reader.line(128)
       if (line === undefined) return
       const address = textOfBytes(line)
-      if (!isCanonicalAddress(address)) throw new Error("bundle: a leaf is led by its address line")
+      if (!isHash(address)) throw new Error("bundle: a leaf is led by its address line")
       const size = sized.get(address)
       if (size === undefined) throw new Error(`bundle: leaf ${address} — no descriptor in the bundle names it`)
       if (seen.has(address)) throw new Error(`bundle: leaf ${address} twice`)
@@ -180,25 +176,4 @@ export const openBundle = async (chunks: AsyncIterable<Uint8Array>, recordsCap: 
     }
   }
   return { records, leaves }
-}
-
-/** A bundle read whole, in memory — the shell roads and the tests:
- * the records and each present leaf's bytes by address. */
-export const decodeBundle = async (
-  bytes: Uint8Array,
-  recordsCap = 1_000_000,
-): Promise<Readonly<{ records: readonly Draft[]; leaves: Readonly<{ [leaf: string]: Uint8Array }> }>> => {
-  const bundle = await openBundle(
-    (async function* () {
-      yield bytes
-    })(),
-    recordsCap,
-  )
-  const leaves: { [leaf: string]: Uint8Array } = {}
-  for await (const leaf of bundle.leaves()) {
-    const held: Uint8Array[] = []
-    for await (const chunk of leaf.bytes) held.push(chunk)
-    leaves[leaf.leaf as string] = concatBytes(held)
-  }
-  return { records: bundle.records, leaves }
 }

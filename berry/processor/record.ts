@@ -12,7 +12,7 @@ import type { Parsed } from "./parse.ts"
  * appended before the registers are overwritten; then the configuration
  * is a function of the log and replay is a fold without the oracle (T13).
  * One record per step (D8). The references the output designated by
- * handle ride as block parts — the closure law makes them parents.
+ * address ride as block parts — the closure law makes them parents.
  */
 export const recordOf = (parsed: Parsed, registers: Registers, stop: "halt" | "trap" = "halt"): Draft => {
   const content: Content = [...parsed.content, ...parsed.refs.map((block): Content[number] => ({ kind: "block", block }))]

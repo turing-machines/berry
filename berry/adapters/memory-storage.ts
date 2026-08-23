@@ -1,5 +1,5 @@
 import type { Hash } from "../tape/hash.ts"
-import { addressOf } from "../tape/hash.ts"
+import { hashOf } from "../tape/hash.ts"
 import type { Medium } from "../tape/tape.ts"
 import { verifyRead } from "../tape/tape.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
@@ -12,7 +12,7 @@ export class MemoryMedium implements Medium {
   private readonly held = new Map<string, Uint8Array>()
 
   append(bytes: Uint8Array): Hash {
-    const hash = addressOf("record", bytes)
+    const hash = hashOf("record", bytes)
     // identical content collapses into one record — linking never copies
     if (!this.held.has(hash)) this.held.set(hash, bytes.slice())
     return hash
@@ -31,7 +31,7 @@ export class MemoryBlobStore implements BlobStore {
   private readonly held = new Map<string, Uint8Array>()
 
   write(bytes: Uint8Array): Hash {
-    const hash = addressOf("leaf", bytes)
+    const hash = hashOf("leaf", bytes)
     if (!this.held.has(hash)) this.held.set(hash, bytes.slice())
     return hash
   }

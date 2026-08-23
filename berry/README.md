@@ -48,8 +48,10 @@ never atoms of the machine.
   table projects as wire tools; `openai` and `openrouter` ride their
   official libraries; storage media (memory, file) live here too
 - `catalog/` — the model catalog: providers and model entries in YAML; keys
-  stay in the environment variables the catalog names
-- `world/` — ports: the world writing onto the tape; trees and the disk;
+  stay in the environment variables the catalog names; an entry may pin the
+  upstream hosts a router runs it on (a host that drops tool calls reads as a
+  model that halts mid-task)
+- `world/` — ports: the world writing onto the tape; trees, the bundle in (the import law), the port's boot block;
   peers (identity, the roster, the message that names its sender, the far
   road of `send`)
 - `server/` — the endpoint (§8): plain JSON HTTP for reads and writes, one
@@ -75,29 +77,49 @@ npx tsx --test tests/*.test.ts    # the tests
 npx tsx live.ts <catalog-model> "<prompt>"    # one real model, one settled trace
 ```
 
-## The disk
+## Memory and the world: closures in and out
 
-`seed/` is the boot image; a machine's disk is BORN from it — the first
-power-on copies the seed into `<BERRY_DIR>/disk` (beside the tape and the
-leaves: one directory is one machine), and from then on the disk is the
-machine's own. Power-on FOLDS the disk into one closure over the tree
-form (`tape/tree.ts`, the tape's own vocabulary beside `bytes`: a data
-record whose json `{ tree: { name: address } }` names its children, each
-child also a typed block part) and
-appends it — identical records collapse, so an unchanged disk costs
-nothing and a changed file costs its path to the root. A file that is not
-small UTF-8 text rides as a payload: a chunk-tree descriptor over the
-disk's own leaves (`world/disk.ts` — indexed at the walk, never copied,
-verified on read). The genesis is the boot block
-(`world/port.ts`, one layout): the system text (`disk/system.md`) and,
-as block parts, the disk's root — and on a rebirth the previous head — so
-the closure the machine starts from is the seed's fold and the root
-stands in the system text as a handle: `load` it to see the tree, `load
-{ handle, path }` to read a file by path (`walk`, the tape's one path reader). Power-on is one fixed rule, the reset vector: a root
-restores its line; no root loads the boot block; a root whose line was
-born from another disk loads it again (a changed boot disk is a boot, not
-a resume; the monitor's spawn will switch processes instead). The model is
-never called at power-on: the write is the activation.
+The machine has no disk. Its memory is the tape — a Merkle DAG of
+records — and the one unit of exchange between that memory and the world
+is the CLOSURE: a root with everything it reaches. In: the import door
+(`POST /closure`, a bundle verified by its own hashes and appended whole
+or not at all) and the fold at power-on; out: a root's bundle
+(`GET /closure?root=…`), a checkout into a directory, a root handed to a
+peer. The same idea as the classical machine's memory against its I/O —
+the world's files, pages, messages enter as records and leave as records.
+
+THE START takes a closure, optionally, and the start parameters — nothing
+else. `seed/` is a directory OUTSIDE the machine; `run dev` is the
+bootloader: it folds the seed into a bundle with the shell utility
+(`scripts/bundle.ts fold seed --out <file>`; `scripts/directory.ts` is
+the converter — the tree form of `tape/tree.ts`, a data record whose json
+`{ tree: { name: address } }` names its children, each child also a typed
+block part; a small UTF-8 file a text record, anything else a payload
+whose leaves travel in the bundle, mapped onto the files and never held)
+and hands the machine the file (`BERRY_IMAGE`), which the composition root
+opens as a stream. A closure STREAMS, in and out, always — the bundle has
+one form and two ends, `bundleOf` out and `openBundle` in, no whole-in-memory
+twin: the machine takes the stream into its tape by the import law
+(`world/bundle.ts`, verify ∘ append, whole or nothing — the same law as the
+door) — that closure is the IMAGE the machine starts from; identical
+records collapse, so an unchanged seed costs nothing at the next power-on
+and a changed file costs its path to the root; nothing of the seed is
+copied into the machine's directory — the machine holds the tape, its
+leaves and the durable root, and nothing else, and knows no directory, no
+seed, no file. Without an image the machine starts from the BARE genesis:
+an empty declaration, no name under it, the processor's own words alone.
+The genesis is the boot block (`world/port.ts`, one layout): the
+declaration — what the image's root names `system.md`, the one boot
+convention — and, as block parts, the image's root — and on a rebirth the
+previous head — so the root stands in the system text as an address:
+`load` it to see the tree — the names beside their addresses — and `load` a
+record's address to read it; the address is the one operand that reaches
+the tape (no name, no path: every hop is a load). Power-on is one fixed
+rule, the reset vector: a root restores its line; no root loads the boot
+block; a root whose line was born under another image loads it again (a
+changed image is a boot, not a resume; the monitor's spawn will switch
+processes instead). The model is never called at power-on: the write is
+the activation.
 
 ## The computer's sandbox
 
@@ -136,8 +158,9 @@ payloads led by their addresses — the body of `POST /closure`, the
 answer of `GET /closure?root=`, and a file you can carry.
 
 ```sh
-npx tsx closure.ts commit ./routines/research --send   # directory -> tape, root to the machine
-npx tsx closure.ts read sha256:… ./out               # a root's bundle -> directory (text leaves and payloads)
+npx tsx scripts/bundle.ts fold ./seed --out image.bundle      # directory -> a bundle file (the image a machine starts from)
+npx tsx scripts/bundle.ts commit ./research --send          # directory -> a running machine's memory, root to the processor
+npx tsx scripts/bundle.ts read sha256:… ./out               # a root's bundle -> directory (text leaves and payloads)
 ```
 
 ## Peers
@@ -182,10 +205,11 @@ that road when the roster says `via`.
 The endpoint speaks plain JSON; one WebSocket carries notifications that hold no data
 (the tape moved — re-read your endpoints); `GET /stream` streams the cycle
 in flight as server-sent events — the pass's start, the model's words as they
-form, the volume of its reasoning, the loop's word when a pass cannot run —
+form, the volume of its reasoning, the call it writes (the tool's name and
+the size of its arguments so far), the loop's word when a pass cannot run —
 provisional by definition: the client folds it with the page into one
-activity (waiting for the model · thinking · answering · running the trap's
-tools · retrying) and replaces the ghost with the record the tape
+activity (waiting for the model · thinking · answering · calling a tool ·
+running the trap's tools · retrying) and replaces the ghost with the record the tape
 notification brings. Every model streams (one road); the record is
 what the adapter's fold assembled, never what was watched.
 

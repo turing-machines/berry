@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Hash, Json } from "../tape/hash.ts"
-import { canonicalText, addressOf } from "../tape/hash.ts"
+import { canonicalText, hashOf } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
 import { TRAP_TABLE } from "../processor/instructions.ts"
 import { readerOf } from "../tape/closure.ts"
@@ -387,7 +387,7 @@ test("vision at the seam — a withVision model unfolds the image descriptor; te
   const payload = new Uint8Array([1, 2, 3])
   const blob = blobs.write(payload)
   const descriptor = tape.append(encodeDraft(draftOf({ kind: "bytes", blob, mediaType: "image/png", size: 3 }, "world")))
-  const tombstone = tape.append(encodeDraft(draftOf({ kind: "bytes", blob: addressOf(new Uint8Array([9])), mediaType: "image/png", size: 1 }, "world")))
+  const tombstone = tape.append(encodeDraft(draftOf({ kind: "bytes", blob: hashOf(new Uint8Array([9])), mediaType: "image/png", size: 1 }, "world")))
   const bodies: { [key: string]: Json }[] = []
   const fetcher: typeof globalThis.fetch = async (_input, init) => {
     bodies.push(JSON.parse(String(init?.body)) as { [key: string]: Json })

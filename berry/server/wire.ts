@@ -177,6 +177,7 @@ export type WireStreamEvent =
   | Readonly<{ kind: "start"; turn?: string }>
   | Readonly<{ kind: "delta"; turn?: string; text: string }>
   | Readonly<{ kind: "reasoning"; turn?: string; chars: number }>
+  | Readonly<{ kind: "call"; turn?: string; name: string; chars: number }>
   | Readonly<{ kind: "done"; turn?: string }>
   | Readonly<{ kind: "abort"; turn?: string }>
 

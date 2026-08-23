@@ -7,10 +7,10 @@ import { webFetch } from "../adapters/web-fetch.ts"
 
 /** The fetch adapter's answers, witnessed: a page arrives as the fact,
  * its WORDS (an HTML page with its markup taken off — a text part, words
- * in the window, never a string inside the json) and the handle of its
+ * in the window, never a string inside the json) and the address of its
  * own bytes, always stored as a descriptor; a page whose words pass the
  * ceiling, or a binary one, gives `head` — its first characters — beside
- * the handle; the wire's refusal is the one fault envelope. */
+ * the address; the wire's refusal is the one fault envelope. */
 
 const fetcher =
   (body: Uint8Array | string, type: string, status = 200): typeof globalThis.fetch =>
@@ -19,7 +19,7 @@ const fetcher =
 
 const run = (fetch: typeof globalThis.fetch, inlineLimit = 1000): Promise<HandlerOutcome> => {
   const handler = webFetch({ bytes: new MemoryBlobStore(), inlineLimit, fetcher: fetch })
-  return Promise.resolve(handler({ read: () => undefined, registers: { head: "" as Hash, base: "" as Hash, tag: "" as Hash, frame: undefined }, handles: new Map(), args: { url: "https://example.test/page" }, call: "sha256:0" as Hash }))
+  return Promise.resolve(handler({ read: () => undefined, registers: { head: "" as Hash, base: "" as Hash, tag: "" as Hash, frame: undefined }, addresses: new Map(), args: { url: "https://example.test/page" }, call: "sha256:0" as Hash }))
 }
 
 test("a textual page within the ceiling: the fact as json, the page's words as a text part (markup taken off), its own bytes as a descriptor named beside", async () => {
@@ -32,7 +32,7 @@ test("a textual page within the ceiling: the fact as json, the page's words as a
   assert.deepEqual(plain.content[1], { kind: "text", text: "just words" })
 })
 
-test("a page whose words pass the ceiling, or a binary one: `head` — the readable first characters — beside the descriptor's handle", async () => {
+test("a page whose words pass the ceiling, or a binary one: `head` — the readable first characters — beside the descriptor's address", async () => {
   const big = await run(fetcher("x".repeat(5000), "text/plain; charset=utf-8"), 1000)
   assert.equal(big.content.length, 2)
   assert.ok(big.content[0]?.kind === "json" && (big.content[0].value as { head: string }).head === "x".repeat(400))

@@ -3,8 +3,9 @@ import assert from "node:assert/strict"
 import type { Json } from "../tape/hash.ts"
 import type { Context } from "../processor/compile.ts"
 import { foldStream, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
+import { ChatModel } from "../adapters/chat-model.ts"
 
-const context = (messages: Context["messages"], system = "sys"): Context => ({ system, tools: [], messages, handles: new Map(), size: 0 })
+const context = (messages: Context["messages"], system = "sys"): Context => ({ system, tools: [], messages, addresses: new Map(), size: 0 })
 
 test("the dialect pairs by adjacency: a call and its result ride as tool_calls/tool with the compile's id in the wire's alphabet; the system text leads", () => {
   const wire = wireMessages(
@@ -37,7 +38,7 @@ test("readCompletion: tool calls are a halted turn with its bundle; length is a 
   assert.deepEqual(readCompletion({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), { stop: "halt", content: [{ kind: "text", text: "ok" }] })
 })
 
-test("the stream fold assembles the one payload and strips a streamed handle column before the first delta reaches the watch", async () => {
+test("the stream fold assembles the one payload and strips a streamed address column before the first delta reaches the watch", async () => {
   const chunks = async function* (): AsyncIterable<Json> {
     yield { choices: [{ delta: { role: "assistant", content: "[#abc" } }] }
     yield { choices: [{ delta: { content: "defabcdef]" } }] }
@@ -46,8 +47,13 @@ test("the stream fold assembles the one payload and strips a streamed handle col
     yield { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "te", arguments: "}" } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 1 } }
   }
   const heard: string[] = []
-  const { payload } = await foldStream(chunks(), (event) => void (event.kind === "delta" && heard.push(event.text)))
+  const forming: Readonly<{ name: string; chars: number }>[] = []
+  const { payload } = await foldStream(chunks(), (event) => {
+    if (event.kind === "delta") heard.push(event.text)
+    if (event.kind === "call") forming.push({ name: event.name, chars: event.chars })
+  })
   assert.deepEqual(heard, ["hello"])
+  assert.deepEqual(forming, [{ name: "da", chars: 1 }, { name: "date", chars: 2 }]) // the call as it forms: its name and the volume of its arguments, fragment by fragment
   assert.deepEqual(readCompletion(payload), { stop: "halt", content: [{ kind: "text", text: "hello" }], call: { tool: "date", args: {} } })
   assert.deepEqual(wireTools([{ name: "date", description: "d", parameters: { type: "object" } }]), [{ type: "function", function: { name: "date", description: "d", parameters: { type: "object" } } }])
 })
@@ -111,4 +117,22 @@ test("the words begin at their first character: leading whitespace — the blank
   assert.deepEqual(readCompletion({ choices: [{ message: { content: "\n\n[#01ac6ed43d6c] words" }, finish_reason: "stop" }] }).content, [{ kind: "text", text: "words" }])
   assert.deepEqual(readCompletion({ choices: [{ message: { content: "\n  hi" }, finish_reason: "stop" }] }).content, [{ kind: "text", text: "hi" }])
   assert.deepEqual(readCompletion({ choices: [{ message: { content: "mid [#01ac6ed43d6c] cite" }, finish_reason: "stop" }] }).content, [{ kind: "text", text: "mid [#01ac6ed43d6c] cite" }]) // a citation inside the words stands
+})
+
+test("a pinned upstream rides the router's wire as its routing word — the hosts in order, no fallback; an unpinned entry carries none, and an endpoint that is its own host never does", async () => {
+  const seen: { [key: string]: Json }[] = []
+  const fetcher: typeof globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    seen.push(JSON.parse(await request.text()) as { [key: string]: Json })
+    const chunks = [{ choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }]
+    return new Response(`${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("")}data: [DONE]\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } })
+  }
+  const ctx = context([{ role: "user", blocks: [{ type: "text", text: "hi" }] }])
+  const pinned = new ChatModel({ protocol: "openrouter", key: "k", wire: "vendor/model", upstream: ["Vendor", "Other"], fetch: fetcher })
+  assert.deepEqual((await pinned.complete(ctx)).content, [{ kind: "text", text: "ok" }])
+  assert.deepEqual(seen[0]?.["provider"], { order: ["Vendor", "Other"], allow_fallbacks: false })
+  await new ChatModel({ protocol: "openrouter", key: "k", wire: "vendor/model", fetch: fetcher }).complete(ctx)
+  assert.equal(seen[1]?.["provider"], undefined)
+  await new ChatModel({ protocol: "openai", key: "k", wire: "m", baseUrl: "https://example.test/v1", upstream: ["Vendor"], fetch: fetcher }).complete(ctx)
+  assert.equal(seen[2]?.["provider"], undefined) // the word does not exist on a wire that is its own host
 })

@@ -17,9 +17,29 @@ import { serve } from "../server/server.ts"
 import type { BlobReceipt, ClosureReceipt, Notification, SightPage, TracePage, WireBlock, WireDraft } from "../server/wire.ts"
 import { BUNDLE_TYPE } from "../server/wire.ts"
 import { idOf } from "../tape/block.ts"
-import { descriptorOf } from "../tape/blob-store.ts"
-import { decodeBundle, encodeBundle } from "../tape/bundle.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
+import { concatBytes, descriptorOf } from "../tape/blob-store.ts"
+import { bundleOf, openBundle } from "../tape/bundle.ts"
 import { treeOf } from "../tape/tree.ts"
+
+/** Test-side conveniences over the one streaming form: a stream drained to bytes, bytes offered as a stream, a bundle read back whole. */
+const drained = async (chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> => {
+  const held: Uint8Array[] = []
+  for await (const chunk of chunks) held.push(chunk)
+  return concatBytes(held)
+}
+const offered = (bytes: Uint8Array): AsyncIterable<Uint8Array> =>
+  (async function* () {
+    yield bytes
+  })()
+const encodeBundle = (records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "read">): Promise<Uint8Array> => drained(bundleOf(records, blobs))
+const decodeBundle = async (bytes: Uint8Array): Promise<Readonly<{ records: readonly Draft[]; leaves: Readonly<{ [leaf: string]: Uint8Array }> }>> => {
+  const bundle = await openBundle(offered(bytes), 1_000_000)
+  const leaves: { [leaf: string]: Uint8Array } = {}
+  for await (const leaf of bundle.leaves()) leaves[leaf.leaf as string] = await drained(leaf.bytes)
+  return { records: bundle.records, leaves }
+}
+
 
 // the compile-time drift pin: the record IS the wire view — every Block is
 // assignable to a WireBlock and every Draft to a WireDraft
@@ -40,7 +60,7 @@ const rig = (table: (context: Context, turn: number) => Completion, gate?: () =>
   const tape = new WatchableTape(openTape(new MemoryMedium(), new MemoryBlobStore()))
   const ref = memoryRef()
   const processor = createProcessor({ tape, ref, model: scripted(table), tools: [{ name: "echo", description: "answers its argument", parameters: { type: "object" } }] })
-  const image = tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "the boot image" }] }, "world")) // the rig's boot disk: one block
+  const image = tape.append(draftOf({ kind: "data", content: [{ kind: "text", text: "the boot image" }] }, "world")) // the rig's image: one block
   const port = new Port({
     processor,
     budget: 8,

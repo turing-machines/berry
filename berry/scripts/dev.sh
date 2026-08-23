@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dev stack: the berry server and the Expo web client in one terminal.
-# `npm run dev` starts both; `npm run dev:fresh` erases the tape first.
+# `npm run dev` folds seed/ into the image and starts both; `npm run dev:fresh` erases the machine first.
 # The web client is a DIAL: `BERRY_WEB=off npm run dev` (or --no-web)
 # starts the server alone — the flag wins over the environment.
 # Every child dies with this script — a rerun never meets a busy port.
@@ -24,6 +24,7 @@ done
 
 DIR="${BERRY_DIR:-$PWD/.berry}"
 PORT="${BERRY_PORT:-8787}"
+SEED="${BERRY_SEED:-$PWD/seed}"
 if [[ "$FRESH" == 1 ]]; then
   rm -rf "$DIR"
   echo "fresh: erased ${DIR}"
@@ -33,6 +34,16 @@ export LOG="${LOG:-info}" # development runs loud; the caller's LOG still wins
 
 # the layer rules are the architecture: a dev stack refuses to start over a breach
 npx tsx scripts/arch-check.ts
+
+# THE IMAGE: the machine starts from a closure, or from the bare genesis — and
+# knows no directory. The dev stack is the bootloader: when a seed stands, it
+# folds it into a bundle with the shell utility (outside the machine) and
+# hands the machine the file; nothing of the seed is copied into ${DIR}.
+IMAGE=""
+if [[ -d "$SEED" ]]; then
+  IMAGE="$(mktemp -t berry-image.XXXXXX)"
+  npx tsx scripts/bundle.ts fold "$SEED" --out "$IMAGE"
+fi
 
 # A previous run that died without cleanup may still hold the port — but
 # only this repo's own processes are fair game: a stranger is named and
@@ -75,13 +86,14 @@ cleanup() {
   done
   for p in $pids; do kill_tree "$p" KILL; done
   wait 2>/dev/null || true
+  [[ -n "$IMAGE" ]] && rm -f "$IMAGE"
   # LAST, once every child is gone: hand the terminal back sane — a child
   # dying mid-raw-mode leaves the shell echoing arrows as ^[[A
   if [[ -t 0 ]]; then stty sane 2>/dev/null || true; fi
 }
 trap cleanup EXIT INT TERM HUP
 
-BERRY_DIR="$DIR" npx tsx main.ts &
+BERRY_DIR="$DIR" BERRY_IMAGE="$IMAGE" npx tsx main.ts &
 if [[ "$WEB" != off ]]; then
   # Expo's stdin is DETACHED: with a TTY it flips the terminal into raw
   # mode and a killed child never restores it. The app is driven from the

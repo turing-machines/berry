@@ -12,6 +12,6 @@ Follow these steps when asked to research a topic.
    a gap with recollection — name the gap instead.
 4. End with the links you actually used, one per line.
 5. Deliver by reference, never by copy: `store` the full report as one
-   record, then close with a SHORT summary that cites it by the handle
+   record, then close with a SHORT summary that cites it by the address
    the store answered — "full report: #…" — and the key findings in a
    few lines. The record outlives your window; whoever asked loads it.

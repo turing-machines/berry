@@ -33,16 +33,19 @@ const TIMEOUT_MS = 240_000
 const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
 
 /** The dialect table: everything one protocol writes differently from
- * another — the default endpoint and this endpoint's own output-cap word
- * (a provider's noise — a think wrapper leaked into content — dies at the
- * stream fold, the one reader of the raw text, for every row). One row
- * per catalog protocol; a second statement of any difference would let
- * the models drift. */
-const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string }> }> = {
+ * another — the default endpoint, this endpoint's own output-cap word, and
+ * a router's routing word: the key under which a catalog entry's pinned
+ * upstream hosts ride (`provider: { order, allow_fallbacks: false }` — the
+ * hosts in order and no other; an endpoint that is its own host has no
+ * such word). A provider's noise — a think wrapper leaked into content —
+ * dies at the stream fold, the one reader of the raw text, for every row.
+ * One row per catalog protocol; a second statement of any difference would
+ * let the models drift. */
+const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; routing?: string }> }> = {
   // this endpoint caps output with max_completion_tokens; a baseUrl models
   // any OpenAI-compatible server (vLLM, ollama) on the same row
   openai: { cap: "max_completion_tokens" },
-  openrouter: { baseUrl: "https://openrouter.ai/api/v1", cap: "max_tokens" },
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", cap: "max_tokens", routing: "provider" },
 }
 
 export type ChatModelOptions = Readonly<{
@@ -53,6 +56,9 @@ export type ChatModelOptions = Readonly<{
   baseUrl?: string
   maxOutput?: number
   temperature?: number
+  /** The hosts a router runs this model on, in order — none other (the
+   * catalog's pin; model/catalog.ts says what it was bought with). */
+  upstream?: readonly string[]
   /** The transient's watch (model/model.ts): hears the pass as it forms;
    * unwired, the pass still streams and the fold still assembles. */
   listener?: Listener
@@ -94,6 +100,7 @@ export class ChatModel implements Model {
       ...(tools.length === 0 ? {} : { tools }),
       ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
       ...(options.maxOutput === undefined ? {} : { [dialect.cap]: options.maxOutput }),
+      ...(options.upstream === undefined || dialect.routing === undefined ? {} : { [dialect.routing]: { order: [...options.upstream], allow_fallbacks: false } }),
     }
     const started = Date.now()
     options.listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens

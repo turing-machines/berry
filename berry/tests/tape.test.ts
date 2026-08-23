@@ -4,21 +4,41 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
-import { addressOf, canonicalBytes } from "../tape/hash.ts"
+import { hashOf, canonicalBytes } from "../tape/hash.ts"
 import type { Draft } from "../tape/block.ts"
 import { callsOf, decodeBlock, draftOf, encodeDraft, idOf, leavesOf, resultOf } from "../tape/block.ts"
 import type { Tape } from "../tape/tape.ts"
 import { TapeError, openTape, verifyRead } from "../tape/tape.ts"
 import { closureOf, meet, range, reach, tips } from "../tape/closure.ts"
+import type { BlobStore } from "../tape/blob-store.ts"
 import { LEAF_BYTES, concatBytes, descriptorOf, payloadOf } from "../tape/blob-store.ts"
-import { decodeBundle, encodeBundle, openBundle } from "../tape/bundle.ts"
+import { bundleOf, openBundle } from "../tape/bundle.ts"
 import { WatchableTape } from "../tape/watch.ts"
 import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
 import { FileBlobStore, FileMedium } from "../adapters/file-storage.ts"
 
+/** Test-side conveniences over the one streaming form: a stream drained to bytes, bytes offered as a stream, a bundle read back whole. */
+const drained = async (chunks: AsyncIterable<Uint8Array>): Promise<Uint8Array> => {
+  const held: Uint8Array[] = []
+  for await (const chunk of chunks) held.push(chunk)
+  return concatBytes(held)
+}
+const offered = (bytes: Uint8Array): AsyncIterable<Uint8Array> =>
+  (async function* () {
+    yield bytes
+  })()
+const encodeBundle = (records: readonly Draft[], blobs?: Pick<BlobStore, "has" | "read">): Promise<Uint8Array> => drained(bundleOf(records, blobs))
+const decodeBundle = async (bytes: Uint8Array): Promise<Readonly<{ records: readonly Draft[]; leaves: Readonly<{ [leaf: string]: Uint8Array }> }>> => {
+  const bundle = await openBundle(offered(bytes), 1_000_000)
+  const leaves: { [leaf: string]: Uint8Array } = {}
+  for await (const leaf of bundle.leaves()) leaves[leaf.leaf as string] = await drained(leaf.bytes)
+  return { records: bundle.records, leaves }
+}
+
+
 /**
  * The tape's laws, witnessed: M1 the address is the content (idOf before,
- * addressOf after); M2 growth only; M3 every parent stands — record or leaf
+ * hashOf after); M2 growth only; M3 every parent stands — record or leaf
  * — or the append refuses; M4 no enumeration; identical content collapses;
  * a collision witness throws; the tag is mandatory on the records of a
  * computation; leaves are chunk trees with no tombstone; closures walk
@@ -40,7 +60,7 @@ test("M1 — the address is a function of content: idOf before the write equals 
   assert.equal(b, a)
   assert.deepEqual(tape.read(a)?.body, draft.body)
   // the address is the hash of the canonical bytes, nothing else
-  assert.equal(a, addressOf("record", encodeDraft(draft)))
+  assert.equal(a, hashOf("record", encodeDraft(draft)))
 })
 
 test("M3 — an edge points only at what is written: a missing parent refuses the append; a parent that stands admits it; a leaf stands like a record", async () => {
@@ -72,7 +92,7 @@ test("the read law has one gate: forged bytes are never served, in a read or in 
   // a lying medium (raw bytes that do not hash to their address) is the same case
   const lying = new Map<string, Uint8Array>()
   const liar = openTape(
-    { append: (bytes) => { const h = addressOf("record", bytes); if (!lying.has(h)) lying.set(h, bytes); return h }, read: (h) => lying.get(h), has: (h) => lying.has(h) },
+    { append: (bytes) => { const h = hashOf("record", bytes); if (!lying.has(h)) lying.set(h, bytes); return h }, read: (h) => lying.get(h), has: (h) => lying.has(h) },
     new MemoryBlobStore(),
   )
   const again = liar.append(draft)
@@ -86,7 +106,7 @@ test("I2 — domain separation: a leaf and a record are hashed under their own f
   const bytes = encodeDraft(draft)
   const leaf = tape.leaves.write(bytes) // the very bytes of a record, written as a leaf
   assert.notEqual(leaf, idOf(draft)) // two names: the kinds never collide
-  assert.notEqual(addressOf("leaf", bytes), addressOf("record", bytes))
+  assert.notEqual(hashOf("leaf", bytes), hashOf("record", bytes))
   assert.equal(tape.read(leaf), undefined) // the leaf is not a record
   assert.equal(tape.has(idOf(draft)), false) // and the record does not stand until it is appended as one
   assert.throws(() => tape.append(draftOf({ kind: "data", content: [{ kind: "block", block: idOf(draft) }] }, "world")), /does not stand/)
@@ -108,9 +128,9 @@ test("the tag is mandatory on the records of a computation: input/output/result 
   assert.ok(tape.read(id)?.parents.includes(genesis)) // the tag is a parent by the closure law
   // the same record without its tag is not a record
   const untagged = canonicalBytes({ parents: [genesis], body: { kind: "output", completion: { stop: "halt", content: [] }, base: genesis }, provenance: "model" })
-  assert.equal(decodeBlock(addressOf("record", untagged), untagged), undefined)
+  assert.equal(decodeBlock(hashOf("record", untagged), untagged), undefined)
   const malformed = canonicalBytes({ parents: [], body: { kind: "input", content: [], tag: "not-an-address" }, provenance: "world" })
-  assert.equal(decodeBlock(addressOf("record", malformed), malformed), undefined)
+  assert.equal(decodeBlock(hashOf("record", malformed), malformed), undefined)
   // a result pairs with its call and names its computation
   const call = tape.append(draftOf({ kind: "output", completion: { stop: "halt", content: [], call: { tool: "spawn", args: {} } }, tag: genesis, base: genesis }, "model", id))
   const result = resultOf(call, genesis, [{ kind: "text", text: "done" }])

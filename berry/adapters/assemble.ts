@@ -30,5 +30,6 @@ export const assembleModel = (catalog: Catalog, name: string, env: Readonly<{ [k
     ...(listener === undefined ? {} : { listener }),
     ...(entry.maxOutput === undefined ? {} : { maxOutput: entry.maxOutput }),
     ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
+    ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
   })
 }

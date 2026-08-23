@@ -8,9 +8,9 @@ import type { ExceptionPolicy } from "./exceptions.ts"
  * the composition (processor.ts) hands the values in.
  *
  * D2  block limits — limits.ts (constants)
- * D3/D6 handles — prefix table (handles.ts), names are atoms to the executor
+ * D3/D6 addresses — prefix table (addresses.ts), names are atoms to the executor
  * D4  replay from the record only; no seeds
- * D5  window: base cursor + handles (links); oldest-first collapse (the
+ * D5  window: base cursor + addresses (links); oldest-first collapse (the
  *     one truncation, compile.ts); the suffix window is forbidden (T11)
  * D8  one record per step; parents[0] = the previous head; tag mandatory
  * D9  unrecognized output → stop: "trap" + trap-record (step.ts); the

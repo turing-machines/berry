@@ -10,6 +10,11 @@
 # context is the model's window in tokens — the compile's W is set BELOW it
 # (processor/limits.ts), so the window collapses before the vendor refuses;
 # a model without it runs under the policy's default W.
+#
+# upstream pins the hosts a router (openrouter) runs the model on, in order,
+# no fallback beyond the list: one wire id is served by several hosts whose
+# serving stacks differ, and a host whose tool-call parser drops calls on
+# the floor reads as a model that halts mid-task.
 
 providers:
   openai:
@@ -52,6 +57,8 @@ models:
     context: 200000
     provider: openrouter
     wire: minimax/minimax-m3
+    # measured 2026-08-22 on one live window: DeepInfra dropped 4 of 12 tool calls (finish `stop`, the words alone); MiniMax 0 of 16
+    upstream: [MiniMax]
     max_output: 32768
     reads: [text, image, video]
     emits: [text]

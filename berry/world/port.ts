@@ -2,6 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Content, Draft } from "../tape/block.ts"
 import { contentOfBody, draftOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
+import { entriesOf } from "../tape/tree.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Registers } from "../processor/registers.ts"
 import { commit } from "../processor/registers.ts"
@@ -26,26 +27,46 @@ import { timestamped } from "./clock.ts"
  * POWER-ON is the reset vector — one fixed rule, no policy: read the
  * durable root; a root restores its line (the register file off the
  * head, GET along the chain); no root loads the boot block — the genesis
- * the boot image dictates — and makes it the root; a root whose line was
- * born from ANOTHER boot image loads the boot block again (a changed boot
- * disk is a boot, not a resume), the new genesis naming the head of the
- * line that ran before, so that chain stays one load away. The model is
- * never called at power-on: the write is the activation.
+ * the image dictates, or the BARE genesis when no image was given — and
+ * makes it the root; a root whose line was born under ANOTHER image loads
+ * the boot block again (a changed image is a boot, not a resume), the new
+ * genesis naming the head of the line that ran before, so that chain
+ * stays one load away. The model is never called at power-on: the write is
+ * the activation.
  */
 /** THE BOOT BLOCK — the genesis's layout, written and read here alone:
- * the system text (the disk's `system.md`), then the names the line is
- * born holding as block parts — the boot image's root FIRST, and on a
- * rebirth the previous head SECOND. The system text itself explains the
- * handles below it; the port writes no words of its own. */
-export type Boot = Readonly<{ system: string; image: Hash }>
+ * the declaration (the system text), then the names the line is born
+ * holding as block parts — the image's root FIRST when there is one, and
+ * on a rebirth the previous head SECOND. The machine starts from a CLOSURE
+ * when one was given — the image, already on the tape (the tape is the
+ * machine's memory; the closure entered by the import law) — or from the
+ * bare genesis when none was: no image, an empty declaration, the
+ * processor's own words alone. The declaration is what the image's root
+ * names `system.md` (a tree with that entry) — the one boot convention —
+ * and nothing when the root names no such record; the system text itself
+ * explains the addresses below it, the port writes no words of its own. */
+export type Boot = Readonly<{ system: string; image?: Hash }>
+
+/** The name of the declaration at the image's root. */
+export const SYSTEM_FILE = "system.md"
+
+/** The boot block an image dictates: its root's `system.md` as the declaration, the root as the first name. */
+export const bootOf = (read: BlockReader, image?: Hash): Boot => {
+  if (image === undefined) return { system: "" }
+  const root = read(image)
+  const named = root === undefined ? undefined : entriesOf(root.body)?.[SYSTEM_FILE]
+  const declaration = named === undefined ? undefined : read(named)
+  const system = declaration === undefined ? "" : contentOfBody(declaration.body).map((part) => (part.kind === "text" ? part.text : "")).join("")
+  return { system, image }
+}
 
 const genesisOf = (boot: Boot, previous?: Hash): Content => [
   { kind: "text", text: boot.system },
-  { kind: "block", block: boot.image },
+  ...(boot.image === undefined ? [] : [{ kind: "block" as const, block: boot.image }]),
   ...(previous === undefined ? [] : [{ kind: "block" as const, block: previous }]),
 ]
 
-/** The image a line was born from: the first name its genesis holds. */
+/** The image a line was born under: the first name its genesis holds — none for a bare genesis. */
 const imageOfBirth = (read: BlockReader, tag: Hash): Hash | undefined => {
   const genesis = read(tag)
   return genesis === undefined ? undefined : contentOfBody(genesis.body).find((part) => part.kind === "block")?.block
@@ -56,7 +77,7 @@ export type PortDeps = Readonly<{
   processor: Processor
   handlers: Handlers
   budget: number
-  /** the boot block this power-on reads off the mounted disk */
+  /** the boot block this power-on reads: the image's dictate, or the bare genesis */
   boot: Boot
   clock?: Clock
   /** A run that threw past the loop's own handler — a bug, not a step's exception; the composition hears it (the head stands where the ref last saw it). */
@@ -69,7 +90,7 @@ export class Port {
   #running: AbortController | undefined
   #inbox: ((head: Hash) => Draft)[] = []
   #idle: (() => void)[] = []
-  /** how power-on went: a line born from the boot image, restored from the root, or reborn over a changed image */
+  /** how power-on went: a line born (from the image, or bare), restored from the root, or reborn over a changed image */
   readonly boot: "born" | "restored" | "reborn"
 
   constructor(deps: PortDeps) {

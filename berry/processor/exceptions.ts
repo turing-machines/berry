@@ -17,12 +17,12 @@ import type { Registers } from "./registers.ts"
  * one writer per head (D13) makes it unrepresentable.
  */
 export type ExceptionCode =
-  | "context_overflow" // the irreducible window core (system + tools + head) exceeds W — no step
+  | "context_overflow" // the irreducible window core (system + tools + the input answered + head) exceeds W — no step
   // block_too_large (P§6.1) never reaches the code: a block larger than the zipper is read as a zipper — totally, by construction (compile.ts)
   | "output_overflow" // the output was cut at W′ (stop_reason max_tokens)
   | "parse_failure" // the output is not in the grammar (malformed call, args off schema)
   | "unknown_tool" // a call to a tool outside the step's definitions — never executed (a narrowed list refuses the same way)
-  | "invisible_reference" // a handle outside the visible set (Garbage)
+  | "address_not_found" // an address outside the visible set — said literally: the address is not found (Garbage; never looked up on the tape, G3)
   | "name_clash" // the tape's collision witness
   | "parents_missing" // M3 violated by a program error — unrepresentable for own records
   | "halted" // a step requested on a head with a terminal record

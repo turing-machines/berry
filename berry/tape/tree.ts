@@ -1,8 +1,7 @@
 import type { Hash } from "./hash.ts"
-import { isCanonicalAddress, isJsonRecord } from "./hash.ts"
+import { isHash, isJsonRecord } from "./hash.ts"
 import type { Body, Content, Draft } from "./block.ts"
 import { draftOf } from "./block.ts"
-import type { BlockReader } from "./closure.ts"
 
 /**
  * THE TREE — the one convention of a block with NAMED children (git's
@@ -13,8 +12,10 @@ import type { BlockReader } from "./closure.ts"
  * to stand). By the foundation this is a chosen payload grammar — any
  * Merkle functor (Lochbihler–Marić Thm 5) — never an instruction: the
  * window shows a tree as its shallow projection (the names beside the
- * children's handles), and the model reads under it by `load { handle,
- * path }` through `walk`, the one path reader. A directory, the catalog,
+ * children's addresses), and the model reads under it by loading a child's
+ * address — the tape is the memory and the address its one operand; the
+ * names are labels for the reader, never a road (no path, no walk: every
+ * hop is a load). A directory, the catalog,
  * the model's own library, a bundle of results — every producer of
  * "named children" spells this one form, and sorted names over
  * content-named leaves make it canonical: two producers of the same tree
@@ -25,14 +26,14 @@ import type { BlockReader } from "./closure.ts"
  *
  * THE FORM LIVES WITH THE TAPE'S VOCABULARY — beside the bytes descriptor
  * (the other payload grammar): a grammar over records that every organ
- * reads — the processor (load by path), the world (the disk's fold, the
+ * reads — the processor (the window's shallow projection), the world (the image's fold, the
  * import door, checkout, the `tree` word), a monitor to come — and that
  * a second implementation must read, so it belongs to the frozen
  * vocabulary, not to any organ.
  */
 export const TREE = "tree"
 
-/** A child's name: one path segment — never empty, never a dot-walk, never a separator. */
+/** A child's name: one plain segment — never empty, never a dot-walk, never a separator (a name is a label, and a slash in it would read as a road). */
 export const isPlainSegment = (name: string): boolean => name !== "" && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\")
 
 /** The one composer of a tree record. */
@@ -58,24 +59,10 @@ export const entriesOf = (body: Body): Readonly<{ [name: string]: Hash }> | unde
     if (!isJsonRecord(tree)) continue
     const entries: { [name: string]: Hash } = {}
     for (const [name, target] of Object.entries(tree)) {
-      if (!isPlainSegment(name) || !isCanonicalAddress(target) || !typed.has(target)) return undefined
+      if (!isPlainSegment(name) || !isHash(target) || !typed.has(target)) return undefined
       entries[name] = target
     }
     return entries
   }
   return undefined
 }
-
-/** THE WALK: a slash-separated path of names under a root, one tree per
- * segment; a name no tree's entries hold — or a record that is no tree
- * — answers nothing. */
-export const walk = (read: BlockReader, root: Hash, path: string): Hash | undefined => {
-  let at: Hash | undefined = root
-  for (const name of path.split("/").filter((held) => held !== "")) {
-    const block = read(at)
-    at = block === undefined ? undefined : entriesOf(block.body)?.[name]
-    if (at === undefined) return undefined
-  }
-  return at
-}
-

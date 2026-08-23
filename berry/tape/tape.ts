@@ -1,5 +1,5 @@
 import type { Domain, Hash } from "./hash.ts"
-import { addressOf } from "./hash.ts"
+import { hashOf } from "./hash.ts"
 import type { Block, Draft } from "./block.ts"
 import { decodeBlock, encodeDraft } from "./block.ts"
 import type { BlobStore } from "./blob-store.ts"
@@ -10,7 +10,7 @@ import type { BlobStore } from "./blob-store.ts"
  * media beneath it (memory, file — adapters/) hold bytes and know no law.
  *
  * M1  the address is the hash of the record's canonical bytes — the write
- *     RETURNS the address, it is never supplied (idOf before, addressOf
+ *     RETURNS the address, it is never supplied (idOf before, hashOf
  *     after — the same function).
  * M2  the store only grows: there is no overwrite, no delete, no is-free.
  * M3  the insertion discipline: one record per append, and every parent it
@@ -73,7 +73,7 @@ export class TapeError extends Error {
  * reads or compares; the leaf store, which has no port above it, applies
  * it to every leaf it reads. */
 export const verifyRead = (domain: Domain, hash: Hash, bytes: Uint8Array): Uint8Array => {
-  if (addressOf(domain, bytes) !== hash) throw new TapeError("read_law", `tape: bytes no longer hash to ${hash}`)
+  if (hashOf(domain, bytes) !== hash) throw new TapeError("read_law", `tape: bytes no longer hash to ${hash}`)
   return bytes
 }
 
@@ -97,7 +97,7 @@ export const openTape = (medium: Medium, leaves: BlobStore): Tape => {
         if (!has(parent)) throw new TapeError("parents_missing", `tape: an edge points only at what is written — ${parent} does not stand`)
       }
       const bytes = encodeDraft(draft)
-      const hash = addressOf("record", bytes)
+      const hash = hashOf("record", bytes)
       const standing = medium.read(hash)
       if (standing !== undefined) {
         // corruption reads as the read law (wrong bytes are never served);

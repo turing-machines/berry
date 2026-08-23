@@ -8,14 +8,15 @@ import { openTape } from "../tape/tape.ts"
 import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
 import type { Context } from "../processor/compile.ts"
+import { compile } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import type { Handler, Handlers, ToolDefinition } from "../processor/tools.ts"
 import type { RefStore } from "../processor/ref.ts"
-import { handleOf } from "../processor/handles.ts"
+import { addressOf } from "../processor/address.ts"
 import { namesOf } from "../processor/registers.ts"
 import { ProcessorException } from "../processor/exceptions.ts"
 import { LIMITS } from "../processor/limits.ts"
-import { handlesOf } from "../processor/handles.ts"
+import { addressesOf } from "../processor/address.ts"
 import { createProcessor } from "../processor/processor.ts"
 import { treeOf } from "../tape/tree.ts"
 
@@ -26,7 +27,7 @@ import { treeOf } from "../tape/tree.ts"
  * recomputes every window without the oracle (I9); snapshot = name,
  * restore reads it (I10); one accepted sample per step (I11); an
  * unrecognized output is a trap, never a crash (I12, I23); the base is a
- * second name register and old content is reached only by handle (I14,
+ * second name register and old content is reached only by address (I14,
  * I15); a terminal record ends the run (I16); the ref survives a restart
  * (I17); equal logs, equal records (I18); extra blocks never change a run
  * (I21); the closed call is the processor's own mechanism.
@@ -76,7 +77,7 @@ const rig = (table: (context: Context, turn: number) => Completion, tape: Tape =
 const lastUser = (context: Context): string =>
   [...context.messages].reverse().find((m) => m.role === "tool" || m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : b.type === "tool_result" ? b.content : "")).join("") ?? ""
 
-test("I5/I6 — compile is a deterministic projection of the registers' closure: system = the tag block's text, messages = base..head, handles ⊆ closure, names(R) visible, size ≤ W", async () => {
+test("I5/I6 — compile is a deterministic projection of the registers' closure: system = the tag block's text, messages = base..head, addresses ⊆ closure, names(R) visible, size ≤ W", async () => {
   const { processor, tape } = rig((_, turn) => (turn === 1 ? use("working", { tool: "echo", args: { text: "one" } }) : say("done")))
   const genesis = processor.genesis(sys("you are a test machine"))
   const end = await processor.run(genesis, { handlers: { echo }, budget: 5 })
@@ -84,8 +85,8 @@ test("I5/I6 — compile is a deterministic projection of the registers' closure:
   assert.equal(context.system, "you are a test machine")
   assert.deepEqual(context.messages.map((m) => m.role), ["assistant", "tool", "assistant"])
   assert.ok(context.size <= LIMITS.contextWindow)
-  for (const name of namesOf(end)) assert.equal(context.handles.get(handleOf(name)), name)
-  for (const hash of context.handles.values()) assert.ok(tape.has(hash))
+  for (const name of namesOf(end)) assert.equal(context.addresses.get(addressOf(name)), name)
+  for (const hash of context.addresses.values()) assert.ok(tape.has(hash))
   // deterministic: the same registers compile to the same window, byte for byte
   assert.deepEqual(processor.compile(end), context)
 })
@@ -124,10 +125,10 @@ test("I10/I17 — snapshot = the head's name; restore reads the registers from i
   assert.deepEqual(again.restore(ref.value as Hash), end)
 })
 
-test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized output (unknown tool, invisible handle, cut output) is recorded as a trap and answered by a trap-record the executor sees as an error; the run goes on", async () => {
+test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized output (unknown tool, invisible address, cut output) is recorded as a trap and answered by a trap-record the executor sees as an error; the run goes on", async () => {
   const outputs: Completion[] = [
     use("bad tool", { tool: "nope", args: {} }),
-    use("bad handle", { tool: "load", args: { handle: "#000000000000" } }),
+    use("bad address", { tool: "load", args: { address: "#000000000000" } }),
     cut("cut"),
     say("recovered"),
   ]
@@ -137,7 +138,7 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
   const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
   assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
   assert.match((classes[0] as { content: string }).content, /unknown_tool/)
-  assert.match((classes[1] as { content: string }).content, /invisible_reference/)
+  assert.match((classes[1] as { content: string }).content, /address_not_found/)
   assert.match((classes[2] as { content: string }).content, /output_overflow/)
   const head = tape.read(end.head)
   assert.ok(head?.body.kind === "output" && head.body.completion.stop === "halt")
@@ -152,37 +153,37 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
   assert.ok(model.seen[2]!.messages.at(-1)?.blocks[0]?.type === "tool_result") // …paired with the trap-record that answers it
 })
 
-const handleIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64})\]/.exec(text)?.[1]
+const addressIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64})\]/.exec(text)?.[1]
 
-test("I14/I15/I19 — old content is reached only by a visible handle (load expands it into the next window); the base is a second name register: once it moves past a record, that record's references are invisible and a load of them is refused", async () => {
+test("I14/I15/I19 — old content is reached only by a visible address (load expands it into the next window); the base is a second name register: once it moves past a record, that record's references are invisible and a load of them is refused", async () => {
   let secret: Hash = "" as Hash
   const handlers: Handlers = { echo, keep: () => ({ content: [{ kind: "block", block: secret }] }) }
-  const tools: readonly ToolDefinition[] = [...TOOLS, { name: "keep", description: "the world keeps a secret block and answers with its handle", parameters: { type: "object" } }]
+  const tools: readonly ToolDefinition[] = [...TOOLS, { name: "keep", description: "the world keeps a secret block and answers with its address", parameters: { type: "object" } }]
   const refOf = (context: Context): string | undefined => {
-    // the stored block stands in the window as its handle line inside the tool result
+    // the stored block stands in the window as its address line inside the tool result
     const result = context.messages.find((m) => m.role === "tool")
     const text = result?.blocks[0]?.type === "tool_result" ? result.blocks[0].content : ""
     return /(#[0-9a-f]{12,64}) data/.exec(text)?.[1]
   }
-  // scene A: the handle is visible — load expands the block and the executor reads the secret
+  // scene A: the address is visible — load expands the block and the executor reads the secret
   const a = (context: Context, turn: number): Completion =>
-    turn === 1 ? use("keep it", { tool: "keep", args: {} }) : turn === 2 ? use("load it", { tool: "load", args: { handle: refOf(context) ?? "#000000000000" } }) : say(lastUser(context).includes("secret-42") ? "found" : "lost")
+    turn === 1 ? use("keep it", { tool: "keep", args: {} }) : turn === 2 ? use("load it", { tool: "load", args: { address: refOf(context) ?? "#000000000000" } }) : say(lastUser(context).includes("secret-42") ? "found" : "lost")
   const tapeA = openTape(new MemoryMedium(), new MemoryBlobStore())
   secret = tapeA.append(draftOf({ kind: "data", content: [{ kind: "text", text: "secret-42" }] }, "world"))
   const modelA = scripted(a)
   const procA = createProcessor({ tape: tapeA, ref: memoryRef(), model: modelA, tools })
   const endA = await procA.run(procA.genesis(sys("sys")), { handlers, budget: 10 })
   assert.match((tapeA.read(endA.head)!.body as { completion: { content: Content } }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /found/)
-  // scene B: the base moves past the result that showed the handle — the reference leaves the window, and the load is invisible_reference
+  // scene B: the base moves past the result that showed the address — the reference leaves the window, and the load is address_not_found
   const b = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep it", { tool: "keep", args: {} })
     if (turn === 2) {
       const result = context.messages.find((m) => m.role === "tool")
-      const own = result?.blocks[0]?.type === "tool_result" ? handleIn(result.blocks[0].content) : undefined
-      return use("move past it", { tool: "set_base", args: { handle: own ?? "#000000000000" } })
+      const own = result?.blocks[0]?.type === "tool_result" ? addressIn(result.blocks[0].content) : undefined
+      return use("move past it", { tool: "set_base", args: { address: own ?? "#000000000000" } })
     }
-    if (turn === 3) return use("try to load", { tool: "load", args: { handle: remembered ?? "#000000000000" } })
-    return say(lastUser(context).includes("invisible_reference") ? "lost" : "found")
+    if (turn === 3) return use("try to load", { tool: "load", args: { address: remembered ?? "#000000000000" } })
+    return say(lastUser(context).includes("address_not_found") ? "lost" : "found")
   }
   let remembered: string | undefined
   const tapeB = openTape(new MemoryMedium(), new MemoryBlobStore())
@@ -194,11 +195,11 @@ test("I14/I15/I19 — old content is reached only by a visible handle (load expa
   const procB = createProcessor({ tape: tapeB, ref: memoryRef(), model: modelB, tools })
   const genesisB = procB.genesis(sys("sys"))
   const endB = await procB.run(genesisB, { handlers, budget: 10 })
-  assert.ok(remembered) // the handle WAS visible before the base moved
+  assert.ok(remembered) // the address WAS visible before the base moved
   assert.notEqual(endB.base, genesisB.base) // the base moved (the second name register)
   assert.notEqual(endB.head, endB.base) // and records kept growing at the head
   assert.match((tapeB.read(endB.head)!.body as { completion: { content: Content } }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /lost/)
-  assert.ok(!procB.compile(endB).handles.has(remembered as string)) // outside the window: not in the table
+  assert.ok(!procB.compile(endB).addresses.has(remembered as string)) // outside the window: not in the table
 })
 
 test("I16 — a terminal record ends the run: stepping a halted head is refused (halted), never asked of the oracle", async () => {
@@ -254,14 +255,14 @@ test("the closed call is the processor's mechanism: the call record is the child
 })
 
 const toolText = (context: Context): string => [...context.messages].reverse().find((m) => m.role === "tool")?.blocks.map((b) => (b.type === "tool_result" ? b.content : "")).join("") ?? ""
-/** the handle of a block shown by its collapsed line — `[#h data …]`, `[#h bytes …]` — not the message's own */
+/** the address of a block shown by its collapsed line — `[#h data …]`, `[#h bytes …]` — not the message's own */
 const shownIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64}) (?:data|bytes)/.exec(text)?.[1]
 const fromIn = (text: string): number | undefined => {
   const held = /from: (\d+) \}\]/.exec(text)?.[1]
   return held === undefined ? undefined : Number(held)
 }
 
-test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block under the model's hand and answers its handle; a block longer than the zipper reads as slices — each tail names the next `from` — and a long input shows the same way; a textual payload reads off the leaves, a binary one states itself", async () => {
+test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block under the model's hand and answers its address; a block longer than the zipper reads as slices — each tail names the next `from` — and a long input shows the same way; a textual payload reads off the leaves, a binary one states itself", async () => {
   const digits = "0123456789".repeat(10) // 100 chars against a zipper of 40
   let payload: Hash = "" as Hash
   let binary: Hash = "" as Hash
@@ -274,13 +275,13 @@ test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block un
     const last = toolText(context)
     seen.push(last)
     if (turn === 1) return use("store", { tool: "store", args: { text: digits } })
-    if (turn === 2) return use("load it", { tool: "load", args: { handle: shownIn(last) ?? "#000000000000" } })
+    if (turn === 2) return use("load it", { tool: "load", args: { address: shownIn(last) ?? "#000000000000" } })
     const next = fromIn(last)
-    if (turn <= 4 && next !== undefined) return use("read on", { tool: "load", args: { handle: /handle: "(#[0-9a-f]+)"/.exec(last)?.[1] ?? "#000000000000", from: next } })
+    if (turn <= 4 && next !== undefined) return use("read on", { tool: "load", args: { address: /address: "(#[0-9a-f]+)"/.exec(last)?.[1] ?? "#000000000000", from: next } })
     if (turn === 5) return use("keep the payload", { tool: "payload", args: {} })
-    if (turn === 6) return use("read the payload", { tool: "load", args: { handle: shownIn(last) ?? "#000000000000" } })
+    if (turn === 6) return use("read the payload", { tool: "load", args: { address: shownIn(last) ?? "#000000000000" } })
     if (turn === 7) return use("keep the binary", { tool: "binary", args: {} })
-    if (turn === 8) return use("read the binary", { tool: "load", args: { handle: shownIn(last) ?? "#000000000000" } })
+    if (turn === 8) return use("read the binary", { tool: "load", args: { address: shownIn(last) ?? "#000000000000" } })
     return say("done")
   }
   const processor = createProcessor({
@@ -296,10 +297,10 @@ test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block un
   const end = await processor.run({ ...genesis, head: input }, { handlers: { payload: keep(payload), binary: keep(binary) }, budget: 12 })
   const first = processor.replay(end.head)[0]!.context
   const userText = first.messages.find((m) => m.role === "user")!.blocks.map((b) => (b.type === "text" ? b.text : "")).join("")
-  assert.match(userText, /^\[#[0-9a-f]{12}\] x{40} …\[\+50 chars: load \{ handle: "#[0-9a-f]{12}", from: 40 \}\]$/) // the long input is a zipper from 0
-  assert.match(seen[1]!, /\[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 100ch\]$/) // store answered the handle line
-  assert.match(seen[2]!, /\] 0123456789012345678901234567890123456789 …\[\+60 chars: load \{ handle: "#[0-9a-f]{12}", from: 40 \}\]$/)
-  assert.match(seen[3]!, /\] …\(from 40\) 0123456789012345678901234567890123456789 …\[\+20 chars: load \{ handle: "#[0-9a-f]{12}", from: 80 \}\]$/)
+  assert.match(userText, /^\[#[0-9a-f]{12}\] x{40} …\[\+50 chars: load \{ address: "#[0-9a-f]{12}", from: 40 \}\]$/) // the long input is a zipper from 0
+  assert.match(seen[1]!, /\[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 100ch\]$/) // store answered the address line
+  assert.match(seen[2]!, /\] 0123456789012345678901234567890123456789 …\[\+60 chars: load \{ address: "#[0-9a-f]{12}", from: 40 \}\]$/)
+  assert.match(seen[3]!, /\] …\(from 40\) 0123456789012345678901234567890123456789 …\[\+20 chars: load \{ address: "#[0-9a-f]{12}", from: 80 \}\]$/)
   assert.match(seen[4]!, /\] …\(from 80\) 01234567890123456789$/) // the last slice: no tail
   assert.match(seen[6]!, /\] words on the leaves words on the leaves  …\[\+40 chars/) // the payload read off the leaves, zippered too
   assert.match(seen[8]!, /bytes application\/octet-stream 4b\] — a binary payload/)
@@ -311,17 +312,17 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   let widest = 0
   const lastAssistant = (context: Context): string | undefined => {
     const message = [...context.messages].reverse().find((m) => m.role === "assistant")
-    return message === undefined ? undefined : handleIn(message.blocks.map((b) => (b.type === "text" ? b.text : "")).join(""))
+    return message === undefined ? undefined : addressIn(message.blocks.map((b) => (b.type === "text" ? b.text : "")).join(""))
   }
   let first: string | undefined
   const table = (context: Context, turn: number): Completion => {
     widest = Math.max(widest, context.messages.length)
     if (turn === 1) {
-      first = handleIn(lastUser(context)) // the input's handle, read once
-      return use("n=1", { tool: "set_base", args: { handle: first ?? "#000000000000", keep: first ?? "" } })
+      first = addressIn(lastUser(context)) // the input's address, read once
+      return use("n=1", { tool: "set_base", args: { address: first ?? "#000000000000", keep: first ?? "" } })
     }
-    if (turn <= N) return use(`n=${turn}`, { tool: "set_base", args: { handle: lastAssistant(context) ?? "#000000000000", keep: first ?? "" } }) // the pointer rides every step as an edge
-    if (turn === N + 1) return use("look back", { tool: "load", args: { handle: first ?? "#000000000000" } })
+    if (turn <= N) return use(`n=${turn}`, { tool: "set_base", args: { address: lastAssistant(context) ?? "#000000000000", keep: first ?? "" } }) // the pointer rides every step as an edge
+    if (turn === N + 1) return use("look back", { tool: "load", args: { address: first ?? "#000000000000" } })
     return say(lastUser(context).includes("start") ? "reached" : "lost")
   }
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
@@ -334,18 +335,18 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })
 
-test("a visible handle the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; a handle-shaped token naming nothing is prose", async () => {
-  let remembered: string | undefined // the stored record's handle, as the store's pair showed it
-  let pair: string | undefined // the pair's own handle — the base moves here: the introducing message leaves the window, the citing output stays
+test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; an address-shaped token naming nothing is prose", async () => {
+  let remembered: string | undefined // the stored record's address, as the store's pair showed it
+  let pair: string | undefined // the pair's own address — the base moves here: the introducing message leaves the window, the citing output stays
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep", { tool: "store", args: { text: "the report" } })
     if (turn === 2) {
       remembered = shownIn(toolText(context))
-      pair = handleIn(toolText(context))
+      pair = addressIn(toolText(context))
       return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe is just prose)`)
     }
-    if (turn === 3) return use("forget the stretch", { tool: "set_base", args: { handle: pair ?? "#000000000000" } })
-    if (turn === 4) return use("read it back", { tool: "load", args: { handle: remembered ?? "#000000000000" } })
+    if (turn === 3) return use("forget the stretch", { tool: "set_base", args: { address: pair ?? "#000000000000" } })
+    if (turn === 4) return use("read it back", { tool: "load", args: { address: remembered ?? "#000000000000" } })
     return say(lastUser(context).includes("the report") ? "kept" : "lost")
   }
   const { processor, tape } = rig(table)
@@ -353,7 +354,7 @@ test("a visible handle the executor WRITES in its words is a designation: the na
   const first = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
   const cited = await processor.run({ ...genesis, head: first }, { handlers: {}, budget: 12 }) // the run halts at the citing words
   const citing = tape.read(cited.head)!
-  assert.ok(citing.body.kind === "output" && citing.body.completion.content.some((part) => part.kind === "block")) // the written handle rides as a block part…
+  assert.ok(citing.body.kind === "output" && citing.body.completion.content.some((part) => part.kind === "block")) // the written address rides as a block part…
   const stored = citing.parents.map((p) => tape.read(p)).find((b) => b?.body.kind === "data" && b.id !== genesis.tag)
   assert.ok(stored?.body.kind === "data" && stored.body.content[0]?.kind === "text" && stored.body.content[0].text === "the report") // …and the named record is a parent; the prose token is not
   assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report — nothing for #deadbeefcafe
@@ -363,47 +364,47 @@ test("a visible handle the executor WRITES in its words is a designation: the na
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept" }) // …and the report stayed one load away
 })
 
-test("a handle written INSIDE an operand is a designation too — a stored note's text, a child's system: the output carries the edge, the stored note carries the named record as a parent (a tree with prose), so once the base moved past the words a load of the note brings its names back into view; and the child of a call whose system writes a handle can load it", async () => {
-  let report: string | undefined // the stored report's handle, as its pair showed it
+test("an address written INSIDE an operand is a designation too — a stored note's text, a child's system: the output carries the edge, the stored note carries the named record as a parent (a tree with prose), so once the base moved past the words a load of the note brings its names back into view; and the child of a call whose system writes an address can load it", async () => {
+  let report: string | undefined // the stored report's address, as its pair showed it
   let notePair: string | undefined // the note's pair — the base moves here: the words that wrote the note leave the window
   const table = (context: Context, turn: number): Completion => {
     if (context.system.startsWith("child")) {
-      const handed = /(#[0-9a-f]{12,64})/.exec(context.system)?.[1] // the handle the parent wrote into the system text
-      return toolText(context) === "" ? use("read what I was handed", { tool: "load", args: { handle: handed ?? "#000000000000" } }) : say(toolText(context).includes("the report") ? "child read it" : "child lost it")
+      const handed = /(#[0-9a-f]{12,64})/.exec(context.system)?.[1] // the address the parent wrote into the system text
+      return toolText(context) === "" ? use("read what I was handed", { tool: "load", args: { address: handed ?? "#000000000000" } }) : say(toolText(context).includes("the report") ? "child read it" : "child lost it")
     }
     if (turn === 1) return use("keep", { tool: "store", args: { text: "the report" } })
     if (turn === 2) {
       report = shownIn(toolText(context))
-      return use("note the state", { tool: "store", args: { text: `state: report ${report ?? "#000000000000"} done` } }) // the handle written inside the operand
+      return use("note the state", { tool: "store", args: { text: `state: report ${report ?? "#000000000000"} done` } }) // the address written inside the operand
     }
     if (turn === 3) {
-      notePair = handleIn(toolText(context))
-      return use("forget the stretch", { tool: "set_base", args: { handle: notePair ?? "#000000000000" } })
+      notePair = addressIn(toolText(context))
+      return use("forget the stretch", { tool: "set_base", args: { address: notePair ?? "#000000000000" } })
     }
-    if (turn === 4) return use("try the report directly", { tool: "load", args: { handle: report ?? "#000000000000" } }) // two hops behind the base: out of view
-    if (turn === 5) return use("read the note", { tool: "load", args: { handle: notePair ?? "#000000000000" } }) // the pair is a pointer to the note; the note's names come into view
-    if (turn === 6) return use("the report again", { tool: "load", args: { handle: report ?? "#000000000000" } })
+    if (turn === 4) return use("try the report directly", { tool: "load", args: { address: report ?? "#000000000000" } }) // two hops behind the base: out of view
+    if (turn === 5) return use("read the note", { tool: "load", args: { address: notePair ?? "#000000000000" } }) // the pair is a pointer to the note; the note's names come into view
+    if (turn === 6) return use("the report again", { tool: "load", args: { address: report ?? "#000000000000" } })
     if (turn === 7) return use(toolText(context).includes("the report") ? "kept" : "lost", { tool: "call", args: { system: `child — read ${report ?? "#000000000000"} and say what it holds` } })
     return say(lastUser(context).includes("child read it") ? "kept by both" : "lost")
   }
   const { processor, tape, model } = rig(table)
   const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 16 })
   const records = processor.replay(end.head).map((r) => tape.read(r.record)!)
-  const reportHash = model.seen[1]!.handles.get(report as string) as Hash
+  const reportHash = model.seen[1]!.addresses.get(report as string) as Hash
   // the turn-2 output designated the report through the store's text: an edge of the record
   const noting = records[1]!
   assert.ok(noting.body.kind === "output" && noting.parents.includes(reportHash))
   // the stored note carries the report as a block part — its parent — beside the words: a tree with prose
-  const pair = tape.read(model.seen[2]!.handles.get(notePair as string) as Hash)!
+  const pair = tape.read(model.seen[2]!.addresses.get(notePair as string) as Hash)!
   assert.ok(pair.body.kind === "result" && pair.body.content[0]?.kind === "block")
   const note = tape.read((pair.body.content[0] as { block: Hash }).block)!
   assert.ok(note.body.kind === "data" && note.body.content.length === 2 && note.body.content[0]?.kind === "text" && note.body.content[0].text.startsWith("state:"))
   assert.deepEqual(note.body.content[1], { kind: "block", block: reportHash })
   assert.ok(note.parents.includes(reportHash))
-  assert.match(lastUser(model.seen[4] as Context), /invisible_reference/) // turn 4: the report stood two hops behind the base
-  assert.match(toolText(model.seen[5] as Context), /state: report #[0-9a-f]{12} done/) // turn 5: the note read back, its handle live
+  assert.match(lastUser(model.seen[4] as Context), /address_not_found/) // turn 4: the report stood two hops behind the base
+  assert.match(toolText(model.seen[5] as Context), /state: report #[0-9a-f]{12} done/) // turn 5: the note read back, its address live
   assert.match(toolText(model.seen[6] as Context), /the report/) // turn 6: the report one load away again
-  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept by both" }) // and the child read it through the system's handle
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept by both" }) // and the child read it through the system's address
 })
 
 test("D17 — a closed call narrows the child's permissions: `call { system, tools }` hands the child a subset of the caller's list (its window declares only those; a word outside is unknown_tool), a list that is not a subset is refused, and a call with no list inherits", async () => {
@@ -439,12 +440,12 @@ test("the projection of a loaded record shows the names behind it: `parents:` li
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return say("one")
     if (turn === 2) {
-      first = handleIn(lastUser(context)) // the input's handle — the second input, whose parents[0] is the first output
-      return use("look back", { tool: "load", args: { handle: first ?? "#000000000000" } })
+      first = addressIn(lastUser(context)) // the input's address — the second input, whose parents[0] is the first output
+      return use("look back", { tool: "load", args: { address: first ?? "#000000000000" } })
     }
     if (turn === 3) {
       const behind = /parents: (#[0-9a-f]{12})/.exec(toolText(context))?.[1] // the loaded input's parents[0]: the first output
-      return use("and further back", { tool: "load", args: { handle: behind ?? "#000000000000" } })
+      return use("and further back", { tool: "load", args: { address: behind ?? "#000000000000" } })
     }
     return say(toolText(context).includes("] one") ? "reached" : "lost")
   }
@@ -488,7 +489,7 @@ test("I23 — the exceptions the model never sees end the run as a watchdog reco
   assert.equal(processor.deps.tape, tape)
 })
 
-test("D5 — the window collapses the oldest messages to their handle lines until it fits; the head's message never collapses; handles stay visible through the collapse", async () => {
+test("D5 — the window collapses the oldest messages to their address lines until it fits; the head's message never collapses; addresses stay visible through the collapse", async () => {
   const long = "x".repeat(400)
   const table = (_: Context, turn: number): Completion => (turn <= 3 ? use(long, { tool: "echo", args: { text: long } }) : say("fin"))
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
@@ -500,17 +501,17 @@ test("D5 — the window collapses the oldest messages to their handle lines unti
   assert.equal(model.calls, 4) // every step was taken: the window always fit after the collapse
   assert.ok(last.size <= 6000)
   const collapsed = last.messages.filter((m) => m.blocks.length === 1 && m.blocks[0]?.type === "text" && /^\[#[0-9a-f]{12} (output|result)/.test(m.blocks[0].text))
-  assert.ok(collapsed.length > 0) // the oldest stand as handle lines
+  assert.ok(collapsed.length > 0) // the oldest stand as address lines
   const head = last.messages.at(-1)!
   assert.ok(!(head.blocks[0]?.type === "text" && /^\[#[0-9a-f]{12} (output|result)/.test(head.blocks[0].text))) // the head's message stands whole
-  for (const m of last.messages) for (const b of m.blocks) if (b.type === "text") for (const h of b.text.matchAll(/#[0-9a-f]{12}/g)) assert.ok(last.handles.has(h[0]), `${h[0]} rendered but not visible`)
+  for (const m of last.messages) for (const b of m.blocks) if (b.type === "text") for (const h of b.text.matchAll(/#[0-9a-f]{12}/g)) assert.ok(last.addresses.has(h[0]), `${h[0]} rendered but not visible`)
   assert.ok(tape.read(end.head)?.body.kind === "output")
 })
 
-test("D6 — the handle table: a clash of twelve-hex prefixes falls back to the full digest for the later name; the table is injective on the visible set", () => {
+test("D6 — the address table: a clash of twelve-hex prefixes falls back to the full digest for the later name; the table is injective on the visible set", () => {
   const a = `sha256:${"ab".repeat(6)}${"0".repeat(52)}` as Hash
   const b = `sha256:${"ab".repeat(6)}${"1".repeat(52)}` as Hash
-  const table = handlesOf([a, b])
+  const table = addressesOf([a, b])
   assert.equal(table.get(`#${"ab".repeat(6)}`), a)
   assert.equal(table.get(`#${"ab".repeat(6)}${"1".repeat(52)}`), b)
   assert.equal(new Set(table.values()).size, 2)
@@ -522,11 +523,11 @@ test("the base is a cursor into the chain: set_base on a stored value or a tree 
     if (turn === 1) return use("keep", { tool: "store", args: { text: "a value" } })
     if (turn === 2) {
       stored = shownIn(toolText(context))
-      return use(`I keep ${stored} in mind`, { tool: "set_base", args: { handle: stored ?? "#000000000000" } }) // a stored value is no cursor
+      return use(`I keep ${stored} in mind`, { tool: "set_base", args: { address: stored ?? "#000000000000" } }) // a stored value is no cursor
     }
     if (turn === 3) {
       const answering = context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
-      return use("move on", { tool: "set_base", args: { handle: handleIn(answering) ?? "#000000000000" } }) // the input I am answering
+      return use("move on", { tool: "set_base", args: { address: addressIn(answering) ?? "#000000000000" } }) // the input I am answering
     }
     return say("done")
   }
@@ -544,6 +545,47 @@ test("the base is a cursor into the chain: set_base on a stored value or a tree 
   assert.doesNotMatch((shown.blocks[0] as { text: string }).text, /\[#[0-9a-f]{12} data/) // no collapsed line for the designated name
 })
 
+test("THE ARGUMENT STANDS — the input the run answers heads the window wherever the base stands: once the base moves past it (even with empty words, the live failure) it is the first message, the settled stretch is gone, it never collapses, and a second run's input replaces it; a child under a frame sees its system, never the caller's input", async () => {
+  const firstUser = (context: Context): string => context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
+  const table = (context: Context, turn: number): Completion => {
+    if (context.system === "child") return say(firstUser(context) === "" ? "no input in sight" : `saw: ${firstUser(context)}`)
+    if (turn === 1) return use("working", { tool: "echo", args: { text: "one" } })
+    if (turn === 2) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // mute move past the input
+    if (turn === 3) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // and again: the argument is pinned, not carried
+    if (turn === 4) return use("", { tool: "call", args: { system: "child" } })
+    if (turn === 6) return say(firstUser(context).includes("find the agents") ? "kept" : "lost")
+    // the second run: its own input is the argument now
+    return say(firstUser(context).includes("and the frameworks") && !firstUser(context).includes("find the agents") ? "second" : "stale")
+  }
+  const { processor, tape, model } = rig(table)
+  const genesis = processor.genesis(sys("top"))
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "find the agents" }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: { echo }, budget: 10 })
+  assert.match((tape.read(end.head)!.body as { completion: Completion }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /kept/)
+  // the window after the first mute move: the input first, then the move and its answer — the echo turn and its result are gone
+  const moved = model.seen[2] as Context
+  assert.deepEqual(moved.messages.map((m) => m.role), ["user", "assistant", "tool"])
+  assert.match(firstUser(moved), new RegExp(`^\\[${addressOf(input)}\\] find the agents`))
+  assert.equal(moved.addresses.get(addressOf(input)), input) // the argument is visible: loadable, a lawful base
+  // after the second move the same: one input, pinned, before the two records since the base
+  assert.deepEqual((model.seen[3] as Context).messages.map((m) => m.role), ["user", "assistant", "tool"])
+  // the child saw its system and no input
+  assert.match(lastUser(model.seen[5] as Context), /no input in sight/)
+  // the argument never collapses: a window one character too small collapses the oldest message AFTER the input — the input stands whole
+  const whole = processor.compile(end)
+  const tight = compile({ read: tape.read, leaves: tape.leaves }, end, whole.tools, { ...LIMITS, contextWindow: whole.size - 1 })
+  assert.ok(tight.size < whole.size)
+  assert.match(firstUser(tight), /find the agents/)
+  assert.equal(tight.messages[1]?.blocks.length, 1) // the move's record collapsed to its address line: its tool_use is gone
+  assert.equal(whole.messages[1]?.blocks.length, 2)
+  // a second run answers a second input: that one heads the window, the first is gone from it (reachable by address)
+  const second = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "and the frameworks" }], tag: genesis.tag }, "world", end.head))
+  const end2 = await processor.run({ ...end, head: second }, { handlers: { echo }, budget: 3 })
+  assert.match((tape.read(end2.head)!.body as { completion: Completion }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /second/)
+  // replay recompiles the same windows
+  assert.deepEqual(processor.replay(end2.head).map((r) => r.context.messages.map((m) => m.role)), model.seen.map((c) => c.messages.map((m) => m.role)))
+})
+
 test("an empty turn is a trap, never a silent stop: a halt with no words and no call is answered by a trap-record the model sees, and the run goes on; a halt with words ends it", async () => {
   const { processor, model, tape } = rig((_, turn) => (turn === 1 ? { stop: "halt", content: [] } : turn === 2 ? { stop: "halt", content: [{ kind: "text", text: "   " }] } : say("here I am")))
   const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 6 })
@@ -553,12 +595,12 @@ test("an empty turn is a trap, never a silent stop: a halt with no words and no 
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "here I am" })
 })
 
-test("a pair that names one record is a pointer to it: a load of the store's pair reads the stored words, a load of the tree's pair with a path walks the tree; a result with words reads as itself", async () => {
+test("a pair that names one record is a pointer to it: a load of the store's pair reads the stored words, a load of the tree's pair reads the tree — its names beside their addresses, each a child to load; a result with words reads as itself", async () => {
   let pair: string | undefined
   let treePair: string | undefined
   const handlers: Handlers = {
-    tree: ({ args, handles }) => {
-      const entries = Object.fromEntries(Object.entries((args as { tree: Record<string, string> }).tree).map(([name, handle]) => [name, handles.get(handle) as Hash]))
+    tree: ({ args, addresses }) => {
+      const entries = Object.fromEntries(Object.entries((args as { tree: Record<string, string> }).tree).map(([name, address]) => [name, addresses.get(address) as Hash]))
       const draft = treeOf(entries)
       return { content: [{ kind: "block", block: idOf(draft) }], appends: [draft] }
     },
@@ -567,32 +609,38 @@ test("a pair that names one record is a pointer to it: a load of the store's pai
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep", { tool: "store", args: { text: "the stored words" } })
     if (turn === 2) {
-      pair = handleIn(toolText(context)) // the PAIR's handle — the column the model saw
-      return use("read the pair", { tool: "load", args: { handle: pair ?? "#000000000000" } })
+      pair = addressIn(toolText(context)) // the PAIR's address — the column the model saw
+      return use("read the pair", { tool: "load", args: { address: pair ?? "#000000000000" } })
     }
     if (turn === 3) return use("shelve", { tool: "tree", args: { tree: { "note.md": shownIn(toolText(context)) ?? pair ?? "#000000000000" } } })
     if (turn === 4) {
-      treePair = handleIn(toolText(context))
-      return use("walk from the pair", { tool: "load", args: { handle: treePair ?? "#000000000000", path: "note.md" } })
+      treePair = addressIn(toolText(context))
+      return use("read the tree behind the pair", { tool: "load", args: { address: treePair ?? "#000000000000" } })
+    }
+    if (turn === 5) {
+      // the tree read as its entries: `note.md` beside the child's address — the child is one load away, by address alone
+      const child = /"note\.md":"(#[0-9a-f]{12,64})"/.exec(toolText(context))?.[1]
+      return use("read the child", { tool: "load", args: { address: child ?? "#000000000000" } })
     }
     return say(toolText(context).includes("the stored words") ? "read" : "lost")
   }
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
   const model = scripted(table)
   const processor = createProcessor({ tape, ref: memoryRef(), model, tools })
-  const end = await processor.run(processor.genesis(sys("sys")), { handlers, budget: 8 })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers, budget: 9 })
   assert.match(toolText(model.seen[2] as Context), /the stored words/) // the pair read as its value
-  assert.match(toolText(model.seen[4] as Context), /the stored words/) // the path walked from the tree behind its pair
+  assert.match(toolText(model.seen[4] as Context), /"note\.md":"#[0-9a-f]{12}/) // the tree behind its pair: names beside addresses
+  assert.match(toolText(model.seen[5] as Context), /the stored words/) // the child, one load away
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "read" })
 })
 
-test("the echo of the column in the words: a bracketed `[#…]` that names nothing visible leaves the record; a bracketed handle that IS visible stays as a citation (and an edge); a name in place of a handle is refused with the teaching words", async () => {
+test("the echo of the column in the words: a bracketed `[#…]` that names nothing visible leaves the record; a bracketed address that IS visible stays as a citation (and an edge); a name in place of an address is refused with the teaching words", async () => {
   let stored: string | undefined
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep", { tool: "store", args: { text: "kept" } })
     if (turn === 2) {
       stored = shownIn(toolText(context))
-      return use(`loading:[#ad4eb29bfb07] see [${stored ?? "#000000000000"}] there [#0123456789ab]`, { tool: "load", args: { handle: "disk" } })
+      return use(`loading:[#ad4eb29bfb07] see [${stored ?? "#000000000000"}] there [#0123456789ab]`, { tool: "load", args: { address: "routines" } })
     }
     return say("done")
   }
@@ -604,6 +652,6 @@ test("the echo of the column in the words: a bracketed `[#…]` that names nothi
   assert.ok(words?.kind === "text")
   assert.equal(words.text, `loading:see [${stored}] there `) // the two echoes left; the visible citation stayed
   assert.ok(cited.body.completion.content.some((part) => part.kind === "block")) // and it is an edge
-  assert.match(lastUser(model.seen[2] as Context), /parse_failure.*must be a handle.*#<12 hex>.*"disk".*disk's handle/)
+  assert.match(lastUser(model.seen[2] as Context), /parse_failure.*must be an address.*#<12 hex>.*"routines".*records you start with/)
 })
 

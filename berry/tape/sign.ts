@@ -1,6 +1,6 @@
 import { createPublicKey, verify } from "node:crypto"
 import type { Hash } from "./hash.ts"
-import { isCanonicalAddress, isJsonRecord } from "./hash.ts"
+import { isHash, isJsonRecord } from "./hash.ts"
 import type { Body, Draft, Provenance } from "./block.ts"
 import { draftOf, recordOfContent } from "./block.ts"
 import { concatBytes } from "./blob-store.ts"
@@ -58,7 +58,7 @@ export const readSignature = (value: unknown): Signature | undefined => {
   const over = value["over"]
   const key = value["key"]
   const sig = value["sig"]
-  if (!isCanonicalAddress(over) || typeof key !== "string" || !isKeyName(key) || typeof sig !== "string" || !SIG.test(sig)) return undefined
+  if (!isHash(over) || typeof key !== "string" || !isKeyName(key) || typeof sig !== "string" || !SIG.test(sig)) return undefined
   return { over, key, sig }
 }
 

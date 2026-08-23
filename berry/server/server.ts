@@ -3,18 +3,19 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import type { Content } from "../tape/block.ts"
-import { contentOfBody, idOf } from "../tape/block.ts"
+import { contentOfBody } from "../tape/block.ts"
 import type { Hash, Json } from "../tape/hash.ts"
-import { isCanonicalAddress, isJsonRecord } from "../tape/hash.ts"
+import { isHash, isJsonRecord } from "../tape/hash.ts"
 import { closureOf } from "../tape/closure.ts"
-import { bundleOf, openBundle } from "../tape/bundle.ts"
-import { LEAF_BYTES, concatBytes, descriptorOf, payloadOf } from "../tape/blob-store.ts"
+import { bundleOf } from "../tape/bundle.ts"
+import { descriptorOf, payloadOf } from "../tape/blob-store.ts"
 import type { WatchableTape } from "../tape/watch.ts"
 import type { Processor } from "../processor/processor.ts"
 import type { Message } from "../processor/compile.ts"
 import { chainOf } from "../processor/replay.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { Port } from "../world/port.ts"
+import { ClosureRefused, importBundle } from "../world/bundle.ts"
 import type { BlobReceipt, ClosureReceipt, Notification, SightPage, TracePage, WireJson, WireStreamEvent, WireBlock } from "./wire.ts"
 import { BUNDLE_TYPE, HEARTBEAT_MS } from "./wire.ts"
 import { logOf } from "../infra/log.ts"
@@ -225,7 +226,7 @@ export const serve = (deps: ServerDeps): Server => {
         if (!Array.isArray(attached)) return fault(res, 400, "send_invalid", 'attachments: [{ block: "sha256:…", name?: "file.ext" }]')
         for (const item of attached) {
           const row = isJsonRecord(item) ? item : {}
-          if (!isCanonicalAddress(row["block"])) return fault(res, 400, "send_invalid", 'attachments: [{ block: "sha256:…", name?: "file.ext" }] — every block canonical')
+          if (!isHash(row["block"])) return fault(res, 400, "send_invalid", 'attachments: [{ block: "sha256:…", name?: "file.ext" }] — every block canonical')
           blocks.push({ address: row["block"], ...(typeof row["name"] === "string" && row["name"] !== "" ? { name: row["name"] } : {}) })
         }
       }
@@ -271,7 +272,7 @@ export const serve = (deps: ServerDeps): Server => {
 
     if (route === "GET /blob") {
       const written = url.searchParams.get("descriptor") ?? ""
-      const block = isCanonicalAddress(written) ? tape.read(written) : undefined
+      const block = isHash(written) ? tape.read(written) : undefined
       if (block === undefined || block.body.kind !== "bytes") return fault(res, 404, "blob_unknown", "GET /blob?descriptor=sha256:… — a committed bytes descriptor names the payload")
       const body = block.body
       // the payload streams out leaf by leaf; a Range answers 206 so a player can seek; an address is a checksum, so every answer is immutable
@@ -290,43 +291,23 @@ export const serve = (deps: ServerDeps): Server => {
     }
 
     if (route === "POST /closure") {
-      // IMPORT = VERIFY ∘ APPEND (I20, forced under the open world): the body is a bundle — record lines verified by
-      // their own addresses at the open (a line is a record only if its address is the hash of the line), leaves verified
-      // by theirs at the write. The door admits the world's STORED VALUES alone — data and bytes records of world
-      // provenance (trace records are the chain's: the step's and the port's); every parent must stand here or travel
-      // earlier in the bundle (M3 at the far end); the whole bundle commits, or nothing does.
-      let bundle: Awaited<ReturnType<typeof openBundle>>
+      // THE BUNDLE IN: the body is a closure's byte form; it enters by the one law (world/bundle.ts — verify ∘ append, whole or nothing)
+      let committed: readonly Hash[]
       try {
-        bundle = await openBundle(req as AsyncIterable<Uint8Array>, JSON_CAP)
+        committed = await importBundle(tape, req as AsyncIterable<Uint8Array>, JSON_CAP)
       } catch (error) {
-        return fault(res, 400, "bundle_undecodable", `${String(error instanceof Error ? error.message : error)} — nothing committed`)
+        if (error instanceof ClosureRefused) return fault(res, 400, error.kind, error.message)
+        throw error
       }
-      for await (const leaf of bundle.leaves()) {
-        if (leaf.size > LEAF_BYTES) return fault(res, 400, "bundle_undecodable", `leaf ${leaf.leaf} claims ${leaf.size} bytes — a leaf is at most ${LEAF_BYTES}; nothing committed`)
-        const pieces: Uint8Array[] = []
-        for await (const piece of leaf.bytes) pieces.push(piece)
-        if (tape.leaves.write(concatBytes(pieces)) !== leaf.leaf) return fault(res, 400, "bundle_undecodable", `leaf ${leaf.leaf} does not hash to its address — nothing committed`)
-      }
-      const traveling = new Set<string>()
-      for (const [at, draft] of bundle.records.entries()) {
-        if ((draft.body.kind !== "data" && draft.body.kind !== "bytes") || draft.provenance !== "world") {
-          return fault(res, 400, "closure_forbidden", `line ${at + 1}: the door admits the world's stored values — data and bytes records of world provenance; a trace record is the chain's own — nothing committed`)
-        }
-        for (const parent of draft.parents) {
-          if (!tape.has(parent) && !traveling.has(parent as string)) return fault(res, 400, "closure_broken", `line ${at + 1} names ${parent}, which neither stands here nor travels earlier in the bundle — nothing committed`)
-        }
-        traveling.add(idOf(draft) as string)
-      }
-      const committed = bundle.records.map((draft) => tape.append(draft) as string)
       log.info("closure_committed", { records: committed.length })
-      answer(res, 201, { committed } satisfies ClosureReceipt)
+      answer(res, 201, { committed: committed as readonly string[] } satisfies ClosureReceipt)
       return
     }
 
     if (route === "GET /closure") {
       // the reach of one committed root as a bundle (tape/bundle.ts): records leaves-before-roots, then the leaves
       const written = url.searchParams.get("root") ?? ""
-      const root = isCanonicalAddress(written) ? tape.read(written) : undefined
+      const root = isHash(written) ? tape.read(written) : undefined
       if (root === undefined) return fault(res, 404, "root_unknown", "GET /closure?root=sha256:… — the root must be a committed record")
       res.writeHead(200, { "content-type": BUNDLE_TYPE, "cache-control": "no-store", "access-control-allow-origin": "*" })
       for await (const chunk of bundleOf(closureOf(tape.read, [root.id]), tape.leaves)) {

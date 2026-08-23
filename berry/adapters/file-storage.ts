@@ -2,7 +2,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, re
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { Hash } from "../tape/hash.ts"
-import { digestOf, addressOf, textOfBytes } from "../tape/hash.ts"
+import { digestOf, hashOf, textOfBytes } from "../tape/hash.ts"
 import type { Medium } from "../tape/tape.ts"
 import { verifyRead } from "../tape/tape.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
@@ -67,7 +67,7 @@ export class FileMedium implements Medium {
       let start = 0
       for (let at = 0; at <= log.length; at += 1) {
         if (at !== log.length && log[at] !== 0x0a) continue
-        if (at > start) this.index(addressOf("record", log.subarray(start, at)), start, at - start)
+        if (at > start) this.index(hashOf("record", log.subarray(start, at)), start, at - start)
         start = at + 1
       }
       this.end = log.length
@@ -82,7 +82,7 @@ export class FileMedium implements Medium {
   append(bytes: Uint8Array): Hash {
     const line = textOfBytes(bytes)
     if (line.includes("\n")) throw new Error("tape: a record is one line")
-    const hash = addressOf("record", bytes)
+    const hash = hashOf("record", bytes)
     if (!this.held.has(hash as string)) {
       writeSync(this.fd, `${line}\n`)
       fsyncSync(this.fd)
@@ -124,7 +124,7 @@ export class FileBlobStore implements BlobStore {
   }
 
   write(bytes: Uint8Array): Hash {
-    const hash = addressOf("leaf", bytes)
+    const hash = hashOf("leaf", bytes)
     const path = this.pathOf(hash)
     if (!existsSync(path)) replaceWhole(this.dir, path, bytes)
     return hash

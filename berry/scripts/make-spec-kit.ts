@@ -10,7 +10,7 @@ import { readerOf } from "../tape/closure.ts"
 import { foldChain } from "../processor/chain.ts"
 import type { Registers } from "../processor/registers.ts"
 import { writeRegister } from "../processor/registers.ts"
-import { canonicalText, addressOf, textOfBytes } from "../tape/hash.ts"
+import { canonicalText, hashOf, textOfBytes } from "../tape/hash.ts"
 import type { Hash, Json } from "../tape/hash.ts"
 import { draftOf, encodeDraft } from "../tape/block.ts"
 
@@ -41,7 +41,7 @@ export const buildKit = async (): Promise<Kit> => {
   await processor.drain()
   port.deliver("queued words") // stays pending: the queue is part of the kit
   // a blob-store descriptor, an unknown kind and junk bytes: inert to the fold
-  const blob = addressOf(new TextEncoder().encode("payload bytes"))
+  const blob = hashOf(new TextEncoder().encode("payload bytes"))
   port.commit([draftOf({ kind: "bytes", blob, mediaType: "text/plain", size: 13 }, "world")])
   tape.append(encodeDraft(draftOf({ kind: "hologram", shimmer: true } as never, "world")))
   tape.append(new TextEncoder().encode("not a record at all"))

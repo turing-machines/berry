@@ -1,13 +1,12 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Call, Content, Draft } from "../tape/block.ts"
 import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
-import { walk } from "../tape/tree.ts"
 import type { Registers } from "./registers.ts"
 import { commit, registersOf } from "./registers.ts"
 import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
-import { isHandle } from "./handles.ts"
+import { isAddress } from "./address.ts"
 import { designatedIn } from "./parse.ts"
 import type { Context } from "./compile.ts"
 import type { Handlers, ToolDefinition } from "./tools.ts"
@@ -54,28 +53,27 @@ export type RunOptions = Readonly<{
 export const LOAD_TOOL: ToolDefinition = {
   name: LOAD,
   description:
-    "Read one record: the handle (#…) written at the start of every message, inside a result, or in a collapsed line expands into your next window, its bytes verified by their own address — a stored payload (a fetched page, a file) reads as its text. A long record shows a slice and ends with where to continue: call again with that `from`. A tree (a record naming children by name) is read by `path` under its handle: `{ handle: <the tree>, path: \"routines/research.md\" }`. Call it when a collapsed or referenced record matters to the answer.",
+    "Read one record by its address — the #<12 hex> written at the start of every message, inside a result, or in a collapsed line: the record expands into your next window, its bytes verified by their own hash; a stored payload (a fetched page, a file) reads as its text; a tree (a record naming other records by name) reads as its names beside their addresses — load a child's address to read it. A long record shows a slice and ends with where to continue: call again with that `from`. Call it when a collapsed or referenced record matters to the answer.",
   parameters: {
     type: "object",
     properties: {
-      handle: { type: "string", description: "the record's handle exactly as written: #<12 hex>" },
+      address: { type: "string", description: "the record's address exactly as written: #<12 hex>" },
       from: { type: "integer", description: "where to continue a long record: the character offset the previous slice's tail named (default 0)" },
-      path: { type: "string", description: "a slash-separated path of names under a tree's handle — reads the record the path names" },
     },
-    required: ["handle"],
+    required: ["address"],
   },
 }
 export const STORE_TOOL: ToolDefinition = {
   name: STORE,
   description:
-    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its handle back. Use it for a value you will want later in full: a plan, a draft, a long passage; name it by handle and `load` it when needed.",
+    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage; name it by address and `load` it when needed.",
   parameters: { type: "object", properties: { text: { type: "string", description: "the words to store" } }, required: ["text"] },
 }
 export const SET_BASE_TOOL: ToolDefinition = {
   name: SET_BASE,
   description:
-    "Move the window's cursor: from the next turn on, the window shows the records from this handle up to the head; everything older leaves the window but stays reachable by handle through load. Call it to drop a finished stretch of work from view.",
-  parameters: { type: "object", properties: { handle: { type: "string", description: "a visible record's handle: #<12 hex>" } }, required: ["handle"] },
+    "Move the window's cursor: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. Call it to drop a finished stretch of work from view.",
+  parameters: { type: "object", properties: { address: { type: "string", description: "a visible record's address: #<12 hex>" } }, required: ["address"] },
 }
 export const CALL_TOOL: ToolDefinition = {
   name: CALL,
@@ -104,11 +102,11 @@ const onChain = (read: Deps["tape"]["read"], head: Hash, name: Hash): boolean =>
 
 /** A PAIR THAT NAMES ONE RECORD IS A POINTER TO IT: the answer of store,
  * tree or load is a result whose content is that one block part (a json
- * of metadata beside at most), and the executor keeps the PAIR's handle —
+ * of metadata beside at most), and the executor keeps the PAIR's address —
  * the column it saw — where it means the value. A load of such a pair
- * reads the record it names (one hop of the harness, as a path is), so
- * `load { handle: <the pair> }` shows the stored words, and `load { handle:
- * <the tree's pair>, path }` walks the tree. Any other result — words, a
+ * reads the record it names (one hop of the harness), so `load { address:
+ * <the pair> }` shows the stored words, and the tree's pair reads as the
+ * tree — its names beside their addresses. Any other result — words, a
  * fact, a fault — is read as itself. */
 const valueOf = (read: Deps["tape"]["read"], name: Hash): Hash => {
   const block = read(name)
@@ -118,13 +116,13 @@ const valueOf = (read: Deps["tape"]["read"], name: Hash): Hash => {
   return named.length === 1 && named[0]?.kind === "block" && parts.every((part) => part.kind !== "text") ? named[0].block : name
 }
 
-/** A handle operand's name: parse admitted the call, so every handle in its
+/** An address operand's name: parse admitted the call, so every address in its
  * operands stands in the table (the one gate of the visible set) — here only
  * the shape is read. */
-const handleArg = (call: Call, key: string, handles: Context["handles"]): Hash => {
+const addressArg = (call: Call, key: string, addresses: Context["addresses"]): Hash => {
   const value = operandOf(call.args, key)
-  if (!isHandle(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be a handle — the #<12 hex> written at the start of a message, inside a result or in a collapsed line; copy it exactly (a name like "${String(value ?? "").slice(0, 24)}" is not one). Your disk's handle stands under your declaration.`)
-  return handles.get(value) as Hash
+  if (!isAddress(value)) throw new ProcessorException("parse_failure", `${call.tool}: ${key} must be an address — the #<12 hex> written at the start of a message, inside a result or in a collapsed line; copy it exactly (a name like "${String(value ?? "").slice(0, 24)}" is not one). The address of the records you start with stands under your declaration.`)
+  return addresses.get(value) as Hash
 }
 
 export const run = async (deps: Deps, start: Registers, options: RunOptions): Promise<Registers> => {
@@ -178,36 +176,29 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           break
         }
         if (call.tool === SET_BASE) {
-          const target = handleArg(call, "handle", result.context.handles)
+          const target = addressArg(call, "address", result.context.addresses)
           // the base is the window's cursor INTO THE CHAIN: a record on the spine behind the head (an input, an output, a
           // result); a stored value or a tree is no cursor — the range base..head would drop nothing
-          if (!onChain(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "handle")} is not a record of your chain — the base is an input, an output or a result you can see; to drop a finished stretch from view, set the base to the last input you are answering`)
+          if (!onChain(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is not a record of your chain — the base is an input, an output or a result you can see; to drop a finished stretch from view, set the base to the last result you received — the input you are answering stays at the top of your window wherever the base stands`)
           move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: target }])), base: target })
           continue
         }
         if (call.tool === LOAD) {
-          const root = valueOf(deps.tape.read, handleArg(call, "handle", result.context.handles)) // a visible name stands: the table holds nothing the tape lacks (M3); a pair reads as its value
-          const path = operandOf(call.args, "path")
-          // a path walks the tape's tree form from the visible root (tape/tree.ts); the name it answers is delivered like
-          // any loaded name — verified by the tape's read — and a path that names nothing is refused
-          const walked = path === undefined ? root : walk(deps.tape.read, root, path)
-          if (walked === undefined) throw new ProcessorException("invisible_reference", `${path} names nothing under ${operandOf(call.args, "handle")}`)
-          const target = valueOf(deps.tape.read, walked) // a path that lands on a pair reads the record the pair names
-
-          const asked = argsOf(call.args)["from"]
-          const from = typeof asked === "number" && asked > 0 ? Math.floor(asked) : 0 // the zipper's focus: the window reads the slice
-          const slice = { ...(from === 0 ? {} : { from }), ...(path === undefined ? {} : { path }) }
-          move(commit(registers, pair([...(Object.keys(slice).length === 0 ? [] : [{ kind: "json" as const, value: slice }]), { kind: "block", block: target }])))
+          // THE TAPE IS THE MEMORY AND THE ADDRESS ITS ONE OPERAND: a visible name stands (the table holds nothing the tape lacks,
+          // M3); a pair reads as its value. The answer is the pair alone — the block part naming the record; the window reads
+          // the record through it, at the `from` the call asked (the call record carries its own operands, the pair names it)
+          const target = valueOf(deps.tape.read, addressArg(call, "address", result.context.addresses))
+          move(commit(registers, pair([{ kind: "block", block: target }])))
           continue
         }
         if (call.tool === STORE) {
-          // APPEND of a data block under the model's hand: the value stands off the chain, the pair names it by handle.
-          // THE NOTE IS A SAVE-POINT: the handles written in the stored text are its designations — typed block parts of
+          // APPEND of a data block under the model's hand: the value stands off the chain, the pair names it by address.
+          // THE NOTE IS A SAVE-POINT: the addresses written in the stored text are its designations — typed block parts of
           // the stored record, its parents by the closure law (a tree with prose) — so a load of the note, however far
           // the base has moved, brings every record it names back into the visible set
           const text = operandOf(call.args, "text")
           if (text === undefined) throw new ProcessorException("parse_failure", "store: text must be a string")
-          const named = designatedIn(text, result.context.handles).map((block): Content[number] => ({ kind: "block", block }))
+          const named = designatedIn(text, result.context.addresses).map((block): Content[number] => ({ kind: "block", block }))
           const stored = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text }, ...named] }, "model"))
           move(commit(registers, pair([{ kind: "block", block: stored }])))
           continue
@@ -217,7 +208,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
         const outcome = await handler({
           read: deps.tape.read,
           registers,
-          handles: result.context.handles,
+          addresses: result.context.addresses,
           args: call.args,
           call: result.record,
           ...(at === 0 ? {} : { at }),

@@ -42,6 +42,10 @@ export type StreamEvent =
   /** The model reasons before speaking: the volume is the one sign of
    * life while no words come — never a record, never page text. */
   | Readonly<{ kind: "reasoning"; chars: number }>
+  /** The model writes a call: the tool's name and the running size of its
+   * arguments — the sign of life after the words and before the record (a
+   * long `store`, a child's `system`); the call itself is the record's. */
+  | Readonly<{ kind: "call"; name: string; chars: number }>
   /** The model's stream closed whole; the record follows on the tape. */
   | Readonly<{ kind: "done" }>
   /** The stream tore or was cut: nothing commits — the transient is withdrawn. */

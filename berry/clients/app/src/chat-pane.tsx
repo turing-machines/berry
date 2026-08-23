@@ -176,17 +176,20 @@ export const ChatPane = ({
           {/* THE TAIL: what the machine is doing now (activity.ts) — the
               ghost of the answer as it forms (the same row as the record it
               will become, drawn pending; the tape notification replaces it,
-              a cut withdraws it), else a spinning chip naming the phase:
-              waiting for the model, thinking, running the trap's tools, a
-              carrier fault and its retry */}
-          {!liveTail ? null : machine.activity.kind === "answer" ? (
+              a cut withdraws it), and under it — or alone — a spinning chip
+              naming the phase, standing as long as the pass is open: waiting
+              for the model, thinking, answering, calling a tool (the call
+              forming after the words), running the trap's tools, a carrier
+              fault and its retry */}
+          {liveTail && machine.activity.kind === "answer" ? (
             <FeedRow
               item={{ kind: "bubble", id: "activity", context: currentKey, side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
               blob={machine.api.payloadUrl}
               descriptors={machine.descriptors}
               onOpen={open}
             />
-          ) : activityLabel(machine.activity, machine.currentModel) !== undefined ? (
+          ) : null}
+          {liveTail && activityLabel(machine.activity, machine.currentModel) !== undefined ? (
             <FeedRow
               item={{
                 kind: "chip",

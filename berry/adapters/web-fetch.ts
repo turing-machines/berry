@@ -63,7 +63,7 @@ const wordsOf = (text: string, mediaType: string): string =>
  * code, never the partition (the workspace is content, writable by programs). */
 export const WEB_FETCH_TOOL: ToolDefinition = {
   "name": "web-fetch",
-  "description": "Fetch one URL with a GET. The result is { url, status, mediaType, size } followed by the page's WORDS (an HTML page with its markup taken off; a long page in slices — load the result with `from` to read on; a very long one gives `head`, its first characters) and the handle of the page's own bytes stored on the tape (load that handle for the raw page). The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
+  "description": "Fetch one URL with a GET. The result is { url, status, mediaType, size } followed by the page's WORDS (an HTML page with its markup taken off; a long page in slices — load the result with `from` to read on; a very long one gives `head`, its first characters) and the address of the page's own bytes stored on the tape (load that address for the raw page). The final url reflects redirects; a non-2xx status is a fact beside its body, never a fault. Use web-search to find pages, web-fetch to read one.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -122,7 +122,7 @@ export const webFetch = (
       size: payload.length,
     }
     if (payload.length === 0) return { content: [{ kind: "json", value: fact }] }
-    // the page's own bytes: the descriptor stands before the pair, named in the pair by handle (a block part)
+    // the page's own bytes: the descriptor stands before the pair, named in the pair by address (a block part)
     const descriptor = await descriptorOf(deps.bytes, [payload], mediaType, "world")
     const named = { kind: "block" as const, block: idOf(descriptor) }
     // the words for the model's eyes: declared text that decodes as UTF-8 (a non-UTF-8 charset reads only as bytes)

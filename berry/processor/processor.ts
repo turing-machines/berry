@@ -41,7 +41,7 @@ export type ProcessorDeps = Readonly<{
 
 export type Processor = Readonly<{
   /** the first block of a computation — the closure it starts from: its system text and the names it is born
-   * holding (block parts, parents by the closure law; the window renders them as handles); it is its own base and tag */
+   * holding (block parts, parents by the closure law; the window renders them as addresses); it is its own base and tag */
   genesis(content: Content): Registers
   step(registers: Registers): Promise<StepResult>
   run(registers: Registers, options: RunOptions): Promise<Registers>

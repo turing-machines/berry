@@ -33,3 +33,24 @@ models:
   assert.deepEqual(limitsOf(undefined), LIMITS)
   assert.throws(() => parseCatalog(`providers:\n  p:\n    protocol: openai\n    auth_env: KEY\nmodels:\n  bad:\n    provider: p\n    wire: x\n    context: many\n`), /finite number/)
 })
+
+test("an entry pins its upstream hosts — parsed in order; refused empty, and refused under a protocol that is its own host", () => {
+  const catalog = parseCatalog(`
+providers:
+  router:
+    protocol: openrouter
+    auth_env: KEY
+models:
+  pinned:
+    provider: router
+    wire: vendor/model
+    upstream: [Vendor, Other]
+  free:
+    provider: router
+    wire: vendor/model
+`)
+  assert.deepEqual(catalog.models.get("pinned")?.upstream, ["Vendor", "Other"])
+  assert.equal(catalog.models.get("free")?.upstream, undefined)
+  assert.throws(() => parseCatalog(`providers:\n  router:\n    protocol: openrouter\n    auth_env: KEY\nmodels:\n  bad:\n    provider: router\n    wire: v\n    upstream: []\n`), /non-empty list of upstream host names/)
+  assert.throws(() => parseCatalog(`providers:\n  direct:\n    protocol: openai\n    auth_env: KEY\nmodels:\n  bad:\n    provider: direct\n    wire: v\n    upstream: [Vendor]\n`), /is its own host/)
+})

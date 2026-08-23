@@ -22,7 +22,7 @@ import { TREE_TOOL, treeStore } from "../world/tree.ts"
  * the symbol and whose child is the rest of the stack (`tree { "1": #rest
  * }` — the chain numeral); push = one `tree`, read/pop = one `load` (the
  * symbol and the rest arrive in one hop), the state and the two tops ride
- * the executor's own words (written handles are edges, so they stay
+ * the executor's own words (written addresses are edges, so they stay
  * visible), and `set_base` each cycle keeps the window a constant size
  * while the tape grows without bound. The machine below increments a
  * binary number in place (scan right to the blank, carry left) — the
@@ -49,18 +49,18 @@ const memoryRef = (): RefStore => {
 }
 
 type Cell = Readonly<{ sym: string; rest: string }>
-const HANDLE = "#[0-9a-f]{12,64}"
+const ADDRESS = "#[0-9a-f]{12,64}"
 /** the executor's own last words — its registers between cycles */
 const ownWords = (context: Context): string => [...context.messages].reverse().find((m) => m.role === "assistant")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
 const lastTool = (context: Context): string => [...context.messages].reverse().find((m) => m.role === "tool")?.blocks.map((b) => (b.type === "tool_result" ? b.content : "")).join("") ?? ""
 /** a loaded cell: `{"tree":{"1":"#rest"}}`; the bottom marker reads as words */
 const cellOf = (text: string): Cell | undefined => {
-  const m = new RegExp(`"tree":\\{"([01B])":"(${HANDLE})"\\}`).exec(text)
+  const m = new RegExp(`"tree":\\{"([01B])":"(${ADDRESS})"\\}`).exec(text)
   if (m) return { sym: m[1] as string, rest: m[2] as string }
   return /\] bottom$/.test(text) ? { sym: "B", rest: "" } : undefined // the bottom: blank under the head, the stack stays empty
 }
-/** a tree pair: the new cell's handle */
-const pushedOf = (text: string): string | undefined => [...text.matchAll(new RegExp(`\\[(${HANDLE}) data`, "g"))].at(-1)?.[1]
+/** a tree pair: the new cell's address */
+const pushedOf = (text: string): string | undefined => [...text.matchAll(new RegExp(`\\[(${ADDRESS}) data`, "g"))].at(-1)?.[1]
 
 /** δ of the binary increment: scanR moves right to the blank; carry moves left, 1→0 on, 0→1 halt, B→1 halt */
 const delta = (q: string, sym: string): Readonly<{ write: string; move: "R" | "L" | "halt"; next: string }> => {
@@ -72,19 +72,19 @@ const delta = (q: string, sym: string): Readonly<{ write: string; move: "R" | "L
 /** THE FINITE TABLE: reads its state off its own words and the last result; issues at most one tree or one load (+ set_base) per turn. */
 const table = (context: Context): Completion => {
   const words = ownWords(context)
-  const m = new RegExp(`q=(\\w+) L=(${HANDLE}) R=(${HANDLE}) phase=(\\w+)`).exec(words)
+  const m = new RegExp(`q=(\\w+) L=(${ADDRESS}) R=(${ADDRESS}) phase=(\\w+)`).exec(words)
   const prev = /^\[(#[0-9a-f]{12,64})\]/.exec(words)?.[1] // the last cycle's record: the base moves here
   const say = (q: string, L: string, R: string, phase: string, ...calls: readonly { tool: string; args: Record<string, unknown> }[]): Completion => {
     const content = [{ kind: "text" as const, text: `q=${q} L=${L} R=${R} phase=${phase}` }]
     const all = calls.map((c) => ({ tool: c.tool, args: c.args as never }))
     return all.length === 0 ? { stop: "halt", content } : all.length === 1 ? { stop: "halt", content, call: all[0]! } : { stop: "halt", content, calls: all }
   }
-  const load = (handle: string) => ({ tool: "load", args: { handle } })
+  const load = (address: string) => ({ tool: "load", args: { address } })
   const push = (sym: string, rest: string) => ({ tool: "tree", args: { tree: { [sym]: rest } } })
-  const rebase = prev === undefined ? [] : [{ tool: "set_base", args: { handle: prev } }]
+  const rebase = prev === undefined ? [] : [{ tool: "set_base", args: { address: prev } }]
   if (m === null) {
     // birth: the bottom and the input's top are the two names the system text holds, in order
-    const named = [...context.system.matchAll(new RegExp(`\\[(${HANDLE}) data`, "g"))].map((held) => held[1] as string)
+    const named = [...context.system.matchAll(new RegExp(`\\[(${ADDRESS}) data`, "g"))].map((held) => held[1] as string)
     const [bottom, start] = named as [string, string]
     return say("scanR", bottom, start, "read", load(start))
   }
@@ -121,12 +121,12 @@ test("I14 — universality: a finite table runs a Turing machine on two chains o
   const end = await processor.run(genesis, { handlers: { tree: treeStore }, budget: 1000 })
   const words = ownWords(processor.compile(end))
   assert.match(words, /q=halt/)
-  // decode the tape from the final words: reverse(left) ++ right, through the very handles the executor wrote
-  const handles = processor.compile(end).handles
-  const [, L, R] = new RegExp(`q=halt L=(${HANDLE}) R=(${HANDLE})`).exec(words) as RegExpExecArray
-  const chainOf = (handle: string): string[] => {
+  // decode the tape from the final words: reverse(left) ++ right, through the very addresses the executor wrote
+  const addresses = processor.compile(end).addresses
+  const [, L, R] = new RegExp(`q=halt L=(${ADDRESS}) R=(${ADDRESS})`).exec(words) as RegExpExecArray
+  const chainOf = (address: string): string[] => {
     const out: string[] = []
-    let at = handles.get(handle as string)
+    let at = addresses.get(address as string)
     while (at !== undefined) {
       const block = tape.read(at)
       const entries = block === undefined ? undefined : entriesOf(block.body)

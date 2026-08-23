@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import type { TracePage, WireBlock } from "../server/wire.ts"
 import { pump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
+import { activityLabel, activityOf, transientOf } from "../clients/app/src/activity.ts"
 import { readUiState } from "../clients/app/src/ui-state.ts"
 
 /**
@@ -123,7 +124,7 @@ test("the return program's input folds into a chip — its return value and json
   assert.deepEqual(items, [{ kind: "chip", id: "in1", context: "base", label: "context returned", exit: "base", busy: true }])
 })
 
-test("the collapsed document folds a guest behind its handle — count, state and mail on the seam, the return folded in", () => {
+test("the collapsed document folds a guest behind its address — count, state and mail on the seam, the return folded in", () => {
   const page = pageOf(
     [
       { id: "in0", parents: [], provenance: "world", body: { kind: "input", content: [{ kind: "text", text: "spawn the worker" }] } },
@@ -157,22 +158,22 @@ test("the collapsed document folds a guest behind its handle — count, state an
     { spawn: "out1", state: "returned", mail: 2 },
   ]
   const document = collapsedFeed(feed, "base", rows, false)
-  // the word, the handle, the base again — the guest's stretch and its
-  // return seam stand folded behind the one handle
+  // the word, the address, the base again — the guest's stretch and its
+  // return seam stand folded behind the one address
   assert.deepEqual(
     document.map((held) => held.kind),
     ["bubble", "chip", "bubble"],
   )
-  const handle = document[1]
-  assert.ok(handle?.kind === "chip")
-  assert.equal(handle.label, "worker · 1 record · returned · mail 2")
-  assert.notEqual(handle.busy, true)
+  const address = document[1]
+  assert.ok(address?.kind === "chip")
+  assert.equal(address.label, "worker · 1 record · returned · mail 2")
+  assert.notEqual(address.busy, true)
   // the guest's own thread: its stretch alone
   assert.deepEqual(
     collapsedFeed(feed, "out1", rows, false).map((held) => held.kind),
     ["bubble"],
   )
-  // a running guest spins on its handle when the machine runs
+  // a running guest spins on its address when the machine runs
   const live = collapsedFeed(feed, "base", [{ spawn: "out1", state: "current", mail: 0 }], true)
   const spinning = live.find((held) => held.kind === "chip")
   assert.ok(spinning?.kind === "chip" && spinning.busy === true)
@@ -362,16 +363,16 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { handle: "#5ebd40dc7de5" } } } } },
-      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { error: "invisible_reference" } }, { kind: "text", text: "invisible_reference: #5ebd40dc7de5 names nothing in the window" }] } },
+      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { address: "#5ebd40dc7de5" } } } } },
+      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { error: "address_not_found" } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }] } },
     ]),
   )
   assert.deepEqual(refusedCall.map((item) => item.kind), ["bubble", "card"])
   const loadCard = refusedCall[1]
-  assert.ok(loadCard?.kind === "card" && loadCard.title === "load" && loadCard.tone === "bad" && /→ .*names nothing/s.test(loadCard.body))
+  assert.ok(loadCard?.kind === "card" && loadCard.title === "load" && loadCard.tone === "bad" && /→ .*address_not_found: #5ebd40dc7de5/s.test(loadCard.body))
 })
 
-test("a pair's block part writes its handle on the card — the name the machine answered a store or a load with, never the thing", () => {
+test("a pair's block part writes its address on the card — the name the machine answered a store or a load with, never the thing", () => {
   const stored = `sha256:${"b".repeat(64)}`
   const items = buildFeed(
     pageOf([
@@ -381,4 +382,23 @@ test("a pair's block part writes its handle on the card — the name the machine
   )
   const card = items[0]
   assert.ok(card?.kind === "card" && card.tone === "ok" && card.body.endsWith(`→ #${"b".repeat(12)}`))
+})
+
+test("the activity hears a call forming: after the words the ghost stands and the chip says `calling <tool> · <chars>`; with no words the call is the phase; a cut withdraws it with the rest", () => {
+  const page = pageOf([])
+  const turn = "sha256:" + "c".repeat(64)
+  let transient = transientOf(undefined, { kind: "start", turn })
+  transient = transientOf(transient, { kind: "delta", turn, text: "now the queue:" })
+  assert.deepEqual(activityOf(page, transient), { kind: "answer", text: "now the queue:" })
+  assert.equal(activityLabel(activityOf(page, transient), "m"), "answering") // the pass is open: a spinning chip under the ghost, always
+  transient = transientOf(transient, { kind: "call", turn, name: "tree", chars: 312 })
+  const answering = activityOf(page, transient)
+  assert.deepEqual(answering, { kind: "answer", text: "now the queue:", call: { name: "tree", chars: 312 } }) // the ghost stands…
+  assert.equal(activityLabel(answering, "m"), "calling tree · 312") // …and the chip names the call forming under it
+  const wordless = transientOf(transientOf(undefined, { kind: "reasoning", turn, chars: 40 }), { kind: "call", turn, name: "store", chars: 1200 })
+  assert.deepEqual(activityOf(page, wordless), { kind: "call", name: "store", chars: 1200 }) // the call after the thought, no words: the call is the phase
+  assert.equal(activityLabel(activityOf(page, wordless), "m"), "calling store · 1200")
+  const cut = transientOf(transient, { kind: "abort", turn })
+  assert.deepEqual(cut, { turn, started: false, text: "", reasoning: 0 }) // the cut withdraws words and call alike, keeps the turn
+  assert.deepEqual(activityOf(page, cut), { kind: "idle" })
 })

@@ -307,7 +307,7 @@ test("the manifest sandbox: an ESM program survives a commonjs workspace manifes
   drop()
 })
 
-test("the environment sandbox: the child sees no machine handle, no provider key", async () => {
+test("the environment sandbox: the child sees no machine address, no provider key", async () => {
   const scrubbed = scrubbedEnv(
     { PATH: process.env["PATH"], BERRY_PORT: "8787", LOG: "debug", OPENAI_API_KEY: "sk-x", KEEP: "yes" },
     ["OPENAI_API_KEY"],

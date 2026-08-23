@@ -35,6 +35,11 @@ export type ModelEntry = Readonly<{
   temperature?: number
   /** the model's context window in tokens — the compile's W is set below it (processor/limits.ts limitsOf) */
   context?: number
+  /** THE UPSTREAM IS NAMED: a router (the openrouter protocol) serves one wire id from several hosts whose serving
+   * stacks differ — measured on minimax/minimax-m3: one host's tool-call parser dropped a third of the model's calls
+   * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
+   * vendor's own host dropped none in 16 — so an entry may pin the hosts it runs on, in order, no fallback beyond. */
+  upstream?: readonly string[]
 }>
 
 export type Catalog = Readonly<{
@@ -52,13 +57,12 @@ const numberOr = (path: string, value: unknown): number | undefined => {
   return value as number
 }
 
-const modalitiesOr = (path: string, value: unknown): readonly string[] | undefined => {
+const wordsOr = (path: string, value: unknown, expected: string): readonly string[] | undefined => {
   if (value === undefined) return undefined
-  if (!Array.isArray(value) || value.length === 0 || value.some((held) => typeof held !== "string" || held === "")) {
-    refuse(path, "a non-empty list of modality words (text, image, …)")
-  }
+  if (!Array.isArray(value) || value.length === 0 || value.some((held) => typeof held !== "string" || held === "")) refuse(path, expected)
   return value as string[]
 }
+const modalitiesOr = (path: string, value: unknown): readonly string[] | undefined => wordsOr(path, value, "a non-empty list of modality words (text, image, …)")
 
 export const parseCatalog = (text: string): Catalog => {
   const root: unknown = parse(text)
@@ -108,6 +112,10 @@ export const parseCatalog = (text: string): Catalog => {
     const maxOutput = numberOr(`models.${name}.max_output`, held["max_output"])
     const temperature = numberOr(`models.${name}.temperature`, held["temperature"])
     const context = numberOr(`models.${name}.context`, held["context"])
+    const upstream = wordsOr(`models.${name}.upstream`, held["upstream"], "a non-empty list of upstream host names, in order of preference")
+    if (upstream !== undefined && (provider as Provider).protocol !== "openrouter") {
+      refuse(`models.${name}.upstream`, "only a router (the openrouter protocol) picks an upstream host — an openai endpoint is its own host")
+    }
     const reads = modalitiesOr(`models.${name}.reads`, held["reads"]) ?? ["text"]
     const emits = modalitiesOr(`models.${name}.emits`, held["emits"]) ?? ["text"]
     models.set(name, {
@@ -118,6 +126,7 @@ export const parseCatalog = (text: string): Catalog => {
       ...(maxOutput === undefined ? {} : { maxOutput }),
       ...(temperature === undefined ? {} : { temperature }),
       ...(context === undefined ? {} : { context }),
+      ...(upstream === undefined ? {} : { upstream }),
     })
   }
 

@@ -11,7 +11,7 @@ import type { Listener } from "../model/model.ts"
  * compiled window (processor/compile.ts) and the chat-completions wire —
  * vendor notations die here and the machine never sees them. The step's
  * tool definitions project as wire tools; a call pairs with its result by
- * the id the compile assigned (the record's handle and the bundle slot),
+ * the id the compile assigned (the record's address and the bundle slot),
  * written in the dialect's own alphabet. Vendor adapters (openai,
  * openrouter) carry this dialect over their own official libraries.
  */
@@ -90,8 +90,8 @@ export const wireMessages = (context: Context): readonly WireMessage[] => {
 export const wireTools = (tools: readonly ToolDefinition[]): readonly Json[] =>
   tools.map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
 
-/** The handle column on the wire: the compile heads every message with its
- * record's handle, `[#<12 hex>] `, and only the machine writes it. The
+/** The address column on the wire: the compile heads every message with its
+ * record's address, `[#<12 hex>] `, and only the machine writes it. The
  * stream fold strips a mimicked leading column from a model's own words
  * before the first delta reaches the watch, so the echo class dies at the
  * one reader of the stream instead of polluting the tape (the measured
@@ -123,7 +123,7 @@ const COLUMNS_AT_START = /^(?:\s+|\[#[0-9a-f]{12}\])+/i
  * it into the content inside a think wrapper (`<think>…</think>`,
  * `<mm:think>…`, a dangling closing tag whose opening half the provider
  * stripped): the wrapper and what it holds are reasoning here too, so
- * neither the watch nor the record ever sees them, and the handle
+ * neither the watch nor the record ever sees them, and the address
  * column is read at the start of the WORDS — after any wrapper. A delta
  * field nobody consumed is counted by name and handed back, so the
  * caller can warn at the end — a silently vanished channel is the same
@@ -250,6 +250,7 @@ export const foldStream = async (
           if (typeof fn["name"] === "string") slot.name += fn["name"]
           if (typeof fn["arguments"] === "string") slot.arguments += fn["arguments"]
           calls.set(index, slot)
+          listener?.({ kind: "call", name: slot.name, chars: slot.arguments.length }) // the call as it forms: its name and the volume of its arguments
         }
       } else if (field === "reasoning" || field === "reasoning_content") {
         if (typeof value === "string") thought(value.length)

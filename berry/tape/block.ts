@@ -1,5 +1,5 @@
 import type { Hash, Json } from "./hash.ts"
-import { canonicalBytes, isCanonicalAddress, isJsonRecord, addressOf, textOfBytes } from "./hash.ts"
+import { canonicalBytes, isHash, isJsonRecord, hashOf, textOfBytes } from "./hash.ts"
 
 /**
  * The record format: three fields, no fourth — `{ parents, body,
@@ -111,7 +111,7 @@ const isContent = (value: Json | undefined): value is Content =>
     if (!isJsonRecord(part)) return false
     if (part["kind"] === "text") return typeof part["text"] === "string"
     if (part["kind"] === "json") return "value" in part
-    if (part["kind"] === "block") return isCanonicalAddress(part["block"])
+    if (part["kind"] === "block") return isHash(part["block"])
     return false
   })
 
@@ -121,19 +121,19 @@ const isCall = (value: Json | undefined): boolean => isJsonRecord(value) && type
 
 const isChunks = (value: Json | undefined): value is readonly Chunk[] =>
   Array.isArray(value) &&
-  value.every((held) => isJsonRecord(held) && isCanonicalAddress(held["leaf"]) && typeof held["size"] === "number" && Number.isInteger(held["size"]) && (held["size"] as number) >= 0)
+  value.every((held) => isJsonRecord(held) && isHash(held["leaf"]) && typeof held["size"] === "number" && Number.isInteger(held["size"]) && (held["size"] as number) >= 0)
 
 /** Known kinds decode totally — a junk record can never crash a fold;
  * unknown kinds pass through inert (forward compatibility). */
 const wellFormed = (body: { [key: string]: Json }): boolean => {
   switch (body["kind"]) {
     case "input":
-      return isContent(body["content"]) && isCanonicalAddress(body["tag"])
+      return isContent(body["content"]) && isHash(body["tag"])
     case "data":
       return isContent(body["content"])
     case "output": {
-      if (!isCanonicalAddress(body["tag"]) || !isCanonicalAddress(body["base"])) return false
-      if (body["frame"] !== undefined && !isCanonicalAddress(body["frame"])) return false
+      if (!isHash(body["tag"]) || !isHash(body["base"])) return false
+      if (body["frame"] !== undefined && !isHash(body["frame"])) return false
       const completion = body["completion"]
       if (!isJsonRecord(completion)) return false
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
@@ -143,7 +143,7 @@ const wellFormed = (body: { [key: string]: Json }): boolean => {
       return calls === undefined || (Array.isArray(calls) && calls.every((held) => isCall(held)))
     }
     case "result":
-      return isCanonicalAddress(body["call"]) && isContent(body["content"]) && (body["at"] === undefined || typeof body["at"] === "number") && isCanonicalAddress(body["tag"])
+      return isHash(body["call"]) && isContent(body["content"]) && (body["at"] === undefined || typeof body["at"] === "number") && isHash(body["tag"])
     case "bytes":
       return typeof body["mediaType"] === "string" && typeof body["size"] === "number" && isChunks(body["chunks"])
     default:
@@ -170,7 +170,7 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   const edges: Hash[] = []
   for (const parent of parents) {
     // a record writes its addresses canonically or it is not a record
-    if (!isCanonicalAddress(parent)) return undefined
+    if (!isHash(parent)) return undefined
     edges.push(parent)
   }
   return {
@@ -284,4 +284,4 @@ export const watchdogOf = (content: Content, provenance: Provenance, registers: 
 /** An address is a function of content alone: a draft's identity assigns
  * before it commits — closures and atomic pairs write themselves ahead of
  * the tape. */
-export const idOf = (draft: Draft): Hash => addressOf("record", encodeDraft(draft))
+export const idOf = (draft: Draft): Hash => hashOf("record", encodeDraft(draft))

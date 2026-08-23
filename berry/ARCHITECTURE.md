@@ -10,9 +10,9 @@ holds nothing but its registers.** A mutable memory makes an agent
 unreproducible after any interruption; a tape whose addresses are checksums
 makes restoration a fold, replay a theorem, and audit a read. The register
 file is the one deliberate exception: it is the processor's own volatile
-state — written at power-on from the disk, re-written by `bind`, lost at
+state — written at power-on from the image (the seed's closure), lost at
 power-off the way silicon loses its registers. Persistence of configuration
-is the disk's concern, never the medium's.
+is the world's concern (the seed outside the machine), never the medium's.
 
 ## 0. Method
 
@@ -32,7 +32,7 @@ needed, use `reach`. The core knows no processes and no heads: those are the
 monitor's words (§13), data over the tape, never atoms of the processor.
 
 Two words carry the hardware split and never substitute: **the machine** is
-the whole — tape, processor, monitor, endpoints, disk — the thing a peer sees as
+the whole — tape, processor, monitor, endpoints — the thing a peer sees as
 one identity; **the processor** is the core alone — the register file, the
 sequencer, the trap dispatch, the write arbiter: the code under `processor/`,
 the part §11 freezes. The machine restarts, idles, federates; the processor
@@ -219,7 +219,7 @@ the audit order. The **registers** are the
 processor's own state — what a cycle is configured by, never a derivation of the
 medium. There is no second carrier of chain state: the tip, the terminal and
 the queue fold out of the tape; there is no persistent carrier of register
-state: power-on writes the file from the disk and `bind` re-writes it.
+state: power-on writes the file from the image.
 
 **Kinematics: the machine does not seek.** Positions do not exist before
 writing (the address is the output of the write), so the chain cannot travel —
@@ -241,9 +241,9 @@ blockchains buy with consensus, the geometry gives.
 | `tip` | the chain's tip — a growth mark, not a cursor (derived, cached) | the step |
 | `system` | the system declaration's address | the compiler; the control registers also answer name resolution — memory-mapped (`bind system` writes the register, so `load system` reads it) |
 | `model` | the compute selection | the composition's model |
-| `base` | visibility cursor — the window is the range `base..tip` (git's own notation; base-and-bounds, the CDC 6600's RA): context begins after this block (§9) | the compiler |
+| `base` | visibility cursor — the window is the input being answered, then the range `base..tip` (git's own notation; base-and-bounds, the CDC 6600's RA): the argument of the run stands first wherever the cursor is, the rest of the context begins after this block (§9) | the compiler |
 | `tools` | the mask: which trap-table entries project; narrows monotonically | enforcement's operand |
-| bindings | name → address; free names and paths (`disk/system.md` resolves its first segment here, then walks tree manifests — late at the root, pinned below; the exact bound word always wins over a walk) | name resolution |
+| bindings | name → address — the v1 register; DIED with the v2 core: the address is the one operand that reaches the tape, no name and no path resolve (a tree reads as its names beside their addresses; every hop is a load) | — |
 
 ```ts
 type Chain = Readonly<{
@@ -279,7 +279,7 @@ otherwise the snapshot lies. Erase every materialization and the chain's facts
 are restored bit-for-bit from the surviving tape; a medium pruned behind the
 watermark (§9) folds to the same facts, because the readers are total
 against the holes. Registers are excluded by declaration: they are volatile,
-and their restoration road is the disk (§7), not the fold.
+and their restoration road is the image (§7), not the fold.
 
 **Advancement law.** A step ends in exactly one outcome; the write arbiter
 decides races — advancement is a compare-and-swap on the chain's tip, and the
@@ -310,8 +310,8 @@ overloaded slot is unrepresentable in the wire.
 registers would have to read every register-writing tool's results
 — the monitor's included — so derivation is walled off, not omitted: the
 tape carries content, the registers carry configuration, and power-on
-writes them from the disk. Persistence of ASSOCIATIONS is never the
-medium's concern: it is the disk's (the operator's names) and the
+writes them from the image. Persistence of ASSOCIATIONS is never the
+medium's concern: it is the world's (the seed, the operator's names) and the
 monitor's (a stored-record convention, the way a process image already
 persists a frame). The values a name points at are eternal on the tape;
 only the pointing is volatile.
@@ -399,15 +399,21 @@ the turn retries smaller, repeated overflows halve again, and an
 irreducible overflow falls to the carrier backoff. The tape keeps
 everything: a load by address reaches behind the cursor.
 
-## 7. Power-On: the Disk into the Registers
+## 7. Power-On: the Image into Memory
 
 **Power-on is a register write, not a record and not an instruction.** The
-disk is persistent storage beside the volatile machine, and the exchange
-between disk and memory rides the one unit of exchange: power-on MOUNTS the
-disk — its partition commits as a closure onto the tape (disk into memory; an
-unchanged disk costs nothing, identical records collapse), then the register
-file writes from its control registers: `system.md` becomes the system declaration, the
-whole partition stands bound to walk. Every power-on writes the
+machine has no disk: its memory is the tape (a Merkle DAG), and the one unit
+of exchange between that memory and the world — in and out — is the CLOSURE,
+its byte form the BUNDLE. The start takes a closure, optionally, and the
+start parameters — nothing else: the machine starts from the closure when
+one was given (the tape takes it in by the import law — the IMAGE; identical
+records collapse, so the same image again costs nothing) and from the BARE
+genesis when none was. Where the closure comes from is the world's business:
+`run dev` folds `seed/` — a directory outside the machine — into a bundle
+with the shell utility and hands the machine the file; nothing of the seed
+is copied into the machine, which knows no directory. Then the register file
+writes from the boot block: what the image's root names `system.md` becomes
+the declaration, the image's root stands beside it as the first address. Every power-on writes the
 registers again, the way firmware loads a processor; the chain, meanwhile,
 continues from the tape — **restart does not exist for the trace**: it
 continues or it is closed. **Closing is the operator's act alone**: the
@@ -580,7 +586,9 @@ after its first event is the carrier's fault whole, never spliced or
 restarted inside the pass), and a configured watch hears it form: the
 start (the request on the wire and no token yet — the pre-flow window,
 the one stretch the tape cannot tell from idle), words as they come, the
-volume of reasoning while no words come, the end, the cut (model/model.ts);
+volume of reasoning while no words come, a call as it forms (the tool's
+name and the volume of its arguments — the sign of life after the words,
+before the record), the end, the cut (model/model.ts);
 the loop's word on a pass that could not run — a carrier backoff, the
 interrupt — rides the same channel (the composition fans the telemetry
 into it). The endpoint forwards it (`GET /stream`, server-sent
@@ -591,7 +599,7 @@ log; the notification wire itself stays data-free. What the tape DOES see
 is never repeated in the transient: the client reads the queue, a trap
 standing under its running handlers (the tip, with the tools it named)
 and the halt off the page, and folds page and transient into ONE activity
-— idle · pending · request · reasoning · answer · trap · fault — that every
+— idle · pending · request · reasoning · answer · call · trap · fault — that every
 gauge draws (the feed's tail, the composer's stop, the status row). No bytes of it ride a
 record: the client's ghost, the model's reasoning and a torn stream leave
 nothing on the tape (research/streaming.md: streaming is one atom, a
@@ -825,7 +833,7 @@ keep its indexed records on the live tier by construction.
 1. **One `:=` onto the medium** — `tape.append`; every derivation is a pure
    function of the tape. (`Tape` has no overwrite method.)
 2. **Erase everything but the tape** — the chain's facts restore bit-for-bit;
-   the registers restore from the disk. (Chain state is a return type; a second
+   the registers restore from the image. (Chain state is a return type; a second
    truth has nowhere to live. Registers are declared volatile.)
 3. **History is never executed** — the model is called only at the tape's tip;
    replay is a theorem. (A completion on the tape is data forever.)
@@ -1106,7 +1114,7 @@ to its context and a glass filters one context's thread the way the
 6600's operator read one control point. The default reading is the
 call tree (NLS's collapse, 1968; the debugger's step-over; the era's
 threads): a guest's whole stretch folds behind the seam that entered
-it — the handle wears the count, the state, the mail and the run's
+it — the address wears the count, the state, the mail and the run's
 spinner — and opens beside the document, because the shell's own law
 holds: contextual content never takes the document away; the flat
 record in tape order stays one toggle from the eye — the fold is
@@ -1220,9 +1228,10 @@ or the program refuses and nothing is swapped — unlawful erasure is
 unconstructible through this road, and the source is never written. The
 old log stands aside whole as cold storage (Atlas's drum beside the
 core); deleting it is the death of a key — a human act behind the watermark.
-The disk needs no pinning to survive: every power-on re-mounts it from
-the filesystem, so its records re-commit for free; what else should
-outlive the cold belongs to the disk or to an explicit pin. The idle seam holds
+The image needs no pinning to survive: every power-on takes it in again
+from the bundle the bootloader hands over, so its records re-commit for
+free; what else should outlive the cold belongs to the world or to an
+explicit pin. The idle seam holds
 more than one program: the return over the federation edge (§8 — a turn
 a peer's message woke, idling unanswered, returns to that peer) looks
 first, the called context's return second; each fire is a commit that

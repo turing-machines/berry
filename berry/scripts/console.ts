@@ -5,8 +5,8 @@ import { flagOf } from "../infra/cli.ts"
 import type { Hash } from "../tape/hash.ts"
 import type { Block } from "../tape/block.ts"
 import { callsOf, contentOfBody } from "../tape/block.ts"
-import { handleOf } from "../processor/handles.ts"
-import { openMachine, optionsOfEnv } from "../machine.ts"
+import { addressOf } from "../processor/address.ts"
+import { bundleFileOf, openMachine, optionsOfEnv } from "../machine.ts"
 
 /**
  * THE CONSOLE — the operator's terminal over one machine: the same
@@ -15,18 +15,19 @@ import { openMachine, optionsOfEnv } from "../machine.ts"
  * commits prints as one line, so what the operator watches IS the log —
  * while the model's words stream to stdout as they form.
  *
- *   tsx scripts/console.ts [--dir DIR] [--seed DIR] [--model NAME] [--budget N]
+ *   tsx scripts/console.ts [--dir DIR] [--image FILE] [--model NAME] [--budget N]
  *
- *   BERRY_DIR, BERRY_SEED, BERRY_MODEL, BERRY_BUDGET, SERPER_API_KEY — as main.ts reads them
+ *   BERRY_DIR, BERRY_IMAGE, BERRY_MODEL, BERRY_BUDGET, SERPER_API_KEY — as main.ts reads them
  */
 
 loadDotEnv(join(import.meta.dirname, "..", "..", ".env"))
 const args = process.argv.slice(2)
-const fromEnv = optionsOfEnv(process.env, join(import.meta.dirname, ".."))
+const { imagePath: envImage, ...fromEnv } = optionsOfEnv(process.env, join(import.meta.dirname, ".."))
+const imagePath = flagOf(args, "--image") ?? envImage
 const options = {
   ...fromEnv,
   dir: flagOf(args, "--dir") ?? fromEnv.dir,
-  seed: flagOf(args, "--seed") ?? fromEnv.seed,
+  ...(imagePath === undefined ? {} : { image: bundleFileOf(imagePath) }),
   modelName: flagOf(args, "--model") ?? fromEnv.modelName,
   budget: Number(flagOf(args, "--budget") ?? fromEnv.budget),
 }
@@ -55,24 +56,24 @@ const { tape, processor, port } = machine
 /** One line per committed record — the console's view of the tape. */
 const lineOf = (block: Block): string => {
   const body = block.body
-  const handle = handleOf(block.id)
+  const address = addressOf(block.id)
   if (body.kind === "output") {
     const calls = callsOf(body.completion)
-    if (calls.length > 0) return `${handle} output → ${calls.map((call) => `${call.tool} ${JSON.stringify(call.args)}`).join(" | ")}`
-    return `${handle} output ${body.completion.stop}`
+    if (calls.length > 0) return `${address} output → ${calls.map((call) => `${call.tool} ${JSON.stringify(call.args)}`).join(" | ")}`
+    return `${address} output ${body.completion.stop}`
   }
-  if (body.kind === "bytes") return `${handle} bytes ${body.mediaType} ${body.size}b`
+  if (body.kind === "bytes") return `${address} bytes ${body.mediaType} ${body.size}b`
   const text = contentOfBody(body)
-    .map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? JSON.stringify(part.value) : handleOf(part.block)))
+    .map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? JSON.stringify(part.value) : addressOf(part.block)))
     .join(" ")
     .replace(/\s+/g, " ")
-  return `${handle} ${body.kind}${text === "" ? "" : ` ${text.length > 160 ? `${text.slice(0, 160)}…` : text}`}`
+  return `${address} ${body.kind}${text === "" ? "" : ` ${text.length > 160 ? `${text.slice(0, 160)}…` : text}`}`
 }
 tape.watch((hash: Hash) => {
   const block = tape.read(hash)
   if (block !== undefined) note(`  ${lineOf(block)}`)
 })
-note(`machine ${handleOf(port.registers.tag)} at ${handleOf(port.registers.head)} (${port.boot}) — disk ${handleOf(machine.disk)}, ${options.modelName}, ${options.dir}`)
+note(`machine ${addressOf(port.registers.tag)} at ${addressOf(port.registers.head)} (${port.boot}) — image ${machine.image === undefined ? "none (bare genesis)" : addressOf(machine.image)}, ${options.modelName}, ${options.dir}`)
 note(`tools: ${processor.deps.tools.map((tool) => tool.name).join(", ")}`)
 
 const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: "> " })

@@ -4,7 +4,7 @@ import type { Content, Draft, ToolName } from "../tape/block.ts"
 import { callsOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
-import type { Handles } from "./handles.ts"
+import type { Addresses } from "./address.ts"
 
 /**
  * The step's tool definitions are its PERMISSIONS (D17, P§4.8): there is
@@ -31,7 +31,7 @@ export const CALL = "call"
  * THE HANDLER ABI — how a tool outside the processor answers a call. A
  * handler READS and RETURNS; the loop appends (W: the step is the one
  * writer of the chain). It is handed the read port, the registers, the
- * visible set (the handles the model may designate — an operand naming a
+ * visible set (the addresses the model may designate — an operand naming a
  * record resolves here and nowhere else), its trap frame — the operands,
  * the call record's address, the bundle slot it answers — and the run's
  * lifetime signal, so the operator's cut ends a running handler.
@@ -39,7 +39,7 @@ export const CALL = "call"
 export type HandlerContext = Readonly<{
   read: BlockReader
   registers: Registers
-  handles: Handles
+  addresses: Addresses
   args: Json
   call: Hash
   at?: number
@@ -49,7 +49,7 @@ export type HandlerContext = Readonly<{
 /** What a handler returns: the pair's content and the records it composed.
  * The appends stand BEFORE the pair (M3: the pair names them — a stored
  * value rides the content as a block part and the model reads it by
- * handle, never by a typed edge). */
+ * address, never by a typed edge). */
 export type HandlerOutcome = Readonly<{ content: Content; appends?: readonly Draft[] }>
 
 export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>

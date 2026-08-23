@@ -18,7 +18,7 @@ import { serve } from "../server/server.ts"
 import type { Draft } from "../tape/block.ts"
 import { draftOf, idOf } from "../tape/block.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
-import { addressOf } from "../tape/hash.ts"
+import { hashOf } from "../tape/hash.ts"
 import { readTree, treeOf } from "../world/tree.ts"
 import { decodeBundle } from "../tape/bundle.ts"
 import { DELIVER_TOOL, peerDeliver, peerIdentity, peerReply, peerMessage, pullMail, readRoster, inReplyToOf, rosterOf, rosterTree, senderOf, writeRoster } from "../world/peer.ts"
@@ -292,7 +292,7 @@ test("deliver carries a closure — a folder and a file travel with the message:
     // name must still travel; an address is a function of content, so
     // the descriptor is written before any blob store holds the bytes
     const clipBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0])
-    const clip = draftOf({ kind: "bytes", blob: addressOf(clipBytes), mediaType: "video/mp4", size: clipBytes.length }, "world")
+    const clip = draftOf({ kind: "bytes", blob: hashOf(clipBytes), mediaType: "video/mp4", size: clipBytes.length }, "world")
     const treeRecord = (entries: Readonly<{ [name: string]: string }>) =>
       draftOf(
         { kind: "data", content: [{ kind: "json", value: { tree: entries } }, ...Object.values(entries).map((block) => ({ kind: "block" as const, block: block as never }))] },
@@ -301,7 +301,7 @@ test("deliver carries a closure — a folder and a file travel with the message:
     // …and a frame a program wrote beside its cwd, named BARE the way a
     // program's files are named: it falls to the workspace, as it does for load
     const frameBytes = new Uint8Array([0xff, 0xd8, 0x00, 0x01])
-    const frame = draftOf({ kind: "bytes", blob: addressOf(frameBytes), mediaType: "image/jpeg", size: frameBytes.length }, "world")
+    const frame = draftOf({ kind: "bytes", blob: hashOf(frameBytes), mediaType: "image/jpeg", size: frameBytes.length }, "world")
     const uploads = treeRecord({ "clip.mp4": idOf(clip) as string })
     const workspace = treeRecord({ uploads: idOf(uploads) as string, "frame.jpg": idOf(frame) as string })
     const disk = treeRecord({ workspace: idOf(workspace) as string })
@@ -339,7 +339,7 @@ test("deliver carries a closure — a folder and a file travel with the message:
     const closure = await decodeBundle(new Uint8Array(await (await fetch(`${far.base}/closure?root=${encodeURIComponent(root as string)}`)).arrayBuffer()))
     const byId = new Map(closure.records.map((draft) => [idOf(draft) as string, { id: idOf(draft), ...draft }]))
     assert.deepEqual(readTree((hash) => byId.get(hash as string) as never, root), { "note.md": "trip plan v1", "budget.csv": "item,cost\nferry,40" })
-    assert.ok(far.bytes.has(addressOf(payload)))
+    assert.ok(far.bytes.has(hashOf(payload)))
     const message = farPage.trace.find((block) => block.id === value.input)
     assert.ok(message !== undefined && message.body.kind === "input")
     assert.deepEqual(message.body.content, [
@@ -379,7 +379,7 @@ test("the return program for a machine's message — a turn a peer woke that idl
     // HALT to its own operator — notation the address of a frame it made
     // — and never delivers; its partition names the frame
     const frameBytes = new Uint8Array([0xff, 0xd8, 0x00, 0x02])
-    const frame = draftOf({ kind: "bytes", blob: addressOf(frameBytes), mediaType: "image/jpeg", size: frameBytes.length }, "world")
+    const frame = draftOf({ kind: "bytes", blob: hashOf(frameBytes), mediaType: "image/jpeg", size: frameBytes.length }, "world")
     const evidence = draftOf({ kind: "data", content: [{ kind: "text", text: "six rows of seven" }] }, "world")
     const evidenceShort = (idOf(evidence) as string).slice(7, 19)
     const treeRecord = (entries: Readonly<{ [name: string]: string }>) =>
@@ -395,7 +395,7 @@ test("the return program for a machine's message — a turn a peer woke that idl
     // the model writes the frame by the hash a program printed — its
     // PAYLOAD key, not the descriptor's address — as a live model did
     const far = await machine(
-      [say(`42 [${evidenceShort}] — and here is the frame: ${addressOf(frameBytes)}`)],
+      [say(`42 [${evidenceShort}] — and here is the frame: ${hashOf(frameBytes)}`)],
       () => TRAP_TABLE,
       [near.name],
       ({ bytes, read }) => peerReply({ identity: farIdentity, roster: () => farRoster, bytes }, read),
@@ -436,7 +436,7 @@ test("the return program for a machine's message — a turn a peer woke that idl
     assert.ok(answer.body.content.some((part) => part.kind === "block" && part.block === (idOf(evidence) as string)))
     assert.ok(nearMachine.processor.read(idOf(evidence)) !== undefined)
     assert.deepEqual(nearMachine.placed.map((held) => held.name), ["uploads/frame_01.jpg"])
-    assert.ok(nearMachine.bytes.has(addressOf(frameBytes)))
+    assert.ok(nearMachine.bytes.has(hashOf(frameBytes)))
     // the act stands on the far chain: the machine's own output, naming
     // what returned where — and the far machine idles
     const farPage = await until(async () => {
