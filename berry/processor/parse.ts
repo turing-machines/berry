@@ -3,7 +3,6 @@ import { isJsonRecord } from "../tape/hash.ts"
 import type { Call, Completion, Content } from "../tape/block.ts"
 import { callsOf, recordOfContent } from "../tape/block.ts"
 import type { Addresses } from "./address.ts"
-import { isAddress } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { ProcessorException } from "./exceptions.ts"
 
@@ -21,46 +20,49 @@ import { ProcessorException } from "./exceptions.ts"
  * halt/continue split is forced by the calculation; the rest of the
  * grammar is chosen (D9).
  *
- * THE REFS are every visible name the output DESIGNATES — an operand of a
- * call, or an address WRITTEN anywhere in the turn: in the words themselves
+ * THE REFS are every name the output DESIGNATES — an operand of a call,
+ * or an address WRITTEN anywhere in the turn: in the words themselves
  * ("the report: #…") and inside a longer operand alike (a note handed to
  * `store`, a child's `system`, a query): all ride the record as typed
  * block parts, so the named record is a parent (how-provenance) and stays
  * designatable after the window moves past the message that introduced
- * it. An operand that IS an address and stands outside the table is refused
- * (address_not_found); an address-shaped token inside prose — words or a
- * text operand — that names nothing is prose.
+ * it. AN ADDRESS THE EXECUTOR WRITES NAMES A VISIBLE RECORD, wherever it
+ * writes it — the window is its one source of addresses (G3: never a
+ * guess, never a recollection), so an address-shaped token the table lacks
+ * is a forged pointer, and the turn is refused (address_not_found) before
+ * it stands: a note that named it would carry a dead name forever, and the
+ * executor's next turn would follow it. One scanner, one gate, for an
+ * operand that IS an address and for the address inside any text alike.
  */
 export type Parsed = Readonly<{ content: Content; calls: readonly Call[]; refs: readonly Hash[] }>
 
-/** The addresses written in a text: each that the table holds is a designation, in order of first writing. */
+/** An address outside the table: address not found — the address said
+ * literally (the tape is never consulted for a guess, G3) and where
+ * addresses come from: the window, and the notes and results it shows. */
+const unwritten = (value: string): ProcessorException =>
+  new ProcessorException(
+    "address_not_found",
+    `${value} names nothing in your window — an address is copied from the window, never guessed or recalled: a store's address arrives in its result (name stored records in a later turn), and a name your window no longer shows stands in the note or result that named it — load that first`,
+  )
+
+/** THE ADDRESSES WRITTEN IN A TEXT — the one scanner of the executor's
+ * writing: each names a record of the table, in order of first writing;
+ * one the table lacks refuses the turn (address_not_found). */
 const ADDRESS_IN_WORDS = /#[0-9a-f]{12}(?:[0-9a-f]{52})?\b/g
 export const designatedIn = (text: string, addresses: Addresses): readonly Hash[] => {
   const out: Hash[] = []
   for (const match of text.matchAll(ADDRESS_IN_WORDS)) {
     const hash = addresses.get(match[0])
-    if (hash !== undefined && !out.includes(hash)) out.push(hash)
+    if (hash === undefined) throw unwritten(match[0])
+    if (!out.includes(hash)) out.push(hash)
   }
   return out
 }
 
-/** An address outside the table: address not found — said literally, nothing
- * more (the tape is never consulted for a guess, G3). */
-const unwritten = (value: string): ProcessorException => new ProcessorException("address_not_found", value)
-
+/** The refs inside an operand — an address whole, or written inside a text, at any depth of the json. */
 const refsOf = (value: Json, addresses: Addresses, out: Hash[]): void => {
-  if (typeof value === "string") {
-    if (isAddress(value)) {
-      // the operand IS an address: it names a record or the call is refused
-      const hash = addresses.get(value)
-      if (hash === undefined) throw unwritten(value)
-      if (!out.includes(hash)) out.push(hash)
-      return
-    }
-    for (const hash of designatedIn(value, addresses)) if (!out.includes(hash)) out.push(hash) // addresses written inside a text operand: the words' law
-    return
-  }
-  if (Array.isArray(value)) for (const held of value) refsOf(held, addresses, out)
+  if (typeof value === "string") for (const hash of designatedIn(value, addresses)) (out.includes(hash) ? undefined : out.push(hash))
+  else if (Array.isArray(value)) for (const held of value) refsOf(held, addresses, out)
   else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, addresses, out)
 }
 

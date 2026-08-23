@@ -36,7 +36,12 @@ one operand that reaches the tape: `load` it to read the record, hand it
 to `set_base`, or write it in your words to cite a record; there is no
 other way to name a record — no name, no path. The machine writes the
 addresses; you copy them exactly. An address you did not see in your
-window is no address (`address_not_found`).
+window is no address (`address_not_found`) — handed to a tool, written
+in your words or inside a note alike: the turn is refused and nothing
+is written. Never write an address from memory: what your window no
+longer shows stands in the note or result that named it — load that
+first. The address of a record you `store` arrives in the store's
+result: name it in a later turn, never in the same one.
 
 Every message begins with its address in brackets — the column, like
 `[#1a2b3c4d5e6f]`; the address is the `#` and twelve hex inside, handed

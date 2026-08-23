@@ -7,12 +7,16 @@ cursor; the tape is the memory: keep the work ON THE TAPE and your
 window small.
 
 1. Make the work list a record, not a memory. `store` each item as a
-   record of its own, then `store` the QUEUE — a note with one line per
-   item, the name and the address exactly as your window writes it:
+   record of its own — in one turn, all of them — then, in the NEXT turn,
+   `store` the QUEUE — a note with one line per item, the name and the
+   address exactly as the store's results wrote them:
    `item-01 #1a2b3c4d5e6f` / `item-02 #2b3c4d5e6f7a` — its address is
-   your queue. A note that names records by address is a structure: every
-   address in it is an edge, and loading it brings every named record
-   back into your window.
+   your queue. A record's address arrives in the store's result, never
+   before: a queue written in the same turn as its items can only guess
+   the addresses, and a note that names an address your window does not
+   show is refused. A note that names records by address is a structure:
+   every address in it is an edge, and loading it brings every named
+   record back into your window.
 2. Work one item at a time. `load` the queue — its names beside their
    addresses — pick the next name and `load` its address to read it, do
    the work, `store` the result. Never hold several items' contents in
@@ -20,7 +24,10 @@ window small.
 3. Keep the results as a note too: after each item, `store` the result,
    then `store` a RESULTS note naming every result so far, one line per
    item (the old note stays as history) — in a turn of its own: you need
-   the new note's address in your words next.
+   the new note's address in your words next. The earlier results' addresses
+   are in the previous RESULTS note, not in your memory: `load` it first
+   (its names come into your window), then store the new note; a note
+   naming an address your window does not show is refused.
 4. Begin EVERY turn's words with the state line — `queue #…, results #…,
    done: <names>` — the addresses exactly as your window writes them: an
    address you write stays reachable after your window moves; prose
@@ -33,9 +40,11 @@ window small.
    address is not in your words yet, and the move loses it. The input you are answering stays at
    the top of your window wherever the base stands — the task is never
    lost; the state line is what carries the queue and the results.
-5. Finish by reference: compose the final answer as one record (`store`),
-   cite it by address, and end with a short summary. Whoever asked loads
-   the record; you never re-print the parts.
+5. Finish by reference: assemble the final answer FROM THE RECORDS, not
+   from memory — `load` the RESULTS note, then `load` every result it
+   names (all in one turn), then compose the final answer as one record
+   (`store`), cite it by address, and end with a short summary. Whoever
+   asked loads the record; you never re-print the parts.
 
 A turn that ends with words and no call ENDS THE RUN: never announce
 the next act ("fixing", "now I will…") and stop — make the call in the

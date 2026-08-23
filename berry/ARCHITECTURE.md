@@ -105,7 +105,10 @@ is spelled by the step's table (`processor/address.ts`).
 addresses rendered in its window, delivered to it (a load's target's
 names, a call's value), the names the system text renders, and the
 registers' own; any other token is a preimage guess and is refused
-(`address_not_found`) without a lookup. An operand that is one bracketed
+(`address_not_found`) without a lookup — wherever the executor writes it,
+an operand or an address inside its words or a note's text (one scanner,
+`designatedIn`), and the turn is refused before anything is written, so
+no note with a dead name ever stands. An operand that is one bracketed
 address — the column copied whole — reads as the address it shows (the
 one reader of the operand's notation, `processor/parse.ts`); a bracketed
 token inside prose that names nothing visible is the column's echo and

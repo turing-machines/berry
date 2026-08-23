@@ -5,6 +5,7 @@ import type { Completion, Content } from "../tape/block.ts"
 import type { Draft } from "../tape/block.ts"
 import { callsOf, draftOf, idOf } from "../tape/block.ts"
 import { bundleOf } from "../tape/bundle.ts"
+import { reach } from "../tape/closure.ts"
 import { treeOf } from "../tape/tree.ts"
 import { importBundle } from "../world/bundle.ts"
 import type { Tape } from "../tape/tape.ts"
@@ -163,29 +164,32 @@ test("I10/I17 — snapshot = the head's name; restore reads the registers from i
   }
 })
 
-test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized output (unknown tool, invisible address, cut output) is recorded as a trap and answered by a trap-record the executor sees as an error; the run goes on", async () => {
+test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized output (unknown tool, invisible address as an operand or written inside a note, cut output) is recorded as a trap and answered by a trap-record the executor sees as an error; the run goes on", async () => {
   const outputs: Completion[] = [
     use("bad tool", { tool: "nope", args: {} }),
     use("bad address", { tool: "load", args: { address: "#000000000000" } }),
+    use("a note with a forged name", { tool: "store", args: { text: "queue:\nitem-01 #000000000001" } }),
     cut("cut"),
     say("recovered"),
   ]
   const { processor, model, tape } = rig((_, turn) => outputs[turn - 1] as Completion)
   const end = await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 10 })
-  assert.equal(model.calls, 4)
+  assert.equal(model.calls, 5)
   const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
   assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
   assert.match((classes[0] as { content: string }).content, /unknown_tool/)
-  assert.match((classes[1] as { content: string }).content, /address_not_found/)
-  assert.match((classes[2] as { content: string }).content, /output_overflow/)
+  assert.match((classes[1] as { content: string }).content, /address_not_found: #000000000000 names nothing/)
+  assert.match((classes[2] as { content: string }).content, /address_not_found: #000000000001 names nothing/) // the note was never stored: no record with a dead name
+  assert.match((classes[3] as { content: string }).content, /output_overflow/)
   const head = tape.read(end.head)
   assert.ok(head?.body.kind === "output" && head.body.completion.stop === "halt")
   // the raw unparseable outputs stand in the log with stop: "trap" — the turn AS SPOKEN, its calls included: the operator
   // reads what was asked, and the executor's next window shows its own call (a tool_use) beside the refusal that answers it
   const traps = processor.replay(end.head).map((r) => tape.read(r.record)).filter((b) => b?.body.kind === "output" && b.body.completion.stop === "trap")
-  assert.equal(traps.length, 3)
-  assert.deepEqual(traps.map((b) => (b?.body.kind === "output" ? callsOf(b.body.completion).map((c) => c.tool) : [])), [["nope"], ["load"], []])
-  assert.deepEqual(traps.map((b) => b?.parents.length), [1, 2, 2]) // a refused turn designates nothing: the chain and the tag (the genesis, one name at first) alone
+  assert.equal(traps.length, 4)
+  assert.deepEqual(traps.map((b) => (b?.body.kind === "output" ? callsOf(b.body.completion).map((c) => c.tool) : [])), [["nope"], ["load"], ["store"], []])
+  assert.deepEqual(traps.map((b) => b?.parents.length), [1, 2, 2, 2]) // a refused turn designates nothing: the chain and the tag (the genesis, one name at first) alone
+  assert.ok(![...reach(tape.read, end.head)].some((hash) => tape.read(hash)?.body.kind === "data" && JSON.stringify(tape.read(hash)?.body).includes("queue:"))) // the forged note was refused before it was written: the refused turn stands as spoken, no data record behind the head holds the note
   const asked = model.seen[2]!.messages.at(-2)
   assert.ok(asked?.role === "assistant" && asked.blocks.some((b) => b.type === "tool_use" && b.name === "load")) // the refused call stands in the window…
   assert.ok(model.seen[2]!.messages.at(-1)?.blocks[0]?.type === "tool_result") // …paired with the trap-record that answers it
@@ -440,7 +444,7 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })
 
-test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; an address-shaped token naming nothing is prose", async () => {
+test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; an address-shaped token naming nothing is a forged pointer — the turn is refused (address_not_found) and stands as a trap that designates nothing", async () => {
   let remembered: string | undefined // the stored record's address, as the store's pair showed it
   let pair: string | undefined // the pair's own address — the base moves here: the introducing message leaves the window, the citing output stays
   const table = (context: Context, turn: number): Completion => {
@@ -448,21 +452,29 @@ test("a visible address the executor WRITES in its words is a designation: the n
     if (turn === 2) {
       remembered = shownIn(toolText(context))
       pair = addressIn(toolText(context))
-      return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe is just prose)`)
+      return say(`full report: ${remembered ?? "#000000000000"} (and #deadbeefcafe, which I recall)`) // the window shows no #deadbeefcafe: refused
     }
-    if (turn === 3) return use("forget the stretch", { tool: "set_base", args: { address: pair ?? "#000000000000" } })
-    if (turn === 4) return use("read it back", { tool: "load", args: { address: remembered ?? "#000000000000" } })
+    if (turn === 3) return say(`full report: ${remembered ?? "#000000000000"}`)
+    if (turn === 4) return use("forget the stretch", { tool: "set_base", args: { address: pair ?? "#000000000000" } })
+    if (turn === 5) return use("read it back", { tool: "load", args: { address: remembered ?? "#000000000000" } })
     return say(lastUser(context).includes("the report") ? "kept" : "lost")
   }
-  const { processor, tape } = rig(table)
+  const { processor, tape, model } = rig(table)
   const genesis = processor.genesis(sys("sys"))
   const first = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
   const cited = await processor.run({ ...genesis, head: first }, { handlers: {}, budget: 12 }) // the run halts at the citing words
+  // the forged name refused the turn: the trap names the token and teaches where addresses come from; the refused turn designates nothing
+  const refusal = model.seen[2]!.messages.at(-1)?.blocks[0]
+  assert.ok(refusal?.type === "tool_result" && refusal.is_error === true)
+  assert.match(refusal.content, /address_not_found: #deadbeefcafe names nothing in your window/)
+  const trap = tape.read(tape.read(cited.head)!.parents[0]!)!.parents[0]! // citing ← trap-record ← the refused output
+  assert.ok(tape.read(trap)?.body.kind === "output" && (tape.read(trap)!.body as { completion: Completion }).completion.stop === "trap")
+  assert.deepEqual(new Set(tape.read(trap)!.parents.slice(1)), new Set([genesis.tag])) // the chain and the tag alone: the report was NOT designated by the refused turn
   const citing = tape.read(cited.head)!
   assert.ok(citing.body.kind === "output" && citing.body.completion.content.some((part) => part.kind === "block")) // the written address rides as a block part…
   const stored = citing.parents.map((p) => tape.read(p)).find((b) => b?.body.kind === "data" && b.id !== genesis.tag)
-  assert.ok(stored?.body.kind === "data" && stored.body.content[0]?.kind === "text" && stored.body.content[0].text === "the report") // …and the named record is a parent; the prose token is not
-  assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report — nothing for #deadbeefcafe
+  assert.ok(stored?.body.kind === "data" && stored.body.content[0]?.kind === "text" && stored.body.content[0].text === "the report") // …and the named record is a parent
+  assert.equal(citing.parents.filter((p) => tape.read(p)?.body.kind === "data").length, 2) // the genesis (tag) and the report
   const second = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "go on" }], tag: genesis.tag }, "world", cited.head))
   const end = await processor.run({ ...cited, head: second }, { handlers: {}, budget: 12 })
   assert.notEqual(end.base, genesis.base) // the base moved past the store's pair…

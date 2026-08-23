@@ -67,7 +67,7 @@ export const LOAD_TOOL: ToolDefinition = {
 export const STORE_TOOL: ToolDefinition = {
   name: STORE,
   description:
-    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage — and for every structure you keep: a note that names records by address (one name and its address per line — a list, a queue, a table of results; a symbol and one address — a cell of a chain) IS that structure: every address written in it is an edge, and loading the note brings every record it names back into your window. To revise, store a new note; the old one stays as history.",
+    "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage — and for every structure you keep: a note that names records by address (one name and its address per line — a list, a queue, a table of results; a symbol and one address — a cell of a chain) IS that structure: every address written in it is an edge, and loading the note brings every record it names back into your window. Write only addresses your window shows — a note naming an address it does not show is refused (address_not_found), never stored: the address of a record you store arrives in the store's result, so a note that names stored records is written in a later turn; to revise a note whose names left your window, load it first. To revise, store a new note; the old one stays as history.",
   parameters: { type: "object", properties: { text: { type: "string", description: "the words to store" } }, required: ["text"] },
 }
 export const SET_BASE_TOOL: ToolDefinition = {
@@ -186,7 +186,8 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // APPEND of a data block under the model's hand: the value stands off the chain, the pair names it by address.
           // THE NOTE IS A SAVE-POINT: the addresses written in the stored text are its designations — typed block parts of
           // the stored record, its parents by the closure law (a tree with prose) — so a load of the note, however far
-          // the base has moved, brings every record it names back into the visible set
+          // the base has moved, brings every record it names back into the visible set; every name is real: parse refused
+          // the turn if the text named anything the window does not show, so no note with a dead name is ever written
           const text = operandOf(call.args, "text")
           if (text === undefined) throw new ProcessorException("parse_failure", "store: text must be a string")
           const named = designatedIn(text, result.context.addresses).map((block): Content[number] => ({ kind: "block", block }))
