@@ -17,7 +17,7 @@ import { compile } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import type { Handler, Handlers, ToolDefinition } from "../processor/tools.ts"
 import type { RefStore } from "../processor/ref.ts"
-import { addressOf } from "../processor/address.ts"
+import { addressOf, collapse } from "../processor/address.ts"
 import { namesOf } from "../processor/registers.ts"
 import { ProcessorException } from "../processor/exceptions.ts"
 import { LIMITS } from "../processor/limits.ts"
@@ -442,7 +442,7 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
   const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 3 * N })
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "reached" })
-  assert.ok(widest <= 6, `the window held ${widest} messages`) // bounded by a constant, whatever N
+  assert.ok(widest <= 7, `the window held ${widest} messages`) // bounded by a constant, whatever N (the cut's address line among them)
   assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })
 
@@ -750,7 +750,7 @@ test("THE ENVIRONMENT STANDS — `set { env }` stores the executor's state as a 
   // turn 3 wrote base and env together: the answer names both, the base's block first; the next window begins after the set's pair, the new env pinned
   assert.match(toolText(model.seen[3]!), /base set past \[#[0-9a-f]{12} result \d+ch\] env set \[#[0-9a-f]{12} data \d+ch\]/)
   assert.match(envShown(model.seen[3]!) ?? "", /state: moved, next: item-3$/)
-  assert.equal(model.seen[3]!.messages.length, 4) // the input, the env, the moving turn, its answer — the stretch before left
+  assert.equal(model.seen[3]!.messages.length, 5) // the input, the env, the cut's address line, the moving turn, its answer — the stretch before left
   // turn 4: a bare move with env standing — lawful
   assert.match(toolText(model.seen[4]!), /^\[#[0-9a-f]{12}\] base set past/)
   // turn 5: the base refused, so the env was not written either — atomic
@@ -794,7 +794,8 @@ test("MOV base, head — a register's name stands for its value at the write: `s
   assert.match(lastUser(model.seen[2]!), /set: base head drops this very turn with the move — write env in the same call/)
   const moving = processor.replay(end.head)[2]!.record // turn 3's record: the head the move named
   assert.match(toolText(model.seen[3]!), new RegExp(`^\\[#[0-9a-f]{12}\\] base set past \\[${addressOf(moving)} output \\d+ch\\] env set`)) // the answer names this very turn
-  assert.deepEqual(model.seen[3]!.messages.map((m) => m.role), ["user", "assistant", "tool"]) // the input, the env, the answer — the moving turn and everything before it left
+  assert.deepEqual(model.seen[3]!.messages.map((m) => m.role), ["user", "assistant", "assistant", "tool"]) // the input, the env, the cut's address line, the answer — the moving turn and everything before it left
+  assert.equal((model.seen[3]!.messages[2]!.blocks[0] as { text: string }).text, collapse(tape.read(moving)!, addressOf(moving))) // THE CUT STANDS AS ITS NAME: the moving turn, folded to its address line — the base, nameable and loadable
   assert.equal(processor.restore(processor.replay(end.head)[3]!.record).base, moving) // the file after the move: base = the moving turn's record
   const pair = tape.read(processor.replay(end.head)[3]!.record)!.parents[0] as Hash // the set's pair, the head between the two outputs
   assert.equal(processor.restore(pair).base, moving) // restore from the pair reads the same
@@ -818,13 +819,13 @@ test("THE ARGUMENT STANDS — the input the run answers heads the window whereve
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "find the agents" }], tag: genesis.tag }, "world", genesis.head))
   const end = await processor.run({ ...genesis, head: input }, { handlers: { echo }, budget: 10 })
   assert.match((tape.read(end.head)!.body as { completion: Completion }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /kept/)
-  // the window after the first mute move: the input first, then the move and its answer — the echo turn and its result are gone
+  // the window after the first move: the input first, the cut's address line (the base — the echo's result), then the move and its answer — the echo turn is gone
   const moved = model.seen[2] as Context
-  assert.deepEqual(moved.messages.map((m) => m.role), ["user", "assistant", "tool"])
+  assert.deepEqual(moved.messages.map((m) => m.role), ["user", "tool", "assistant", "tool"])
   assert.match(firstUser(moved), new RegExp(`^\\[${addressOf(input)}\\] find the agents`))
   assert.equal(moved.addresses.get(addressOf(input)), input) // the argument is visible: loadable, a lawful base
-  // after the second move the same: one input, pinned, before the two records since the base
-  assert.deepEqual((model.seen[3] as Context).messages.map((m) => m.role), ["user", "assistant", "tool"])
+  // after the second move the same: one input, pinned, the cut's line, then the two records since the base
+  assert.deepEqual((model.seen[3] as Context).messages.map((m) => m.role), ["user", "tool", "assistant", "tool"])
   // the child saw its declaration and its own argument — the call's input under the call record's address — never the caller's input
   assert.match(lastUser(model.seen[6] as Context), /saw: \[#[0-9a-f]{12}\] the child's own task/)
   // the argument never collapses: a window one character too small collapses the oldest message AFTER the input — the input stands whole
@@ -832,8 +833,8 @@ test("THE ARGUMENT STANDS — the input the run answers heads the window whereve
   const tight = compile({ read: tape.read, leaves: tape.leaves }, end, whole.tools, { ...LIMITS, contextWindow: whole.size - 1 })
   assert.ok(tight.size < whole.size)
   assert.match(firstUser(tight), /find the agents/)
-  assert.equal(tight.messages[1]?.blocks.length, 1) // the move's record collapsed to its address line: its tool_use is gone
-  assert.equal(whole.messages[1]?.blocks.length, 2)
+  assert.equal(tight.messages[2]?.blocks.length, 1) // the oldest message after the input and the cut's line — the move's record — collapsed to its address line: its tool_use is gone
+  assert.equal(whole.messages[2]?.blocks.length, 2)
   // a second run answers a second input: that one heads the window, the first is gone from it (reachable by address)
   const second = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "and the frameworks" }], tag: genesis.tag }, "world", end.head))
   const end2 = await processor.run({ ...end, head: second }, { handlers: { echo }, budget: 3 })

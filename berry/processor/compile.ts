@@ -386,6 +386,16 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
     }
   }
   if (lastInput === -1) pushEnvironment()
+  // THE CUT STANDS AS ITS NAME (BLIND/truncate, Miller: a blinded position is replaced by its name): the base record — the
+  // message the window begins after — stands at the head of the stretch as its address line, the way a folded message does,
+  // so the executor sees where its window was cut and can name or load the base (names(R) are rendered, not only visible:
+  // a live model, asked by itself where its base stood, invented an address); nothing at the genesis or a frame's start
+  const cut = registers.base === registers.tag || registers.base === registers.frame ? undefined : read(registers.base)
+  if (cut !== undefined && (cut.body.kind === "input" || cut.body.kind === "output" || cut.body.kind === "result")) {
+    messages.push({ role: cut.body.kind === "input" ? "user" : cut.body.kind === "output" ? "assistant" : "tool", blocks: [{ type: "text", text: collapse(cut, spell(cut.id)) }] })
+    sources.push(cut.id)
+    pinned.add(cut.id)
+  }
   since.forEach((block, at) => {
     const message = messageOf(block, store, limits, spell)
     if (message !== undefined) {

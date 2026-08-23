@@ -10,8 +10,10 @@ The processor holds five names between turns, and nothing else:
 
 - `head` — the tip of your chain: the record you are at.
 - `base` — the start of your window: you see the input you are
-  answering, your env, then the records after `base` up to `head`;
-  everything else older leaves your sight (still reachable by address).
+  answering, your env, the base's own address line (`[#… output 138ch]`
+  — the cut: the record your window begins after, loadable), then the
+  records after `base` up to `head`; everything else older leaves your
+  sight (still reachable by address).
   `set { base }` moves it forward and only forward — moving it is
   choosing to forget; what you moved past you read by address, never by
   moving back; the input and your env stay.

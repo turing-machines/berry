@@ -217,7 +217,14 @@ registers' closure into at most W characters:
   its value); the record stands in every window under the input the run
   answers, wherever the base goes, until set again (THE ENVIRONMENT
   STANDS, `compile.ts`), its names visible; a child under a closed call
-  starts with none, the return restores the caller's. THE MOVE CARRIES
+  starts with none, the return restores the caller's. THE CUT STANDS AS
+  ITS NAME (`compile.ts`; BLIND/truncate, Miller: a blinded position is
+  replaced by its name): the base record — the message the window begins
+  after — stands at the head of the stretch as its address line, the way
+  a folded message does, so the executor sees where its window was cut
+  and can name or load the base (names(R) rendered, not only visible — a
+  live model, narrating its own base, invented an address); nothing at
+  the genesis or at a frame's start. THE MOVE CARRIES
   ITS STATE — a `base` write with no env (standing, or written in the
   call) and no words in the turn is the empty turn of the cursor and is
   refused. THE ANSWER NAMES WHAT THE EXECUTOR NAMED — `base set past [#…]
