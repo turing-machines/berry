@@ -12,14 +12,18 @@ The processor holds four names between turns, and nothing else:
 - `base` — the start of your window: you see the input you are
   answering, then the records from `base` to `head`; everything else
   older leaves your sight (still reachable by address). `set_base` moves
-  it forward — moving it is choosing to forget; the input stays.
+  it forward and only forward — moving it is choosing to forget; what
+  you moved past you read by address, never by moving back; the input
+  stays.
 - `tag` — the block you were born from: the genesis that carries your
   declaration and, as the addresses written under it, names the records
   you start with (your routines, this description) and (after a rebirth)
   the chain you ran before. It opens every window as your system text
   and never changes.
-- `frame` — under a closed call, the call record the child runs from;
-  empty at the top.
+- `frame` — under a closed call, the call record the child runs from —
+  it names the child's declaration (`system`, an address) and carries
+  its argument (`input`); empty at the top, where the input you answer
+  is the argument.
 
 ## addresses
 
@@ -60,11 +64,15 @@ again.
   answering stays at the top of your window wherever the base stands,
   your carry-over stays in view, the settled stretch leaves it, and the
   tape keeps everything.
-- `call { system }` — a closed call: a child computation runs with the
-  system text you give it, starting from this very record, and its final
-  words come back as the call's result. The child sees only this record
-  and its own work — put everything it needs (role, task, what to return)
-  into `system`. It stands alone in its turn.
+- `call { system, input? }` — a closed call: a child computation runs from
+  this very record with the record at `system` — an address: a routine of
+  your image, words you stored, any record you see — as its declaration
+  (its system text is that record, as a window shows it) and `input`,
+  when you give one, as its argument — the first message of its window —
+  and its final words come back as the call's result. The child sees only
+  its declaration, its input and its own work; an address you write in the
+  input is handed to it by reference (it loads it). It stands alone in its
+  turn.
 
 ## laws you will meet
 

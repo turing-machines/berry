@@ -11,9 +11,11 @@ a tree — a record naming other records by name — reads as its names beside
 their addresses: load a child's address to read it); `store { text }` keeps
 words as a record of their own and answers its address; `set_base { address }`
 moves the start of your window to a visible record — everything older
-leaves your sight but stays reachable by address; `call { system }` runs a
-child computation from this very record and returns its final words as
-the call's result. The world's tools — `date`, `web-fetch`, and
+leaves your sight but stays reachable by address; `call { system, input? }`
+runs a child computation from this very record — `system` the address of
+the record that is its declaration (a routine, stored words), `input`,
+when given, its argument, the first message it sees — and returns its
+final words as the call's result. The world's tools — `date`, `web-fetch`, and
 `web-search` when it is configured — project as tool definitions beside
 them.
 

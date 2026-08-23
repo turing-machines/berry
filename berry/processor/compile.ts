@@ -1,5 +1,5 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { isJsonRecord, textOfBytes } from "../tape/hash.ts"
+import { digestOf, isJsonRecord, textOfBytes } from "../tape/hash.ts"
 import type { Block, Body, Content } from "../tape/block.ts"
 import { callsOf, contentOfBody, recordOfContent } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
@@ -9,9 +9,9 @@ import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { Registers } from "./registers.ts"
 import { namesOf } from "./registers.ts"
 import type { Address, Addresses } from "./address.ts"
-import { collapse, addressOf, addressesOf } from "./address.ts"
+import { collapse, addressOf, addressesOf, isAddress } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
-import { CALL, LOAD, operandOf } from "./tools.ts"
+import { CALL, LOAD, frameCallOf, operandOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
 import { ProcessorException } from "./exceptions.ts"
 
@@ -29,15 +29,27 @@ import { ProcessorException } from "./exceptions.ts"
  * exceeds W the oldest messages collapse to their address lines first
  * (never the head's); a core that still exceeds W is context_overflow.
  *
- * THE ARGUMENT STANDS: a computation is the answer to one record — a child
- * to its call (the call's `system` IS its system text), the top to the
- * input that woke it (D14: the world's words wake the run, a turn of words
- * with no call ends it) — and a window that does not show its own argument
- * is not a function of it. So the input the run answers heads the window
- * wherever the base stands: inside base..head it is one of the messages;
- * when the base has moved past it, it stands first, before the messages
- * since the base, and never collapses (the head's record and it are the
- * irreducible core). Read off a live tape: the executor moved its base
+ * THE ARGUMENT STANDS: a computation is an activation — the answer to one
+ * record, its frame — and the frame names its DECLARATION and carries its
+ * ARGUMENT, as an activation record holds a pointer and the arguments
+ * beside the return address. There is no code here: the memory is a graph
+ * of records, an address names a record, and a record is what a
+ * declaration and what a datum are alike. At the top the frame is the
+ * input that woke the run (D14: the world's words wake the run, a turn of
+ * words with no call ends it): the tag block is its declaration, the input
+ * its argument. Under a closed call the frame is the call record: its
+ * `system` operand is an ADDRESS — the record it names, any record, is the
+ * child's declaration, its projection the child's system text (a routine
+ * of the image, words the caller stored, a tree: named, never copied into
+ * the frame) — its `input` operand — when the caller gave one; a procedure
+ * of arity zero runs on its declaration alone — the argument. A window that does
+ * not show its own argument is not a function of it — so the argument, when
+ * the frame carries one, heads the window wherever the base stands: at the
+ * top the input answered — inside base..head one of the messages; when the
+ * base has moved past it, first, before the messages since the base — under
+ * a frame the call's `input`, written as the first message under the call
+ * record's address; the argument never collapses (it and the head's record
+ * are the irreducible core). Read off a live tape: the executor moved its base
  * past the input with empty words, was shown a window holding no task, and
  * invented one — in another language.
  *
@@ -188,21 +200,57 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
   return undefined // data, bytes, unknown kinds: reachable by address, never a message
 }
 
-/** The system text of a computation: under a frame, the `system` the call
- * asked for (CallPolicy: the program rides the call record); at the top,
- * the content of the block the tag names — the genesis block's text, with
- * the names it holds written as addresses. */
-const systemOf = (registers: Registers, read: BlockReader, spell: Spell): string => {
-  if (registers.frame !== undefined) {
-    const frame = read(registers.frame)
-    if (frame?.body.kind === "output") {
-      const call = callsOf(frame.body.completion)[0]
-      const asked = call === undefined ? undefined : operandOf(call.args, "system")
-      if (asked !== undefined) return asked
-    }
-  }
-  const tagBlock = read(registers.tag)
-  return tagBlock === undefined ? "" : textOf(contentOfBody(tagBlock.body), read, spell)
+/** A PAIR THAT NAMES ONE RECORD IS A POINTER TO IT: the answer of store,
+ * tree or load is a result whose content is that one block part (a json
+ * of metadata beside at most), and the executor keeps the PAIR's address —
+ * the column it saw — where it means the value. A load of such a pair
+ * reads the record it names (one hop of the harness), so `load { address:
+ * <the pair> }` shows the stored words, and the tree's pair reads as the
+ * tree — its names beside their addresses. Any other result — words, a
+ * fact, a fault — is read as itself. */
+export const valueOf = (read: BlockReader, name: Hash): Hash => {
+  const block = read(name)
+  if (block?.body.kind !== "result") return name
+  const parts = block.body.content
+  const named = parts.filter((part) => part.kind === "block")
+  return named.length === 1 && named[0]?.kind === "block" && parts.every((part) => part.kind !== "text") ? named[0].block : name
+}
+
+/** THE DECLARATION of a closed call: the record its call record's `system`
+ * names — an ADDRESS, resolved among the call record's own parents (a
+ * written address is an edge, so the record is a parent of the frame), a
+ * pair followed to its value. Any record: at an address stands a record,
+ * and its projection — the way the window renders any record — is the
+ * child's system text. Nothing when the operand is no address (the
+ * dispatch refuses such a call). */
+export const declarationOf = (read: BlockReader, frame: Hash): Block | undefined => {
+  const call = frameCallOf(read, frame)
+  const asked = call === undefined ? undefined : operandOf(call.args, "system")
+  if (asked === undefined || !isAddress(asked)) return undefined
+  const named = read(frame)?.parents.find((parent) => addressOf(parent) === asked || `#${digestOf(parent)}` === asked)
+  return named === undefined ? undefined : read(valueOf(read, named))
+}
+
+/** The system text of an activation: the projection of the record its frame
+ * names as the declaration — under a closed call the record at `system`,
+ * at the top the block the tag names (the genesis) — rendered as the window
+ * renders any record: words as written, a json canonical with its visible
+ * names spelled as addresses, a named block as its address line, a textual
+ * payload as its text. One reader for both. */
+const systemOf = (registers: Registers, store: Store, spell: Spell): string => {
+  const declaration = registers.frame === undefined ? store.read(registers.tag) : declarationOf(store.read, registers.frame)
+  return declaration === undefined ? "" : readableOf(declaration, store, spell)
+}
+
+/** The frame's argument under a closed call: the call's `input`, the child's
+ * first message, headed with the call record's address — the frame is
+ * visible (a register's name), so the message's column is a lawful operand. */
+const frameArgumentOf = (registers: Registers, read: BlockReader, limits: Limits, spell: Spell): Message | undefined => {
+  if (registers.frame === undefined) return undefined
+  const call = frameCallOf(read, registers.frame)
+  const input = call === undefined ? undefined : operandOf(call.args, "input")
+  const frame = read(registers.frame)
+  return input === undefined || frame === undefined ? undefined : { role: "user", blocks: [{ type: "text", text: headed(frame, input, limits, spell) }] }
 }
 
 const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: readonly Message[]): number =>
@@ -213,9 +261,9 @@ const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: read
  * in the same breath before it (a contiguous group on the spine) — found by
  * walking the spine down from the base; nothing when an input stands inside
  * base..head already (it is a message there), and nothing under a frame (the
- * child's argument is its system text; the spine below its call record is
- * the caller's). The spine holds inputs, outputs and results; a record of
- * another kind (the genesis, a stored value) ends it. */
+ * child's argument is the call's `input` — frameArgumentOf; the spine below
+ * its call record is the caller's). The spine holds inputs, outputs and
+ * results; a record of another kind (the genesis, a stored value) ends it. */
 const argumentOf = (read: BlockReader, registers: Registers, rendered: readonly Block[]): readonly Block[] => {
   if (registers.frame !== undefined || rendered.some((block) => block.body.kind === "input")) return []
   const inputs: Block[] = []
@@ -242,6 +290,7 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   const visible = new Set<Hash>(namesOf(registers))
   for (const parent of read(registers.tag)?.parents ?? []) visible.add(parent)
   for (const parent of (registers.frame === undefined ? undefined : read(registers.frame))?.parents ?? []) visible.add(parent)
+  for (const parent of (registers.frame === undefined ? undefined : declarationOf(read, registers.frame))?.parents ?? []) visible.add(parent) // the names the declaration renders
   for (const block of records) {
     visible.add(block.id)
     for (const parent of block.parents) visible.add(parent)
@@ -251,9 +300,14 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   const spelled = new Map<Hash, Address>()
   for (const [address, hash] of addresses) spelled.set(hash, address)
   const spell: Spell = Object.assign((hash: Hash) => spelled.get(hash) ?? addressOf(hash), { has: (hash: Hash) => spelled.has(hash) })
-  const system = systemOf(registers, read, spell)
+  const system = systemOf(registers, store, spell)
   const messages: Message[] = []
   const sources: Hash[] = []
+  const framed = frameArgumentOf(registers, read, limits, spell)
+  if (framed !== undefined) {
+    messages.push(framed)
+    sources.push(registers.frame as Hash)
+  }
   for (const block of records) {
     const message = messageOf(block, store, limits, spell)
     if (message !== undefined) {
@@ -263,7 +317,7 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   }
   // truncation (D5): collapse the oldest messages to their address lines until the window fits; the argument's messages and the
   // head's never collapse
-  for (let at = argument.length; sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1; at += 1) {
+  for (let at = argument.length + (framed === undefined ? 0 : 1); sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1; at += 1) {
     const id = sources[at] as Hash
     messages[at] = { role: messages[at]!.role, blocks: [{ type: "text", text: collapse(read(id) as Block, spell(id)) }] }
   }

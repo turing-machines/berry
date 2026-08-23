@@ -220,24 +220,40 @@ test("I18/I21 — equal logs, equal records: two runs from one genesis with one 
   assert.deepEqual(endA, endB)
 })
 
-test("the closed call is the processor's mechanism: the call record is the child's head, base and frame under the caller's own tag (a subroutine, not a process); the child's end_turn writes the resume record on the caller's chain with the value as a link and restores the caller's registers", async () => {
+test("the closed call is the processor's mechanism — an activation record: the call record is the child's head, base and frame under the caller's own tag (a subroutine, not a process), its `system` an address naming the child's declaration (any record; its projection the child's system text) and its `input`, when given, the child's argument — the first message of the child's window, under the call record's address; words in place of an address are refused; a call of arity zero runs on its declaration alone, its first window the system and nothing else; the child's end_turn writes the resume record on the caller's chain with the value as a link and restores the caller's registers", async () => {
+  let declaration: string | undefined // the stored words' pair — the call names the child's declaration by address
   const table = (context: Context, turn: number): Completion => {
-    if (context.system === "child") return say("child says hi")
-    return turn === 1 ? use("delegating", { tool: "call", args: { system: "child" } }) : say(`parent got: ${lastUser(context)}`)
+    if (context.system === "child") return say(context.messages.length === 0 ? "child says hi to nobody" : `child says hi to ${lastUser(context)}`)
+    if (turn === 1) return use("write the declaration", { tool: "store", args: { text: "child" } })
+    if (turn === 2) {
+      declaration = addressIn(toolText(context))
+      return use("delegating with words in place of an address", { tool: "call", args: { system: "child" } }) // not an address: refused
+    }
+    if (turn === 3) return use("delegating, arity zero", { tool: "call", args: { system: declaration ?? "#000000000000" } })
+    return turn === 5 ? use("delegating", { tool: "call", args: { system: declaration ?? "#000000000000", input: "the task: greet" } }) : say(`parent got: ${lastUser(context)}`)
   }
   const { processor, tape, model } = rig(table)
   const genesis = processor.genesis(sys("parent"))
-  const end = await processor.run(genesis, { handlers: { echo }, budget: 10 })
-  // windows seen: parent (turn 1), child (its own system), parent again with the resume
-  assert.deepEqual(model.seen.map((c) => c.system), ["parent", "child", "parent"])
+  const end = await processor.run(genesis, { handlers: { echo }, budget: 12 })
+  // windows seen: parent ×3 (store; words in place of an address refused; the call), child of arity zero (declaration alone), parent, child with its argument, parent again with the resume
+  assert.deepEqual(model.seen.map((c) => c.system), ["parent", "parent", "parent", "child", "parent", "child", "parent"])
+  assert.match(lastUser(model.seen[2] as Context), /parse_failure.*call: system must be an address/) // the declaration is named, never copied into the frame
+  assert.equal((model.seen[3] as Context).messages.length, 0) // arity zero: the declaration alone
+  assert.match(lastUser(model.seen[4] as Context), /child says hi to nobody/)
+  // with an argument: the child's first window is the argument, under the call record's address — the frame, a visible name
+  const child = model.seen[5] as Context
+  assert.equal(child.messages.length, 1)
+  assert.equal(child.messages[0]!.role, "user")
+  const childText = (child.messages[0]!.blocks[0] as { text: string }).text
+  assert.match(childText, /^\[#[0-9a-f]{12}\] the task: greet$/)
+  assert.ok(child.addresses.has(addressIn(childText) as string)) // the column names the call record
+  assert.match(lastUser(model.seen[6] as Context), /child says hi to \[#[0-9a-f]{12}\] the task: greet/) // the child read its argument
   const last = tape.read(end.head)
   assert.ok(last?.body.kind === "output" && last.body.tag === genesis.tag && last.body.frame === undefined)
   // the child's record wears the call record as tag and frame
-  const childRecord = model.seen[1]
-  assert.ok(childRecord)
   const resume = tape.read(last.parents[0] as Hash)
   assert.ok(resume?.body.kind === "result") // the resume record precedes the parent's last output
-  assert.match(lastUser(model.seen[2] as Context), /child says hi/)
+  assert.match(lastUser(model.seen[6] as Context), /child says hi/)
   // the child's terminal record: the caller's tag (one computation), the call record as its frame
   const callRecord = resume.body.kind === "result" ? tape.read(resume.body.call) : undefined
   assert.ok(callRecord?.body.kind === "output")
@@ -364,12 +380,13 @@ test("a visible address the executor WRITES in its words is a designation: the n
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept" }) // …and the report stayed one load away
 })
 
-test("an address written INSIDE an operand is a designation too — a stored note's text, a child's system: the output carries the edge, the stored note carries the named record as a parent (a tree with prose), so once the base moved past the words a load of the note brings its names back into view; and the child of a call whose system writes an address can load it", async () => {
+test("an address written INSIDE an operand is a designation too — a stored note's text, a call's input: the output carries the edge, the stored note carries the named record as a parent (a tree with prose), so once the base moved past the words a load of the note brings its names back into view; and the child of a call whose argument writes an address can load it — handed by reference", async () => {
   let report: string | undefined // the stored report's address, as its pair showed it
   let notePair: string | undefined // the note's pair — the base moves here: the words that wrote the note leave the window
   const table = (context: Context, turn: number): Completion => {
     if (context.system.startsWith("child")) {
-      const handed = /(#[0-9a-f]{12,64})/.exec(context.system)?.[1] // the address the parent wrote into the system text
+      const argument = context.messages[0]?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "" // the child's first message: the call's input
+      const handed = /\] read (#[0-9a-f]{12,64})/.exec(argument)?.[1] // the address the parent wrote into the argument — handed by reference
       return toolText(context) === "" ? use("read what I was handed", { tool: "load", args: { address: handed ?? "#000000000000" } }) : say(toolText(context).includes("the report") ? "child read it" : "child lost it")
     }
     if (turn === 1) return use("keep", { tool: "store", args: { text: "the report" } })
@@ -384,11 +401,12 @@ test("an address written INSIDE an operand is a designation too — a stored not
     if (turn === 4) return use("try the report directly", { tool: "load", args: { address: report ?? "#000000000000" } }) // two hops behind the base: out of view
     if (turn === 5) return use("read the note", { tool: "load", args: { address: notePair ?? "#000000000000" } }) // the pair is a pointer to the note; the note's names come into view
     if (turn === 6) return use("the report again", { tool: "load", args: { address: report ?? "#000000000000" } })
-    if (turn === 7) return use(toolText(context).includes("the report") ? "kept" : "lost", { tool: "call", args: { system: `child — read ${report ?? "#000000000000"} and say what it holds` } })
+    if (turn === 7) return use(toolText(context).includes("the report") ? "kept" : "lost", { tool: "store", args: { text: "child — read the record named in your input and say what it holds" } }) // the child's declaration, a record
+    if (turn === 8) return use("delegate", { tool: "call", args: { system: addressIn(toolText(context)) ?? "#000000000000", input: `read ${report ?? "#000000000000"}` } })
     return say(lastUser(context).includes("child read it") ? "kept by both" : "lost")
   }
   const { processor, tape, model } = rig(table)
-  const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 16 })
+  const end = await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 18 })
   const records = processor.replay(end.head).map((r) => tape.read(r.record)!)
   const reportHash = model.seen[1]!.addresses.get(report as string) as Hash
   // the turn-2 output designated the report through the store's text: an edge of the record
@@ -404,19 +422,29 @@ test("an address written INSIDE an operand is a designation too — a stored not
   assert.match(lastUser(model.seen[4] as Context), /address_not_found/) // turn 4: the report stood two hops behind the base
   assert.match(toolText(model.seen[5] as Context), /state: report #[0-9a-f]{12} done/) // turn 5: the note read back, its address live
   assert.match(toolText(model.seen[6] as Context), /the report/) // turn 6: the report one load away again
-  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept by both" }) // and the child read it through the system's address
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept by both" }) // and the child read it through the argument's address
 })
 
 test("D17 — a closed call narrows the child's permissions: `call { system, tools }` hands the child a subset of the caller's list (its window declares only those; a word outside is unknown_tool), a list that is not a subset is refused, and a call with no list inherits", async () => {
   const handlers: Handlers = { echo, other: () => ({ content: [{ kind: "text", text: "other" }] }) }
   const tools: readonly ToolDefinition[] = [...TOOLS, { name: "other", description: "another world tool", parameters: { type: "object" } }]
+  let narrow: string | undefined
+  let wide: string | undefined
   const table = (context: Context, turn: number): Completion => {
     const names = context.tools.map((tool) => tool.name).join(",")
-    if (context.system === "narrow") return turn === 2 ? use("try other", { tool: "other", args: {} }) : say(`child sees ${names}`)
+    if (context.system === "narrow") return context.messages.length === 1 ? use("try other", { tool: "other", args: {} }) : say(`child sees ${names}`)
     if (context.system === "wide") return say(`child sees ${names}`)
-    if (turn === 1) return use("delegate narrowly", { tool: "call", args: { system: "narrow", tools: ["echo", "load"] } })
-    if (turn === 4) return use("delegate widely", { tool: "call", args: { system: "wide" } })
-    if (turn === 6) return use("overreach", { tool: "call", args: { system: "wide", tools: ["echo", "spawn"] } })
+    if (turn === 1) return use("", { tool: "store", args: { text: "narrow" } })
+    if (turn === 2) {
+      narrow = addressIn(toolText(context))
+      return use("", { tool: "store", args: { text: "wide" } })
+    }
+    if (turn === 3) {
+      wide = addressIn(toolText(context))
+      return use("delegate narrowly", { tool: "call", args: { system: narrow ?? "#000000000000", input: "go", tools: ["echo", "load"] } })
+    }
+    if (turn === 6) return use("delegate widely", { tool: "call", args: { system: wide ?? "#000000000000", input: "go" } })
+    if (turn === 8) return use("overreach", { tool: "call", args: { system: wide ?? "#000000000000", input: "go", tools: ["echo", "spawn"] } })
     return say("done")
   }
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
@@ -424,12 +452,12 @@ test("D17 — a closed call narrows the child's permissions: `call { system, too
   const processor = createProcessor({ tape, ref: memoryRef(), model, tools })
   const end = await processor.run(processor.genesis(sys("parent")), { handlers, budget: 20 })
   const seen = model.seen
-  assert.equal(seen.length, 7)
-  assert.deepEqual(seen[1]!.tools.map((tool) => tool.name), ["load", "echo"]) // the child's window: the subset, in the list's own order
-  assert.match(lastUser(seen[2] as Context), /unknown_tool/) // `other` is not the child's word
-  assert.match(lastUser(seen[3] as Context), /child sees load,echo/) // the child's words came back to the parent
-  assert.deepEqual(seen[4]!.tools.map((tool) => tool.name), ["load", "store", "set_base", "call", "echo", "other"]) // no list: the child inherits
-  assert.match(lastUser(seen[6] as Context), /parse_failure/) // a list beyond the caller's is refused
+  assert.equal(seen.length, 9)
+  assert.deepEqual(seen[3]!.tools.map((tool) => tool.name), ["load", "echo"]) // the child's window: the subset, in the list's own order
+  assert.match(lastUser(seen[4] as Context), /unknown_tool/) // `other` is not the child's word
+  assert.match(lastUser(seen[5] as Context), /child sees load,echo/) // the child's words came back to the parent
+  assert.deepEqual(seen[6]!.tools.map((tool) => tool.name), ["load", "store", "set_base", "call", "echo", "other"]) // no list: the child inherits
+  assert.match(lastUser(seen[8] as Context), /parse_failure/) // a list beyond the caller's is refused
   assert.ok(tape.read(end.head)?.body.kind === "output")
   // the sight and the replay agree with the step on every permission
   for (const [at, replayed] of processor.replay(end.head).entries()) assert.deepEqual(replayed.context.tools.map((t) => t.name), seen[at]!.tools.map((t) => t.name))
@@ -517,26 +545,32 @@ test("D6 — the address table: a clash of twelve-hex prefixes falls back to the
   assert.equal(new Set(table.values()).size, 2)
 })
 
-test("the base is a cursor into the chain: set_base on a stored value or a tree is refused with the teaching words, set_base on a record of the chain moves the window; and an output's provenance edges are not rendered twice — the window shows the words, not a collapsed line per designated name", async () => {
+test("the base is a cursor into the chain and a RATCHET: set_base on a stored value or a tree is refused with the teaching words, set_base on a record of the chain moves the window forward, set_base at or before the base — the pinned input, the base itself — is refused and the base stands; and an output's provenance edges are not rendered twice — the window shows the words, not a collapsed line per designated name", async () => {
   let stored: string | undefined
+  const answeringOf = (context: Context): string | undefined => addressIn(context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "")
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("keep", { tool: "store", args: { text: "a value" } })
     if (turn === 2) {
       stored = shownIn(toolText(context))
       return use(`I keep ${stored} in mind`, { tool: "set_base", args: { address: stored ?? "#000000000000" } }) // a stored value is no cursor
     }
-    if (turn === 3) {
-      const answering = context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
-      return use("move on", { tool: "set_base", args: { address: addressIn(answering) ?? "#000000000000" } }) // the input I am answering
-    }
+    if (turn === 3) return use("move on", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input I am answering: forward
+    if (turn === 4) return use("and again", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input again: it is the base — no move
+    if (turn === 5) return use("further", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // the last result: forward
+    if (turn === 6) return use("back", { tool: "set_base", args: { address: answeringOf(context) ?? "#000000000000" } }) // the input stands pinned, visible — and before the base: refused
     return say("done")
   }
   const { processor, tape, model } = rig(table)
   const genesis = processor.genesis(sys("sys"))
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
-  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 8 })
+  const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 12 })
   assert.match(lastUser(model.seen[2] as Context), /parse_failure.*not a record of your chain/)
-  assert.equal(end.base, input) // the second set_base moved the cursor onto the input
+  assert.equal(processor.replay(end.head)[3]!.context.messages[0]!.role, "user") // the second set_base moved the cursor onto the input: pinned, it still heads the window
+  assert.match(lastUser(model.seen[4] as Context), /parse_failure.*at or before your base.*moves forward only/) // the base itself: no move
+  const movedTo = processor.restore(end.head).base
+  assert.notEqual(movedTo, input) // turn 5 moved forward onto the last result…
+  assert.match(lastUser(model.seen[6] as Context), /at or before your base/) // …and turn 6's move back onto the pinned input was refused
+  assert.equal(end.base, movedTo) // the base stands where the forward move left it
   // the turn-2 output designated the stored value in its words: the edge stands on the record, but the window renders the words alone
   const cited = tape.read(processor.replay(end.head)[1]!.record)!
   assert.ok(cited.body.kind === "output" && cited.body.completion.content.some((part) => part.kind === "block"))
@@ -545,15 +579,16 @@ test("the base is a cursor into the chain: set_base on a stored value or a tree 
   assert.doesNotMatch((shown.blocks[0] as { text: string }).text, /\[#[0-9a-f]{12} data/) // no collapsed line for the designated name
 })
 
-test("THE ARGUMENT STANDS — the input the run answers heads the window wherever the base stands: once the base moves past it (even with empty words, the live failure) it is the first message, the settled stretch is gone, it never collapses, and a second run's input replaces it; a child under a frame sees its system, never the caller's input", async () => {
+test("THE ARGUMENT STANDS — the input the run answers heads the window wherever the base stands: once the base moves past it (even with empty words, the live failure) it is the first message, the settled stretch is gone, it never collapses, and a second run's input replaces it; a child under a frame sees its own argument (the call's input) first, never the caller's", async () => {
   const firstUser = (context: Context): string => context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? ""
   const table = (context: Context, turn: number): Completion => {
-    if (context.system === "child") return say(firstUser(context) === "" ? "no input in sight" : `saw: ${firstUser(context)}`)
+    if (context.system === "child") return say(firstUser(context).includes("find the agents") ? "saw the caller's input" : `saw: ${firstUser(context)}`)
     if (turn === 1) return use("working", { tool: "echo", args: { text: "one" } })
     if (turn === 2) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // mute move past the input
     if (turn === 3) return use("", { tool: "set_base", args: { address: addressIn(toolText(context)) ?? "#000000000000" } }) // and again: the argument is pinned, not carried
-    if (turn === 4) return use("", { tool: "call", args: { system: "child" } })
-    if (turn === 6) return say(firstUser(context).includes("find the agents") ? "kept" : "lost")
+    if (turn === 4) return use("", { tool: "store", args: { text: "child" } }) // the child's declaration, a record
+    if (turn === 5) return use("", { tool: "call", args: { system: addressIn(toolText(context)) ?? "#000000000000", input: "the child's own task" } })
+    if (turn === 7) return say(firstUser(context).includes("find the agents") ? "kept" : "lost")
     // the second run: its own input is the argument now
     return say(firstUser(context).includes("and the frameworks") && !firstUser(context).includes("find the agents") ? "second" : "stale")
   }
@@ -569,8 +604,8 @@ test("THE ARGUMENT STANDS — the input the run answers heads the window whereve
   assert.equal(moved.addresses.get(addressOf(input)), input) // the argument is visible: loadable, a lawful base
   // after the second move the same: one input, pinned, before the two records since the base
   assert.deepEqual((model.seen[3] as Context).messages.map((m) => m.role), ["user", "assistant", "tool"])
-  // the child saw its system and no input
-  assert.match(lastUser(model.seen[5] as Context), /no input in sight/)
+  // the child saw its declaration and its own argument — the call's input under the call record's address — never the caller's input
+  assert.match(lastUser(model.seen[6] as Context), /saw: \[#[0-9a-f]{12}\] the child's own task/)
   // the argument never collapses: a window one character too small collapses the oldest message AFTER the input — the input stands whole
   const whole = processor.compile(end)
   const tight = compile({ read: tape.read, leaves: tape.leaves }, end, whole.tools, { ...LIMITS, contextWindow: whole.size - 1 })

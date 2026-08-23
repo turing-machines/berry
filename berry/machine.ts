@@ -82,7 +82,7 @@ export const optionsOfEnv = (env: Readonly<{ [key: string]: string | undefined }
   env,
 })
 
-/** A bundle's record region is decoded whole (its leaves stream); this bounds it (a seed is small; a bigger world enters through the door in parts). */
+/** A bundle's record region is decoded whole (its leaves stream); this bounds it (an image is small; a bigger world enters through the door in parts). */
 const IMAGE_CAP = 64_000_000
 
 /** A bundle file opened as the stream the start takes — for the composition roots (BERRY_IMAGE, `--image`). */

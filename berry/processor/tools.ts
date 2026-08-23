@@ -1,6 +1,6 @@
 import type { Hash, Json } from "../tape/hash.ts"
 import { isJsonRecord } from "../tape/hash.ts"
-import type { Content, Draft, ToolName } from "../tape/block.ts"
+import type { Call, Content, Draft, ToolName } from "../tape/block.ts"
 import { callsOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
@@ -54,6 +54,16 @@ export type HandlerOutcome = Readonly<{ content: Content; appends?: readonly Dra
 
 export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerOutcome>
 
+/** THE FRAME'S CALL — the one reader of the call record a frame names: the
+ * closed call stands alone in its step, so the record's one call carries
+ * every operand of the activation — `system` (the declaration, by address),
+ * `input` (the argument), `tools` (the permissions). Compile, the loop and
+ * the permissions read it here. */
+export const frameCallOf = (read: BlockReader, frame: Hash): Call | undefined => {
+  const block = read(frame)
+  return block?.body.kind === "output" ? callsOf(block.body.completion)[0] : undefined
+}
+
 /** THE PERMISSIONS OF A STEP (D17): the composition's whole list at the
  * top; under a frame, the names the call asked for (`call { system, tools
  * }`) — a subset of the caller's, checked when the call was served, so
@@ -63,8 +73,7 @@ export type Handler = (ctx: HandlerContext) => HandlerOutcome | Promise<HandlerO
  * data of the log (Rep), never a register. */
 export const permittedOf = (read: BlockReader, all: readonly ToolDefinition[], registers: Registers): readonly ToolDefinition[] => {
   if (registers.frame === undefined) return all
-  const frame = read(registers.frame)
-  const call = frame?.body.kind === "output" ? callsOf(frame.body.completion)[0] : undefined
+  const call = frameCallOf(read, registers.frame)
   const asked = call === undefined ? undefined : argsOf(call.args)["tools"]
   if (!Array.isArray(asked)) return all
   const names = new Set(asked.filter((held): held is string => typeof held === "string"))

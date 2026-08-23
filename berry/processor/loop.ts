@@ -9,6 +9,7 @@ import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
 import { isAddress } from "./address.ts"
 import { designatedIn } from "./parse.ts"
 import type { Context } from "./compile.ts"
+import { declarationOf, valueOf } from "./compile.ts"
 import type { Handlers, ToolDefinition } from "./tools.ts"
 import { CALL, LOAD, SET_BASE, STORE, argsOf, operandOf } from "./tools.ts"
 
@@ -72,17 +73,18 @@ export const STORE_TOOL: ToolDefinition = {
 export const SET_BASE_TOOL: ToolDefinition = {
   name: SET_BASE,
   description:
-    "Move the window's cursor: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. Call it to drop a finished stretch of work from view.",
+    "Move the window's cursor forward: from the next turn on, the window shows the input you are answering, then the records after this address up to the head; everything else older leaves the window but stays reachable by address through load. The cursor only advances — a record at or before it is refused. Call it to drop a finished stretch of work from view.",
   parameters: { type: "object", properties: { address: { type: "string", description: "a visible record's address: #<12 hex>" } }, required: ["address"] },
 }
 export const CALL_TOOL: ToolDefinition = {
   name: CALL,
   description:
-    "A closed call: a child computation runs with the system text you give it, starting from this very record, and its final words come back as this call's result. It stands alone in its turn. The child sees only this record and its own work, so put everything it needs — role, task, what to return — into `system`. `tools` narrows what the child may call (a subset of your own tools, by name); left out, it inherits yours.",
+    "A closed call: a child computation runs from this very record with the record at `system` as its declaration — that record's projection is the child's system text — and your `input`, when you give one, as its argument — its first message — and its final words come back as this call's result. It stands alone in its turn. The child sees only its declaration, its input and its own work: name the declaration by address in `system` (a routine of your image, words you stored, any record you see), put the task and the data into `input` — an address written in the input is handed to the child by reference (it can load it). `tools` narrows what the child may call (a subset of your own tools, by name); left out, it inherits yours.",
   parameters: {
     type: "object",
     properties: {
-      system: { type: "string", description: "the child's complete system text" },
+      system: { type: "string", description: "the ADDRESS of the record that is the child's declaration — a routine of your image (load the image to see its address), words you stored (role, procedure, what to return), any record you see; its projection becomes the child's system text" },
+      input: { type: "string", description: "the child's argument — its first message: the task, the data, the addresses it works on; a procedure that needs none runs on its system alone" },
       tools: { type: "array", items: { type: "string" }, description: "the names of the tools the child may call — a subset of yours" },
     },
     required: ["system"],
@@ -90,30 +92,19 @@ export const CALL_TOOL: ToolDefinition = {
 }
 export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_BASE_TOOL, CALL_TOOL]
 
-/** Whether a name stands on the chain behind a head — the spine along parents[0]. */
+/** Whether a name stands on the chain behind a head — the spine along
+ * parents[0]: inputs, outputs, results, and the genesis it grows from; a
+ * record of another kind (a stored value, a tree) is off the chain and
+ * ends the walk. */
 const onChain = (read: Deps["tape"]["read"], head: Hash, name: Hash): boolean => {
   let at: Hash | undefined = head
   while (at !== undefined) {
     if (at === name) return true
-    at = read(at)?.parents[0]
+    const block = read(at)
+    if (block === undefined || (block.body.kind !== "input" && block.body.kind !== "output" && block.body.kind !== "result")) return false
+    at = block.parents[0]
   }
   return false
-}
-
-/** A PAIR THAT NAMES ONE RECORD IS A POINTER TO IT: the answer of store,
- * tree or load is a result whose content is that one block part (a json
- * of metadata beside at most), and the executor keeps the PAIR's address —
- * the column it saw — where it means the value. A load of such a pair
- * reads the record it names (one hop of the harness), so `load { address:
- * <the pair> }` shows the stored words, and the tree's pair reads as the
- * tree — its names beside their addresses. Any other result — words, a
- * fact, a fault — is read as itself. */
-const valueOf = (read: Deps["tape"]["read"], name: Hash): Hash => {
-  const block = read(name)
-  if (block?.body.kind !== "result") return name
-  const parts = block.body.content
-  const named = parts.filter((part) => part.kind === "block")
-  return named.length === 1 && named[0]?.kind === "block" && parts.every((part) => part.kind !== "text") ? named[0].block : name
 }
 
 /** An address operand's name: parse admitted the call, so every address in its
@@ -163,6 +154,13 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       try {
         if (call.tool === CALL) {
           if (calls.length !== 1) throw new ProcessorException("parse_failure", "a closed call stands alone in its step")
+          // THE FRAME NAMES THE DECLARATION AND CARRIES THE ARGUMENT: `system` is an ADDRESS — the record it names, any record,
+          // is the child's declaration, its projection the child's system text (the memory is a graph of records; nothing is
+          // copied into the frame, it is named) — and `input`, when given, the argument, the first message of the child's
+          // window (compile reads both off this record, the frame); a procedure of arity zero runs on its declaration alone,
+          // its first window the system text and nothing else
+          if (declarationOf(deps.tape.read, result.record) === undefined) throw new ProcessorException("parse_failure", `call: system must be an address — the record it names is the child's declaration, its system text: a routine of your image, words you stored, any record you see (${JSON.stringify(argsOf(call.args)["system"] ?? null).slice(0, 40)} is no address)`)
+          if (argsOf(call.args)["input"] !== undefined && operandOf(call.args, "input") === undefined) throw new ProcessorException("parse_failure", "call: input, when given, must be a string — the child's argument, its first message")
           // D17: the child's list is a subset of this step's — narrowing is monotone along the frames
           const asked = argsOf(call.args)["tools"]
           if (asked !== undefined) {
@@ -180,6 +178,11 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // the base is the window's cursor INTO THE CHAIN: a record on the spine behind the head (an input, an output, a
           // result); a stored value or a tree is no cursor — the range base..head would drop nothing
           if (!onChain(deps.tape.read, registers.head, target)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is not a record of your chain — the base is an input, an output or a result you can see; to drop a finished stretch from view, set the base to the last result you received — the input you are answering stays at the top of your window wherever the base stands`)
+          // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward along
+          // the chain only — a record at or before it is no move; what was moved past is read by address, never by moving back.
+          // The input the run answers stands visible wherever the base is (compile: the argument), so it is a lawful operand
+          // of load and citation, and a refused target here
+          if (target === registers.base || !onChain(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
           move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: target }])), base: target })
           continue
         }

@@ -58,7 +58,7 @@ export const weekdayOf = (at: OffsetDateTime): string => WEEKDAYS[shiftedOf(at).
  * for a program's frames), once, when the message is COMPOSED — so a repeat
  * of the same record stays the same record — and a later hand never
  * overwrites a timestamp already there. No clock, no timestamp. Stored data is
- * never timestamped: time enters EVENTS alone, so two fresh boots of one seed
+ * never timestamped: time enters EVENTS alone, so two fresh boots of one image
  * stay byte-identical and values keep collapsing.
  */
 export const timestamped = (content: Content, clock: Clock | undefined): Content => {
@@ -70,8 +70,8 @@ export const timestamped = (content: Content, clock: Clock | undefined): Content
   return [{ kind: "json", value: { at: rfc3339(clock()) } }, ...content]
 }
 
-/** The tool call's wire, resident with its handler — control rides the
- * code, never the partition. */
+/** The tool's declaration, resident with its handler — the word and its
+ * serving stand together. */
 export const DATE_TOOL: ToolDefinition = {
   "name": "date",
   "description": "Read the clock — the time of day NOW, as the host keeps it: { now, weekday }, now written RFC 3339 with the host's offset. Your own words and results carry no clock; the world's messages lead with { at } — the moment each was spoken, by its sender's clock — so read those for WHEN things happened, and call this for now.",
