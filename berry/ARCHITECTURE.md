@@ -156,9 +156,11 @@ The four language instructions are `load`, `store`, `set_base`, and
 Every request, result, fault, return, and watchdog is a block. Independent
 outside calls from one completion start concurrently. Their answers commit
 in call-slot order, so completion timing cannot change the lineage or its
-addresses. A recorded bundle fixes its arity: every slot is validated
-independently and receives exactly one result in slot order, so one bad
-operand cannot erase a sibling request. Language instructions in the same
+addresses. A serviced bundle fixes its arity: every slot is validated
+independently and receives exactly one terminal result in slot order, so one
+bad operand cannot erase a sibling request. Supersession may leave an
+unanswered historical request; it commits no fabricated result and no reader
+may present that request as live. Language instructions in the same
 bundle observe the same pre-turn context; only `call`, which changes `frame`,
 must stand alone. A run budget counts model cycles, including cycles that
 request outside tools.
@@ -174,6 +176,10 @@ failure leaves Machine. Its stable fault code and public message are memory;
 its host cause remains diagnostic data. Supersession is not a failed cycle and
 commits nothing from the cancelled pass. Thus a run can never stop with an
 ordinary input or result falsely standing as its terminal record.
+A model completion whose stop is `trap`, `watchdog`, or `policy` is already
+terminal: it is committed once and dispatches nothing. Attaching a call to
+such a completion is invalid grammar and becomes the Processor's terminal
+`parse_failure` trap instead.
 
 ## 9. Model
 
@@ -197,9 +203,48 @@ outside subset of a recorded call bundle, catches each outside failure into
 its result content, and returns all answers to `Processor` for ordered commit.
 `Processor` imports no concrete tool.
 
-`Computer` is the port and the adapter for command execution; the layer
-states which one is meant. `Shell` adapts it into a Tool. `Clock`, `WebFetch`, `WebSearch`, and `Peer` are
-other Tools. Their authority is supplied only by composition.
+`Computer` is the external port `spawn -> Process`; `HostComputer` is its
+current host-process adapter. `Process` exposes stdin, one ordered
+stdout/stderr/exit stream, and stop. `ComputerSessions` is the sole owner of
+live processes and the sole consumer of every stream. A process name is a pure
+function of the already recorded tool-call address and its slot; it is not a
+second address domain. Exactly one observed exit is terminal. Stream completion
+without exit is `lost`, never fabricated success.
+
+The bounded `computer` Tool and the persistent `spawn`, `stdin`, `stop`, and
+`processes` Tools are projections of that one session algebra. A spawn does not
+publish output until its acknowledgement is committed. Afterwards each process
+event enters World as the ordinary `input` Block the compiler and glass already
+render, distinguished only by `process` provenance. Per-session order is
+observed order. Small frames are inline; a large or binary frame is one typed
+`process` Payload. Stopping reaches the whole external process group and has a
+finite TERM/KILL wall. Graceful machine shutdown records `suspended`; a later
+start may recreate only a session whose committed launch and suspension both
+stand. A bounded call closes stdin and waits for exit under a finite wall; it
+never claims persistence.
+
+Framing is explicit at the bounded Tool boundary. With `framing: "files"`,
+only a strict newline object `{ path, mediaType, base64 }` becomes a typed
+Payload; every malformed or undeclared line remains ordinary stdout. The
+projection never sniffs a media type and never gives protocol syntax authority
+without the caller's declaration.
+
+Composition attaches a `Computer`; its current `HostComputer` selection has a
+dedicated workspace, a sealed environment, and a read-only host outside that
+workspace. Visible program
+bytes materialize content-addressed in a composition-owned area outside the
+mutable workspace and are mounted read-only; workspace state can therefore
+never change what a program Address executes. `Clock`, `WebFetch`,
+`WebSearch`, and `Peer` are other Tools. Their authority is supplied only by
+composition.
+
+MCP over stdio remains ordinary program composition, not a Processor
+instruction, a native Tool, or another capability table. The seeded
+`mcp-gateway` program owns one response-dependent stdio child and projects its
+serialized calls through a workspace-local socket. The bounded `mcp-client`
+program performs list, describe, or call through that socket. The gateway is a
+normal persistent Computer session, so stdin ownership, terminal truth,
+cancellation, suspension, and revival add no MCP-specific runtime law.
 
 An outside representation is normalized at its adapter boundary before it
 enters addressable Memory. In particular, a successful HTML fetch yields the
@@ -223,6 +268,13 @@ Provider configuration remains inert tag data and never becomes system text.
 Later starts restore only the existing root: they neither admit a new Bundle
 nor invent a second tag.
 
+`tag` is extensional: equal system, namespace, tool table, and model produce
+the same address. The host installation has a separate nominal `machineId`,
+minted by composition and persisted beside the root, never in Memory or a
+Processor register. Consequently two fresh installations may share a `tag`
+while retaining distinct stable `machineId` values; reopening one directory
+retains its `machineId`.
+
 ## 12. World
 
 `World` is the sole outside door into a started Machine. Operator input is
@@ -231,8 +283,15 @@ renders. A newer input aborts the older in-flight generation; only the
 newest requested run may continue. The committed graph, not a parallel
 message queue, preserves all inputs.
 
-`Processes` gives multiple Machines independent roots over shared Memory.
-Sharing storage does not merge their register files or lineages.
+World carries the host's nominal identity for transport and presentation. It
+does not expose that identity to Machine or to the model context.
+
+Process output uses the same ingress and the same input-block body as operator
+input. A process event observed while a pass is active supersedes that pass in
+the same way any newer input does; all earlier committed inputs remain on the
+lineage. A restored session is quiet during start: its observations may be
+recorded but do not begin a model pass until the operator next addresses the
+machine.
 
 One World run owns one cancellation lease. Its signal is the same through
 every nested frame and fans out to every concurrent outside-tool slot. An

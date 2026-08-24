@@ -166,6 +166,16 @@ test("a new machine needs neither a Bundle nor system.md", () => {
   assert.match(seededContext.system.text, /note\.md/)
 })
 
+test("tag is extensional while World identity is nominal", () => {
+  const first = new Machine({ memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const second = new Machine({ memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  first.start()
+  second.start()
+
+  assert.equal(first.registers.tag.value, second.registers.tag.value)
+  assert.notEqual(new World(first, { identity: "installation-one" }).identity, new World(second, { identity: "installation-two" }).identity)
+})
+
 test("start installs one Bundle and records the first system and input in one lineage", async () => {
   const memory = Memory.volatile()
   const model = new ScriptedModel([ScriptedModel.say("answer")])
@@ -203,6 +213,40 @@ test("an external tool request consumes one model step", async () => {
   assert.equal(result.halted, true)
   assert.equal(memory.read(result.head)?.body.kind, "output")
   assert.equal(model.contexts.length, 2)
+})
+
+test("model terminal stops commit once and never dispatches another cycle", async () => {
+  for (const stop of ["trap", "watchdog", "policy"] as const) {
+    const memory = Memory.volatile()
+    const model = new ScriptedModel([
+      { stop, content: [{ kind: "text", text: stop }] },
+      ScriptedModel.say("unreachable"),
+    ])
+    const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+    machine.start(undefined, [{ kind: "text", text: "go" }])
+
+    const result = await machine.run(2)
+
+    assert.equal(result.halted, true)
+    assert.equal(result.steps, 1)
+    assert.equal(model.contexts.length, 1)
+    const terminal = memory.read(result.head)
+    assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, stop)
+  }
+})
+
+test("a terminal completion cannot smuggle an instruction", async () => {
+  const memory = Memory.volatile()
+  const model = new ScriptedModel([{ stop: "policy", content: [], call: { tool: "store", args: { text: "must not stand" } } }])
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+
+  await assert.rejects(machine.run(1), (error: unknown) => error instanceof ProcessorFault && error.code === "parse_failure")
+
+  assert.equal(model.contexts.length, 1)
+  const terminal = memory.read(machine.registers.head)
+  assert.equal(terminal?.provenance, "processor")
+  assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "trap")
 })
 
 test("outside tools in one bundle run concurrently and commit by slot", { timeout: 1_000 }, async () => {
@@ -316,7 +360,7 @@ test("new input supersedes a model that ignores cancellation", async () => {
   const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
   const namespace = NamespaceFixture.create(Memory.volatile(), "system")
   machine.start(namespace.bundle())
-  const world = new World(machine)
+  const world = new World(machine, { identity: "test" })
   world.send([{ kind: "text", text: "old" }])
   await model.entered
   world.send([{ kind: "text", text: "new" }])
@@ -332,7 +376,7 @@ test("an explicit interrupt reaches a model through nested frames and fences its
   const model = new NestedGateModel()
   const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(NamespaceFixture.create(Memory.volatile(), "system").bundle())
-  const world = new World(machine)
+  const world = new World(machine, { identity: "test" })
 
   world.send([{ kind: "text", text: "descend" }])
   await model.entered
@@ -359,7 +403,7 @@ test("an explicit interrupt fans out to every tool and an uncooperative leaf can
   const uncooperative = new AbortProbe("uncooperative", false)
   const machine = new Machine({ memory, model, tools: new Tools([cooperative, uncooperative]), root: new VolatileRoot() })
   machine.start(NamespaceFixture.create(Memory.volatile(), "system").bundle())
-  const world = new World(machine)
+  const world = new World(machine, { identity: "test" })
 
   world.send([{ kind: "text", text: "descend" }])
   await Promise.all([cooperative.entered, uncooperative.entered])
@@ -382,7 +426,7 @@ test("a model refusal becomes one durable trap before World goes idle", async ()
   const machine = new Machine({ memory, model: new FailingModel(new Error("private wire cause")), tools: new Tools([]), root: new VolatileRoot() })
   machine.start()
   const faults: unknown[] = []
-  const world = new World(machine, { fault: (error) => faults.push(error) })
+  const world = new World(machine, { identity: "test", fault: (error) => faults.push(error) })
 
   world.send([{ kind: "text", text: "continue" }])
   for (let at = 0; at < 100 && world.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))

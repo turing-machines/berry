@@ -17,6 +17,10 @@ The implementation contract is [ARCHITECTURE.md](./ARCHITECTURE.md).
 World → Machine → Processor ↔ Memory → ByteStorage
   ↑          │          │
   │          └── Tools ─┘
+  │                 │
+  │          ComputerSessions → Computer
+  │                 │ process input
+  └─────────────────┘
   │
 BerryServer ← Glass / console / peer
 ```
@@ -78,15 +82,17 @@ targets.
 - `BERRY_INLINE_LIMIT` — maximum fetched bytes returned inline; default
   `65536`
 - `BERRY_WEB_MAX` — maximum fetched response; default `16777216`
+- `BERRY_COMPUTER_UNSAFE=1` — explicitly disable Computer's bubblewrap
+  workspace boundary; absent means the boundary is required
 - `BERRY_BLOB_MAX` — maximum HTTP payload upload; default `67108864`
-- `BERRY_SHELL=1` — connect Shell using the configured Computer
-- `BERRY_COMPUTER_UNSAFE=1` — explicitly allow Shell without filesystem
-  isolation; by default Shell refuses to start when bubblewrap is unavailable
 - `SERPER_API_KEY` — connect `web_search`
 - `LOG` / `LOG_FILE` — diagnostic threshold and optional destination
 
 `.env` one directory above this package is admitted only as fallback;
 explicit environment values win and secrets are never printed.
+The connected tool table is sealed into `tag` at first start. After changing
+tool composition, start a new `BERRY_DIR` (or deliberately use `dev:fresh`);
+an existing directory is refused rather than silently reconfigured.
 
 ## Endpoint
 

@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import { Address } from "../memory/address.ts"
@@ -51,13 +51,15 @@ export class FileStorage implements ByteStorage {
 
 /** The one durable mutable root outside content-addressed memory. */
 export class FileRoot {
+  readonly identity: string
   readonly #directory: string
   readonly #path: string
 
-  constructor(directory: string) {
+  constructor(directory: string, mintIdentity: () => string) {
     this.#directory = directory
     this.#path = join(directory, "head")
     mkdirSync(directory, { recursive: true })
+    this.identity = this.#identity(mintIdentity)
   }
 
   read(): Address | undefined {
@@ -70,6 +72,34 @@ export class FileRoot {
     const staging = join(this.#directory, `.head-${process.pid}-${randomBytes(6).toString("hex")}`)
     writeFileSync(staging, `${address.value}\n`, { flush: true })
     renameSync(staging, this.#path)
+    this.#syncDirectory()
+  }
+
+  /** Nominal installation identity lives beside the mutable cursor, never
+   * inside content-addressed memory (§11). Exclusive creation makes two
+   * concurrent openers observe the same atom. */
+  #identity(mint: () => string): string {
+    const path = join(this.#directory, "identity")
+    if (!existsSync(path)) {
+      const value = mint()
+      if (value === "" || /[\r\n]/.test(value)) throw new Error("installation identity must be one non-empty line")
+      const staging = join(this.#directory, `.identity-${process.pid}-${randomBytes(6).toString("hex")}`)
+      writeFileSync(staging, `${value}\n`, { flush: true })
+      try {
+        linkSync(staging, path)
+        this.#syncDirectory()
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+      } finally {
+        unlinkSync(staging)
+      }
+    }
+    const value = readFileSync(path, "utf8").trim()
+    if (value === "" || /[\r\n]/.test(value)) throw new Error("installation identity must be one non-empty line")
+    return value
+  }
+
+  #syncDirectory(): void {
     const descriptor = openSync(this.#directory, "r")
     try {
       fsyncSync(descriptor)

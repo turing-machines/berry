@@ -9,21 +9,21 @@ never memory: everything dropped from view stays one `load` away.
    - the open threads, each with its next step;
    - the key records by address — the report, the decisions, the data;
    - what to `load` for which likely question.
-2. Write it and cut in ONE turn: `set_base { address: "#…" }` — using any
-   exact visible address whose `pi_L` landing is not the standing base — with
+2. Write it and cut in ONE turn: call `set_base` with any exact visible
+   address whose lineage landing is not the standing base — with
    the index as that turn's OWN WORDS. A stored value is a lawful operand; the
    processor projects it to the result through which it entered this lineage.
    The words
    stand after the cut and stay in your window; every address written
    in them stays a live edge.
 3. A long index outgrows a turn's words: `store` it first, then cut in
-   the NEXT turn — `set_base { address: "#<stored value>" }` with one line
-   of words naming that value (`summary #…; next: …`).
+   the NEXT turn — call `set_base` with the exact stored value address and
+   write one line naming that value and the next action.
    The note stays one `load` away. If the line omitted its real address,
    recover through the cut line or pinned input; never continue from a
    reconstructed name.
-4. A long trajectory is folded by a child instead: `call { system:
-   "#<this routine's address>", base: "base" }` — the child sees your
+4. A long trajectory is folded by a child instead: call this routine's exact
+   visible label or address with `base: "base"` — the child sees your
    whole window, writes the index, stores it and returns; then cut as in
    step 3, naming the returned address.
 5. A deliberate clean slate is lawful — say so in one line.

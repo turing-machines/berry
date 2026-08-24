@@ -12,15 +12,15 @@ artifact. QUEUE is an ordered finite map from unique item ids to brief
 addresses; each RESULTS index is a finite partial function from those same ids
 to artifact addresses.
 
-The completion invariant is:
+The completion condition of this routine is:
 
 ```text
 RESULTS is a function AND domain(RESULTS) = domain(QUEUE)
 AND FINAL has a successful store result
 ```
 
-A words-only turn returns from this frame. It is lawful only after that
-invariant is visible. Until then, every turn must contain the instruction that
+A words-only turn returns from this frame. This routine permits that return
+only after the condition is visible. Until then, every turn must contain the instruction that
 advances or verifies the state; never end on a plan, checkpoint, or promise.
 
 ## 1. Establish QUEUE once
@@ -66,8 +66,8 @@ address. A RESULTS note is an immutable full index, not a delta. Never omit an
 older entry, index a brief as its result, or mark an attempted item complete.
 
 The successful store result exposes the new RESULTS value address R2. On the
-next turn call `set_base` with R2 itself. `set_base(R2)` uses `pi_L(R2)` and
-therefore lands on the result through which R2 entered this lineage; no second
+next turn call `set_base` with R2 itself. It lands on the result through which
+R2 entered this lineage; no second
 address kind or message-column extraction is needed. The SAME turn's words
 must carry a checkpoint with actual addresses and ids:
 

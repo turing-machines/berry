@@ -5,10 +5,13 @@ import { MemoryGraph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context, Registers } from "../processor/compile.ts"
 import type { Machine } from "../machine.ts"
+import type { ComputerSessions, SessionNotice } from "./process.ts"
 
 export type WorldOptions = Readonly<{
+  identity: string
   maxSteps?: number
   fault?: (error: unknown) => void
+  sessions?: ComputerSessions
 }>
 
 export type WorldMemoryEntry =
@@ -25,13 +28,23 @@ export class World {
   #tail: Promise<void> = Promise.resolve()
   #revision = 0
   #busy = false
+  readonly #sessions: ComputerSessions | undefined
 
-  constructor(machine: Machine, options: WorldOptions = {}) {
+  constructor(machine: Machine, options: WorldOptions) {
     this.#machine = machine
+    if (options.identity === "") throw new Error("World identity must not be empty")
+    this.identity = options.identity
     this.#maxSteps = options.maxSteps ?? 256
     this.#fault = options.fault ?? (() => undefined)
+    this.#sessions = options.sessions
     if (!Number.isSafeInteger(this.#maxSteps) || this.#maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
+    this.#sessions?.connect((notice) => this.#process(notice))
+    this.#sessions?.restore(this.lineage())
   }
+
+  /** Stable nominal identity of this host installation. It is deliberately
+   * outside Machine: equal configurations retain equal tags (§11–12). */
+  readonly identity: string
 
   get memory() {
     return this.#machine.memory
@@ -79,18 +92,19 @@ export class World {
     return () => this.#activity.delete(listener)
   }
 
-  input(content: Content): Address {
-    return this.#machine.input(content)
+  input(content: Content, provenance: Provenance = "world"): Address {
+    return this.#machine.input(content, provenance)
   }
 
   /** Commit input immediately, then settle exactly the newest requested run. */
-  send(content: Content): Address {
+  send(content: Content, provenance: Provenance = "world"): Address {
+    if (provenance === "world") this.#sessions?.heard()
     this.#active?.abort()
     const revision = ++this.#revision
     this.#setBusy(true, false)
     let address: Address
     try {
-      address = this.input(content)
+      address = this.input(content, provenance)
     } catch (error) {
       if (revision === this.#revision) this.#setBusy(false)
       throw error
@@ -128,6 +142,16 @@ export class World {
     active?.abort()
     await this.#tail.catch(() => undefined)
     return true
+  }
+
+  async shutdown(): Promise<void> {
+    await this.interrupt()
+    await this.#sessions?.shutdown()
+  }
+
+  #process(notice: SessionNotice): void {
+    if (notice.wake) this.send(notice.content, "process")
+    else this.input(notice.content, "process")
   }
 
   #setBusy(value: boolean, notify = true): void {

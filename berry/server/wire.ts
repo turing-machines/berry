@@ -56,8 +56,9 @@ export type WireMemoryEntry =
  * `head` — the chain's tip, the one register whose write commits a step;
  * `base` — the window's cursor; `tag` — the computation's identity, the
  * genesis block its system text lives in; `frame` — the call record under
- * a closed call, absent at the top; `tools` — the step's permissions. A
- * pinned `model` and the `bindings` are the monitor's (absent until it stands). */
+ * a closed call, absent at the top; `tools` — the step's permissions.
+ * `bindings` are the label subset of the compiler's exact designation table;
+ * optional `model` is outside presentation state. */
 export type StateView = Readonly<{
   bindings: Readonly<{ [name: string]: string }>
   config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; model?: string; tools?: readonly string[] }>
@@ -81,10 +82,9 @@ export type FrameRow = Readonly<{
 
 export type TracePage = Readonly<{
   model: string
-  /** The record LINE this page belongs to (§5.13): the machine's own
-   * identity, assigned at first start and dying with its directory — a
-   * DIFFERENT line means the machine was reset, and a client drops
-   * everything that references the dead one. */
+  /** Stable nominal identity of the host installation (§11), persisted with
+   * its directory but absent from content-addressed Memory. A different value
+   * means the client must drop references to the former installation. */
   machineId: string
   status: "open" | "closed"
   /** The chain's tip; absent until the first output starts the chain. */

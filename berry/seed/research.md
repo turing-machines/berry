@@ -22,5 +22,5 @@ Follow these steps when asked to research a topic.
 6. Deliver by reference, never by copy: `store` the full report as one
    record, then close with a SHORT summary that cites it by the address
    the store returned inside its result, not the result message's own
-   address — "full report: #…" — and the key findings in a
+   address — write `full report:` followed by that exact address — and the key findings in a
    few lines. The record outlives your window; whoever asked loads it.

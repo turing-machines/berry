@@ -1,5 +1,5 @@
 import { Address } from "./memory/address.ts"
-import type { Content } from "./memory/block.ts"
+import type { Content, Provenance } from "./memory/block.ts"
 import { BlockDraft } from "./memory/block.ts"
 import type { Bundle } from "./memory/bundle.ts"
 import type { Json } from "./memory/codec.ts"
@@ -109,9 +109,9 @@ export class Machine {
     return this.#runningProcessor().context()
   }
 
-  input(content: Content): Address {
+  input(content: Content, provenance: Provenance = "world"): Address {
     const processor = this.#runningProcessor()
-    const address = this.memory.append(BlockDraft.input(content, processor.registers.tag, processor.registers.head))
+    const address = this.memory.append(BlockDraft.input(content, processor.registers.tag, processor.registers.head, provenance))
     processor.restore(address)
     this.#commit(address)
     return address
@@ -132,11 +132,12 @@ export class Machine {
       this.#commit(result.head)
       if (result.requests !== undefined) {
         try {
-          await this.#tools.service(processor, result.requests, signal)
+          const settlement = await this.#tools.service(processor, result.requests, signal)
+          this.#commit(processor.snapshot())
+          settlement.commit()
         } catch (error) {
           this.#trap(processor, error, signal)
         }
-        this.#commit(processor.snapshot())
       }
       if (result.halted) return { head: processor.snapshot(), halted: true, steps }
     }

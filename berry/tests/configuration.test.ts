@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { FileRoot } from "../adapters/file-storage.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger } from "../infra/log.ts"
 import type { LogSink } from "../infra/log.ts"
@@ -12,6 +13,24 @@ class Lines implements LogSink {
   readonly values: string[] = []
   write(line: string): void { this.values.push(line) }
 }
+
+test("FileRoot persists one nominal installation identity outside memory", (t) => {
+  const firstDirectory = mkdtempSync(join(tmpdir(), "berry-identity-"))
+  const secondDirectory = mkdtempSync(join(tmpdir(), "berry-identity-"))
+  t.after(() => {
+    rmSync(firstDirectory, { recursive: true })
+    rmSync(secondDirectory, { recursive: true })
+  })
+
+  const first = new FileRoot(firstDirectory, () => "installation-one")
+  const reopened = new FileRoot(firstDirectory, () => "must-not-replace")
+  const second = new FileRoot(secondDirectory, () => "installation-two")
+
+  assert.equal(first.identity, "installation-one")
+  assert.equal(reopened.identity, first.identity)
+  assert.notEqual(second.identity, first.identity)
+  assert.equal(first.read(), undefined)
+})
 
 test("Environment admits a file without overriding explicit authority", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "berry-env-"))

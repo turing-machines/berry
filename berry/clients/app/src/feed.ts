@@ -80,13 +80,6 @@ export type FeedItem =
 /** A json part as prose, one statement: the value pretty-printed narrow. */
 const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
 
-/** The record reader, the client's twin of Memory's: the FIRST json
- * part of a content when its value is a record, or nothing. */
-const recordOfContent = (content: WireContent): Readonly<{ [key: string]: unknown }> | undefined => {
-  const part = content.find((held) => held.kind === "json")
-  return part?.kind === "json" ? recordOf(part.value) : undefined
-}
-
 /** A machine's name for the eye: the algorithm and the first hex of the
  * key — enough to tell two peers apart, never the whole 72 characters. */
 export const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)

@@ -1,4 +1,5 @@
 import { join } from "node:path"
+import { randomUUID } from "node:crypto"
 import { ModelAssembler } from "./adapters/assemble.ts"
 import { FileSystem } from "./adapters/file-system.ts"
 import { Environment } from "./infra/env.ts"
@@ -33,7 +34,7 @@ class LiveRun {
     const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
     const bundle = new Seed(new FileSystem()).bundle(join(import.meta.dirname, "seed"))
     machine.start(bundle)
-    const world = new World(machine)
+    const world = new World(machine, { identity: randomUUID() })
     world.input([{ kind: "text", text: this.#prompt }])
     await world.run()
     for (const block of world.lineage()) console.log(`${block.address.value} ${block.body.kind} ${this.#text(block.content)}`)

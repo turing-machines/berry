@@ -1,15 +1,17 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { test } from "node:test"
 import { ChatWire } from "../adapters/chat-wire.ts"
-import { Computer } from "../adapters/computer.ts"
-import { Shell } from "../adapters/shell.ts"
+import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
+import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
+import { ComputerTool } from "../world/computer.ts"
+import { ComputerSessions } from "../world/process.ts"
 
 const systemAddress = Address.parse(`sha256:${"1".repeat(64)}`)
 const userAddress = Address.parse(`sha256:${"2".repeat(64)}`)
@@ -64,15 +66,77 @@ test("ChatWire removes a model's placeholder imitation of the address column", a
 test("Computer starts in its root, refuses a cwd escape, and bounds child lifetime", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "berry-computer-"))
   t.after(() => rmSync(root, { recursive: true }))
-  const computer = new Computer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 20 })
-  const content = await new Shell(computer).invoke({ command: "printf berry" })
-  assert.equal(content.find((part) => part.kind === "text")?.kind, "text")
-  assert.equal(content.find((part) => part.kind === "text" && part.text === "berry")?.kind, "text")
-  await assert.rejects(computer.run({ command: "pwd", cwd: "../" }), /escapes/)
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 20 })
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 20 })
+  t.after(() => sessions.shutdown())
+  const tool = new ComputerTool({ sessions, memory })
+  const content = await tool.invoke({ command: "read value; printf '%s' \"$value\"", input: "berry\n" })
+  assert.equal(tool.definition.name, "computer")
+  assert.deepEqual(content[0], { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
+  assert.deepEqual(content[1], { kind: "text", text: "stdout\nberry" })
+  const large = await new ComputerTool({ sessions, memory, inlineBytes: 4 }).invoke({ command: "printf berry" })
+  const reference = large.find((part) => part.kind === "block")
+  assert.ok(reference?.kind === "block")
+  assert.equal(new TextDecoder().decode(Payload.open(memory, reference.block).bytes()), "berry")
+  await assert.rejects(sessions.run({ kind: "command", command: "pwd", cwd: "../" }, {}), /escapes/)
+  symlinkSync(root, join(root, "inside-link"))
+  assert.equal((await sessions.run({ kind: "command", command: "pwd", cwd: "inside-link" }, {})).exitCode, 0)
+  const outside = mkdtempSync(join(tmpdir(), "berry-computer-outside-"))
+  t.after(() => rmSync(outside, { recursive: true }))
+  symlinkSync(outside, join(root, "outside-link"))
+  await assert.rejects(sessions.run({ kind: "command", command: "pwd", cwd: "outside-link" }, {}), /escapes/)
   const stop = new AbortController()
-  const sleeping = computer.run({ command: "sleep 10" }, stop.signal)
+  const sleeping = sessions.run({ kind: "command", command: "sleep 10" }, { signal: stop.signal })
   stop.abort()
   await assert.rejects(sleeping, /aborted/)
+})
+
+test("isolated Computer writes its workspace but not the surrounding host", async (t) => {
+  if (!HostComputer.isolationAvailable()) {
+    t.skip("bubblewrap is unavailable")
+    return
+  }
+  const root = mkdtempSync(join(tmpdir(), "berry-computer-isolated-"))
+  const outsideName = `${basename(root)}-outside`
+  const outside = join(root, "..", outsideName)
+  t.after(() => {
+    rmSync(root, { recursive: true })
+    rmSync(outside, { force: true })
+  })
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] } })
+  const sessions = new ComputerSessions({ computer, memory: Memory.volatile() })
+  t.after(() => sessions.shutdown())
+
+  const result = await sessions.run({ kind: "command", command: `printf inside > kept; printf outside > ../${outsideName}` }, {})
+
+  assert.notEqual(result.exitCode, 0)
+  assert.equal(existsSync(join(root, "kept")), true)
+  assert.equal(existsSync(outside), false)
+})
+
+test("an isolated visible program executes immutable bytes from outside the workspace", async (t) => {
+  if (!HostComputer.isolationAvailable()) {
+    t.skip("bubblewrap is unavailable")
+    return
+  }
+  const root = mkdtempSync(join(tmpdir(), "berry-program-workspace-"))
+  const state = mkdtempSync(join(tmpdir(), "berry-program-state-"))
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(state, { recursive: true, force: true })
+  })
+  const memory = Memory.volatile()
+  const computer = new HostComputer({ root, programs: join(state, "programs"), hidden: [state], environment: { PATH: process.env["PATH"] } })
+  const sessions = new ComputerSessions({ computer, memory })
+  t.after(() => sessions.shutdown())
+  const bytes = new TextEncoder().encode("#!/bin/sh\nprintf immutable")
+  const program = Payload.fromBytes(memory, bytes, "application/octet-stream", "world").descriptor
+
+  const result = await sessions.run({ kind: "program", program, bytes, args: [] }, {})
+
+  assert.equal(result.exitCode, 0)
+  assert.equal(new TextDecoder().decode(result.stdout), "immutable")
 })
 
 test("WebFetch returns semantic text, stores binary, and never admits an HTTP fault body", async () => {

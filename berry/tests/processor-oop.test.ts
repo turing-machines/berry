@@ -106,12 +106,14 @@ test("a cut pins the latest operator input, never the first input of the lineage
   const { memory, genesis, input: first } = boot()
   const firstAnswer = memory.append(BlockDraft.output(halt("old answer"), { head: first, base: genesis, tag: genesis }))
   const current = memory.append(BlockDraft.input(text("actual task"), genesis, firstAnswer))
-  const cut = memory.append(BlockDraft.output(halt("cut point"), { head: current, base: genesis, tag: genesis }))
+  const processInput = memory.append(BlockDraft.input(text("process noise"), genesis, current, "process"))
+  const cut = memory.append(BlockDraft.output(halt("cut point"), { head: processInput, base: genesis, tag: genesis }))
   const head = memory.append(BlockDraft.output(halt("after cut"), { head: cut, base: cut, tag: genesis }))
 
   const context = new ContextCompiler(memory).compile({ head, base: cut, tag: genesis })
 
   assert.match(JSON.stringify(context.messages), /actual task/)
+  assert.doesNotMatch(JSON.stringify(context.messages), /process noise/)
   assert.doesNotMatch(JSON.stringify(context.messages), /hello/)
 })
 

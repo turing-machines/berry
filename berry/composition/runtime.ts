@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
 import { join, resolve } from "node:path"
 import { FileRoot, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostClock } from "../adapters/host-clock.ts"
-import { Computer } from "../adapters/computer.ts"
+import { HostComputer } from "../adapters/host-computer.ts"
 import { ModelAssembler } from "../adapters/assemble.ts"
 import { WebSearch } from "../adapters/serper.ts"
-import { Shell } from "../adapters/shell.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
@@ -17,6 +17,8 @@ import { ModelCatalog } from "../model/catalog.ts"
 import { ModelEvents } from "../model/model.ts"
 import { ProcessorFault } from "../processor/processor.ts"
 import { Clock } from "../world/clock.ts"
+import { ComputerTools } from "../world/computer.ts"
+import { ComputerSessions } from "../world/process.ts"
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
@@ -49,29 +51,37 @@ export class Composition {
       memory,
       log: this.logger,
     }).model(this.modelName)
+    const inlineBytes = this.integer("BERRY_INLINE_LIMIT", 65_536)
+    const sessions = new ComputerSessions({
+      memory,
+      inlineBytes,
+      computer: new HostComputer({
+        root: workspace,
+        programs: join(directory, "programs"),
+        hidden: [directory, join(ROOT, "..", ".env")],
+        isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
+        environment: {
+          HOME: workspace,
+          TMPDIR: workspace,
+          PATH: this.environment.get("PATH"),
+          LANG: this.environment.get("LANG"),
+          LC_ALL: this.environment.get("LC_ALL"),
+        },
+      }),
+    })
     const tools: Tool[] = [
       new Clock(new HostClock()),
       new WebFetch({
         memory,
         timeoutMs: this.integer("BERRY_HTTP_MS", 30_000),
-        inlineBytes: this.integer("BERRY_INLINE_LIMIT", 65_536),
+        inlineBytes,
         maxBytes: this.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
       }),
+      ...new ComputerTools({ memory, inlineBytes, sessions }).tools,
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
-    if (this.environment.get("BERRY_SHELL") === "1") tools.push(new Shell(new Computer({
-      root: workspace,
-      hidden: [directory],
-      isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
-      environment: {
-        PATH: this.environment.get("PATH"),
-        LANG: this.environment.get("LANG"),
-        LC_ALL: this.environment.get("LC_ALL"),
-      },
-    })))
-
-    const root = new FileRoot(directory)
+    const root = new FileRoot(directory, randomUUID)
     const machine = new Machine({ memory, model, modelName: this.modelName, tools: new Tools(tools), root })
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")
@@ -83,12 +93,14 @@ export class Composition {
       machine.start()
     }
     this.world = new World(machine, {
+      identity: root.identity,
       maxSteps: this.integer("BERRY_BUDGET", 256),
       fault: (error) => this.logger.fault("run_failed", {
         code: error instanceof ProcessorFault ? error.code : "unknown",
         head: machine.registers.head.value,
         hint: error instanceof Error ? error.message : String(error),
       }),
+      sessions,
     })
   }
 

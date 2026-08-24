@@ -45,17 +45,13 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   // types world: the tool seam — a port defined in world (computer) is
   // driven by an adapter; type-only, the mirror of world's ToolDefinition read
   adapters: { may: ["memory", "processor", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
-  // the monitor (§13): resident services over the processor — return,
-  // eviction; it touches no tool and no endpoint, and
-  // world and monitor never import each other
-  monitor: { may: ["memory", "processor", "monitor"], platform: [], npm: false },
   // crypto: the peer endpoint's keys — a machine's identity lives beside memory, never in it
   world: { may: ["memory", "processor", "machine", "world"], types: ["model", "adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the endpoint IS transport; RFC 6455 is a protocol automaton, bought
-  server: { may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "monitor", "server"], platform: "any", npm: ["ws"] },
+  server: { may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "server"], platform: "any", npm: ["ws"] },
   /** The repo-root shippables (live.ts, closure.ts): assembly over everything. */
   composition: {
-    may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "monitor", "server", "composition"],
+    may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "server", "composition"],
     platform: "any",
     npm: false,
   },

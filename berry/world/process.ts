@@ -1,0 +1,428 @@
+import type { Address } from "../memory/address.ts"
+import type { Block, Content } from "../memory/block.ts"
+import type { Json } from "../memory/codec.ts"
+import type { Memory } from "../memory/memory.ts"
+import { Payload } from "../memory/payload.ts"
+import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
+
+export type SessionLaunch =
+  | Readonly<{ kind: "command"; command: string; cwd?: string }>
+  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string }>
+
+export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
+export type SessionTerminal = "exit" | "lost" | "suspended"
+export type LiveSession = Readonly<{ process: string; launch: Json }>
+
+export type ComputerSessionsOptions = Readonly<{
+  computer: Computer
+  memory: Memory
+  inlineBytes?: number
+  defaultTimeoutMs?: number
+  maxTimeoutMs?: number
+  stopGraceMs?: number
+  launchWindowMs?: number
+  maxOutputBytes?: number
+}>
+
+type Delivery =
+  | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>
+  | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
+  | Readonly<{ kind: "lost" | "suspended" | "revived" }>
+
+type SessionState = Readonly<{
+  session: ProcessSession
+  launch: SessionLaunch
+  pending: Delivery[]
+}> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number }
+
+class ProcessSession {
+  readonly #process: ComputerProcess
+  readonly #deliver: (delivery: Delivery) => Promise<void>
+  readonly #terminal: Promise<SessionTerminal>
+  #resolveTerminal: ((terminal: SessionTerminal) => void) | undefined
+  #stdinClosed = false
+  #terminalSeen = false
+  #suspending = false
+
+  constructor(process: ComputerProcess, deliver: (delivery: Delivery) => Promise<void>) {
+    this.#process = process
+    this.#deliver = deliver
+    this.#terminal = new Promise((resolve) => { this.#resolveTerminal = resolve })
+  }
+
+  async drive(): Promise<void> {
+    try {
+      for await (const event of this.#process.events()) {
+        if (this.#terminalSeen) return
+        if (event.kind === "exit") {
+          this.#terminalSeen = true
+          if (this.#suspending) {
+            await this.#deliver({ kind: "suspended" })
+            this.#resolveTerminal?.("suspended")
+          } else {
+            await this.#deliver(event)
+            this.#resolveTerminal?.("exit")
+          }
+          return
+        }
+        await this.#deliver(event)
+      }
+      this.#terminalSeen = true
+      await this.#deliver({ kind: "lost" })
+      this.#resolveTerminal?.("lost")
+    } catch {
+      if (this.#terminalSeen) return
+      this.#terminalSeen = true
+      await this.#deliver({ kind: "lost" }).catch(() => undefined)
+      this.#resolveTerminal?.("lost")
+    }
+  }
+
+  async write(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+    if (this.#stdinClosed || this.#terminalSeen) throw new Error("process stdin is closed")
+    return this.#process.write(bytes, signal)
+  }
+
+  async close(): Promise<void> {
+    if (this.#stdinClosed) return
+    this.#stdinClosed = true
+    await this.#process.close().catch(() => undefined)
+  }
+
+  async stop(graceMs: number, suspending = false): Promise<SessionTerminal> {
+    this.#suspending = suspending
+    await this.close()
+    if (!await this.terminalWithin(graceMs)) {
+      await this.#process.stop()
+      if (!await this.terminalWithin(graceMs)) {
+        await this.#process.stop()
+        if (!await this.terminalWithin(graceMs)) {
+          this.#terminalSeen = true
+          await this.#deliver({ kind: "lost" }).catch(() => undefined)
+          this.#resolveTerminal?.("lost")
+        }
+      }
+    }
+    return this.#terminal
+  }
+
+  terminal(): Promise<SessionTerminal> {
+    return this.#terminal
+  }
+
+  terminalWithin(ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), ms)
+      void this.#terminal.then(() => {
+        clearTimeout(timer)
+        resolve(true)
+      })
+    })
+  }
+}
+
+/** The sole owner of live Computer processes and their ordered drains. */
+export class ComputerSessions {
+  readonly #computer: Computer
+  readonly #memory: Memory
+  readonly #inline: number
+  readonly #defaultTimeout: number
+  readonly #maxTimeout: number
+  readonly #grace: number
+  readonly #launchWindow: number
+  readonly #maxOutput: number
+  readonly #lifetime = new AbortController()
+  readonly #sessions = new Map<string, SessionState>()
+  readonly #known = new Set<string>()
+  #deliver: ((notice: SessionNotice) => void) | undefined
+  #closing = false
+  #heard = false
+
+  constructor(options: ComputerSessionsOptions) {
+    this.#computer = options.computer
+    this.#memory = options.memory
+    this.#inline = options.inlineBytes ?? 64_000
+    this.#defaultTimeout = options.defaultTimeoutMs ?? 30_000
+    this.#maxTimeout = options.maxTimeoutMs ?? 300_000
+    this.#grace = options.stopGraceMs ?? 2_000
+    this.#launchWindow = options.launchWindowMs ?? 50
+    this.#maxOutput = options.maxOutputBytes ?? 16 * 1024 * 1024
+    const optionsToCheck = {
+      inlineBytes: this.#inline,
+      defaultTimeoutMs: this.#defaultTimeout,
+      maxTimeoutMs: this.#maxTimeout,
+      stopGraceMs: this.#grace,
+      launchWindowMs: this.#launchWindow,
+      maxOutputBytes: this.#maxOutput,
+    }
+    for (const [name, value] of Object.entries(optionsToCheck)) {
+      if (!Number.isSafeInteger(value) || value < (name === "inlineBytes" || name === "launchWindowMs" ? 0 : 1)) throw new Error(`${name} is invalid`)
+    }
+    if (this.#maxTimeout < this.#defaultTimeout) throw new Error("maxTimeoutMs must be no less than defaultTimeoutMs")
+  }
+
+  connect(deliver: (notice: SessionNotice) => void): void {
+    if (this.#deliver !== undefined) throw new Error("ComputerSessions is already connected")
+    this.#deliver = deliver
+  }
+
+  name(output: Address, at: number): string {
+    if (!Number.isSafeInteger(at) || at < 0) throw new Error("process slot is invalid")
+    return `process:${output.digest}:${at}`
+  }
+
+  describe(launch: SessionLaunch): Json {
+    return launch.kind === "command"
+      ? { kind: "command", command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+      : { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+  }
+
+  async open(process: string, launch: SessionLaunch, restored = false, sequence = 0): Promise<"running" | "exited"> {
+    if (this.#sessions.has(process)) throw new Error(`process ${process} is already live`)
+    if (this.#closing) throw new Error("computer sessions are closing")
+    if (this.#deliver === undefined) throw new Error("ComputerSessions is not connected")
+    const external = await this.#computer.spawn(this.#external(launch), this.#lifetime.signal)
+    const pending: Delivery[] = []
+    let state!: SessionState
+    const session = new ProcessSession(external, async (delivery) => this.#receive(process, state, delivery))
+    state = { session, launch, pending, announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence }
+    this.#sessions.set(process, state)
+    this.#known.add(process)
+    if (restored) this.#enqueue(process, state, { kind: "revived" })
+    void session.drive().finally(() => {
+      state.ended = true
+      if (state.announced) void state.chain.finally(() => this.#sessions.delete(process))
+    })
+    const exited = this.#launchWindow > 0 && await session.terminalWithin(this.#launchWindow)
+    return exited ? "exited" : "running"
+  }
+
+  commit(process: string): void {
+    const state = this.#required(process, false)
+    if (state.announced) return
+    state.announced = true
+    for (const delivery of state.pending.splice(0)) this.#enqueue(process, state, delivery)
+    if (state.ended) void state.chain.finally(() => this.#sessions.delete(process))
+  }
+
+  async abandon(process: string): Promise<void> {
+    const state = this.#sessions.get(process)
+    if (state === undefined) return
+    state.pending.splice(0)
+    await state.session.stop(this.#grace).catch(() => "lost")
+    this.#sessions.delete(process)
+  }
+
+  async write(process: string, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+    return this.#required(process).session.write(bytes, signal)
+  }
+
+  async close(process: string): Promise<void> {
+    await this.#required(process).session.close()
+  }
+
+  async stop(process: string): Promise<SessionTerminal | "gone"> {
+    const state = this.#sessions.get(process)
+    if (state === undefined || !state.announced) {
+      if (this.#known.has(process)) return "gone"
+      throw new Error(`no process named ${process}; live processes: ${[...this.#sessions.keys()].join(", ") || "none"}`)
+    }
+    const terminal = await state.session.stop(this.#grace)
+    if (terminal === "lost") this.#sessions.delete(process)
+    return terminal
+  }
+
+  live(): readonly LiveSession[] {
+    return [...this.#sessions.entries()].filter(([, state]) => state.announced).map(([process, state]) => ({ process, launch: this.describe(state.launch) }))
+  }
+
+  heard(): void {
+    this.#heard = true
+    for (const state of this.#sessions.values()) state.quiet = false
+  }
+
+  async shutdown(): Promise<void> {
+    if (this.#closing) return
+    this.#closing = true
+    await Promise.all([...this.#sessions.values()].map((state) => state.session.stop(this.#grace, true).catch(() => "lost")))
+    await Promise.all([...this.#sessions.values()].map((state) => state.chain.catch(() => undefined)))
+    this.#lifetime.abort()
+  }
+
+  async run(launch: SessionLaunch, options: Readonly<{ input?: string; timeoutMs?: number; signal?: AbortSignal }>): Promise<Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array }>> {
+    const timeout = Math.min(options.timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
+    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("computer timeout must be a positive integer")
+    const lifetime = new AbortController()
+    const external = await this.#computer.spawn(this.#external(launch), lifetime.signal)
+    const stdout: Uint8Array[] = []
+    const stderr: Uint8Array[] = []
+    let size = 0
+    let exit: Readonly<{ code: number | null; signal: string | null }> | undefined
+    let failure: Error | undefined
+    const session = new ProcessSession(external, async (delivery) => {
+      if (delivery.kind === "stdout" || delivery.kind === "stderr") {
+        size += delivery.bytes.length
+        if (size > this.#maxOutput) {
+          failure = new Error("computer output limit exceeded")
+          throw failure
+        }
+        const target = delivery.kind === "stdout" ? stdout : stderr
+        target.push(delivery.bytes)
+      } else if (delivery.kind === "exit") {
+        exit = { code: delivery.code, signal: delivery.signal }
+      }
+    })
+    const driven = session.drive()
+    const bytes = new TextEncoder().encode(options.input ?? "")
+    try {
+      await session.write(bytes, options.signal)
+      await session.close()
+      const verdict = await this.#wait(session.terminal(), timeout, options.signal)
+      if (verdict !== "terminal") {
+        await session.stop(this.#grace)
+        if (verdict === "aborted") throw new DOMException("computer request aborted", "AbortError")
+        throw new Error(`computer timeout after ${timeout}ms`)
+      }
+      await driven
+      if (failure !== undefined) throw failure
+      if (exit === undefined) throw new Error("computer process ended without an exit event")
+      return { exitCode: exit.code, signal: exit.signal, stdout: this.#join(stdout), stderr: this.#join(stderr) }
+    } finally {
+      lifetime.abort()
+    }
+  }
+
+  restore(blocks: readonly Block[]): void {
+    const launches = new Map<string, SessionLaunch>()
+    const terminal = new Map<string, string>()
+    const sequences = new Map<string, number>()
+    for (const block of blocks) {
+      if (block.body.kind === "result") {
+        const part = block.content.find((held) => held.kind === "json")
+        const value = part?.kind === "json" && this.#record(part.value) ? part.value : undefined
+        const process = value?.["process"]
+        if (value?.["ok"] === true && typeof process === "string") {
+          const launch = this.#restoreLaunch(value["launch"], block)
+          if (launch !== undefined) {
+            launches.set(process, launch)
+            this.#known.add(process)
+          }
+        }
+      }
+      if (block.body.kind === "input" && block.provenance === "process") {
+        const part = block.content.find((held) => held.kind === "json")
+        const value = part?.kind === "json" && this.#record(part.value) ? part.value : undefined
+        if (typeof value?.["process"] === "string" && typeof value["event"] === "string") {
+          terminal.set(value["process"], value["event"])
+          if (Number.isSafeInteger(value["sequence"]) && (value["sequence"] as number) >= 0) {
+            sequences.set(value["process"], Math.max(sequences.get(value["process"]) ?? 0, (value["sequence"] as number) + 1))
+          }
+        }
+      }
+    }
+    for (const [process, launch] of launches) {
+      if (terminal.get(process) !== "suspended") continue
+      void this.open(process, launch, true, sequences.get(process) ?? 0).catch(() => undefined)
+    }
+  }
+
+  async #receive(process: string, state: SessionState, delivery: Delivery): Promise<void> {
+    if (!state.announced) {
+      state.pending.push(delivery)
+      return
+    }
+    this.#enqueue(process, state, delivery)
+    await state.chain
+  }
+
+  #enqueue(process: string, state: SessionState, delivery: Delivery): void {
+    state.chain = state.chain.then(() => {
+      const notice = this.#notice(process, state.sequence++, delivery)
+      this.#deliver?.({ content: notice, wake: !this.#closing && !state.quiet })
+    })
+  }
+
+  #notice(process: string, sequence: number, delivery: Delivery): Content {
+    if (delivery.kind === "exit") return [{ kind: "json", value: { process, sequence, event: "exit", code: delivery.code, signal: delivery.signal } }]
+    if (delivery.kind === "lost" || delivery.kind === "suspended" || delivery.kind === "revived") return [{ kind: "json", value: { process, sequence, event: delivery.kind } }]
+    if (!("bytes" in delivery)) throw new Error("unknown process delivery")
+    let text: string | undefined
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(delivery.bytes)
+    } catch {
+      text = undefined
+    }
+    if (text !== undefined && delivery.bytes.length <= this.#inline) {
+      return [
+        { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length } },
+        { kind: "text", text },
+      ]
+    }
+    const payload = Payload.fromBytes(this.#memory, delivery.bytes, text === undefined ? "application/octet-stream" : "text/plain", "process")
+    return [
+      { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length, payload: payload.descriptor.value } },
+      { kind: "block", block: payload.descriptor },
+    ]
+  }
+
+  #external(launch: SessionLaunch): ComputerLaunch {
+    return launch.kind === "command"
+      ? launch
+      : { kind: "program", bytes: launch.bytes, args: launch.args, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+  }
+
+  #required(process: string, announced = true): SessionState {
+    const state = this.#sessions.get(process)
+    if (state === undefined || (announced && !state.announced)) throw new Error(`no live process named ${process}`)
+    return state
+  }
+
+  #restoreLaunch(value: Json | undefined, result: Block): SessionLaunch | undefined {
+    if (!this.#record(value) || typeof value["kind"] !== "string") return undefined
+    const cwd = typeof value["cwd"] === "string" ? value["cwd"] : undefined
+    if (value["kind"] === "command" && typeof value["command"] === "string") return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }) }
+    if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
+    const program = result.parents.find((parent) => parent.value === value["program"])
+    if (program === undefined) return undefined
+    const block = this.#memory.read(program)
+    const bytes = block?.body.kind === "bytes"
+      ? Payload.open(this.#memory, program).bytes()
+      : block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")
+        ? new TextEncoder().encode(block.body.content.map((part) => part.kind === "text" ? part.text : "").join(""))
+        : undefined
+    return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
+  }
+
+  #record(value: Json | undefined): value is Readonly<Record<string, Json>> {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+  }
+
+  #join(chunks: readonly Uint8Array[]): Uint8Array {
+    const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
+    let at = 0
+    for (const chunk of chunks) {
+      out.set(chunk, at)
+      at += chunk.length
+    }
+    return out
+  }
+
+  #wait(terminal: Promise<SessionTerminal>, timeout: number, signal?: AbortSignal): Promise<"terminal" | "timeout" | "aborted"> {
+    if (signal?.aborted === true) return Promise.resolve("aborted")
+    return new Promise((resolve) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = (value: "terminal" | "timeout" | "aborted"): void => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        signal?.removeEventListener("abort", abort)
+        resolve(value)
+      }
+      const abort = (): void => finish("aborted")
+      timer = setTimeout(() => finish("timeout"), timeout)
+      signal?.addEventListener("abort", abort, { once: true })
+      void terminal.then(() => finish("terminal"))
+    })
+  }
+}

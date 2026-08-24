@@ -2,7 +2,7 @@ import type { Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
-import type { Computer } from "../world/computer.ts"
+import type { ComputerSessions } from "../world/process.ts"
 import type { Tool } from "../world/tool.ts"
 
 export class Shell implements Tool {
@@ -16,11 +16,11 @@ export class Shell implements Tool {
       additionalProperties: false,
     },
   }
-  readonly #computer: Computer
+  readonly #sessions: ComputerSessions
   readonly #json = new CanonicalCodec()
 
-  constructor(computer: Computer) {
-    this.#computer = computer
+  constructor(sessions: ComputerSessions) {
+    this.#sessions = sessions
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
@@ -30,11 +30,14 @@ export class Shell implements Tool {
     const timeout = args["timeoutMs"]
     if (cwd !== undefined && typeof cwd !== "string") throw new Error("shell.cwd must be a string")
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("shell.timeoutMs must be a positive integer")
-    const result = await this.#computer.run({ command: args["command"], ...(cwd === undefined ? {} : { cwd }), ...(timeout === undefined ? {} : { timeoutMs: timeout as number }) }, signal)
+    const result = await this.#sessions.run({ kind: "command", command: args["command"], ...(cwd === undefined ? {} : { cwd }) }, {
+      ...(timeout === undefined ? {} : { timeoutMs: timeout as number }),
+      ...(signal === undefined ? {} : { signal }),
+    })
     return [
       { kind: "json", value: { ok: result.exitCode === 0, exitCode: result.exitCode } },
-      ...(result.stdout === "" ? [] : [{ kind: "text" as const, text: result.stdout }]),
-      ...(result.stderr === "" ? [] : [{ kind: "text" as const, text: result.stderr }]),
+      ...(result.stdout.length === 0 ? [] : [{ kind: "text" as const, text: new TextDecoder().decode(result.stdout) }]),
+      ...(result.stderr.length === 0 ? [] : [{ kind: "text" as const, text: new TextDecoder().decode(result.stderr) }]),
     ]
   }
 }

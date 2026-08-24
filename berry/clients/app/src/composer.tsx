@@ -181,7 +181,7 @@ export const Composer = ({
   }, [addFiles, closed])
 
   const submit = useCallback(async () => {
-    if (busy) return
+    if (stopping) return
     const text = draft.trim()
     const attachments = stagedRef.current
     if (attachments.some((item) => item.status !== "ready")) return
@@ -209,7 +209,7 @@ export const Composer = ({
     // accepted: the record's own bytes render the send now — the local
     // previews retire here
     for (const item of attachments) revokeObjectUrl(item.previewUrl)
-  }, [busy, draft, holdDraft, onSend])
+  }, [draft, holdDraft, onSend, stopping])
 
   if (closed) {
     return (
@@ -224,10 +224,9 @@ export const Composer = ({
   const hasContent = draft.trim() !== "" || staged.length > 0
   const uploading = staged.some((item) => item.status === "uploading")
   const failed = staged.some((item) => item.status === "failed")
-  // A draft is inert client state. It cannot hide the control that owns the
-  // live run; it remains in the field and can be sent after the run drains.
-  const stopMode = busy
-  const canSend = hasContent && !uploading && !failed
+  // Activity and input are independent: a newer input supersedes the active
+  // run, while Stop remains an explicit cancellation control (§12).
+  const canSend = hasContent && !uploading && !failed && !stopping
 
   return (
     <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
@@ -248,7 +247,7 @@ export const Composer = ({
             }}
             onKeyPress={(event) => {
               const key = event.nativeEvent as { key?: string; shiftKey?: boolean }
-              if (web && !busy && key.key === "Enter" && key.shiftKey !== true) {
+              if (web && key.key === "Enter" && key.shiftKey !== true) {
                 event.preventDefault()
                 void submit()
               }
@@ -263,7 +262,7 @@ export const Composer = ({
             placeholder="Message berry"
             placeholderTextColor={color.inkFaint}
           />
-          {stopMode ? (
+          {busy && (
             <Pressable
               accessibilityLabel="Stop"
               style={[styles.actionButton, styles.stopAction]}
@@ -281,16 +280,15 @@ export const Composer = ({
             >
               {stopping ? <ActivityIndicator size="small" color={color.onAccent} /> : <Ionicons name="stop" size={18} color={color.onAccent} />}
             </Pressable>
-          ) : (
-            <Pressable
-              accessibilityLabel="Send"
-              style={[styles.actionButton, !canSend && styles.actionDisabled]}
-              onPress={() => void submit()}
-              disabled={!canSend}
-            >
-              {uploading ? <ActivityIndicator size="small" color={color.onAccent} /> : <Ionicons name="arrow-up" size={20} color={color.onAccent} />}
-            </Pressable>
           )}
+          <Pressable
+            accessibilityLabel="Send"
+            style={[styles.actionButton, !canSend && styles.actionDisabled]}
+            onPress={() => void submit()}
+            disabled={!canSend}
+          >
+            {uploading ? <ActivityIndicator size="small" color={color.onAccent} /> : <Ionicons name="arrow-up" size={20} color={color.onAccent} />}
+          </Pressable>
         </View>
       </View>
     </View>

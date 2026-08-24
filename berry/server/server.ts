@@ -3,7 +3,7 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import { Address } from "../memory/address.ts"
-import type { Block, Completion, Content, Part } from "../memory/block.ts"
+import type { Block, Completion, Content } from "../memory/block.ts"
 import { ModelOutput } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -85,7 +85,7 @@ export class BerryServer {
   }
 
   async close(): Promise<void> {
-    await this.#world.interrupt()
+    await this.#world.shutdown()
     this.#unsubscribeMemory()
     this.#unsubscribeActivity()
     for (const socket of this.#sockets) socket.close()
@@ -206,21 +206,31 @@ export class BerryServer {
       frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })
     }
     let tools: readonly string[] = []
+    const bindings: Record<string, string> = {}
+    const names: Record<string, string> = {}
     try {
-      tools = this.#world.context().tools.map((tool) => tool.name)
+      const context = this.#world.context()
+      tools = context.tools.map((tool) => tool.name)
+      const labels = [...context.addresses]
+        .filter(([designation]) => !designation.startsWith("#"))
+        .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+      for (const [label, address] of labels) {
+        bindings[label] = address.value
+        names[address.value] ??= label
+      }
     } catch {
-      tools = []
+      /* an invalid register file still has a trace; its view tables do not */
     }
     return {
       model: this.#world.modelName,
-      machineId: registers.tag.value,
+      machineId: this.#world.identity,
       status: "open",
       tip: registers.head.value,
       trace,
       queue,
       busy: this.#world.busy,
       state: {
-        bindings: {},
+        bindings,
         config: {
           head: registers.head.value,
           base: registers.base.value,
@@ -230,7 +240,7 @@ export class BerryServer {
         },
       },
       frames,
-      names: {},
+      names,
       descriptors: [...descriptors.values()],
     }
   }

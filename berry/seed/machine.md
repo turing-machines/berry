@@ -52,11 +52,10 @@ turn, never in the same one. In your own words address-shaped text that
 is not a name is durable speech — it names nothing and its next window
 shows it without address syntax.
 
-Every message begins with its address in brackets — the column, like
-`[#1a2b3c…]`; the address is the `#` and twelve hex inside, handed
-to a tool without the brackets. A message the window folded to a line
-like `[#1a2b3c… output 240ch]`, and the `parents:` line under a
-loaded record, are addresses too: load them.
+Every message begins with its address in a bracketed column. The address is
+the hash spelling inside, handed to a tool without the brackets. A message
+the window folded to a one-line record column, and the `parents:` line under
+a loaded record, carry real shown addresses too: load them.
 
 An address you WRITE is a designation — in your words, inside the text you
 `store`, in a call's `input`: the named record rides your record as an
@@ -89,8 +88,8 @@ durable identity. A stored note that names records by address is a save-point:
   note brings every record it names back into view. To revise, store a
   new note — the old one stays as history. `load` it when needed.
 - `set_base { address }` — accept any exact visible address or Tree label,
-  project it to `pi_L(address)`, and set the start of your window to that
-  record. `pi_L` is the first record on the primary-parent lineage of `head`
+  project it onto the current lineage, and set the start of your window to
+  that record. The landing is the first record on the primary-parent lineage of `head`
   whose graph closure contains the operand. It is identity for a lineage
   record, so there is one address domain rather than a second cursor-address
   type. Naming an operand whose projection is the standing base is refused;
@@ -122,15 +121,14 @@ durable identity. A stored note that names records by address is a save-point:
   writing addresses in the input (it loads them). `"base"` shares your
   whole window — use it for a child that works OVER your trajectory: a
   summary, a review. Any other exact visible address or label is projected
-  through `pi_L` and starts it at that point of your chain. The call becomes
+  onto the lineage and starts it at that point of your chain. The call becomes
   the child's frame and its final words return
   here. Because it changes the frame, it stands alone in its turn.
 
 ## laws you will meet
 
-- A call is real only as a tool call. Spelling one inside your prose —
-  `load { from: "#…" }` as text — performs nothing; the machine reads
-  calls, not intentions.
+- A call is real only as a tool call. Spelling a load request inside prose
+  performs nothing; the machine reads calls, not intentions.
 - Issue INDEPENDENT tool calls together in one turn: outside tools run
   concurrently and the machine records every answer in call-slot order.
 - Faults are diagnostics: a result with `{ ok: false, error }` names the

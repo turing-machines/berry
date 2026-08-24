@@ -1,0 +1,332 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process"
+import { lstat, mkdir, realpath, unlink } from "node:fs/promises"
+import { createConnection, createServer } from "node:net"
+import { createInterface } from "node:readline"
+import { dirname, relative, resolve } from "node:path"
+
+const PROTOCOL = "2025-11-25"
+const CLIENT = { name: "berry-mcp-gateway", version: "1.0.0" }
+const MAX_MESSAGE_BYTES = 16 * 1024 * 1024
+
+class PublicFault extends Error {
+  constructor(code, message, detail) {
+    super(message)
+    this.code = code
+    this.detail = detail
+  }
+
+  json() {
+    return { code: this.code, message: this.message, ...(this.detail === undefined ? {} : { detail: this.detail }) }
+  }
+}
+
+class Options {
+  constructor(argv) {
+    const separator = argv.indexOf("--")
+    const flags = separator < 0 ? argv : argv.slice(0, separator)
+    const command = separator < 0 ? [] : argv.slice(separator + 1)
+    this.timeoutMs = 120_000
+    for (let at = 0; at < flags.length; at += 2) {
+      const name = flags[at]
+      const value = flags[at + 1]
+      if (name === "--socket" && typeof value === "string" && value !== "") this.socket = value
+      else if (name === "--timeout-ms" && Number.isSafeInteger(Number(value)) && Number(value) >= 1_000) this.timeoutMs = Number(value)
+      else throw new PublicFault("arguments_invalid", `unknown or invalid gateway option ${name ?? "(missing)"}`)
+    }
+    if (typeof this.socket !== "string" || command.length === 0) {
+      throw new PublicFault("arguments_invalid", "usage: --socket .mcp/name.sock [--timeout-ms 120000] -- <server-command> [args...]")
+    }
+    this.command = command[0]
+    this.args = command.slice(1)
+  }
+}
+
+class Peer {
+  constructor(command, args, timeoutMs) {
+    this.command = command
+    this.args = args
+    this.timeoutMs = timeoutMs
+    this.pending = new Map()
+    this.nextId = 1
+    this.catalog = undefined
+  }
+
+  async start() {
+    this.child = spawn(this.command, this.args, { stdio: ["pipe", "pipe", "inherit"], env: process.env })
+    this.child.once("error", (error) => this.rejectAll(error))
+    this.child.once("exit", (code, signal) => this.rejectAll(new PublicFault("mcp_server_exit", `MCP server exited (${signal ?? code ?? "unknown"})`)))
+    createInterface({ input: this.child.stdout }).on("line", (line) => this.receive(line))
+    await new Promise((accept, reject) => {
+      this.child.once("spawn", accept)
+      this.child.once("error", reject)
+    })
+    const initialized = await this.request("initialize", {
+      protocolVersion: PROTOCOL,
+      capabilities: {},
+      clientInfo: CLIENT,
+    })
+    if (typeof initialized?.protocolVersion !== "string") throw new PublicFault("mcp_initialize_invalid", "initialize returned no protocolVersion")
+    this.notify("notifications/initialized", {})
+    return initialized.protocolVersion
+  }
+
+  async tools() {
+    if (this.catalog !== undefined) return this.catalog
+    const tools = []
+    let cursor
+    for (let page = 0; page < 100; page += 1) {
+      const answer = await this.request("tools/list", cursor === undefined ? {} : { cursor })
+      if (!Array.isArray(answer?.tools)) throw new PublicFault("mcp_catalog_invalid", "tools/list returned no tools array")
+      tools.push(...answer.tools)
+      cursor = typeof answer.nextCursor === "string" && answer.nextCursor !== "" ? answer.nextCursor : undefined
+      if (cursor === undefined) {
+        this.catalog = tools
+        return tools
+      }
+    }
+    throw new PublicFault("mcp_pagination_exceeded", "tools/list exceeded 100 pages")
+  }
+
+  request(method, params, deadline) {
+    const id = this.nextId++
+    const patience = deadline === undefined ? this.timeoutMs : Math.max(1, Math.min(this.timeoutMs, deadline - Date.now()))
+    return new Promise((accept, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(method === "tools/call"
+          ? new PublicFault("mcp_dispatch_unanswered", `${method} was dispatched and answered nothing within ${patience}ms; the effect may stand`, { indeterminate: true })
+          : new PublicFault("mcp_timeout", `${method} answered nothing within ${patience}ms`))
+      }, patience)
+      this.pending.set(id, { accept, reject, timer })
+      this.write({ jsonrpc: "2.0", id, method, params })
+    })
+  }
+
+  notify(method, params) {
+    this.write({ jsonrpc: "2.0", method, params })
+  }
+
+  receive(line) {
+    let message
+    try {
+      message = JSON.parse(line)
+    } catch {
+      process.stderr.write(`${JSON.stringify({ warning: "MCP server wrote non-JSON stdout", chars: line.length })}\n`)
+      return
+    }
+    if (message?.method === "notifications/tools/list_changed") this.catalog = undefined
+    if (message !== null && typeof message === "object" && message.id !== undefined && message.method === undefined) {
+      const held = this.pending.get(message.id)
+      if (held === undefined) return
+      this.pending.delete(message.id)
+      clearTimeout(held.timer)
+      if (message.error === undefined) held.accept(message.result)
+      else held.reject(new PublicFault("mcp_error", message.error?.message ?? "MCP request failed", message.error))
+      return
+    }
+    if (message !== null && typeof message === "object" && message.id !== undefined && typeof message.method === "string") {
+      this.write({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "client capability not granted" } })
+    }
+  }
+
+  write(message) {
+    if (!this.child?.stdin?.writable) throw new PublicFault("mcp_stdin_closed", "MCP server stdin is closed")
+    this.child.stdin.write(`${JSON.stringify(message)}\n`)
+  }
+
+  rejectAll(error) {
+    for (const held of this.pending.values()) {
+      clearTimeout(held.timer)
+      held.reject(error)
+    }
+    this.pending.clear()
+  }
+
+  async stop() {
+    if (this.child === undefined || this.child.exitCode !== null || this.child.signalCode !== null) return
+    this.child.kill("SIGTERM")
+    await Promise.race([
+      new Promise((accept) => this.child.once("exit", accept)),
+      new Promise((accept) => setTimeout(accept, 1_000)),
+    ])
+    if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill("SIGKILL")
+  }
+}
+
+class Schema {
+  static normalize(value, schema) {
+    if (schema === null || typeof schema !== "object" || Array.isArray(schema)) return value
+    if (Array.isArray(schema.allOf)) return schema.allOf.reduce((held, member) => Schema.normalize(held, member), value)
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+    if (types.length === 1 && types[0] === "boolean" && typeof value === "string") {
+      if (value === "true") return true
+      if (value === "false") return false
+    }
+    if (types.length === 1 && types[0] === "integer" && typeof value === "string" && /^-?(?:0|[1-9]\d*)$/.test(value)) {
+      const parsed = Number(value)
+      if (Number.isSafeInteger(parsed)) return parsed
+    }
+    if (types.length === 1 && types[0] === "number" && typeof value === "string" && value.trim() !== "") {
+      const parsed = Number(value)
+      if (Number.isFinite(parsed)) return parsed
+    }
+    if (Array.isArray(value)) return schema.items === undefined ? value : value.map((held) => Schema.normalize(held, schema.items))
+    if (value === null || typeof value !== "object") return value
+    const properties = schema.properties !== null && typeof schema.properties === "object" && !Array.isArray(schema.properties) ? schema.properties : {}
+    const additional = schema.additionalProperties !== null && typeof schema.additionalProperties === "object" && !Array.isArray(schema.additionalProperties)
+      ? schema.additionalProperties
+      : undefined
+    return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, Schema.normalize(held, properties[key] ?? additional)]))
+  }
+}
+
+class Gateway {
+  constructor(options) {
+    this.options = options
+    this.root = resolve(process.cwd())
+    this.socket = this.inside(options.socket)
+    this.queue = Promise.resolve()
+    this.closing = false
+    this.ownsSocket = false
+  }
+
+  async start() {
+    process.on("SIGINT", () => void this.stop(0))
+    process.on("SIGTERM", () => void this.stop(0))
+    await this.prepareSocket()
+    this.peer = new Peer(this.options.command, this.options.args, this.options.timeoutMs)
+    const protocolVersion = await this.peer.start()
+    this.server = createServer((connection) => this.accept(connection))
+    await new Promise((accept, reject) => {
+      this.server.once("error", reject)
+      this.server.listen(this.socket, accept)
+    })
+    this.ownsSocket = true
+    let names = []
+    try {
+      names = (await this.peer.tools()).map((tool) => tool?.name).filter((name) => typeof name === "string").slice(0, 128)
+    } catch {}
+    process.stdout.write(`${JSON.stringify({ event: "ready", socket: this.options.socket, protocolVersion, tools: names })}\n`)
+  }
+
+  accept(connection) {
+    let bytes = 0
+    let buffer = ""
+    let accepted = false
+    connection.on("error", () => undefined)
+    connection.on("data", (chunk) => {
+      if (accepted) return
+      bytes += chunk.byteLength
+      if (bytes > MAX_MESSAGE_BYTES) {
+        accepted = true
+        this.answer(connection, { ok: false, error: new PublicFault("request_too_large", `request exceeds ${MAX_MESSAGE_BYTES} bytes`).json() })
+        return
+      }
+      buffer += chunk.toString("utf8")
+      const newline = buffer.indexOf("\n")
+      if (newline < 0) return
+      accepted = true
+      const line = buffer.slice(0, newline)
+      this.queue = this.queue
+        .then(() => this.serve(line))
+        .then((result) => this.answer(connection, { ok: true, result }))
+        .catch((error) => this.answer(connection, { ok: false, error: this.publicError(error) }))
+    })
+  }
+
+  async serve(line) {
+    let request
+    try {
+      request = JSON.parse(line)
+    } catch {
+      throw new PublicFault("request_invalid", "request must be one JSON object followed by a newline")
+    }
+    if (request === null || typeof request !== "object" || Array.isArray(request)) throw new PublicFault("request_invalid", "request must be one JSON object")
+    if (request.deadline !== undefined && (!Number.isSafeInteger(request.deadline) || Date.now() > request.deadline)) {
+      throw new PublicFault("request_expired", "the request expired before dispatch; nothing was executed")
+    }
+    if (request.operation === "list") return { tools: await this.peer.tools() }
+    if (request.operation === "describe") {
+      if (typeof request.tool !== "string" || request.tool === "") throw new PublicFault("request_invalid", "describe needs a tool")
+      const tool = (await this.peer.tools()).find((candidate) => candidate?.name === request.tool)
+      if (tool === undefined) throw new PublicFault("mcp_tool_unknown", `MCP server has no tool named ${request.tool}`)
+      return { tool }
+    }
+    if (request.operation === "call") {
+      if (typeof request.tool !== "string" || request.tool === "") throw new PublicFault("request_invalid", "call needs a tool")
+      const args = request.args ?? {}
+      if (args === null || typeof args !== "object" || Array.isArray(args)) throw new PublicFault("request_invalid", "args must be an object")
+      const declaration = (await this.peer.tools()).find((candidate) => candidate?.name === request.tool)
+      if (declaration === undefined) throw new PublicFault("mcp_tool_unknown", `MCP server has no tool named ${request.tool}`)
+      return this.peer.request("tools/call", { name: request.tool, arguments: Schema.normalize(args, declaration.inputSchema) }, request.deadline)
+    }
+    throw new PublicFault("request_invalid", "operation must be list, describe, or call")
+  }
+
+  answer(connection, value) {
+    if (!connection.destroyed) connection.end(`${JSON.stringify(value)}\n`)
+  }
+
+  publicError(error) {
+    return error instanceof PublicFault ? error.json() : { code: "mcp_gateway_failed", message: error?.message ?? String(error) }
+  }
+
+  inside(path) {
+    if (typeof path !== "string" || path.trim() === "") throw new PublicFault("socket_invalid", "socket must be workspace-relative")
+    const absolute = resolve(this.root, path)
+    const rel = relative(this.root, absolute)
+    if (rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`)) throw new PublicFault("socket_invalid", "socket escapes the workspace")
+    return absolute
+  }
+
+  async prepareSocket() {
+    await mkdir(dirname(this.socket), { recursive: true })
+    const root = await realpath(this.root)
+    const parent = await realpath(dirname(this.socket))
+    const rel = relative(root, parent)
+    if (rel === ".." || rel.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`)) throw new PublicFault("socket_invalid", "socket parent resolves outside the workspace")
+    const existing = await lstat(this.socket).catch(() => undefined)
+    if (existing === undefined) return
+    if (!existing.isSocket()) throw new PublicFault("socket_occupied", "socket path contains a non-socket file")
+    if (await this.acceptsConnection()) throw new PublicFault("socket_live", "socket already has a live listener")
+    await unlink(this.socket)
+  }
+
+  acceptsConnection() {
+    return new Promise((accept) => {
+      const connection = createConnection(this.socket)
+      const timer = setTimeout(() => {
+        connection.destroy()
+        accept(false)
+      }, 250)
+      connection.once("connect", () => {
+        clearTimeout(timer)
+        connection.destroy()
+        accept(true)
+      })
+      connection.once("error", () => {
+        clearTimeout(timer)
+        accept(false)
+      })
+    })
+  }
+
+  async stop(code) {
+    if (this.closing) return
+    this.closing = true
+    await new Promise((accept) => this.server === undefined ? accept() : this.server.close(accept))
+    await this.peer?.stop()
+    if (this.ownsSocket) await unlink(this.socket).catch(() => undefined)
+    this.ownsSocket = false
+    process.exit(code)
+  }
+}
+
+try {
+  await new Gateway(new Options(process.argv.slice(2))).start()
+} catch (error) {
+  const fault = error instanceof PublicFault ? error.json() : { code: "mcp_gateway_failed", message: error?.message ?? String(error) }
+  process.stderr.write(`${JSON.stringify({ error: fault })}\n`)
+  process.exit(1)
+}

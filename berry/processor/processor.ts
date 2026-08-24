@@ -56,6 +56,7 @@ export type ToolRequest = Readonly<{
   at: number
   tool: string
   args: Json
+  addresses: ReadonlyMap<string, Address>
 }>
 
 type Decoded = Readonly<{
@@ -125,16 +126,21 @@ export class Processor {
     if (signal?.aborted === true || !this.#registers.head.equals(cycle.head)) throw new DOMException("cycle superseded", "AbortError")
     const addresses = Resolver.from(context.addresses)
     const recorded = this.#recordedCompletion(completion, addresses)
+    const calls = new ModelOutput(recorded).calls
+    if (recorded.stop !== "halt" && calls.length > 0) {
+      throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
+    }
     if (this.#json.stringify(this.#completionJson(recorded)).length > this.#outputWindow) {
       throw new ProcessorFault("output_overflow", "the model completion exceeds the output window")
     }
 
     const references: Address[] = [...addresses.references(recorded.content)]
-    for (const call of new ModelOutput(recorded).calls) {
+    for (const call of calls) {
       for (const hash of addresses.references(call.args)) if (!references.includes(hash)) references.push(hash)
     }
     const output = this.#memory.append(BlockDraft.output(recorded, cycle, "model", references))
     this.#registers = { ...cycle, head: output }
+    if (recorded.stop !== "halt") return { head: output, halted: true }
     const requests = this.#dispatch(this.#record(output), context)
     return { head: this.#registers.head, halted: this.#halted(), ...(requests === undefined ? {} : { requests }) }
   }
@@ -257,7 +263,9 @@ export class Processor {
       }
       return undefined
     }
-    const external = decoded.calls.flatMap((call, at) => this.#builtin(call.tool) || decoded.faults.has(at) ? [] : [{ output: output.address, at, tool: call.tool, args: call.args }])
+    const external = decoded.calls.flatMap((call, at) => this.#builtin(call.tool) || decoded.faults.has(at)
+      ? []
+      : [{ output: output.address, at, tool: call.tool, args: call.args, addresses: context.addresses }])
     if (external.length > 0) return external
     this.#completeCalls(output, decoded, new Map())
     return undefined

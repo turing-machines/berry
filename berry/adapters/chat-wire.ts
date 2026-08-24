@@ -337,8 +337,8 @@ const foldStream = async (
  * Read a vendor completion into Memory's grammar. Every dialect word
  * dies here: a turn that ended (stop, tool_calls) is `halt` — with the
  * bundle of calls the model issued, in its own order; a turn the wire cut
- * at the output cap is `trap` leading with `{ fault: "max_tokens" }` (the
- * processor reads it as output_overflow); a refusal by the provider's
+ * at the output cap is a terminal `trap` leading with
+ * `{ fault: "max_tokens" }`; a refusal by the provider's
  * filter is `policy`. Arguments that are not JSON ride as the raw string —
  * the processor's parse states on the fault (parse_failure), never a
  * handler. Vendor QUIRKS do not live here — a provider's own
