@@ -25,6 +25,9 @@ import { contentOfBody } from "../tape/block.ts"
  */
 export type Address = string
 
+/** The characters a collapse line shows of a record's words — the head. */
+export const HEAD_CHARS = 40
+
 /** The address of a hash: '#' and the first twelve hex digits — opaque to
  * the executor (it is not told it is a prefix), copyable, and unique in
  * any visible set of realistic size; a clash inside one visible set falls
@@ -75,10 +78,21 @@ export const addressesOf = (names: Iterable<Hash>): Addresses => {
 }
 
 /** The one-line stand-in of a block in the window — its address (as the
- * table spells it), its kind, and its size; the executor may load it by
- * the address. */
+ * table spells it), its kind, its size, and the HEAD of its words: the
+ * first characters of its text, so seven store pairs in a row read as
+ * seven named things, not seven anonymous pointers (a live model,
+ * matching bare pairs to its items by count, shifted the whole queue by
+ * one). Addresses inside the head fold to "#…" — the head is prose, and
+ * a raw name there would bait a copy the table may not hold. */
 export const collapse = (block: Block, address: Address): string => {
   const content = contentOfBody(block.body)
   const size = content.reduce((n, part) => n + (part.kind === "text" ? part.text.length : part.kind === "json" ? JSON.stringify(part.value).length : 0), 0)
-  return `[${address} ${block.body.kind}${block.body.kind === "bytes" ? ` ${block.body.mediaType} ${block.body.size}b` : size > 0 ? ` ${size}ch` : ""}]`
+  const words = content
+    .flatMap((part) => (part.kind === "text" ? [part.text] : []))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/#[0-9a-f]{12}(?:[0-9a-f]{52})?/g, "#…")
+  const head = words === "" ? "" : ` “${words.length > HEAD_CHARS ? `${words.slice(0, HEAD_CHARS)}…` : words}”`
+  return `[${address} ${block.body.kind}${block.body.kind === "bytes" ? ` ${block.body.mediaType} ${block.body.size}b` : size > 0 ? ` ${size}ch` : ""}${head}]`
 }

@@ -384,7 +384,7 @@ test("STORE/LOAD and the zipper (§4.2, §4.5, D2): store writes a data block un
   const first = processor.replay(end.head)[0]!.context
   const userText = first.messages.find((m) => m.role === "user")!.blocks.map((b) => (b.type === "text" ? b.text : "")).join("")
   assert.match(userText, /^\[#[0-9a-f]{12}\] x{40} …\[\+50 chars: load \{ from: "#[0-9a-f]{12}", offset: 40 \}\]$/) // the long input is a zipper from 0
-  assert.match(seen[1]!, /\[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 100ch\]$/) // store answered the address line
+  assert.match(seen[1]!, /\[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 100ch “0123/) // store answered the address line, the value's head beside (the tiny zipper of this rig cuts the line's tail)
   assert.match(seen[2]!, /\] 0123456789012345678901234567890123456789 …\[\+60 chars: load \{ from: "#[0-9a-f]{12}", offset: 40 \}\]$/)
   assert.match(seen[3]!, /\] …\(offset 40\) 0123456789012345678901234567890123456789 …\[\+20 chars: load \{ from: "#[0-9a-f]{12}", offset: 80 \}\]$/)
   assert.match(seen[4]!, /\] …\(offset 80\) 01234567890123456789$/) // the last slice: no tail
@@ -903,7 +903,7 @@ test("THE RANGE — load { from, to } reads the chain from `from` up to `to` as 
   assert.match(seen[4]!, /does not stand behind to/) // from ahead of to: refused
   // the stretch, oldest first: the first pair's line whole, then the CUT between records — the long output did not enter
   const stretch = seen[5]!
-  assert.match(stretch, /^\[#[0-9a-f]{12}\] \[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 5ch\]\n…\[\+2 records: load \{ from: "#[0-9a-f]{12}", to: "#[0-9a-f]{12}" \}\]$/)
+  assert.match(stretch, /^\[#[0-9a-f]{12}\] \[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 5ch “alpha”\]\n…\[\+2 records: load \{ from: "#[0-9a-f]{12}", to: "#[0-9a-f]{12}" \}\]$/) // the pair's stand-in names its value by its head — not an anonymous pointer
   assert.doesNotMatch(stretch, /bbb/)
   // the continuation the tail named: the long output's own zipper (its words, its call beside), the walk goes on
   const rest = seen[6]!
@@ -961,6 +961,18 @@ test("THE WINDOW IS TOTAL over the world's bytes — a textual payload is read c
   const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 4 })
   assert.match(toolText(model.seen[1]!), /caf\u00e9/) // decoded by the declared charset, not crashed by the strict one
   assert.match((tape.read(end.head)!.body as { completion: Completion }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /readable/) // the run lived to say so
+})
+
+test("THE STAND-IN NAMES ITS VALUE — a collapse line carries the head of the record's words, so a row of store pairs reads as named things, not anonymous pointers (a live model matched bare pairs to its items by count and shifted the whole queue by one); an address inside the head folds to #… — prose, never a bait to copy", async () => {
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("queue up", { tool: "store", args: { text: "item-01: definitions and architectures" } })
+    if (turn === 2) return use("noting", { tool: "store", args: { text: `queue: item-01 ${shownIn(toolText(context)) ?? "#000000000000"}` } })
+    return say("done")
+  }
+  const { processor, model } = rig(table)
+  await processor.run(processor.genesis(sys("sys")), { handlers: {}, budget: 5 })
+  assert.match(toolText(model.seen[1]!), /data \d+ch “item-01: definitions and architectures”/) // the pair's stand-in names its value
+  assert.match(toolText(model.seen[2]!), /“queue: item-01 #…”/) // the head is prose: the written address folds
 })
 
 test("A QUOTED ADDRESS OPERAND IS THE ADDRESS — a model confusing json-in-json hands the address wrapped in literal quotes: the quotes carry nothing and the operand reads as the honest copy it is (the column law's second dress; read off a live tape: refused to no one's gain, two turns lost)", async () => {
