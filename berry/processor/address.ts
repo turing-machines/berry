@@ -51,14 +51,26 @@ export const addressTokensOf = (text: string): readonly Address[] => [...text.ma
 /** The relocation table: address ↦ name, over the visible set. */
 export type Addresses = ReadonlyMap<Address, Hash>
 
+/** THE ASSIGNMENT of one name into a table under construction — the one
+ * spelling of the clash law: the short address, or the full digest when
+ * another name already holds the short form; asking again returns the
+ * standing spelling. Every builder of a table assigns through here. */
+export const assignedIn = (table: Map<Address, Hash>, hash: Hash): Address => {
+  const short = addressOf(hash)
+  const standing = table.get(short)
+  if (standing === undefined) {
+    table.set(short, hash)
+    return short
+  }
+  if (standing === hash) return short
+  const full = fullAddressOf(hash)
+  table.set(full, hash)
+  return full
+}
+
 export const addressesOf = (names: Iterable<Hash>): Addresses => {
   const table = new Map<Address, Hash>()
-  for (const name of names) {
-    const short = addressOf(name)
-    const standing = table.get(short)
-    if (standing === undefined) table.set(short, name)
-    else if (standing !== name) table.set(fullAddressOf(name), name) // a prefix clash: the full digest
-  }
+  for (const name of names) assignedIn(table, name)
   return table
 }
 

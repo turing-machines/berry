@@ -105,11 +105,17 @@ export const writtenRefsOf = (content: Content, addresses: Addresses, out: Hash[
  * executor that hands the column back whole has copied what the machine
  * wrote, exactly; so an operand that is one bracketed address reads as
  * that address (the one reader of the operand's notation, here, before
- * any other reading). The bracketed token written INSIDE prose stays the
- * echo law's business below. */
-const COLUMN = /^\s*\[(#[0-9a-f]{12}(?:[0-9a-f]{52})?)\]\s*$/
+ * any other reading). A QUOTED address reads the same way: a model
+ * confusing json-in-json hands `"\"#…\""` — the quotes carry nothing and
+ * the address inside is an honest copy (read off a live tape: refused to
+ * no one's gain, two turns lost to the quotes). The bracketed token
+ * written INSIDE prose stays the echo law's business below. */
+const COLUMN = /^\s*(?:\[(#[0-9a-f]{12}(?:[0-9a-f]{52})?)\]|"(#[0-9a-f]{12}(?:[0-9a-f]{52})?)")\s*$/
 const withoutColumn = (value: Json): Json => {
-  if (typeof value === "string") return COLUMN.exec(value)?.[1] ?? value
+  if (typeof value === "string") {
+    const undressed = COLUMN.exec(value)
+    return undressed?.[1] ?? undressed?.[2] ?? value
+  }
   if (Array.isArray(value)) return value.map(withoutColumn)
   if (isJsonRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, held]) => [key, withoutColumn(held)]))
   return value

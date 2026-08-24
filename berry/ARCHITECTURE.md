@@ -99,7 +99,13 @@ reads a record by it, `set { base }` moves the window to it, a written
 address is a citation; there is no other way to name a record — no name,
 no path. **The window shows no raw hash**: every visible name it writes —
 the column, a collapsed line, an address inside a json, a json's keys —
-is spelled by the step's table (`processor/address.ts`).
+is spelled by the step's table (`processor/address.ts`). **And spelling
+is delivery**: the render is the one authority on what the window handed
+the executor — a name it spells beyond the enumerated visible set (a
+range's columns) enters the table by the act (`processor/compile.ts`),
+so a shown column the executor may not copy is unrepresentable (read off
+a live tape: a range showed a note's column, the table lacked it, and
+the executor was refused its own honest copy three turns running).
 
 **The visible set** (Miller's lemma): the executor may write only the
 addresses rendered in its window, delivered to it (a load's target's
@@ -216,7 +222,13 @@ registers' closure into at most W characters:
   and the moving turn's OWN WORDS stand after it (the turn is at the
   head): they are the carry — a bare move is refused, and so is a cut to
   this very turn (`base: "head"` — it would drop the words with the
-  move). THE CUT STANDS AS ITS NAME (`compile.ts`; BLIND/truncate,
+  move), and so is a move whose words name no address while the turn
+  stores and loads nothing (THE GATE OF THE CARRY: an unnamed carry is
+  not a carry, and the cutting turn is the last moment the addresses are
+  still in view to copy — read off a live tape: an announced carry
+  naming nothing, the queue gone with the stretch, the child returning
+  placeholders and the caller rebuilding state for a hundred records).
+  THE CUT STANDS AS ITS NAME (`compile.ts`; BLIND/truncate,
   Miller: a blinded position is replaced by its name): the base record —
   the message the window begins after — stands at the head of the
   stretch as its address line, the way a folded message does, so the

@@ -44,7 +44,10 @@ memory.
    `routine #L, queue #Q, results #R, done: <names>, next: <name>` —
    the addresses exactly as your window writes them. The words stand
    after the cut, every address in them a live edge: the queue and the
-   results are never out of reach. Never bundle the results note's
+   results are never out of reach. The machine holds you to this: a move
+   whose words name no address (and whose turn stores nothing) is
+   refused while the addresses are still in view to copy — a carry
+   written one turn late finds them gone. Never bundle the results note's
    `store` with the cut: the note's address is not in your window yet.
    The input you are answering stays at the top of your window wherever
    the base stands — the task is never lost.

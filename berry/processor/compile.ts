@@ -8,7 +8,7 @@ import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { Registers } from "./registers.ts"
 import { namesOf, spineOf } from "./registers.ts"
 import type { Address, Addresses } from "./address.ts"
-import { collapse, addressOf, addressesOf, addressTokensOf, isAddressOf } from "./address.ts"
+import { collapse, addressTokensOf, assignedIn, isAddressOf } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { CALL, LOAD, frameCallOf, operandOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
@@ -70,7 +70,11 @@ import { ProcessorException } from "./exceptions.ts"
  * window writes — the column, a collapsed line, an address inside a
  * rendered json — is spelled as the table's address, so what the executor
  * reads is exactly what it may designate (the relocation map is one
- * coding for every rendered token, D6).
+ * coding for every rendered token, D6). AND SPELLING IS DELIVERY: the
+ * render is the one authority on what the window handed the executor —
+ * a name it spells beyond the enumerated set (a range's columns) enters
+ * the table by the act, so a shown column the executor may not copy is
+ * unrepresentable.
  *
  * THE ZIPPER (§4.5, D2): no block enters the window whole beyond the
  * zipper bound — a message shows its first `zipper` characters and a tail
@@ -373,10 +377,22 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
     for (const parent of block.parents) visible.add(parent)
     for (const parent of expandedOf(block, read)?.named.parents ?? []) visible.add(parent)
   }
-  const addresses = addressesOf(visible)
+  // THE RENDER GROWS THE TABLE (D6): the table is seeded with the enumerated names, and every further name the window
+  // spells — a range's columns, any record a delivered projection writes — is assigned INTO the table by the very act of
+  // spelling, so what the window shows is designatable BY CONSTRUCTION: a shown column outside the table cannot exist.
+  // Read off a live tape: a range showed a note's column, the table lacked it, and the executor was refused its own
+  // honest copy three turns running — the machine's render is the one authority on what it delivered.
+  const addresses = new Map<Address, Hash>()
   const spelled = new Map<Hash, Address>()
-  for (const [address, hash] of addresses) spelled.set(hash, address)
-  const spell: Spell = Object.assign((hash: Hash) => spelled.get(hash) ?? addressOf(hash), { has: (hash: Hash) => spelled.has(hash) })
+  const deliver = (hash: Hash): Address => {
+    const standing = spelled.get(hash)
+    if (standing !== undefined) return standing
+    const address = assignedIn(addresses, hash)
+    spelled.set(hash, address)
+    return address
+  }
+  for (const name of visible) deliver(name)
+  const spell: Spell = Object.assign(deliver, { has: (hash: Hash) => spelled.has(hash) })
   const system = systemOf(registers, store, spell)
   const messages: Message[] = []
   const sources: Hash[] = []

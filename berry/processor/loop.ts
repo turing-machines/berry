@@ -74,7 +74,7 @@ export const STORE_TOOL: ToolDefinition = {
 export const SET_TOOL: ToolDefinition = {
   name: SET,
   description:
-    "Write your one register, `base` — the window's cursor: move it forward to a visible address; from the next turn the window shows the input you are answering, then the records after that place up to the head; what is older leaves the window and stays one load away. A message's own address moves the cursor there; the address of a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. Forward only: a place at or before the cursor is refused. THE MOVE CARRIES ITS STATE: write your carry — what stands done, what is next, the addresses you keep — in the words of the same turn: they stand after the cut and stay in your window; a bare move is refused, and so is a cut to this very turn (it would drop your words with it).",
+    "Write your one register, `base` — the window's cursor: move it forward to a visible address; from the next turn the window shows the input you are answering, then the records after that place up to the head; what is older leaves the window and stays one load away. A message's own address moves the cursor there; the address of a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. Forward only: a place at or before the cursor is refused. THE MOVE CARRIES ITS STATE BY NAME: write your carry — what stands done, what is next, and the ADDRESSES you keep (your queue, your results, the next records) — in the words of the same turn: they stand after the cut and stay in your window. Refused: a bare move; a cut to this very turn (it would drop your words with it); and a move whose words name no address while the turn stores and loads nothing — an unnamed carry is not a carry, and this turn is the last moment the addresses are still in view to copy.",
   parameters: {
     type: "object",
     properties: {
@@ -223,19 +223,22 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // stands after the target, and the moving turn's own words stand after it (the turn is at the head): they are
           // the one carry; a move without words is the empty turn of the cursor — refused as the empty turn is
           if (!result.parsed.content.some((part) => part.kind === "text" && part.text.trim() !== "")) throw new ProcessorException("parse_failure", "set: a bare move — the move carries your state: write it in this very turn's words (what stands done, what is next, the addresses you keep — they stand after the cut), then move")
+          // THE GATE OF THE CARRY (E3, read off a live tape): what the words do not name and no call of this turn
+          // stores or loads is not carried — it is dropped. A model announced its carry, named nothing, moved — the
+          // queue's address went with the stretch, the child returned placeholders and the caller rebuilt the state
+          // for a hundred records. This turn is the one moment the state is still in view, so the refusal lands here,
+          // while everything is still one copy away — not in a gauge after the fact.
+          const carried: Hash[] = []
+          writtenRefsOf(result.parsed.content, result.context.addresses, carried)
+          if (carried.length === 0 && !calls.some((held) => held.tool === STORE || held.tool === LOAD))
+            throw new ProcessorException("parse_failure", "set: your carry names nothing — the move carries its state by name: write the addresses you keep in this very turn's words (your queue, your results, the next step's records), or store your carry with `store` in this same turn; what you drop unnamed stands one load behind the cut line only")
           // THE ANSWER NAMES WHAT THE EXECUTOR NAMED — the operand (the value or the message it moved past, in its own
           // terms, never the chain position: a live model read `base set [#… result]` as "the address of a result" and went
           // looking for it) — AND STATES WHAT THE MOVE DID (the ack is the executor's only memory of its act): how many
-          // records left the window, and how many records this turn keeps by name (its designations — parse counted them;
-          // the cut record itself is kept by the stub line, not counted). A live model announced a carry, named nothing,
-          // and lost its thread past the cut — the gauge puts the fact where the next window reads it
+          // records left the window, and how many records this turn keeps by name (its designations — the carry counted
+          // whole at the gate above: the operand's value in the words IS a named carry, nothing excluded)
           let dropped = 0
           for (const _ of spineOf(deps.tape.read, target, registers.base)) dropped += 1
-          // the carry is the WORDS' designations, counted whole — a live model cut to its results note, named it in the
-          // words, and the gauge (then counting refs minus the operand) said "none named": the model believed its carry
-          // lost and started the work over. The operand's value in the words IS a named carry — nothing is excluded
-          const carried: Hash[] = []
-          writtenRefsOf(result.parsed.content, result.context.addresses, carried)
           const kept = carried.length
           const gauge = ` — ${dropped} record${dropped === 1 ? "" : "s"} left the window, ${kept === 0 ? "none named in your carry: what you dropped stands one load behind the cut line only" : `${kept} named in your carry`}`
           move({ ...commit(registers, pair([{ kind: "text", text: "base set past" }, { kind: "block", block: named }, { kind: "text", text: gauge }])), base: target })
@@ -259,7 +262,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
             move(commit(registers, pair([{ kind: "block", block: valueOf(deps.tape.read, from) }])))
             continue
           }
-          if (!onSpine(deps.tape.read, to, from)) throw new ProcessorException("parse_failure", `load: from ${operandOf(call.args, "from")} does not stand behind to ${operandOf(call.args, "to")} on one chain — a range's ends are records of one chain (the column a message begins with), from the older end, to the newer`)
+          if (!onSpine(deps.tape.read, to, from)) throw new ProcessorException("parse_failure", `load: from ${operandOf(call.args, "from")} does not stand behind to ${operandOf(call.args, "to")} on one chain — a range's ends are records of one chain (the column a message begins with), from the older end, to the newer; a closed call's records are their own chain, hanging off the call's resume — range within one activation, and load the resume to reach the child's records`)
           move(commit(registers, pair([{ kind: "block", block: from }, { kind: "block", block: to }])))
           continue
         }
