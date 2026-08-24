@@ -43,6 +43,16 @@ export class Payload {
     return new Payload(memory, descriptor)
   }
 
+  static fromBytes(memory: Memory, bytes: Uint8Array, mediaType: string, provenance: Provenance): Payload {
+    const chunks: Array<{ leaf: Address; size: number }> = []
+    for (let at = 0; at < bytes.length; at += CHUNK_BYTES) {
+      const chunk = bytes.slice(at, at + CHUNK_BYTES)
+      chunks.push({ leaf: memory.writeBytes(chunk), size: chunk.length })
+    }
+    const descriptor = memory.append(BlockDraft.bytes(mediaType, bytes.length, chunks, provenance))
+    return new Payload(memory, descriptor)
+  }
+
   static open(memory: Memory, descriptor: Address): Payload {
     const block = memory.read(descriptor)
     if (block?.body.kind !== "bytes") throw new MemoryFault("wrong_kind", `${descriptor} is not a payload descriptor`)

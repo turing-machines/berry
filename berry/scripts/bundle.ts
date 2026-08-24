@@ -1,11 +1,14 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { FileSystem } from "../adapters/file-system.ts"
 import { CommandLine } from "../infra/cli.ts"
-import { DirectoryBundle } from "./directory.ts"
+import { Bundle } from "../memory/bundle.ts"
+import { Memory } from "../memory/memory.ts"
 
 class BundleCommand {
   readonly #args: readonly string[]
   readonly #line: CommandLine
+  readonly #files = new FileSystem()
 
   constructor(args: readonly string[]) {
     this.#args = args
@@ -17,18 +20,23 @@ class BundleCommand {
     const source = this.#args[1]
     const output = this.#line.value("--out")
     if (operation === "fold" && source !== undefined && output !== undefined) {
-      const captured = await DirectoryBundle.capture(resolve(source))
-      writeFileSync(resolve(output), captured.bundle.encode())
-      console.log(captured.root.value)
+      const memory = Memory.volatile()
+      const root = this.#files.capture(resolve(source), memory)
+      writeFileSync(resolve(output), Bundle.capture(memory, [root]).encode())
+      console.log(root.value)
       return
     }
     if (operation === "unfold" && source !== undefined && output !== undefined) {
-      DirectoryBundle.decode(new Uint8Array(readFileSync(resolve(source)))).install(resolve(output))
+      const memory = Memory.volatile()
+      const bundle = Bundle.decode(new Uint8Array(readFileSync(resolve(source))))
+      const [root] = bundle.install(memory)
+      if (root === undefined || bundle.closure.roots.length !== 1) throw new Error("filesystem bundle must have exactly one root")
+      this.#files.materialize(root, memory, resolve(output))
       return
     }
     if (operation === "inspect" && source !== undefined) {
-      const captured = DirectoryBundle.decode(new Uint8Array(readFileSync(resolve(source))))
-      console.log(JSON.stringify({ roots: captured.bundle.closure.roots.map((root) => root.value), entries: captured.bundle.closure.entries.length }))
+      const bundle = Bundle.decode(new Uint8Array(readFileSync(resolve(source))))
+      console.log(JSON.stringify({ roots: bundle.closure.roots.map((root) => root.value), entries: bundle.closure.entries.length }))
       return
     }
     this.#line.fail("usage: node scripts/bundle.ts fold <directory> --out <bundle> | unfold <bundle> --out <directory> | inspect <bundle>")

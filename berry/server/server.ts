@@ -10,7 +10,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { ModelEvents } from "../model/model.ts"
 import type { Message } from "../processor/compile.ts"
-import { AddressTable } from "../processor/address.ts"
+import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { BlobReceipt, BundleReceipt, FrameRow, Notification, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
@@ -199,7 +199,7 @@ export class BerryServer {
             ? "returned"
             : undefined
       if (state === undefined) continue
-      const system = this.#json.isRecord(call.args) ? AddressTable.recorded(call.args["system"], block.parents) : undefined
+      const system = this.#json.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
       frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })
     }
     let tools: readonly string[] = []

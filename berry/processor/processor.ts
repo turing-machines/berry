@@ -1,4 +1,4 @@
-import { AddressTable } from "./address.ts"
+import { Resolver } from "./resolver.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
 import type { Model } from "../model/model.ts"
@@ -58,7 +58,7 @@ export type ToolRequest = Readonly<{
 
 type Decoded = Readonly<{
   calls: readonly Call[]
-  addresses: AddressTable
+  addresses: Resolver
   faults: ReadonlyMap<number, ProcessorFault>
 }>
 
@@ -120,16 +120,17 @@ export class Processor {
       throw new ProcessorFault("infer_failed", "the model did not complete the cycle", { cause: error })
     }
     if (signal?.aborted === true || !this.#registers.head.equals(cycle.head)) throw new DOMException("cycle superseded", "AbortError")
-    if (this.#json.stringify(this.#completionJson(completion)).length > this.#outputWindow) {
+    const addresses = Resolver.from(context.addresses)
+    const recorded = this.#recordedCompletion(completion, addresses)
+    if (this.#json.stringify(this.#completionJson(recorded)).length > this.#outputWindow) {
       throw new ProcessorFault("output_overflow", "the model completion exceeds the output window")
     }
 
-    const addresses = new AddressTable(context.addresses.values())
-    const references: Address[] = [...addresses.references(completion.content)]
-    for (const call of new ModelOutput(completion).calls) {
+    const references: Address[] = [...addresses.references(recorded.content)]
+    for (const call of new ModelOutput(recorded).calls) {
       for (const hash of addresses.references(call.args)) if (!references.includes(hash)) references.push(hash)
     }
-    const output = this.#memory.append(BlockDraft.output(completion, cycle, "model", references))
+    const output = this.#memory.append(BlockDraft.output(recorded, cycle, "model", references))
     this.#registers = { ...cycle, head: output }
     const requests = this.#dispatch(this.#record(output), context)
     return { head: this.#registers.head, halted: this.#halted(), ...(requests === undefined ? {} : { requests }) }
@@ -285,7 +286,7 @@ export class Processor {
     if (completion.stop !== "halt") throw new ProcessorFault("parse_failure", `model stop ${completion.stop} is not an instruction boundary`)
     const calls = new ModelOutput(completion).calls
     const permitted = new Set(context.tools.map((tool) => tool.name))
-    const addresses = new AddressTable(context.addresses.values())
+    const addresses = Resolver.from(context.addresses)
     const faults = new Map<number, ProcessorFault>()
     for (const [at, call] of calls.entries()) {
       try {
@@ -299,7 +300,7 @@ export class Processor {
     return { calls, addresses, faults }
   }
 
-  #validateCall(call: Call, addresses: AddressTable): void {
+  #validateCall(call: Call, addresses: Resolver): void {
     const args = call.args as { readonly [key: string]: Json }
     try {
       addresses.assertVisibleReferences(call.args)
@@ -337,7 +338,7 @@ export class Processor {
     }
   }
 
-  #execute(output: Block, call: Call, addresses: AddressTable): Readonly<{ content: Content; base?: Address; references?: readonly Address[] }> {
+  #execute(output: Block, call: Call, addresses: Resolver): Readonly<{ content: Content; base?: Address; references?: readonly Address[] }> {
     if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction record")
     const args = call.args
     switch (call.tool) {
@@ -387,7 +388,7 @@ export class Processor {
     }
   }
 
-  #enter(output: Block, call: Call, addresses: AddressTable): void {
+  #enter(output: Block, call: Call, addresses: Resolver): void {
     if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid call record")
     this.#operand(addresses, call.args["system"])
     let base: Address
@@ -493,7 +494,7 @@ export class Processor {
       if (pair.body.kind !== "result" || !this.#successful(pair.body.content)) continue
       const instruction = calls[pair.body.at ?? 0]
       if (instruction?.tool !== "set_base" || !this.#json.isRecord(instruction.args)) continue
-      const moved = AddressTable.recorded(instruction.args["address"], callBlock.parents)
+      const moved = Resolver.recorded(instruction.args["address"], callBlock.parents)
       if (moved !== undefined) base = moved
     }
     return {
@@ -520,7 +521,7 @@ export class Processor {
     const operand = call.args["base"]
     if (operand === "head") return block.address
     if (operand === "base") return block.body.base
-    const base = AddressTable.recorded(operand, block.parents)
+    const base = Resolver.recorded(operand, block.parents)
     if (base === undefined) throw new ProcessorFault("invalid_registers", "call base is not recorded as a typed parent")
     return base
   }
@@ -591,7 +592,42 @@ export class Processor {
     }
   }
 
-  #operand(addresses: AddressTable, value: unknown): Address {
+  #recordedCompletion(completion: Completion, resolver: Resolver): Completion {
+    const relocate = (call: Call): Call => {
+      if (!this.#json.isRecord(call.args)) return call
+      const args: Record<string, Json> = { ...call.args }
+      const operand = (name: string): void => {
+        const value = args[name]
+        if (typeof value !== "string") return
+        const address = resolver.resolve(value)
+        if (address !== undefined) args[name] = resolver.addressOf(address)
+      }
+      switch (call.tool) {
+        case "load":
+          operand("from")
+          operand("to")
+          break
+        case "set_base":
+          operand("address")
+          break
+        case "call":
+          operand("system")
+          if (args["base"] !== "head" && args["base"] !== "base") operand("base")
+          break
+        default:
+          break
+      }
+      return { tool: call.tool, args }
+    }
+    return {
+      stop: completion.stop,
+      content: completion.content,
+      ...(completion.call === undefined ? {} : { call: relocate(completion.call) }),
+      ...(completion.calls === undefined ? {} : { calls: completion.calls.map(relocate) }),
+    }
+  }
+
+  #operand(addresses: Resolver, value: unknown): Address {
     try {
       return addresses.operand(value)
     } catch (error) {

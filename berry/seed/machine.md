@@ -62,9 +62,11 @@ loaded record, are addresses too: load them.
 An address you WRITE is a designation — in your words, inside the text you
 `store`, in a call's `input`: the named record rides your record as an
 edge, so it stays reachable after your window moves past the message
-that showed it. A stored note that names records by address is a
-save-point: `load` the note, and every record it names is in your window
-again.
+that showed it. An exact Tree label printed beside an address is another
+designation for that visible block. It is local to this projection; before
+an instruction is committed the machine records the address, which is the
+durable identity. A stored note that names records by address is a save-point:
+`load` the note, and every record it names is in your window again.
 
 ## words
 

@@ -1,10 +1,11 @@
-import { AddressTable } from "./address.ts"
+import { Resolver } from "./resolver.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
 import { ModelOutput } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
+import { Tree } from "../memory/tree.ts"
 
 export type Registers = Readonly<{ head: Address; base: Address; tag: Address; frame?: Address }>
 
@@ -51,8 +52,8 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        from: { type: "string", description: "A visible address; the leading # is optional." },
-        to: { type: "string", description: "Optional visible address on the same lineage; the leading # is optional." },
+        from: { type: "string", description: "An exact visible Tree label or address; the leading # on an address is optional." },
+        to: { type: "string", description: "Optional exact visible Tree label or address on the same lineage." },
         offset: { type: "integer", minimum: 0 },
       },
       required: ["from"],
@@ -85,7 +86,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        system: { type: "string", description: "Visible block used as the child system; the leading # is optional." },
+        system: { type: "string", description: "Exact visible Tree label or address of the block used as the child system." },
         base: { description: "head for a closed window, base for the caller window, or a visible lineage address.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         input: {},
       },
@@ -146,6 +147,7 @@ export class ContextCompiler {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const image = this.#image(registers.tag)
+    const bindings = [...image.entries, ...this.#treeBindings(visible)]
     const hashes: Address[] = [registers.head, registers.base, registers.tag, systemSource.owner, toolTable, image.root, ...image.entries.map((entry) => entry.address)]
     if (registers.frame !== undefined) hashes.push(registers.frame)
     for (const block of visible) {
@@ -158,7 +160,7 @@ export class ContextCompiler {
     }
     const systemBlock = this.#record(systemSource.owner, "system")
     hashes.push(...this.#recordedReferences(systemBlock))
-    const addresses = new AddressTable(hashes)
+    const addresses = new Resolver(hashes, bindings.map((entry) => [entry.label, entry.address] as const))
 
     const systemText = this.#contentText(systemSource.content, systemBlock, addresses)
     const registerLine = [
@@ -168,7 +170,7 @@ export class ContextCompiler {
       `image ${addresses.addressOf(image.root)}`,
       `tools ${addresses.addressOf(toolTable)}`,
     ].join(" · ")
-    const imageTable = image.entries.map((entry) => `${entry.name} ${addresses.addressOf(entry.address)}`).join("\n")
+    const imageTable = this.#treeText(image.entries, addresses)
     const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\n${imageTable}` }
     const messages: Message[] = []
     if (argument !== undefined && !visible.some((block) => block.address.equals(argument.owner) && block.body.kind === "input")) {
@@ -225,25 +227,19 @@ export class ContextCompiler {
     if (frame.body.kind !== "output") throw new CompileFault("invalid_registers", "frame is not an output record")
     const call = new ModelOutput(frame.body.completion).calls.find((held) => held.tool === "call")
     if (call === undefined || !this.#json.isRecord(call.args)) throw new CompileFault("invalid_registers", "frame has no system call")
-    const system = AddressTable.recorded(call.args["system"], frame.parents)
+    const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new CompileFault("invalid_registers", "frame system is not a typed parent")
     return { owner: system, content: this.#record(system, "system").content }
   }
 
-  #image(tag: Address): Readonly<{ root: Address; entries: readonly Readonly<{ name: string; address: Address }>[] }> {
+  #image(tag: Address): Readonly<{ root: Address; entries: readonly Readonly<{ label: string; address: Address }>[] }> {
     const root = this.#role(tag, "image")
     const block = this.#record(root, "image")
-    const part = block.content.find((held) => held.kind === "json" && this.#json.isRecord(held.value) && this.#json.isRecord(held.value["image"]))
-    const value = part?.kind === "json" && this.#json.isRecord(part.value) ? part.value["image"] : undefined
-    if (!this.#json.isRecord(value)) throw new CompileFault("invalid_registers", "image has no name table")
-    const entries: Array<{ name: string; address: Address }> = []
-    for (const [name, held] of Object.entries(value).sort(([left], [right]) => left.localeCompare(right))) {
-      if (typeof held !== "string") throw new CompileFault("invalid_registers", `image name ${name} has no address`)
-      const address = Address.parse(held)
-      if (!block.parents.some((parent) => parent.equals(address))) throw new CompileFault("invalid_registers", `image name ${name} is not a typed edge`)
-      entries.push({ name, address })
+    try {
+      return { root, entries: Tree.from(block).entries }
+    } catch (error) {
+      throw new CompileFault("invalid_registers", error instanceof Error ? error.message : "image is not a tree")
     }
-    return { root, entries }
   }
 
   #role(tag: Address, name: "system" | "image" | "tools"): Address {
@@ -273,7 +269,7 @@ export class ContextCompiler {
     return input?.body.kind === "input" ? { owner: input.address, value: input.body.content } : undefined
   }
 
-  #message(block: Block, addresses: AddressTable): Message {
+  #message(block: Block, addresses: Resolver): Message {
     switch (block.body.kind) {
       case "input":
         return { address: block.address, role: "user", blocks: this.#contentBlocks(block.body.content, block, addresses) }
@@ -306,7 +302,7 @@ export class ContextCompiler {
     }
   }
 
-  #contentBlocks(content: Content, owner: Block, addresses: AddressTable): MessageBlock[] {
+  #contentBlocks(content: Content, owner: Block, addresses: Resolver): MessageBlock[] {
     const text = this.#contentText(content, owner, addresses)
     return [{ type: "text", text: this.#zip(text) }, ...this.#payloads(content)]
   }
@@ -321,11 +317,16 @@ export class ContextCompiler {
     return out
   }
 
-  #expandedText(content: Content, owner: Block, addresses: AddressTable): string {
+  #expandedText(content: Content, owner: Block, addresses: Resolver): string {
     return content.map((part) => {
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
       const block = this.#memory.read(part.block)
       if (block === undefined) return addresses.addressOf(part.block)
+      const tree = Tree.of(block)
+      if (tree !== undefined) {
+        const entries = this.#treeText(tree.entries, addresses)
+        return `[${addresses.addressOf(part.block)}]${entries === "" ? "" : `\n${entries}`}`
+      }
       if (block.body.kind === "bytes") {
         const target = addresses.addressOf(part.block)
         const unread = block.body.mediaType.startsWith("text/") || block.body.mediaType === "application/json" ? "; body unread — load this address with offset to read it" : ""
@@ -336,11 +337,37 @@ export class ContextCompiler {
     }).filter((held) => held !== "").join("\n")
   }
 
-  #contentText(content: Content, owner: Block, addresses: AddressTable): string {
+  #contentText(content: Content, owner: Block, addresses: Resolver): string {
+    const tree = Tree.of(owner)
+    if (tree !== undefined && content === owner.content) return this.#treeText(tree.entries, addresses)
     return content.map((part) => this.#partText(part, owner, addresses)).filter((held) => held !== "").join("\n")
   }
 
-  #partText(part: Part, owner: Block, addresses: AddressTable): string {
+  #treeBindings(visible: readonly Block[]): readonly Readonly<{ label: string; address: Address }>[] {
+    const out: Array<{ label: string; address: Address }> = []
+    const add = (block: Block | undefined): void => {
+      const tree = Tree.of(block)
+      if (tree !== undefined) out.push(...tree.entries)
+    }
+    for (const block of visible) {
+      add(block)
+      if (block.body.kind === "result") {
+        for (const part of block.body.content) if (part.kind === "block") add(this.#memory.read(part.block))
+      }
+    }
+    return out
+  }
+
+  #treeText(entries: readonly Readonly<{ label: string; address: Address }>[], addresses: Resolver): string {
+    return entries.map((entry) => {
+      const resolved = addresses.resolve(entry.label)
+      return resolved?.equals(entry.address) === true
+        ? `${entry.label} ${addresses.addressOf(entry.address)}`
+        : addresses.addressOf(entry.address)
+    }).join("\n")
+  }
+
+  #partText(part: Part, owner: Block, addresses: Resolver): string {
     if (part.kind === "text") return this.#relocateText(part.text, owner.parents, addresses)
     if (part.kind === "json") return this.#json.stringify(this.#relocate(part.value, owner.parents, addresses))
     return addresses.addressOf(part.block)
@@ -353,7 +380,7 @@ export class ContextCompiler {
     }
     const visit = (held: unknown): void => {
       if (typeof held === "string") {
-        for (const match of held.matchAll(ADDRESS_TOKEN)) push(AddressTable.recorded(match[0], block.parents))
+        for (const match of held.matchAll(ADDRESS_TOKEN)) push(Resolver.recorded(match[0], block.parents))
       } else if (Array.isArray(held)) {
         for (const item of held) visit(item)
       } else if (typeof held === "object" && held !== null) {
@@ -384,7 +411,7 @@ export class ContextCompiler {
     return out
   }
 
-  #relocate(value: Json, parents: readonly Address[], addresses: AddressTable): Json {
+  #relocate(value: Json, parents: readonly Address[], addresses: Resolver): Json {
     if (typeof value === "string") return this.#relocateText(value, parents, addresses)
     if (Array.isArray(value)) return value.map((held) => this.#relocate(held, parents, addresses))
     if (typeof value === "object" && value !== null) {
@@ -393,9 +420,9 @@ export class ContextCompiler {
     return value
   }
 
-  #relocateText(text: string, parents: readonly Address[], addresses: AddressTable): string {
+  #relocateText(text: string, parents: readonly Address[], addresses: Resolver): string {
     return text.replace(ADDRESS_TOKEN, (token) => {
-      const hash = AddressTable.recorded(token, parents)
+      const hash = Resolver.recorded(token, parents)
       return hash === undefined ? `address-like(${token.slice(1)})` : addresses.addressOf(hash)
     })
   }

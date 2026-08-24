@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { FileRoot, FileStorage } from "../adapters/file-storage.ts"
+import { FileSystem } from "../adapters/file-system.ts"
 import { HostClock } from "../adapters/host-clock.ts"
 import { Computer } from "../adapters/computer.ts"
 import { ModelAssembler } from "../adapters/assemble.ts"
@@ -73,7 +74,7 @@ export class Composition {
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")
       const bundle = bundlePath === undefined || bundlePath === ""
-        ? Image.fromDirectory(join(ROOT, "seed"))
+        ? new Image(new FileSystem()).from(join(ROOT, "seed"))
         : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
       machine.start(bundle)
     } else {

@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { ModelAssembler } from "./adapters/assemble.ts"
+import { FileSystem } from "./adapters/file-system.ts"
 import { Environment } from "./infra/env.ts"
 import { Machine, VolatileRoot } from "./machine.ts"
 import type { Content } from "./memory/block.ts"
@@ -30,7 +31,7 @@ class LiveRun {
       memory,
     }).model(this.#model)
     const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
-    const bundle = Image.fromDirectory(join(import.meta.dirname, "seed"))
+    const bundle = new Image(new FileSystem()).from(join(import.meta.dirname, "seed"))
     machine.start(bundle)
     const world = new World(machine)
     world.input([{ kind: "text", text: this.#prompt }])

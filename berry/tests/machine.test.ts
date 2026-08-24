@@ -7,6 +7,7 @@ import { BlockDraft } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import type { Json } from "../memory/codec.ts"
 import { Memory } from "../memory/memory.ts"
+import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
 import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
@@ -72,10 +73,7 @@ test("a new machine needs neither a Bundle nor system.md", () => {
 
   const source = Memory.volatile()
   const note = source.append(BlockDraft.data([{ kind: "text", text: "note" }], "world"))
-  const image = source.append(BlockDraft.data([
-    { kind: "json", value: { image: { "note.md": note.value } } },
-    { kind: "block", block: note },
-  ], "world"))
+  const image = new Tree([{ label: "note.md", address: note }]).write(source)
   const seededMemory = Memory.volatile()
   const seeded = new Machine({ memory: seededMemory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   seeded.start(Bundle.capture(source, [image]))

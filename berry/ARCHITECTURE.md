@@ -49,6 +49,16 @@ its roots. `Bundle` is the deterministic byte form of a closed graph.
 `Payload` chunks large byte values inside that same memory and commits its
 descriptor only after its leaves stand.
 
+`Tree` is the canonical finite map from one non-empty string label to one
+typed block reference. It is an arrangement of a `data` Block, not another
+primitive: its first part is `{ tree: { label: partIndex } }`, and every
+following part is the corresponding `block` part in canonical label order.
+An address never appears as JSON inside a Tree. Labels are unique, every
+part position is named exactly once, aliases may name the same Address, and
+the empty Tree has one canonical form. A Tree names one level only. A target
+that is itself a Tree supplies nesting; a path is a derived list of labels
+relative to an explicit root, never a global name.
+
 ## 6. Complete execution state
 
 The complete volatile state of `Processor` is exactly:
@@ -74,11 +84,14 @@ open preserves that frame and base.
 `ContextCompiler` is the one view from registers and Memory to a model
 context. At the top, `tag` has a typed `system` edge; a child system is
 the visible block named by its `call.system`. `base` moves
-only the aperture, never memory. Addresses shown to the model come from
-one finite `AddressTable`; an address-shaped operand is valid only when
-that table resolves it uniquely. The operand boundary accepts the shown
-`#` spelling, the same local digest without `#`, or a full canonical
-address; rendering always returns the one local `#` spelling.
+only the aperture, never memory. Designations shown to the model come from
+one finite `Resolver`. It contains the address spellings and the
+root image Tree's exact label bindings; an operand is valid only when that
+resolver maps it uniquely. It is derived during compilation, not stored in
+Memory and not part of the register file. The operand boundary accepts an exact visible
+label, the shown `#` spelling, the same local digest without `#`, or a full
+canonical address; address rendering always returns the one local `#`
+spelling.
 
 An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `ChatWire` alone renders that field as the leading
@@ -86,8 +99,9 @@ never inside its content. `ChatWire` alone renders that field as the leading
 only; the machine assigns the output block and therefore owns its column.
 
 The system projection includes `tag`, `frame` when present, `base`, the
-image and tool-table addresses, and the image's stable name-to-address
-table. It never repeats `head`: the newest visible record already names
+image and tool-table addresses, and the image Tree's stable label bindings.
+The rendered bindings and resolvable bindings are the same table. It never
+repeats `head`: the newest visible record already names
 it, and placing a per-commit value before the history would destroy the
 useful model-cache prefix. Moving `base` begins a new window and therefore
 a new cache epoch by construction.
@@ -111,6 +125,11 @@ Exactly one accepted model completion belongs to one cycle. The output is
 committed before an instruction or external tool is serviced. If input
 supersedes the cycle while the model is running, the completion is
 discarded and cannot commit against the new head.
+
+Before that commit, a valid designation in a language-instruction operand
+is recorded in its canonical visible address spelling and as a typed parent.
+Completion words are never rewritten. The durable instruction therefore
+replays from its own bytes and parents without a hidden name environment.
 
 The four language instructions are `load`, `store`, `set_base`, and
 `call`. They are firmware data in `processor/compile.ts`.
@@ -169,8 +188,8 @@ other Tools. Their authority is supplied only by composition.
 Every observable notification happens after the root accepts the new
 head. On its standard first start, composition folds `seed/` into a Bundle;
 the Bundle itself is optional. When supplied, Machine installs it before
-resolving its sole image root. Without one, Machine creates the empty named
-image. Machine commits a tag with typed edges named `system`, `image`, and
+resolving its sole image root. Without one, Machine creates the empty Tree
+as its image. Machine commits a tag with typed edges named `system`, `image`, and
 `tools`; absent `system.md` resolves to one canonical empty data block.
 Provider configuration remains inert tag data and never becomes system text.
 Later starts restore only the existing root: they neither admit a new Bundle

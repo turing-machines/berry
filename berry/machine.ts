@@ -5,6 +5,7 @@ import type { Bundle } from "./memory/bundle.ts"
 import type { Json } from "./memory/codec.ts"
 import { CanonicalCodec } from "./memory/codec.ts"
 import type { Memory } from "./memory/memory.ts"
+import { Tree } from "./memory/tree.ts"
 import type { Model } from "./model/model.ts"
 import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
 import { Processor } from "./processor/processor.ts"
@@ -62,7 +63,7 @@ export class Machine {
     let expectedImage: Address | undefined
     if (head === undefined) {
       const image = bundle === undefined
-        ? this.memory.append(BlockDraft.data([{ kind: "json", value: { image: {} } }], "world"))
+        ? new Tree().write(this.memory)
         : bundle.closure.roots[0]
       if (image === undefined || (bundle !== undefined && bundle.closure.roots.length !== 1)) throw new Error("start bundle must have exactly one image root")
       expectedImage = image
@@ -153,15 +154,10 @@ export class Machine {
 
   #systemOf(image: Address): Address | undefined {
     const block = this.memory.read(image)
-    const codec = new CanonicalCodec()
-    const part = block?.content.find((held) => held.kind === "json" && codec.isRecord(held.value) && codec.isRecord(held.value["image"]))
-    const entries = part?.kind === "json" && codec.isRecord(part.value) ? part.value["image"] : undefined
-    if (!codec.isRecord(entries)) throw new Error("image root has no name table")
-    const held = entries["system.md"]
-    if (held === undefined) return undefined
-    if (typeof held !== "string") throw new Error("image system.md is not an address")
-    const system = Address.parse(held)
-    if (!block?.parents.some((parent) => parent.equals(system)) || this.memory.read(system)?.body.kind !== "data") throw new Error("image system.md does not name a text block")
+    if (block === undefined) throw new Error("image root does not stand")
+    const system = Tree.from(block).get("system.md")
+    if (system === undefined) return undefined
+    if (this.memory.read(system)?.body.kind !== "data") throw new Error("image system.md does not name a text block")
     return system
   }
 
@@ -189,8 +185,8 @@ export class Machine {
     if (this.memory.read(systemAddress)?.body.kind !== "data") throw new Error("root system does not name a data block")
     if (expectedImage !== undefined && !imageAddress.equals(expectedImage)) throw new Error(`root system requires image ${imageAddress}, not ${expectedImage}`)
     const imageBlock = this.memory.read(imageAddress)
-    const imagePart = imageBlock?.content.find((part) => part.kind === "json" && codec.isRecord(part.value) && codec.isRecord(part.value["image"]))
-    if (imagePart?.kind !== "json") throw new Error("root image has no name table")
+    if (imageBlock === undefined) throw new Error("root image does not stand")
+    Tree.from(imageBlock)
     const toolBlock = this.memory.read(toolAddress)
     const stored = toolBlock?.content.find((part) => part.kind === "json" && codec.isRecord(part.value) && Array.isArray(part.value["tools"]))
     if (stored?.kind !== "json" || !codec.isRecord(stored.value)) throw new Error("root tool table is malformed")

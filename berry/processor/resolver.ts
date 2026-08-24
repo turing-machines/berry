@@ -13,13 +13,15 @@ const localWord = (value: string): string | undefined => {
   return canonical?.[1] === undefined ? undefined : `#${canonical[1]}`
 }
 
-/** A finite relocation table. The model names memory only through this table. */
-export class AddressTable {
-  readonly #byAddress: ReadonlyMap<string, Address>
+/** The exact finite projection of capabilities rendered to the model (§7). */
+export class Resolver {
+  readonly #byDesignation: ReadonlyMap<string, Address>
   readonly #byValue: ReadonlyMap<string, string>
 
-  constructor(addresses: Iterable<Address>) {
-    const unique = [...new Map([...addresses].map((address) => [address.value, address])).values()].sort((left, right) => left.value.localeCompare(right.value))
+  constructor(addresses: Iterable<Address>, bindings: Iterable<readonly [string, Address]> = []) {
+    const heldBindings = [...bindings]
+    const unique = [...new Map([...addresses, ...heldBindings.map(([, address]) => address)].map((address) => [address.value, address])).values()]
+      .sort((left, right) => left.value < right.value ? -1 : left.value > right.value ? 1 : 0)
     const prefixes = new Map<string, Address[]>()
     for (const address of unique) {
       const short = `#${address.digest.slice(0, 12)}`
@@ -28,20 +30,32 @@ export class AddressTable {
       prefixes.set(short, held)
     }
 
-    const byAddress = new Map<string, Address>()
+    const candidates = new Map<string, Address[]>()
+    const add = (designation: string, address: Address): void => {
+      const values = candidates.get(designation) ?? []
+      if (!values.some((held) => held.equals(address))) values.push(address)
+      candidates.set(designation, values)
+    }
     const byValue = new Map<string, string>()
     for (const address of unique) {
       const short = `#${address.digest.slice(0, 12)}`
       const word = (prefixes.get(short)?.length ?? 0) === 1 ? short : `#${address.digest}`
-      byAddress.set(word, address)
+      add(word, address)
       byValue.set(address.value, word)
     }
-    this.#byAddress = byAddress
+    for (const [designation, address] of heldBindings) {
+      if (designation !== "") add(designation, address)
+    }
+    this.#byDesignation = new Map([...candidates].flatMap(([designation, values]) => values.length === 1 ? [[designation, values[0] as Address]] : []))
     this.#byValue = byValue
   }
 
+  static from(table: ReadonlyMap<string, Address>): Resolver {
+    return new Resolver(table.values(), table)
+  }
+
   get table(): ReadonlyMap<string, Address> {
-    return this.#byAddress
+    return this.#byDesignation
   }
 
   addressOf(address: Address): string {
@@ -52,15 +66,14 @@ export class AddressTable {
 
   resolve(word: string): Address | undefined {
     const local = localWord(word)
-    if (local === undefined) return undefined
+    if (local === undefined) return this.#byDesignation.get(word)
     if (local.length === 65) {
       const shown = this.#byValue.get(`sha256:${local.slice(1)}`)
-      return shown === undefined ? undefined : this.#byAddress.get(shown)
+      return shown === undefined ? undefined : this.#byDesignation.get(shown)
     }
-    return this.#byAddress.get(local)
+    return this.#byDesignation.get(local)
   }
 
-  /** Known address words become typed edges; guesses remain mere text. */
   references(value: Json | Content): readonly Address[] {
     const out: Address[] = []
     const push = (address: Address): void => {
@@ -74,13 +87,11 @@ export class AddressTable {
           const hash = this.resolve(match[0])
           if (hash !== undefined) push(hash)
         }
-        return
-      }
-      if (Array.isArray(held)) {
+      } else if (Array.isArray(held)) {
         for (const item of held) visit(item)
-        return
+      } else if (typeof held === "object" && held !== null) {
+        for (const item of Object.values(held)) visit(item)
       }
-      if (typeof held === "object" && held !== null) for (const item of Object.values(held)) visit(item)
     }
     visit(value)
     return out
@@ -103,20 +114,17 @@ export class AddressTable {
     visit(value)
   }
 
-  /** Operands are capabilities, not prose: every address-shaped operand must resolve. */
   operand(value: unknown): Address {
-    if (typeof value !== "string" || localWord(value) === undefined) throw new Error("an operand must be one visible address")
-    const hash = this.resolve(value)
-    if (hash === undefined) throw new Error(`address ${value} is not visible`)
-    return hash
+    if (typeof value !== "string" || value === "") throw new Error("an operand must be one visible designation")
+    const address = this.resolve(value)
+    if (address === undefined) throw new Error(`designation ${value} is not visible`)
+    return address
   }
 
-  /** Durable prose cannot smuggle a future capability into a later window. */
   text(text: string): string {
     return text.replace(TOKEN, (token) => (this.resolve(token) === undefined ? `address-like(${token.slice(1)})` : token))
   }
 
-  /** Resolve an address recorded in a call from the typed parents of that call. */
   static recorded(address: unknown, parents: readonly Address[]): Address | undefined {
     if (typeof address !== "string") return undefined
     const local = localWord(address)

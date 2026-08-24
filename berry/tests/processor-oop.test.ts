@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import type { Model } from "../model/model.ts"
 import type { Context } from "../processor/compile.ts"
 import { ContextCompiler } from "../processor/compile.ts"
-import { AddressTable } from "../processor/address.ts"
+import { Resolver } from "../processor/resolver.ts"
 import { Processor } from "../processor/processor.ts"
 import type { Completion, Content } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
@@ -41,14 +41,43 @@ const boot = (tools: readonly Context["tools"][number][] = []) => {
   return { memory, childSystem, genesis, input }
 }
 
-test("the address boundary resolves one visible capability from every admitted spelling", () => {
-  const { childSystem } = boot()
-  const addresses = new AddressTable([childSystem])
-  const shown = addresses.addressOf(childSystem)
+test("Resolver maps only exact unambiguous visible designations", () => {
+  const { memory, childSystem } = boot()
+  const other = memory.append(BlockDraft.data(text("other doctrine")))
+  const resolver = new Resolver([childSystem, other], [
+    ["child.md", childSystem],
+    ["ambiguous", childSystem],
+    ["ambiguous", other],
+  ])
+  const shown = resolver.addressOf(childSystem)
 
-  assert.equal(addresses.operand(shown).equals(childSystem), true)
-  assert.equal(addresses.operand(shown.slice(1)).equals(childSystem), true)
-  assert.equal(addresses.operand(childSystem.value).equals(childSystem), true)
+  assert.equal(resolver.operand("child.md").equals(childSystem), true)
+  assert.equal(resolver.operand(shown).equals(childSystem), true)
+  assert.equal(resolver.operand(shown.slice(1)).equals(childSystem), true)
+  assert.equal(resolver.operand(childSystem.value).equals(childSystem), true)
+  assert.equal(resolver.resolve("ambiguous"), undefined)
+})
+
+test("an image label is resolved once and the committed instruction keeps only its address", async () => {
+  const { memory, childSystem, input } = boot()
+  const model = new TableModel(() => instruction("call", { system: "child.md", base: "head", input: "work" }))
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  const frame = processor.registers.frame
+  assert.ok(frame)
+  const block = memory.read(frame)
+  assert.equal(block?.body.kind, "output")
+  const call = block?.body.kind === "output" ? block.body.completion.call : undefined
+  assert.ok(call !== undefined && typeof call.args === "object" && call.args !== null && !Array.isArray(call.args))
+  const args = call.args as { readonly [key: string]: Json }
+  assert.match(String(args["system"]), /^#[0-9a-f]{12,64}$/)
+  assert.equal(block?.parents.some((parent) => parent.equals(childSystem)), true)
+
+  const restored = new Processor({ memory, model, head: frame })
+  assert.equal(restored.registers.frame?.equals(frame), true)
+  assert.match(restored.context().system.text, /child doctrine/)
 })
 
 test("VIEW projects the root input and one model pass commits a terminal record", async () => {
