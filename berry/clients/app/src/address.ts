@@ -22,15 +22,18 @@ export type AddressNotation = Readonly<{
   label?: string
 }>
 
-const NOTATION = /\[([^\]\n]*)\]\(#?((?:sha256:)?[0-9a-fA-F]{8,64})\)|\[#?((?:sha256:)?[0-9a-fA-F]{8,64})\]|#([0-9a-f]{12}(?:[0-9a-f]{52})?)\b|(sha256:[0-9a-f]{64})/g
+// the markdown link's URL is read charitably: any path a model invents around the hex — `(#hex)`, `(../r/hex)`,
+// `(records/hex)` — is the same pointer (a live model dressed every address as [`#hex`](../r/hex)); the promise of a
+// target still comes only from a typed edge, so a foreign URL that happens to end in hex stays prose
+const NOTATION = /\[([^\]\n]*)\]\(([^()\s]*?)#?((?:sha256:)?[0-9a-fA-F]{8,64})\)|\[#?((?:sha256:)?[0-9a-fA-F]{8,64})\]|#([0-9a-f]{12}(?:[0-9a-f]{52})?)\b|(sha256:[0-9a-f]{64})/g
 const IS_NOTATION = /^#?(?:sha256:)?[0-9a-fA-F]{8,64}$/
 
 /** Every address notation a text carries, in order. */
 export function* notationsOf(text: string): Iterable<AddressNotation> {
   for (const match of text.matchAll(NOTATION)) {
-    const raw = (match[2] ?? match[3] ?? match[4] ?? match[5]) as string
+    const raw = (match[3] ?? match[4] ?? match[5] ?? match[6]) as string
     const digest = raw.replace(/^sha256:/i, "").toLowerCase()
-    const written = match[1]?.trim()
+    const written = match[1]?.trim().replace(/^`+|`+$/g, "").trim() // a backticked label is the label (models quote addresses as code)
     const label = written === undefined || written === "" || IS_NOTATION.test(written) ? undefined : written
     yield { index: match.index, length: match[0].length, digest, ...(label === undefined ? {} : { label }) }
   }

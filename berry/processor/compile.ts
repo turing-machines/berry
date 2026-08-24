@@ -74,7 +74,7 @@ import { ProcessorException } from "./exceptions.ts"
  *
  * THE ZIPPER (§4.5, D2): no block enters the window whole beyond the
  * zipper bound — a message shows its first `zipper` characters and a tail
- * naming where `load { address, from }` continues; a load's answer shows
+ * naming where `load { from, offset }` continues; a load's answer shows
  * the slice it asked for. So no block is too large to read, by
  * construction: block_too_large is not an outcome of this machine. The
  * readable text of a block is its content's words, or — for a bytes
@@ -164,14 +164,14 @@ const readableOf = (block: Block, store: Store, spell: Spell): string => {
 }
 
 /** The zipper: the focus `from`..`from + zipper` of a text and, when more
- * remains, the tail that names the next focus — `load { address, from }`. */
+ * remains, the tail that names the next focus — `load { from, offset }`. */
 const zipperOf = (text: string, address: string, from: number, limits: Limits): string => {
-  if (from > 0 && from >= text.length) return `…(the record has ${text.length} characters; from ${from} is past its end)`
+  if (from > 0 && from >= text.length) return `…(the record has ${text.length} characters; offset ${from} is past its end)`
   const at = Math.max(0, Math.min(from, text.length))
   const end = Math.min(text.length, at + limits.zipper)
   const focus = text.slice(at, end)
   const rest = text.length - end
-  return `${at === 0 ? "" : `…(from ${at}) `}${focus}${rest === 0 ? "" : ` …[+${rest} chars: load { address: "${address}", from: ${end} }]`}`
+  return `${at === 0 ? "" : `…(offset ${at}) `}${focus}${rest === 0 ? "" : ` …[+${rest} chars: load { from: "${address}", offset: ${end} }]`}`
 }
 
 /** Every rendered record shows its own address first: the window's Env is
@@ -183,23 +183,51 @@ const headed = (block: Block, text: string, limits: Limits, spell: Spell): strin
 /** The block a result EXPANDS in the window — the delivered projection
  * whose own names become visible: a load's target (the record the call
  * asked for), a closed call's value (the child's terminal record). */
-const expandedOf = (block: Block, read: BlockReader): Readonly<{ tool: string; named: Block; args: Json }> | undefined => {
+const expandedOf = (block: Block, read: BlockReader): Readonly<{ tool: string; named: Block; upTo?: Block; args: Json }> | undefined => {
   const body = block.body
   if (body.kind !== "result") return undefined
   const call = read(body.call)
   const use = call?.body.kind === "output" ? callsOf(call.body.completion)[body.at ?? 0] : undefined
   if (use === undefined || (use.tool !== LOAD && use.tool !== CALL)) return undefined
   if (recordOfContent(body.content)?.["error"] !== undefined) return undefined
-  const target = body.content.find((part) => part.kind === "block")
-  const named = target?.kind === "block" ? read(target.block) : undefined
-  return named === undefined ? undefined : { tool: use.tool, named, args: use.args }
+  const targets = body.content.flatMap((part) => (part.kind === "block" ? [read(part.block)] : [])).filter((held): held is Block => held !== undefined)
+  const named = targets[0]
+  // a range's pair names both ends — [from, to]; a single load's pair names its one record
+  return named === undefined ? undefined : { tool: use.tool, named, ...(targets.length > 1 ? { upTo: targets[1] } : {}), args: use.args }
 }
 
-/** The zipper's focus a load asked for — its own `from` operand (the call
+/** The zipper's focus a load asked for — its own `offset` operand (the call
  * record carries it; the pair names the call), a whole number or 0. */
-const fromOf = (args: Json): number => {
-  const asked = isJsonRecord(args) ? args["from"] : undefined
+const offsetOf = (args: Json): number => {
+  const asked = isJsonRecord(args) ? args["offset"] : undefined
   return typeof asked === "number" && asked > 0 ? Math.floor(asked) : 0
+}
+
+/** THE RANGE'S PROJECTION — the chain from `from` up to `to` as ONE value, oldest first (block transfer: the walk is
+ * the chain's, backward; the reading is forward): each record's words behind its column, an output's calls beside its
+ * words so a trajectory reads whole; a record past the budget shows its own zipper. The budget cuts BETWEEN records
+ * and the tail names where to continue — `load { from, to }` again: the cursor of a stretch is an address, as the
+ * cursor of one value is an offset. Payloads stay descriptors — load one record to take its payload. */
+const stretchOf = (from: Block, to: Block, store: Store, limits: Limits, spell: Spell): string => {
+  const chain: Block[] = []
+  for (const held of spineOf(store.read, to.id)) {
+    chain.push(held)
+    if (held.id === from.id) break
+  }
+  chain.reverse()
+  const lines: string[] = []
+  let spent = 0
+  for (const [at, held] of chain.entries()) {
+    const calls = held.body.kind === "output" ? callsOf(held.body.completion).map((call) => ` ⟨${call.tool} ${JSON.stringify(spelledJson(call.args, spell))}⟩`).join("") : ""
+    const text = `${readableOf(held, store, spell)}${calls}`
+    if (lines.length > 0 && spent + text.length > limits.zipper) {
+      lines.push(`…[+${chain.length - at} records: load { from: "${spell(held.id)}", to: "${spell(to.id)}" }]`)
+      break
+    }
+    lines.push(`[${spell(held.id)}] ${text.length > limits.zipper ? zipperOf(text, spell(held.id), 0, limits) : text}`)
+    spent += Math.min(text.length, limits.zipper)
+  }
+  return lines.join("\n")
 }
 
 const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Message | undefined => {
@@ -222,12 +250,17 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
     const error = record?.["error"]
     const expanded = expandedOf(block, read)
     let content: string
+    if (expanded?.tool === LOAD && expanded.upTo !== undefined) {
+      // a range's answer: the stretch itself, oldest first — stretchOf above
+      content = `[${spell(block.id)}] ${stretchOf(expanded.named, expanded.upTo, store, limits, spell)}`
+      return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: `${spell(body.call)}:${body.at ?? 0}`, content, ...(error === undefined ? {} : { is_error: true }) }] }
+    }
     if (expanded?.tool === LOAD) {
       // a load's answer: the named block's readable text, the slice the call asked for; a binary payload's statement stands whole.
       // THE PROJECTION SHOWS THE CHILDREN'S NAMES (Miller): the record's parents its words do not already name — the previous
       // record, its tag, its base, its frame — follow as `parents:` so the chain behind a loaded record is one load away
       const { named } = expanded
-      const from = fromOf(expanded.args)
+      const from = offsetOf(expanded.args)
       const stated = named.body.kind === "bytes" && !isTextual(named.body.mediaType)
       const inWords = new Set(contentOfBody(named.body).flatMap((part) => (part.kind === "block" ? [part.block] : [])))
       const links = named.parents.filter((parent) => !inWords.has(parent) && read(parent) !== undefined)
@@ -248,7 +281,7 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
  * tree or load is a result whose content is that one block part (a json
  * of metadata beside at most), and the executor keeps the PAIR's address —
  * the column it saw — where it means the value. A load of such a pair
- * reads the record it names (one hop of the harness), so `load { address:
+ * reads the record it names (one hop of the harness), so `load { from:
  * <the pair> }` shows the stored words, and the tree's pair reads as the
  * tree — its names beside their addresses. Any other result — words, a
  * fact, a fault — is read as itself. */
@@ -284,21 +317,6 @@ export const declarationOf = (read: BlockReader, frame: Hash): Block | undefined
 const systemOf = (registers: Registers, store: Store, spell: Spell): string => {
   const declaration = registers.frame === undefined ? store.read(registers.tag) : declarationOf(store.read, registers.frame)
   return declaration === undefined ? "" : readableOf(declaration, store, spell)
-}
-
-/** THE ENVIRONMENT STANDS: the record the env register names — the state the
- * executor set to carry across moves — heads the window under the input,
- * wherever the base stands, as the executor's own message (its words, its
- * column): the process's saved context, read back at every step until it
- * sets another. Nothing when no env was set. */
-const environmentOf = (registers: Registers, store: Store, limits: Limits, spell: Spell): Message | undefined => {
-  if (registers.env === undefined) return undefined
-  const block = store.read(registers.env)
-  if (block === undefined) return undefined
-  // its words, not its edges: the addresses it wrote stand in the text already (the output's own law — rendering the block
-  // parts again would teach the executor to copy collapsed lines); a record without words reads as the window reads any record
-  const words = contentOfBody(block.body).filter((part) => part.kind !== "block")
-  return { role: "assistant", blocks: [{ type: "text", text: headed(block, words.length === 0 ? readableOf(block, store, spell) : textOf(words, store.read, spell), limits, spell) }] }
 }
 
 /** The frame's argument under a closed call: the call's `input`, the child's
@@ -348,7 +366,6 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   for (const parent of read(registers.tag)?.parents ?? []) visible.add(parent)
   for (const parent of (registers.frame === undefined ? undefined : read(registers.frame))?.parents ?? []) visible.add(parent)
   for (const parent of (registers.frame === undefined ? undefined : declarationOf(read, registers.frame))?.parents ?? []) visible.add(parent) // the names the declaration renders
-  for (const parent of (registers.env === undefined ? undefined : read(registers.env))?.parents ?? []) visible.add(parent) // the names the environment writes
   for (const block of records) {
     visible.add(block.id)
     for (const parent of block.parents) visible.add(parent)
@@ -366,18 +383,8 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
     messages.push(framed)
     sources.push(registers.frame as Hash)
   }
-  // THE ARGUMENT FIRST, THE ENVIRONMENT UNDER IT, then the stretch: the environment stands right after the input the run
-  // answers — the pinned argument below the base, or the newest input inside the stretch — and at the top when no input is
-  // in view (a child's window, an environment set before any input); neither the argument nor the environment ever collapses
-  const environment = environmentOf(registers, store, limits, spell)
+  // THE ARGUMENT FIRST, then the stretch; the argument never collapses
   const pinned = new Set<Hash>(argument.map((block) => block.id))
-  if (registers.env !== undefined) pinned.add(registers.env)
-  const lastInput = since.map((block) => block.body.kind).lastIndexOf("input")
-  const pushEnvironment = (): void => {
-    if (environment === undefined) return
-    messages.push(environment)
-    sources.push(registers.env as Hash)
-  }
   for (const block of argument) {
     const message = messageOf(block, store, limits, spell)
     if (message !== undefined) {
@@ -385,7 +392,6 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
       sources.push(block.id)
     }
   }
-  if (lastInput === -1) pushEnvironment()
   // THE CUT STANDS AS ITS NAME (BLIND/truncate, Miller: a blinded position is replaced by its name): the base record — the
   // message the window begins after — stands at the head of the stretch as its address line, the way a folded message does,
   // so the executor sees where its window was cut and can name or load the base (names(R) are rendered, not only visible:
@@ -396,16 +402,15 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
     sources.push(cut.id)
     pinned.add(cut.id)
   }
-  since.forEach((block, at) => {
+  for (const block of since) {
     const message = messageOf(block, store, limits, spell)
     if (message !== undefined) {
       messages.push(message)
       sources.push(block.id)
     }
-    if (at === lastInput) pushEnvironment()
-  })
-  // truncation (D5): collapse the oldest messages to their address lines until the window fits; the argument's messages, the
-  // environment's and the head's never collapse
+  }
+  // truncation (D5): collapse the oldest messages to their address lines until the window fits; the argument's messages
+  // and the head's never collapse
   for (let at = framed === undefined ? 0 : 1; sizeOf(system, tools, messages) > limits.contextWindow && at < messages.length - 1; at += 1) {
     const id = sources[at] as Hash
     if (pinned.has(id)) continue

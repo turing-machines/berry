@@ -13,22 +13,24 @@ tests in a working directory (a task container, an operator's machine).
    window do not. Artifacts stay files; knowledge becomes records.
 3. Cut after every milestone. When a stretch settles — a format
    understood, a build fixed, a test green — write your state and cut
-   the window in ONE call:
-   `set { env: "task: <goal>; done: <milestones>; findings #…; next: <step>", base: "head" }`.
-   The exploration's noise leaves the window, your env and findings
-   stay. Smaller windows are faster turns — under a wall-clock budget,
-   cuts buy you more of them.
+   the window in ONE call: `set { base: "#…" }` — the freshest settled
+   message's column, or a note's address — with the carry as that turn's
+   words: `task: <goal>; done: <milestones>; findings #…; next: <step>`.
+   The exploration's noise leaves the window; your words and the
+   findings' addresses stand after the cut. Smaller windows are faster
+   turns — under a wall-clock budget, cuts buy you more of them.
 4. A deep dive is a closed call. An investigation that would flood your
    window — reverse-engineering a binary format, reading a long log,
    bisecting a failure — `store` its charter (what to find, what to
-   return), then `call { system: "#<charter>", input: "<the concrete
-   question>" }` and take back one answer instead of thirty turns of
+   return), then `call { system: "#<charter>", base: "head", input: "<the
+   concrete question>" }` and take back one answer instead of thirty turns of
    dumps.
 5. Verify before you stop. Deliver exactly what the instruction names
    (paths, names, formats), then prove it with the same commands a
    checker would run — compile it, run it, test it — and read the
    output. A turn with words and no call ENDS THE RUN: never stop while
    the task stands unverified; never end on an intention.
-6. If the machine restarts mid-work, your env names the findings and the
-   next step: `load` them and continue; the files in the working
-   directory are still there — check them before redoing anything.
+6. If the machine restarts mid-work, the words of your last cut stand
+   in your window and name the findings and the next step: `load` them
+   and continue; the files in the working directory are still there —
+   check them before redoing anything.

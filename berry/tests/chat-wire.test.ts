@@ -39,7 +39,7 @@ test("payloads on the wire: the carrier reads a payload the window names off mem
   const memory = { read: tape.read, leaves: tape.leaves }
   const window = context([
     { role: "user", blocks: [{ type: "text", text: "[#aaaaaaaaaaaa] what is this" }, { type: "payload", descriptor: picture, mediaType: "image/png", size: 4 }, { type: "payload", descriptor: clip, mediaType: "video/mp4", size: 3 }] },
-    { role: "assistant", blocks: [{ type: "text", text: "[#bbbbbbbbbbbb] loading two" }, { type: "tool_use", id: "#bbbbbbbbbbbb:0", name: "load", input: { address: "#111111111111" } }, { type: "tool_use", id: "#bbbbbbbbbbbb:1", name: "load", input: { address: "#222222222222" } }] },
+    { role: "assistant", blocks: [{ type: "text", text: "[#bbbbbbbbbbbb] loading two" }, { type: "tool_use", id: "#bbbbbbbbbbbb:0", name: "load", input: { from: "#111111111111" } }, { type: "tool_use", id: "#bbbbbbbbbbbb:1", name: "load", input: { from: "#222222222222" } }] },
     { role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#bbbbbbbbbbbb:0", content: "[#cccccccccccc] [#111111111111 bytes image/png 4b] — a binary payload: a program or a reading model takes it" }, { type: "payload", descriptor: picture, mediaType: "image/png", size: 4 }] },
     { role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#bbbbbbbbbbbb:1", content: "[#dddddddddddd] words" }] },
   ])

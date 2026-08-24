@@ -2,7 +2,7 @@ import type { FrameRow, TracePage, WireContent } from "../../../server/wire.ts"
 import { callsOf } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
-import { piecesOf, spell } from "./address.ts"
+import { piecesOf, spell, targetOf } from "./address.ts"
 import { recordOf } from "./record.ts"
 
 /**
@@ -248,8 +248,11 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, context, side: "assistant", segments })
         bundle.forEach((held, at) => {
           // THE CLOSED CALL'S CARD IS THE FRAME'S HANDLE: the call record is the child's frame, every record the child writes
-          // carries it — the collapsed document folds them behind this card, a tap steps into the frame
-          const system = held.tool === "call" ? recordOf(held.args)?.["system"] : undefined
+          // carries it — the collapsed document folds them behind this card, a tap steps into the frame. The operand is
+          // the address AS WRITTEN (a short #hex): the typed edge of the same record resolves it to the full name (the
+          // designation law; address.ts targetOf — the glass's one resolver), so the chip spells it once, never ##
+          const asked = held.tool === "call" ? recordOf(held.args)?.["system"] : undefined
+          const system = typeof asked === "string" ? (targetOf(asked.replace(/^#/, "").replace(/^sha256:/, "").toLowerCase(), block.parents) ?? asked) : undefined
           const card: FeedItem & { kind: "card" } = {
             kind: "card",
             id: `${block.id}#${at}`,

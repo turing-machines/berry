@@ -21,8 +21,7 @@ import { canonicalBytes, isHash, isJsonRecord, hashOf, textOfBytes } from "./has
  *
  * THE REGISTERS RIDE THE RECORD. An output record — the step's record —
  * carries the register file the step compiled under: `base` (the window's
- * cursor), `env` (the executor's environment — the record holding the
- * state it carries across moves, when it set one) and, under a closed
+ * cursor) and, under a closed
  * call, `frame` (the call record that is the current continuation). With
  * the record itself as the head and `tag` as the computation, a record IS
  * the register file — registers as nodes (Rep): the snapshot of a
@@ -83,8 +82,8 @@ export type Body =
   | Readonly<{ kind: "input"; content: Content; tag: Hash }>
   /** stored data — inert until fetched; extensional, no tag */
   | Readonly<{ kind: "data"; content: Content }>
-  /** the model spoke — the step's record; `tag` = the computation's tag; `base` = the window cursor, `env` = the executor's environment record (its state), `frame` = the current call record — the register file the step compiled under */
-  | Readonly<{ kind: "output"; completion: Completion; tag: Hash; base: Hash; frame?: Hash; env?: Hash }>
+  /** the model spoke — the step's record; `tag` = the computation's tag; `base` = the window cursor, `frame` = the current call record — the register file the step compiled under */
+  | Readonly<{ kind: "output"; completion: Completion; tag: Hash; base: Hash; frame?: Hash }>
   /** a service's answer, paired through `call`; `at` names the answered slot of a bundle (absent = 0) */
   | Readonly<{ kind: "result"; call: Hash; content: Content; at?: number; tag: Hash }>
   /** a chunk-tree descriptor: the payload's bytes are the concatenation of its leaves, in order */
@@ -136,7 +135,6 @@ const wellFormed = (body: { [key: string]: Json }): boolean => {
     case "output": {
       if (!isHash(body["tag"]) || !isHash(body["base"])) return false
       if (body["frame"] !== undefined && !isHash(body["frame"])) return false
-      if (body["env"] !== undefined && !isHash(body["env"])) return false
       const completion = body["completion"]
       if (!isJsonRecord(completion)) return false
       if (typeof completion["stop"] !== "string" || !STOPS.includes(completion["stop"])) return false
@@ -221,7 +219,6 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
       push(body.tag)
       push(body.base)
       if (body.frame !== undefined) push(body.frame)
-      if (body.env !== undefined) push(body.env)
       break
     case "result":
       push(body.call)
@@ -282,9 +279,9 @@ export const resultOf = (call: Hash, tag: Hash, content: Content, slot?: Readonl
 /** The machine's own boundary output: an external counter expired — the
  * budget's, the operator's — standing on the head it ends, wearing the
  * registers of the cut computation. One composer, whoever cuts. */
-export const watchdogOf = (content: Content, provenance: Provenance, registers: Readonly<{ head: Hash; tag: Hash; base: Hash; frame?: Hash | undefined; env?: Hash | undefined }>): Draft =>
+export const watchdogOf = (content: Content, provenance: Provenance, registers: Readonly<{ head: Hash; tag: Hash; base: Hash; frame?: Hash | undefined }>): Draft =>
   draftOf(
-    { kind: "output", completion: { stop: "watchdog", content }, tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }), ...(registers.env === undefined ? {} : { env: registers.env }) },
+    { kind: "output", completion: { stop: "watchdog", content }, tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) },
     provenance,
     registers.head,
   )

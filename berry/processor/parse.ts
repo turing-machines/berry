@@ -31,20 +31,19 @@ import { ProcessorException } from "./exceptions.ts"
  * a dereference — it names a record of the table or the call is refused
  * (address_not_found), the tape never consulted; an edge is only ever a
  * visible name. THE COPY LAW (chosen, D9, G3 read literally) — over what
- * the executor HANDS TO THE MACHINE: an operand, a note for `store`, the
- * env for `set`, a child's `input`, a query — the window is its one source
+ * the executor HANDS TO THE MACHINE: an operand, a note for `store`, a
+ * child's `input`, a query — the window is its one source
  * of tokens: a token the window shows nowhere is a preimage guess (an
  * invented pointer, a name recalled from a window that is gone) and the
- * call is refused before anything is written, so no note, no env, no
+ * call is refused before anything is written, so no note, no
  * argument with an invented name ever stands; a token the window shows
  * but does not name (a routine's example, a refusal's quote, a dead name
  * in a loaded note) is a COPY — prose that names nothing, admitted. THE
  * WORDS ARE SPEECH: in the executor's own words a visible name is a
  * designation (the edge) and any other token is prose — the theory's
- * position (garbage in prose is prose; refusal at the dereference), kept
- * once the environment register took the state out of the words: a live
+ * position (garbage in prose is prose; refusal at the dereference): a live
  * model narrating a method with illustrative addresses was refused whole,
- * to no one's gain — its state stands in env, validated at the write.
+ * to no one's gain.
  */
 export type Parsed = Readonly<{ content: Content; calls: readonly Call[]; refs: readonly Hash[] }>
 
@@ -92,7 +91,7 @@ const refsOf = (value: Json, addresses: Addresses, shown: ReadonlySet<Address>, 
 }
 
 /** The designations in the words: every visible name written there, in order; any other token is prose — speech is never refused. */
-const writtenRefsOf = (content: Content, addresses: Addresses, out: Hash[]): void => {
+export const writtenRefsOf = (content: Content, addresses: Addresses, out: Hash[]): void => {
   for (const part of content) {
     if (part.kind !== "text") continue
     for (const token of addressTokensOf(part.text)) {

@@ -5,7 +5,7 @@ import { isJsonRecord } from "../tape/hash.ts"
 import { callsOf, draftOf } from "../tape/block.ts"
 import type { RefStore } from "./ref.ts"
 import type { Registers } from "./registers.ts"
-import { registersOf, snapshot } from "./registers.ts"
+import { childRegistersOf, registersOf, snapshot } from "./registers.ts"
 import type { Model } from "../model/model.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { CALL, DECLARATIONS, declarationsOf, frameCallOf, permittedOf } from "./tools.ts"
@@ -86,7 +86,7 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
         ...(blocks.has(declarations as string) ? [] : [{ kind: "block" as const, block: declarations }]),
       ]
       const head = deps.tape.append(draftOf({ kind: "data", content: named }, "processor"))
-      return { head, base: head, tag: head, frame: undefined, env: undefined }
+      return { head, base: head, tag: head, frame: undefined }
     },
     step: (registers) => step(deps, registers),
     run: async (registers, options) => {
@@ -101,7 +101,7 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
       const registers = registersOf(deps.tape.read, head)
       // a closed call's record standing as the head is a child about to run: the record is its head, base and frame
       // (the loop enters the child the moment the call is recorded; a power-off in between restores the same)
-      return frameCallOf(deps.tape.read, head)?.tool === CALL ? { head, base: head, tag: registers.tag, frame: head, env: undefined } : registers
+      return frameCallOf(deps.tape.read, head)?.tool === CALL ? childRegistersOf(deps.tape.read, head) : registers
     },
     ref: given.ref,
     declarations,

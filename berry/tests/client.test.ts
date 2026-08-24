@@ -60,7 +60,8 @@ const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
 test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is the frame pane's; an input appended inside the child's run belongs to the child", () => {
-  const top = { id: "call1", parents: [], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: DECL, input: "the task" } } }, tag: "g", base: "g" } }
+  // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
+const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", input: "the task" } } }, tag: "g", base: "g" } }
   const childOut = { id: "c1", parents: ["call1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { text: "x" } } }, tag: "g", base: "call1", frame: "call1" } }
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }], tag: "g" } }
   const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }], tag: "g" } }
@@ -193,7 +194,7 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { address: "#5ebd40dc7de5" } } } } },
+      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: "#5ebd40dc7de5" } } } } },
       { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { error: "address_not_found" } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }] } },
     ]),
   )
@@ -253,6 +254,16 @@ test("the glass's one address reader: every notation the model writes — the ha
   assert.deepEqual(piecesOf(`[the report](${target})`, [target]), [{ kind: "address", address: target, notation: target.slice(7), label: "the report" }])
   assert.deepEqual(piecesOf("not mine #e535508932d6", [target]), [{ kind: "text", text: "not mine #e535508932d6" }]) // no edge answers: prose
   assert.deepEqual(piecesOf("two: #95309513c949 #e535508932d6", [target, other]).filter((p) => p.kind === "address").length, 2)
+  // the live model's invented URL: [`#addr`](../r/addr) — an invented path around the hex is the same pointer, the
+  // backticked label is the address itself; one chip, no markdown garbage around it
+  assert.deepEqual(piecesOf("data: [`#95309513c949`](../r/95309513c949) here", [target]), [
+    { kind: "text", text: "data: " },
+    { kind: "address", address: target, notation: "95309513c949" },
+    { kind: "text", text: " here" },
+  ])
+  assert.deepEqual(piecesOf("[the digest](records/95309513c949)", [target]), [{ kind: "address", address: target, notation: "95309513c949", label: "the digest" }])
+  // a foreign URL that happens to end in hex: no edge answers it — prose whole
+  assert.deepEqual(piecesOf("[commit](https://example.com/commit/e535508932d6)", [target]), [{ kind: "text", text: "[commit](https://example.com/commit/e535508932d6)" }])
 })
 
 test("the dock walks its pages like a browser: opening pushes the standing page behind, back and forward step through them, the same page again is no move, a new page after a step back drops the pages ahead, the fold drops the history, and the arrangement round-trips through the store", () => {

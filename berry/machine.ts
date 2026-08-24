@@ -78,7 +78,7 @@ export const optionsOfEnv = (env: Readonly<{ [key: string]: string | undefined }
   dir: env["BERRY_DIR"] ?? join(root, ".berry"),
   ...(env["BERRY_IMAGE"] === undefined || env["BERRY_IMAGE"] === "" ? {} : { imagePath: env["BERRY_IMAGE"] }),
   modelName: env["BERRY_MODEL"] ?? "gpt-4o-mini",
-  budget: Number(env["BERRY_BUDGET"] ?? 64),
+  budget: Number(env["BERRY_BUDGET"] ?? 256),
   httpMs: Number(env["BERRY_HTTP_MS"] ?? 30_000),
   inlineLimit: Number(env["BERRY_INLINE_LIMIT"] ?? 65536),
   env,

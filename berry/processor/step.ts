@@ -1,7 +1,7 @@
 import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Registers } from "./registers.ts"
-import { commit } from "./registers.ts"
+import { landingOf, commit } from "./registers.ts"
 import type { Context } from "./compile.ts"
 import { compile } from "./compile.ts"
 import type { Completion } from "../tape/block.ts"
@@ -53,7 +53,8 @@ const complete = async (deps: Deps, context: Context, signal: AbortSignal | unde
  * record is the run's end; a budget cut (watchdog) is not terminal. */
 const isTerminal = (deps: Deps, registers: Registers): boolean => {
   const head = deps.tape.read(registers.head)
-  return head?.body.kind === "output" && head.body.completion.stop === "halt" && callsOf(head.body.completion).length === 0 && registers.frame === undefined
+  // a frame whose whole ancestry is tail-marked lands nowhere: its halt is terminal too (exec — registers.ts landingOf)
+  return head?.body.kind === "output" && head.body.completion.stop === "halt" && callsOf(head.body.completion).length === 0 && landingOf(deps.tape.read, registers.frame) === undefined
 }
 
 export const step = async (deps: Deps, registers: Registers, signal?: AbortSignal): Promise<StepResult> => {

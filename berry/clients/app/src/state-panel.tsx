@@ -7,7 +7,7 @@ import { color, font } from "./theme.ts"
 
 
 /** The state panel: the machine's register file, folded straight from the
- * tape — status, queue, the registers (head, base, tag, frame, env), the step's
+ * tape — status, queue, the registers (head, base, tag, frame), the step's
  * tools, the frame stack. The machine is the only
  * truth; this panel renders it and edits nothing. Chrome belongs to
  * whoever hosts it (the aux dock, the narrow overlay). The frame rows
@@ -42,7 +42,6 @@ export const StatePanel = ({
       {state?.config.base !== undefined ? <StateRow name="base" value={nameOf(state.config.base)} /> : null}
       {state?.config.tag !== undefined ? <StateRow name="tag" value={nameOf(state.config.tag)} /> : null}
       {state?.config.frame !== undefined ? <StateRow name="frame" value={nameOf(state.config.frame)} /> : null}
-      {state?.config.env !== undefined ? <StateRow name="env" value={nameOf(state.config.env)} /> : null}
       {state?.config.model !== undefined ? <StateRow name="model" value={nameOf(state.config.model)} /> : null}
       {state?.config.tools !== undefined ? <StateRow name="tools" value={state.config.tools.join(" ")} /> : null}
       {page !== undefined && page.frames.length > 0 ? (

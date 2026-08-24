@@ -117,7 +117,7 @@ test("THE PAGE IS THE LINEAGE AND THE FRAME STACK: a closed call's child records
     if (turn === 1) return { stop: "halt", content: [{ kind: "text", text: "a declaration" }], call: { tool: "store", args: { text: "child" } } }
     if (turn === 2) {
       declaration = addressIn([...context.messages].reverse().find((m) => m.role === "tool")?.blocks.map((b) => (b.type === "tool_result" ? b.content : "")).join("") ?? "")
-      return { stop: "halt", content: [{ kind: "text", text: "calling" }], call: { tool: "call", args: { system: declaration ?? "#000000000000", input: "go" } } }
+      return { stop: "halt", content: [{ kind: "text", text: "calling" }], call: { tool: "call", args: { system: declaration ?? "#000000000000", base: "head", input: "go" } } }
     }
     return { stop: "halt", content: [{ kind: "text", text: "back at the top" }] }
   })

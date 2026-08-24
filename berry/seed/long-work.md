@@ -6,12 +6,13 @@ many records one by one, a report built from many parts). Your window is a
 cursor; the tape is the memory: keep the work ON THE TAPE and your
 window small.
 
-RE-ENTRY: if your env already names a queue, you are past step 1 — never
-store the items again, never rebuild the queue: `load` the queue, take
-the name your env says is `next`, and continue at step 2. Reading this
-routine again is not starting over. After a cut this text is out of your
-window: your env names it (`routine #…`) — `load` it rather than working
-from memory.
+RE-ENTRY: if the words of your last cut (they stand in your window)
+already name a queue, you are past step 1 — never store the items
+again, never rebuild the queue: `load` the queue, take the name those
+words say is `next`, and continue at step 2. Reading this routine again
+is not starting over. After a cut this text is out of your window: your
+carry names it (`routine #…`) — `load` it rather than working from
+memory.
 
 1. Make the work list a record, not a memory. `store` each item as a
    record of its own — in one turn, all of them — then, in the NEXT turn,
@@ -35,20 +36,18 @@ from memory.
    are in the previous RESULTS note, not in your memory: `load` it first
    (its names come into your window), then store the new note; a note
    naming an address your window does not show is refused.
-4. Your state lives in `env`, not in your memory: after each item, in
-   the turn after the results note, write it and cut the window in ONE
-   call — `set { env: "routine #L, queue #Q, results #R, done: <names>,
-   next: <name>", base: "head" }` — #L this routine's address (the
-   column its load began with), the addresses exactly as your window
-   writes them;
-   `head` is this very turn: everything up to and including it leaves
-   the window, your env stands. No address to find for the base: never
-   guess one (your current message has no address yet). From then on
-   your env stands at the top of every window under the input, wherever
-   the base goes: the queue and the results are never out of reach. Never
-   bundle the results note's `store` with the cut: the note's address is
-   not in your window yet. The input you are answering stays at the top
-   of your window wherever the base stands — the task is never lost.
+4. Your state lives on the tape and in the words of your cut, not in
+   your memory: after each item, in the turn after the results note,
+   write the carry AS THAT TURN'S WORDS and cut in ONE call —
+   `set { base: "#R" }` (the new results note's address — the cursor
+   moves to where it entered your window) with the words
+   `routine #L, queue #Q, results #R, done: <names>, next: <name>` —
+   the addresses exactly as your window writes them. The words stand
+   after the cut, every address in them a live edge: the queue and the
+   results are never out of reach. Never bundle the results note's
+   `store` with the cut: the note's address is not in your window yet.
+   The input you are answering stays at the top of your window wherever
+   the base stands — the task is never lost.
 5. Finish by reference: assemble the final answer FROM THE RECORDS, not
    from memory — `load` the RESULTS note, then `load` every result it
    names (all in one turn), then compose the final answer as one record
@@ -59,9 +58,10 @@ A turn that ends with words and no call ENDS THE RUN: never announce
 the next act ("fixing", "now I will…") and stop — make the call in the
 same turn; words alone are for the finished work.
 
-If the machine restarts mid-work, your env names the queue and the
-results: `load` them and continue from the next name; never start the
-work over. An env that says `next: item-03` means items 01–02 stand
-done — do not redo them, do not re-read the routine; go to item-03. The
-`base set past [#…] env set [#…]` line under your move names what you
-gave — not a new address to load or to move to.
+If the machine restarts mid-work, the words of your last cut stand in
+your window and name the queue and the results: `load` them and
+continue from the next name; never start the work over. A carry that
+says `next: item-03` means items 01–02 stand done — do not redo them,
+do not re-read the routine; go to item-03. The `base set past [#…]`
+line under your move names what you gave — not a new address to load or
+to move to.

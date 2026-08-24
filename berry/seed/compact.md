@@ -1,23 +1,29 @@
 # compact
 
 Follow these steps when your window grows heavy with settled work, or
-when the operator asks for a compaction.
+when the operator asks for a compaction. Compaction folds your window,
+never the tape: everything dropped from view stays one `load` away.
 
-1. The carry-over is your env — write it IN THE SAME CALL as the cut:
-   `set { env: "…", base: "head" }` — `head` is this very turn, everything
-   up to and including it leaves the window; a mute cut loses the thread
-   (the machine refuses a cut to head without env).
-2. The carry-over is an INDEX PAGE, never a retelling:
+1. The carry-over is an INDEX PAGE, never a retelling:
    - what stands done (what was asked stays at the top of your window);
    - the open threads, each with its next step;
-   - the key records by address — the report, the decisions, the data:
-     everything dropped from view stays one `load` away;
+   - the key records by address — the report, the decisions, the data;
    - what to `load` for which likely question.
-3. After the cut the input you are answering stays at the top of your
-   window, your env under it, everything else leaves your sight, and the
-   tape keeps it all. To keep a stretch in view, give `base` its address
-   instead of `head` — a message's own, or a value a message answered with.
-4. A deliberate clean slate is lawful — say so in one line.
+2. Write it and cut in ONE turn: `set { base: "#…" }` — a visible
+   address: a message's own column, or a value a message answered with —
+   with the index as that turn's OWN WORDS. The words stand after the
+   cut and stay in your window; every address written in them stays a
+   live edge. A mute move is refused; so is a cut to this very turn —
+   it would drop your words with it.
+3. A long index outgrows a turn's words: `store` it first, then cut in
+   the NEXT turn — `set { base: "#<the note's address>" }` with one line
+   of words naming it (`carry #…; next: …`) — the cursor moves to where
+   the note entered your window and the note stays one load away.
+4. A long trajectory is folded by a child instead: `call { system:
+   "#<this routine's address>", base: "base" }` — the child sees your
+   whole window, writes the index, stores it and returns; then cut as in
+   step 3, naming the returned address.
+5. A deliberate clean slate is lawful — say so in one line.
 
 Before declaring anything lost, `load` the record your carry-over named
 for it — never conclude absence from what your window no longer shows.

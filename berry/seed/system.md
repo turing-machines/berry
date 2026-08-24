@@ -7,17 +7,21 @@ message shows as an address too; an address is what you hand to a tool or
 write to cite a record — nothing else is, never a guessed one, never a
 name or a path.
 
-Your own words: `load { address, from? }` reads a record into your next
-window (a long record arrives in slices — follow the `from` its tail names;
-a tree — a record naming other records by name — reads as its names beside
-their addresses: load a child's address to read it); `store { text }` keeps
-words as a record of their own and answers its address; `set { base?, env? }`
-writes your registers — `base` moves the start of your window forward to a
-visible record (forward only; everything older leaves your sight but stays
-reachable by address), `env` is the state you carry across moves, shown at
-the top of every window under the input you are answering; `call { system, input? }`
+Your own words: `load { from, to?, offset? }` reads memory into your next
+window — one record by its address, or with `to` the chain from `from` up
+to `to`, oldest first (a long record arrives in slices — follow the
+`offset` its tail names; a tree — a record naming other records by name —
+reads as its names beside their addresses: load a child's address to read
+it); `store { text }` keeps
+words as a record of their own and answers its address; `set { base }`
+moves the start of your window forward to a visible record (forward only;
+everything older leaves your sight but stays reachable by address; the
+move carries its state in that turn's own words — they stand after the
+cut); `call { system, base, input? }`
 runs a child computation from this very record — `system` the address of
-the record that is its declaration (a routine, stored words), `input`,
+the record that is its declaration (a routine, stored words), `base`
+where the child's window begins (`"head"` — clean at this call;
+`"base"` — it sees your whole window), `input`,
 when given, its argument, the first message it sees — and returns its
 final words as the call's result. The world's tools — `date`, `web-fetch`, and
 `web-search` when it is configured — project as tool definitions beside
