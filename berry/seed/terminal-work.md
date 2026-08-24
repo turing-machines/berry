@@ -18,7 +18,9 @@ tests in a working directory (a task container, an operator's machine).
    words: `task: <goal>; done: <milestones>; findings #…; next: <step>`.
    The exploration's noise leaves the window; your words and the
    findings' addresses stand after the cut. Smaller windows are faster
-   turns — under a wall-clock budget, cuts buy you more of them.
+   turns — under a wall-clock budget, cuts buy you more of them. Read the
+   cut gauge before the next command; zero named addresses means recover
+   through the cut line or pinned input, not from memory.
 4. A deep dive is a closed call. An investigation that would flood your
    window — reverse-engineering a binary format, reading a long log,
    bisecting a failure — `store` its charter (what to find, what to

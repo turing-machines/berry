@@ -29,4 +29,4 @@ export const recordOf = (parsed: Parsed, registers: Registers, stop: "halt" | "t
  * operator reads what was asked, the executor sees its own call beside
  * the refusal); it designates nothing — no edge of a refused turn — and
  * the trap-record that follows it names the class. */
-export const trapOutputOf = (completion: Completion, registers: Registers): Draft => recordOf({ content: completion.content, calls: callsOf(completion), refs: [] }, registers, "trap")
+export const trapOutputOf = (completion: Completion, registers: Registers): Draft => recordOf({ content: completion.content, calls: callsOf(completion), refs: [], writtenRefs: [] }, registers, "trap")

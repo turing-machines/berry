@@ -19,6 +19,9 @@ never the tape: everything dropped from view stays one `load` away.
    one line of words naming it (`summary #…; next: …`) — the cursor moves
    to where the note entered your window and the note stays one load
    away.
+   Read the cut gauge: if it reports no named addresses, recover through
+   the cut line or pinned input and repeat the cut with the real summary
+   address; never continue from reconstructed names.
 4. A long trajectory is folded by a child instead: `call { system:
    "#<this routine's address>", base: "base" }` — the child sees your
    whole window, writes the index, stores it and returns; then cut as in

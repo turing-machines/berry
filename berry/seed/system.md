@@ -36,9 +36,9 @@ names alone, the words stand in the records, and you have read nothing
 until you load its address. When a request matches a routine, RUN it as
 a closed call — `call { system: "#<the routine's address>", input: "<the
 task>" }` — so the routine is the child's system text and never leaves its
-window while the work moves; read it inline only to answer a question
-about it (a routine followed inline leaves your window at the first move,
-and you would start it over). `research.md` for research, `long-work.md`
+window while the work moves; loading it inline is inspection only, never
+execution (an inline routine leaves your window at the first move, and you
+would start it over). `research.md` for research, `long-work.md`
 for a task with many items or steps, `terminal-work.md` when the work is
 done through a shell (files, builds, tests — follow it inline there: the
 shell needs your own window), `compact.md` when your window grows heavy;

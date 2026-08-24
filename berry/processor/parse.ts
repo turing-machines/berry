@@ -33,43 +33,43 @@ import { ProcessorException } from "./exceptions.ts"
  * visible name. THE COPY LAW (chosen, D9, G3 read literally) — over what
  * the executor HANDS TO THE MACHINE: an operand, a note for `store`, a
  * child's `input`, a query — the window is its one source
- * of tokens: a token the window shows nowhere is a preimage guess (an
- * invented pointer, a name recalled from a window that is gone) and the
- * call is refused before anything is written, so no note, no
- * argument with an invented name ever stands; a token the window shows
- * but does not name (a routine's example, a refusal's quote, a dead name
- * in a loaded note) is a COPY — prose that names nothing, admitted. THE
- * WORDS ARE SPEECH: in the executor's own words a visible name is a
- * designation (the edge) and any other token is prose — the theory's
- * position (garbage in prose is prose; refusal at the dereference): a live
- * model narrating a method with illustrative addresses was refused whole,
- * to no one's gain.
+ * of tokens: a token outside the table is a preimage guess (an invented
+ * pointer, a name recalled from a window that is gone) and the call is
+ * refused before anything is written, so no note or argument with an
+ * invented name ever stands. VIEW gives operand syntax only to typed
+ * edges; address-shaped prose is rendered as `address-like(…)`, so a
+ * copied dead pointer cannot masquerade as an address on a later turn.
+ * THE WORDS ARE SPEECH: in the executor's own words a visible name is a
+ * designation (the edge) and any other token is prose; the record keeps
+ * that prose verbatim and VIEW types it on the way back in.
  */
-export type Parsed = Readonly<{ content: Content; calls: readonly Call[]; refs: readonly Hash[] }>
-
-/** A dereference of a name outside the table: address not found — the address said literally (the tape is never consulted
- * for a guess, G3) and where names come from. */
-const unwritten = (value: string): ProcessorException =>
-  new ProcessorException("address_not_found", `${value} names nothing in your window — an address is copied from a message's column, a result or a loaded note; a name your window no longer shows stands in the note or result that named it — load that first`)
+export type Parsed = Readonly<{ content: Content; calls: readonly Call[]; refs: readonly Hash[]; writtenRefs: readonly Hash[] }>
 
 /** A token the window shows nowhere: a guess — refused before it stands anywhere. */
 const guessed = (token: string): ProcessorException =>
   new ProcessorException("address_not_found", `${token} stands nowhere in your window — a guess, not a copy: write only addresses your window shows; a store's address arrives in its result (name stored records in a later turn), and a name your window no longer shows stands in the note or result that named it — load that first`)
 
-/** THE ADDRESSES WRITTEN IN A TEXT — the one scanner of the executor's
- * writing: each that the table names is a designation, in order of first
- * writing; one the window merely shows is a copy (prose). With `shown`
- * the text is handed to the machine (an operand, a note) — the copy law
- * holds and a token the window shows nowhere refuses the turn; without it
- * the text is speech, and any unnamed token is prose, never refused. */
-export const designatedIn = (text: string, addresses: Addresses, shown?: ReadonlySet<Address>): readonly Hash[] => {
+/** THE ADDRESSES WRITTEN IN SPEECH — each that the table names is a
+ * designation, in order of first writing. Unnamed tokens are durable prose;
+ * their next VIEW removes operand syntax. */
+export const designatedIn = (text: string, addresses: Addresses): readonly Hash[] => {
   const out: Hash[] = []
   for (const token of addressTokensOf(text)) {
     const hash = addresses.get(token)
-    if (hash === undefined) {
-      if (shown !== undefined && !shown.has(token)) throw guessed(token)
-      continue
-    }
+    if (hash === undefined) continue
+    if (!out.includes(hash)) out.push(hash)
+  }
+  return out
+}
+
+/** THE ADDRESSES HANDED TO THE MACHINE — operand syntax is a typed edge,
+ * never prose. VIEW guarantees every copyable `#…` is in the table, so an
+ * unknown token is necessarily a guess and the whole instruction refuses. */
+export const handedRefsOf = (text: string, addresses: Addresses): readonly Hash[] => {
+  const out: Hash[] = []
+  for (const token of addressTokensOf(text)) {
+    const hash = addresses.get(token)
+    if (hash === undefined) throw guessed(token)
     if (!out.includes(hash)) out.push(hash)
   }
   return out
@@ -77,19 +77,19 @@ export const designatedIn = (text: string, addresses: Addresses, shown?: Readonl
 
 /** The refs inside an operand, at any depth of the json: an operand that IS an address dereferences (the table names it
  * or the call is refused); a text carries the addresses written inside it by the words' law. */
-const refsOf = (value: Json, addresses: Addresses, shown: ReadonlySet<Address>, out: Hash[]): void => {
+const refsOf = (value: Json, addresses: Addresses, out: Hash[]): void => {
   if (typeof value === "string") {
     if (isAddress(value)) {
       const hash = addresses.get(value)
-      if (hash === undefined) throw shown.has(value) ? unwritten(value) : guessed(value) // a dereference of a non-name: a name the window shows elsewhere, or a guess — each told as it is
+      if (hash === undefined) throw guessed(value)
       if (!out.includes(hash)) out.push(hash)
       return
     }
-    for (const hash of designatedIn(value, addresses, shown)) if (!out.includes(hash)) out.push(hash)
+    for (const hash of handedRefsOf(value, addresses)) if (!out.includes(hash)) out.push(hash)
     return
   }
-  if (Array.isArray(value)) for (const held of value) refsOf(held, addresses, shown, out)
-  else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, addresses, shown, out)
+  if (Array.isArray(value)) for (const held of value) refsOf(held, addresses, out)
+  else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, addresses, out)
 }
 
 /** The designations in the words: every visible name written there, in order — the one scanner, in speech mode. */
@@ -131,7 +131,7 @@ const BRACKETED_IN_WORDS = /\[(#[0-9a-f]{12}(?:[0-9a-f]{52})?)\][ \t]*/g
 const withoutEcho = (content: Content, addresses: Addresses): Content =>
   content.map((part) => (part.kind === "text" ? { kind: "text", text: part.text.replace(BRACKETED_IN_WORDS, (whole, address: string) => (addresses.has(address) ? whole : "")) } : part))
 
-export const parse = (completion: Completion, tools: readonly ToolDefinition[], addresses: Addresses, shown: ReadonlySet<Address>): Parsed => {
+export const parse = (completion: Completion, tools: readonly ToolDefinition[], addresses: Addresses): Parsed => {
   if (completion.stop !== "halt") {
     const fault = recordOfContent(completion.content)?.["fault"]
     if (fault === "max_tokens") throw new ProcessorException("output_overflow", "the output was cut at the output bound — write in parts: `store` each part and cite its address, then go on from there; never repeat what already stands")
@@ -143,14 +143,16 @@ export const parse = (completion: Completion, tools: readonly ToolDefinition[], 
     throw new ProcessorException("parse_failure", "an empty turn: write words or call a tool — a turn with neither ends nothing; if the work stands done, say so")
   const content = withoutEcho(completion.content, addresses)
   const refs: Hash[] = []
+  const writtenRefs: Hash[] = []
   const calls: Call[] = []
-  writtenRefsOf(content, addresses, refs)
+  writtenRefsOf(content, addresses, writtenRefs)
+  refs.push(...writtenRefs)
   for (const use of callsOf(completion)) {
     if (!tools.some((tool) => tool.name === use.tool)) throw new ProcessorException("unknown_tool", `${use.tool} is not among this step's tools`)
     if (!isJsonRecord(use.args)) throw new ProcessorException("parse_failure", `${use.tool}: the arguments are not an object`)
     const args = withoutColumn(use.args) as { readonly [key: string]: Json }
-    refsOf(args, addresses, shown, refs)
+    refsOf(args, addresses, refs)
     calls.push({ tool: use.tool, args })
   }
-  return { content, calls, refs }
+  return { content, calls, refs, writtenRefs }
 }

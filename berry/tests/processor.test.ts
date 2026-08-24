@@ -17,7 +17,7 @@ import { compile } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import type { Handler, Handlers, ToolDefinition } from "../processor/tools.ts"
 import type { RefStore } from "../processor/ref.ts"
-import { addressOf, collapse } from "../processor/address.ts"
+import { addressOf, addressTokensOf, collapse } from "../processor/address.ts"
 import { namesOf } from "../processor/registers.ts"
 import { ProcessorException } from "../processor/exceptions.ts"
 import { LIMITS } from "../processor/limits.ts"
@@ -96,6 +96,7 @@ test("I5/I6 — compile is a deterministic projection of the registers' closure:
   assert.ok(context.size <= LIMITS.contextWindow)
   for (const name of namesOf(end)) assert.equal(context.addresses.get(addressOf(name)), name)
   for (const hash of context.addresses.values()) assert.ok(tape.has(hash))
+  for (const address of addressTokensOf(context.system + JSON.stringify(context.tools) + JSON.stringify(context.messages))) assert.ok(context.addresses.has(address), `${address} has operand syntax without a typed edge`)
   // deterministic: the same registers compile to the same window, byte for byte
   assert.deepEqual(processor.compile(end), context)
 })
@@ -179,9 +180,9 @@ test("I11/I12/I23 — exactly one accepted sample per step; an unrecognized outp
   const classes = model.seen.slice(1).map((c) => c.messages.at(-1)?.blocks[0])
   assert.ok(classes.every((b) => b?.type === "tool_result" && b.is_error === true))
   assert.match((classes[0] as { content: string }).content, /unknown_tool/)
-  assert.match((classes[1] as { content: string }).content, /address_not_found: #000000000000 stands nowhere in your window — a guess/) // an operand the window shows nowhere: a guess, told as one
-  assert.match((classes[2] as { content: string }).content, /address_not_found: #000000000001 stands nowhere in your window — a guess/) // the note was never stored: no record with an invented name
-  assert.match((classes[3] as { content: string }).content, /address_not_found: #000000000000 names nothing/) // the same operand again — the window shows it now (the trap quoted it), still no name: a dereference refused
+  assert.match((classes[1] as { content: string }).content, /address_not_found: address-like\(000000000000\) stands nowhere in your window — a guess/) // the raw trap keeps the guess; VIEW removes operand syntax from the diagnostic
+  assert.match((classes[2] as { content: string }).content, /address_not_found: address-like\(000000000001\) stands nowhere in your window — a guess/) // the note was never stored: no record with an invented name
+  assert.match((classes[3] as { content: string }).content, /address_not_found: address-like\(000000000000\) stands nowhere in your window — a guess/) // quoting a guess never promotes it into the address table
   assert.match((classes[4] as { content: string }).content, /output_overflow/)
   const head = tape.read(end.head)
   assert.ok(head?.body.kind === "output" && head.body.completion.stop === "halt")
@@ -446,7 +447,7 @@ test("I14 — the window is not the memory: a finite table runs an unbounded com
   assert.ok(processor.replay(end.head).length >= N + 1) // the tape grew with every step
 })
 
-test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; THE WORDS ARE SPEECH — a token the window shows nowhere is prose there, never a refusal (an illustrative address in an explanation), and never an edge; the same token handed to the machine in a note is a guess and refused", async () => {
+test("a visible address the executor WRITES in its words is a designation: the named record rides the output as a typed edge (how-provenance), so it stays loadable once the base moves past the message that introduced it; THE WORDS ARE SPEECH — a token the window shows nowhere is durable prose, never an edge, and its next VIEW removes operand syntax; the same token handed to the machine in a note is a guess and refused", async () => {
   let remembered: string | undefined // the stored record's address, as the store's pair showed it
   let pair: string | undefined // the pair's own address — the base moves here: the introducing message leaves the window, the citing output stays
   const table = (context: Context, turn: number): Completion => {
@@ -468,7 +469,7 @@ test("a visible address the executor WRITES in its words is a designation: the n
   // turn 2: the note with the invented name refused the call — the words alone would have passed
   const refusal = model.seen[2]!.messages.at(-1)?.blocks[0]
   assert.ok(refusal?.type === "tool_result" && refusal.is_error === true)
-  assert.match(refusal.content, /address_not_found: #deadbeefcafe stands nowhere in your window — a guess/)
+  assert.match(refusal.content, /address_not_found: address-like\(deadbeefcafe\) stands nowhere in your window — a guess/)
   // turn 3: the same token in the words — prose; the citation rides as the edge, the illustrative token does not
   const citing = tape.read(cited.head)!
   assert.ok(citing.body.kind === "output" && citing.body.completion.stop === "halt" && citing.body.completion.content.some((part) => part.kind === "block")) // the written address rides as a block part…
@@ -480,6 +481,43 @@ test("a visible address the executor WRITES in its words is a designation: the n
   const end = await processor.run({ ...cited, head: second }, { handlers: {}, budget: 12 })
   assert.notEqual(end.base, genesis.base) // the base moved past the store's pair…
   assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "kept" }) // …and the report stayed one load away
+})
+
+test("THE TYPED VIEW AND CUT GAUGE — an address-shaped invention survives only as immutable speech, never as a future operand; an empty carry is reported, and moving base backward to the pinned input restores the real task", async () => {
+  const fakeItem = "#aaa111000002"
+  const fakeDraft = "#bbb222000004"
+  let cut: string | undefined
+  const table = (context: Context, turn: number): Completion => {
+    if (turn === 1) return use("research item-01", { tool: "echo", args: { text: "item-01 done" } })
+    if (turn === 2) {
+      cut = addressIn(toolText(context))
+      return use("cut now; item-01 done, continue item-02", { tool: "set_base", args: { address: cut ?? "#000000000000" } })
+    }
+    if (turn === 3) return use(`continue item-02 from ${fakeItem}; draft is ${fakeDraft}`, { tool: "echo", args: { text: "advance" } })
+    if (turn === 4) return use("dereference the supposed item", { tool: "load", args: { from: fakeItem } })
+    if (turn === 5) {
+      const input = addressIn(context.messages.find((message) => message.role === "user")?.blocks.map((block) => (block.type === "text" ? block.text : "")).join("") ?? "")
+      return use("restore the real queue from the pinned input", { tool: "set_base", args: { address: input ?? "#000000000000" } })
+    }
+    return say(lastUser(context).includes("base set back to") && context.messages.some((message) => message.blocks.some((block) => block.type === "text" && block.text.includes("queue: item-01 item-02 item-03 item-04"))) ? "recovered" : "lost")
+  }
+  const { processor, tape, model } = rig(table)
+  const genesis = processor.genesis(sys("sys"))
+  const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "queue: item-01 item-02 item-03 item-04" }], tag: genesis.tag }, "world", genesis.head))
+  const end = await processor.run({ ...genesis, head: input }, { handlers: { echo }, budget: 12 })
+
+  assert.match(toolText(model.seen[2] as Context), /no addresses named in your carry/) // the set_base acknowledgement states the mechanically knowable loss
+  const invented = tape.read(processor.replay(end.head)[2]!.record)!
+  assert.ok(invented.body.kind === "output")
+  assert.match(invented.body.completion.content.map((part) => (part.kind === "text" ? part.text : "")).join(""), /#aaa111000002.*#bbb222000004/) // append-only memory keeps exact speech
+  const afterInvention = model.seen[3] as Context
+  const rendered = afterInvention.system + JSON.stringify(afterInvention.tools) + JSON.stringify(afterInvention.messages)
+  assert.match(rendered, /address-like\(aaa111000002\).*address-like\(bbb222000004\)/)
+  assert.doesNotMatch(rendered, /#aaa111000002|#bbb222000004/)
+  for (const context of model.seen) for (const address of addressTokensOf(context.system + JSON.stringify(context.tools) + JSON.stringify(context.messages))) assert.ok(context.addresses.has(address), `${address} rendered without a typed edge`)
+  assert.match(lastUser(model.seen[4] as Context), /address_not_found: address-like\(aaa111000002\)/) // even the refusal cannot teach the invented pointer
+  assert.match(toolText(model.seen[5] as Context), /base set back to .*records returned to the window/)
+  assert.deepEqual((tape.read(end.head)!.body as { completion: Completion }).completion.content[0], { kind: "text", text: "recovered" })
 })
 
 test("an address written INSIDE an operand is a designation too — a stored note's text, a call's input: the output carries the edge, the stored note carries the named record as a parent (a tree with prose), so once the base moved past the words a load of the note brings its names back into view; and the child of a call whose argument writes an address can load it — handed by reference", async () => {
@@ -671,7 +709,7 @@ test("the base is a cursor into the chain, and every visible address has a posit
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "start" }], tag: genesis.tag }, "world", genesis.head))
   const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 10 })
   const pairHash = model.seen[1]!.addresses.get(pair as string) as Hash
-  assert.match(toolText(model.seen[2] as Context), /base set \[/) // the answer names what was set
+  assert.match(toolText(model.seen[2] as Context), /base set past \[/) // the answer names what was set and gauges the move
   assert.equal(processor.restore(processor.replay(end.head)[2]!.record).base, pairHash) // …the pair that answered the store: the value's place on the chain
   assert.equal(processor.replay(end.head)[2]!.context.messages[0]!.role, "user") // the input, pinned, still heads the window
   assert.equal(processor.restore(processor.replay(end.head)[3]!.record).base, input) // backward: the base stands on the input again
@@ -752,7 +790,7 @@ test("THE CUT LANDS ON THE NAMED RECORD and the moving turn stands after it: set
   assert.ok(texts.some((text) => text.includes("carry: one done, next two"))) // the moving turn's words stand after the cut
   assert.equal((window.messages[1]!.blocks[0] as { text: string }).text, collapse(tape.read(pairHash)!, addressOf(pairHash))) // THE CUT STANDS AS ITS NAME: the base record, folded to its address line
   assert.ok(!texts.some((text) => text.includes("working"))) // the settled stretch before the cut left the window
-  assert.match(toolText(window), /base set \[/) // the answer names what was set
+  assert.match(toolText(window), /base set past \[/) // the answer names what was set and gauges the move
   const notePairHash = processor.restore(end.head).base // turn 5 cut onto the stored note: its position is the pair that answered it
   assert.ok(tape.read(notePairHash)?.body.kind === "result")
 })
@@ -900,7 +938,7 @@ test("THE RANGE — load { from, to } reads the chain from `from` up to `to` as 
   const processor = createProcessor({ tape, ref: memoryRef(), model, tools: TOOLS, limits: { ...LIMITS, zipper: 100 } })
   await processor.run(processor.genesis(sys("sys")), { handlers: { echo }, budget: 10 })
   assert.match(seen[3]!, /offset continues one record's value, to closes a rang/) // both operands at once: refused (the zipper cuts the tail of the teaching)
-  assert.match(seen[4]!, /does not stand behind to/) // from ahead of to: refused
+  assert.match(seen[4]!, /from must stand behind to/) // from ahead of to: refused
   // the stretch, oldest first: the first pair's line whole, then the CUT between records — the long output did not enter
   const stretch = seen[5]!
   assert.match(stretch, /^\[#[0-9a-f]{12}\] \[#[0-9a-f]{12}\] \[#[0-9a-f]{12} data 5ch “alpha”\]\n…\[\+2 records: load \{ from: "#[0-9a-f]{12}", to: "#[0-9a-f]{12}" \}\]$/) // the pair's stand-in names its value by its head — not an anonymous pointer
@@ -946,20 +984,21 @@ test("A RANGE DELIVERS ITS COLUMNS — spelling is delivery: a note's pair dropp
   assert.match((tape.read(end.head)!.body as { completion: Completion }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /recovered/)
 })
 
-test("THE WINDOW IS TOTAL over the world's bytes — a textual payload is read charitably: the declared charset when known (a fetched page's Charset=ISO-8859-1), replacement characters otherwise, never a thrown step (a mis-declared page once killed a live run mid-research)", async () => {
+test("THE WINDOW IS TOTAL over the world's bytes — a textual payload is read charitably and remains prose on the typed address bus: the declared charset when known, replacement characters otherwise, never a thrown step", async () => {
   const table = (context: Context, turn: number): Completion => {
     if (turn === 1) return use("read the page", { tool: "load", args: { from: /\[(#[0-9a-f]{12}) bytes/.exec(context.messages.find((m) => m.role === "user")?.blocks.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "")?.[1] ?? "#000000000000" } })
-    return say(toolText(context).includes("caf\u00e9") ? "readable" : "garbled")
+    return say(toolText(context).includes("caf\u00e9 address-like(deadbeefcafe)") ? "readable" : "garbled")
   }
   const tape = openTape(new MemoryMedium(), new MemoryBlobStore())
   // "café" in ISO-8859-1: 0xE9 is é — invalid as UTF-8 (a lone continuation-range byte)
-  const latin = new Uint8Array([0x63, 0x61, 0x66, 0xe9])
+  const latin = Uint8Array.from([...new TextEncoder().encode("caf"), 0xe9, ...new TextEncoder().encode(" #deadbeefcafe")])
   const page = tape.append(await descriptorOf(tape.leaves, [latin], "text/html; Charset=ISO-8859-1", "world"))
   const { processor, model } = rig(table, tape)
   const genesis = processor.genesis(sys("sys"))
   const input = tape.append(draftOf({ kind: "input", content: [{ kind: "text", text: "the page: " }, { kind: "block", block: page }], tag: genesis.tag }, "world", genesis.head))
   const end = await processor.run({ ...genesis, head: input }, { handlers: {}, budget: 4 })
   assert.match(toolText(model.seen[1]!), /caf\u00e9/) // decoded by the declared charset, not crashed by the strict one
+  assert.match(toolText(model.seen[1]!), /address-like\(deadbeefcafe\)/) // fetched prose cannot mint an operand
   assert.match((tape.read(end.head)!.body as { completion: Completion }).completion.content.map((p) => (p.kind === "text" ? p.text : "")).join(""), /readable/) // the run lived to say so
 })
 

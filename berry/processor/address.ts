@@ -51,6 +51,13 @@ export const isAddress = (text: unknown): text is Address => typeof text === "st
 const ADDRESS_TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?\b/g
 export const addressTokensOf = (text: string): readonly Address[] => [...text.matchAll(ADDRESS_TOKEN)].map((match) => match[0])
 
+/** Rewrite every address-shaped token through the one reader of the
+ * notation. VIEW uses this to relocate typed edges and to take operand
+ * syntax away from prose that names no edge: on the address bus `#…`
+ * means one thing, a name in the relocation table. */
+export const mapAddressTokens = (text: string, replace: (address: Address) => string): string =>
+  text.replace(ADDRESS_TOKEN, (address) => replace(address))
+
 /** The relocation table: address ↦ name, over the visible set. */
 export type Addresses = ReadonlyMap<Address, Hash>
 

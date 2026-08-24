@@ -8,7 +8,7 @@ import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { Registers } from "./registers.ts"
 import { namesOf, spineOf } from "./registers.ts"
 import type { Address, Addresses } from "./address.ts"
-import { collapse, addressTokensOf, assignedIn, isAddressOf } from "./address.ts"
+import { collapse, addressTokensOf, assignedIn, isAddressOf, mapAddressTokens } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { CALL, LOAD, frameCallOf, operandOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
@@ -67,10 +67,13 @@ import { ProcessorException } from "./exceptions.ts"
  * frame), and the names rendered INSIDE a block the window expands (a
  * load's target, a call's value) — the children of a delivered shallow
  * projection. THE WINDOW SHOWS NO RAW ADDRESS: every visible name the
- * window writes — the column, a collapsed line, an address inside a
- * rendered json — is spelled as the table's address, so what the executor
- * reads is exactly what it may designate (the relocation map is one
- * coding for every rendered token, D6). AND SPELLING IS DELIVERY: the
+ * window writes — the column, a collapsed line, an address inside words
+ * or rendered json — is spelled as the table's address, so what the
+ * executor reads is exactly what it may designate (the relocation map is
+ * one coding for every rendered token, D6). Address-shaped prose without
+ * a typed edge is rendered as `address-like(…)`, never in operand syntax:
+ * the durable words stay verbatim, while VIEW keeps the address bus typed.
+ * AND SPELLING IS DELIVERY: the
  * render is the one authority on what the window handed the executor —
  * a name it spells beyond the enumerated set (a range's columns) enters
  * the table by the act, so a shown column the executor may not copy is
@@ -99,10 +102,9 @@ export type MessageBlock =
 export type Message = Readonly<{ role: "user" | "assistant" | "tool"; blocks: readonly MessageBlock[] }>
 
 /** The window as the oracle reads it. `addresses` is the relocation table — the VISIBLE SET, every name the executor may
- * designate; `shown` is every address-shaped token the window's text shows — the names, and the tokens standing inside
- * texts without naming anything (a routine's example, a refusal's quote, a dead name in a loaded note): what the executor
- * may COPY. A token in neither is a guess (G3) — parse refuses it. */
-export type Context = Readonly<{ system: string; tools: readonly ToolDefinition[]; messages: readonly Message[]; addresses: Addresses; shown: ReadonlySet<Address>; size: number }>
+ * designate. VIEW emits operand syntax only through this table; therefore a second set of merely printed tokens would be
+ * duplicate state, not information. A token outside the table is a guess (G3) — parse refuses it when handed back. */
+export type Context = Readonly<{ system: string; tools: readonly ToolDefinition[]; messages: readonly Message[]; addresses: Addresses; size: number }>
 
 /** What the window reads from: the decoded blocks and the leaves their descriptors name. */
 export type Store = Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read" | "has"> }>
@@ -112,7 +114,7 @@ export const isTextual = (mediaType: string): boolean => /^text\/|json|xml|javas
 
 /** The table's spelling of a name — the one notation the window writes;
  * `has` tells a visible name from a string that merely looks like one. */
-type Spell = ((hash: Hash) => Address) & Readonly<{ has: (hash: Hash) => boolean }>
+type Spell = ((hash: Hash) => Address) & Readonly<{ has: (hash: Hash) => boolean; named: (address: Address) => Hash | undefined }>
 
 /** The wire's pairing id — the output record's address and the slot, one
  * composer: tool_use and tool_result spell it identically or the wire
@@ -121,10 +123,26 @@ const useIdOf = (record: Address, at: number): string => `${record}:${at}`
 
 /** A json with every visible name — wherever it stands, a value or a key —
  * spelled as the table writes it: the window shows no raw address. */
-const spelledJson = (value: Json, spell: Spell): Json => {
-  if (typeof value === "string") return spell.has(value as Hash) ? spell(value as Hash) : value
-  if (Array.isArray(value)) return value.map((held) => spelledJson(held, spell))
-  if (isJsonRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, held]) => [spell.has(key as Hash) ? spell(key as Hash) : key, spelledJson(held, spell)]))
+const nameWrittenAs = (address: Address, names: readonly Hash[], spell: Spell): Hash | undefined => {
+  const assigned = spell.named(address)
+  if (assigned !== undefined && names.includes(assigned)) return assigned
+  return names.find((name) => isAddressOf(address, name))
+}
+
+/** Durable speech may contain address-shaped prose, but VIEW is an
+ * addressed language: an operand-shaped token is relocated through its
+ * typed block part or loses operand syntax. This is a projection only —
+ * the immutable record keeps the executor's exact words. */
+const spokenOf = (text: string, names: readonly Hash[], spell: Spell): string =>
+  mapAddressTokens(text, (address) => {
+    const name = nameWrittenAs(address, names, spell)
+    return name === undefined ? `address-like(${address.slice(1)})` : spell(name)
+  })
+
+const spelledJson = (value: Json, spell: Spell, names: readonly Hash[] = []): Json => {
+  if (typeof value === "string") return spell.has(value as Hash) ? spell(value as Hash) : spokenOf(value, names, spell)
+  if (Array.isArray(value)) return value.map((held) => spelledJson(held, spell, names))
+  if (isJsonRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, held]) => [spell.has(key as Hash) ? spell(key as Hash) : spokenOf(key, names, spell), spelledJson(held, spell, names)]))
   return value
 }
 
@@ -133,13 +151,13 @@ const spelledJson = (value: Json, spell: Spell): Json => {
  * each other exactly as written; parts of different kinds stand one space
  * apart unless a side already breathes — a json part once glued to the
  * word after it read as one token. */
-const textOf = (content: Content, read: BlockReader, spell: Spell): string => {
+const textOf = (content: Content, read: BlockReader, spell: Spell, names: readonly Hash[] = blocksOf(content)): string => {
   let out = ""
   content.forEach((part, at) => {
     let spoken: string
-    if (part.kind === "text") spoken = part.text
+    if (part.kind === "text") spoken = spokenOf(part.text, names, spell)
     // a visible name inside a json — a value or a KEY — is written as its address: the one coding of every rendered token
-    else if (part.kind === "json") spoken = JSON.stringify(spelledJson(part.value, spell))
+    else if (part.kind === "json") spoken = JSON.stringify(spelledJson(part.value, spell, names))
     else {
       const block = read(part.block)
       spoken = block === undefined ? `[${spell(part.block)}]` : collapse(block, spell(part.block))
@@ -185,7 +203,10 @@ const readableOf = (block: Block, store: Store, spell: Spell): string => {
   const body: Body = block.body
   if (body.kind !== "bytes") return textOf(contentOfBody(body), store.read, spell)
   if (!isTextual(body.mediaType)) return `${collapse(block, spell(block.id))} — a binary payload: a program or a reading model takes it`
-  return textOfPayload(concatBytes([...payloadOf(store.leaves, body)]), body.mediaType)
+  // Payload bytes carry no typed block parts: an address-shaped sequence
+  // in fetched text is prose, even when it happens to spell a visible
+  // name. Apply the same VIEW law as record text before it reaches the bus.
+  return spokenOf(textOfPayload(concatBytes([...payloadOf(store.leaves, body)]), body.mediaType), [], spell)
 }
 
 /** The zipper: the focus `from`..`from + zipper` of a text and, when more
@@ -243,7 +264,8 @@ const stretchOf = (from: Block, to: Block, store: Store, limits: Limits, spell: 
   const lines: string[] = []
   let spent = 0
   for (const [at, held] of chain.entries()) {
-    const calls = held.body.kind === "output" ? callsOf(held.body.completion).map((call) => ` ⟨${call.tool} ${JSON.stringify(spelledJson(call.args, spell))}⟩`).join("") : ""
+    const body = held.body
+    const calls = body.kind === "output" ? callsOf(body.completion).map((call) => ` ⟨${call.tool} ${JSON.stringify(spelledJson(call.args, spell, blocksOf(body.completion.content)))}⟩`).join("") : ""
     const text = `${readableOf(held, store, spell)}${calls}`
     if (lines.length > 0 && spent + text.length > limits.zipper) {
       lines.push(`…[+${chain.length - at} records: load { from: "${spell(held.id)}", to: "${spell(to.id)}" }]`)
@@ -266,8 +288,9 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
   if (body.kind === "output") {
     // the record's block parts are the names its words and calls designated — provenance edges (record.ts), already
     // written where they were designated; rendering them again would teach the executor to copy collapsed lines
-    const text = textOf(body.completion.content.filter((part) => part.kind !== "block"), read, spell)
-    const uses = callsOf(body.completion).map((call, at): MessageBlock => ({ type: "tool_use", id: useIdOf(spell(block.id), at), name: call.tool, input: call.args }))
+    const names = blocksOf(body.completion.content)
+    const text = textOf(body.completion.content.filter((part) => part.kind !== "block"), read, spell, names)
+    const uses = callsOf(body.completion).map((call, at): MessageBlock => ({ type: "tool_use", id: useIdOf(spell(block.id), at), name: call.tool, input: spelledJson(call.args, spell, names) }))
     return { role: "assistant", blocks: [{ type: "text", text: headed(block, text, limits, spell) }, ...uses] }
   }
   if (body.kind === "result") {
@@ -349,7 +372,8 @@ const frameArgumentOf = (registers: Registers, read: BlockReader, limits: Limits
   const call = frameCallOf(read, registers.frame)
   const input = call === undefined ? undefined : operandOf(call.args, "input")
   const frame = read(registers.frame)
-  return input === undefined || frame === undefined ? undefined : { role: "user", blocks: [{ type: "text", text: headed(frame, input, limits, spell) }] }
+  const names = frame?.body.kind === "output" ? blocksOf(frame.body.completion.content) : []
+  return input === undefined || frame === undefined ? undefined : { role: "user", blocks: [{ type: "text", text: headed(frame, spokenOf(input, names, spell), limits, spell) }] }
 }
 
 const sizeOf = (system: string, tools: readonly ToolDefinition[], messages: readonly Message[]): number =>
@@ -408,7 +432,7 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
     return address
   }
   for (const name of visible) deliver(name)
-  const spell: Spell = Object.assign(deliver, { has: (hash: Hash) => spelled.has(hash) })
+  const spell: Spell = Object.assign(deliver, { has: (hash: Hash) => spelled.has(hash), named: (address: Address) => addresses.get(address) })
   const system = systemOf(registers, store, spell)
   const messages: Message[] = []
   const sources: Hash[] = []
@@ -452,6 +476,9 @@ export const compile = (store: Store, registers: Registers, tools: readonly Tool
   }
   const size = sizeOf(system, tools, messages)
   if (size > limits.contextWindow) throw new ProcessorException("context_overflow", `the irreducible window (system, tools, the input answered, the head's record) is ${size} characters against a window of ${limits.contextWindow}`)
-  const shown = new Set<Address>(addressTokensOf(system + JSON.stringify(tools) + JSON.stringify(messages))) // the window as rendered, after the collapse
-  return { system, tools, messages, addresses, shown, size }
+  const shown = addressTokensOf(system + JSON.stringify(tools) + JSON.stringify(messages))
+  for (const address of shown) {
+    if (!addresses.has(address)) throw new Error(`window: ${address} has operand syntax without a name in the relocation table`)
+  }
+  return { system, tools, messages, addresses, size }
 }

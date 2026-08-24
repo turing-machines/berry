@@ -2,12 +2,12 @@ import type { Hash } from "../tape/hash.ts"
 import type { Call, Content, Draft } from "../tape/block.ts"
 import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
-import { commit, isRegisterName, landingOf, onSpine, positionOf, registersOf } from "./registers.ts"
+import { commit, isRegisterName, landingOf, onSpine, positionOf, registersOf, spineOf } from "./registers.ts"
 import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
 import { isAddress } from "./address.ts"
-import { designatedIn } from "./parse.ts"
+import { handedRefsOf } from "./parse.ts"
 import type { Context } from "./compile.ts"
 import { declarationOf, valueOf } from "./compile.ts"
 import type { Handlers, ToolDefinition } from "./tools.ts"
@@ -110,6 +110,25 @@ const addressArg = (call: Call, key: string, addresses: Context["addresses"]): H
   return addresses.get(value) as Hash
 }
 
+type BaseMove = Readonly<{ lead: string; effect: string }>
+
+/** What a base write did to the old aperture, derived from the spine the
+ * step already reads. The register may move in either direction: forward
+ * blinds a prefix, backward restores one. No policy or semantic judgment
+ * enters the gauge. */
+const baseMoveOf = (deps: Deps, from: Hash, to: Hash): BaseMove => {
+  if (from === to) return { lead: "base kept at", effect: "the window cut did not move" }
+  if (onSpine(deps.tape.read, to, from)) {
+    const left = [...spineOf(deps.tape.read, to, from)].length
+    return { lead: "base set past", effect: `${left} record${left === 1 ? "" : "s"} left the window` }
+  }
+  if (onSpine(deps.tape.read, from, to)) {
+    const restored = [...spineOf(deps.tape.read, from, to)].length
+    return { lead: "base set back to", effect: `${restored} record${restored === 1 ? "" : "s"} returned to the window` }
+  }
+  throw new ProcessorException("parse_failure", "set_base: the old and new base do not stand on one chain")
+}
+
 export const run = async (deps: Deps, start: Registers, options: RunOptions): Promise<Registers> => {
   let registers = start
   /** every head write, reported as it happens */
@@ -199,11 +218,21 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // SET_BASE — the register write (MOV base, addr): any visible address; a record of the chain stands for
           // itself, a value hanging off it (a stored note, a loaded record) stands where the chain named it
           // (registers.ts positionOf). The answer names what was set; the pair's edge is what restore reads.
+          const words = result.parsed.content.flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("").trim()
+          if (words === "") throw new ProcessorException("parse_failure", "set_base: the moving turn must carry its state in words — name what survives the cut; an empty move would leave the executor no state between steps")
           const named = addressArg(call, "address", result.context.addresses)
           const before = deps.tape.read(result.record)?.parents[0] as Hash // the head the step compiled under
           const target = positionOf(deps.tape.read, before, undefined, named)
           if (target === undefined) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} has no place on this chain — name a message's address (the column it begins with) or a value a message answered with`)
-          move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: named }])), base: target })
+          const movement = baseMoveOf(deps, registers.base, target)
+          const carried = result.parsed.writtenRefs.length
+          const gauge = carried === 0
+            ? "no addresses named in your carry — recover through the cut line or the pinned input before relying on hidden work"
+            : `${carried} address${carried === 1 ? "" : "es"} named in your carry`
+          move({
+            ...commit(registers, pair([{ kind: "text", text: `${movement.lead} ` }, { kind: "block", block: named }, { kind: "text", text: ` — ${movement.effect}; ${gauge}` }])),
+            base: target,
+          })
           continue
         }
         if (call.tool === LOAD) {
@@ -224,7 +253,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
             move(commit(registers, pair([{ kind: "block", block: valueOf(deps.tape.read, from) }])))
             continue
           }
-          if (!onSpine(deps.tape.read, to, from)) throw new ProcessorException("parse_failure", `load: from ${operandOf(call.args, "from")} does not stand behind to ${operandOf(call.args, "to")} on one chain — a range's ends are records of one chain (the column a message begins with), from the older end, to the newer; a closed call's records are their own chain, hanging off the call's resume — range within one activation, and load the resume to reach the child's records`)
+          if (!onSpine(deps.tape.read, to, from)) throw new ProcessorException("parse_failure", `load: from must stand behind to on one chain — got ${operandOf(call.args, "from")} then ${operandOf(call.args, "to")}; a range's ends are records of one chain (the column a message begins with), from the older end, to the newer; a closed call's records are their own chain, hanging off the call's resume — range within one activation, and load the resume to reach the child's records`)
           move(commit(registers, pair([{ kind: "block", block: from }, { kind: "block", block: to }])))
           continue
         }
@@ -233,11 +262,10 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // THE NOTE IS A SAVE-POINT: the addresses written in the stored text are its designations — typed block parts of
           // the stored record, its parents by the closure law (a tree with prose) — so a load of the note, however far
           // the base has moved, brings every record it names back into the visible set. Every edge is real and no name
-          // was invented: parse refused the turn if the text wrote a token the window shows nowhere (a token it shows
-          // but does not name is prose in the note — copied, naming nothing)
+          // was invented: parse refused the turn if the text wrote a token outside the relocation table.
           const text = operandOf(call.args, "text")
           if (text === undefined) throw new ProcessorException("parse_failure", "store: text must be a string")
-          const named = designatedIn(text, result.context.addresses, result.context.shown).map((block): Content[number] => ({ kind: "block", block }))
+          const named = handedRefsOf(text, result.context.addresses).map((block): Content[number] => ({ kind: "block", block }))
           const stored = deps.tape.append(draftOf({ kind: "data", content: [{ kind: "text", text }, ...named] }, "model"))
           move(commit(registers, pair([{ kind: "block", block: stored }])))
           continue

@@ -1,5 +1,11 @@
 # long work
 
+EXECUTION FORM: this record is a closed-call declaration. If you loaded
+it inline, you are inspecting it — do not execute its steps in the
+caller. Call it with `base: "head"` and the whole concrete task in
+`input`. Inside that child this routine remains its system text through
+every cut; it needs no carried routine address.
+
 Follow these steps when a task has many items or many steps — more than
 your window comfortably holds (dozens of results to read, a pass over
 many records one by one, a report built from many parts). Your window is a
@@ -10,9 +16,8 @@ RE-ENTRY: if the words of your last cut (they stand in your window)
 already name a queue, you are past step 1 — never store the items
 again, never rebuild the queue: `load` the queue, take the name those
 words say is `next`, and continue at step 2. Reading this routine again
-is not starting over. After a cut this text is out of your window: your
-summary names it (`routine #…`) — `load` it rather than working from
-memory.
+is not starting over. After a cut this declaration is still your system
+text.
 
 1. Make the work list a record, not a memory. `store` each item as a
    record of its own — in one turn, all of them — then, in the NEXT turn,
@@ -41,7 +46,7 @@ memory.
    write the summary AS THAT TURN'S WORDS and cut in ONE call —
    `set_base { address: "#R" }` (the new results note's address — the cursor
    moves to where it entered your window) with the words
-   `routine #L, queue #Q, results #R, done: <names>, next: <name>` —
+   `queue #Q, results #R, done: <names>, next: <name>` —
    the addresses exactly as your window writes them — as PLAIN TEXT in
    your message, beside the call: the call's json has no field for
    words. The words stand after the cut, every address in them a live
@@ -49,6 +54,10 @@ memory.
    you drop unnamed is invisible until something in your window names
    it again. Never bundle the results note's
    `store` with the cut: the note's address is not in your window yet.
+   Read the move's answer before continuing. If it says no addresses
+   were named in your carry, do not reconstruct or guess the queue:
+   immediately load the cut line or move `base` backward to the pinned
+   input, recover the real queue/results names, and cut again correctly.
    The input you are answering stays at the top of your window wherever
    the base stands — the task is never lost.
 5. Finish by reference: assemble the final answer FROM THE RECORDS, not
@@ -65,6 +74,6 @@ If the machine restarts mid-work, the words of your last cut stand in
 your window and name the queue and the results: `load` them and
 continue from the next name; never start the work over. A summary that
 says `next: item-03` means items 01–02 stand done — do not redo them,
-do not re-read the routine; go to item-03. The `base set [#…]`
-line under your move names what you gave — not a new address to load or
-to move to.
+do not re-read the routine; go to item-03. The
+`base set past|back to|kept at [#…]` line names what you gave and reports
+the cut — not a new address to load or to move to.

@@ -112,22 +112,20 @@ addresses rendered in its window, delivered to it (a load's target's
 names, a call's value), the names the system text renders, and the
 registers' own; an operand that IS an address dereferences — it names a
 record of the table or the call is refused (`address_not_found`) without
-a lookup (forced: the visible-set law). THE COPY LAW (chosen, G3 read
-literally) over what the executor HANDS TO THE MACHINE — an operand, a
-note for `store`, a child's `input`, a query: the
-window is its one source of tokens — a token the window shows nowhere
-(invented, or recalled from a window that is gone) is a preimage guess,
-and the call is refused before anything is written (one scanner,
-`designatedIn`), so no note, no
-argument with an invented name
-ever stands; a token the window shows but does not name (a routine's
-example, a refusal's quote, a dead name inside a loaded note) is a copy —
-prose that names nothing, admitted (`Context.shown`). THE WORDS ARE
-SPEECH: in the executor's own words a visible name is a designation and
-any other token is prose — never refused, never an edge (the theory's
-position: a live model
-narrating a method with illustrative addresses was refused whole, to no
-one's gain). An operand that is one bracketed
+a lookup (forced: the visible-set law). THE TYPED VIEW LAW (chosen):
+`#<hex>` in VIEW means exactly one thing — an entry of the relocation
+table. Durable speech remains verbatim on the tape, but VIEW renders an
+address-shaped token with no typed edge as `address-like(<hex>)`; a
+refusal or a loaded dead note therefore cannot teach a future operand.
+There is no second `shown` set: every operand-shaped token the executor
+can copy is designatable by construction. Over what the executor HANDS
+TO THE MACHINE — an operand, a note for `store`, a child's `input`, a
+query — a token outside the table is a preimage guess and the call is
+refused before anything is written (`handedRefsOf`), so no note or
+argument with an invented name ever stands. THE WORDS ARE SPEECH: in
+the executor's own output a visible name is a designation and any other
+token is durable prose — never refused, never an edge; its next VIEW
+removes operand syntax. An operand that is one bracketed
 address — the column copied whole — reads as the address it shows (the
 one reader of the operand's notation, `processor/parse.ts`); a bracketed
 token inside prose that names nothing visible is the column's echo and
@@ -215,22 +213,22 @@ registers' closure into at most W characters:
   child) has no position and is refused — the one refusal. Forward and
   backward alike; what is outside the window is read by address. What
   survives a move is what stands after the target — the moving turn's
-  own words among it (the turn is at the head): write a summary of the
-  state there (E3: between steps the executor holds nothing) — advice
-  the seeds teach in the model's own canon (context compaction: the
-  summary survives), not a gate the machine holds (two live tapes: the
-  missing summary cost a hundred records of archaeology, and the gate
-  built against it refused a model eleven turns running — the machine
-  stays simple and the teaching does the work). THE CUT STANDS AS ITS NAME (`compile.ts`;
+  own words among it (the turn is at the head): the moving turn MUST
+  carry non-empty words (E3: between steps the executor holds nothing),
+  or the register write is refused before the move. This is a syntactic
+  safety condition, not a semantic judgment about the summary. THE CUT STANDS AS ITS NAME (`compile.ts`;
   BLIND/truncate, Miller: a blinded position is replaced by its name):
   the base record — the message the window begins after — stands at the
   head of the stretch as its address line, the way a folded message
   does, so the executor sees where its window was cut and can name or
   load the base; nothing at the genesis or at a frame's start. The
-  answer, `base set [#…]`, names what was set — its edge is what restore
-  reads; the position is the base register, carried by the next record's
-  own `base` field; restore recomputes it from the pair the way the loop
-  did (`registers.ts setOf`).
+  answer names what was set and gauges the mechanically knowable effect:
+  `base set past|back to|kept at [#…] — N records left|returned|the cut
+  did not move; M addresses named in your carry`. Zero named addresses
+  points at the cut line and pinned input as the recovery path. The
+  named operand is the answer's edge; the position is the base register,
+  carried by the next record's own `base` field and restored by
+  `registersOf`.
 - `call { system, base, input?, tools?, frame? }` — THE CLOSED CALL IS
   AN ACTIVATION RECORD, and THE CHILD'S WINDOW IS AN OPERAND (the
   lattice of forms): the call record is the child's head and frame under
@@ -418,7 +416,7 @@ the window; the base moving backward; a tool list outside the log.
 | VIEW, window policy D5 (cursor + links), zipper D2, collapse | `compile` (`processor/compile.ts`), `Limits {contextWindow, zipper, reads}` |
 | RECORD, registers as nodes | `recordOf` (`processor/record.ts`), `Registers` |
 | DECODE / TEST, the trap | `parse` (`processor/parse.ts`), `trapRecord` (`processor/exceptions.ts`) |
-| BASE, the Lag cursor | `set_base { address }` — the register write, the summary in the moving turn's words (`processor/loop.ts`) |
+| BASE, the Lag cursor | `set_base { address }` — the bidirectional register write, non-empty carry and deterministic cut gauge (`processor/loop.ts`) |
 | CALL / RET frames, the activation record, the form lattice | `call { system, base, input?, tools?, frame? }`, `frame`, `frameCallOf`, `declarationOf`, `landingOf`, `childRegistersOf` |
 | permissions D17 as a node reachable from tag | `declarationsOf` / `toolsOf` / `permittedOf` (`processor/tools.ts`), the role `tools` |
 | HEAD write, durable root | `commit`, `RefStore` (`processor/ref.ts`) |

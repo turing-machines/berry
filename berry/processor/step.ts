@@ -64,7 +64,7 @@ export const step = async (deps: Deps, registers: Registers, signal?: AbortSigna
   const completion = await complete(deps, context, signal) // execute — exactly one accepted sample
   let parsed: Parsed | ProcessorException
   try {
-    parsed = parse(completion, tools, context.addresses, context.shown) // decode
+    parsed = parse(completion, tools, context.addresses) // decode
   } catch (error) {
     if (!(error instanceof ProcessorException)) throw error
     parsed = error

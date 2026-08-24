@@ -8,7 +8,7 @@ import { MemoryBlobStore, MemoryMedium } from "../adapters/memory-storage.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
 import { ChatModel } from "../adapters/chat-model.ts"
 
-const context = (messages: Context["messages"], system = "sys"): Context => ({ system, tools: [], messages, addresses: new Map(), shown: new Set(), size: 0 })
+const context = (messages: Context["messages"], system = "sys"): Context => ({ system, tools: [], messages, addresses: new Map(), size: 0 })
 
 test("the dialect pairs by adjacency: a call and its result ride as tool_calls/tool with the compile's id in the wire's alphabet; the system text leads", () => {
   const wire = wireMessages(
