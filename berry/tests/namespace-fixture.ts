@@ -7,37 +7,37 @@ import type { Memory } from "../memory/memory.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
 
-export class ImageFixture {
+export class NamespaceFixture {
   readonly memory: Memory
-  readonly image: Address
+  readonly namespace: Address
   readonly system: Address
   readonly entries: Readonly<Record<string, Address>>
 
-  private constructor(memory: Memory, image: Address, system: Address, entries: Readonly<Record<string, Address>>) {
+  private constructor(memory: Memory, namespace: Address, system: Address, entries: Readonly<Record<string, Address>>) {
     this.memory = memory
-    this.image = image
+    this.namespace = namespace
     this.system = system
     this.entries = entries
   }
 
-  static create(memory: Memory, systemText: string, extra: Readonly<Record<string, Content>> = {}): ImageFixture {
+  static create(memory: Memory, systemText: string, extra: Readonly<Record<string, Content>> = {}): NamespaceFixture {
     const entries: Record<string, Address> = { "system.md": memory.append(BlockDraft.data([{ kind: "text", text: systemText }], "world")) }
     for (const [name, content] of Object.entries(extra)) entries[name] = memory.append(BlockDraft.data(content, "world"))
-    const image = new Tree(Object.entries(entries).map(([label, address]) => ({ label, address }))).write(memory)
-    return new ImageFixture(memory, image, entries["system.md"] as Address, entries)
+    const namespace = new Tree(Object.entries(entries).map(([label, address]) => ({ label, address }))).write(memory)
+    return new NamespaceFixture(memory, namespace, entries["system.md"] as Address, entries)
   }
 
   tag(tools: readonly ToolDefinition[] = [], model = "model"): Address {
     const table = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools: tools as unknown as Json } }], "world"))
     return this.memory.append(BlockDraft.data([
-      { kind: "json", value: { system: this.system.value, image: this.image.value, tools: table.value, model } },
+      { kind: "json", value: { system: this.system.value, namespace: this.namespace.value, tools: table.value, model } },
       { kind: "block", block: this.system },
-      { kind: "block", block: this.image },
+      { kind: "block", block: this.namespace },
       { kind: "block", block: table },
     ], "world"))
   }
 
   bundle(): Bundle {
-    return Bundle.capture(this.memory, [this.image])
+    return Bundle.capture(this.memory, [this.namespace])
   }
 }

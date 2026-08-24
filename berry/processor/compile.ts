@@ -146,9 +146,9 @@ export class ContextCompiler {
   #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; value: Json | Content }> | undefined, tools: readonly ToolDefinition[]): Context {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
-    const image = this.#image(registers.tag)
-    const bindings = [...image.entries, ...this.#treeBindings(visible)]
-    const hashes: Address[] = [registers.head, registers.base, registers.tag, systemSource.owner, toolTable, image.root, ...image.entries.map((entry) => entry.address)]
+    const namespace = this.#namespace(registers.tag)
+    const bindings = [...namespace.entries, ...this.#treeBindings(visible)]
+    const hashes: Address[] = [registers.head, registers.base, registers.tag, systemSource.owner, toolTable, namespace.root, ...namespace.entries.map((entry) => entry.address)]
     if (registers.frame !== undefined) hashes.push(registers.frame)
     for (const block of visible) {
       hashes.push(block.address, ...this.#messageReferences(block))
@@ -167,11 +167,11 @@ export class ContextCompiler {
       `tag ${addresses.addressOf(registers.tag)}`,
       ...(registers.frame === undefined ? [] : [`frame ${addresses.addressOf(registers.frame)}`]),
       `base ${addresses.addressOf(registers.base)}`,
-      `image ${addresses.addressOf(image.root)}`,
+      `namespace ${addresses.addressOf(namespace.root)}`,
       `tools ${addresses.addressOf(toolTable)}`,
     ].join(" · ")
-    const imageTable = this.#treeText(image.entries, addresses)
-    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\n${imageTable}` }
+    const namespaceTable = this.#treeText(namespace.entries, addresses)
+    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\n${namespaceTable}` }
     const messages: Message[] = []
     if (argument !== undefined && !visible.some((block) => block.address.equals(argument.owner) && block.body.kind === "input")) {
       const text = Array.isArray(argument.value)
@@ -232,17 +232,17 @@ export class ContextCompiler {
     return { owner: system, content: this.#record(system, "system").content }
   }
 
-  #image(tag: Address): Readonly<{ root: Address; entries: readonly Readonly<{ label: string; address: Address }>[] }> {
-    const root = this.#role(tag, "image")
-    const block = this.#record(root, "image")
+  #namespace(tag: Address): Readonly<{ root: Address; entries: readonly Readonly<{ label: string; address: Address }>[] }> {
+    const root = this.#role(tag, "namespace")
+    const block = this.#record(root, "namespace")
     try {
       return { root, entries: Tree.from(block).entries }
     } catch (error) {
-      throw new CompileFault("invalid_registers", error instanceof Error ? error.message : "image is not a tree")
+      throw new CompileFault("invalid_registers", error instanceof Error ? error.message : "namespace is not a tree")
     }
   }
 
-  #role(tag: Address, name: "system" | "image" | "tools"): Address {
+  #role(tag: Address, name: "system" | "namespace" | "tools"): Address {
     const block = this.#record(tag, "tag")
     const part = block.content.find((held) => held.kind === "json" && this.#json.isRecord(held.value))
     const held = part?.kind === "json" && this.#json.isRecord(part.value) ? part.value[name] : undefined

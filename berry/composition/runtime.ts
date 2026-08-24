@@ -19,7 +19,7 @@ import { Clock } from "../world/clock.ts"
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
-import { Image } from "./image.ts"
+import { Seed } from "./seed.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
@@ -74,7 +74,7 @@ export class Composition {
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")
       const bundle = bundlePath === undefined || bundlePath === ""
-        ? new Image(new FileSystem()).from(join(ROOT, "seed"))
+        ? new Seed(new FileSystem()).bundle(join(ROOT, "seed"))
         : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
       machine.start(bundle)
     } else {

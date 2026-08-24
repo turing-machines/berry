@@ -34,8 +34,8 @@ test("FileSystem round-trips a nested directory through one closed graph", (t) =
   assert.equal(statSync(join(target, "empty")).isDirectory(), true)
 })
 
-test("a transferred image Tree exposes system.md by a typed address", (t) => {
-  const source = mkdtempSync(join(tmpdir(), "berry-image-"))
+test("a transferred namespace Tree exposes system.md by a typed address", (t) => {
+  const source = mkdtempSync(join(tmpdir(), "berry-namespace-"))
   t.after(() => rmSync(source, { recursive: true }))
   writeFileSync(join(source, "system.md"), "system words")
   writeFileSync(join(source, "routine.md"), "routine words")

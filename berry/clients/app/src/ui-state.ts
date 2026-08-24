@@ -22,8 +22,8 @@ export type PaneJson =
   | Readonly<{ kind: "state" }>
   | Readonly<{ kind: "media"; refs: readonly MediaRef[]; index: number }>
   /** THE SIGHT: a context's compiled view (GET /compile) — `process`
-   * names a saved image, absent means the register file's own; `label`
-   * is the eye's caption. The image may be consumed by a reload's time:
+   * names a saved process context, absent means the register file's own;
+   * `label` is the eye's caption. The process may be consumed by a reload's time:
    * the panel states the miss, the arrangement stands. */
   | Readonly<{ kind: "sight"; process?: string; label: string }>
   /** THE FRAME PANE: one activation's thread beside the document (the

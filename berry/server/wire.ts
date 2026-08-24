@@ -118,7 +118,7 @@ export type TracePage = Readonly<{
  * the compiler's own Context served as it is (§12.3: byte-identical, so
  * a client never approximates it — that would be a second truth). Bare,
  * the register file's own context; ?process=<address|name>, a saved
- * image's over the same chain. Each message wears { role, content } in
+ * process context over the same chain. Each message wears { role, content } in
  * the canonical vocabulary; the system region leads. */
 export type SightSystem = Readonly<{
   address: string

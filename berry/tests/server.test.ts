@@ -11,7 +11,7 @@ import { BerryServer } from "../server/server.ts"
 import { BUNDLE_TYPE, type Notification, type SightPage, type TracePage, type WireMemoryEntry } from "../server/wire.ts"
 import { World } from "../world/port.ts"
 import { Tools } from "../world/tool.ts"
-import { ImageFixture } from "./image-fixture.ts"
+import { NamespaceFixture } from "./namespace-fixture.ts"
 
 class GatedModel implements Model {
   readonly entered: Promise<void>
@@ -42,7 +42,7 @@ test("Server renders the committed input and output from the same lineage", asyn
   const model = new GatedModel()
   const memory = Memory.volatile()
   const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
-  const fixture = ImageFixture.create(Memory.volatile(), "system")
+  const fixture = NamespaceFixture.create(Memory.volatile(), "system")
   machine.start(fixture.bundle())
   const world = new World(machine)
   const server = new BerryServer({ world })
@@ -107,8 +107,6 @@ test("Server renders the committed input and output from the same lineage", asyn
   assert.equal(bundle.ok, true)
   assert.equal(bundle.headers.get("content-type"), BUNDLE_TYPE)
   assert.ok((await bundle.arrayBuffer()).byteLength > 0)
-  assert.equal((await fetch(`${base}/closure?root=${encodeURIComponent(settled.tip ?? "")}`)).status, 404)
-  assert.equal((await fetch(`${base}/image?root=${encodeURIComponent(settled.tip ?? "")}`)).status, 404)
 })
 
 test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {

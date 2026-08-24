@@ -46,6 +46,8 @@ address are impossible.
 `MemoryGraph` performs structural queries without enumerating storage.
 A closure is parent-before-child and contains everything reachable from
 its roots. `Bundle` is the deterministic byte form of a closed graph.
+It is transport, not a runtime namespace and not a Block. Installing it
+admits its closure to Memory and yields its root addresses.
 `Payload` chunks large byte values inside that same memory and commits its
 descriptor only after its leaves stand.
 
@@ -70,7 +72,7 @@ Registers = { head, base, tag, frame? }
 - `head` names the newest committed block
 - `base` is the context-window cursor on the current lineage
 - `tag` names the computation lineage and the block that links its system,
-  image, tool table, and model identity
+  namespace, tool table, and model identity
 - `frame` names the closed call whose continuation is running
 - absent `frame` means the top level
 
@@ -85,13 +87,13 @@ open preserves that frame and base.
 context. At the top, `tag` has a typed `system` edge; a child system is
 the visible block named by its `call.system`. `base` moves
 only the aperture, never memory. Designations shown to the model come from
-one finite `Resolver`. It contains the address spellings and the
-root image Tree's exact label bindings; an operand is valid only when that
+one finite `Resolver`. It contains the address spellings and the root
+namespace Tree's exact label bindings; an operand is valid only when that
 resolver maps it uniquely. It is derived during compilation, not stored in
-Memory and not part of the register file. The operand boundary accepts an exact visible
-label, the shown `#` spelling, the same local digest without `#`, or a full
-canonical address; address rendering always returns the one local `#`
-spelling.
+Memory and not part of the register file. The operand boundary accepts an
+exact visible label, the shown `#` spelling, the same local digest without
+`#`, or a full canonical address; address rendering always returns the one
+local `#` spelling.
 
 An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `ChatWire` alone renders that field as the leading
@@ -99,7 +101,8 @@ never inside its content. `ChatWire` alone renders that field as the leading
 only; the machine assigns the output block and therefore owns its column.
 
 The system projection includes `tag`, `frame` when present, `base`, the
-image and tool-table addresses, and the image Tree's stable label bindings.
+namespace and tool-table addresses, and the namespace Tree's stable label
+bindings.
 The rendered bindings and resolvable bindings are the same table. It never
 repeats `head`: the newest visible record already names
 it, and placing a per-commit value before the history would destroy the
@@ -188,9 +191,10 @@ other Tools. Their authority is supplied only by composition.
 Every observable notification happens after the root accepts the new
 head. On its standard first start, composition folds `seed/` into a Bundle;
 the Bundle itself is optional. When supplied, Machine installs it before
-resolving its sole image root. Without one, Machine creates the empty Tree
-as its image. Machine commits a tag with typed edges named `system`, `image`, and
-`tools`; absent `system.md` resolves to one canonical empty data block.
+resolving its sole namespace root. Without one, Machine creates the empty
+Tree as its namespace. Machine commits a tag with typed edges named `system`,
+`namespace`, and `tools`; absent `system.md` resolves to one canonical empty
+data block.
 Provider configuration remains inert tag data and never becomes system text.
 Later starts restore only the existing root: they neither admit a new Bundle
 nor invent a second tag.

@@ -60,21 +60,21 @@ export class Machine {
 
   start(bundle?: Bundle, input?: Content): Registers {
     let head = this.#root.read()
-    let expectedImage: Address | undefined
+    let expectedNamespace: Address | undefined
     if (head === undefined) {
-      const image = bundle === undefined
+      const namespace = bundle === undefined
         ? new Tree().write(this.memory)
         : bundle.closure.roots[0]
-      if (image === undefined || (bundle !== undefined && bundle.closure.roots.length !== 1)) throw new Error("start bundle must have exactly one image root")
-      expectedImage = image
+      if (namespace === undefined || (bundle !== undefined && bundle.closure.roots.length !== 1)) throw new Error("start bundle must have exactly one namespace root")
+      expectedNamespace = namespace
       bundle?.install(this.memory)
-      const system = this.#systemOf(image) ?? this.memory.append(BlockDraft.data([], "world"))
+      const system = this.#systemOf(namespace) ?? this.memory.append(BlockDraft.data([], "world"))
       const tools = this.#tools.definitions as unknown as Json
       const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
       const tag = this.memory.append(BlockDraft.data([
-        { kind: "json", value: { system: system.value, image: image.value, tools: toolTable.value, model: this.#modelName } },
+        { kind: "json", value: { system: system.value, namespace: namespace.value, tools: toolTable.value, model: this.#modelName } },
         { kind: "block", block: system },
-        { kind: "block", block: image },
+        { kind: "block", block: namespace },
         { kind: "block", block: toolTable },
       ], "world"))
       head = input === undefined ? tag : this.memory.append(BlockDraft.input(input, tag, tag))
@@ -84,7 +84,7 @@ export class Machine {
       if (input !== undefined) throw new Error("restored start cannot carry new input")
     }
     this.#processor = new Processor({ memory: this.memory, model: this.#model, head, ...(this.#limits === undefined ? {} : { limits: this.#limits }) })
-    this.#verifySystem(this.#processor.registers.tag, expectedImage)
+    this.#verifySystem(this.#processor.registers.tag, expectedNamespace)
     return this.#processor.registers
   }
 
@@ -152,22 +152,22 @@ export class Machine {
     return this.#processor
   }
 
-  #systemOf(image: Address): Address | undefined {
-    const block = this.memory.read(image)
-    if (block === undefined) throw new Error("image root does not stand")
+  #systemOf(namespace: Address): Address | undefined {
+    const block = this.memory.read(namespace)
+    if (block === undefined) throw new Error("namespace root does not stand")
     const system = Tree.from(block).get("system.md")
     if (system === undefined) return undefined
-    if (this.memory.read(system)?.body.kind !== "data") throw new Error("image system.md does not name a text block")
+    if (this.memory.read(system)?.body.kind !== "data") throw new Error("namespace system.md does not name a text block")
     return system
   }
 
-  #verifySystem(tag: Address, expectedImage?: Address): void {
+  #verifySystem(tag: Address, expectedNamespace?: Address): void {
     const block = this.memory.read(tag)
     const value = block?.content.find((part) => part.kind === "json")
     if (value?.kind !== "json" || typeof value.value !== "object" || value.value === null || Array.isArray(value.value)) throw new Error("root system has no configuration")
     const configured = value.value as Readonly<Record<string, Json>>
     const codec = new CanonicalCodec()
-    const role = (name: "system" | "image" | "tools"): Address => {
+    const role = (name: "system" | "namespace" | "tools"): Address => {
       const held = configured[name]
       if (typeof held !== "string") throw new Error(`root has no ${name} address`)
       let address: Address
@@ -180,13 +180,13 @@ export class Machine {
       return address
     }
     const systemAddress = role("system")
-    const imageAddress = role("image")
+    const namespaceAddress = role("namespace")
     const toolAddress = role("tools")
     if (this.memory.read(systemAddress)?.body.kind !== "data") throw new Error("root system does not name a data block")
-    if (expectedImage !== undefined && !imageAddress.equals(expectedImage)) throw new Error(`root system requires image ${imageAddress}, not ${expectedImage}`)
-    const imageBlock = this.memory.read(imageAddress)
-    if (imageBlock === undefined) throw new Error("root image does not stand")
-    Tree.from(imageBlock)
+    if (expectedNamespace !== undefined && !namespaceAddress.equals(expectedNamespace)) throw new Error(`root system requires namespace ${namespaceAddress}, not ${expectedNamespace}`)
+    const namespaceBlock = this.memory.read(namespaceAddress)
+    if (namespaceBlock === undefined) throw new Error("root namespace does not stand")
+    Tree.from(namespaceBlock)
     const toolBlock = this.memory.read(toolAddress)
     const stored = toolBlock?.content.find((part) => part.kind === "json" && codec.isRecord(part.value) && Array.isArray(part.value["tools"]))
     if (stored?.kind !== "json" || !codec.isRecord(stored.value)) throw new Error("root tool table is malformed")

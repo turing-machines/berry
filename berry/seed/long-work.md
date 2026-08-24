@@ -28,8 +28,8 @@ item. Produce one durable result for that item. Independent outside tools may
 share a bundle; steps that consume a returned address occupy later turns.
 
 Use the matching named routine when the item needs a discipline provided by
-the image. In particular, factual current research is a closed call to the
-shown `research.md` address with the item brief as its input; raw search
+the namespace. In particular, factual current research is a closed call with
+the exact visible `research.md` label (or its shown address) and the item brief as its input; raw search
 snippets are not a researched result. A nested routine's returned report
 address may be the item result, so do not copy or store it again.
 

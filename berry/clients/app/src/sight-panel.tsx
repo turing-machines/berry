@@ -59,7 +59,7 @@ export const SightPanel = ({ machine, process }: { machine: MachineHandle; proce
   if (miss !== undefined) {
     return (
       <View style={styles.empty}>
-        <Text style={styles.missText}>{process === undefined ? miss : "this image no longer stands — a switch consumed it, or the mail moved it to a successor"}</Text>
+        <Text style={styles.missText}>{process === undefined ? miss : "this process no longer stands — a switch consumed it, or the mail moved it to a successor"}</Text>
       </View>
     )
   }

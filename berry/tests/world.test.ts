@@ -6,7 +6,7 @@ import { Clock } from "../world/clock.ts"
 import { Peer } from "../world/peer.ts"
 import { Processes } from "../world/processes.ts"
 import { Tools } from "../world/tool.ts"
-import { ImageFixture } from "./image-fixture.ts"
+import { NamespaceFixture } from "./namespace-fixture.ts"
 
 test("Clock records only the explicitly supplied source", async () => {
   const content = await new Clock({ now: () => new Date("2026-08-24T12:00:00.000Z") }).invoke({})
@@ -31,8 +31,8 @@ test("Processes give each machine an independent root over shared Memory", async
   const memory = Memory.volatile()
   const model = new ScriptedModel([ScriptedModel.say("one"), ScriptedModel.say("two")])
   const processes = new Processes(memory, model, new Tools([]))
-  const first = ImageFixture.create(Memory.volatile(), "first")
-  const second = ImageFixture.create(Memory.volatile(), "second")
+  const first = NamespaceFixture.create(Memory.volatile(), "first")
+  const second = NamespaceFixture.create(Memory.volatile(), "second")
   const one = processes.spawn({ bundle: first.bundle(), input: [{ kind: "text", text: "a" }] })
   const two = processes.spawn({ bundle: second.bundle(), input: [{ kind: "text", text: "b" }] })
   await processes.run(one, 1)

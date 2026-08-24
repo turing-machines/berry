@@ -12,7 +12,7 @@ import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tools } from "../world/tool.ts"
 import type { Tool } from "../world/tool.ts"
-import { ImageFixture } from "./image-fixture.ts"
+import { NamespaceFixture } from "./namespace-fixture.ts"
 
 class TableModel implements Model {
   readonly seen: Context[] = []
@@ -34,9 +34,9 @@ const instruction = (tool: string, args: Json, words = "working state"): Complet
 
 const boot = (tools: readonly Context["tools"][number][] = []) => {
   const memory = Memory.volatile()
-  const image = ImageFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
-  const childSystem = image.entries["child.md"] as NonNullable<(typeof image.entries)[string]>
-  const genesis = image.tag(tools)
+  const namespace = NamespaceFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
+  const childSystem = namespace.entries["child.md"] as NonNullable<(typeof namespace.entries)[string]>
+  const genesis = namespace.tag(tools)
   const input = memory.append(BlockDraft.input(text("hello"), genesis, genesis))
   return { memory, childSystem, genesis, input }
 }
@@ -58,7 +58,7 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   assert.equal(resolver.resolve("ambiguous"), undefined)
 })
 
-test("an image label is resolved once and the committed instruction keeps only its address", async () => {
+test("a namespace label is resolved once and the committed instruction keeps only its address", async () => {
   const { memory, childSystem, input } = boot()
   const model = new TableModel(() => instruction("call", { system: "child.md", base: "head", input: "work" }))
   const processor = new Processor({ memory, model, head: input })

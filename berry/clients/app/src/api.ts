@@ -57,7 +57,7 @@ export class Api {
 
   /** THE SIGHT: what a context sees when it next runs — the compiler's
    * own answer (§12.3). Bare for the current context, by process record
-   * address for a saved image. */
+   * address for a saved process context. */
   sight(process?: string): Promise<SightPage> {
     return this.call(process === undefined ? "/compile" : `/compile?process=${encodeURIComponent(process)}`) as Promise<SightPage>
   }

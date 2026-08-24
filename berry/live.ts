@@ -8,7 +8,7 @@ import { Memory } from "./memory/memory.ts"
 import { ModelCatalog } from "./model/catalog.ts"
 import { World } from "./world/port.ts"
 import { Tools } from "./world/tool.ts"
-import { Image } from "./composition/image.ts"
+import { Seed } from "./composition/seed.ts"
 
 class LiveRun {
   readonly #model: string
@@ -31,7 +31,7 @@ class LiveRun {
       memory,
     }).model(this.#model)
     const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
-    const bundle = new Image(new FileSystem()).from(join(import.meta.dirname, "seed"))
+    const bundle = new Seed(new FileSystem()).bundle(join(import.meta.dirname, "seed"))
     machine.start(bundle)
     const world = new World(machine)
     world.input([{ kind: "text", text: this.#prompt }])
