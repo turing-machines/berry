@@ -30,7 +30,7 @@ never atoms of the machine.
   written addresses as designations), the record (`record.ts`), the step
   (`step.ts` — compile → infer → parse → append → commit), the loop
   (`loop.ts` — run = unfold step; the processor's own words declared and
-  served there: `load`, `store`, `set` (the register write: `base`, a ratchet; `env`, the executor's environment), `call` (the
+  served there: `load`, `store`, `set_base` (the register write: one operand, any visible address), `call` (the
   activation record: `system` an address, `input` the argument); other
   words through the handler table), replay and restore (`replay.ts`),
   permissions and the handler ABI (`tools.ts`), the exception classes
@@ -242,7 +242,7 @@ The model's window is addressed memory: every message begins with its
 record's address in brackets — the column — and every record named
 inside a message shows as an address (`#` and twelve hex of the record's
 hash; the window shows no raw `sha256:`). The address is the one operand
-that reaches the tape: `load` reads a record by it, `set { base }` moves the
+that reaches the tape: `load` reads a record by it, `set_base` moves the
 window to it (forward only), a written address is a citation — an edge of
 the record that wrote it, so the named record stays reachable after the
 window moves on. Only a visible address may be written: one the window

@@ -3,7 +3,7 @@ import type { Block, Content } from "../tape/block.ts"
 import { blocksOf, callsOf, contentOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import { isAddressOf } from "./address.ts"
-import { SET, frameCallOf, operandOf } from "./tools.ts"
+import { SET_BASE, frameCallOf, operandOf } from "./tools.ts"
 
 /**
  * The register file (P§6): the only mutable state of the processor, and
@@ -17,28 +17,24 @@ import { SET, frameCallOf, operandOf } from "./tools.ts"
  * (PC T5: K ::= HALT | RET h K, the frame is the call record itself), or
  * nothing at the top. Between steps the executor holds nothing (E3): what
  * survives a move of the cursor is what stands after it — the moving
- * turn's own words among it (the turn is after the target): the carry
+ * turn's own words among it (the turn is after the target): the summary
  * rides the chain, never a register.
  *
  * Registers as nodes: every output record carries base and frame, and the
  * record is the head — so the snapshot of a computation is one name and
- * restore reads it (T3, P§5.2). A `set` result between two outputs moves
+ * restore reads it (T3, P§5.2). A `set_base` result between two outputs moves
  * the base before the next output records it; restore replays those
  * results, so the register file is a function of the store at every
  * moment (T13).
  */
 export type Registers = Readonly<{ head: Hash; base: Hash; tag: Hash; frame: Hash | undefined }>
 
-/** THE REGISTER NAMES — the symbols the executor may write in place of an
- * address: a register's name stands for its value at the moment of the
- * write (the assembler's `$`, git's HEAD; MOV base, head): `head` is the
- * step's own record — the turn being written, which has no spelled
- * address yet — the others the file the step compiled under. */
+/** THE REGISTER NAMES — the reserved words of the file: `call`'s base
+ * operand speaks them ("head", "base"), and an operand that is one is
+ * never an address. */
 export const REGISTER_NAMES = ["head", "base", "tag", "frame"] as const
 export type RegisterName = (typeof REGISTER_NAMES)[number]
 export const isRegisterName = (value: unknown): value is RegisterName => typeof value === "string" && (REGISTER_NAMES as readonly string[]).includes(value)
-/** The value a register's name stands for, under a step whose record is `record`. */
-export const registerNamed = (name: RegisterName, registers: Registers, record: Hash): Hash | undefined => (name === "head" ? record : registers[name])
 
 /** The head write — the one non-monotone transition, the step's commit point. */
 export const commit = (registers: Registers, head: Hash): Registers => ({ ...registers, head })
@@ -80,11 +76,11 @@ export const onSpine = (read: BlockReader, head: Hash, name: Hash): boolean => {
 
 /** THE POSITION OF A NAME ON THE CHAIN: every record has an address, but a place in time — a position among the
  * records of the chain — only the chain's records have; a value hanging off the chain (a stored note, a loaded record)
- * has the position of the chain record that brought it INTO THE WINDOW — the pair that answered the store, the result
- * that loaded it: the EARLIEST record of the stretch (head down to `until`, exclusive) whose parents hold the name, so
- * the cursor set to a value drops the stretch up to where the value entered and keeps what followed — the words that
- * cite it among them. A name of the chain stands for itself; a name no record of the stretch names has no position. */
-export const positionOf = (read: BlockReader, head: Hash, until: Hash, name: Hash): Hash | undefined => {
+ * has the position of the chain record that first named it — the pair that answered the store, the result that loaded
+ * it: the EARLIEST record of the stretch (head down to `until`, exclusive; the whole chain when `until` is not given)
+ * whose parents hold the name. A name of the chain stands for itself; a name no record of the stretch names has no
+ * position. */
+export const positionOf = (read: BlockReader, head: Hash, until: Hash | undefined, name: Hash): Hash | undefined => {
   if (onSpine(read, head, name)) return name
   let earliest: Hash | undefined
   for (const block of spineOf(read, head, until)) if (block.parents.includes(name)) earliest = block.id
@@ -94,16 +90,15 @@ export const positionOf = (read: BlockReader, head: Hash, until: Hash, name: Has
 /**
  * RESTORE — the register file from a head name alone: walk the spine to
  * the nearest output record (it carries base, frame, tag), then re-apply
- * the `set` results that followed it; before any output the computation
+ * the `set_base` results that followed it; before any output the computation
  * stands at its genesis — the tag the inputs wear is base and tag — and
  * the genesis block itself is its own base and tag.
  *
- * A `set` result NAMES WHAT THE EXECUTOR NAMED (the base's operand); the
+ * A `set_base` result names what the executor set (the pair's edge); the
  * base's position is recomputed the way the loop computed it —
  * positionOf under the head the step compiled under (the call record's
- * parents[0]) and the base the call record carries — so the answer
- * speaks the executor's terms and the register file stays a function of
- * the store.
+ * parents[0]), over the whole chain — so the register file stays a
+ * function of the store.
  */
 export const registersOf = (read: BlockReader, head: Hash): Registers => {
   const after: Block[] = [] // the results between the head and the last output, newest first
@@ -111,13 +106,13 @@ export const registersOf = (read: BlockReader, head: Hash): Registers => {
   for (const block of spineOf(read, head)) {
     if (block.body.kind === "output") {
       let base = block.body.base
-      // replay the results after the output: a `set` result moves the base
+      // replay the results after the output: a `set_base` result moves the base
       for (const result of after.reverse()) {
         if (result.body.kind !== "result") continue
         const call = read(result.body.call)
         if (call === undefined || call.body.kind !== "output") continue
         const use = callsOf(call.body.completion)[result.body.at ?? 0]
-        if (use?.tool !== SET) continue
+        if (use?.tool !== SET_BASE) continue
         const written = setOf(read, call, use.args, contentOfBody(result.body))
         if (written !== undefined) base = written
       }
@@ -132,13 +127,12 @@ export const registersOf = (read: BlockReader, head: Hash): Registers => {
   return { head, base: tag ?? head, tag: tag ?? head, frame: undefined }
 }
 
-/** The base a `set` result wrote, read off the call's operand and the pair's block: the POSITION of the named block. */
+/** The base a `set_base` result wrote, read off the pair's block: the POSITION of the named record, as the loop
+ * computed it — under the head the step compiled under (the call record's parents[0]), over the whole chain. */
 const setOf = (read: BlockReader, call: Block, args: Json, content: Content): Hash | undefined => {
   if (call.body.kind !== "output") return undefined
-  const named = operandOf(args, "base") === undefined ? undefined : blocksOf(content)[0]
-  // the position as the loop computed it — under the head the step compiled under (the call record's parents[0]) and the
-  // base the record carries
-  return named === undefined ? undefined : positionOf(read, call.parents[0] as Hash, call.body.base, named)
+  const named = operandOf(args, "address") === undefined ? undefined : blocksOf(content)[0]
+  return named === undefined ? undefined : positionOf(read, call.parents[0] as Hash, undefined, named)
 }
 
 /** THE LANDING FRAME — where a return's value lands: the nearest ancestor frame whose call did not hand the child its

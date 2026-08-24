@@ -10,7 +10,7 @@ import { contentOfBody } from "../tape/block.ts"
  * short form of the name (git's abbreviated hash) — through a relocation
  * table the harness keeps for the window (D6: the address table, short
  * address ↦ hash). The tape is the machine's memory and the address is the
- * one operand that reaches it: `load` reads a record by address, `set { base }`
+ * one operand that reaches it: `load` reads a record by address, `set_base`
  * moves the window to one, a written address is a citation; there is no
  * other way to name a record — no name, no path. THE LAW OF THE VISIBLE
  * SET: the only addresses the executor may write are those rendered in its

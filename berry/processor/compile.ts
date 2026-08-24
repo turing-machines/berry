@@ -1,5 +1,5 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { isJsonRecord, textOfBytes } from "../tape/hash.ts"
+import { isJsonRecord } from "../tape/hash.ts"
 import type { Block, Body, Content } from "../tape/block.ts"
 import { blocksOf, callsOf, contentOfBody, recordOfContent } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
@@ -164,12 +164,28 @@ const payloadsOf = (blocks: readonly Block[], store: Store): MessageBlock[] => {
   return out
 }
 
+/** The words of a textual payload — a CHARITABLE, TOTAL reader: the
+ * declared charset when the platform knows it, UTF-8 otherwise, malformed
+ * bytes as replacement characters — never a throw (the window is total,
+ * V1–V3; a fetched page declaring Charset=ISO-8859-1 once killed a live
+ * run through the strict record decoder). The strict reader stays the
+ * medium's, for canonical record bytes; the world's payloads are read as
+ * the world wrote them. */
+export const textOfPayload = (bytes: Uint8Array, mediaType: string): string => {
+  const charset = /charset=([^;\s"']+)/i.exec(mediaType)?.[1]
+  try {
+    return new TextDecoder(charset ?? "utf-8").decode(bytes)
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes) // an unknown label: UTF-8 with replacement characters
+  }
+}
+
 /** The readable text of one block: its words, or its payload's words. */
 const readableOf = (block: Block, store: Store, spell: Spell): string => {
   const body: Body = block.body
   if (body.kind !== "bytes") return textOf(contentOfBody(body), store.read, spell)
   if (!isTextual(body.mediaType)) return `${collapse(block, spell(block.id))} — a binary payload: a program or a reading model takes it`
-  return textOfBytes(concatBytes([...payloadOf(store.leaves, body)]))
+  return textOfPayload(concatBytes([...payloadOf(store.leaves, body)]), body.mediaType)
 }
 
 /** The zipper: the focus `from`..`from + zipper` of a text and, when more
@@ -185,7 +201,7 @@ const zipperOf = (text: string, address: string, from: number, limits: Limits): 
 
 /** Every rendered record shows its own address first: the window's Env is
  * the list of visible names, and the executor must be able to designate
- * any rendered record (set { base }, load) — so the address is written, never
+ * any rendered record (set_base, load) — so the address is written, never
  * guessed. The record's own words ride the zipper from 0. */
 const headed = (block: Block, text: string, limits: Limits, spell: Spell): string => `[${spell(block.id)}] ${zipperOf(text, spell(block.id), 0, limits)}`
 

@@ -14,11 +14,11 @@ The processor holds four names between turns, and nothing else:
   — the cut: the record your window begins after, loadable), then the
   records after `base` up to `head`; everything else older leaves your
   sight (still reachable by address).
-  `set { base }` moves it forward and only forward — moving it is
-  choosing to forget; what you moved past you read by address, never by
-  moving back; the input stays. Between turns you hold nothing: words
-  that left the window are gone — what you carry across a move is what
-  stands after the cut, your own words of the moving turn among it.
+  `set_base { address }` moves it — moving it is choosing what to see;
+  what is outside the window you read by address; the input stays.
+  Between turns you hold nothing: words that left the window are gone —
+  what survives a move is what stands after the cut, your own words of
+  the moving turn among it.
 - `tag` — the block you were born from: the genesis that carries your
   declaration and, under it, names what you start with — `image`, the
   records you were given (your routines, this description); `tools`, the
@@ -37,10 +37,10 @@ with its record's address — `#` and twelve hex of its hash — and every
 record named inside a message (a loaded tree's children, a stored
 value, a result's reference) shows as an address too. The address is the
 one operand that reaches the tape: `load` it to read the record, hand it
-to `set`, or write it in your words to cite a record; there is no
+to `set_base`, or write it in your words to cite a record; there is no
 other way to name a record — no name, no path. The machine writes the
 addresses; you copy them exactly. An address your window does not name
-is no address: handed to `load`, `set` or `call` it is refused
+is no address: handed to `load`, `set_base` or `call` it is refused
 (`address_not_found`). A token your window shows NOWHERE — invented, or
 remembered from a window that is gone — is a guess: handed to the
 machine (a note, a call's input, any operand) the call is
@@ -86,29 +86,29 @@ again.
   of a chain. Every address written in a note is an edge; loading the
   note brings every record it names back into view. To revise, store a
   new note — the old one stays as history. `load` it when needed.
-- `set { base }` — move the start of your window forward to a visible
-  address: a message's own address (the column it begins with) moves the
-  cursor to that message; the address of a value a message answered with
-  (a stored note, a loaded record) moves it to the message that brought
-  the value into view — every visible address has its place on your
-  chain; forward only. THE MOVE CARRIES ITS STATE: what survives a move
-  is what stands after the cut, and your own words of the moving turn
-  stand after it — write your carry there (what stands done, what is
-  next, the records by address), then move; a bare move is refused, and
-  so is a cut to this very turn — it would drop your words with it.
-  Never guess a base — your current message has no address yet; a
-  message's own address is the column it begins with. The answer,
-  `base set past [#…]`, names what you gave — no new address to load or
-  to move to. The input you are answering stays at the top of your
-  window wherever the base stands; the settled stretch leaves it; the
-  tape keeps everything.
+- `set_base { address }` — set the start of your window to any visible
+  address: a message's own address (the column it begins with) puts the
+  cursor at that message; the address of a value a message answered with
+  (a stored note, a loaded record) puts it where the chain named the
+  value — every visible address has its place on your chain. Before a
+  move that drops settled context, write a short summary in the same
+  message (what stands done, what is next, the records by address): the
+  summary stands after the cut and stays in your window — like a context
+  compaction, the summary is what survives. Never guess an address — your current message has no
+  address yet; a message's own address is the column it begins with.
+  The answer, `base set [#…]`, names what you gave — no new address to
+  load or to move to. The input you are answering stays at the top of
+  your window wherever the base stands; the tape keeps everything.
 - `call { system, base, input?, tools?, frame? }` — a closed call: a
   child computation runs from this very record with the record at
   `system` — an address: a routine of your image, words you stored, any
   record you see — as its declaration (its system text is that record,
   as a window shows it) and `input`, when you give one, as its argument
   — the first message of its window — and its final words come back as
-  the call's result. `base` names where the child's window begins:
+  the call's result. In `input` state the task itself; never name the
+  declaration there — the child reads it as its system prompt already,
+  and a name its window does not show sends it hunting. `base` names
+  where the child's window begins:
   `"head"` starts it clean at this very call — the child sees only its
   declaration, its argument and its own work; hand it what it needs by
   writing addresses in the input (it loads them). `"base"` shares your

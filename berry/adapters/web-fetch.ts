@@ -1,23 +1,13 @@
 import type { Json } from "../tape/hash.ts"
-import { textOfBytes } from "../tape/hash.ts"
 import { idOf } from "../tape/block.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { descriptorOf } from "../tape/blob-store.ts"
 import type { Handler, ToolDefinition } from "../processor/tools.ts"
-import { isTextual } from "../processor/compile.ts"
+import { isTextual, textOfPayload } from "../processor/compile.ts"
 import { faultOf, messageOf, operandOf } from "../processor/tools.ts"
 import { logOf } from "../infra/log.ts"
 
 const log = logOf("wire")
-
-/** The payload's words, if it IS words: the tape's strict UTF-8 decode, or nothing. */
-const textOr = (bytes: Uint8Array): string | undefined => {
-  try {
-    return textOfBytes(bytes)
-  } catch {
-    return undefined
-  }
-}
 
 /** The readable head of a payload: its first characters, decoded leniently. */
 const clipChars = (bytes: Uint8Array, chars: number): string => new TextDecoder().decode(bytes.subarray(0, chars * 4)).slice(0, chars)
@@ -125,8 +115,9 @@ export const webFetch = (
     // the page's own bytes: the descriptor stands before the pair, named in the pair by address (a block part)
     const descriptor = await descriptorOf(deps.bytes, [payload], mediaType, "world")
     const named = { kind: "block" as const, block: idOf(descriptor) }
-    // the words for the model's eyes: declared text that decodes as UTF-8 (a non-UTF-8 charset reads only as bytes)
-    const text = isTextual(mediaType) ? textOr(payload) : undefined
+    // the words for the model's eyes: a textual payload always reads — the charitable reader honors the declared
+    // charset (a Charset=ISO-8859-1 page once reached the model as raw markup because the strict decoder gave up)
+    const text = isTextual(mediaType) ? textOfPayload(payload, mediaType) : undefined
     const words = text === undefined ? undefined : wordsOf(text, mediaType)
     if (words !== undefined && words.length <= deps.inlineLimit) return { content: [{ kind: "json", value: fact }, { kind: "text", text: words }, named], appends: [descriptor] }
     return {

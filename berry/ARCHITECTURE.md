@@ -36,7 +36,7 @@ history before this file's rewrite.
 | Organ | What it is | Where |
 |---|---|---|
 | **tape** | the memory: a Merkle DAG of records, append-only, content-addressed; leaves for payloads; the closure and its byte form, the bundle; the tree form | `tape/` |
-| **processor** | the CPU: one step = compile → infer → parse → append → commit; registers head/base/tag/frame; the ISA `load / store / set / call` (LD / ST / MOV / CALL); exceptions; replay and restore | `processor/` |
+| **processor** | the CPU: one step = compile → infer → parse → append → commit; registers head/base/tag/frame; the ISA `load / store / set_base / call` (LD / ST / MOV / CALL); exceptions; replay and restore | `processor/` |
 | **world** | the ports and devices: the port (inputs as events, the boot block, the reset rule), the bundle door (the import law), the clock; the devices `date`, `web-fetch`, `web-search` | `world/`, `adapters/web-fetch.ts`, `adapters/serper.ts` |
 | **adapters** | dialects and media: the chat dialect and its stream fold, the model catalog, the vendor seats, file and memory storage | `adapters/`, `model/`, `catalog/` |
 | **machine** | the composition: one directory is one machine (`tape.log`, `blobs/`, `head`); the start takes a closure or nothing; firmware, decides nothing | `machine.ts`, `main.ts`, `scripts/console.ts` |
@@ -95,7 +95,7 @@ address in brackets — the column, `[#1a2b3c4d5e6f]` — and every record
 named inside a message shows as an address: `#` and twelve hex of the
 record's hash (a clash inside one visible set falls back to the full
 digest). The address is the one operand that reaches the tape: `load`
-reads a record by it, `set { base }` moves the window to it, a written
+reads a record by it, `set_base` moves the window to it, a written
 address is a citation; there is no other way to name a record — no name,
 no path. **The window shows no raw hash**: every visible name it writes —
 the column, a collapsed line, an address inside a json, a json's keys —
@@ -205,45 +205,32 @@ registers' closure into at most W characters:
 - `store { text }` — append a data record under the model's hand; the
   pair names it; the addresses written in the text are its edges (the
   note is a save-point).
-- `set { base }` — THE REGISTER WRITE (MOV reg): the executor's one
-  writable register, validated whole or refused whole; head, tag and
-  frame are the machine's, an unknown key is refused. `base` — move the
-  window's cursor forward. EVERY VISIBLE ADDRESS HAS A POSITION ON THE
-  CHAIN (`positionOf`): a record of the chain stands for itself; a value
+- `set_base { address }` — THE REGISTER WRITE (MOV base, addr): one
+  operand, any visible address; the window's cursor moves to its place
+  on the chain. EVERY VISIBLE ADDRESS HAS A POSITION ON THE CHAIN
+  (`positionOf`): a record of the chain stands for itself; a value
   hanging off the chain — a stored note, a loaded record — stands where
-  it entered the window, the earliest message since the base that names
-  it (the pair that answered the store, the result that loaded it); a
-  visible name no message of the window names has no position and is
-  refused. THE CURSOR IS A RATCHET — a position at or before the base is
-  refused; what was moved past is read by address, never by moving back
-  (the Lag window of the research: deleted at the left, appended at the
-  right). THE MOVE CARRIES ITS STATE — between steps the executor holds
-  nothing (E3); what survives a move is what stands after the target,
-  and the moving turn's OWN WORDS stand after it (the turn is at the
-  head): they are the carry — a bare move is refused, and so is a cut to
-  this very turn (`base: "head"` — it would drop the words with the
-  move), and so is a move whose words name no address while the turn
-  stores and loads nothing (THE GATE OF THE CARRY: an unnamed carry is
-  not a carry, and the cutting turn is the last moment the addresses are
-  still in view to copy — read off a live tape: an announced carry
-  naming nothing, the queue gone with the stretch, the child returning
-  placeholders and the caller rebuilding state for a hundred records).
-  THE CUT STANDS AS ITS NAME (`compile.ts`; BLIND/truncate,
-  Miller: a blinded position is replaced by its name): the base record —
-  the message the window begins after — stands at the head of the
-  stretch as its address line, the way a folded message does, so the
-  executor sees where its window was cut and can name or load the base;
-  nothing at the genesis or at a frame's start. THE ANSWER NAMES WHAT
-  THE EXECUTOR NAMED — `base set past [#…]`, the operand as its edge,
-  never the chain position (a record behind the window's edge, in the
-  machine's terms — a live model read it as "the address of a result"
-  and went looking for it) — AND STATES WHAT THE MOVE DID: how many
-  records left the window and how many this turn keeps by name (the
-  gauge; the ack is the executor's only memory of its act — a live
-  model announced a carry, named nothing, and lost its thread past the
-  cut); the position is the base register, carried
-  by the next record's own `base` field; restore recomputes it from the
-  pair the way the loop did (`registers.ts setOf`).
+  the chain first named it (the pair that answered the store, the result
+  that loaded it); a visible name no record of the chain names (a tree's
+  child) has no position and is refused — the one refusal. Forward and
+  backward alike; what is outside the window is read by address. What
+  survives a move is what stands after the target — the moving turn's
+  own words among it (the turn is at the head): write a summary of the
+  state there (E3: between steps the executor holds nothing) — advice
+  the seeds teach in the model's own canon (context compaction: the
+  summary survives), not a gate the machine holds (two live tapes: the
+  missing summary cost a hundred records of archaeology, and the gate
+  built against it refused a model eleven turns running — the machine
+  stays simple and the teaching does the work). THE CUT STANDS AS ITS NAME (`compile.ts`;
+  BLIND/truncate, Miller: a blinded position is replaced by its name):
+  the base record — the message the window begins after — stands at the
+  head of the stretch as its address line, the way a folded message
+  does, so the executor sees where its window was cut and can name or
+  load the base; nothing at the genesis or at a frame's start. The
+  answer, `base set [#…]`, names what was set — its edge is what restore
+  reads; the position is the base register, carried by the next record's
+  own `base` field; restore recomputes it from the pair the way the loop
+  did (`registers.ts setOf`).
 - `call { system, base, input?, tools?, frame? }` — THE CLOSED CALL IS
   AN ACTIVATION RECORD, and THE CHILD'S WINDOW IS AN OPERAND (the
   lattice of forms): the call record is the child's head and frame under
@@ -431,7 +418,7 @@ the window; the base moving backward; a tool list outside the log.
 | VIEW, window policy D5 (cursor + links), zipper D2, collapse | `compile` (`processor/compile.ts`), `Limits {contextWindow, zipper, reads}` |
 | RECORD, registers as nodes | `recordOf` (`processor/record.ts`), `Registers` |
 | DECODE / TEST, the trap | `parse` (`processor/parse.ts`), `trapRecord` (`processor/exceptions.ts`) |
-| BASE, the Lag cursor | `set { base }` — the register write, the ratchet, the carry in the moving turn's words (`processor/loop.ts`) |
+| BASE, the Lag cursor | `set_base { address }` — the register write, the summary in the moving turn's words (`processor/loop.ts`) |
 | CALL / RET frames, the activation record, the form lattice | `call { system, base, input?, tools?, frame? }`, `frame`, `frameCallOf`, `declarationOf`, `landingOf`, `childRegistersOf` |
 | permissions D17 as a node reachable from tag | `declarationsOf` / `toolsOf` / `permittedOf` (`processor/tools.ts`), the role `tools` |
 | HEAD write, durable root | `commit`, `RefStore` (`processor/ref.ts`) |

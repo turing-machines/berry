@@ -11,7 +11,7 @@ already name a queue, you are past step 1 — never store the items
 again, never rebuild the queue: `load` the queue, take the name those
 words say is `next`, and continue at step 2. Reading this routine again
 is not starting over. After a cut this text is out of your window: your
-carry names it (`routine #…`) — `load` it rather than working from
+summary names it (`routine #…`) — `load` it rather than working from
 memory.
 
 1. Make the work list a record, not a memory. `store` each item as a
@@ -38,16 +38,16 @@ memory.
    naming an address your window does not show is refused.
 4. Your state lives on the tape and in the words of your cut, not in
    your memory: after each item, in the turn after the results note,
-   write the carry AS THAT TURN'S WORDS and cut in ONE call —
-   `set { base: "#R" }` (the new results note's address — the cursor
+   write the summary AS THAT TURN'S WORDS and cut in ONE call —
+   `set_base { address: "#R" }` (the new results note's address — the cursor
    moves to where it entered your window) with the words
    `routine #L, queue #Q, results #R, done: <names>, next: <name>` —
-   the addresses exactly as your window writes them. The words stand
-   after the cut, every address in them a live edge: the queue and the
-   results are never out of reach. The machine holds you to this: a move
-   whose words name no address (and whose turn stores nothing) is
-   refused while the addresses are still in view to copy — a carry
-   written one turn late finds them gone. Never bundle the results note's
+   the addresses exactly as your window writes them — as PLAIN TEXT in
+   your message, beside the call: the call's json has no field for
+   words. The words stand after the cut, every address in them a live
+   edge: the queue and the results are never out of reach; an address
+   you drop unnamed is invisible until something in your window names
+   it again. Never bundle the results note's
    `store` with the cut: the note's address is not in your window yet.
    The input you are answering stays at the top of your window wherever
    the base stands — the task is never lost.
@@ -63,8 +63,8 @@ same turn; words alone are for the finished work.
 
 If the machine restarts mid-work, the words of your last cut stand in
 your window and name the queue and the results: `load` them and
-continue from the next name; never start the work over. A carry that
+continue from the next name; never start the work over. A summary that
 says `next: item-03` means items 01–02 stand done — do not redo them,
-do not re-read the routine; go to item-03. The `base set past [#…]`
+do not re-read the routine; go to item-03. The `base set [#…]`
 line under your move names what you gave — not a new address to load or
 to move to.

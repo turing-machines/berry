@@ -13,8 +13,8 @@ tests in a working directory (a task container, an operator's machine).
    window do not. Artifacts stay files; knowledge becomes records.
 3. Cut after every milestone. When a stretch settles — a format
    understood, a build fixed, a test green — write your state and cut
-   the window in ONE call: `set { base: "#…" }` — the freshest settled
-   message's column, or a note's address — with the carry as that turn's
+   the window in ONE call: `set_base { address: "#…" }` — the freshest settled
+   message's column, or a note's address — with a summary as that turn's
    words: `task: <goal>; done: <milestones>; findings #…; next: <step>`.
    The exploration's noise leaves the window; your words and the
    findings' addresses stand after the cut. Smaller windows are faster

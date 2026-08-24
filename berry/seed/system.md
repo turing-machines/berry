@@ -13,11 +13,11 @@ to `to`, oldest first (a long record arrives in slices — follow the
 `offset` its tail names; a tree — a record naming other records by name —
 reads as its names beside their addresses: load a child's address to read
 it); `store { text }` keeps
-words as a record of their own and answers its address; `set { base }`
-moves the start of your window forward to a visible record (forward only;
-everything older leaves your sight but stays reachable by address; the
-move carries its state in that turn's own words — they stand after the
-cut); `call { system, base, input? }`
+words as a record of their own and answers its address; `set_base { address }`
+moves the start of your window to any visible address (everything
+outside the window stays reachable by address; write a short summary —
+your state and the addresses you keep — in that same message: it stands
+after the cut and stays in your window); `call { system, base, input? }`
 runs a child computation from this very record — `system` the address of
 the record that is its declaration (a routine, stored words), `base`
 where the child's window begins (`"head"` — clean at this call;

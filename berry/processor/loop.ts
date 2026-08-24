@@ -2,22 +2,22 @@ import type { Hash } from "../tape/hash.ts"
 import type { Call, Content, Draft } from "../tape/block.ts"
 import { draftOf, resultOf, watchdogOf } from "../tape/block.ts"
 import type { Registers } from "./registers.ts"
-import { commit, isRegisterName, landingOf, onSpine, positionOf, registerNamed, registersOf, spineOf } from "./registers.ts"
+import { commit, isRegisterName, landingOf, onSpine, positionOf, registersOf } from "./registers.ts"
 import type { Deps, StepResult } from "./step.ts"
 import { step } from "./step.ts"
 import { ProcessorException, exceptionOf, trapRecord } from "./exceptions.ts"
 import { isAddress } from "./address.ts"
-import { designatedIn, writtenRefsOf } from "./parse.ts"
+import { designatedIn } from "./parse.ts"
 import type { Context } from "./compile.ts"
 import { declarationOf, valueOf } from "./compile.ts"
 import type { Handlers, ToolDefinition } from "./tools.ts"
-import { CALL, LOAD, SET, SET_REGISTERS, STORE, argsOf, operandOf } from "./tools.ts"
+import { CALL, LOAD, SET_BASE, STORE, argsOf, operandOf } from "./tools.ts"
 
 /**
  * THE LOOP (P§6): run = unfold step. Dispatch after each step: calls are
  * served in issue order (the bundle law) and each answer is a result record
  * paired to the step's record; the built-in instructions of the processor
- * — load, store, set, call — are served here; every other tool is the
+ * — load, store, set_base, call — are served here; every other tool is the
  * world's or the monitor's, served through the handler table. A step with no calls
  * halts: under HALT the run stops (the terminal record, D14); under a
  * frame it RETURNS — the closed call is the processor's mechanism (PC T5):
@@ -71,16 +71,16 @@ export const STORE_TOOL: ToolDefinition = {
     "Store words on the tape as a record of their own — off the conversation, inert until loaded — and get its address back. Use it for a value you will want later in full: a plan, a draft, a long passage — and for every structure you keep: a note that names records by address (one name and its address per line — a list, a queue, a table of results; a symbol and one address — a cell of a chain) IS that structure: every address written in it is an edge, and loading the note brings every record it names back into your window. Write only addresses your window shows — a note writing a token your window shows nowhere (invented, remembered) is refused (address_not_found), never stored: the address of a record you store arrives in the store's result, so a note that names stored records is written in a later turn; to revise a note whose names left your window, load it first. To revise, store a new note; the old one stays as history.",
   parameters: { type: "object", properties: { text: { type: "string", description: "the words to store" } }, required: ["text"] },
 }
-export const SET_TOOL: ToolDefinition = {
-  name: SET,
+export const SET_BASE_TOOL: ToolDefinition = {
+  name: SET_BASE,
   description:
-    "Write your one register, `base` — the window's cursor: move it forward to a visible address; from the next turn the window shows the input you are answering, then the records after that place up to the head; what is older leaves the window and stays one load away. A message's own address moves the cursor there; the address of a value a message answered with (a stored note, a loaded record) moves it to the message that brought the value into view. Forward only: a place at or before the cursor is refused. THE MOVE CARRIES ITS STATE BY NAME: write your carry — what stands done, what is next, and the ADDRESSES you keep (your queue, your results, the next records) — in the words of the same turn: they stand after the cut and stay in your window. Refused: a bare move; a cut to this very turn (it would drop your words with it); and a move whose words name no address while the turn stores and loads nothing — an unnamed carry is not a carry, and this turn is the last moment the addresses are still in view to copy.",
+    "Set your window's cursor to any visible address. From the next turn the window shows the records from that place up to the head; the input you are answering stays at the top; everything outside the window stays one load away. A message's own address puts the cursor there; the address of a value a message answered with (a stored note, a loaded record) puts it where the chain named the value.",
   parameters: {
     type: "object",
     properties: {
-      base: { type: "string", description: "the visible address to move the cursor to — the column a message begins with, or a value a message of this window answered with" },
+      address: { type: "string", description: "any address visible in your window — the column a message begins with, or a value a message answered with" },
     },
-    required: ["base"],
+    required: ["address"],
   },
 }
 export const CALL_TOOL: ToolDefinition = {
@@ -92,14 +92,14 @@ export const CALL_TOOL: ToolDefinition = {
     properties: {
       system: { type: "string", description: "the ADDRESS of the record that is the child's declaration — a routine of your image (load the image to see its address), words you stored (role, procedure, what to return), any record you see; its projection becomes the child's system text" },
       base: { type: "string", description: "where the child's window begins: \"head\" — this very call, clean; \"base\" — your own base, the child sees your window; or a visible address — that point of your chain" },
-      input: { type: "string", description: "the child's argument — its first message: the task and the data; an address written here is handed by reference" },
+      input: { type: "string", description: "the child's argument — its first message: state the task and the data themselves; an address written here is handed by reference. Never name the declaration in it — the child already reads the `system` record as its system prompt, and a name its window does not show sends it hunting (a live child web-searched for its own routine's filename)" },
       tools: { type: "array", items: { type: "string" }, description: "the tools the child may call — a subset of your own, by name; left out, it inherits yours" },
       frame: { type: "string", description: "\"frame\" — the child continues under your own frame: no return lands at this call; left out, this call is the child's frame" },
     },
     required: ["system", "base"],
   },
 }
-export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_TOOL, CALL_TOOL]
+export const INSTRUCTIONS: readonly ToolDefinition[] = [LOAD_TOOL, STORE_TOOL, SET_BASE_TOOL, CALL_TOOL]
 
 /** An address operand's name: parse admitted the call, so every address in its
  * operands stands in the table (the one gate of the visible set) — here only
@@ -195,53 +195,15 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           move({ head: result.record, base: childBase, tag: registers.tag, frame: result.record })
           break
         }
-        if (call.tool === SET) {
-          // SET — the register write (MOV reg): the executor's one writable register is `base`; the write is validated
-          // whole or refused whole
-          const args = argsOf(call.args)
-          const unknown = Object.keys(args).filter((key) => !(SET_REGISTERS as readonly string[]).includes(key))
-          if (unknown.length > 0) throw new ProcessorException("parse_failure", `set: ${unknown.join(", ")} — the register you may write is base; head, tag and frame are the machine's`)
-          if (args["base"] === undefined) throw new ProcessorException("parse_failure", "set: name the register to write — base")
-          // THE BASE: the window's cursor INTO THE CHAIN, and any visible address has a position on it: a record of the
-          // chain stands for itself, a value hanging off the chain (a stored note, a loaded record) stands where the
-          // chain named it — the pair that answered, the result that loaded it (registers.ts positionOf)
-          const given = operandOf(call.args, "base")
-          const named = isRegisterName(given) ? registerNamed(given, registers, result.record) : addressArg(call, "base", result.context.addresses)
-          if (named === undefined) throw new ProcessorException("parse_failure", `set: base ${given} — that register is empty`)
-          // THE CUT KEEPS ITS CARRY (E3: between steps the executor holds nothing): the cursor to this very turn would
-          // drop the turn itself — and with it the words that carry the state; refused
-          if (named === result.record) throw new ProcessorException("parse_failure", "set: base head drops this very turn with the move — and your words with it; cut to a visible record instead: what stands after it, this turn's words among it, is what you keep")
-          const before = deps.tape.read(result.record)?.parents[0] as Hash // the head the step compiled under: the stretch is the window, not this turn's own records
-          const target = positionOf(deps.tape.read, before, registers.base, named)
-          if (target === undefined) throw new ProcessorException("parse_failure", `set: base ${given} has no place on your chain in this window — no message since your base names it; to drop a finished stretch from view, set the base to a message's address (the column it begins with) or to a value a message of this window answered with — the input you are answering stays at the top of your window wherever the base stands`)
-          // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward
-          // along the chain only — a record at or before it is no move; what was moved past is read by address, never by
-          // moving back. The input the run answers stands visible wherever the base is (compile: the argument), so it is a
-          // lawful operand of load and citation, and a refused target here
-          if (target === registers.base || !onSpine(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set: base ${given} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
-          // THE MOVE CARRIES ITS STATE: between steps the executor holds nothing (E3) — what survives a move is what
-          // stands after the target, and the moving turn's own words stand after it (the turn is at the head): they are
-          // the one carry; a move without words is the empty turn of the cursor — refused as the empty turn is
-          if (!result.parsed.content.some((part) => part.kind === "text" && part.text.trim() !== "")) throw new ProcessorException("parse_failure", "set: a bare move — the move carries your state: write it in this very turn's words (what stands done, what is next, the addresses you keep — they stand after the cut), then move")
-          // THE GATE OF THE CARRY (E3, read off a live tape): what the words do not name and no call of this turn
-          // stores or loads is not carried — it is dropped. A model announced its carry, named nothing, moved — the
-          // queue's address went with the stretch, the child returned placeholders and the caller rebuilt the state
-          // for a hundred records. This turn is the one moment the state is still in view, so the refusal lands here,
-          // while everything is still one copy away — not in a gauge after the fact.
-          const carried: Hash[] = []
-          writtenRefsOf(result.parsed.content, result.context.addresses, carried)
-          if (carried.length === 0 && !calls.some((held) => held.tool === STORE || held.tool === LOAD))
-            throw new ProcessorException("parse_failure", "set: your carry names nothing — the move carries its state by name: write the addresses you keep in this very turn's words (your queue, your results, the next step's records), or store your carry with `store` in this same turn; what you drop unnamed stands one load behind the cut line only")
-          // THE ANSWER NAMES WHAT THE EXECUTOR NAMED — the operand (the value or the message it moved past, in its own
-          // terms, never the chain position: a live model read `base set [#… result]` as "the address of a result" and went
-          // looking for it) — AND STATES WHAT THE MOVE DID (the ack is the executor's only memory of its act): how many
-          // records left the window, and how many records this turn keeps by name (its designations — the carry counted
-          // whole at the gate above: the operand's value in the words IS a named carry, nothing excluded)
-          let dropped = 0
-          for (const _ of spineOf(deps.tape.read, target, registers.base)) dropped += 1
-          const kept = carried.length
-          const gauge = ` — ${dropped} record${dropped === 1 ? "" : "s"} left the window, ${kept === 0 ? "none named in your carry: what you dropped stands one load behind the cut line only" : `${kept} named in your carry`}`
-          move({ ...commit(registers, pair([{ kind: "text", text: "base set past" }, { kind: "block", block: named }, { kind: "text", text: gauge }])), base: target })
+        if (call.tool === SET_BASE) {
+          // SET_BASE — the register write (MOV base, addr): any visible address; a record of the chain stands for
+          // itself, a value hanging off it (a stored note, a loaded record) stands where the chain named it
+          // (registers.ts positionOf). The answer names what was set; the pair's edge is what restore reads.
+          const named = addressArg(call, "address", result.context.addresses)
+          const before = deps.tape.read(result.record)?.parents[0] as Hash // the head the step compiled under
+          const target = positionOf(deps.tape.read, before, undefined, named)
+          if (target === undefined) throw new ProcessorException("parse_failure", `set_base: ${operandOf(call.args, "address")} has no place on this chain — name a message's address (the column it begins with) or a value a message answered with`)
+          move({ ...commit(registers, pair([{ kind: "text", text: "base set" }, { kind: "block", block: named }])), base: target })
           continue
         }
         if (call.tool === LOAD) {
