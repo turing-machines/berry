@@ -2,7 +2,7 @@ import type { Hash } from "../tape/hash.ts"
 import type { Tape } from "../tape/tape.ts"
 import type { Content } from "../tape/block.ts"
 import { isJsonRecord } from "../tape/hash.ts"
-import { callsOf, draftOf } from "../tape/block.ts"
+import { blocksOf, callsOf, draftOf } from "../tape/block.ts"
 import type { RefStore } from "./ref.ts"
 import type { Registers } from "./registers.ts"
 import { childRegistersOf, registersOf, snapshot } from "./registers.ts"
@@ -78,7 +78,7 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
       // the roles the content says (the port's image/previous), and `tools` — the declarations — added by the processor
       const said = content.find((part) => part.kind === "json")
       const roles = { ...(said?.kind === "json" && isJsonRecord(said.value) ? said.value : {}), [DECLARATIONS]: declarations }
-      const blocks = new Set<string>(content.flatMap((part) => (part.kind === "block" ? [part.block as string] : [])))
+      const blocks = new Set<string>(blocksOf(content))
       const named: Content = [
         ...content.filter((part) => part.kind === "text"),
         { kind: "json", value: roles },
@@ -97,12 +97,9 @@ export const createProcessor = (given: ProcessorDeps): Processor => {
     replay: (head) => replay(deps.tape, head, deps.limits),
     compile: (registers) => compile(deps.tape, registers, permittedOf(deps.tape.read, registers), deps.limits),
     snapshot,
-    restore: (head) => {
-      const registers = registersOf(deps.tape.read, head)
-      // a closed call's record standing as the head is a child about to run: the record is its head, base and frame
-      // (the loop enters the child the moment the call is recorded; a power-off in between restores the same)
-      return frameCallOf(deps.tape.read, head)?.tool === CALL ? childRegistersOf(deps.tape.read, head) : registers
-    },
+    // a closed call's record standing as the head is a child about to run: the record is its head, base and frame
+    // (the loop enters the child the moment the call is recorded; a power-off in between restores the same)
+    restore: (head) => (frameCallOf(deps.tape.read, head)?.tool === CALL ? childRegistersOf(deps.tape.read, head) : registersOf(deps.tape.read, head)),
     ref: given.ref,
     declarations,
     deps,

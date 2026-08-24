@@ -1,7 +1,7 @@
 import type { Hash } from "./hash.ts"
 import { isHash, isJsonRecord } from "./hash.ts"
 import type { Body, Content, Draft, Provenance } from "./block.ts"
-import { draftOf } from "./block.ts"
+import { blocksOf, draftOf } from "./block.ts"
 
 /**
  * THE TREE — the one convention of a block with NAMED children (git's
@@ -54,7 +54,7 @@ export const treeOf = (entries: Readonly<{ [name: string]: Hash }>, provenance: 
  * block part; anything else is not a tree. */
 export const entriesOf = (body: Body): Readonly<{ [name: string]: Hash }> | undefined => {
   if (body.kind !== "data") return undefined
-  const typed = new Set<string>(body.content.flatMap((part) => (part.kind === "block" ? [part.block as string] : [])))
+  const typed = new Set<string>(blocksOf(body.content))
   for (const part of body.content) {
     if (part.kind !== "json" || !isJsonRecord(part.value)) continue
     const tree = part.value[TREE]

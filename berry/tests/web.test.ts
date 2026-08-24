@@ -19,7 +19,7 @@ const fetcher =
 
 const run = (fetch: typeof globalThis.fetch, inlineLimit = 1000): Promise<HandlerOutcome> => {
   const handler = webFetch({ bytes: new MemoryBlobStore(), inlineLimit, fetcher: fetch })
-  return Promise.resolve(handler({ read: () => undefined, registers: { head: "" as Hash, base: "" as Hash, tag: "" as Hash, frame: undefined }, addresses: new Map(), args: { url: "https://example.test/page" }, call: "sha256:0" as Hash }))
+  return Promise.resolve(handler({ read: () => undefined, args: { url: "https://example.test/page" }, call: "sha256:0" as Hash }))
 }
 
 test("a textual page within the ceiling: the fact as json, the page's words as a text part (markup taken off), its own bytes as a descriptor named beside", async () => {

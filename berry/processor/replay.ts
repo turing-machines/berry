@@ -24,10 +24,6 @@ import type { Limits } from "./limits.ts"
  */
 export type Replayed = Readonly<{ record: Hash; context: Context }>
 
-/** THE CHAIN of a computation: from its head back to its genesis along
- * parents[0] — the spine every record leads with — read genesis-first. */
-export const chainOf = (read: BlockReader, head: Hash): readonly Block[] => [...spineOf(read, head)].reverse()
-
 /** THE LINEAGE of a computation: every record it wrote, oldest first —
  * the spine, and where a resume result pairs a closed call, the child's
  * own chain spliced between the call record and the resume (the child

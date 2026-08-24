@@ -79,11 +79,11 @@ test("the genesis names the image: its root is visible in the system text as an 
     const addressIn = (text: string): string | undefined => /\[(#[0-9a-f]{12,64}) data/.exec(text)?.[1]
     const model = scripted((context, turn) => {
       const image = addressIn(context.system) ?? "#000000000000"
-      if (turn === 1) return load({ address: image }) // the tree itself: its entries, children as addresses
-      if (turn === 2) return load({ address: /"steps":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" }) // a name rendered inside the loaded tree
-      if (turn === 3) return load({ address: /"deep":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" })
-      if (turn === 4) return load({ address: /"three\.md":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" })
-      if (turn === 5) return load({ address: "#000000000000" }) // an address the window never showed
+      if (turn === 1) return load({ from: image }) // the tree itself: its entries, children as addresses
+      if (turn === 2) return load({ from: /"steps":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" }) // a name rendered inside the loaded tree
+      if (turn === 3) return load({ from: /"deep":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" })
+      if (turn === 4) return load({ from: /"three\.md":"(#[0-9a-f]{12,64})"/.exec(lastTool(context))?.[1] ?? "#000000000000" })
+      if (turn === 5) return load({ from: "#000000000000" }) // an address the window never showed
       return say("done")
     })
     const processor = createProcessor({ tape, ref: memoryRef(), model, tools: [] })

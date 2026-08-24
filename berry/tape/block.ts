@@ -182,8 +182,10 @@ export const decodeBlock = (id: Hash, bytes: Uint8Array): Block | undefined => {
   }
 }
 
-/** The typed edges content itself names. */
-const blockAddressesOf = (content: Content): readonly Hash[] => {
+/** The blocks a content names — its typed edges, first writing first: the
+ * one reader of the block parts (the closure law's parents, and every
+ * counter of a content's designations, read through here). */
+export const blocksOf = (content: Content): readonly Hash[] => {
   const out: Hash[] = []
   for (const part of content) if (part.kind === "block" && !out.includes(part.block)) out.push(part.block)
   return out
@@ -204,7 +206,7 @@ const referencedAddresses = (body: Body): readonly Hash[] => {
     if (!out.includes(address)) out.push(address)
   }
   const pushContent = (content: Content): void => {
-    for (const address of blockAddressesOf(content)) push(address)
+    for (const address of blocksOf(content)) push(address)
   }
   switch (body.kind) {
     case "input":

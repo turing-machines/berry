@@ -79,7 +79,7 @@ const table = (context: Context): Completion => {
     const all = calls.map((c) => ({ tool: c.tool, args: c.args as never }))
     return all.length === 0 ? { stop: "halt", content } : all.length === 1 ? { stop: "halt", content, call: all[0]! } : { stop: "halt", content, calls: all }
   }
-  const load = (address: string) => ({ tool: "load", args: { address } })
+  const load = (address: string) => ({ tool: "load", args: { from: address } })
   const push = (sym: string, rest: string) => ({ tool: "store", args: { text: `${sym} ${rest}` } })
   const rebase = prev === undefined ? [] : [{ tool: "set", args: { base: prev } }]
   if (m === null) {

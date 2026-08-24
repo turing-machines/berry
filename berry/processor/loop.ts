@@ -143,7 +143,7 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       if (landing === undefined) return registers
       const caller = registersOf(deps.tape.read, landing)
       const resume = deps.tape.append(resultOf(landing, caller.tag, [{ kind: "block", block: registers.head }]))
-      move({ head: resume, base: caller.base, tag: caller.tag, frame: caller.frame })
+      move(commit(caller, resume))
       continue
     }
     for (const [at, call] of calls.entries()) {
@@ -153,14 +153,15 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
       try {
         if (call.tool === CALL) {
           if (calls.length !== 1) throw new ProcessorException("parse_failure", "a closed call stands alone in its step — this call is refused and the other calls of the bundle are answered; call again, alone in its turn")
+          const args = argsOf(call.args)
           // THE FRAME NAMES THE DECLARATION AND CARRIES THE ARGUMENT: `system` is an ADDRESS — the record it names, any record,
           // is the child's declaration, its projection the child's system text (the memory is a graph of records; nothing is
           // copied into the frame, it is named) — and `input`, when given, the argument, the first message of the child's
           // window (compile reads both off this record, the frame); a procedure of arity zero runs on its declaration alone
-          if (declarationOf(deps.tape.read, result.record) === undefined) throw new ProcessorException("parse_failure", `call: system must be an address — the record it names is the child's declaration, its system text: a routine of your image, words you stored, any record you see (${JSON.stringify(argsOf(call.args)["system"] ?? null).slice(0, 40)} is no address)`)
-          if (argsOf(call.args)["input"] !== undefined && operandOf(call.args, "input") === undefined) throw new ProcessorException("parse_failure", "call: input, when given, must be a string — the child's argument, its first message")
+          if (declarationOf(deps.tape.read, result.record) === undefined) throw new ProcessorException("parse_failure", `call: system must be an address — the record it names is the child's declaration, its system text: a routine of your image, words you stored, any record you see (${JSON.stringify(args["system"] ?? null).slice(0, 40)} is no address)`)
+          if (args["input"] !== undefined && operandOf(call.args, "input") === undefined) throw new ProcessorException("parse_failure", "call: input, when given, must be a string — the child's argument, its first message")
           // D17: the child's list is a subset of this step's — narrowing is monotone along the frames
-          const asked = argsOf(call.args)["tools"]
+          const asked = args["tools"]
           if (asked !== undefined) {
             const own = new Set(result.context.tools.map((tool) => tool.name))
             if (!Array.isArray(asked) || !asked.every((name) => typeof name === "string" && own.has(name))) throw new ProcessorException("parse_failure", `call: tools must name a subset of this step's tools — ${[...own].join(", ")}`)
@@ -170,7 +171,6 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // "base": the caller's own base (the child sees the caller's stretch — the classical call), or a visible
           // address (a point of the chain). REQUIRED: a call that does not name its child's window is ambiguous
           // between two forms — refused, as a mute move is (THE MOVE CARRIES ITS STATE)
-          const args = argsOf(call.args)
           const askedBase = operandOf(call.args, "base")
           let childBase: Hash
           if (askedBase === "head") childBase = result.record
@@ -213,12 +213,12 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           if (named === result.record) throw new ProcessorException("parse_failure", "set: base head drops this very turn with the move — and your words with it; cut to a visible record instead: what stands after it, this turn's words among it, is what you keep")
           const before = deps.tape.read(result.record)?.parents[0] as Hash // the head the step compiled under: the stretch is the window, not this turn's own records
           const target = positionOf(deps.tape.read, before, registers.base, named)
-          if (target === undefined) throw new ProcessorException("parse_failure", `set: base ${operandOf(call.args, "base")} has no place on your chain in this window — no message since your base names it; to drop a finished stretch from view, set the base to a message's address (the column it begins with) or to a value a message of this window answered with — the input you are answering stays at the top of your window wherever the base stands`)
+          if (target === undefined) throw new ProcessorException("parse_failure", `set: base ${given} has no place on your chain in this window — no message since your base names it; to drop a finished stretch from view, set the base to a message's address (the column it begins with) or to a value a message of this window answered with — the input you are answering stays at the top of your window wherever the base stands`)
           // THE CURSOR IS A RATCHET (T12, the Lag window: deleted at the left, appended at the right): the base moves forward
           // along the chain only — a record at or before it is no move; what was moved past is read by address, never by
           // moving back. The input the run answers stands visible wherever the base is (compile: the argument), so it is a
           // lawful operand of load and citation, and a refused target here
-          if (target === registers.base || !onSpine(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set: base ${operandOf(call.args, "base")} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
+          if (target === registers.base || !onSpine(deps.tape.read, target, registers.base)) throw new ProcessorException("parse_failure", `set: base ${given} is at or before your base — the base moves forward only; to see what you moved past, load it by address`)
           // THE MOVE CARRIES ITS STATE: between steps the executor holds nothing (E3) — what survives a move is what
           // stands after the target, and the moving turn's own words stand after it (the turn is at the head): they are
           // the one carry; a move without words is the empty turn of the cursor — refused as the empty turn is
@@ -251,18 +251,12 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
           // chain's, backward; the projection turns it to reading order — compile.ts stretchOf)
           const args = argsOf(call.args)
           const from = addressArg(call, "from", result.context.addresses)
-          if (args["to"] === undefined) {
-            const target = valueOf(deps.tape.read, from)
-            move(commit(registers, pair([{ kind: "block", block: target }])))
-            continue
-          }
-          if (args["offset"] !== undefined) throw new ProcessorException("parse_failure", "load: offset continues one record's value, to closes a range of the chain — give one or the other")
-          const to = addressArg(call, "to", result.context.addresses)
+          if (args["to"] !== undefined && args["offset"] !== undefined) throw new ProcessorException("parse_failure", "load: offset continues one record's value, to closes a range of the chain — give one or the other")
+          const to = args["to"] === undefined ? undefined : addressArg(call, "to", result.context.addresses)
           // a range of ONE record reads as that record — the single load's own path (a pair resolves to its value); a
           // live model asked {from: X, to: X} and got a bare pointer line where the single load would have shown the words
-          if (to === from) {
-            const target = valueOf(deps.tape.read, from)
-            move(commit(registers, pair([{ kind: "block", block: target }])))
+          if (to === undefined || to === from) {
+            move(commit(registers, pair([{ kind: "block", block: valueOf(deps.tape.read, from) }])))
             continue
           }
           if (!onSpine(deps.tape.read, to, from)) throw new ProcessorException("parse_failure", `load: from ${operandOf(call.args, "from")} does not stand behind to ${operandOf(call.args, "to")} on one chain — a range's ends are records of one chain (the column a message begins with), from the older end, to the newer`)
@@ -287,11 +281,8 @@ export const run = async (deps: Deps, start: Registers, options: RunOptions): Pr
         if (handler === undefined) throw new ProcessorException("stuck", `${call.tool} is declared but no handler answers it`)
         const outcome = await handler({
           read: deps.tape.read,
-          registers,
-          addresses: result.context.addresses,
           args: call.args,
           call: result.record,
-          ...(at === 0 ? {} : { at }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         })
         for (const draft of outcome.appends ?? []) deps.tape.append(draft) // the handler's records stand before the pair that names them

@@ -31,6 +31,16 @@ export type Address = string
  * back to the full digest. */
 export const addressOf = (hash: Hash): Address => `#${digestOf(hash).slice(0, 12)}`
 
+/** The clash fallback: the full digest as an address. */
+const fullAddressOf = (hash: Hash): Address => `#${digestOf(hash)}`
+
+/** Whether a written address names this hash — the short spelling or the
+ * full (the table writes the full form on a prefix clash, and the executor
+ * copies what the window spells): the ONE matcher every resolver of a
+ * recorded operand reads through (restore's child registers, compile's
+ * declaration) — a second spelling of the notation does not exist. */
+export const isAddressOf = (address: string, hash: Hash): boolean => address === addressOf(hash) || address === fullAddressOf(hash)
+
 export const isAddress = (text: unknown): text is Address => typeof text === "string" && /^#[0-9a-f]{12}(?:[0-9a-f]{52})?$/.test(text)
 
 /** Every address-shaped token a text shows, in order of writing — the one
@@ -47,7 +57,7 @@ export const addressesOf = (names: Iterable<Hash>): Addresses => {
     const short = addressOf(name)
     const standing = table.get(short)
     if (standing === undefined) table.set(short, name)
-    else if (standing !== name) table.set(`#${digestOf(name)}`, name) // a prefix clash: the full digest
+    else if (standing !== name) table.set(fullAddressOf(name), name) // a prefix clash: the full digest
   }
   return table
 }
@@ -55,7 +65,7 @@ export const addressesOf = (names: Iterable<Hash>): Addresses => {
 /** The one-line stand-in of a block in the window — its address (as the
  * table spells it), its kind, and its size; the executor may load it by
  * the address. */
-export const collapse = (block: Block, address: Address = addressOf(block.id)): string => {
+export const collapse = (block: Block, address: Address): string => {
   const content = contentOfBody(block.body)
   const size = content.reduce((n, part) => n + (part.kind === "text" ? part.text.length : part.kind === "json" ? JSON.stringify(part.value).length : 0), 0)
   return `[${address} ${block.body.kind}${block.body.kind === "bytes" ? ` ${block.body.mediaType} ${block.body.size}b` : size > 0 ? ` ${size}ch` : ""}]`

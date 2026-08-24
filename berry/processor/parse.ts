@@ -58,14 +58,16 @@ const guessed = (token: string): ProcessorException =>
 
 /** THE ADDRESSES WRITTEN IN A TEXT — the one scanner of the executor's
  * writing: each that the table names is a designation, in order of first
- * writing; one the window merely shows is a copy (prose); one the window
- * shows nowhere refuses the turn. */
-export const designatedIn = (text: string, addresses: Addresses, shown: ReadonlySet<Address>): readonly Hash[] => {
+ * writing; one the window merely shows is a copy (prose). With `shown`
+ * the text is handed to the machine (an operand, a note) — the copy law
+ * holds and a token the window shows nowhere refuses the turn; without it
+ * the text is speech, and any unnamed token is prose, never refused. */
+export const designatedIn = (text: string, addresses: Addresses, shown?: ReadonlySet<Address>): readonly Hash[] => {
   const out: Hash[] = []
   for (const token of addressTokensOf(text)) {
     const hash = addresses.get(token)
     if (hash === undefined) {
-      if (!shown.has(token)) throw guessed(token)
+      if (shown !== undefined && !shown.has(token)) throw guessed(token)
       continue
     }
     if (!out.includes(hash)) out.push(hash)
@@ -90,14 +92,11 @@ const refsOf = (value: Json, addresses: Addresses, shown: ReadonlySet<Address>, 
   else if (isJsonRecord(value)) for (const held of Object.values(value)) refsOf(held, addresses, shown, out)
 }
 
-/** The designations in the words: every visible name written there, in order; any other token is prose — speech is never refused. */
+/** The designations in the words: every visible name written there, in order — the one scanner, in speech mode. */
 export const writtenRefsOf = (content: Content, addresses: Addresses, out: Hash[]): void => {
   for (const part of content) {
     if (part.kind !== "text") continue
-    for (const token of addressTokensOf(part.text)) {
-      const hash = addresses.get(token)
-      if (hash !== undefined && !out.includes(hash)) out.push(hash)
-    }
+    for (const hash of designatedIn(part.text, addresses)) if (!out.includes(hash)) out.push(hash)
   }
 }
 

@@ -1,14 +1,14 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { digestOf, isJsonRecord, textOfBytes } from "../tape/hash.ts"
+import { isJsonRecord, textOfBytes } from "../tape/hash.ts"
 import type { Block, Body, Content } from "../tape/block.ts"
-import { callsOf, contentOfBody, recordOfContent } from "../tape/block.ts"
+import { blocksOf, callsOf, contentOfBody, recordOfContent } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { BlobStore } from "../tape/blob-store.ts"
 import { concatBytes, payloadOf } from "../tape/blob-store.ts"
 import type { Registers } from "./registers.ts"
 import { namesOf, spineOf } from "./registers.ts"
 import type { Address, Addresses } from "./address.ts"
-import { collapse, addressOf, addressesOf, addressTokensOf, isAddress } from "./address.ts"
+import { collapse, addressOf, addressesOf, addressTokensOf, isAddressOf } from "./address.ts"
 import type { ToolDefinition } from "./tools.ts"
 import { CALL, LOAD, frameCallOf, operandOf } from "./tools.ts"
 import type { Limits } from "./limits.ts"
@@ -110,6 +110,11 @@ export const isTextual = (mediaType: string): boolean => /^text\/|json|xml|javas
  * `has` tells a visible name from a string that merely looks like one. */
 type Spell = ((hash: Hash) => Address) & Readonly<{ has: (hash: Hash) => boolean }>
 
+/** The wire's pairing id — the output record's address and the slot, one
+ * composer: tool_use and tool_result spell it identically or the wire
+ * unpairs them. */
+const useIdOf = (record: Address, at: number): string => `${record}:${at}`
+
 /** A json with every visible name — wherever it stands, a value or a key —
  * spelled as the table writes it: the window shows no raw address. */
 const spelledJson = (value: Json, spell: Spell): Json => {
@@ -190,7 +195,7 @@ const expandedOf = (block: Block, read: BlockReader): Readonly<{ tool: string; n
   const use = call?.body.kind === "output" ? callsOf(call.body.completion)[body.at ?? 0] : undefined
   if (use === undefined || (use.tool !== LOAD && use.tool !== CALL)) return undefined
   if (recordOfContent(body.content)?.["error"] !== undefined) return undefined
-  const targets = body.content.flatMap((part) => (part.kind === "block" ? [read(part.block)] : [])).filter((held): held is Block => held !== undefined)
+  const targets = blocksOf(body.content).flatMap((name) => read(name) ?? [])
   const named = targets[0]
   // a range's pair names both ends — [from, to]; a single load's pair names its one record
   return named === undefined ? undefined : { tool: use.tool, named, ...(targets.length > 1 ? { upTo: targets[1] } : {}), args: use.args }
@@ -235,44 +240,42 @@ const messageOf = (block: Block, store: Store, limits: Limits, spell: Spell): Me
   const body = block.body
   if (body.kind === "input") {
     // an input's attachments — the descriptors it names as block parts — are named beside its words for the oracle's adapter
-    const attached = body.content.flatMap((part) => (part.kind === "block" ? [read(part.block)] : [])).filter((held): held is Block => held !== undefined)
+    const attached = blocksOf(body.content).flatMap((name) => read(name) ?? [])
     return { role: "user", blocks: [{ type: "text", text: headed(block, textOf(body.content, read, spell), limits, spell) }, ...payloadsOf(attached, store)] }
   }
   if (body.kind === "output") {
     // the record's block parts are the names its words and calls designated — provenance edges (record.ts), already
     // written where they were designated; rendering them again would teach the executor to copy collapsed lines
     const text = textOf(body.completion.content.filter((part) => part.kind !== "block"), read, spell)
-    const uses = callsOf(body.completion).map((call, at): MessageBlock => ({ type: "tool_use", id: `${spell(block.id)}:${at}`, name: call.tool, input: call.args }))
+    const uses = callsOf(body.completion).map((call, at): MessageBlock => ({ type: "tool_use", id: useIdOf(spell(block.id), at), name: call.tool, input: call.args }))
     return { role: "assistant", blocks: [{ type: "text", text: headed(block, text, limits, spell) }, ...uses] }
   }
   if (body.kind === "result") {
-    const record = recordOfContent(body.content)
-    const error = record?.["error"]
+    const error = recordOfContent(body.content)?.["error"]
     const expanded = expandedOf(block, read)
     let content: string
+    let payloads: readonly MessageBlock[] = []
     if (expanded?.tool === LOAD && expanded.upTo !== undefined) {
       // a range's answer: the stretch itself, oldest first — stretchOf above
       content = `[${spell(block.id)}] ${stretchOf(expanded.named, expanded.upTo, store, limits, spell)}`
-      return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: `${spell(body.call)}:${body.at ?? 0}`, content, ...(error === undefined ? {} : { is_error: true }) }] }
-    }
-    if (expanded?.tool === LOAD) {
+    } else if (expanded?.tool === LOAD) {
       // a load's answer: the named block's readable text, the slice the call asked for; a binary payload's statement stands whole.
       // THE PROJECTION SHOWS THE CHILDREN'S NAMES (Miller): the record's parents its words do not already name — the previous
       // record, its tag, its base, its frame — follow as `parents:` so the chain behind a loaded record is one load away
       const { named } = expanded
       const from = offsetOf(expanded.args)
       const stated = named.body.kind === "bytes" && !isTextual(named.body.mediaType)
-      const inWords = new Set(contentOfBody(named.body).flatMap((part) => (part.kind === "block" ? [part.block] : [])))
+      const inWords = new Set(blocksOf(contentOfBody(named.body)))
       const links = named.parents.filter((parent) => !inWords.has(parent) && read(parent) !== undefined)
       content = `[${spell(block.id)}] ${stated ? readableOf(named, store, spell) : zipperOf(readableOf(named, store, spell), spell(named.id), from, limits)}${links.length === 0 ? "" : `\nparents: ${links.map(spell).join(" ")}`}`
-      return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: `${spell(body.call)}:${body.at ?? 0}`, content, ...(error === undefined ? {} : { is_error: true }) }, ...payloadsOf([named], store)] }
+      payloads = payloadsOf([named], store)
     } else if (expanded?.tool === CALL) {
       // a closed call's result: the child's terminal record expands one level — the value, not a pointer to it
       content = headed(block, textOf(contentOfBody(expanded.named.body), read, spell), limits, spell)
     } else {
       content = headed(block, textOf(body.content, read, spell), limits, spell)
     }
-    return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: `${spell(body.call)}:${body.at ?? 0}`, content, ...(error === undefined ? {} : { is_error: true }) }] }
+    return { role: "tool", blocks: [{ type: "tool_result", tool_use_id: useIdOf(spell(body.call), body.at ?? 0), content, ...(error === undefined ? {} : { is_error: true }) }, ...payloads] }
   }
   return undefined // data, bytes, unknown kinds: reachable by address, never a message
 }
@@ -289,8 +292,8 @@ export const valueOf = (read: BlockReader, name: Hash): Hash => {
   const block = read(name)
   if (block?.body.kind !== "result") return name
   const parts = block.body.content
-  const named = parts.filter((part) => part.kind === "block")
-  return named.length === 1 && named[0]?.kind === "block" && parts.every((part) => part.kind !== "text") ? named[0].block : name
+  const named = blocksOf(parts)
+  return named.length === 1 && parts.every((part) => part.kind !== "text") ? (named[0] as Hash) : name
 }
 
 /** THE DECLARATION of a closed call: the record its call record's `system`
@@ -303,8 +306,7 @@ export const valueOf = (read: BlockReader, name: Hash): Hash => {
 export const declarationOf = (read: BlockReader, frame: Hash): Block | undefined => {
   const call = frameCallOf(read, frame)
   const asked = call === undefined ? undefined : operandOf(call.args, "system")
-  if (asked === undefined || !isAddress(asked)) return undefined
-  const named = read(frame)?.parents.find((parent) => addressOf(parent) === asked || `#${digestOf(parent)}` === asked)
+  const named = asked === undefined ? undefined : read(frame)?.parents.find((parent) => isAddressOf(asked, parent))
   return named === undefined ? undefined : read(valueOf(read, named))
 }
 

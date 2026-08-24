@@ -15,7 +15,7 @@ const rig = (inlineLimit = 10_000) => {
   const bytes = new MemoryBlobStore()
   const handler = shellRun({ bytes, inlineLimit, cwd: "/tmp", defaultTimeoutMs: 5_000 })
   const call = (args: Record<string, unknown>, signal?: AbortSignal) =>
-    Promise.resolve(handler({ read: () => undefined, registers: { head: "" as Hash, base: "" as Hash, tag: "" as Hash, frame: undefined }, addresses: new Map(), args, call: "sha256:0" as Hash, ...(signal === undefined ? {} : { signal }) }))
+    Promise.resolve(handler({ read: () => undefined, args, call: "sha256:0" as Hash, ...(signal === undefined ? {} : { signal }) }))
   return { bytes, call }
 }
 

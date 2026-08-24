@@ -4,7 +4,6 @@ import type { Call, Content, Draft, ToolName } from "../tape/block.ts"
 import { callsOf, contentOfBody, draftOf } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
 import type { Registers } from "./registers.ts"
-import type { Addresses } from "./address.ts"
 
 /**
  * The step's tool definitions are its PERMISSIONS (D17, P§4.8): there is
@@ -33,19 +32,15 @@ export const SET_REGISTERS = ["base"] as const
 /**
  * THE HANDLER ABI — how a tool outside the processor answers a call. A
  * handler READS and RETURNS; the loop appends (W: the step is the one
- * writer of the chain). It is handed the read port, the registers, the
- * visible set (the addresses the model may designate — an operand naming a
- * record resolves here and nowhere else), its trap frame — the operands,
- * the call record's address, the bundle slot it answers — and the run's
- * lifetime signal, so the operator's cut ends a running handler.
+ * writer of the chain). It is handed the read port, the operands, the
+ * call record's address — and the run's lifetime signal, so the
+ * operator's cut ends a running handler. Nothing more: a field enters
+ * this ABI the day a handler reads it, not before.
  */
 export type HandlerContext = Readonly<{
   read: BlockReader
-  registers: Registers
-  addresses: Addresses
   args: Json
   call: Hash
-  at?: number
   signal?: AbortSignal
 }>
 
@@ -76,14 +71,15 @@ const isDefinition = (value: Json): value is ToolDefinition & Json =>
 
 /** The list a computation was born holding: the tag block's roles name the declarations record; its json carries the
  * definitions. A tag that names none — the bare processor of a test, a genesis composed without the role — declares nothing
- * but what the step's caller hands in. */
+ * but what the step's caller hands in. One reader of the role, applied twice: the tag's json names the record, the
+ * record's json holds the list. */
 export const toolsOf = (read: BlockReader, tag: Hash): readonly ToolDefinition[] => {
-  const genesis = read(tag)
-  const roles = genesis === undefined ? undefined : contentOfBody(genesis.body).find((part) => part.kind === "json")
-  const named = roles?.kind === "json" && isJsonRecord(roles.value) ? roles.value[DECLARATIONS] : undefined
-  const record = isHash(named) ? read(named) : undefined
-  const held = record === undefined ? undefined : contentOfBody(record.body).find((part) => part.kind === "json")
-  const list = held?.kind === "json" && isJsonRecord(held.value) ? held.value[DECLARATIONS] : undefined
+  const said = (at: Json | undefined): Json | undefined => {
+    const block = isHash(at) ? read(at) : undefined
+    const json = block === undefined ? undefined : contentOfBody(block.body).find((part) => part.kind === "json")
+    return json?.kind === "json" && isJsonRecord(json.value) ? json.value[DECLARATIONS] : undefined
+  }
+  const list = said(said(tag))
   return Array.isArray(list) ? list.filter(isDefinition) : []
 }
 

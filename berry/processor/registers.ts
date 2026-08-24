@@ -1,8 +1,8 @@
 import type { Hash, Json } from "../tape/hash.ts"
-import { digestOf } from "../tape/hash.ts"
 import type { Block, Content } from "../tape/block.ts"
-import { callsOf, contentOfBody } from "../tape/block.ts"
+import { blocksOf, callsOf, contentOfBody } from "../tape/block.ts"
 import type { BlockReader } from "../tape/closure.ts"
+import { isAddressOf } from "./address.ts"
 import { SET, frameCallOf, operandOf } from "./tools.ts"
 
 /**
@@ -106,15 +106,14 @@ export const positionOf = (read: BlockReader, head: Hash, until: Hash, name: Has
  * the store.
  */
 export const registersOf = (read: BlockReader, head: Hash): Registers => {
-  const after: Hash[] = [] // the results between the head and the last output, newest first
+  const after: Block[] = [] // the results between the head and the last output, newest first
   let tag: Hash | undefined // the computation's tag, read off the first record met — an input before any output names it
   for (const block of spineOf(read, head)) {
     if (block.body.kind === "output") {
       let base = block.body.base
       // replay the results after the output: a `set` result moves the base
-      for (const id of after.reverse()) {
-        const result = read(id)
-        if (result === undefined || result.body.kind !== "result") continue
+      for (const result of after.reverse()) {
+        if (result.body.kind !== "result") continue
         const call = read(result.body.call)
         if (call === undefined || call.body.kind !== "output") continue
         const use = callsOf(call.body.completion)[result.body.at ?? 0]
@@ -126,7 +125,7 @@ export const registersOf = (read: BlockReader, head: Hash): Registers => {
     }
     if (block.body.kind === "result" || block.body.kind === "input") {
       tag ??= block.body.tag
-      after.push(block.id)
+      after.push(block)
     }
   }
   // no output yet: the computation stands at its genesis — the tag block is base and tag (a head that is the genesis itself names itself)
@@ -136,7 +135,7 @@ export const registersOf = (read: BlockReader, head: Hash): Registers => {
 /** The base a `set` result wrote, read off the call's operand and the pair's block: the POSITION of the named block. */
 const setOf = (read: BlockReader, call: Block, args: Json, content: Content): Hash | undefined => {
   if (call.body.kind !== "output") return undefined
-  const named = operandOf(args, "base") === undefined ? undefined : content.flatMap((part) => (part.kind === "block" ? [part.block] : []))[0]
+  const named = operandOf(args, "base") === undefined ? undefined : blocksOf(content)[0]
   // the position as the loop computed it — under the head the step compiled under (the call record's parents[0]) and the
   // base the record carries
   return named === undefined ? undefined : positionOf(read, call.parents[0] as Hash, call.body.base, named)
@@ -163,8 +162,9 @@ export const childRegistersOf = (read: BlockReader, call: Hash): Registers => {
   let base = call
   if (asked === "base") base = caller.base
   else if (asked !== undefined && asked !== "head") {
-    const named = read(call)?.parents.find((parent) => `#${digestOf(parent).slice(0, 12)}` === asked || parent === asked)
-    const position = named === undefined ? undefined : positionOf(read, read(call)?.parents[0] as Hash, caller.base, named)
+    const record = read(call)
+    const named = record?.parents.find((parent) => isAddressOf(asked, parent))
+    const position = named === undefined ? undefined : positionOf(read, record?.parents[0] as Hash, caller.base, named)
     if (position !== undefined) base = position
   }
   return { head: call, base, tag: caller.tag, frame: call }
