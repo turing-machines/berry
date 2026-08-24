@@ -20,8 +20,7 @@ import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
-import { recordOf } from "./record.ts"
-import { color, font, layout } from "./theme.ts"
+import { color, layout } from "./theme.ts"
 
 /** The air between the last message and the floating composer. */
 const TAIL_GAP = 64
@@ -86,18 +85,6 @@ export const ChatPane = ({
   // one opener: the wide client's dock, else the pane's own lightbox
   const open = onDock ?? ((entries: readonly AttachmentEntry[], index: number) => setViewing({ entries, index }))
   const frameRow = machine.page?.frames.find((held) => (held.frame ?? "base") === frame)
-  const call = useMemo(() => {
-    if (frame === "base") return undefined
-    const block = machine.page?.trace.find((held) => held.id === frame)
-    const body = block?.body
-    if (body === undefined || body.kind !== "output") return undefined
-    const use = body.completion.calls?.find((held) => held.tool === "call") ?? (body.completion.call?.tool === "call" ? body.completion.call : undefined)
-    if (use === undefined) return undefined
-    const args = recordOf(use.args)
-    if (args === undefined) return undefined
-    const input = args["input"]
-    return input === undefined ? undefined : typeof input === "string" ? input : JSON.stringify(input, null, 1)
-  }, [frame, machine.page])
   const [systemTitle, setSystemTitle] = useState<string>()
   useEffect(() => {
     setSystemTitle(undefined)
@@ -184,7 +171,6 @@ export const ChatPane = ({
                   </>
                 )}
               </Text>
-              {call === undefined ? null : <Text style={styles.argument}>{call}</Text>}
             </View>
           )}
           {machine.page === undefined ? (
@@ -294,7 +280,6 @@ const styles = StyleSheet.create({
   contextLine: { fontSize: 12, color: color.inkSecondary },
   contextState: { fontSize: 11, fontWeight: "600", color: color.inkSection, textTransform: "uppercase", letterSpacing: 0.5 },
   contextValue: { fontSize: 12, color: color.inkSecondary },
-  argument: { fontSize: 12, fontFamily: font.mono, color: color.inkSecondary, lineHeight: 17 },
   empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
   emptyText: { color: color.inkMuted, fontSize: 14 },
   jumpHost: { position: "absolute", left: 0, right: 0, alignItems: "center", pointerEvents: "box-none" },

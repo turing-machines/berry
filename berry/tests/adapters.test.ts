@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { ChatWire } from "../adapters/chat-wire.ts"
 import { Computer } from "../adapters/computer.ts"
 import { Shell } from "../adapters/shell.ts"
-import { Web } from "../adapters/web-fetch.ts"
+import { WebFetch } from "../adapters/web-fetch.ts"
 import { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/compile.ts"
@@ -52,6 +52,15 @@ test("ChatWire folds split text and split call arguments once", async () => {
   assert.deepEqual(ChatWire.completion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "hello world" }], call: { tool: "store", args: { text: "x" } } })
 })
 
+test("ChatWire removes a model's placeholder imitation of the address column", async () => {
+  async function* chunks() {
+    yield { choices: [{ delta: { content: "[#" } }] }
+    yield { choices: [{ delta: { content: "…] actual words" }, finish_reason: "stop" }] }
+  }
+  const folded = await ChatWire.fold(chunks())
+  assert.deepEqual(ChatWire.completion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "actual words" }] })
+})
+
 test("Computer starts in its root, refuses a cwd escape, and bounds child lifetime", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "berry-computer-"))
   t.after(() => rmSync(root, { recursive: true }))
@@ -66,18 +75,23 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   await assert.rejects(sleeping, /aborted/)
 })
 
-test("Web returns short text inline and stores binary as a payload", async () => {
+test("WebFetch returns short text inline, stores binary, and never admits an HTTP fault body", async () => {
   const memory = Memory.volatile()
   const fetcher = async (input: string | URL | Request): Promise<Response> => {
     const url = String(input)
     return url.endsWith("text")
       ? new Response("hello", { status: 200, headers: { "content-type": "text/plain" } })
+      : url.endsWith("fault")
+        ? new Response("challenge page must not enter memory", { status: 403, headers: { "content-type": "text/html", "content-length": "36" } })
       : new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "application/octet-stream" } })
   }
-  const web = new Web({ memory, fetch: fetcher as typeof fetch })
+  const web = new WebFetch({ memory, fetch: fetcher as typeof fetch })
+  assert.equal(web.definition.name, "web_fetch")
   const inline = await web.invoke({ url: "https://example.test/text" })
   assert.equal(inline[1]?.kind, "text")
   const stored = await web.invoke({ url: "https://example.test/binary" })
   const reference = stored.find((part) => part.kind === "block")
   assert.ok(reference?.kind === "block" && memory.read(reference.block)?.body.kind === "bytes")
+  const fault = await web.invoke({ url: "https://example.test/fault" })
+  assert.deepEqual(fault, [{ kind: "json", value: { ok: false, status: 403, url: "https://example.test/fault", mediaType: "text/html", size: 36 } }])
 })

@@ -124,8 +124,8 @@ export class Machine {
       const result = await processor.step(signal)
       steps += 1
       this.#commit(result.head)
-      if (result.request !== undefined) {
-        await this.#tools.service(processor, result.request, signal)
+      if (result.requests !== undefined) {
+        await this.#tools.service(processor, result.requests, signal)
         this.#commit(processor.snapshot())
       }
       if (result.halted) return { head: processor.snapshot(), halted: true, steps }

@@ -29,6 +29,9 @@ export type FeedItem =
       context: string
       side: "user" | "assistant"
       segments: readonly BubbleSegment[]
+      /** A call's input is the user message at the child's entry seam.
+       * It is projected from the call record, not another memory record. */
+      seam?: "argument"
       pending?: boolean
       warn?: string
       /** Another machine's word: the name its leading { peer } writes —
@@ -156,14 +159,19 @@ const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>): 
   return out
 }
 
-/** The refusal a result leads with: a world tool's `{ fault }` or the
- * processor's trap-record `{ error }` — one reading, the card turns bad. */
+/** One result grammar: `ok: false` is the executable refusal bit. Its
+ * nested code labels a current fault; old immutable records may carry a
+ * leading string `error` or `fault` and remain readable. */
 const faultOf = (content: WireContent): string | undefined => {
   for (const part of content) {
     if (part.kind !== "json") continue
     const record = recordOf(part.value)
-    const code = record?.["fault"] ?? record?.["error"]
-    if (typeof code === "string") return code
+    if (record === undefined) continue
+    const error = record["error"]
+    const code = recordOf(error)?.["code"]
+    if (record["ok"] === false) return typeof code === "string" ? code : typeof error === "string" ? error : "error"
+    const legacy = record["fault"] ?? error
+    if (typeof legacy === "string") return legacy
   }
   return undefined
 }
@@ -252,6 +260,25 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           }
           cards.set(card.id, card)
           out.push(card)
+          // THE ENTRY SEAM: the closed call is both the caller's frame
+          // handle and the owner of the child's first user message. The
+          // model reads `input` as that message (§7), so every glass
+          // projection draws it through the same bubble grammar as any
+          // other user input — never as frame-header chrome.
+          if (held.tool === "call") {
+            const input = recordOf(held.args)?.["input"]
+            if (input !== undefined) {
+              const text = typeof input === "string" ? input : proseOfJson(input)
+              out.push({
+                kind: "bubble",
+                id: `${block.id}#${at}-argument`,
+                context: block.id,
+                side: "user",
+                segments: [{ kind: "text", text }],
+                seam: "argument",
+              })
+            }
+          }
         })
       } else if (completion.stop === "halt") {
         if (segments.length > 0) out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments })
@@ -276,6 +303,19 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         out.push({ kind: "card", id: block.id, context, title: fault ?? "result", body: answer, tone: fault === undefined ? "ok" : "bad" })
       }
     }
+  }
+  // PENDING IS LIVE STATE, not the absence of a result forever. An
+  // outside bundle can be open only at the trace tail (the tail is its
+  // output or one of its ordered results). Once a later output stands,
+  // an unanswered historical slot is a broken terminal, never activity.
+  // A call card is different: its child stretch stands between request
+  // and return and the frame stack owns that state.
+  const tail = page.trace.at(-1)
+  const open = tail?.body.kind === "output" ? tail.id : tail?.body.kind === "result" ? tail.body.call : undefined
+  for (const card of cards.values()) {
+    if (card.tone !== "pending" || card.enter !== undefined || card.id.startsWith(`${open ?? ""}#`)) continue
+    card.tone = "bad"
+    card.body = card.body === "" ? "missing result" : `${card.body}\n→ missing result`
   }
   // the document's breaks: an answer that follows an answer of the same frame with nothing between (no word of the
   // world, no card) takes a dinkus before it — read per frame, so a fold never inherits another frame's break
@@ -307,7 +347,9 @@ export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: re
     if (item.context !== key) return []
     if (item.kind !== "card" || item.enter === undefined) return [item]
     const child = item.enter.key
-    const count = feed.filter((held) => held.context === child).length
+    // The entry argument is a message in the child's context, but its
+    // memory record is the call already represented by this handle.
+    const count = feed.filter((held) => held.context === child && !(held.kind === "bubble" && held.seam === "argument")).length
     const row = frames.find((held) => held.frame === child)
     const running = row?.state === "current" && busy
     const summary = [`${count} record${count === 1 ? "" : "s"}`, ...(row === undefined ? [] : [row.state])].join(" · ")

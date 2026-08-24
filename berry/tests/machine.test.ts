@@ -23,6 +23,27 @@ class Echo implements Tool {
   }
 }
 
+class ParallelProbe implements Tool {
+  readonly definition: ToolDefinition
+  readonly #arrivals: string[]
+  readonly #barrier: Promise<void>
+  readonly #open: () => void
+
+  constructor(name: string, arrivals: string[], barrier: Promise<void>, open: () => void) {
+    this.definition = { name, description: `Return ${name}.`, parameters: { type: "object" } }
+    this.#arrivals = arrivals
+    this.#barrier = barrier
+    this.#open = open
+  }
+
+  async invoke(): Promise<Content> {
+    this.#arrivals.push(this.definition.name)
+    if (this.#arrivals.length === 2) this.#open()
+    await this.#barrier
+    return [{ kind: "json", value: { ok: true, name: this.definition.name } }]
+  }
+}
+
 class IgnoringModel implements Model {
   readonly entered: Promise<void>
   #enter: (() => void) | undefined
@@ -95,6 +116,83 @@ test("an external tool request consumes one model step", async () => {
   assert.equal(result.halted, true)
   assert.equal(memory.read(result.head)?.body.kind, "output")
   assert.equal(model.contexts.length, 2)
+})
+
+test("outside tools in one bundle run concurrently and commit by slot", { timeout: 1_000 }, async () => {
+  const arrivals: string[] = []
+  let open = (): void => undefined
+  const barrier = new Promise<void>((resolve) => { open = resolve })
+  const tools = new Tools([
+    new ParallelProbe("one", arrivals, barrier, open),
+    new ParallelProbe("two", arrivals, barrier, open),
+  ])
+  const model = new ScriptedModel([
+    ScriptedModel.bundle({ tool: "one", args: {} }, { tool: "two", args: {} }),
+    ScriptedModel.say("done"),
+  ])
+  const memory = Memory.volatile()
+  const machine = new Machine({ memory, model, tools, root: new VolatileRoot() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+
+  const result = await machine.run(2)
+
+  assert.equal(result.halted, true)
+  assert.deepEqual(arrivals.sort(), ["one", "two"])
+  const answered = model.contexts[1]?.messages.filter((message) => message.role === "tool") ?? []
+  assert.deepEqual(answered.map((message) => message.blocks.find((block) => block.type === "tool_result")?.tool_use_id.endsWith(":1") === true ? 1 : 0), [0, 1])
+  const firstAnswer = answered[0]?.blocks.find((block) => block.type === "tool_result")
+  const secondAnswer = answered[1]?.blocks.find((block) => block.type === "tool_result")
+  assert.ok(firstAnswer?.type === "tool_result" && secondAnswer?.type === "tool_result")
+  assert.match(firstAnswer.content, /"name":"one"/)
+  assert.match(secondAnswer.content, /"name":"two"/)
+})
+
+test("one bundle may mix a language instruction with an outside tool", async () => {
+  const model = new ScriptedModel([
+    ScriptedModel.bundle({ tool: "store", args: { text: "kept" } }, { tool: "echo", args: { value: 7 } }),
+    ScriptedModel.say("done"),
+  ])
+  const memory = Memory.volatile()
+  const machine = new Machine({ memory, model, tools: new Tools([new Echo()]), root: new VolatileRoot() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+
+  await machine.run(2)
+
+  const answered = model.contexts[1]?.messages.filter((message) => message.role === "tool") ?? []
+  assert.equal(answered.length, 2)
+  const stored = answered[0]?.blocks.find((block) => block.type === "tool_result")
+  assert.ok(stored?.type === "tool_result")
+  assert.match(stored.content, /stored #[0-9a-f]{12}/)
+  assert.doesNotMatch(stored.content, /kept/)
+  const echoed = answered[1]?.blocks.find((block) => block.type === "tool_result")
+  assert.ok(echoed?.type === "tool_result")
+  assert.match(echoed.content, /"value":7/)
+})
+
+test("a recorded bundle has one terminal per slot — one invalid operand cannot erase a sibling", async () => {
+  const model = new ScriptedModel([
+    ScriptedModel.bundle(
+      { tool: "store", args: { text: "kept" } },
+      { tool: "store", args: { text: "guessed #aaaaaaaaaaaa" } },
+    ),
+    ScriptedModel.say("done"),
+  ])
+  const memory = Memory.volatile()
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+
+  const result = await machine.run(2)
+
+  assert.equal(result.halted, true)
+  const answered = model.contexts[1]?.messages.filter((message) => message.role === "tool") ?? []
+  assert.equal(answered.length, 2)
+  const first = answered[0]?.blocks.find((block) => block.type === "tool_result")
+  const second = answered[1]?.blocks.find((block) => block.type === "tool_result")
+  assert.ok(first?.type === "tool_result" && second?.type === "tool_result")
+  assert.equal(first.tool_use_id.endsWith(":0"), true)
+  assert.match(first.content, /stored #[0-9a-f]{12}/)
+  assert.equal(second.tool_use_id.endsWith(":1"), true)
+  assert.match(second.content, /address_not_found/)
 })
 
 test("a durable root restores the entire register file without hidden state", async () => {

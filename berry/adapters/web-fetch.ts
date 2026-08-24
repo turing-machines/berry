@@ -6,7 +6,7 @@ import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
 import type { Tool } from "../world/tool.ts"
 
-export type WebOptions = Readonly<{
+export type WebFetchOptions = Readonly<{
   memory: Memory
   fetch?: typeof globalThis.fetch
   timeoutMs?: number
@@ -14,9 +14,9 @@ export type WebOptions = Readonly<{
   maxBytes?: number
 }>
 
-export class Web implements Tool {
+export class WebFetch implements Tool {
   readonly definition: ToolDefinition = {
-    name: "web",
+    name: "web_fetch",
     description: "Fetch an HTTP resource.",
     parameters: {
       type: "object",
@@ -32,7 +32,7 @@ export class Web implements Tool {
   readonly #maximum: number
   readonly #json = new CanonicalCodec()
 
-  constructor(options: WebOptions) {
+  constructor(options: WebFetchOptions) {
     this.#memory = options.memory
     this.#fetch = options.fetch ?? globalThis.fetch
     this.#timeout = options.timeoutMs ?? 30_000
@@ -44,15 +44,31 @@ export class Web implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
-    if (!this.#json.isRecord(args) || typeof args["url"] !== "string") throw new Error("web.url must be a string")
-    if (Object.keys(args).some((key) => !["url", "method"].includes(key))) throw new Error("web has an unknown argument")
+    if (!this.#json.isRecord(args) || typeof args["url"] !== "string") throw new Error("web_fetch.url must be a string")
+    if (Object.keys(args).some((key) => !["url", "method"].includes(key))) throw new Error("web_fetch has an unknown argument")
     const url = new URL(args["url"])
-    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("web only permits HTTP(S)")
+    if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("web_fetch only permits HTTP(S)")
     const method = args["method"] ?? "GET"
-    if (method !== "GET" && method !== "HEAD") throw new Error("web.method must be GET or HEAD")
+    if (method !== "GET" && method !== "HEAD") throw new Error("web_fetch.method must be GET or HEAD")
     const timeout = AbortSignal.timeout(this.#timeout)
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     const response = await this.#fetch(url, { method, signal: combined, redirect: "follow" })
+    const mediaType = response.headers.get("content-type")?.split(";", 1)[0] ?? "application/octet-stream"
+    const responseUrl = response.url === "" ? url.href : response.url
+    const declared = Number(response.headers.get("content-length"))
+    if (!response.ok || method === "HEAD") {
+      await response.body?.cancel()
+      return [{
+        kind: "json",
+        value: {
+          ok: response.ok,
+          status: response.status,
+          url: responseUrl,
+          mediaType,
+          size: Number.isSafeInteger(declared) && declared >= 0 ? declared : 0,
+        },
+      }]
+    }
     const pieces: Uint8Array[] = []
     let size = 0
     if (response.body !== null) {
@@ -63,14 +79,13 @@ export class Web implements Tool {
         size += result.value.length
         if (size > this.#maximum) {
           await reader.cancel()
-          throw new Error(`web response exceeds ${this.#maximum} bytes`)
+          throw new Error(`web_fetch response exceeds ${this.#maximum} bytes`)
         }
         pieces.push(result.value)
       }
     }
-    const mediaType = response.headers.get("content-type")?.split(";", 1)[0] ?? "application/octet-stream"
-    const metadata: Content = [{ kind: "json", value: { ok: response.ok, status: response.status, url: response.url, mediaType, size } }]
-    if (method === "HEAD" || size === 0) return metadata
+    const metadata: Content = [{ kind: "json", value: { ok: true, status: response.status, url: responseUrl, mediaType, size } }]
+    if (size === 0) return metadata
     if ((mediaType.startsWith("text/") || mediaType === "application/json") && size <= this.#inline) {
       const bytes = new Uint8Array(size)
       let at = 0

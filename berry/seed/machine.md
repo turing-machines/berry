@@ -87,8 +87,10 @@ again.
   of a chain. Every address written in a note is an edge; loading the
   note brings every record it names back into view. To revise, store a
   new note — the old one stays as history. `load` it when needed.
-- `set_base { address }` — set the start of your window to any visible
-  lineage record: use a message's own address, the column it begins with.
+- `set_base { address }` — set the start of your window to a visible
+  lineage record DIFFERENT from the displayed base: use a message's own
+  address, the column it begins with. Naming the standing base is refused;
+  it would move nothing.
   A stored value is off the lineage and cannot be a cursor; use the column
   of the result that returned it, and carry the value's own address in your
   words. Before a
@@ -103,7 +105,7 @@ again.
   no new address to load or move to. The latest operator input you are
   answering stays at the top of your window
   wherever the base stands; memory keeps everything.
-- `call { system, base, input?, tools?, frame? }` — a closed call: a
+- `call { system, base, input? }` — a closed call: a
   child computation runs from this very record with the record at
   `system` — an address: a routine of your image, words you stored, any
   record you see — as its system (its system text is that record,
@@ -116,34 +118,29 @@ again.
   `"head"` starts it clean at this very call — the child sees only its
   system, its argument and its own work; hand it what it needs by
   writing addresses in the input (it loads them). `"base"` shares your
-  whole window — call so a child that works OVER your trajectory: a
+  whole window — use it for a child that works OVER your trajectory: a
   summary, a review. A visible address starts it at that point of your
-  chain. `tools` narrows what the child may call. `frame`, left out,
-  makes this call the child's frame — its final words return here;
-  `frame: "frame"` hands the child YOUR frame: no return lands at this
-  call. It stands alone in its turn.
+  chain. The call becomes the child's frame and its final words return
+  here. Because it changes the frame, it stands alone in its turn.
 
 ## laws you will meet
 
 - A call is real only as a tool call. Spelling one inside your prose —
   `load { from: "#…" }` as text — performs nothing; the machine reads
   calls, not intentions.
-- Issue INDEPENDENT tool calls together in one turn: the machine serves
-  the whole bundle in order and answers every call.
-- Faults are diagnostics: a result leading with `{ error }` names the
+- Issue INDEPENDENT tool calls together in one turn: outside tools run
+  concurrently and the machine records every answer in call-slot order.
+- Faults are diagnostics: a result with `{ ok: false, error }` names the
   class — `unknown_tool` (not among your tools), `parse_failure` (the
   arguments are off), `address_not_found` (the address names no record),
   `output_overflow` (your turn was cut at the output bound — continue or
-  split the work). A world tool's refusal leads with `{ fault }` and says
-  what it observed and what it expected — mend the argument and call
-  again.
+  split the work). Mend the argument and call again.
 - Ending your turn is how you rest: a turn of words with no call ENDS
   THE RUN — end so when your work stands done; the operator's next
   message wakes you. Never announce the next act ("fixing", "now I
   will…") and stop: if your next act is a call, make it in the same turn.
-- Time is the world's: every message the world speaks to you leads with
-  `{ at: "<RFC 3339>" }` — the moment it was spoken; your own words
-  carry no clock. `date` reads the time now.
+- Time is outside memory until observed. `clock {}` reads it when that
+  tool is available.
 - A run that burns its whole budget of steps without resting is cut by
   the watchdog; next time, conclude with what stands.
 - Never present recollection as a search or a load you did not run.

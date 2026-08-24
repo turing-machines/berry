@@ -104,7 +104,7 @@ and executes nothing.
 One cycle is:
 
 ```text
-compile → Model.complete → append output → interpret available call → commit
+compile → Model.complete → append output → interpret call bundle → commit
 ```
 
 Exactly one accepted model completion belongs to one cycle. The output is
@@ -117,11 +117,24 @@ The four language instructions are `load`, `store`, `set_base`, and
 
 - `load` reads one visible block or a forward lineage stretch
 - `store` appends inert text
-- `set_base` moves the aperture to a visible lineage record
+- `set_base` moves the aperture to a different visible lineage record;
+  selecting the standing base is refused as a non-instruction
 - `call` enters a closed child continuation
 
-Every request, result, fault, return, and watchdog is a block. A run
-budget counts model cycles, including cycles that request external tools.
+Every request, result, fault, return, and watchdog is a block. Independent
+outside calls from one completion start concurrently. Their answers commit
+in call-slot order, so completion timing cannot change the lineage or its
+addresses. A recorded bundle fixes its arity: every slot is validated
+independently and receives exactly one result in slot order, so one bad
+operand cannot erase a sibling request. Language instructions in the same
+bundle observe the same pre-turn context; only `call`, which changes `frame`,
+must stand alone. A run budget counts model cycles, including cycles that
+request outside tools.
+
+A child return appends one result to the caller spine and carries the child's
+final block as a typed value edge. The value is readable memory, not a caller
+cursor: continuing unfinished child work requires another `call`, never a
+caller `set_base` to the returned child block.
 
 ## 9. Model
 
@@ -140,12 +153,13 @@ withdrawable observations; the committed output remains the truth.
 
 A `Tool` has a definition and one asynchronous invocation. The root
 system records the exact tool table at first start. The compiler
-reads permissions from that immutable block. `Tools` routes a recorded
-`ToolRequest`, catches outside failure into result content, and asks
-`Processor` to commit the answer. `Processor` imports no concrete tool.
+reads permissions from that immutable block. `Tools` concurrently routes the
+outside subset of a recorded call bundle, catches each outside failure into
+its result content, and returns all answers to `Processor` for ordered commit.
+`Processor` imports no concrete tool.
 
 `Computer` is the port and the adapter for command execution; the layer
-states which one is meant. `Shell` adapts it into a Tool. `Clock`, `Web`, `Search`, and `Peer` are
+states which one is meant. `Shell` adapts it into a Tool. `Clock`, `WebFetch`, `WebSearch`, and `Peer` are
 other Tools. Their authority is supplied only by composition.
 
 ## 11. Machine and root

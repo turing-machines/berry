@@ -9,6 +9,7 @@ import type { Completion, Content } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { Memory } from "../memory/memory.ts"
+import { Payload } from "../memory/payload.ts"
 import { Tools } from "../world/tool.ts"
 import type { Tool } from "../world/tool.ts"
 import { ImageFixture } from "./image-fixture.ts"
@@ -205,6 +206,23 @@ test("SET_BASE is restored from its result record without hidden state", async (
   assert.equal(restored.registers.head.equals(processor.registers.head), true)
 })
 
+test("SET_BASE refuses the standing base because a cursor instruction must change the aperture", async () => {
+  const { memory, genesis, input } = boot()
+  const model = new TableModel((context) => {
+    const address = [...context.addresses].find(([, held]) => held.equals(genesis))?.[0]
+    assert.ok(address)
+    return instruction("set_base", { address }, "carry: still here")
+  })
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  assert.equal(processor.registers.base.equals(genesis), true)
+  const result = memory.read(processor.snapshot())
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /target is already the current base/)
+})
+
 test("STORE and LOAD are append-only pairs and unknown address words trap as data", async () => {
   const { memory, input } = boot()
   const model = new TableModel((_context, at) => {
@@ -245,6 +263,25 @@ test("LOAD reads every block admitted to the finite address table", async () => 
   assert.match(JSON.stringify(processor.context().messages), /child doctrine/)
 })
 
+test("LOAD pages a textual payload instead of mistaking its descriptor for the body", async () => {
+  const { memory, genesis } = boot()
+  const body = "source ".repeat(800)
+  const payload = await Payload.write(memory, [new TextEncoder().encode(body)], "text/html", "world")
+  const input = memory.append(BlockDraft.input([{ kind: "block", block: payload.descriptor }], genesis, genesis))
+  const model = new TableModel(() => instruction("load", { from: `#${payload.descriptor.digest.slice(0, 12)}` }))
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  const result = processor.context().messages.findLast((message) => message.role === "tool")
+  const block = result?.blocks.find((held) => held.type === "tool_result")
+  assert.ok(block?.type === "tool_result")
+  assert.match(block.content, /"offset":0/)
+  assert.match(block.content, /"next":4000/)
+  assert.match(block.content, /"remaining":1600/)
+  assert.match(block.content, /source source/)
+})
+
 test("the run budget ends as a durable watchdog record", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("store", { text: "tick" }))
@@ -271,8 +308,8 @@ test("an available tool request and its answer both become memory", async () => 
   const tools = new Tools([tool])
 
   const waiting = await processor.step()
-  assert.equal(waiting.request?.tool, "echo")
-  await tools.service(processor, waiting.request as NonNullable<typeof waiting.request>)
+  assert.equal(waiting.requests?.[0]?.tool, "echo")
+  await tools.service(processor, waiting.requests as NonNullable<typeof waiting.requests>)
   assert.equal(memory.read(processor.snapshot())?.body.kind, "result")
   const ended = await processor.step()
   assert.equal(ended.halted, true)

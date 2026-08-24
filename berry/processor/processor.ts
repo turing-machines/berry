@@ -8,6 +8,7 @@ import { BlockDraft, ModelOutput } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
+import { Payload } from "../memory/payload.ts"
 
 export type ProcessorFaultCode =
   | "invalid_registers"
@@ -38,14 +39,14 @@ export type ProcessorOptions = Readonly<{
 export type StepResult = Readonly<{
   head: Address
   halted: boolean
-  request?: ToolRequest
+  requests?: readonly ToolRequest[]
 }>
 
 export type RunResult = Readonly<{
   head: Address
   halted: boolean
   steps: number
-  request?: ToolRequest
+  requests?: readonly ToolRequest[]
 }>
 
 export type ToolRequest = Readonly<{
@@ -58,6 +59,7 @@ export type ToolRequest = Readonly<{
 type Decoded = Readonly<{
   calls: readonly Call[]
   addresses: AddressTable
+  faults: ReadonlyMap<number, ProcessorFault>
 }>
 
 const DEFAULT_OUTPUT_WINDOW = 120_000
@@ -104,8 +106,8 @@ export class Processor {
 
   /** One instruction cycle contains exactly one accepted model completion. */
   async step(signal?: AbortSignal): Promise<StepResult> {
-    const standing = await this.#settleRecordedOutput()
-    if (standing !== undefined) return { head: this.#registers.head, halted: false, request: standing }
+    const standing = this.#settleRecordedOutput()
+    if (standing !== undefined) return { head: this.#registers.head, halted: false, requests: standing }
     if (this.#halted()) return { head: this.#registers.head, halted: true }
 
     const cycle = this.#registers
@@ -129,21 +131,31 @@ export class Processor {
     }
     const output = this.#memory.append(BlockDraft.output(completion, cycle, "model", references))
     this.#registers = { ...cycle, head: output }
-    const request = await this.#dispatch(this.#record(output), context)
-    return { head: this.#registers.head, halted: this.#halted(), ...(request === undefined ? {} : { request }) }
+    const requests = this.#dispatch(this.#record(output), context)
+    return { head: this.#registers.head, halted: this.#halted(), ...(requests === undefined ? {} : { requests }) }
   }
 
-  complete(request: ToolRequest, content: Content): Address {
-    if (!this.#registers.head.equals(request.output)) throw new ProcessorFault("invalid_registers", "tool answer does not match the current head")
-    const output = this.#record(request.output)
+  complete(requests: readonly ToolRequest[], answers: readonly Content[]): Address {
+    const first = requests[0]
+    if (first === undefined || requests.length !== answers.length) throw new ProcessorFault("invalid_registers", "tool answers do not match the recorded bundle")
+    if (!this.#registers.head.equals(first.output) || requests.some((request) => !request.output.equals(first.output))) {
+      throw new ProcessorFault("invalid_registers", "tool answers do not match the current head")
+    }
+    const output = this.#record(first.output)
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "tool request is not an output record")
     const context = this.#compile(this.#priorRegisters(output))
     const decoded = this.#decode(output.body.completion, context)
-    const call = decoded.calls[request.at]
-    if (call === undefined || call.tool !== request.tool || this.#builtin(call.tool)) throw new ProcessorFault("invalid_registers", "tool answer does not match the recorded request")
-    const head = this.#appendResult(output, request.at, output.address, content)
-    this.#registers = { ...this.#priorRegisters(output), head }
-    return head
+    const expected = decoded.calls.flatMap((call, at) => this.#builtin(call.tool) || decoded.faults.has(at) ? [] : [{ output: output.address, at, tool: call.tool, args: call.args }])
+    if (expected.length !== requests.length) throw new ProcessorFault("invalid_registers", "tool answers do not complete the recorded bundle")
+    const bySlot = new Map<number, Content>()
+    for (const [at, request] of requests.entries()) {
+      const held = expected[at]
+      if (held === undefined || request.at !== held.at || request.tool !== held.tool || bySlot.has(request.at)) {
+        throw new ProcessorFault("invalid_registers", "tool answer does not match its recorded slot")
+      }
+      bySlot.set(request.at, answers[at] as Content)
+    }
+    return this.#completeCalls(output, decoded, bySlot)
   }
 
   async run(options: Readonly<{ maxSteps: number; signal?: AbortSignal }> = { maxSteps: 256 }): Promise<RunResult> {
@@ -152,7 +164,7 @@ export class Processor {
     while (!this.#halted() && steps < options.maxSteps) {
       const result = await this.step(options.signal)
       steps += 1
-      if (result.request !== undefined) return { head: result.head, halted: false, steps, request: result.request }
+      if (result.requests !== undefined) return { head: result.head, halted: false, steps, requests: result.requests }
     }
     if (!this.#halted()) this.exhaust(options.maxSteps)
     return { head: this.#registers.head, halted: this.#halted(), steps }
@@ -190,7 +202,7 @@ export class Processor {
     }
   }
 
-  async #settleRecordedOutput(): Promise<ToolRequest | undefined> {
+  #settleRecordedOutput(): readonly ToolRequest[] | undefined {
     const block = this.#record(this.#registers.head)
     if (block.body.kind !== "output" || this.#halted()) return undefined
     const context = this.#compile(this.#priorRegisters(block))
@@ -204,7 +216,7 @@ export class Processor {
     return this.#dispatch(block, context)
   }
 
-  async #dispatch(output: Block, context: Context): Promise<ToolRequest | undefined> {
+  #dispatch(output: Block, context: Context): readonly ToolRequest[] | undefined {
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "dispatch requires an output record")
     let decoded: Decoded
     try {
@@ -219,45 +231,53 @@ export class Processor {
       if (this.#registers.frame !== undefined) this.#returnFromFrame(output.address)
       return undefined
     }
-    const external = decoded.calls.filter((call) => !this.#builtin(call.tool))
-    if (external.length > 0) {
-      if (decoded.calls.length !== 1) {
-        this.#appendBundleFaults(output, decoded.calls, new ProcessorFault("parse_failure", "a tool request must be issued alone"))
-        return undefined
-      }
-      const call = external[0] as Call
-      return { output: output.address, at: 0, tool: call.tool, args: call.args }
-    }
     if (decoded.calls.some((call) => call.tool === "call")) {
       if (decoded.calls.length !== 1 || decoded.calls[0]?.tool !== "call") {
         this.#appendBundleFaults(output, decoded.calls, new ProcessorFault("parse_failure", "call must be issued alone"))
         return undefined
       }
       try {
+        const rejected = decoded.faults.get(0)
+        if (rejected !== undefined) throw rejected
         this.#enter(output, decoded.calls[0], decoded.addresses)
       } catch (error) {
         this.#appendFault(output, 0, this.#fault(error))
       }
       return undefined
     }
+    const external = decoded.calls.flatMap((call, at) => this.#builtin(call.tool) || decoded.faults.has(at) ? [] : [{ output: output.address, at, tool: call.tool, args: call.args }])
+    if (external.length > 0) return external
+    this.#completeCalls(output, decoded, new Map())
+    return undefined
+  }
 
+  /** All calls observe one pre-turn context. Outside answers may arrive in
+   * any order; records are committed by call slot, so timing cannot change
+   * the lineage. */
+  #completeCalls(output: Block, decoded: Decoded, external: ReadonlyMap<number, Content>): Address {
     let lead = output.address
+    let registers = this.#priorRegisters(output)
     for (const [at, call] of decoded.calls.entries()) {
       try {
-        const outcome = this.#execute(output, call, decoded.addresses)
-        const result = this.#appendResult(output, at, lead, outcome.content, outcome.references)
-        lead = result
-        this.#registers = {
-          ...this.#registers,
-          head: result,
-          ...(outcome.base === undefined ? {} : { base: outcome.base }),
+        const rejected = decoded.faults.get(at)
+        if (rejected !== undefined) throw rejected
+        if (this.#builtin(call.tool)) {
+          const outcome = this.#execute(output, call, decoded.addresses)
+          lead = this.#appendResult(output, at, lead, outcome.content, outcome.references)
+          if (outcome.base !== undefined) registers = { ...registers, base: outcome.base }
+        } else {
+          const content = external.get(at)
+          if (content === undefined) throw new ProcessorFault("invalid_registers", `tool slot ${at} has no answer`)
+          lead = this.#appendResult(output, at, lead, content)
         }
       } catch (error) {
-        const result = this.#appendFault(output, at, this.#fault(error), lead)
-        lead = result
+        const fault = this.#fault(error)
+        lead = this.#appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }])
       }
+      registers = { ...registers, head: lead }
     }
-    return undefined
+    this.#registers = registers
+    return lead
   }
 
   #decode(completion: Completion, context: Context): Decoded {
@@ -266,12 +286,17 @@ export class Processor {
     const calls = new ModelOutput(completion).calls
     const permitted = new Set(context.tools.map((tool) => tool.name))
     const addresses = new AddressTable(context.addresses.values())
-    for (const call of calls) {
-      if (!permitted.has(call.tool)) throw new ProcessorFault("unknown_tool", `tool ${call.tool} is not in the instruction set`)
-      if (!this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", `${call.tool} arguments must be an object`)
-      this.#validateCall(call, addresses)
+    const faults = new Map<number, ProcessorFault>()
+    for (const [at, call] of calls.entries()) {
+      try {
+        if (!permitted.has(call.tool)) throw new ProcessorFault("unknown_tool", `tool ${call.tool} is not in the instruction set`)
+        if (!this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", `${call.tool} arguments must be an object`)
+        this.#validateCall(call, addresses)
+      } catch (error) {
+        faults.set(at, this.#fault(error))
+      }
     }
-    return { calls, addresses }
+    return { calls, addresses, faults }
   }
 
   #validateCall(call: Call, addresses: AddressTable): void {
@@ -329,9 +354,13 @@ export class Processor {
         const offset = (args["offset"] ?? 0) as number
         if (from.equals(to)) {
           const block = this.#record(from)
-          if (args["offset"] !== undefined) {
+          if (block.body.kind === "bytes" && args["offset"] !== undefined && !this.#textual(block.body.mediaType)) {
+            throw new ProcessorFault("parse_failure", "load offset requires a text payload")
+          }
+          if (args["offset"] !== undefined || (block.body.kind === "bytes" && this.#textual(block.body.mediaType))) {
             const text = this.#readable(block)
-            return { content: [{ kind: "json", value: { ok: true, offset, remaining: Math.max(0, text.length - offset) } }, { kind: "text", text: text.slice(offset, offset + 4_000) }] }
+            const end = Math.min(text.length, offset + 4_000)
+            return { content: [{ kind: "json", value: { ok: true, offset, remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }] }
           }
           return { content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: block.address }] }
         }
@@ -347,6 +376,7 @@ export class Processor {
           throw new ProcessorFault("parse_failure", "set_base must carry state in the same turn's words")
         }
         const base = this.#operand(addresses, args["address"])
+        if (base.equals(output.body.base)) throw new ProcessorFault("parse_failure", "set_base target is already the current base")
         if (!this.#spine(output.parents[0] as Address).some((block) => block.address.equals(base))) {
           throw new ProcessorFault("address_not_found", "base must be a record on this lineage")
         }
@@ -419,7 +449,7 @@ export class Processor {
       try {
         const context = this.#compile(prior)
         const decoded = this.#decode(block.body.completion, context)
-        if (decoded.calls.length === 1 && decoded.calls[0]?.tool === "call") call = decoded.calls[0]
+        if (decoded.calls.length === 1 && decoded.calls[0]?.tool === "call" && !decoded.faults.has(0)) call = decoded.calls[0]
       } catch {
         call = undefined
       }
@@ -542,7 +572,9 @@ export class Processor {
       case "output":
         return this.#json.stringify(this.#completionJson(block.body.completion))
       case "bytes":
-        return this.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })
+        return this.#textual(block.body.mediaType)
+          ? new TextDecoder("utf-8", { fatal: false }).decode(Payload.open(this.#memory, block.address).bytes())
+          : this.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })
     }
   }
 
@@ -569,6 +601,10 @@ export class Processor {
 
   #fault(error: unknown): ProcessorFault {
     return error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
+  }
+
+  #textual(mediaType: string): boolean {
+    return mediaType.startsWith("text/") || mediaType === "application/json"
   }
 
   #builtin(tool: string): boolean {

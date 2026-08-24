@@ -169,19 +169,38 @@ export class BerryServer {
       const block = blocks[at]
       if (block?.body.kind === "input") queue.unshift(block.address.value)
     }
-    const returned = new Set(blocks.filter((block) => block.body.kind === "result").map((block) => block.body.kind === "result" ? block.body.call.value : ""))
+    const returned = new Set(blocks.flatMap((block) => {
+      if (block.body.kind !== "result") return []
+      const record = block.body.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value))
+      return record?.kind === "json" && this.#json.isRecord(record.value) && record.value["ok"] === true ? [block.body.call.value] : []
+    }))
     const tag = this.#world.read(registers.tag)
     const systemPart = tag?.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value))
     const system = systemPart?.kind === "json" && this.#json.isRecord(systemPart.value) && typeof systemPart.value["system"] === "string"
       ? systemPart.value["system"]
       : undefined
     const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: registers.frame === undefined ? "current" : "suspended" }]
+    const active = new Set<string>()
+    let cursor = registers.frame
+    while (cursor !== undefined) {
+      active.add(cursor.value)
+      const frame = this.#world.read(cursor)
+      cursor = frame?.body.kind === "output" ? frame.body.frame : undefined
+    }
     for (const block of blocks) {
       if (block.body.kind !== "output") continue
       const call = new ModelOutput(block.body.completion).calls.find((held) => held.tool === "call")
       if (call === undefined) continue
+      const state = registers.frame?.equals(block.address) === true
+        ? "current"
+        : active.has(block.address.value)
+          ? "suspended"
+          : returned.has(block.address.value)
+            ? "returned"
+            : undefined
+      if (state === undefined) continue
       const system = this.#json.isRecord(call.args) ? AddressTable.recorded(call.args["system"], block.parents) : undefined
-      frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state: returned.has(block.address.value) ? "returned" : registers.frame?.equals(block.address) === true ? "current" : "suspended" })
+      frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })
     }
     let tools: readonly string[] = []
     try {

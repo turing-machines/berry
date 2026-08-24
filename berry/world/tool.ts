@@ -8,7 +8,8 @@ export interface Tool {
   invoke(args: Json, signal?: AbortSignal): Promise<Content>
 }
 
-/** Processor records tool requests; this object routes their answers. */
+/** Processor records a tool bundle; outside calls run concurrently, then
+ * Processor commits every answer in the model's stable slot order. */
 export class Tools {
   readonly #tools: ReadonlyMap<string, Tool>
 
@@ -25,14 +26,22 @@ export class Tools {
     return [...this.#tools.values()].map((tool) => tool.definition)
   }
 
-  async service(processor: Processor, request: ToolRequest, signal?: AbortSignal): Promise<void> {
-    const tool = this.#tools.get(request.tool)
-    const content: Content = tool === undefined
-      ? [{ kind: "json", value: { ok: false, error: { code: "tool_absent", message: `no tool named ${request.tool}` } } }]
-      : await tool.invoke(request.args, signal).catch((error: unknown): Content => [{
+  async service(processor: Processor, requests: readonly ToolRequest[], signal?: AbortSignal): Promise<void> {
+    const invoke = async (request: ToolRequest): Promise<Content> => {
+      const tool = this.#tools.get(request.tool)
+      if (tool === undefined) return [{ kind: "json", value: { ok: false, error: { code: "tool_absent", message: `no tool named ${request.tool}` } } }]
+      try {
+        return await tool.invoke(request.args, signal)
+      } catch (error) {
+        if (signal?.aborted === true) throw error
+        return [{
           kind: "json",
           value: { ok: false, error: { code: "tool_failed", message: error instanceof Error ? error.message : "tool failed" } },
-        }])
-    processor.complete(request, content)
+        }]
+      }
+    }
+    const answers = await Promise.all(requests.map(invoke))
+    if (signal?.aborted === true) throw new DOMException("tool bundle superseded", "AbortError")
+    processor.complete(requests, answers)
   }
 }

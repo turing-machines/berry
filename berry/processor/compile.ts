@@ -71,7 +71,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "set_base",
-    description: "Move the window cursor to a visible record on this lineage. Carry state in this turn's words.",
+    description: "Move the window cursor to a different visible record on this lineage. Carry state in this turn's words.",
     parameters: {
       type: "object",
       properties: { address: { type: "string", description: "A visible address on the current lineage; the leading # is optional." } },
@@ -287,7 +287,11 @@ export class ContextCompiler {
       case "result": {
         const record = block.body.content.find((part) => part.kind === "json")
         const failed = record?.kind === "json" && this.#json.isRecord(record.value) && record.value["ok"] === false
-        const content = this.#expandedText(block.body.content, block, addresses)
+        const request = this.#record(block.body.call, "result call")
+        const instruction = request.body.kind === "output" ? new ModelOutput(request.body.completion).calls[block.body.at ?? 0] : undefined
+        const content = instruction?.tool === "store"
+          ? block.body.content.map((part) => part.kind === "block" ? `stored ${addresses.addressOf(part.block)}` : this.#partText(part, block, addresses)).filter((held) => held !== "").join("\n")
+          : this.#expandedText(block.body.content, block, addresses)
         const blocks: MessageBlock[] = [{
           type: "tool_result",
           tool_use_id: `${addresses.addressOf(block.body.call)}:${block.body.at ?? 0}`,
@@ -322,6 +326,11 @@ export class ContextCompiler {
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
       const block = this.#memory.read(part.block)
       if (block === undefined) return addresses.addressOf(part.block)
+      if (block.body.kind === "bytes") {
+        const target = addresses.addressOf(part.block)
+        const unread = block.body.mediaType.startsWith("text/") || block.body.mediaType === "application/json" ? "; body unread — load this address with offset to read it" : ""
+        return `payload ${target} (${block.body.mediaType}, ${block.body.size} bytes${unread})`
+      }
       const value = this.#contentText(block.content, block, addresses)
       return `[${addresses.addressOf(part.block)}]${value === "" ? "" : ` ${value}`}`
     }).filter((held) => held !== "").join("\n")

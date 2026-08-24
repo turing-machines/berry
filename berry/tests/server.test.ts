@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import WebSocket from "ws"
+import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { Machine, VolatileRoot } from "../machine.ts"
 import type { Completion } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
@@ -108,4 +109,25 @@ test("Server renders the committed input and output from the same lineage", asyn
   assert.ok((await bundle.arrayBuffer()).byteLength > 0)
   assert.equal((await fetch(`${base}/closure?root=${encodeURIComponent(settled.tip ?? "")}`)).status, 404)
   assert.equal((await fetch(`${base}/image?root=${encodeURIComponent(settled.tip ?? "")}`)).status, 404)
+})
+
+test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {
+  const memory = Memory.volatile()
+  const model = new ScriptedModel([ScriptedModel.call("call", { system: "#aaaaaaaaaaaa", base: "head", input: "work" })])
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  await machine.run(1)
+  const world = new World(machine)
+  const server = new BerryServer({ world })
+  await server.listen(0)
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== undefined)
+
+  const trace = await json(await fetch(`http://127.0.0.1:${address.port}/trace`)) as TracePage
+
+  assert.equal(trace.frames.length, 1)
+  assert.equal(trace.frames[0]?.state, "current")
+  assert.equal(trace.frames[0]?.frame, undefined)
+  assert.match(JSON.stringify(trace.trace), /address_not_found/)
 })

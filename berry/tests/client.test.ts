@@ -61,7 +61,7 @@ const pageOf = (trace: readonly WireBlock[], queue: readonly string[] = [], fram
 const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
-test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
+test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its input is the child's first user message — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
 const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", input: "the task" } } }, tag: "g", base: "g" } }
   const childOut = { id: "c1", parents: ["call1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { text: "x" } } }, tag: "g", base: "call1", frame: "call1" } }
@@ -77,6 +77,7 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
     ["bubble", "base"],
     ["card", "base"],
     ["bubble", "call1"],
+    ["bubble", "call1"],
     ["card", "call1"],
     ["bubble", "call1"],
     ["bubble", "call1"],
@@ -88,7 +89,11 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
   const handle = document[1]
   assert.ok(handle?.kind === "chip" && handle.enter?.key === "call1" && handle.busy === true)
   assert.equal(handle.label, `call #${DECL.slice(7, 19)} · 4 records · current`)
-  assert.deepEqual(collapsedFeed(feed, "call1", running.frames, running.busy).map((item) => item.kind), ["bubble", "card", "bubble", "bubble"]) // the frame's own chat projection
+  const child = collapsedFeed(feed, "call1", running.frames, running.busy)
+  assert.deepEqual(child.map((item) => item.kind), ["bubble", "bubble", "card", "bubble", "bubble"]) // the frame's own chat projection begins with the call input
+  const argument = child[0]
+  assert.ok(argument?.kind === "bubble" && argument.side === "user" && argument.seam === "argument")
+  assert.deepEqual(argument.segments, [{ kind: "text", text: "the task" }])
   // after the return: the resume lands on the call card, the child is returned, the top speaks again
   const done = pageOf([top, childOut, childResult, aside, childEnd, resume, after], [], [{ state: "current" }, { frame: "call1", system: DECL, state: "returned" }])
   const later = buildFeed(done)
@@ -231,12 +236,52 @@ test("a result with no card to land on is a card of its own — the trap-record'
   const refusedCall = buildFeed(
     pageOf([
       { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: "#5ebd40dc7de5" } } }, tag: "g", base: "g" } },
-      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { error: "address_not_found" } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }], tag: "g" } },
+      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { ok: false, error: { code: "address_not_found", message: "not visible" } } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }], tag: "g" } },
     ]),
   )
   assert.deepEqual(refusedCall.map((item) => item.kind), ["bubble", "card"])
   const loadCard = refusedCall[1]
   assert.ok(loadCard?.kind === "card" && loadCard.title === "load" && loadCard.tone === "bad" && /→ .*address_not_found: #5ebd40dc7de5/s.test(loadCard.body))
+})
+
+test("an unanswered historical bundle slot is a missing terminal, never perpetual activity", () => {
+  const request: WireBlock = {
+    id: "request",
+    parents: [],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: {
+        stop: "halt",
+        content: [],
+        calls: [
+          { tool: "store", args: { text: "one" } },
+          { tool: "store", args: { text: "two" } },
+        ],
+      },
+      tag: "g",
+      base: "g",
+    },
+  }
+  const first: WireBlock = {
+    id: "first",
+    parents: ["request"],
+    provenance: "processor",
+    body: { kind: "result", call: "request", at: 0, content: [{ kind: "json", value: { ok: true } }], tag: "g" },
+  }
+  const later: WireBlock = {
+    id: "later",
+    parents: ["first"],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "continued" }] }, tag: "g", base: "g" },
+  }
+
+  const cards = buildFeed(pageOf([request, first, later])).filter((item) => item.kind === "card")
+
+  assert.equal(cards.length, 2)
+  assert.equal(cards[0]?.tone, "ok")
+  assert.equal(cards[1]?.tone, "bad")
+  assert.match(cards[1]?.body ?? "", /missing result/)
 })
 
 test("a pair's block part writes its address on the card — the name the machine answered a store or a load with, never the thing", () => {

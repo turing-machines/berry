@@ -73,8 +73,8 @@ targets.
 - `BERRY_PORT` — HTTP port; default `8787`
 - `BERRY_BIND` — listen address; default `127.0.0.1`
 - `BERRY_ORIGINS` — comma-separated additional browser origins
-- `BERRY_BUDGET` — model cycles per run; default `64`
-- `BERRY_HTTP_MS` — Web timeout; default `30000`
+- `BERRY_BUDGET` — model cycles per run; default `256`
+- `BERRY_HTTP_MS` — `web_fetch` timeout; default `30000`
 - `BERRY_INLINE_LIMIT` — maximum fetched bytes returned inline; default
   `65536`
 - `BERRY_WEB_MAX` — maximum fetched response; default `16777216`
@@ -82,7 +82,7 @@ targets.
 - `BERRY_SHELL=1` — connect Shell using the configured Computer
 - `BERRY_COMPUTER_UNSAFE=1` — explicitly allow Shell without filesystem
   isolation; by default Shell refuses to start when bubblewrap is unavailable
-- `SERPER_API_KEY` — connect Search
+- `SERPER_API_KEY` — connect `web_search`
 - `LOG` / `LOG_FILE` — diagnostic threshold and optional destination
 
 `.env` one directory above this package is admitted only as fallback;

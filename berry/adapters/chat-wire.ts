@@ -159,9 +159,11 @@ const wireTools = (tools: readonly ToolDefinition[]): readonly Json[] =>
  * class: a model that opens its answer with the column it was shown). A
  * bare token at byte zero is the echo even when a provider drops the
  * separator before the first output token. */
-const COLUMN = /^\[#[0-9a-f]{12}\](?:\r?\n|[ \t])?/i
+const COLUMN_WORD = "(?:[0-9a-f]{12}|…|\\.\\.\\.)"
+const COLUMN = new RegExp(`^\\[#${COLUMN_WORD}\\](?:\\r?\\n|[ \\t])?`, "i")
+const BARE_COLUMN = new RegExp(`^\\[#${COLUMN_WORD}\\]`, "i")
 const COLUMN_PREFIX = /^\[#?[0-9a-f]{0,12}\]?$/i
-const COLUMN_CHARS = 15
+const PLACEHOLDER_COLUMNS = ["[#…]", "[#...]"] as const
 /** THE WORDS BEGIN AT THEIR FIRST CHARACTER: leading whitespace is no
  * word — the blank lines a provider leaves where a think wrapper was cut,
  * a model's opening newline — and neither is a mimicked column. The same
@@ -170,7 +172,7 @@ const COLUMN_CHARS = 15
  * byte zero, where the stream fold cannot see it; a model that mimics the
  * column writes one, two, three — whitespace and columns at the start,
  * in any order, all die. */
-const COLUMNS_AT_START = /^(?:\s+|\[#[0-9a-f]{12}\])+/i
+const COLUMNS_AT_START = new RegExp(`^(?:\\s+|\\[#${COLUMN_WORD}\\])+`, "i")
 
 /**
  * THE STREAM FOLD: the dialect's chunks into the ONE payload shape
@@ -221,10 +223,12 @@ const foldStream = async (
     gateBuffer += piece
     if (textPrefix === "candidate") {
       gateBuffer = gateBuffer.replace(/^\s+/, "") // the words begin at their first character: leading whitespace is no word
-      if (!final && (gateBuffer === "" || (gateBuffer.length < COLUMN_CHARS && COLUMN_PREFIX.test(gateBuffer)))) return // nothing yet, or a column still forming: hold
+      const forming = COLUMN_PREFIX.test(gateBuffer) || PLACEHOLDER_COLUMNS.some((column) => column.startsWith(gateBuffer))
+      if (!final && (gateBuffer === "" || forming)) return // nothing yet, or a column still forming: hold
       const column = COLUMN.exec(gateBuffer)
-      if (column !== null && column[0].length === COLUMN_CHARS) {
-        gateBuffer = gateBuffer.slice(COLUMN_CHARS)
+      const bare = BARE_COLUMN.exec(gateBuffer)
+      if (column !== null && bare !== null && column[0].length === bare[0].length) {
+        gateBuffer = gateBuffer.slice(bare[0].length)
         textPrefix = "separator"
       } else if (column !== null) {
         gateBuffer = gateBuffer.slice(column[0].length)
