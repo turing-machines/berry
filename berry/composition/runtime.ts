@@ -15,6 +15,7 @@ import { Bundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import { ModelEvents } from "../model/model.ts"
+import { ProcessorFault } from "../processor/processor.ts"
 import { Clock } from "../world/clock.ts"
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
@@ -46,6 +47,7 @@ export class Composition {
       environment: this.environment.snapshot(),
       listener: (event) => this.events.emit(event),
       memory,
+      log: this.logger,
     }).model(this.modelName)
     const tools: Tool[] = [
       new Clock(new HostClock()),
@@ -82,7 +84,11 @@ export class Composition {
     }
     this.world = new World(machine, {
       maxSteps: this.integer("BERRY_BUDGET", 256),
-      fault: (error) => this.logger.fault("run_failed", { hint: error instanceof Error ? error.message : String(error) }),
+      fault: (error) => this.logger.fault("run_failed", {
+        code: error instanceof ProcessorFault ? error.code : "unknown",
+        head: machine.registers.head.value,
+        hint: error instanceof Error ? error.message : String(error),
+      }),
     })
   }
 

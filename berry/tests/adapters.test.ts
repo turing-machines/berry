@@ -75,12 +75,14 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   await assert.rejects(sleeping, /aborted/)
 })
 
-test("WebFetch returns short text inline, stores binary, and never admits an HTTP fault body", async () => {
+test("WebFetch returns semantic text, stores binary, and never admits an HTTP fault body", async () => {
   const memory = Memory.volatile()
   const fetcher = async (input: string | URL | Request): Promise<Response> => {
     const url = String(input)
     return url.endsWith("text")
       ? new Response("hello", { status: 200, headers: { "content-type": "text/plain" } })
+      : url.endsWith("html")
+        ? new Response('<html><head><style>.noise { color: red }</style><script>steal()</script></head><body><nav>Menu</nav><main><h1>Finding</h1><p>Evidence &amp; result.</p><a href="/source">Source</a></main></body></html>', { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })
       : url.endsWith("fault")
         ? new Response("challenge page must not enter memory", { status: 403, headers: { "content-type": "text/html", "content-length": "36" } })
       : new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "application/octet-stream" } })
@@ -89,6 +91,20 @@ test("WebFetch returns short text inline, stores binary, and never admits an HTT
   assert.equal(web.definition.name, "web_fetch")
   const inline = await web.invoke({ url: "https://example.test/text" })
   assert.equal(inline[1]?.kind, "text")
+  const html = await web.invoke({ url: "https://example.test/html" })
+  assert.deepEqual(html[0], {
+    kind: "json",
+    value: {
+      ok: true,
+      status: 200,
+      url: "https://example.test/html",
+      mediaType: "text/plain",
+      size: 45,
+      sourceMediaType: "text/html",
+      sourceSize: 200,
+    },
+  })
+  assert.deepEqual(html[1], { kind: "text", text: "FINDING\n\nEvidence & result.\n\nSource [/source]" })
   const stored = await web.invoke({ url: "https://example.test/binary" })
   const reference = stored.find((part) => part.kind === "block")
   assert.ok(reference?.kind === "block" && memory.read(reference.block)?.body.kind === "bytes")

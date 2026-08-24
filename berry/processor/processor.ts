@@ -1,4 +1,5 @@
 import { Resolver } from "./resolver.ts"
+import { Lineage } from "./lineage.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
 import type { Model } from "../model/model.ts"
@@ -18,6 +19,7 @@ export type ProcessorFaultCode =
   | "unknown_tool"
   | "address_not_found"
   | "infer_failed"
+  | "processor_failed"
   | "halted"
 
 export class ProcessorFault extends Error {
@@ -117,6 +119,7 @@ export class Processor {
       completion = await this.#infer(context, signal)
     } catch (error) {
       if (signal?.aborted === true) throw error
+      if (error instanceof ProcessorFault) throw error
       throw new ProcessorFault("infer_failed", "the model did not complete the cycle", { cause: error })
     }
     if (signal?.aborted === true || !this.#registers.head.equals(cycle.head)) throw new DOMException("cycle superseded", "AbortError")
@@ -176,6 +179,14 @@ export class Processor {
     if (this.#halted()) return this.#registers.head
     const draft = BlockDraft.watchdog([{ kind: "json", value: { error: "watchdog", maxSteps } }], this.#registers)
     const head = this.#memory.append(draft)
+    this.#registers = { ...this.#registers, head }
+    return head
+  }
+
+  trap(fault: ProcessorFault): Address {
+    if (this.#halted()) return this.#registers.head
+    const content: Content = [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }]
+    const head = this.#memory.append(BlockDraft.output({ stop: "trap", content }, this.#registers, "processor"))
     this.#registers = { ...this.#registers, head }
     return head
   }
@@ -366,22 +377,18 @@ export class Processor {
           return { content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: block.address }] }
         }
         if (args["offset"] !== undefined) throw new ProcessorFault("parse_failure", "load offset applies to one block")
-        const lineage = this.#spine(output.parents[0] as Address)
-        const start = lineage.findIndex((block) => block.address.equals(from))
-        const end = lineage.findIndex((block) => block.address.equals(to))
-        if (start < 0 || end < start) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
-        return { content: [{ kind: "json", value: { ok: true } }, ...lineage.slice(start, end + 1).map((block) => ({ kind: "block" as const, block: block.address }))] }
+        const stretch = this.#lineage(output.parents[0] as Address).stretch(from, to)
+        if (stretch === undefined) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
+        return { content: [{ kind: "json", value: { ok: true } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))] }
       }
       case "set_base": {
         if (!output.body.completion.content.some((part) => part.kind === "text" && part.text.trim() !== "")) {
           throw new ProcessorFault("parse_failure", "set_base must carry state in the same turn's words")
         }
-        const base = this.#operand(addresses, args["address"])
+        const target = this.#operand(addresses, args["address"])
+        const base = this.#project(output.parents[0] as Address, target)
         if (base.equals(output.body.base)) throw new ProcessorFault("parse_failure", "set_base target is already the current base")
-        if (!this.#spine(output.parents[0] as Address).some((block) => block.address.equals(base))) {
-          throw new ProcessorFault("address_not_found", "base must be a record on this lineage")
-        }
-        return { content: [{ kind: "json", value: { ok: true, base: args["address"] as Json } }], base, references: [base] }
+        return { content: [{ kind: "json", value: { ok: true } }], base }
       }
       default:
         throw new ProcessorFault("unknown_tool", `tool ${call.tool} has no instruction semantics`)
@@ -394,10 +401,7 @@ export class Processor {
     let base: Address
     if (call.args["base"] === "head") base = output.address
     else if (call.args["base"] === "base") base = output.body.base
-    else base = this.#operand(addresses, call.args["base"])
-    if (!base.equals(output.address) && !this.#spine(output.parents[0] as Address).some((block) => block.address.equals(base))) {
-      throw new ProcessorFault("address_not_found", "call base must be on the caller lineage")
-    }
+    else base = this.#project(output.address, this.#operand(addresses, call.args["base"]))
     this.#registers = { head: output.address, base, tag: output.body.tag, frame: output.address }
   }
 
@@ -494,8 +498,11 @@ export class Processor {
       if (pair.body.kind !== "result" || !this.#successful(pair.body.content)) continue
       const instruction = calls[pair.body.at ?? 0]
       if (instruction?.tool !== "set_base" || !this.#json.isRecord(instruction.args)) continue
-      const moved = Resolver.recorded(instruction.args["address"], callBlock.parents)
-      if (moved !== undefined) base = moved
+      const target = Resolver.recorded(instruction.args["address"], callBlock.parents)
+      if (target === undefined) throw new ProcessorFault("invalid_registers", "set_base target is not recorded as a typed parent")
+      const prior = callBlock.parents[0]
+      if (prior === undefined) throw new ProcessorFault("invalid_registers", "set_base output has no preceding head")
+      base = this.#project(prior, target)
     }
     return {
       head: result.address,
@@ -521,9 +528,9 @@ export class Processor {
     const operand = call.args["base"]
     if (operand === "head") return block.address
     if (operand === "base") return block.body.base
-    const base = Resolver.recorded(operand, block.parents)
-    if (base === undefined) throw new ProcessorFault("invalid_registers", "call base is not recorded as a typed parent")
-    return base
+    const target = Resolver.recorded(operand, block.parents)
+    if (target === undefined) throw new ProcessorFault("invalid_registers", "call base is not recorded as a typed parent")
+    return this.#project(block.address, target)
   }
 
   #successful(content: Content): boolean {
@@ -550,18 +557,18 @@ export class Processor {
     return new ModelOutput(block.body.completion).calls.length === 0 && this.#registers.frame === undefined
   }
 
-  #spine(head: Address): readonly Block[] {
-    const newest: Block[] = []
-    const seen = new Set<string>()
-    let cursor: Address | undefined = head
-    while (cursor !== undefined) {
-      if (seen.has(cursor.value)) throw new ProcessorFault("invalid_registers", "the lineage is cyclic")
-      seen.add(cursor.value)
-      const block = this.#record(cursor)
-      newest.push(block)
-      cursor = block.parents[0]
+  #lineage(head: Address): Lineage {
+    try {
+      return new Lineage(this.#memory, head)
+    } catch (error) {
+      throw new ProcessorFault("invalid_registers", error instanceof Error ? error.message : "the lineage is invalid", { cause: error })
     }
-    return newest.reverse()
+  }
+
+  #project(head: Address, address: Address): Address {
+    const projected = this.#lineage(head).project(address)
+    if (projected === undefined) throw new ProcessorFault("address_not_found", "address has no landing on the current lineage")
+    return projected
   }
 
   #readable(block: Block): string {

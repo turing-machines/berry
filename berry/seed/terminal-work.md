@@ -13,10 +13,11 @@ tests in a working directory (a task container, an operator's machine).
    window do not. Artifacts stay files; knowledge becomes records.
 3. Cut after every milestone. When a stretch settles — a format
    understood, a build fixed, a test green — write your state and cut
-   the window in ONE call: `set_base { address: "#…" }` — the freshest settled
-   lineage message's column (for a stored note, the result message that
-   returned it, never the note itself) — with a summary as that turn's
-   words: `task: <goal>; done: <milestones>; findings #…; next: <step>`.
+   the window in ONE call: `set_base { address: "#…" }` — any exact visible
+   address whose `pi_L` landing is the freshest settled point (a stored note
+   itself is lawful and projects to the result that introduced it) — with a
+   summary as that turn's words: `task: <goal>; done: <milestones>; findings
+   #…; next: <step>`.
    The exploration's noise leaves the window; your words and the
    findings' addresses stand after the cut. Smaller windows are faster
    turns — under a wall-clock budget, cuts buy you more of them. Read the

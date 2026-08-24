@@ -37,7 +37,8 @@ export class BerryServer {
   readonly #sockets = new Set<WebSocket>()
   readonly #http: HttpServer
   readonly #webSockets: WebSocketServer
-  readonly #unsubscribe: () => void
+  readonly #unsubscribeMemory: () => void
+  readonly #unsubscribeActivity: () => void
 
   constructor(options: ServerOptions) {
     this.#world = options.world
@@ -63,7 +64,8 @@ export class BerryServer {
       }
       this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#connected(webSocket))
     })
-    this.#unsubscribe = this.#world.subscribe((head) => this.#broadcast({ kind: "memory", head: head.value }))
+    this.#unsubscribeMemory = this.#world.subscribe((head) => this.#broadcast({ kind: "memory", head: head.value }))
+    this.#unsubscribeActivity = this.#world.subscribeActivity(() => this.#broadcast({ kind: "activity" }))
   }
 
   listen(port: number, host = "127.0.0.1"): Promise<void> {
@@ -82,12 +84,13 @@ export class BerryServer {
     return typeof address === "object" && address !== null ? { host: address.address, port: address.port } : undefined
   }
 
-  close(): Promise<void> {
-    this.#world.interrupt()
-    this.#unsubscribe()
+  async close(): Promise<void> {
+    await this.#world.interrupt()
+    this.#unsubscribeMemory()
+    this.#unsubscribeActivity()
     for (const socket of this.#sockets) socket.close()
     this.#webSockets.close()
-    return new Promise((resolve, reject) => this.#http.close((error) => error === undefined ? resolve() : reject(error)))
+    await new Promise<void>((resolve, reject) => this.#http.close((error) => error === undefined ? resolve() : reject(error)))
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -117,7 +120,7 @@ export class BerryServer {
       return
     }
     if (route === "POST /interrupt") {
-      if (!this.#world.interrupt()) this.#fault(response, 409, "nothing_to_interrupt")
+      if (!await this.#world.interrupt()) this.#fault(response, 409, "nothing_to_interrupt")
       else this.#answer(response, 200, { interrupted: true })
       return
     }

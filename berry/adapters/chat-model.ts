@@ -126,9 +126,12 @@ export class ChatModel implements Model {
       return ChatWire.completion(payload)
     } catch (error) {
       options.listener?.({ kind: "abort" })
+      if (signal?.aborted === true) throw error
       this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
       const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
-      if (OVERFLOW_SIGNS.test(written)) throw new ProcessorFault("context_overflow", written) // typed at the vendor boundary
+      if (OVERFLOW_SIGNS.test(written)) {
+        throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
+      }
       throw new Error(written)
     }
   }

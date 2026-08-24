@@ -11,6 +11,7 @@ import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
 import type { Context } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
+import { ProcessorFault } from "../processor/processor.ts"
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
@@ -61,6 +62,89 @@ class IgnoringModel implements Model {
       return new Promise(() => undefined)
     }
     return Promise.resolve(ScriptedModel.say("latest"))
+  }
+}
+
+class FailingModel implements Model {
+  readonly #error: Error
+
+  constructor(error: Error) {
+    this.#error = error
+  }
+
+  complete(): Promise<Completion> {
+    return Promise.reject(this.#error)
+  }
+}
+
+class NestedGateModel implements Model {
+  readonly signals: AbortSignal[] = []
+  readonly entered: Promise<void>
+  #enter: (() => void) | undefined
+  #release: ((completion: Completion) => void) | undefined
+
+  constructor() {
+    this.entered = new Promise((resolve) => { this.#enter = resolve })
+  }
+
+  complete(_context: Context, signal?: AbortSignal): Promise<Completion> {
+    if (signal !== undefined) this.signals.push(signal)
+    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", input: `depth ${this.signals.length}` }))
+    this.#enter?.()
+    return new Promise((resolve) => { this.#release = resolve })
+  }
+
+  release(): void {
+    this.#release?.(ScriptedModel.say("late answer"))
+  }
+}
+
+class NestedBundleModel implements Model {
+  readonly signals: AbortSignal[] = []
+
+  complete(_context: Context, signal?: AbortSignal): Promise<Completion> {
+    if (signal !== undefined) this.signals.push(signal)
+    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", input: `depth ${this.signals.length}` }))
+    return Promise.resolve(ScriptedModel.bundle({ tool: "cooperative", args: {} }, { tool: "uncooperative", args: {} }))
+  }
+}
+
+class AbortProbe implements Tool {
+  readonly definition: ToolDefinition
+  readonly entered: Promise<void>
+  readonly aborted: Promise<void>
+  signal: AbortSignal | undefined
+  readonly #cooperative: boolean
+  #enter: (() => void) | undefined
+  #abort: (() => void) | undefined
+  #release: (() => void) | undefined
+
+  constructor(name: string, cooperative: boolean) {
+    this.definition = { name, description: "Wait until interrupted.", parameters: { type: "object" } }
+    this.#cooperative = cooperative
+    this.entered = new Promise((resolve) => { this.#enter = resolve })
+    this.aborted = new Promise((resolve) => { this.#abort = resolve })
+  }
+
+  invoke(_args: Json, signal?: AbortSignal): Promise<Content> {
+    this.signal = signal
+    this.#enter?.()
+    return new Promise((resolve, reject) => {
+      const interrupted = (): void => {
+        this.#abort?.()
+        if (this.#cooperative) reject(new DOMException("probe interrupted", "AbortError"))
+      }
+      signal?.addEventListener("abort", interrupted, { once: true })
+      if (signal?.aborted === true) interrupted()
+      this.#release = () => {
+        signal?.removeEventListener("abort", interrupted)
+        resolve([{ kind: "json", value: { ok: true } }])
+      }
+    })
+  }
+
+  release(): void {
+    this.#release?.()
   }
 }
 
@@ -241,4 +325,89 @@ test("new input supersedes a model that ignores cancellation", async () => {
   const outputs = world.lineage().filter((block) => block.body.kind === "output")
   assert.equal(outputs.length, 1)
   assert.equal(outputs[0]?.content[0]?.kind === "text" ? outputs[0].content[0].text : undefined, "latest")
+})
+
+test("an explicit interrupt reaches a model through nested frames and fences its late completion", { timeout: 1_000 }, async () => {
+  const memory = Memory.volatile()
+  const model = new NestedGateModel()
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(NamespaceFixture.create(Memory.volatile(), "system").bundle())
+  const world = new World(machine)
+
+  world.send([{ kind: "text", text: "descend" }])
+  await model.entered
+  const tip = world.registers.head
+  const currentFrame = world.registers.frame
+  assert.ok(currentFrame !== undefined)
+  const frame = memory.read(currentFrame)
+  assert.ok(frame?.body.kind === "output" && frame.body.frame !== undefined)
+
+  assert.equal(await world.interrupt(), true)
+  assert.equal(world.busy, false)
+  assert.equal(model.signals.length, 3)
+  assert.ok(model.signals.every((signal) => signal === model.signals[0] && signal.aborted))
+
+  model.release()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(world.registers.head.equals(tip), true)
+})
+
+test("an explicit interrupt fans out to every tool and an uncooperative leaf cannot hold the run", { timeout: 1_000 }, async () => {
+  const memory = Memory.volatile()
+  const model = new NestedBundleModel()
+  const cooperative = new AbortProbe("cooperative", true)
+  const uncooperative = new AbortProbe("uncooperative", false)
+  const machine = new Machine({ memory, model, tools: new Tools([cooperative, uncooperative]), root: new VolatileRoot() })
+  machine.start(NamespaceFixture.create(Memory.volatile(), "system").bundle())
+  const world = new World(machine)
+
+  world.send([{ kind: "text", text: "descend" }])
+  await Promise.all([cooperative.entered, uncooperative.entered])
+  const tip = world.registers.head
+
+  assert.equal(await world.interrupt(), true)
+  await Promise.all([cooperative.aborted, uncooperative.aborted])
+  assert.equal(world.busy, false)
+  assert.ok(cooperative.signal !== undefined && cooperative.signal === uncooperative.signal)
+  assert.ok(model.signals.every((signal) => signal === cooperative.signal && signal.aborted))
+
+  uncooperative.release()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(world.registers.head.equals(tip), true)
+  assert.equal(world.lineage().some((block) => block.body.kind === "result" && block.body.call.equals(tip)), false)
+})
+
+test("a model refusal becomes one durable trap before World goes idle", async () => {
+  const memory = Memory.volatile()
+  const machine = new Machine({ memory, model: new FailingModel(new Error("private wire cause")), tools: new Tools([]), root: new VolatileRoot() })
+  machine.start()
+  const faults: unknown[] = []
+  const world = new World(machine, { fault: (error) => faults.push(error) })
+
+  world.send([{ kind: "text", text: "continue" }])
+  for (let at = 0; at < 100 && world.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+
+  assert.equal(world.busy, false)
+  assert.equal(faults.length, 1)
+  assert.equal(faults[0] instanceof ProcessorFault ? faults[0].code : undefined, "infer_failed")
+  const terminal = memory.read(world.registers.head)
+  assert.equal(terminal?.provenance, "processor")
+  assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "trap")
+  assert.deepEqual(terminal?.body.kind === "output" ? terminal.body.completion.content : undefined, [
+    { kind: "json", value: { ok: false, error: { code: "infer_failed", message: "the model did not complete the cycle" } } },
+  ])
+  assert.doesNotMatch(JSON.stringify(terminal), /private wire cause/)
+})
+
+test("a typed Model fault keeps its code in the durable trap", async () => {
+  const memory = Memory.volatile()
+  const fault = new ProcessorFault("context_overflow", "the provider refused the compiled window")
+  const machine = new Machine({ memory, model: new FailingModel(fault), tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(undefined, [{ kind: "text", text: "continue" }])
+
+  await assert.rejects(machine.run(1), (error: unknown) => error === fault)
+
+  const terminal = memory.read(machine.registers.head)
+  assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "trap")
+  assert.match(JSON.stringify(terminal?.content), /context_overflow/)
 })

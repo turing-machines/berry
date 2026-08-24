@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import type { Model } from "../model/model.ts"
 import type { Context } from "../processor/compile.ts"
 import { ContextCompiler } from "../processor/compile.ts"
+import { Lineage } from "../processor/lineage.ts"
 import { Resolver } from "../processor/resolver.ts"
 import { Processor } from "../processor/processor.ts"
 import type { Completion, Content } from "../memory/block.ts"
@@ -127,6 +128,22 @@ test("loading a note admits the note's typed children to the next address table"
   assert.match(JSON.stringify(context.messages), /item-01 #[0-9a-f]+/)
 })
 
+test("lineage projection returns the first record whose closure admits an address", () => {
+  const { memory, genesis, input } = boot()
+  const item = memory.append(BlockDraft.data(text("item")))
+  const queue = memory.append(BlockDraft.data([{ kind: "block", block: item }]))
+  assert.equal(new Lineage(memory, input).project(item), undefined)
+  const landing = memory.append(BlockDraft.output(halt("landing"), { head: input, base: genesis, tag: genesis }, "processor", [queue]))
+  const head = memory.append(BlockDraft.output(halt(), { head: landing, base: genesis, tag: genesis }))
+  const lineage = new Lineage(memory, head)
+
+  assert.equal(lineage.project(input)?.equals(input), true)
+  assert.equal(lineage.project(queue)?.equals(landing), true)
+  assert.equal(lineage.project(item)?.equals(landing), true)
+  const extended = memory.append(BlockDraft.output(halt("later"), { head, base: genesis, tag: genesis }))
+  assert.equal(new Lineage(memory, extended).project(item)?.equals(landing), true)
+})
+
 test("a stored queue survives a cut and restores its item capabilities", async () => {
   const { memory, genesis } = boot()
   const input = memory.append(BlockDraft.input(text("research task"), genesis, genesis))
@@ -150,14 +167,7 @@ test("a stored queue survives a cut and restores its item capabilities", async (
       assert.ok(queue)
       queueWord = visibleWord(context, queue)
       assert.ok(queueWord)
-      const landing = [...context.addresses.values()].find((address) => {
-        const block = memory.read(address)
-        return block?.body.kind === "result" && block.body.content.some((part) => part.kind === "block" && part.block.equals(queue as NonNullable<typeof queue>))
-      })
-      assert.ok(landing)
-      const landingWord = visibleWord(context, landing)
-      assert.ok(landingWord)
-      return instruction("set_base", { address: landingWord }, `queue ${queueWord}; next: item-01`)
+      return instruction("set_base", { address: queueWord }, `queue ${queueWord}; next: item-01`)
     }
     if (at === 3) {
       assert.match(JSON.stringify(context.messages), /research task/)
@@ -176,6 +186,32 @@ test("a stored queue survives a cut and restores its item capabilities", async (
 
   assert.equal(result.halted, true)
   assert.equal(result.steps, 5)
+  assert.ok(queue)
+  const projected = new Lineage(memory, result.head).project(queue)
+  assert.ok(projected)
+  assert.equal(processor.registers.base.equals(projected), true)
+})
+
+test("CALL projects a visible value onto the caller lineage and restores the same frame", async () => {
+  const { memory, childSystem, genesis, input } = boot()
+  const value = memory.append(BlockDraft.data(text("child base")))
+  const landing = memory.append(BlockDraft.input([{ kind: "block", block: value }], genesis, input))
+  const model = new TableModel((context) => {
+    const system = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
+    const base = [...context.addresses].find(([, address]) => address.equals(value))?.[0]
+    assert.ok(system)
+    assert.ok(base)
+    return instruction("call", { system, base, input: "child" })
+  })
+  const processor = new Processor({ memory, model, head: landing })
+
+  await processor.step()
+
+  const frame = processor.registers.frame
+  assert.ok(frame)
+  assert.equal(processor.registers.base.equals(landing), true)
+  const restored = new Processor({ memory, model, head: frame })
+  assert.equal(restored.registers.base.equals(landing), true)
 })
 
 test("restore preserves base and frame through an input appended inside a closed call", async () => {
@@ -229,7 +265,9 @@ test("SET_BASE is restored from its result record without hidden state", async (
 
   await processor.step()
   assert.equal(processor.registers.base.equals(input), true)
-  assert.equal(memory.read(processor.snapshot())?.parents.some((parent) => parent.equals(input)), true)
+  const result = memory.read(processor.snapshot())
+  const request = result?.body.kind === "result" ? memory.read(result.body.call) : undefined
+  assert.equal(request?.parents.some((parent) => parent.equals(input)), true)
   const restored = new Processor({ memory, model, head: processor.snapshot() })
   assert.equal(restored.registers.base.equals(input), true)
   assert.equal(restored.registers.head.equals(processor.registers.head), true)

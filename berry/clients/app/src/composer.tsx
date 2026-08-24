@@ -181,6 +181,7 @@ export const Composer = ({
   }, [addFiles, closed])
 
   const submit = useCallback(async () => {
+    if (busy) return
     const text = draft.trim()
     const attachments = stagedRef.current
     if (attachments.some((item) => item.status !== "ready")) return
@@ -208,7 +209,7 @@ export const Composer = ({
     // accepted: the record's own bytes render the send now — the local
     // previews retire here
     for (const item of attachments) revokeObjectUrl(item.previewUrl)
-  }, [draft, holdDraft, onSend])
+  }, [busy, draft, holdDraft, onSend])
 
   if (closed) {
     return (
@@ -223,9 +224,9 @@ export const Composer = ({
   const hasContent = draft.trim() !== "" || staged.length > 0
   const uploading = staged.some((item) => item.status === "uploading")
   const failed = staged.some((item) => item.status === "failed")
-  // the legacy law: while the machine works and nothing is drafted, the
-  // action button IS the stop — typing flips it back to send
-  const stopMode = busy && !hasContent
+  // A draft is inert client state. It cannot hide the control that owns the
+  // live run; it remains in the field and can be sent after the run drains.
+  const stopMode = busy
   const canSend = hasContent && !uploading && !failed
 
   return (
@@ -247,7 +248,7 @@ export const Composer = ({
             }}
             onKeyPress={(event) => {
               const key = event.nativeEvent as { key?: string; shiftKey?: boolean }
-              if (web && key.key === "Enter" && key.shiftKey !== true) {
+              if (web && !busy && key.key === "Enter" && key.shiftKey !== true) {
                 event.preventDefault()
                 void submit()
               }

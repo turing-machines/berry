@@ -5,6 +5,7 @@ import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
 import type { Tool } from "../world/tool.ts"
+import { convert } from "html-to-text"
 
 export type WebFetchOptions = Readonly<{
   memory: Memory
@@ -84,18 +85,57 @@ export class WebFetch implements Tool {
         pieces.push(result.value)
       }
     }
-    const metadata: Content = [{ kind: "json", value: { ok: true, status: response.status, url: responseUrl, mediaType, size } }]
-    if (size === 0) return metadata
-    if ((mediaType.startsWith("text/") || mediaType === "application/json") && size <= this.#inline) {
-      const bytes = new Uint8Array(size)
-      let at = 0
-      for (const piece of pieces) {
-        bytes.set(piece, at)
-        at += piece.length
-      }
-      return [...metadata, { kind: "text", text: new TextDecoder("utf-8", { fatal: false }).decode(bytes) }]
+    if (size === 0) return [{ kind: "json", value: { ok: true, status: response.status, url: responseUrl, mediaType, size } }]
+
+    let representationType = mediaType
+    let representationSize = size
+    let representationPieces: readonly Uint8Array[] = pieces
+    let source: Readonly<{ sourceMediaType: string; sourceSize: number }> | undefined
+    if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
+      const markup = new TextDecoder("utf-8", { fatal: false }).decode(this.#join(pieces, size))
+      const text = convert(markup, {
+        wordwrap: false,
+        selectors: [
+          { selector: "script", format: "skip" },
+          { selector: "style", format: "skip" },
+          { selector: "noscript", format: "skip" },
+          { selector: "svg", format: "skip" },
+          { selector: "nav", format: "skip" },
+        ],
+      })
+      const bytes = new TextEncoder().encode(text)
+      representationType = "text/plain"
+      representationSize = bytes.length
+      representationPieces = [bytes]
+      source = { sourceMediaType: mediaType, sourceSize: size }
     }
-    const payload = await Payload.write(this.#memory, pieces, mediaType, "world")
+
+    const metadata: Content = [{
+      kind: "json",
+      value: {
+        ok: true,
+        status: response.status,
+        url: responseUrl,
+        mediaType: representationType,
+        size: representationSize,
+        ...source,
+      },
+    }]
+    if (representationSize === 0) return metadata
+    if ((representationType.startsWith("text/") || representationType === "application/json") && representationSize <= this.#inline) {
+      return [...metadata, { kind: "text", text: new TextDecoder("utf-8", { fatal: false }).decode(this.#join(representationPieces, representationSize)) }]
+    }
+    const payload = await Payload.write(this.#memory, representationPieces, representationType, "world")
     return [...metadata, { kind: "block", block: payload.descriptor }]
+  }
+
+  #join(pieces: readonly Uint8Array[], size: number): Uint8Array {
+    const bytes = new Uint8Array(size)
+    let at = 0
+    for (const piece of pieces) {
+      bytes.set(piece, at)
+      at += piece.length
+    }
+    return bytes
   }
 }

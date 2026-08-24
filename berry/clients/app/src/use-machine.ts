@@ -58,7 +58,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     const connection = new NotificationConnection(
       api.eventsUrl(),
       (notification: Notification) => {
-        if (notification.kind === "memory") refresh.wake()
+        if (notification.kind === "memory" || notification.kind === "activity") refresh.wake()
       },
       (isLive) => {
         setLive(isLive)
@@ -158,8 +158,11 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     interrupt: async () => {
       try {
         await api.interrupt()
-      } catch {
-        /* 409: nothing runs — the stop of an idle machine is a quiet no-op */
+      } catch (error) {
+        if (!(error instanceof FaultError && error.fault.code === "nothing_to_interrupt")) diagnose(error)
+      } finally {
+        setTransient(undefined)
+        refresh.wake()
       }
     },
   }

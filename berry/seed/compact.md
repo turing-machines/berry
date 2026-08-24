@@ -9,15 +9,16 @@ never memory: everything dropped from view stays one `load` away.
    - the open threads, each with its next step;
    - the key records by address — the report, the decisions, the data;
    - what to `load` for which likely question.
-2. Write it and cut in ONE turn: `set_base { address: "#…" }` — a
-   visible lineage message's own column — with the index as that turn's
-   OWN WORDS. A stored value is not a cursor; use the result message's
-   column and name the stored value in the index. The words
+2. Write it and cut in ONE turn: `set_base { address: "#…" }` — using any
+   exact visible address whose `pi_L` landing is not the standing base — with
+   the index as that turn's OWN WORDS. A stored value is a lawful operand; the
+   processor projects it to the result through which it entered this lineage.
+   The words
    stand after the cut and stay in your window; every address written
    in them stays a live edge.
 3. A long index outgrows a turn's words: `store` it first, then cut in
-   the NEXT turn — `set_base { address: "#<store-result column>" }` with
-   one line of words naming the returned value (`summary #…; next: …`).
+   the NEXT turn — `set_base { address: "#<stored value>" }` with one line
+   of words naming that value (`summary #…; next: …`).
    The note stays one `load` away. If the line omitted its real address,
    recover through the cut line or pinned input; never continue from a
    reconstructed name.

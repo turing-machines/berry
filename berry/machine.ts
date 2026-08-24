@@ -8,7 +8,7 @@ import type { Memory } from "./memory/memory.ts"
 import { Tree } from "./memory/tree.ts"
 import type { Model } from "./model/model.ts"
 import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
-import { Processor } from "./processor/processor.ts"
+import { Processor, ProcessorFault, type StepResult } from "./processor/processor.ts"
 import type { Tools } from "./world/tool.ts"
 
 export interface RootCell {
@@ -122,11 +122,20 @@ export class Machine {
     const processor = this.#runningProcessor()
     let steps = 0
     while (steps < maxSteps) {
-      const result = await processor.step(signal)
+      let result: StepResult
+      try {
+        result = await processor.step(signal)
+      } catch (error) {
+        this.#trap(processor, error, signal)
+      }
       steps += 1
       this.#commit(result.head)
       if (result.requests !== undefined) {
-        await this.#tools.service(processor, result.requests, signal)
+        try {
+          await this.#tools.service(processor, result.requests, signal)
+        } catch (error) {
+          this.#trap(processor, error, signal)
+        }
         this.#commit(processor.snapshot())
       }
       if (result.halted) return { head: processor.snapshot(), halted: true, steps }
@@ -134,6 +143,15 @@ export class Machine {
     const head = processor.exhaust(maxSteps)
     this.#commit(head)
     return { head, halted: processor.halted, steps }
+  }
+
+  #trap(processor: Processor, error: unknown, signal?: AbortSignal): never {
+    if (signal?.aborted === true) throw error
+    const fault = error instanceof ProcessorFault
+      ? error
+      : new ProcessorFault("processor_failed", "the processor cycle failed", { cause: error })
+    this.#commit(processor.trap(fault))
+    throw fault
   }
 
   #commit(head: Address): void {

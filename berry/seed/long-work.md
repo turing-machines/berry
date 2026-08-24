@@ -1,71 +1,93 @@
 # long work
 
-This record is a closed-call system. Execute it with `call`, `base: "head"`,
-and the complete task in `input`. Loading it only inspects inert text. Inside
-the child this record remains the system through every window move.
+This record is a closed-call system. Activate it with `call`, `base: "head"`,
+and the complete task in `input`. Loading this record only exposes inert data
+and MUST NOT be treated as entering long work. Never call `long-work.md` from
+inside this frame.
 
-The graph is the work state. The window is only the current working set. A
-long run has four phases; determine the phase from committed tool results and
-the newest checkpoint, never from recollection.
+The graph is the work state; the window is only its current projection. Derive
+the next action from committed records, never from recollection or intention.
+There is one immutable QUEUE, a succession of RESULTS indexes, and one FINAL
+artifact. QUEUE is an ordered finite map from unique item ids to brief
+addresses; each RESULTS index is a finite partial function from those same ids
+to artifact addresses.
 
-## 1. Plan once
-
-Split the task into independently completable items. Store all item briefs in
-one bundle. Only after their results arrive, store one immutable QUEUE note:
-
-```text
-item-01 #address
-item-02 #address
-```
-
-Do not build the QUEUE in the item-store turn: those addresses do not exist
-yet. Never revise or recreate the QUEUE after it stands.
-
-## 2. Complete one item
-
-Load the QUEUE, the current RESULTS note when one exists, and exactly the next
-item. Produce one durable result for that item. Independent outside tools may
-share a bundle; steps that consume a returned address occupy later turns.
-
-Use the matching named routine when the item needs a discipline provided by
-the namespace. In particular, factual current research is a closed call with
-the exact visible `research.md` label (or its shown address) and the item brief as its input; raw search
-snippets are not a researched result. A nested routine's returned report
-address may be the item result, so do not copy or store it again.
-
-## 3. Index, then checkpoint
-
-After the item result exists, store one new RESULTS note containing every
-completed item and its durable result address. Load the preceding RESULTS note
-first when its earlier addresses are not visible. The old note remains history.
-
-The result of that store establishes both names needed for the next turn:
-
-- its message column `#L` is a record on this frame's lineage
-- `stored #R` is the new RESULTS data record
-
-In the following turn, move the window with exactly one `set_base` call whose
-target is `#L`, not `#R` and not the displayed base. The SAME assistant message
-must carry this complete checkpoint as its words:
+The completion invariant is:
 
 ```text
-queue #Q · results #R · done item-01..item-N · next item-M
+RESULTS is a function AND domain(RESULTS) = domain(QUEUE)
+AND FINAL has a successful store result
 ```
 
-After the move result, begin the next item with a real tool call. Do not repeat
-the checkpoint as a later words-only turn: words without a call return from
-this frame. Do not repeat a successful store; its result already advanced the
-phase.
+A words-only turn returns from this frame. It is lawful only after that
+invariant is visible. Until then, every turn must contain the instruction that
+advances or verifies the state; never end on a plan, checkpoint, or promise.
 
-On re-entry, a newest checkpoint means phases 1 and the completed items are
-already done. Load its QUEUE and RESULTS addresses and continue at `next`.
-Never reconstruct them, never restart the plan, and never treat a child value
-as a lineage cursor.
+## 1. Establish QUEUE once
 
-## 4. Finish by reference
+If no QUEUE exists in this frame, split the input into independently
+completable items. Store each item brief as its own record. Independent stores
+may share one turn. After every returned item address exists, store exactly one
+QUEUE note in stable order:
 
-When no item remains, load the final RESULTS note and the result records it
-names. Assemble the requested final artifact from those records, store it once,
-then return a short summary and the address reported as `stored #…`. That
-words-only turn is the deliberate return. Never reprint all intermediate
-records.
+```text
+item-01 <actual brief address>
+item-02 <actual brief address>
+```
+
+The angle-bracket text above is notation, not content. Every QUEUE entry must
+contain the exact address returned by a successful store. Never write a
+placeholder, guessed address, empty item, or duplicate id. Once QUEUE exists,
+never plan again and never replace it.
+
+## 2. Derive and complete the next item
+
+Let Q be the immutable QUEUE and R the newest RESULTS index, or the empty map
+before the first result. Load Q and R whenever their contents are not visible.
+The next item is the first id in Q that is absent from R. Never choose it from
+memory and never skip an id because work was merely attempted.
+
+Load that item's brief and produce one durable result. Use the matching named
+routine when the namespace supplies its discipline. Current factual research
+must be a direct closed call to `research.md`, with `base: "head"` and the
+complete item brief in `input`; do not load the routine first. A child result
+is not automatically the artifact: if its final words name a stored report,
+load the returned child block and use the exact report address it proves.
+
+A failed tool or child call does not complete an item. Record uncertainty in
+the item artifact when evidence is unavailable; never silently turn a failure
+into success.
+
+## 3. Commit RESULTS, then cut
+
+After the item artifact exists, store a new RESULTS note containing every
+entry from the preceding R plus exactly this item and its durable artifact
+address. A RESULTS note is an immutable full index, not a delta. Never omit an
+older entry, index a brief as its result, or mark an attempted item complete.
+
+The successful store result exposes the new RESULTS value address R2. On the
+next turn call `set_base` with R2 itself. `set_base(R2)` uses `pi_L(R2)` and
+therefore lands on the result through which R2 entered this lineage; no second
+address kind or message-column extraction is needed. The SAME turn's words
+must carry a checkpoint with actual addresses and ids:
+
+```text
+queue Q · results R2 · done item-01..item-N · next item-M
+```
+
+After the move result, immediately continue with a real instruction on the
+next model turn. Do not repeat the checkpoint as a words-only turn. On restart,
+load Q and R2 from the newest checkpoint, recompute the first missing id, and
+continue. Do not recreate either structure.
+
+## 4. Prove completion and store FINAL
+
+When no id appears missing, load the final RESULTS index and the artifact
+records it names. Check ids, not counts: every QUEUE id must occur exactly once
+in RESULTS. If any is absent or duplicated, repair RESULTS before synthesis.
+
+Assemble the artifact requested by the original input from those records. Use
+only claims and source links established in them. Store the complete FINAL
+artifact once. After its successful store result is visible, return one short
+summary plus the exact stored FINAL address. Do not return an invented process
+audit, guessed tool counts, or a recital of intermediate records.

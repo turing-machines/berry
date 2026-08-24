@@ -20,6 +20,7 @@ export class World {
   readonly #machine: Machine
   readonly #maxSteps: number
   readonly #fault: (error: unknown) => void
+  readonly #activity = new Set<() => void>()
   #active: AbortController | undefined
   #tail: Promise<void> = Promise.resolve()
   #revision = 0
@@ -73,6 +74,11 @@ export class World {
     return this.#machine.subscribe(listener)
   }
 
+  subscribeActivity(listener: () => void): () => void {
+    this.#activity.add(listener)
+    return () => this.#activity.delete(listener)
+  }
+
   input(content: Content): Address {
     return this.#machine.input(content)
   }
@@ -80,9 +86,15 @@ export class World {
   /** Commit input immediately, then settle exactly the newest requested run. */
   send(content: Content): Address {
     this.#active?.abort()
-    const address = this.input(content)
     const revision = ++this.#revision
-    this.#busy = true
+    this.#setBusy(true, false)
+    let address: Address
+    try {
+      address = this.input(content)
+    } catch (error) {
+      if (revision === this.#revision) this.#setBusy(false)
+      throw error
+    }
     const prior = this.#tail
     this.#tail = prior.catch(() => undefined).then(async () => {
       if (revision !== this.#revision) return
@@ -95,7 +107,7 @@ export class World {
       } finally {
         if (revision === this.#revision) {
           this.#active = undefined
-          this.#busy = false
+          this.#setBusy(false)
         }
       }
     })
@@ -107,13 +119,28 @@ export class World {
     return { ...result, head: result.head.value }
   }
 
-  interrupt(): boolean {
+  async interrupt(): Promise<boolean> {
     if (!this.#busy) return false
+    const active = this.#active
     this.#revision += 1
-    this.#active?.abort()
     this.#active = undefined
-    this.#busy = false
+    this.#setBusy(false)
+    active?.abort()
+    await this.#tail.catch(() => undefined)
     return true
+  }
+
+  #setBusy(value: boolean, notify = true): void {
+    if (this.#busy === value) return
+    this.#busy = value
+    if (!notify) return
+    for (const listener of this.#activity) {
+      try {
+        listener()
+      } catch {
+        /* activity observers do not own the run */
+      }
+    }
   }
 
   bundle(root: Address = this.registers.head): Bundle {

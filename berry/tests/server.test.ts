@@ -79,7 +79,19 @@ test("Server renders the committed input and output from the same lineage", asyn
   const input = pending.trace.find((block) => block.id === receipt.address)
   assert.deepEqual(input?.body.kind === "input" ? input.body.content : undefined, [{ kind: "text", text: "same input" }, { kind: "block", block: upload.descriptor }])
 
+  const settledNotifications = new Promise<readonly Notification[]>((resolve) => {
+    const notifications: Notification[] = []
+    const receive = (data: WebSocket.RawData): void => {
+      notifications.push(JSON.parse(String(data)) as Notification)
+      if (notifications.length === 2) {
+        socket.off("message", receive)
+        resolve(notifications)
+      }
+    }
+    socket.on("message", receive)
+  })
   model.release("same output")
+  assert.deepEqual((await settledNotifications).map((event) => event.kind), ["memory", "activity"])
   let settled = pending
   for (let at = 0; at < 100 && settled.busy; at += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5))
@@ -107,6 +119,42 @@ test("Server renders the committed input and output from the same lineage", asyn
   assert.equal(bundle.ok, true)
   assert.equal(bundle.headers.get("content-type"), BUNDLE_TYPE)
   assert.ok((await bundle.arrayBuffer()).byteLength > 0)
+})
+
+test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1_000 }, async (t) => {
+  const model = new GatedModel()
+  const memory = Memory.volatile()
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start()
+  const world = new World(machine)
+  const server = new BerryServer({ world })
+  await server.listen(0)
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const base = `http://127.0.0.1:${address.port}`
+
+  const sent = await json(await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "wait" }) })) as { address: string }
+  await model.entered
+  const socket = new WebSocket(`ws://127.0.0.1:${address.port}/events`)
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve)
+    socket.once("error", reject)
+  })
+  t.after(() => socket.close())
+  const invalidated = new Promise<Notification>((resolve) => socket.once("message", (data) => resolve(JSON.parse(String(data)) as Notification)))
+  const interrupted = await json(await fetch(`${base}/interrupt`, { method: "POST", body: "{}" }))
+  assert.deepEqual(interrupted, { interrupted: true })
+  assert.deepEqual(await invalidated, { kind: "activity" })
+  const page = await json(await fetch(`${base}/trace`)) as TracePage
+  assert.equal(page.busy, false)
+  assert.equal(page.tip, sent.address)
+
+  model.release("late")
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const after = await json(await fetch(`${base}/trace`)) as TracePage
+  assert.equal(after.tip, sent.address)
+  assert.equal(after.trace.some((block) => block.body.kind === "output"), false)
 })
 
 test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {

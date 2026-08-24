@@ -164,10 +164,12 @@ export type WireStreamEvent =
   | Readonly<{ kind: "done"; turn?: string }>
   | Readonly<{ kind: "abort"; turn?: string }>
 
-/** Notifications carry no payload data — a memory notification says "the head moved,
- * re-read your endpoints"; the heartbeat proves the wire lives. */
+/** Notifications are invalidations, not state: memory names the changed head;
+ * activity says the live lease changed and carries no mirror of it. Both cause
+ * clients to re-read; the heartbeat only proves the wire lives. */
 export type Notification =
   | Readonly<{ kind: "memory"; head: string }>
+  | Readonly<{ kind: "activity" }>
   | Readonly<{ kind: "heartbeat" }>
 
 export class Wire {

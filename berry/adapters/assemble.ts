@@ -1,6 +1,7 @@
 import type { Memory } from "../memory/memory.ts"
 import type { Model, Listener } from "../model/model.ts"
 import type { ModelCatalog } from "../model/catalog.ts"
+import type { Logger } from "../infra/log.ts"
 import { ChatModel } from "./chat-model.ts"
 
 export type ModelAssemblerOptions = Readonly<{
@@ -8,6 +9,7 @@ export type ModelAssemblerOptions = Readonly<{
   environment: Readonly<Record<string, string | undefined>>
   listener?: Listener
   memory?: Memory
+  log?: Logger
 }>
 
 /** A catalog entry becomes one configured model object. */
@@ -34,6 +36,7 @@ export class ModelAssembler {
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       reads: entry.reads,
       ...(this.#options.memory === undefined ? {} : { memory: this.#options.memory }),
+      ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
     })
   }
 }

@@ -70,7 +70,7 @@ Registers = { head, base, tag, frame? }
 ```
 
 - `head` names the newest committed block
-- `base` is the context-window cursor on the current lineage
+- `base` is the context-window cursor on the primary-parent lineage of `head`
 - `tag` names the computation lineage and the block that links its system,
   namespace, tool table, and model identity
 - `frame` names the closed call whose continuation is running
@@ -109,6 +109,15 @@ it, and placing a per-commit value before the history would destroy the
 useful model-cache prefix. Moving `base` begins a new window and therefore
 a new cache epoch by construction.
 
+There is one `Address` domain, not separate record and value address kinds.
+For the primary-parent lineage `L(head)`, write `x <= y` when `x` is in the
+graph closure of `y`. The lineage projection is
+`pi_L(x) = min { v in L(head) | x <= v }`: the first record through which
+`x` entered that trajectory. It is identity on lineage records, idempotent,
+and stable when the lineage grows. A visible instruction operand is already
+in the retained closure, so an operation that needs a lineage position uses
+this projection rather than imposing another address type.
+
 The window is bounded. Old visible records may fall outside it, but remain
 reachable by a shown address. The latest top-level operator input is pinned
 as the argument across a cut. When a result expands a loaded block, that
@@ -139,8 +148,9 @@ The four language instructions are `load`, `store`, `set_base`, and
 
 - `load` reads one visible block or a forward lineage stretch
 - `store` appends inert text
-- `set_base` moves the aperture to a different visible lineage record;
-  selecting the standing base is refused as a non-instruction
+- `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
+  effective address from the recorded target and prior head, and selecting
+  the standing base is refused as a non-instruction
 - `call` enters a closed child continuation
 
 Every request, result, fault, return, and watchdog is a block. Independent
@@ -154,9 +164,16 @@ must stand alone. A run budget counts model cycles, including cycles that
 request outside tools.
 
 A child return appends one result to the caller spine and carries the child's
-final block as a typed value edge. The value is readable memory, not a caller
-cursor: continuing unfinished child work requires another `call`, never a
-caller `set_base` to the returned child block.
+final block as a typed value edge. That value is a lawful address operand:
+`set_base(value)` projects to the caller result through which it entered the
+lineage. The move changes only the caller's aperture; it does not enter or
+resume the child. Continuing unfinished child work requires another `call`.
+
+A non-aborted cycle failure commits one terminal `trap` output before the
+failure leaves Machine. Its stable fault code and public message are memory;
+its host cause remains diagnostic data. Supersession is not a failed cycle and
+commits nothing from the cancelled pass. Thus a run can never stop with an
+ordinary input or result falsely standing as its terminal record.
 
 ## 9. Model
 
@@ -184,6 +201,13 @@ its result content, and returns all answers to `Processor` for ordered commit.
 states which one is meant. `Shell` adapts it into a Tool. `Clock`, `WebFetch`, `WebSearch`, and `Peer` are
 other Tools. Their authority is supplied only by composition.
 
+An outside representation is normalized at its adapter boundary before it
+enters addressable Memory. In particular, a successful HTML fetch yields the
+document's readable text rather than its transport markup; executable, style,
+and navigation subtrees do not become model input. The returned media type and
+size describe that representation; the source media type and size remain
+metadata. HTTP fault bodies never enter Memory.
+
 ## 11. Machine and root
 
 `Machine` assembles Memory, Model, Tools, Processor, and one mutable
@@ -210,20 +234,34 @@ message queue, preserves all inputs.
 `Processes` gives multiple Machines independent roots over shared Memory.
 Sharing storage does not merge their register files or lineages.
 
+One World run owns one cancellation lease. Its signal is the same through
+every nested frame and fans out to every concurrent outside-tool slot. An
+explicit interrupt revokes that lease and waits for the logical run to drain;
+new work never waits behind a handler that ignored cancellation. Model and
+Tool adapters receive the signal and must release their resources, while the
+Processor boundary is the final fence: no completion or answer produced after
+revocation may commit. Cancellation changes no memory by itself.
+
 ## 13. Server and glass
 
 `BerryServer` is transport over `World`. It never constructs a Block and
 never writes Memory directly. `/trace` folds the graph at the current
 head; `/compile` returns the compiler's own view; `/send` delegates one
-input to World. WebSocket notifications carry only a changed head and
-cause clients to re-read. Server-sent model events are provisional and
-are replaced by committed output.
+input to World. WebSocket notifications are invalidations that cause clients
+to re-read. Server-sent model events are provisional and are replaced by
+committed output.
 
 Thus backend context, HTTP feed, and glass share one source of truth:
 
 ```text
 input block → graph closure at head → context projection / feed projection
 ```
+
+A memory invalidation carries the changed head. An activity invalidation
+carries no state and marks only a change in the live run lease. Both re-read
+the same `/trace` projection; neither is a competing state channel. Thus
+`busy` cannot race behind the input commit or disappear after the last memory
+notification.
 
 `GET /memory?address` reads exactly one immutable entry: a decoded Block or
 the address and size of a payload leaf. `GET /bundle?root` and `POST /bundle`

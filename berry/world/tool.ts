@@ -27,6 +27,7 @@ export class Tools {
   }
 
   async service(processor: Processor, requests: readonly ToolRequest[], signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted === true) throw new DOMException("tool bundle interrupted", "AbortError")
     const invoke = async (request: ToolRequest): Promise<Content> => {
       const tool = this.#tools.get(request.tool)
       if (tool === undefined) return [{ kind: "json", value: { ok: false, error: { code: "tool_absent", message: `no tool named ${request.tool}` } } }]
@@ -40,8 +41,23 @@ export class Tools {
         }]
       }
     }
-    const answers = await Promise.all(requests.map(invoke))
-    if (signal?.aborted === true) throw new DOMException("tool bundle superseded", "AbortError")
+    const answers = await this.#interruptible(Promise.all(requests.map(invoke)), signal)
+    signal?.throwIfAborted()
     processor.complete(requests, answers)
+  }
+
+  async #interruptible<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal === undefined) return pending
+    if (signal.aborted) throw new DOMException("tool bundle interrupted", "AbortError")
+    let rejectInterrupt: ((reason: DOMException) => void) | undefined
+    const interrupted = new Promise<never>((_resolve, reject) => { rejectInterrupt = reject })
+    const interrupt = (): void => rejectInterrupt?.(new DOMException("tool bundle interrupted", "AbortError"))
+    signal.addEventListener("abort", interrupt, { once: true })
+    if (signal.aborted) interrupt()
+    try {
+      return await Promise.race([pending, interrupted])
+    } finally {
+      signal.removeEventListener("abort", interrupt)
+    }
   }
 }
