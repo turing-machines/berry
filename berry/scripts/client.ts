@@ -1,0 +1,41 @@
+import type { TracePage, WireFault } from "../server/wire.ts"
+
+export class MachineClient {
+  readonly #base: string
+
+  constructor(base: string) {
+    this.#base = base.replace(/\/$/, "")
+  }
+
+  async trace(): Promise<TracePage> {
+    return await this.#json(await fetch(`${this.#base}/trace`)) as TracePage
+  }
+
+  async send(text: string): Promise<string> {
+    const value = await this.#json(await fetch(`${this.#base}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })) as { address: string }
+    return value.address
+  }
+
+  async settle(timeoutMs = 600_000): Promise<TracePage> {
+    const limit = Date.now() + timeoutMs
+    for (;;) {
+      const page = await this.trace()
+      if (!page.busy) return page
+      if (Date.now() >= limit) throw new Error(`machine did not settle within ${timeoutMs}ms`)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+  }
+
+  async interrupt(): Promise<void> {
+    await this.#json(await fetch(`${this.#base}/interrupt`, { method: "POST", body: "{}" }))
+  }
+
+  async #json(response: Response): Promise<unknown> {
+    const value = await response.json() as unknown
+    if (!response.ok) {
+      const fault = (value as WireFault).fault
+      throw new Error(fault?.hint === undefined ? fault?.code ?? `HTTP ${response.status}` : `${fault.code}: ${fault.hint}`)
+    }
+    return value
+  }
+}

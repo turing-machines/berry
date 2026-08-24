@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons"
 import { createElement, useCallback, useState } from "react"
 import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
-import { mediaTypeOfPath } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import { useKeydown } from "./dom.ts"
 import { color } from "./theme.ts"
@@ -11,7 +10,7 @@ import { color } from "./theme.ts"
  * THE ONE attachment surface: every place an attachment appears — a
  * bubble's gallery, the composer strip, the lightbox viewer, the side
  * pane — draws through this module. An entry's kind comes from the
- * descriptor's DECLARED media type, never sniffed; the payload always
+ * descriptor's stated media type, never sniffed; the payload always
  * rides GET /blob (Range serves video seeking), and a command that cannot
  * load degrades to its identity, never to a blank square. The viewer
  * wears the committed overlay family — it does not follow the color scheme.
@@ -72,11 +71,8 @@ const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
   doc: "▣",
 }
 
-/** The trace's references into display entries. A ref's block is either
- * notation of "where the payload is": a `sha256:…` address (the
- * descriptor gives kind and size, the payload rides /blob, pinned
- * forever) or a `disk/…` path (the kind reads off the name, the file
- * rides /file as it stands now) — the uri builder resolves both. */
+/** The trace's references into display entries. A ref names an immutable
+ * descriptor; that block declares kind and size and `/blob` serves its bytes. */
 export const entriesOf = (
   refs: readonly MediaRef[],
   descriptors: ReadonlyMap<string, WireBlock>,
@@ -84,10 +80,7 @@ export const entriesOf = (
 ): readonly AttachmentEntry[] =>
   refs.map((ref) => {
     const held = descriptors.get(ref.block)
-    const mediaType =
-      held !== undefined && held.body.kind === "bytes" ? held.body.mediaType
-      : ref.block.startsWith("disk/") ? mediaTypeOfPath(ref.block)
-      : "application/octet-stream"
+    const mediaType = held !== undefined && held.body.kind === "bytes" ? held.body.mediaType : "application/octet-stream"
     const size = held !== undefined && held.body.kind === "bytes" ? held.body.size : undefined
     const kind = kindOf(mediaType)
     return {
@@ -247,7 +240,7 @@ export const Gallery = ({ entries, onOpen }: { entries: readonly AttachmentEntry
         const box = single ? [styles.tileSingleMedia, singleBox(fitted[entry.block])] : media ? [styles.tileGrid, gridBox(fitted[entry.block])] : styles.tileGrid
         return (
           <Pressable key={entry.block} accessibilityLabel={`Open ${entry.name}`} onPress={() => onOpen(at)} style={box}>
-            <TileBody entry={entry} large={single} onRatio={media ? (ratio) => setFitted((held) => ({ ...held, [entry.block]: ratio })) : undefined} />
+            <TileBody entry={entry} large={single} {...(media ? { onRatio: (ratio: number) => setFitted((held) => ({ ...held, [entry.block]: ratio })) } : {})} />
           </Pressable>
         )
       })}

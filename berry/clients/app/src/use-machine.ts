@@ -3,11 +3,11 @@ import type { Notification, TracePage, WireStreamEvent, WireBlock } from "../../
 import type { Activity, Transient } from "./activity.ts"
 import { activityOf, transientOf } from "./activity.ts"
 import { Api, FaultError, type MediaRef } from "./api.ts"
-import { connectNotifications, pump } from "./notifications.ts"
+import { NotificationConnection, RefreshPump } from "./notifications.ts"
 import { recordOf } from "./record.ts"
 
 /**
- * The machine handle: one Api, one notification wire, one trace page. Every tape
+ * The machine handle: one Api, one notification wire, one trace page. Every memory
  * notification re-reads the page through a level-triggered pump. The machine is
  * the only truth — no optimistic mirrors anywhere.
  */
@@ -21,14 +21,14 @@ export type MachineHandle = Readonly<{
   descriptors: ReadonlyMap<string, WireBlock>
   diagnostic: string | undefined
   clearDiagnostic: () => void
-  /** The model catalog, read off the tape's own `models` tree. */
+  /** The model catalog, read from Memory's own `models` tree. */
   models: readonly string[]
   /** The model answering now: the pinned name, else the operator's default. */
   currentModel: string
   /** THE ACTIVITY (activity.ts): what the machine is doing now — one
-   * derivation from the page (the tape's truth) and the transient (the
+   * derivation from the page (Memory's truth) and the transient (the
    * cycle in flight); provisional where the transient is, exact where the
-   * tape is. Every gauge draws through here. */
+   * memory is. Every gauge draws through here. */
   activity: Activity
   /** Ask the machine to move its compute model — the operator's words,
    * the machine's own bind: the trace records the act. */
@@ -45,7 +45,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
 
   const refresh = useMemo(
     () =>
-      pump(async () => {
+      new RefreshPump(async () => {
         setPage(await api.trace())
       }),
     [api],
@@ -54,23 +54,23 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   useEffect(() => {
     setPage(undefined)
     setDiagnostic(undefined)
-    refresh()
-    const dispose = connectNotifications(
+    refresh.wake()
+    const connection = new NotificationConnection(
       api.eventsUrl(),
       (notification: Notification) => {
-        if (notification.kind === "tape") refresh()
+        if (notification.kind === "memory") refresh.wake()
       },
       (isLive) => {
         setLive(isLive)
-        if (isLive) refresh() // the wire returned: the page may be stale
+        if (isLive) refresh.wake() // the wire returned: the page may be stale
       },
     )
-    return dispose
+    connection.open()
+    return () => connection.dispose()
   }, [api, refresh])
 
-  // the model catalog: the `models` tree stands on the tape; the client
-  // reads it through the closure endpoint and inverts the manifest so a
-  // pinned leaf resolves back to its name
+  // the model catalog root is one addressed block. The client reads that
+  // entry and inverts its manifest so a pinned leaf resolves to its name.
   const [catalogTree, setCatalogTree] = useState<Readonly<{ names: readonly string[]; byLeaf: Readonly<{ [hash: string]: string }> }>>({
     names: [],
     byLeaf: {},
@@ -80,11 +80,12 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     if (modelsRoot === undefined) return
     let stale = false
     void api
-      .closure(modelsRoot)
-      .then((records) => {
+      .memory(modelsRoot)
+      .then((entry) => {
         if (stale) return
-        const root = records[records.length - 1] // the closure read back ends at its root
-        if (root === undefined || root.body.kind !== "data") return
+        if (entry.kind !== "block") return
+        const root = entry.block
+        if (root.body.kind !== "data") return
         for (const part of root.body.content) {
           const manifest = part.kind === "json" ? (recordOf(recordOf(part.value)?.["tree"]) as { [name: string]: string } | undefined) : undefined
           if (manifest === undefined) continue
@@ -101,7 +102,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     }
   }, [api, modelsRoot])
   // the stream endpoint: server-sent events where the platform has them;
-  // a native client without EventSource sees the tape's truth alone
+  // a native client without EventSource sees Memory's truth alone
   const [transient, setTransient] = useState<Transient>()
   useEffect(() => {
     const Source = (globalThis as { EventSource?: typeof EventSource }).EventSource

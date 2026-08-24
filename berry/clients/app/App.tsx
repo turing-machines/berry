@@ -6,7 +6,9 @@ import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react
 import type { AttachmentEntry } from "./src/attachments.tsx"
 import { AuxDock } from "./src/aux-dock.tsx"
 import { ChatPane } from "./src/chat-pane.tsx"
+import { MemoryScreen } from "./src/memory-screen.tsx"
 import { ModelBar } from "./src/model-bar.tsx"
+import { useGlassNavigation } from "./src/navigation.ts"
 import { SettingsSheet } from "./src/settings-sheet.tsx"
 import { Splitter } from "./src/splitter-view.tsx"
 import { settleWidth } from "./src/splitter.ts"
@@ -52,7 +54,8 @@ export default function App() {
   const [ui, setUi] = useState<UiState>(loadUiState)
   const [container, setContainer] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  // THE FRAME PANE opener — a call card in the document and a frame row
+  const navigation = useGlassNavigation()
+  // The context opener — a call card in the document and a frame row
   // in the stack are the same act (the debugger's step into; the shell's
   // law holds: a frame's thread never takes the document away). Tapping
   // the open frame's own key closes it.
@@ -99,8 +102,8 @@ export default function App() {
   useEffect(() => {
     const doc = documentOf()
     if (doc === undefined) return
-    doc.title = `Berry — ${machine.currentModel}${machine.live ? "" : " · offline"}`
-  }, [machine.currentModel, machine.live])
+    doc.title = `Berry${navigation.route.kind === "memory" ? " Memory" : ""} — ${machine.currentModel}${machine.live ? "" : " · offline"}`
+  }, [machine.currentModel, machine.live, navigation.route.kind])
 
   // §5.13: the page BINDS the arrangement to its record line — a
   // different line means the machine was reset, and everything that
@@ -117,6 +120,7 @@ export default function App() {
   // the dock's pages — the browser's back and forward over the records.
   useKeydown(
     useCallback((event: KeyboardEvent) => {
+      if (navigation.route.kind === "memory") return
       if (event.altKey && !event.metaKey && !event.ctrlKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault()
         setUi(event.key === "ArrowLeft" ? backPane : forwardPane)
@@ -133,7 +137,7 @@ export default function App() {
         event.preventDefault()
         setSettingsOpen((open) => !open)
       }
-    }, []),
+    }, [navigation.route.kind]),
   )
 
   const auxWidth = container > 0 ? settleWidth(ui.aux.width, container) : ui.aux.width
@@ -150,6 +154,7 @@ export default function App() {
   const goForward = (): void => setUi(forwardPane)
   // a mouse's back/forward buttons walk the pages too (web)
   useEffect(() => {
+    if (navigation.route.kind === "memory") return
     const doc = documentOf()
     if (doc === undefined) return
     const onMouse = (event: MouseEvent): void => {
@@ -158,13 +163,30 @@ export default function App() {
     }
     doc.addEventListener("mouseup", onMouse)
     return () => doc.removeEventListener("mouseup", onMouse)
-  }, [])
-  // one media opener for the document and the frame pane alike:
+  }, [navigation.route.kind])
+  // one media opener for every projection of the chat surface:
   // different content takes the slot
   const mediaDock = (entries: readonly AttachmentEntry[], index: number): void =>
     openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
-  // An address target takes the dock's record slot.
-  const openRecord = (address: string): void => openDock({ kind: "record", address })
+  const openMemory = (address?: string): void => navigation.openMemory(address)
+  const openState = (): void => {
+    if (navigation.route.kind === "memory") {
+      openDock({ kind: "state" })
+      navigation.openChat()
+      return
+    }
+    if (stateOpen) closeDock()
+    else openDock({ kind: "state" })
+  }
+  const toggleDock = (): void => {
+    if (navigation.route.kind === "memory") {
+      if (!auxOpen) openDock({ kind: "state" })
+      navigation.openChat()
+      return
+    }
+    if (auxOpen) closeDock()
+    else openDock({ kind: "state" })
+  }
   // closing REMOVES the content from the view, never hides it (ui-state
   // states the law): the legacy's one-mount law served webview guests
   // this client does not host, so here silence is the ✕'s own meaning
@@ -182,7 +204,7 @@ export default function App() {
         onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
         onFrame={openFrame}
         onMedia={mediaDock}
-        onOpenRecord={openRecord}
+        onOpenMemory={openMemory}
         canBack={ui.history.back.length > 0}
         canForward={ui.history.forward.length > 0}
         onBack={goBack}
@@ -201,15 +223,37 @@ export default function App() {
           <View style={styles.headerLead}>
             <Text style={styles.titleBrand}>Berry</Text>
             <View style={[styles.dot, { backgroundColor: machine.live ? color.okDot : color.danger }]} />
+            <View style={styles.routes}>
+              <Pressable
+                role="button"
+                accessibilityLabel="open chat"
+                accessibilityState={{ selected: navigation.route.kind === "chat" }}
+                style={[styles.route, navigation.route.kind === "chat" && styles.routeActive]}
+                onPress={navigation.openChat}
+              >
+                <Ionicons name="chatbubble-outline" size={15} color={navigation.route.kind === "chat" ? color.accent : color.inkSecondary} />
+                <Text style={[styles.routeText, navigation.route.kind === "chat" && styles.routeTextActive]}>Chat</Text>
+              </Pressable>
+              <Pressable
+                role="button"
+                accessibilityLabel="open memory"
+                accessibilityState={{ selected: navigation.route.kind === "memory" }}
+                style={[styles.route, navigation.route.kind === "memory" && styles.routeActive]}
+                onPress={() => openMemory()}
+              >
+                <Ionicons name="git-network-outline" size={16} color={navigation.route.kind === "memory" ? color.accent : color.inkSecondary} />
+                <Text style={[styles.routeText, navigation.route.kind === "memory" && styles.routeTextActive]}>Memory</Text>
+              </Pressable>
+            </View>
           </View>
           <View style={styles.headerActions}>
             <Pressable
               role="button"
               accessibilityLabel={stateOpen ? "hide the registers" : "show the registers"}
-              onPress={() => (stateOpen ? closeDock() : openDock({ kind: "state" }))}
+              onPress={openState}
               hitSlop={8}
             >
-              <Ionicons name="hardware-chip-outline" size={17} color={stateOpen ? color.accent : color.inkSecondary} />
+              <Ionicons name="options-outline" size={17} color={stateOpen ? color.accent : color.inkSecondary} />
             </Pressable>
             <Pressable role="button" accessibilityLabel="open settings" onPress={() => setSettingsOpen(true)} hitSlop={8}>
               <Ionicons name="settings-outline" size={17} color={color.inkSecondary} />
@@ -217,7 +261,7 @@ export default function App() {
             <Pressable
               role="button"
               accessibilityLabel={auxOpen ? "close side dock" : "show side dock"}
-              onPress={() => (auxOpen ? closeDock() : openDock({ kind: "state" }))}
+              onPress={toggleDock}
               hitSlop={8}
             >
               <Ionicons name="albums-outline" size={18} color={auxOpen ? color.accent : color.inkSecondary} />
@@ -234,31 +278,37 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
-      <View style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
-        <View style={styles.center}>
-          {/* keyed by the line: a reset machine remounts the surface
-              whole — the composer re-reads the (cleared) draft, the
-              feed starts fresh */}
-          <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onFrame={openFrame} onOpenRecord={openRecord} />
-        </View>
-        {!narrow && auxOpen && (
-          <Splitter
-            width={auxWidth}
-            container={container}
-            defaultWidth={DEFAULT_UI_STATE.aux.width}
-            onWidth={(width) => setUi((prior) => ({ ...prior, aux: { open: true, width } }))}
-            onClose={closeDock}
-            label="resize side dock"
-          />
-        )}
-        {narrow && auxOpen && <Pressable accessibilityLabel="dismiss side dock" style={styles.backdrop} onPress={closeDock} />}
-        {auxOpen && (
-          <View style={narrow ? [styles.overlay, styles.overlayRight, { width: Math.min(380, container - 44) }] : [styles.auxDock, { width: auxWidth }]}>
-            {auxPane}
+      {navigation.route.kind === "memory" ? (
+        <MemoryScreen machine={machine} {...(navigation.route.address === undefined ? {} : { address: navigation.route.address })} onOpen={openMemory} />
+      ) : (
+        <>
+          <View style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
+            <View style={styles.center}>
+              {/* keyed by the line: a reset machine remounts the surface
+                  whole — the composer re-reads the (cleared) draft, the
+                  feed starts fresh */}
+              <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onFrame={openFrame} onOpenMemory={openMemory} />
+            </View>
+            {!narrow && auxOpen && (
+              <Splitter
+                width={auxWidth}
+                container={container}
+                defaultWidth={DEFAULT_UI_STATE.aux.width}
+                onWidth={(width) => setUi((prior) => ({ ...prior, aux: { open: true, width } }))}
+                onClose={closeDock}
+                label="resize side dock"
+              />
+            )}
+            {narrow && auxOpen && <Pressable accessibilityLabel="dismiss side dock" style={styles.backdrop} onPress={closeDock} />}
+            {auxOpen && (
+              <View style={narrow ? [styles.overlay, styles.overlayRight, { width: Math.min(380, container - 44) }] : [styles.auxDock, { width: auxWidth }]}>
+                {auxPane}
+              </View>
+            )}
           </View>
-        )}
-      </View>
-      <ModelBar machine={machine} />
+          <ModelBar machine={machine} />
+        </>
+      )}
     </SafeAreaView>
   )
 }
@@ -279,6 +329,11 @@ const styles = StyleSheet.create({
   headerLead: { flexDirection: "row", alignItems: "center", gap: 10 },
   titleBrand: { fontSize: 16, fontWeight: "700", color: color.accent },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  routes: { flexDirection: "row", alignItems: "center", gap: 2, marginLeft: 4, padding: 2, borderRadius: 9, backgroundColor: color.fill },
+  route: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 7 },
+  routeActive: { backgroundColor: color.surface },
+  routeText: { color: color.inkSecondary, fontSize: 12, fontWeight: "500" },
+  routeTextActive: { color: color.accent, fontWeight: "600" },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 14 },
   row: { flex: 1, flexDirection: "row", alignItems: "stretch" },
   center: { flex: 1, minWidth: 0 },

@@ -1,13 +1,15 @@
-import type { Json } from "../tape/hash.ts"
-import { isJsonRecord } from "../tape/hash.ts"
-import type { Call, Completion } from "../tape/block.ts"
-import { completionOf } from "../tape/block.ts"
-import type { Context, MessageBlock } from "../processor/compile.ts"
-import type { BlockReader } from "../tape/closure.ts"
-import type { BlobStore } from "../tape/blob-store.ts"
-import { concatBytes, payloadOf } from "../tape/blob-store.ts"
-import type { ToolDefinition } from "../processor/tools.ts"
+import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
+import type { Call, Completion } from "../memory/block.ts"
+import type { Memory } from "../memory/memory.ts"
+import { Payload } from "../memory/payload.ts"
+import type { Context, MessageBlock, ToolDefinition } from "../processor/compile.ts"
 import type { Listener } from "../model/model.ts"
+
+const json = new CanonicalCodec()
+const isJsonRecord = (value: unknown): value is { readonly [key: string]: Json } => json.isRecord(value)
+const completionOf = (stop: Completion["stop"], content: Completion["content"], calls: readonly Call[]): Completion =>
+  calls.length === 0 ? { stop, content } : calls.length === 1 ? { stop, content, call: calls[0] as Call } : { stop, content, calls }
 
 /**
  * The chat dialect, transport-free: the one translation between the
@@ -35,7 +37,7 @@ const textOfBlocks = (blocks: readonly MessageBlock[]): string =>
 /** One call as words — the notation an unpaired call writes itself in. */
 const wordsOfCall = (name: string, input: Json): string => `${name} ${JSON.stringify(input)}`
 
-/** THE CARRIER — how a payload the window names rides the wire: the adapter, a device, reads the bytes off memory
+/** THE CARRIER — how a payload the window names reaches a provider: the adapter reads the bytes from memory
  * by the descriptor's name and renders them as the dialect's part for that media type under the model's modalities —
  * or nothing, when the model does not read that kind (its stated line in the words stands). The chat dialect carries
  * such parts in USER messages alone: a user message with parts sends a content array, and a part beside a tool result
@@ -45,11 +47,14 @@ export type Carrier = (payload: Extract<MessageBlock, { type: "payload" }>) => J
 
 /** The chat dialect's carrier over a memory: `image/*` rides as an `image_url` data URI when the model reads images;
  * every other kind, or a model that reads text alone, carries nothing. */
-export const carrierOf = (reads: readonly string[], memory: Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read" | "has"> }>): Carrier => (payload) => {
+const carrierOf = (reads: readonly string[], memory: Memory): Carrier => (payload) => {
   if (!payload.mediaType.startsWith("image/") || !reads.includes("image")) return undefined
-  const block = memory.read(payload.descriptor)
-  if (block?.body.kind !== "bytes" || !block.body.chunks.every((chunk) => memory.leaves.has(chunk.leaf))) return undefined
-  const bytes = concatBytes([...payloadOf(memory.leaves, block.body)])
+  let bytes: Uint8Array
+  try {
+    bytes = Payload.open(memory, payload.descriptor).bytes()
+  } catch {
+    return undefined
+  }
   return { type: "image_url", image_url: { url: `data:${payload.mediaType};base64,${Buffer.from(bytes).toString("base64")}` } }
 }
 
@@ -61,6 +66,17 @@ const partsOf = (blocks: readonly MessageBlock[], carry: Carrier): Json[] =>
   })
 const userContent = (text: string, parts: readonly Json[]): Json => (parts.length === 0 ? text : [...(text === "" ? [] : [{ type: "text", text }]), ...parts])
 
+const addressWord = (context: Context, address: Context["system"]["address"]): string => {
+  const word = [...context.addresses].find(([, held]) => held.equals(address))?.[0]
+  if (word === undefined) throw new Error(`context message address is not visible: ${address}`)
+  return word
+}
+
+const addressed = (context: Context, address: Context["system"]["address"], content: string): string => {
+  const column = `[${addressWord(context, address)}]`
+  return content === "" ? column : `${column} ${content}`
+}
+
 /**
  * Render the compiled window onto the wire. THE DIALECT PAIRS BY ADJACENCY:
  * an assistant's tool_calls must be followed by their tool messages, and a
@@ -70,18 +86,21 @@ const userContent = (text: string, parts: readonly Json[]): Json => (parts.lengt
  * child returns): an unpaired call writes itself as the assistant's words,
  * an unpaired result arrives as delivered information — a user message.
  */
-export const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
+const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
   const out: WireMessage[] = []
-  if (context.system !== "") out.push({ role: "system", content: context.system })
+  if (context.system.text !== "") out.push({ role: "system", content: addressed(context, context.system.address, context.system.text) })
   // the open bundle: the last assistant message's calls not yet answered on the wire, by wire id
   let open: { at: number; calls: Map<string, { name: string; input: Json }> } | undefined
   // payloads loaded by the open bundle's results: delivered as one user message once the bundle is answered, so the
   // dialect's adjacency (assistant tool_calls, then its tool messages, unbroken) holds
   let pending: Json[] = []
+  let pendingAddresses: Context["messages"][number]["address"][] = []
   const deliver = (): void => {
     if (pending.length === 0) return
-    out.push({ role: "user", content: userContent("", pending) })
+    const columns = [...new Map(pendingAddresses.map((address) => [address.value, addressed(context, address, "")])).values()].join("\n")
+    out.push({ role: "user", content: userContent(columns, pending) })
     pending = []
+    pendingAddresses = []
   }
   const settle = (): void => {
     deliver()
@@ -98,27 +117,29 @@ export const wireMessages = (context: Context, carry: Carrier = () => undefined)
   for (const message of context.messages) {
     if (message.role === "user") {
       settle()
-      out.push({ role: "user", content: userContent(textOfBlocks(message.blocks), partsOf(message.blocks, carry)) })
+      out.push({ role: "user", content: userContent(addressed(context, message.address, textOfBlocks(message.blocks)), partsOf(message.blocks, carry)) })
     } else if (message.role === "assistant") {
       settle()
       const text = textOfBlocks(message.blocks)
       const uses = message.blocks.filter((held): held is Extract<MessageBlock, { type: "tool_use" }> => held.type === "tool_use")
       const tool_calls = uses.map((held): Json => ({ id: wireIdOf(held.id), type: "function", function: { name: held.name, arguments: JSON.stringify(held.input ?? {}) } }))
-      out.push({ role: "assistant", content: text === "" ? null : text, ...(tool_calls.length === 0 ? {} : { tool_calls }) })
+      out.push({ role: "assistant", content: addressed(context, message.address, text), ...(tool_calls.length === 0 ? {} : { tool_calls }) })
       open = uses.length === 0 ? undefined : { at: out.length - 1, calls: new Map(uses.map((held) => [wireIdOf(held.id), { name: held.name, input: held.input }])) }
     } else {
       for (const held of message.blocks) {
         if (held.type !== "tool_result") continue
         const id = wireIdOf(held.tool_use_id)
         if (open !== undefined && open.calls.has(id)) {
-          out.push({ role: "tool", tool_call_id: id, content: held.content })
+          out.push({ role: "tool", tool_call_id: id, content: addressed(context, message.address, held.content) })
           open.calls.delete(id)
         } else {
           settle()
-          out.push({ role: "user", content: held.content }) // the window begins mid-pair: delivered information, not a wire pair
+          out.push({ role: "user", content: addressed(context, message.address, held.content) }) // the window begins mid-pair: delivered information, not a wire pair
         }
       }
-      pending.push(...partsOf(message.blocks, carry)) // the loaded payload itself: delivered after the bundle it answers
+      const carried = partsOf(message.blocks, carry)
+      pending.push(...carried) // the loaded payload itself: delivered after the bundle it answers
+      if (carried.length > 0) pendingAddresses.push(message.address)
       if (open === undefined || open.calls.size === 0) deliver()
     }
   }
@@ -127,14 +148,14 @@ export const wireMessages = (context: Context, carry: Carrier = () => undefined)
 }
 
 /** The step's tool definitions, projected as the dialect's functions. */
-export const wireTools = (tools: readonly ToolDefinition[]): readonly Json[] =>
+const wireTools = (tools: readonly ToolDefinition[]): readonly Json[] =>
   tools.map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
 
 /** The address column on the wire: the compile heads every message with its
  * record's address, `[#<12 hex>] `, and only the machine writes it. The
  * stream fold strips a mimicked leading column from a model's own words
  * before the first delta reaches the watch, so the echo class dies at the
- * one reader of the stream instead of polluting the tape (the measured
+ * one reader of the stream instead of polluting memory (the measured
  * class: a model that opens its answer with the column it was shown). A
  * bare token at byte zero is the echo even when a provider drops the
  * separator before the first output token. */
@@ -169,7 +190,7 @@ const COLUMNS_AT_START = /^(?:\s+|\[#[0-9a-f]{12}\])+/i
  * caller can warn at the end — a silently vanished channel is the same
  * lie as a silent empty success.
  */
-export const foldStream = async (
+const foldStream = async (
   chunks: AsyncIterable<Json>,
   listener?: Listener,
 ): Promise<Readonly<{ payload: Json; unconsumed: Readonly<{ [field: string]: number }> }>> => {
@@ -309,7 +330,7 @@ export const foldStream = async (
 }
 
 /**
- * Read a vendor completion into the tape's grammar. Every dialect word
+ * Read a vendor completion into Memory's grammar. Every dialect word
  * dies here: a turn that ended (stop, tool_calls) is `halt` — with the
  * bundle of calls the model issued, in its own order; a turn the wire cut
  * at the output cap is `trap` leading with `{ fault: "max_tokens" }` (the
@@ -320,7 +341,7 @@ export const foldStream = async (
  * noise dies in that provider's adapter, and the stream fold is the one
  * reader of the raw text, before this reader.
  */
-export const readCompletion = (payload: Json): Completion => {
+const readCompletion = (payload: Json): Completion => {
   const root = isJsonRecord(payload) ? payload : {}
   const choices = root["choices"]
   const choice = Array.isArray(choices) && choices.length > 0 ? choices[0] : undefined
@@ -359,4 +380,26 @@ export const readCompletion = (payload: Json): Completion => {
     return completionOf("halt", content, bundle)
   }
   return { stop: "halt", content }
+}
+
+export class ChatWire {
+  static carrier(reads: readonly string[], memory: Memory): Carrier {
+    return carrierOf(reads, memory)
+  }
+
+  static messages(context: Context, carry?: Carrier): readonly WireMessage[] {
+    return wireMessages(context, carry)
+  }
+
+  static tools(tools: readonly ToolDefinition[]): readonly Json[] {
+    return wireTools(tools)
+  }
+
+  static fold(chunks: AsyncIterable<Json>, listener?: Listener): Promise<Readonly<{ payload: Json; unconsumed: Readonly<{ [field: string]: number }> }>> {
+    return foldStream(chunks, listener)
+  }
+
+  static completion(payload: Json): Completion {
+    return readCompletion(payload)
+  }
 }

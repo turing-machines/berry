@@ -9,7 +9,7 @@ import { color, font } from "./theme.ts"
  * THE MODEL BAR, the legacy's floor: one thin strip along the shell's
  * bottom stating the RESOLVED model — the machine's own fact from the
  * trace, never a client-local mirror — and, on press, the machine's
- * catalog (the `models` tree standing on the tape) to pick from. A
+ * catalog (the `models` tree standing in memory) to pick from. A
  * pick asks the machine to bind (`bind model models/<name>`): the
  * operator's words, the machine's own act, the trace records it — and
  * the bar re-reads the page instead of echoing the choice locally.
@@ -49,7 +49,7 @@ export const ModelBar = ({ machine }: { machine: MachineHandle }) => {
       )}
       <View style={styles.bar}>
         <Pressable role="button" accessibilityLabel="pick the model" style={styles.currentPress} onPress={() => setOpen((prior) => !prior)} hitSlop={6}>
-          <Ionicons name="hardware-chip-outline" size={12} color={open ? color.accent : color.inkMuted} />
+          <Ionicons name="sparkles-outline" size={12} color={open ? color.accent : color.inkMuted} />
           <Text style={[styles.current, open && styles.currentOpen]} numberOfLines={1}>
             {current}
           </Text>

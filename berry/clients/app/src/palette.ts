@@ -156,7 +156,7 @@ export const varTokens = (): ColorTokens =>
  * the same tokens — a themed surface never wears the browser's stock
  * chrome. */
 export const themeCss = (): string => {
-  const declarations = (tokens: Readonly<Partial<ColorTokens>>): string =>
+  const cssText = (tokens: Readonly<Partial<ColorTokens>>): string =>
     Object.entries(tokens)
       .map(([key, value]) => `${varName(key)}:${value}`)
       .join(";")
@@ -172,9 +172,9 @@ export const themeCss = (): string => {
   // query unless the shell pins `data-theme` on the root — a pinned
   // light wins under a dark system and a pinned dark under a light one.
   return [
-    `:root{${declarations(LIGHT)}}`,
-    `:root[data-theme="dark"]{${declarations(DARK)}}`,
-    `@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){${declarations(DARK)}}}`,
+    `:root{${cssText(LIGHT)}}`,
+    `:root[data-theme="dark"]{${cssText(DARK)}}`,
+    `@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){${cssText(DARK)}}}`,
     scrollbars,
   ].join("\n")
 }

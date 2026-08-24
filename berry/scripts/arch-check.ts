@@ -4,12 +4,12 @@ import ts from "typescript"
 
 /**
  * The architecture checker — the dependency rules as one executable fact.
- * Builds run the CLI; the test suite calls `checkArchitecture()`; both
+ * Builds and tests call the same Architecture checker; both
  * consult this one table, so the layer rules and their enforcement cannot drift.
  *
  * Three laws:
  * 1. DIRECTION — each layer names exactly what it may reach; the table is
- *    the whole grant. The core (tape, machine) is pure: its one host
+ *    the whole grant. The core (memory, processor) is pure: its one host
  *    import is node:crypto, and no layer above it is reachable even as a
  *    type — except the sanctioned organ seam (machine ⇄ model, type-only).
  * 2. NO VALUE CYCLE — a value cycle evaluates a partially initialized
@@ -36,25 +36,26 @@ type Layer = Readonly<{
 }>
 
 const LAYERS: Readonly<{ [name: string]: Layer }> = {
-  tape: { may: ["tape"], platform: ["node:crypto"], npm: false },
-  processor: { may: ["tape", "processor"], types: ["model"], platform: [], npm: false },
+  memory: { may: ["memory"], platform: ["node:crypto"], npm: false },
+  processor: { may: ["memory", "processor"], types: ["model"], platform: [], npm: false },
+  machine: { may: ["memory", "processor", "machine"], types: ["model", "world"], platform: [], npm: false },
   // yaml: the catalog IS a yaml document; a proven parser is bought, never hand-rolled
-  model: { may: ["tape", "model"], types: ["processor"], platform: ["node:fs"], npm: ["yaml"] },
+  model: { may: ["memory", "model"], types: ["processor"], platform: ["node:fs"], npm: ["yaml"] },
   infra: { may: ["infra"], platform: ["node:fs"], npm: false },
-  // types world: the device seam — a port declared in world (computer) is
+  // types world: the tool seam — a port defined in world (computer) is
   // driven by an adapter; type-only, the mirror of world's ToolDefinition read
-  adapters: { may: ["tape", "processor", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
-  // the monitor (§13): resident programs over the processor — services,
-  // the return program, eviction; it touches no device and no endpoint, and
+  adapters: { may: ["memory", "processor", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
+  // the monitor (§13): resident services over the processor — return,
+  // eviction; it touches no tool and no endpoint, and
   // world and monitor never import each other
-  monitor: { may: ["tape", "processor", "monitor"], platform: [], npm: false },
-  // crypto: the peer endpoint's keys — a machine's identity lives beside the tape, never on it
-  world: { may: ["tape", "processor", "world"], types: ["adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
+  monitor: { may: ["memory", "processor", "monitor"], platform: [], npm: false },
+  // crypto: the peer endpoint's keys — a machine's identity lives beside memory, never in it
+  world: { may: ["memory", "processor", "machine", "world"], types: ["model", "adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the endpoint IS transport; RFC 6455 is a protocol automaton, bought
-  server: { may: ["tape", "processor", "model", "infra", "adapters", "world", "monitor", "server"], platform: "any", npm: ["ws"] },
+  server: { may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "monitor", "server"], platform: "any", npm: ["ws"] },
   /** The repo-root shippables (live.ts, closure.ts): assembly over everything. */
   composition: {
-    may: ["tape", "processor", "model", "infra", "adapters", "world", "monitor", "server", "composition"],
+    may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "monitor", "server", "composition"],
     platform: "any",
     npm: false,
   },
@@ -77,6 +78,7 @@ type Edge = Readonly<{ from: string; to: string; spec: string; typeOnly: boolean
 
 const layerOf = (file: string): string => {
   const rel = relative(ROOT, file)
+  if (rel === "machine.ts") return "machine"
   const at = rel.indexOf("/")
   return at < 0 ? "composition" : (rel.slice(0, at) as string)
 }
@@ -104,7 +106,8 @@ const readEdges = (file: string): readonly Edge[] => {
   return edges
 }
 
-export const checkArchitecture = (): readonly string[] => {
+export class Architecture {
+  static check(): readonly string[] {
   const files: string[] = []
   walk(ROOT, files)
   const violations: string[] = []
@@ -186,11 +189,12 @@ export const checkArchitecture = (): readonly string[] => {
     }
   }
 
-  return violations
+    return violations
+  }
 }
 
 if (process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].split("/").pop() as string)) {
-  const violations = checkArchitecture()
+  const violations = Architecture.check()
   for (const held of violations) console.error(`arch: ${held}`)
   if (violations.length > 0) {
     console.error(`arch: ${violations.length} violation(s) — the layer rules are the architecture; fix the code or amend the table consciously`)

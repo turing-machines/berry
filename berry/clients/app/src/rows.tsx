@@ -20,7 +20,7 @@ export const FeedRow = ({
   descriptors,
   onOpen,
   onFrame,
-  onOpenRecord,
+  onOpenMemory,
 }: {
   item: FeedItem
   blob: (descriptor: string) => string
@@ -28,8 +28,8 @@ export const FeedRow = ({
   onOpen: (entries: readonly AttachmentEntry[], index: number) => void
   /** open a frame's pane — hands a call card and a folded handle chip their tap; without it they draw as any card or chip */
   onFrame?: (key: string, label: string) => void
-  /** Open the record named by an inline address. */
-  onOpenRecord?: (address: string) => void
+  /** Open the block named by an inline address on `/memory`. */
+  onOpenMemory?: (address: string) => void
 }) => {
   if (item.kind === "chip") {
     const enter = item.enter
@@ -131,7 +131,7 @@ export const FeedRow = ({
         if (group.kind === "flow") {
           return (
             <Text key={at} style={styles.assistantText}>
-              <Pieces pieces={group.parts} {...(onOpenRecord === undefined ? {} : { onOpen: onOpenRecord })} />
+              <Pieces pieces={group.parts} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
             </Text>
           )
         }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native"
-import type { SightPage, WireJson } from "../../../server/wire.ts"
+import type { SightMessage, SightPage, WireContent } from "../../../server/wire.ts"
 import type { MachineHandle } from "./use-machine.ts"
 import { FaultError } from "./api.ts"
 import { recordOf } from "./record.ts"
@@ -10,14 +10,13 @@ import { color, font } from "./theme.ts"
  * THE SIGHT PANEL — the debugger's memory view for a context: what it
  * sees when it next runs, fetched from the one compiler (§12.3) and
  * rendered verbatim — never derived here, because a glass approximation
- * would be a second truth. The panel re-reads when the tape moves (the
+ * would be a second truth. The panel re-reads when memory moves (the
  * page's tip is the signal), so the sight stays as live as the table.
  */
 
 /** A message content's plain reading: text speaks, json writes itself,
  * a block part writes its address — the compiled vocabulary, verbatim. */
-const textOfContent = (content: WireJson): string => {
-  if (!Array.isArray(content)) return ""
+const textOfContent = (content: WireContent): string => {
   const out: string[] = []
   for (const part of content) {
     const held = recordOf(part)
@@ -31,13 +30,8 @@ const textOfContent = (content: WireJson): string => {
 
 /** One compiled message's caption: the role, and the stop or slot when
  * the message carries one. */
-const captionOf = (message: Readonly<{ [key: string]: unknown }>): string => {
-  const id = typeof message["id"] === "string" ? `${message["id"]} · ` : ""
-  const role = typeof message["role"] === "string" ? message["role"] : "?"
-  const stop = typeof message["stop"] === "string" ? ` · ${message["stop"]}` : ""
-  const at = typeof message["at"] === "number" ? ` · slot ${message["at"]}` : ""
-  return `${id}${role}${stop}${at}`
-}
+const captionOf = (message: SightMessage): string =>
+  `#${message.address.slice("sha256:".length, "sha256:".length + 12)} · ${message.role}`
 
 export const SightPanel = ({ machine, process }: { machine: MachineHandle; process?: string }) => {
   const [sight, setSight] = useState<SightPage>()
@@ -76,15 +70,11 @@ export const SightPanel = ({ machine, process }: { machine: MachineHandle; proce
       </View>
     )
   }
-  const messages = sight.messages.map((held) => recordOf(held)).filter((held): held is Readonly<{ [key: string]: unknown }> => held !== undefined)
+  const messages = sight.messages
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
-      <Text style={styles.caption}>system</Text>
-      {sight.system.map((held, at) => (
-        <Text key={at} style={styles.body}>
-          {textOfContent(held)}
-        </Text>
-      ))}
+      <Text style={styles.caption}>system · #{sight.system.address.slice("sha256:".length, "sha256:".length + 12)}</Text>
+      <Text style={styles.body}>{textOfContent(sight.system.content)}</Text>
       <Text style={[styles.caption, styles.later]}>
         window · {messages.length} message{messages.length === 1 ? "" : "s"}
         {sight.tools === undefined ? "" : ` · tools ${sight.tools.join(" ")}`}
@@ -92,7 +82,7 @@ export const SightPanel = ({ machine, process }: { machine: MachineHandle; proce
       {messages.map((message, at) => (
         <View key={at} style={styles.message}>
           <Text style={styles.role}>{captionOf(message)}</Text>
-          <Text style={styles.body}>{textOfContent(message["content"] as WireJson)}</Text>
+          <Text style={styles.body}>{textOfContent(message.content)}</Text>
         </View>
       ))}
     </ScrollView>

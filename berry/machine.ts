@@ -1,131 +1,201 @@
-import { createReadStream, existsSync } from "node:fs"
-import { join } from "node:path"
-import type { Hash } from "./tape/hash.ts"
-import type { Listener } from "./model/model.ts"
-import { readCatalog } from "./model/catalog.ts"
-import { assembleModel } from "./adapters/assemble.ts"
-import { FileBlobStore, FileMedium, FileRef } from "./adapters/file-storage.ts"
-import { hostClock } from "./adapters/host-clock.ts"
-import { WEB_SEARCH_TOOL, serperSearch } from "./adapters/serper.ts"
-import { WEB_FETCH_TOOL, webFetch } from "./adapters/web-fetch.ts"
-import { SHELL_TOOL, shellRun } from "./adapters/shell.ts"
-import { openTape } from "./tape/tape.ts"
-import { WatchableTape } from "./tape/watch.ts"
-import type { Processor } from "./processor/processor.ts"
-import { createProcessor } from "./processor/processor.ts"
-import { limitsOf } from "./processor/limits.ts"
-import { DATE_TOOL, dateRead } from "./world/clock.ts"
-import { RECORDS_CAP, importBundle } from "./world/bundle.ts"
-import type { BlockReader } from "./tape/closure.ts"
-import { tips } from "./tape/closure.ts"
-import { Port, bootOf } from "./world/port.ts"
+import { Address } from "./memory/address.ts"
+import type { Content } from "./memory/block.ts"
+import { BlockDraft } from "./memory/block.ts"
+import type { Bundle } from "./memory/bundle.ts"
+import type { Json } from "./memory/codec.ts"
+import { CanonicalCodec } from "./memory/codec.ts"
+import type { Memory } from "./memory/memory.ts"
+import type { Model } from "./model/model.ts"
+import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
+import { Processor } from "./processor/processor.ts"
+import type { Tools } from "./world/tool.ts"
 
-/**
- * THE MACHINE — one composition, read by every shippable (the endpoint,
- * the console): the tape and its leaf store in the machine's directory,
- * the durable root, the compute organ from the catalog, the world's
- * tools declared and served together (a tool whose key is missing is not
- * declared — a dead tool states nobody — and `missing` says why), the
- * processor over them, and the port holding the one computation. One
- * directory is one machine; the machine has no disk — its memory is the
- * tape, and nothing but the tape, its leaves and the durable root stands
- * in its directory.
- *
- * THE START takes a CLOSURE, optionally, and the start parameters — nothing
- * else: the machine starts from the closure when one was given (the tape
- * takes it in by the import law, world/bundle.ts; the image's root is
- * the first name the boot block holds) and from the bare genesis when
- * none was. Where the closure came from is the world's business — `run
- * dev` folds `seed/` into a bundle with the shell utility
- * (scripts/bundle.ts) and the composition root streams the file in
- * (BERRY_IMAGE); the machine knows no directory, no seed, no file — a
- * closure enters its memory as a stream, always. The port's reset rule
- * (world/port.ts) loads the boot block as the genesis, restores a standing
- * line, or boots again over a changed image. This file is firmware: it
- * composes devices and hands the port the boot block; it decides nothing.
- */
-export type MachineOptions = Readonly<{
-  dir: string
-  /** the closure the machine starts from — a bundle, streamed (a file's read stream, a wire's body); none: the bare genesis */
-  image?: AsyncIterable<Uint8Array>
-  modelName: string
-  budget: number
-  httpMs: number
-  inlineLimit: number
-  env: Readonly<{ [key: string]: string | undefined }>
-  /** the transient's watch: the model's pass as it forms */
-  listener?: Listener
-  /** a run that threw past the loop's own handler */
-  onFault?: (error: unknown) => void
-}>
-
-export type Machine = Readonly<{
-  tape: WatchableTape
-  processor: Processor
-  port: Port
-  /** the image's root — the closure the machine was started holding; none under the bare genesis */
-  image: Hash | undefined
-  missing: readonly Readonly<{ tool: string; hint: string }>[]
-}>
-
-/** The knobs the environment sets, read ONCE for every composition root
- * (the endpoint, the console): BERRY_DIR (default `.berry` under the repo
- * root), BERRY_IMAGE (the bundle file the machine starts from — the root
- * opens it as a stream; unset — the bare genesis), BERRY_MODEL,
- * BERRY_BUDGET, BERRY_HTTP_MS, BERRY_INLINE_LIMIT. A root overrides what
- * its flags name. */
-export const optionsOfEnv = (env: Readonly<{ [key: string]: string | undefined }>, root: string): Pick<MachineOptions, "dir" | "modelName" | "budget" | "httpMs" | "inlineLimit" | "env"> & Readonly<{ imagePath?: string }> => ({
-  dir: env["BERRY_DIR"] ?? join(root, ".berry"),
-  ...(env["BERRY_IMAGE"] === undefined || env["BERRY_IMAGE"] === "" ? {} : { imagePath: env["BERRY_IMAGE"] }),
-  modelName: env["BERRY_MODEL"] ?? "gpt-4o-mini",
-  budget: Number(env["BERRY_BUDGET"] ?? 256),
-  httpMs: Number(env["BERRY_HTTP_MS"] ?? 30_000),
-  inlineLimit: Number(env["BERRY_INLINE_LIMIT"] ?? 65536),
-  env,
-})
-
-/** THE IMAGE IS ONE CLOSURE: the bundle's records reach from one root — exactly one tip among them, by the tape's own
- * query (tips), never a position in the bundle; several tips, or none, is no image. */
-const imageRootOf = (read: BlockReader, committed: readonly Hash[]): Hash => {
-  const roots = tips(read, committed)
-  if (roots.length !== 1) throw new Error(`image: the bundle holds ${roots.length} roots — an image is one closure with one root; fold one directory, or commit the parts through the door`)
-  return roots[0] as Hash
+export interface RootCell {
+  read(): Address | undefined
+  write(address: Address): void
 }
 
-/** A bundle file opened as the stream the start takes — for the composition roots (BERRY_IMAGE, `--image`). */
-export const bundleFileOf = (path: string): AsyncIterable<Uint8Array> => {
-  if (!existsSync(path)) throw new Error(`image: ${path} does not exist — the machine starts from a bundle file (scripts/bundle.ts fold <dir> --out <file>), or from the bare genesis with no image at all`)
-  return createReadStream(path) as AsyncIterable<Uint8Array>
-}
+export class VolatileRoot implements RootCell {
+  #address: Address | undefined
 
-export const openMachine = async (options: MachineOptions): Promise<Machine> => {
-  const catalog = readCatalog(join(import.meta.dirname, "catalog", "models.yaml"))
-  const tape = new WatchableTape(openTape(new FileMedium(options.dir), new FileBlobStore(join(options.dir, "blobs"))))
-  // THE CLOSURE IN: the tape takes the image by the import law — idempotent (identical records collapse), whole or nothing;
-  // its root is the last record of the bundle (leaves before roots). No image: the bare genesis.
-  const image = options.image === undefined ? undefined : imageRootOf(tape.read, await importBundle(tape, options.image, RECORDS_CAP))
-  const ref = new FileRef(options.dir)
-  const model = assembleModel(catalog, options.modelName, options.env, options.listener, { read: tape.read, leaves: tape.leaves }) // the adapter reads payloads off memory by name
-  const serperKey = options.env["SERPER_API_KEY"]
-  const searchable = serperKey !== undefined && serperKey !== ""
-  // THE SHELL is composed only where the operator means it: BERRY_SHELL=1 (a task container, an operator's own host)
-  const shelled = options.env["BERRY_SHELL"] === "1"
-  const tools = [DATE_TOOL, WEB_FETCH_TOOL, ...(searchable ? [WEB_SEARCH_TOOL] : []), ...(shelled ? [SHELL_TOOL] : [])]
-  const handlers = {
-    [DATE_TOOL.name]: dateRead({ clock: hostClock }),
-    [WEB_FETCH_TOOL.name]: webFetch({ bytes: tape.leaves, inlineLimit: options.inlineLimit, budgetMs: options.httpMs }),
-    ...(searchable ? { [WEB_SEARCH_TOOL.name]: serperSearch({ key: serperKey, budgetMs: options.httpMs }) } : {}),
-    ...(shelled ? { [SHELL_TOOL.name]: shellRun({ bytes: tape.leaves, inlineLimit: options.inlineLimit, cwd: options.env["BERRY_SHELL_CWD"] ?? process.cwd() }) } : {}),
+  read(): Address | undefined {
+    return this.#address
   }
-  // W below the model's own window (catalog `context`, tokens) so the collapse acts before the vendor refuses
-  const processor = createProcessor({ tape, ref, model, tools, limits: limitsOf(catalog.models.get(options.modelName)?.context) })
-  const port = new Port({
-    processor,
-    handlers,
-    budget: options.budget,
-    clock: hostClock,
-    boot: bootOf(tape.read, image),
-    ...(options.onFault === undefined ? {} : { onFault: options.onFault }),
-  })
-  return { tape, processor, port, image, missing: searchable ? [] : [{ tool: WEB_SEARCH_TOOL.name, hint: "SERPER_API_KEY is not in the environment" }] }
+
+  write(address: Address): void {
+    this.#address = address
+  }
+}
+
+export type MachineOptions = Readonly<{
+  memory: Memory
+  model: Model
+  modelName?: string
+  tools: Tools
+  root: RootCell
+  limits?: Partial<CompilerLimits & Readonly<{ outputWindow: number }>>
+}>
+
+/** One configured language machine with a durable commit cursor. */
+export class Machine {
+  readonly memory: Memory
+  readonly #model: Model
+  readonly #modelName: string
+  readonly #tools: Tools
+  readonly #root: RootCell
+  readonly #limits: MachineOptions["limits"]
+  readonly #listeners = new Set<(head: Address) => void>()
+  #processor: Processor | undefined
+
+  constructor(options: MachineOptions) {
+    this.memory = options.memory
+    this.#model = options.model
+    this.#modelName = options.modelName ?? "model"
+    this.#tools = options.tools
+    this.#root = options.root
+    this.#limits = options.limits
+    if (this.#modelName === "") throw new Error("modelName must not be empty")
+  }
+
+  start(bundle?: Bundle, input?: Content): Registers {
+    let head = this.#root.read()
+    let expectedImage: Address | undefined
+    if (head === undefined) {
+      const image = bundle === undefined
+        ? this.memory.append(BlockDraft.data([{ kind: "json", value: { image: {} } }], "world"))
+        : bundle.closure.roots[0]
+      if (image === undefined || (bundle !== undefined && bundle.closure.roots.length !== 1)) throw new Error("start bundle must have exactly one image root")
+      expectedImage = image
+      bundle?.install(this.memory)
+      const system = this.#systemOf(image) ?? this.memory.append(BlockDraft.data([], "world"))
+      const tools = this.#tools.definitions as unknown as Json
+      const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
+      const tag = this.memory.append(BlockDraft.data([
+        { kind: "json", value: { system: system.value, image: image.value, tools: toolTable.value, model: this.#modelName } },
+        { kind: "block", block: system },
+        { kind: "block", block: image },
+        { kind: "block", block: toolTable },
+      ], "world"))
+      head = input === undefined ? tag : this.memory.append(BlockDraft.input(input, tag, tag))
+      this.#root.write(head)
+    } else {
+      if (bundle !== undefined) throw new Error("an existing machine restores from its committed root")
+      if (input !== undefined) throw new Error("restored start cannot carry new input")
+    }
+    this.#processor = new Processor({ memory: this.memory, model: this.#model, head, ...(this.#limits === undefined ? {} : { limits: this.#limits }) })
+    this.#verifySystem(this.#processor.registers.tag, expectedImage)
+    return this.#processor.registers
+  }
+
+  get modelName(): string {
+    return this.#modelName
+  }
+
+  get registers(): Registers {
+    return this.#runningProcessor().registers
+  }
+
+  get halted(): boolean {
+    return this.#runningProcessor().halted
+  }
+
+  subscribe(listener: (head: Address) => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  context(): Context {
+    return this.#runningProcessor().context()
+  }
+
+  input(content: Content): Address {
+    const processor = this.#runningProcessor()
+    const address = this.memory.append(BlockDraft.input(content, processor.registers.tag, processor.registers.head))
+    processor.restore(address)
+    this.#commit(address)
+    return address
+  }
+
+  async run(maxSteps = 256, signal?: AbortSignal): Promise<Readonly<{ head: Address; halted: boolean; steps: number }>> {
+    if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
+    const processor = this.#runningProcessor()
+    let steps = 0
+    while (steps < maxSteps) {
+      const result = await processor.step(signal)
+      steps += 1
+      this.#commit(result.head)
+      if (result.request !== undefined) {
+        await this.#tools.service(processor, result.request, signal)
+        this.#commit(processor.snapshot())
+      }
+      if (result.halted) return { head: processor.snapshot(), halted: true, steps }
+    }
+    const head = processor.exhaust(maxSteps)
+    this.#commit(head)
+    return { head, halted: processor.halted, steps }
+  }
+
+  #commit(head: Address): void {
+    this.#root.write(head)
+    for (const listener of this.#listeners) {
+      try {
+        listener(head)
+      } catch {
+        /* observers do not participate in commit */
+      }
+    }
+  }
+
+  #runningProcessor(): Processor {
+    if (this.#processor === undefined) throw new Error("machine has not started")
+    return this.#processor
+  }
+
+  #systemOf(image: Address): Address | undefined {
+    const block = this.memory.read(image)
+    const codec = new CanonicalCodec()
+    const part = block?.content.find((held) => held.kind === "json" && codec.isRecord(held.value) && codec.isRecord(held.value["image"]))
+    const entries = part?.kind === "json" && codec.isRecord(part.value) ? part.value["image"] : undefined
+    if (!codec.isRecord(entries)) throw new Error("image root has no name table")
+    const held = entries["system.md"]
+    if (held === undefined) return undefined
+    if (typeof held !== "string") throw new Error("image system.md is not an address")
+    const system = Address.parse(held)
+    if (!block?.parents.some((parent) => parent.equals(system)) || this.memory.read(system)?.body.kind !== "data") throw new Error("image system.md does not name a text block")
+    return system
+  }
+
+  #verifySystem(tag: Address, expectedImage?: Address): void {
+    const block = this.memory.read(tag)
+    const value = block?.content.find((part) => part.kind === "json")
+    if (value?.kind !== "json" || typeof value.value !== "object" || value.value === null || Array.isArray(value.value)) throw new Error("root system has no configuration")
+    const configured = value.value as Readonly<Record<string, Json>>
+    const codec = new CanonicalCodec()
+    const role = (name: "system" | "image" | "tools"): Address => {
+      const held = configured[name]
+      if (typeof held !== "string") throw new Error(`root has no ${name} address`)
+      let address: Address
+      try {
+        address = Address.parse(held)
+      } catch {
+        throw new Error(`root ${name} is not an address`)
+      }
+      if (!block?.parents.some((parent) => parent.equals(address))) throw new Error(`root ${name} is not a typed edge`)
+      return address
+    }
+    const systemAddress = role("system")
+    const imageAddress = role("image")
+    const toolAddress = role("tools")
+    if (this.memory.read(systemAddress)?.body.kind !== "data") throw new Error("root system does not name a data block")
+    if (expectedImage !== undefined && !imageAddress.equals(expectedImage)) throw new Error(`root system requires image ${imageAddress}, not ${expectedImage}`)
+    const imageBlock = this.memory.read(imageAddress)
+    const imagePart = imageBlock?.content.find((part) => part.kind === "json" && codec.isRecord(part.value) && codec.isRecord(part.value["image"]))
+    if (imagePart?.kind !== "json") throw new Error("root image has no name table")
+    const toolBlock = this.memory.read(toolAddress)
+    const stored = toolBlock?.content.find((part) => part.kind === "json" && codec.isRecord(part.value) && Array.isArray(part.value["tools"]))
+    if (stored?.kind !== "json" || !codec.isRecord(stored.value)) throw new Error("root tool table is malformed")
+    const tools = this.#tools.definitions as unknown as Json
+    if (configured["model"] !== this.#modelName) throw new Error(`root system requires model ${String(configured["model"])}, not ${this.#modelName}`)
+    if (codec.stringify(stored.value["tools"] ?? null) !== codec.stringify(tools)) throw new Error("connected tools differ from the root system")
+  }
 }

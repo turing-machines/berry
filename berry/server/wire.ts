@@ -3,7 +3,7 @@
  * clients import types and consts from this file alone, so no server
  * module ever rides into a client bundle. The record IS the wire view: a
  * block travels as itself (addresses as plain strings — the client never
- * assigns). Drift against the tape's own Block type is pinned by a
+ * assigns). Drift against Memory's Block type is pinned by a
  * compile-time test in the server tests. Every non-2xx body is
  * { fault: { code, hint? } } — the same flat envelope the machine's own
  * faults wear.
@@ -27,12 +27,6 @@ export type WireCompletion = Readonly<{
   calls?: readonly Readonly<{ tool: string; args: WireJson }>[]
 }>
 
-/** The one reader of a completion's service requests — the tape's own law
- * (tape/block.ts callsOf) restated for the sealed wire: single `call` and
- * bundle `calls` meet here; no client branches on the notation. */
-export const callsOf = (completion: WireCompletion): readonly Readonly<{ tool: string; args: WireJson }>[] =>
-  completion.calls ?? (completion.call === undefined ? [] : [completion.call])
-
 /** `tag` names the computation a record belongs to (the processor's tag
  * register); an output carries the registers after its step (`base`, and
  * `frame` under a closed call). */
@@ -52,6 +46,12 @@ export type WireBlock = Readonly<{
   provenance: "model" | "processor" | "monitor" | "world" | "process"
 }>
 
+/** One immutable entry read by address. A leaf stays opaque here; payload
+ * bytes have their one door at GET /blob. */
+export type WireMemoryEntry =
+  | Readonly<{ kind: "block"; block: WireBlock; size: number }>
+  | Readonly<{ kind: "leaf"; address: string; size: number }>
+
 /** The register file as the processor names it (research/processor-foundation §6):
  * `head` — the chain's tip, the one register whose write commits a step;
  * `base` — the window's cursor; `tag` — the computation's identity, the
@@ -63,18 +63,18 @@ export type StateView = Readonly<{
   config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; model?: string; tools?: readonly string[] }>
 }>
 
-/** One row of THE FRAME STACK — an activation as the operator sees it:
+/** One row of THE FRAME STACK as the operator sees it:
  * the top (the register file's own chain — no `frame`), and every closed
  * call the lineage holds: `frame` is the call record (the child's head,
- * base and frame register), `system` the address of its declaration,
+ * base and frame register), `system` the address of its system block,
  * `state` where it stands — `current` holds the machine (the head's own
  * frame), `suspended` waits for a child's return (an ancestor of the
  * current frame), `returned` has its resume on its caller's chain.
- * Folded off the tape with the page, a derivation, never a report. */
+ * Folded from memory with the page, a derivation, never a report. */
 export type FrameRow = Readonly<{
   /** the call record — absent for the top frame */
   frame?: string
-  /** the declaration it runs on — the call's `system` address */
+  /** the system it runs under — the call's `system` address */
   system?: string
   state: "current" | "suspended" | "returned"
 }>
@@ -82,7 +82,7 @@ export type FrameRow = Readonly<{
 export type TracePage = Readonly<{
   model: string
   /** The record LINE this page belongs to (§5.13): the machine's own
-   * identity, assigned at first power-on and dying with its directory — a
+   * identity, assigned at first start and dying with its directory — a
    * DIFFERENT line means the machine was reset, and a client drops
    * everything that references the dead one. */
   machineId: string
@@ -93,13 +93,11 @@ export type TracePage = Readonly<{
    * oldest first — the spine, and where a resume pairs a closed call, the
    * child's own chain spliced between the call record and the resume (the
    * debugger's full trace; each output carries its `frame`). Stored data
-   * stays off the page — load it by address through the closure endpoint. */
+   * stays off the page — load one entry by address through GET /memory. */
   trace: readonly WireBlock[]
   /** Addresses of inputs delivered but not yet drawn into the trace. */
   queue: readonly string[]
-  /** Busyness seen from the tape, not a register: queued inputs, an
-   * unanswered continuation, or a trap standing under its running
-   * handler — a cycle is in flight and the stop can reach it. */
+  /** Activity derived from committed memory and the current world request. */
   busy: boolean
   state: StateView
   /** THE FRAME STACK: the top and every closed call the lineage holds,
@@ -122,40 +120,31 @@ export type TracePage = Readonly<{
  * the register file's own context; ?process=<address|name>, a saved
  * image's over the same chain. Each message wears { role, content } in
  * the canonical vocabulary; the system region leads. */
+export type SightSystem = Readonly<{
+  address: string
+  content: WireContent
+}>
+
+export type SightMessage = Readonly<{
+  address: string
+  role: "user" | "assistant" | "tool"
+  content: WireContent
+}>
+
 export type SightPage = Readonly<{
-  system: readonly WireJson[]
-  messages: readonly WireJson[]
+  system: SightSystem
+  messages: readonly SightMessage[]
   tools?: readonly string[]
 }>
 
-/** A record before the tape assigns its identity — the draft form: the
- * block minus its id, the same law the tape's own Draft writes. */
-export type WireDraft = Omit<WireBlock, "id">
-
-/** The closure's one byte form (tape/bundle.ts): record lines in
- * commit order, an empty line, then payloads each led by its address
- * line — the body of POST /closure and the answer of GET /closure alike. */
+/** The byte form of a closed memory graph. */
 export const BUNDLE_TYPE = "application/x-berry-bundle"
 
-/** The import door's receipt (POST /closure): every record the bundle
- * carried, in commit order — the root last. */
-export type ClosureReceipt = Readonly<{ committed: readonly string[] }>
-
-/** The record region of a bundle read as text — what a client needs of a
- * stored tree (the closure read back ends at its ROOT: the reach in
- * tape order commits roots last). Payload bytes, if any, follow the empty
- * line and are not records. */
-export const recordsOfBundle = (text: string): readonly WireDraft[] => {
-  const end = text.indexOf("\n\n")
-  const region = end === -1 ? text : text.slice(0, end)
-  return region
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((line) => JSON.parse(line) as WireDraft)
-}
+/** The bundle import receipt: every entry committed, in closure order. */
+export type BundleReceipt = Readonly<{ committed: readonly string[]; roots: readonly string[] }>
 
 /** The blob endpoint's receipt: the payload's leaves stand on the blob
- * store, the descriptor on the tape — reference the descriptor from an input. */
+ * store, the descriptor in memory — reference the descriptor from an input. */
 export type BlobReceipt = Readonly<{ descriptor: string; mediaType: string; size: number }>
 
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
@@ -163,8 +152,8 @@ export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string
 /** THE STREAM ENDPOINT (GET /stream, server-sent events): the cycle in
  * flight, watched — the pass's start (the request on the wire, no token
  * yet), the model's words as they form, the volume of its reasoning while
- * no words come, the stream's end or cut. Provisional by definition: a reader draws it and REPLACES it with the record the tape
- * notification brings; nothing of it is truth — what the tape sees (the
+ * no words come, the stream's end or cut. Provisional by definition: a reader draws it and REPLACES it with the committed record the memory
+ * notification brings; nothing of it is truth — what memory sees (the
  * queue, a trap under its running handlers) the page carries. `turn` is
  * the chain's tip the cycle stands on — absent on an empty chain. */
 export type WireStreamEvent =
@@ -175,40 +164,18 @@ export type WireStreamEvent =
   | Readonly<{ kind: "done"; turn?: string }>
   | Readonly<{ kind: "abort"; turn?: string }>
 
-/** Notifications carry no payload data — a tape notification says "the tape moved,
+/** Notifications carry no payload data — a memory notification says "the head moved,
  * re-read your endpoints"; the heartbeat proves the wire lives. */
 export type Notification =
-  | Readonly<{ kind: "tape"; tip: string }>
+  | Readonly<{ kind: "memory"; head: string }>
   | Readonly<{ kind: "heartbeat" }>
 
-/** The one extension → media type table: the endpoint serving a stored
- * file by path and the client drawing a path the model wrote must
- * agree on what a name means — one statement, both worlds. */
-export const MEDIA_TYPES: Readonly<{ [ext: string]: string }> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-  mp4: "video/mp4",
-  webm: "video/webm",
-  mov: "video/quicktime",
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  ogg: "audio/ogg",
-  m4a: "audio/mp4",
-  flac: "audio/flac",
-  pdf: "application/pdf",
-  txt: "text/plain; charset=utf-8",
-  md: "text/markdown; charset=utf-8",
-  json: "application/json",
-  csv: "text/csv; charset=utf-8",
-  html: "text/html; charset=utf-8",
-}
+export class Wire {
+  static calls(completion: WireCompletion): readonly Readonly<{ tool: string; args: WireJson }>[] {
+    return completion.calls ?? (completion.call === undefined ? [] : [completion.call])
+  }
 
-export const mediaTypeOfPath = (path: string): string => MEDIA_TYPES[(path.split(".").pop() ?? "").toLowerCase()] ?? "application/octet-stream"
+}
 
 export const HEARTBEAT_MS = 25000
 /** Silence past this = a torn wire: tear down and reconnect. */

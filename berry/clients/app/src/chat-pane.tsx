@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Pressable,
@@ -12,19 +12,23 @@ import {
 } from "react-native"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Viewer } from "./attachments.tsx"
+import { AddressLink } from "./address-link.tsx"
 import type { MediaRef } from "./api.ts"
+import { FaultError } from "./api.ts"
 import { buildFeed, collapsedFeed } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
-import { color, layout } from "./theme.ts"
+import { recordOf } from "./record.ts"
+import { color, font, layout } from "./theme.ts"
 
 /** The air between the last message and the floating composer. */
 const TAIL_GAP = 64
 
 /**
- * THE ONE CENTER SURFACE, the legacy's anatomy: the record as the feed
+ * THE ONE CHAT SURFACE: `frame` selects a projection of the same feed;
+ * where the surface is mounted changes nothing. The record is drawn
  * in a PLAIN scroll (an inverted list rides a scaleY(-1) transform on
  * the web and the wheel runs backwards — the live glitch), the
  * floating status capsule at the head, the floating composer card at
@@ -35,33 +39,36 @@ const TAIL_GAP = 64
  */
 export const ChatPane = ({
   machine,
+  frame = "base",
   onDock,
   onFrame,
-  onOpenRecord,
+  onOpenMemory,
 }: {
   machine: MachineHandle
+  /** The selected context: the top frame is `base`; a call record names a child. */
+  frame?: string
   /** wide client hands the aux dock's opener; without it the viewer serves */
   onDock?: (entries: readonly AttachmentEntry[], index: number) => void
   /** open a frame's pane beside the document — a call card's tap */
   onFrame?: (key: string, label: string) => void
-  /** Open the record named by an inline address beside the document. */
-  onOpenRecord?: (address: string) => void
+  /** Open the block named by an inline address on `/memory`. */
+  onOpenMemory?: (address: string) => void
 }) => {
   const busy = machine.page?.busy === true
   const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
-  // THE DOCUMENT (default): the top frame's thread — a child's whole
+  // THE DOCUMENT: the selected frame's thread — a child's whole
   // stretch folds behind its call card (the call tree's reading of the one
-  // lineage); THE RECORD (the toggle): the flat lineage in tape order — the
+  // lineage); THE RECORD (the toggle): the flat lineage in closure order — the
   // truth stays one tap away, because the fold is presentation, never
   // the truth
   const [flat, setFlat] = useState(false)
-  const document = useMemo(() => (machine.page === undefined ? [] : collapsedFeed(feed, "base", machine.page.frames, machine.page.busy)), [feed, machine.page])
+  const document = useMemo(() => (machine.page === undefined ? [] : collapsedFeed(feed, frame, machine.page.frames, machine.page.busy)), [feed, frame, machine.page])
   const items = flat ? feed : document
   const folded = feed.length !== document.length
   // the current frame: the stack's row that holds the machine — in the folded document a running child spins on its
   // call card, not at the tail
   const currentKey = machine.page?.frames.find((held) => held.state === "current")?.frame ?? "base"
-  const liveTail = flat || currentKey === "base"
+  const liveTail = flat || currentKey === frame
   // THE COMPOSER SPEAKS TO THE MACHINE: the world's words are appended to the chain wherever the head stands — under a
   // child's run the loop takes them into the child's window (the inbox); the document IS the top frame's thread, the
   // words go to the machine all the same
@@ -78,6 +85,43 @@ export const ChatPane = ({
   const [composerHeight, setComposerHeight] = useState(76)
   // one opener: the wide client's dock, else the pane's own lightbox
   const open = onDock ?? ((entries: readonly AttachmentEntry[], index: number) => setViewing({ entries, index }))
+  const frameRow = machine.page?.frames.find((held) => (held.frame ?? "base") === frame)
+  const call = useMemo(() => {
+    if (frame === "base") return undefined
+    const block = machine.page?.trace.find((held) => held.id === frame)
+    const body = block?.body
+    if (body === undefined || body.kind !== "output") return undefined
+    const use = body.completion.calls?.find((held) => held.tool === "call") ?? (body.completion.call?.tool === "call" ? body.completion.call : undefined)
+    if (use === undefined) return undefined
+    const args = recordOf(use.args)
+    if (args === undefined) return undefined
+    const input = args["input"]
+    return input === undefined ? undefined : typeof input === "string" ? input : JSON.stringify(input, null, 1)
+  }, [frame, machine.page])
+  const [systemTitle, setSystemTitle] = useState<string>()
+  useEffect(() => {
+    setSystemTitle(undefined)
+    const system = frameRow?.system
+    if (system === undefined) return
+    let stale = false
+    machine.api
+      .memory(system)
+      .then((entry) => {
+        if (stale) return
+        if (entry.kind !== "block") return
+        const root = entry.block
+        const content = root.body.kind === "bytes" ? [] : root.body.kind === "output" ? root.body.completion.content : root.body.content
+        const text = content.map((part) => part.kind === "text" ? part.text : "").join("")
+        const line = text.split("\n").find((held) => held.trim() !== "")?.trim()
+        if (line !== undefined) setSystemTitle(line.length > 80 ? `${line.slice(0, 77)}…` : line)
+      })
+      .catch((error: unknown) => {
+        if (!stale && !(error instanceof FaultError)) setSystemTitle(undefined)
+      })
+    return () => {
+      stale = true
+    }
+  }, [frameRow?.system, machine.api])
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -105,7 +149,7 @@ export const ChatPane = ({
         >
           <Text style={styles.viewLabel} numberOfLines={1}>
             {flat
-              ? "record · tape order — back to the document"
+              ? "record · closure order — back to the document"
               : currentKey !== "base"
                 ? "document · a frame is running — tap its card to watch it live; show the record"
                 : "document · frames folded — show the record"}
@@ -126,6 +170,23 @@ export const ChatPane = ({
             if (followsTail.current) scroll.current?.scrollToEnd({ animated: true })
           }}
         >
+          {frameRow !== undefined && (
+            <View style={styles.contextHead}>
+              <Text style={styles.contextLine}>
+                <Text style={styles.contextState}>{frameRow.state}</Text>
+                {frameRow.system === undefined ? (
+                  <Text style={styles.contextValue}> · the top frame</Text>
+                ) : (
+                  <>
+                    <Text style={styles.contextValue}> · system </Text>
+                    <AddressLink address={frameRow.system} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
+                    {systemTitle === undefined ? null : <Text style={styles.contextValue}> — {systemTitle}</Text>}
+                  </>
+                )}
+              </Text>
+              {call === undefined ? null : <Text style={styles.argument}>{call}</Text>}
+            </View>
+          )}
           {machine.page === undefined ? (
             <View style={styles.empty}>
               <ActivityIndicator color={color.accent} />
@@ -144,13 +205,13 @@ export const ChatPane = ({
                 descriptors={machine.descriptors}
                 onOpen={open}
                 {...(onFrame === undefined ? {} : { onFrame })}
-                {...(onOpenRecord === undefined ? {} : { onOpenRecord })}
+                {...(onOpenMemory === undefined ? {} : { onOpenMemory })}
               />
             ))
           )}
           {/* THE TAIL: what the machine is doing now (activity.ts) — the
               ghost of the answer as it forms (the same row as the record it
-              will become, drawn pending; the tape notification replaces it,
+              will become, drawn pending; the memory notification replaces it,
               a cut withdraws it), and under it — or alone — a spinning chip
               naming the phase, standing as long as the pass is open: waiting
               for the model, thinking, answering, calling a tool (the call
@@ -158,7 +219,7 @@ export const ChatPane = ({
               fault and its retry */}
           {liveTail && machine.activity.kind === "answer" ? (
             <FeedRow
-              item={{ kind: "bubble", id: "activity", context: currentKey, side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
+              item={{ kind: "bubble", id: "activity", context: frame, side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
               blob={machine.api.payloadUrl}
               descriptors={machine.descriptors}
               onOpen={open}
@@ -169,7 +230,7 @@ export const ChatPane = ({
               item={{
                 kind: "chip",
                 id: "activity",
-                context: currentKey,
+                context: frame,
                 label: activityLabel(machine.activity, machine.currentModel) as string,
                 busy: true,
               }}
@@ -229,6 +290,11 @@ const styles = StyleSheet.create({
   feedHost: { flex: 1 },
   feed: { flex: 1 },
   feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },
+  contextHead: { gap: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: color.border },
+  contextLine: { fontSize: 12, color: color.inkSecondary },
+  contextState: { fontSize: 11, fontWeight: "600", color: color.inkSection, textTransform: "uppercase", letterSpacing: 0.5 },
+  contextValue: { fontSize: 12, color: color.inkSecondary },
+  argument: { fontSize: 12, fontFamily: font.mono, color: color.inkSecondary, lineHeight: 17 },
   empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
   emptyText: { color: color.inkMuted, fontSize: 14 },
   jumpHost: { position: "absolute", left: 0, right: 0, alignItems: "center", pointerEvents: "box-none" },

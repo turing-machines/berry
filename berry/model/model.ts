@@ -1,19 +1,7 @@
-import type { Completion } from "../tape/block.ts"
+import type { Completion } from "../memory/block.ts"
 import type { Context } from "../processor/compile.ts"
 
-/**
- * The compute organ (§1): context → completion — in Turing's frame the
- * machine's FINITE CONTROL (the table that decides what to write and
- * whether to halt), in von Neumann's frame the CA, the arithmetic organ the
- * LLM era calls the model (the ALU of this machine, roughly). The loop
- * that sequences it is the processor's (processor/loop.ts), not this
- * organ's. Designed stochasticity lives in the sampler; its operands
- * (temperature) are configured at composition from the catalog; the machine's
- * determinism laws are about compilation, never about sampling (§2.3).
- *
- * This is the port alone; configured organs live in adapters (openai,
- * openrouter, scripted).
- */
+/** The only active port of Processor: one context becomes one completion. */
 
 export interface Model {
   /** The optional signal is the console interrupt's hand: an aborted
@@ -27,15 +15,15 @@ export interface Model {
  * the organ speaks its pass as it forms, and a configured watch hears it.
  * Never a commit path: the record is what the model's fold assembled and
  * the step appended; what the watch heard is withdrawable — a reader
- * draws it provisionally and replaces it with the record (the tape is
- * the one truth). What the tape DOES see — a queued input, a trap standing
- * under its running handlers, the halt — is read off the tape, never
+ * draws it provisionally and replaces it with the record (memory is
+ * the one truth). What memory DOES see — a queued input, a trap standing
+ * under its running handlers, the halt — is read from memory, never
  * repeated here. The events carry no turn: the endpoint that forwards them
  * tags the tip the cycle stands on.
  */
 export type StreamEvent =
   /** The pass began: the request is on the wire and no token has come —
-   * the pre-flow window (time to first token), the one stretch the tape
+   * the pre-flow window (time to first token), the one stretch memory
    * cannot tell from idle. */
   | Readonly<{ kind: "start" }>
   | Readonly<{ kind: "delta"; text: string }>
@@ -46,7 +34,7 @@ export type StreamEvent =
    * arguments — the sign of life after the words and before the record (a
    * long `store`, a child's `system`); the call itself is the record's. */
   | Readonly<{ kind: "call"; name: string; chars: number }>
-  /** The model's stream closed whole; the record follows on the tape. */
+  /** The model's stream closed whole; the record follows in memory. */
   | Readonly<{ kind: "done" }>
   /** The stream tore or was cut: nothing commits — the transient is withdrawn. */
   | Readonly<{ kind: "abort" }>
@@ -56,21 +44,21 @@ export type Listener = (event: StreamEvent) => void
 /** The one fan-out from every model's transient to whoever watches — the
  * composition configures `watch` into the models and hands `subscribe` to the
  * endpoint; a listener that throws never breaks a pass. */
-export const emitter = (): Readonly<{ emit: Listener; subscribe: (listener: Listener) => () => void }> => {
-  const listeners = new Set<Listener>()
-  return {
-    emit: (event) => {
-      for (const listener of listeners) {
-        try {
-          listener(event)
-        } catch {
-          /* a watcher's fault is the watcher's */
-        }
+export class ModelEvents {
+  readonly #listeners = new Set<Listener>()
+
+  emit(event: StreamEvent): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener(event)
+      } catch {
+        /* a watcher's fault is the watcher's */
       }
-    },
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
+    }
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
   }
 }

@@ -1,5 +1,5 @@
 import type { FrameRow, TracePage, WireContent } from "../../../server/wire.ts"
-import { callsOf } from "../../../server/wire.ts"
+import { Wire } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { piecesOf, spell, targetOf } from "./address.ts"
@@ -47,7 +47,7 @@ export type FeedItem =
       tone: "pending" | "ok" | "bad"
       /** A FRAME HANDLE: the card of a closed call — its record is the child's frame; the collapsed document folds the
        * child's whole stretch behind it (NLS's collapse, the debugger's step-over), a tap opens the frame's own pane.
-       * `key` is the frame (the call record), `target` the declaration's address as the window spells it. */
+       * `key` is the frame (the call record), `target` the system address as the window spells it. */
       enter?: Readonly<{ key: string; target: string }>
     }
   /** `busy` draws the spinner beside the label — the activity in flight. */
@@ -77,7 +77,7 @@ export type FeedItem =
 /** A json part as prose, one statement: the value pretty-printed narrow. */
 const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
 
-/** The record reader, the client's twin of the tape's: the FIRST json
+/** The record reader, the client's twin of Memory's: the FIRST json
  * part of a content when its value is a record, or nothing. */
 const recordOfContent = (content: WireContent): Readonly<{ [key: string]: unknown }> | undefined => {
   const part = content.find((held) => held.kind === "json")
@@ -96,10 +96,10 @@ export const shortName = (name: string): string => (name.length > 24 ? `${name.s
 const wordsOf = (content: WireContent): string =>
   content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : spell(part.block))).join("\n")
 
-/** Markdown image or link over an address or a `disk/…` path, or a
- * bare address — the notations a text-only wire can put a picture into
- * prose with; the bracket text rides as the drawn file's name. */
-const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha256:[0-9a-f]{64}/g
+/** Markdown image or link over an address, or a bare address — the
+ * notations a text-only wire can put a picture into prose with; the
+ * bracket text rides as the drawn file's name. */
+const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64})\)|sha256:[0-9a-f]{64}/g
 
 /** The tolerant read of model-written references (Postel at the
  * client): the model's wire is text-only, so its one statement of a
@@ -108,39 +108,27 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64}|disk\/[^)\s]+)\)|sha25
  * live model wrote ![](sha256:…) mid-sentence and the picture hung
  * detached beside the text). An ADDRESS draws when the page serves it —
  * as a descriptor's own id OR as its payload key (the file's content
- * hash, so the address a program's sha256sum prints resolves to the
+ * hash, so the address an outside command's sha256sum prints resolves to the
  * loaded frame it names); unserved, it stays prose — no typed edge
- * promises its payload. A PATH in markdown draws unconditionally: it
- * names the stored file the /file endpoint serves as it is now (a live
- * model wrote ![frame](disk/workspace/frame_01.png) and the paths
- * were true — the mechanism grew onto the prior's road). */
-/** The address notations the model writes are read by the glass's one
- * reader (address.ts): any of them draws as a link when a typed part of
- * the same record names the target — the edge is the promise, the
- * notation only points. The column echo at a message's start is the
- * window's own notation copied back and leaves the words. */
-const ADDRESS_COLUMN_ECHO = /^\[#?[0-9a-fA-F]{12}\](?:\r?\n|[ \t])?/
-const withoutAddressColumnEcho = (text: string): string => text.replace(ADDRESS_COLUMN_ECHO, "")
-
+ * promises its payload. */
 const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTargets: readonly string[]): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const pushText = (piece: string): void => {
     const held = piece.replace(/^\n+|\n+$/g, "")
     if (held !== "") out.push(...piecesOf(held, typedTargets))
   }
-  const normalized = withoutAddressColumnEcho(text)
   let at = 0
-  for (const match of normalized.matchAll(PROSE_MEDIA)) {
+  for (const match of text.matchAll(PROSE_MEDIA)) {
     const target = match[2] ?? match[0]
-    const block = target.startsWith("disk/") ? target : served.get(target)
+    const block = served.get(target)
     if (block === undefined) continue
-    pushText(normalized.slice(at, match.index))
+    pushText(text.slice(at, match.index))
     const written = match[1]
-    const name = written !== undefined && written !== "" ? written : target.startsWith("disk/") ? target.split("/").pop() : undefined
+    const name = written !== undefined && written !== "" ? written : undefined
     out.push({ kind: "media", block, ...(name === undefined ? {} : { name }) })
     at = match.index + match[0].length
   }
-  pushText(normalized.slice(at))
+  pushText(text.slice(at))
   return out
 }
 
@@ -185,7 +173,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   // what the page serves: descriptors some typed part on the trace
   // carries — the prose tolerance draws these and only these, reachable
   // by the descriptor's id or by its payload key (the content hash a
-  // program can compute for itself)
+  // model can compute for itself)
   const served = new Map<string, string>()
   for (const held of page.descriptors) served.set(held.id, held.id)
   const out: FeedItem[] = []
@@ -241,7 +229,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     } else if (body.kind === "output") {
       const completion = body.completion
       const segments = segmentsOf(completion.content, served)
-      const bundle = callsOf(completion)
+      const bundle = Wire.calls(completion)
       if (bundle.length > 0) {
         // a turn that asks: its words, then one card per SLOT of the bundle
         // (arity one is a one-slot bundle); each result routes to its own card by `at`
@@ -311,7 +299,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
  * handle — the closed call's card, rewritten with the summary (the
  * child's record count, its state off the stack, the spinner while the
  * child holds the machine and it runs) — and nothing of the child shows
- * but that card. Presentation, never the truth: the flat lineage in tape
+ * but that card. Presentation, never the truth: the flat lineage in closure
  * order stands one toggle away.
  */
 export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: readonly FrameRow[], busy: boolean): readonly FeedItem[] =>

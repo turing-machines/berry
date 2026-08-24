@@ -7,7 +7,7 @@ import { color, font } from "./theme.ts"
 
 
 /** The state panel: the machine's register file, folded straight from the
- * tape — status, queue, the registers (head, base, tag, frame), the step's
+ * memory — status, queue, the registers (head, base, tag, frame), the step's
  * tools, the frame stack. The machine is the only
  * truth; this panel renders it and edits nothing. Chrome belongs to
  * whoever hosts it (the aux dock, the narrow overlay). The frame rows
@@ -18,6 +18,7 @@ export const StatePanel = ({
   view,
   onView,
   onSight,
+  onOpenMemory,
 }: {
   machine: MachineHandle
   /** the attached view's key, for the highlight */
@@ -26,23 +27,28 @@ export const StatePanel = ({
   /** open the sight — what this context sees when it next runs; absent
    * process means the register file's own */
   onSight?: (process: string | undefined, label: string) => void
+  /** Open a register or binding address on `/memory`. */
+  onOpenMemory?: (address: string) => void
 }) => {
   const page = machine.page
   const state = page?.state
   // addr2line for the eye: the page's names label what the panel draws,
   // the short hash stands where no name does
   const nameOf = (address: string): string => page?.names[address] ?? spell(address)
+  const register = (name: string, address: string | undefined) => address === undefined
+    ? null
+    : <StateRow name={name} value={nameOf(address)} {...(onOpenMemory === undefined ? {} : { onPress: () => onOpenMemory(address) })} />
 
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
       <Text style={styles.title}>registers</Text>
       {page !== undefined ? <StateRow name="status" value={[page.status, activityLabel(machine.activity, machine.currentModel) ?? (page.busy ? "busy" : undefined)].filter((held) => held !== undefined).join(" · ")} /> : null}
       {page !== undefined && page.queue.length > 0 ? <StateRow name="queue" value={String(page.queue.length)} /> : null}
-      {state?.config.head !== undefined ? <StateRow name="head" value={nameOf(state.config.head)} /> : null}
-      {state?.config.base !== undefined ? <StateRow name="base" value={nameOf(state.config.base)} /> : null}
-      {state?.config.tag !== undefined ? <StateRow name="tag" value={nameOf(state.config.tag)} /> : null}
-      {state?.config.frame !== undefined ? <StateRow name="frame" value={nameOf(state.config.frame)} /> : null}
-      {state?.config.model !== undefined ? <StateRow name="model" value={nameOf(state.config.model)} /> : null}
+      {register("head", state?.config.head)}
+      {register("base", state?.config.base)}
+      {register("tag", state?.config.tag)}
+      {register("frame", state?.config.frame)}
+      {register("model", state?.config.model)}
       {state?.config.tools !== undefined ? <StateRow name="tools" value={state.config.tools.join(" ")} /> : null}
       {page !== undefined && page.frames.length > 0 ? (
         <>
@@ -76,7 +82,7 @@ export const StatePanel = ({
         <>
           <Text style={[styles.title, styles.later]}>bindings</Text>
           {Object.entries(state.bindings).map(([name, pin]) => (
-            <StateRow key={name} name={name} value={spell(pin)} />
+            <StateRow key={name} name={name} value={spell(pin)} {...(onOpenMemory === undefined ? {} : { onPress: () => onOpenMemory(pin) })} />
           ))}
         </>
       ) : null}
@@ -84,14 +90,15 @@ export const StatePanel = ({
   )
 }
 
-const StateRow = ({ name, value, selected }: { name: string; value: string; selected?: boolean }) => (
-  <View style={styles.row}>
+const StateRow = ({ name, value, selected, onPress }: { name: string; value: string; selected?: boolean; onPress?: () => void }) => {
+  const row = <>
     <Text style={[styles.name, selected === true && styles.selected]}>{name}</Text>
     <Text style={[styles.value, selected === true && styles.selected]} numberOfLines={1}>
       {value}
     </Text>
-  </View>
-)
+  </>
+  return onPress === undefined ? <View style={styles.row}>{row}</View> : <Pressable role="link" onPress={onPress} style={styles.row}>{row}</Pressable>
+}
 
 const styles = StyleSheet.create({
   pane: { flex: 1 },

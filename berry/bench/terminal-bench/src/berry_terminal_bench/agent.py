@@ -2,9 +2,9 @@
 Harbor agent adapter for Berry — the language machine as a Terminal-Bench agent.
 
 The agent is INSTALLED in the task container (node via nvm, the repo at a
-pinned ref, the seed folded into an image) and RUN once per task: the
+pinned ref) and RUN once per task: the
 instruction is the machine's input, the machine runs to idle with the shell
-device composed (BERRY_SHELL=1 — the container is the sandbox), and the tape
+Shell composed (BERRY_SHELL=1 — the container is the sandbox), and Memory
 it leaves under /logs/agent/berry is the whole record of the attempt: every
 step replayable, every command and its output a record.
 
@@ -68,7 +68,7 @@ class BerryAgent(BaseInstalledAgent):
 
     @override
     async def install(self, environment: BaseEnvironment) -> None:
-        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar"))
+        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar", "bubblewrap"))
         archive, commit = self._archive()
         await environment.upload_file(archive, "/tmp/berry.tar.gz")
         await self.exec_as_agent(
@@ -78,8 +78,7 @@ class BerryAgent(BaseInstalledAgent):
                 f"{nvm_node_install_snippet()} && "
                 f"rm -rf {AGENT_HOME} && mkdir -p {AGENT_HOME} && tar -xzf /tmp/berry.tar.gz -C {AGENT_HOME} && "
                 f"echo {shlex.quote(commit)} > {AGENT_HOME}/.berry-commit && "
-                f"cd {AGENT_HOME} && npm ci --ignore-scripts --no-audit --no-fund && "
-                f"npx tsx scripts/bundle.ts fold seed --out {AGENT_HOME}/image.bundle"
+                f"cd {AGENT_HOME} && npm ci --ignore-scripts --no-audit --no-fund"
             ),
         )
 
@@ -103,9 +102,9 @@ class BerryAgent(BaseInstalledAgent):
             command=(
                 f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && "
                 f"cwd=/app; [ -d /app ] || cwd=$HOME; "
-                f"BERRY_SHELL=1 BERRY_SHELL_CWD=$cwd BERRY_DIR={LOGS}/.berry BERRY_IMAGE={AGENT_HOME}/image.bundle "
+                f"BERRY_SHELL=1 BERRY_WORKSPACE=$cwd BERRY_DIR={LOGS}/.berry "
                 f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} LOG=info "
-                f"npx tsx scripts/task.ts --file {LOGS}/instruction.md "
+                f"node scripts/task.ts --file {LOGS}/instruction.md "
                 f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out"
             ),
             env=env,

@@ -5,7 +5,7 @@ import { color, font } from "./theme.ts"
 
 /** THE ONE LINK OVER AN ADDRESS: the machine's spelling (`#<12 hex>`) or a
  * markdown label the writer gave, in the accent ink, a tap opening the
- * record — every pane draws an address through here and nowhere else. */
+ * block on `/memory` — every projection draws an address through here. */
 export const AddressLink = ({ address, label, onOpen }: { address: string; label?: string; onOpen?: (address: string) => void }) => (
   <Text style={styles.link} {...(onOpen === undefined ? {} : { onPress: () => onOpen(address), accessibilityRole: "link" as const })}>
     {label ?? spell(address)}

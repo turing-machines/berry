@@ -1,5 +1,5 @@
 import type { MediaRef } from "./api.ts"
-import { coalescedStore } from "./coalesced-store.ts"
+import { CoalescedStore } from "./coalesced-store.ts"
 import { recordOf } from "./record.ts"
 
 /**
@@ -31,9 +31,6 @@ export type PaneJson =
    * address, or "base" for the top; `label` the eye's caption. A dead key
    * renders an empty thread; the arrangement stands. */
   | Readonly<{ kind: "frame"; key: string; label: string }>
-  /** THE RECORD PANE: persisted state carries the canonical full address.
-   * Abbreviations are tape-local display policy and never durable UI state. */
-  | Readonly<{ kind: "record"; address: string }>
 
 /** THE DOCK'S HISTORY, the browser's law: every content that takes the
  * slot is a page; opening pushes the standing page behind, back and
@@ -84,7 +81,7 @@ export const DEFAULT_UI_STATE: UiState = {
  * arrangement to its record line, and a DIFFERENT line means the
  * machine was reset: everything that references the dead line (the
  * pane, its visibility) drops; the eye's own preferences (theme, the
- * width, the address) are nobody's record and stand. */
+ * width) are nobody's record and stand. */
 export const rebindMachine = (state: UiState, machineId: string): UiState => (machineId === "" || state.machineId === machineId ? state : withoutPane({ ...state, machineId }))
 
 /** The slot's two moves, stated once: content TAKES the slot and the
@@ -142,17 +139,11 @@ const readPane = (raw: unknown): PaneJson | null => {
     if (typeof key !== "string" || key === "" || typeof label !== "string" || label === "") return null
     return { kind: "frame", key, label }
   }
-  if (value["kind"] === "record") {
-    const address = value["address"]
-    if (typeof address !== "string" || !/^sha256:[0-9a-f]{64}$/.test(address)) return null
-    return { kind: "record", address }
-  }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((item) => {
-    // a ref is either notation of "where the payload is": a sha256:…
-    // address (pinned bytes) or a disk/… path (the stored file)
+    // A ref is the immutable descriptor address, never a host path.
     const held = recordOf(item)
-    if (held === undefined || typeof held["block"] !== "string" || !(held["block"].startsWith("sha256:") || held["block"].startsWith("disk/"))) return []
+    if (held === undefined || typeof held["block"] !== "string" || !/^sha256:[0-9a-f]{64}$/.test(held["block"])) return []
     return [{ block: held["block"], ...(typeof held["name"] === "string" ? { name: held["name"] } : {}) }]
   })
   if (refs.length === 0) return null
@@ -201,7 +192,7 @@ export const writeUiState = (state: UiState): string => JSON.stringify({ v: 1, .
 
 const STORAGE_KEY = "berry.ui"
 
-const store = coalescedStore<UiState>(STORAGE_KEY, readUiState, writeUiState)
+const store = new CoalescedStore<UiState>(STORAGE_KEY, readUiState, writeUiState)
 
 export const loadUiState = (): UiState => store.held()
 

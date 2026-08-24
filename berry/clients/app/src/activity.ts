@@ -1,14 +1,14 @@
 import type { TracePage, WireStreamEvent } from "../../../server/wire.ts"
-import { callsOf } from "../../../server/wire.ts"
+import { Wire } from "../../../server/wire.ts"
 
 /**
  * THE ACTIVITY — what the machine is doing now, one derivation for every
  * gauge the client draws (the feed's tail, the composer's stop, the state
- * panel's status). Two sources, one reading: the PAGE is the tape's truth
+ * panel's status). Two sources, one reading: the PAGE is Memory's truth
  * (a queued input, a trap standing under its running handlers, the halt,
  * the close) and the TRANSIENT is the cycle in flight (the pass started,
  * the reasoning's volume, the words as they form). Provisional where the transient is, exact where
- * the tape is — and the tape always wins: a page whose tip moved past the
+ * memory is — and memory always wins: a page whose tip moved past the
  * transient's turn withdraws it.
  */
 
@@ -39,7 +39,7 @@ export const transientOf = (held: Transient | undefined, event: WireStreamEvent)
     case "call":
       return { ...same, started: true, call: { name: event.name, chars: event.chars } }
     case "done":
-      return held // the record follows: the tape notification replaces the ghost
+      return held // the record follows: the memory notification replaces the ghost
     case "abort":
       return fresh // the words, the reasoning and the call withdrawn; the turn kept
   }
@@ -48,7 +48,7 @@ export const transientOf = (held: Transient | undefined, event: WireStreamEvent)
 export type Activity =
   | Readonly<{ kind: "idle" }>
   | Readonly<{ kind: "closed" }>
-  /** busy by the tape, nothing heard yet: the input queued, the loop between looks */
+  /** busy in the committed view, nothing heard yet: the input queued, the loop between looks */
   | Readonly<{ kind: "pending" }>
   /** the pass is on the wire, no token yet — the pre-flow window */
   | Readonly<{ kind: "request" }>
@@ -66,7 +66,7 @@ const toolsOf = (page: TracePage): readonly string[] | undefined => {
   if (page.tip === undefined) return undefined
   const tip = page.trace.find((block) => block.id === page.tip)
   if (tip === undefined || tip.body.kind !== "output") return undefined
-  const tools = callsOf(tip.body.completion).map((held) => held.tool)
+  const tools = Wire.calls(tip.body.completion).map((held) => held.tool)
   return tools.length === 0 ? undefined : tools
 }
 

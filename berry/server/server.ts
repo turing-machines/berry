@@ -1,398 +1,504 @@
 import { createServer } from "node:http"
-import type { IncomingMessage, Server, ServerResponse } from "node:http"
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
-import type { Content } from "../tape/block.ts"
-import { contentOfBody } from "../tape/block.ts"
-import type { Hash, Json } from "../tape/hash.ts"
-import { isHash, isJsonRecord } from "../tape/hash.ts"
-import { closureOf } from "../tape/closure.ts"
-import { bundleOf } from "../tape/bundle.ts"
-import { descriptorOf, payloadOf } from "../tape/blob-store.ts"
-import type { WatchableTape } from "../tape/watch.ts"
-import type { Processor } from "../processor/processor.ts"
-import type { Message } from "../processor/compile.ts"
-import { declarationOf } from "../processor/compile.ts"
-import { lineageOf } from "../processor/replay.ts"
-import { CALL, frameCallOf } from "../processor/tools.ts"
+import { Address } from "../memory/address.ts"
+import type { Block, Completion, Content, Part } from "../memory/block.ts"
+import { ModelOutput } from "../memory/block.ts"
+import { Bundle } from "../memory/bundle.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import type { StreamEvent } from "../model/model.ts"
-import type { Port } from "../world/port.ts"
-import { ClosureRefused, RECORDS_CAP, importBundle } from "../world/bundle.ts"
-import type { BlobReceipt, ClosureReceipt, FrameRow, Notification, SightPage, TracePage, WireJson, WireStreamEvent, WireBlock } from "./wire.ts"
+import type { ModelEvents } from "../model/model.ts"
+import type { Message } from "../processor/compile.ts"
+import { AddressTable } from "../processor/address.ts"
+import type { Logger } from "../infra/log.ts"
+import type { World } from "../world/port.ts"
+import type { BlobReceipt, BundleReceipt, FrameRow, Notification, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
 import { BUNDLE_TYPE, HEARTBEAT_MS } from "./wire.ts"
-import { logOf } from "../infra/log.ts"
 
-const log = logOf("server")
-
-/**
- * The endpoint: plain JSON HTTP for every read and write, one WebSocket
- * for notifications, one server-sent stream for the pass in flight.
- * Notifications carry no data — a write commits and the client re-reads
- * its endpoints. The endpoint never steps the machine: the port's write is
- * the activation, and the page is a projection of the tape at the port's
- * head — the trace is the chain, the queue the inputs no output has drawn
- * yet, the registers the port's own.
- */
-export type ServerDeps = Readonly<{
-  processor: Processor
-  port: Port
-  tape: WatchableTape
-  model: string
-  /** Extra allowed Origin values beside loopback; native clients send none. */
+export type ServerOptions = Readonly<{
+  world: World
+  events?: ModelEvents
+  logger?: Logger
   origins?: readonly string[]
-  /** The most bytes one streamed payload may carry (default 1 GiB). */
-  blobCap?: number
-  /** THE TRANSIENT (model/model.ts): the model's watch fanned out — the
-   * endpoint forwards a pass in flight to whoever reads GET /stream,
-   * stamped with the head the cycle stands on. */
-  stream?: Readonly<{ subscribe: (listener: (event: StreamEvent) => void) => () => void }>
+  uploadLimit?: number
 }>
 
-/** The one Range reading (single range): undefined = whole body,
- * "unsatisfiable" = answer 416. */
-const rangeOf = (header: string | undefined, size: number): Readonly<{ start: number; end: number }> | "unsatisfiable" | undefined => {
-  const asked = /^bytes=(\d*)-(\d*)$/.exec(header ?? "")
-  if (asked === null) return undefined
-  const [, fromRaw, toRaw] = asked
-  let start = 0
-  let end = size
-  if (fromRaw === "" && toRaw !== "") start = Math.max(0, size - Number(toRaw))
-  else {
-    start = Number(fromRaw === "" ? 0 : fromRaw)
-    end = toRaw === "" ? size : Math.min(size, Number(toRaw) + 1)
+type ByteRange = Readonly<{ start: number; end: number }>
+
+/** Loopback transport. It projects Memory and delegates every write to World. */
+export class BerryServer {
+  readonly #world: World
+  readonly #events: ModelEvents | undefined
+  readonly #logger: Logger | undefined
+  readonly #origins: readonly string[]
+  readonly #uploadLimit: number
+  readonly #json = new CanonicalCodec()
+  readonly #sockets = new Set<WebSocket>()
+  readonly #http: HttpServer
+  readonly #webSockets: WebSocketServer
+  readonly #unsubscribe: () => void
+
+  constructor(options: ServerOptions) {
+    this.#world = options.world
+    this.#events = options.events
+    this.#logger = options.logger
+    this.#origins = options.origins ?? []
+    this.#uploadLimit = options.uploadLimit ?? 64 * 1024 * 1024
+    if (!Number.isSafeInteger(this.#uploadLimit) || this.#uploadLimit <= 0) throw new Error("uploadLimit must be a positive integer")
+
+    this.#http = createServer((request, response) => {
+      this.#handle(request, response).catch((error: unknown) => {
+        this.#logger?.fault("request_failed", { hint: error instanceof Error ? error.message : String(error) })
+        if (!response.headersSent) this.#fault(response, 400, "request_failed", error instanceof Error ? error.message : String(error))
+        else response.end()
+      })
+    })
+    this.#webSockets = new WebSocketServer({ noServer: true })
+    this.#http.on("upgrade", (request, socket, head) => {
+      const url = new URL(request.url ?? "/", "http://berry")
+      if (url.pathname !== "/events" || !this.#originAllowed(request.headers.origin)) {
+        socket.destroy()
+        return
+      }
+      this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#connected(webSocket))
+    })
+    this.#unsubscribe = this.#world.subscribe((head) => this.#broadcast({ kind: "memory", head: head.value }))
   }
-  return start >= size || start >= end ? "unsatisfiable" : { start, end }
-}
 
-/** The one streaming of a byte body: a Range answers 206 (416 when
- * unsatisfiable), no Range answers 200 whole, and the body streams under
- * backpressure — a video never stands whole in this process. */
-const streamBody = async (req: IncomingMessage, res: ServerResponse, size: number, headers: Readonly<{ [name: string]: string }>, chunksOf: (start: number, end: number) => Iterable<Uint8Array>): Promise<void> => {
-  const shared = { ...headers, "accept-ranges": "bytes", "access-control-allow-origin": "*" }
-  const asked = rangeOf(req.headers["range"], size)
-  if (asked === "unsatisfiable") {
-    res.writeHead(416, { ...shared, "content-range": `bytes */${size}` })
-    res.end()
-    return
+  listen(port: number, host = "127.0.0.1"): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const failed = (error: Error): void => reject(error)
+      this.#http.once("error", failed)
+      this.#http.listen(port, host, () => {
+        this.#http.off("error", failed)
+        resolve()
+      })
+    })
   }
-  const { start, end } = asked ?? { start: 0, end: size }
-  if (asked === undefined) res.writeHead(200, { ...shared, "content-length": size })
-  else res.writeHead(206, { ...shared, "content-length": end - start, "content-range": `bytes ${start}-${end - 1}/${size}` })
-  for (const chunk of chunksOf(start, end)) {
-    if (!res.write(chunk)) await new Promise((drained) => res.once("drain", drained))
+
+  address(): Readonly<{ host: string; port: number }> | undefined {
+    const address = this.#http.address()
+    return typeof address === "object" && address !== null ? { host: address.address, port: address.port } : undefined
   }
-  res.end()
-}
 
-const loopback = (origin: string): boolean => {
-  try {
-    const url = new URL(origin)
-    return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]" || url.hostname === "::1"
-  } catch {
-    return false
+  close(): Promise<void> {
+    this.#world.interrupt()
+    this.#unsubscribe()
+    for (const socket of this.#sockets) socket.close()
+    this.#webSockets.close()
+    return new Promise((resolve, reject) => this.#http.close((error) => error === undefined ? resolve() : reject(error)))
   }
-}
 
-// berry://app passes structurally: no web page can bear a custom-scheme
-// origin — only the desktop shell speaks it (the port is the trust boundary)
-const originAllowed = (origin: string | undefined, extra: readonly string[]): boolean =>
-  origin === undefined || origin === "berry://app" || loopback(origin) || extra.includes(origin)
-
-const answer = (res: ServerResponse, status: number, body: unknown): void => {
-  res.writeHead(status, { "content-type": "application/json", "access-control-allow-origin": "*" })
-  res.end(JSON.stringify(body))
-}
-
-/** Every non-2xx body is the one fault envelope { fault: { code, hint? } }. */
-const fault = (res: ServerResponse, status: number, code: string, hint?: string): void => answer(res, status, { fault: { code, ...(hint === undefined ? {} : { hint }) } })
-
-const readJson = async (req: IncomingMessage, cap: number): Promise<Json> => {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length
-    if (size > cap) throw new Error(`body over ${cap} bytes`)
-    chunks.push(chunk as Buffer)
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Json
-  } catch {
-    throw new Error("body is not JSON")
-  }
-}
-
-/** The one cap over a JSON body. */
-const JSON_CAP = 1_000_000
-
-/** The compiled window on the wire: each message wears { role, content }
- * in the canonical part vocabulary — a tool_use as its json, a tool_result
- * as the text it carries (the error flag beside it). */
-const sightOf = (message: Message): WireJson => ({
-  role: message.role,
-  content: message.blocks.map((block): WireJson => {
-    if (block.type === "text") return { kind: "text", text: block.text }
-    if (block.type === "tool_use") return { kind: "json", value: { tool_use: { id: block.id, name: block.name, input: block.input as WireJson } } }
-    if (block.type === "payload") return { kind: "text", text: `[payload ${block.mediaType} ${block.size}b]` } // the sight shows the name the window carries; the bytes are the adapter's
-    return { kind: "text", text: block.is_error === true ? `[error] ${block.content}` : block.content }
-  }),
-})
-
-export const serve = (deps: ServerDeps): Server => {
-  const { processor, port, tape, model } = deps
-  const extra = deps.origins ?? []
-  const blobCap = deps.blobCap ?? 1_073_741_824
-  const sockets = new Set<WebSocket>()
-
-  const broadcast = (notification: Notification): void => {
-    const text = JSON.stringify(notification)
-    for (const socket of sockets) if (socket.readyState === socket.OPEN) socket.send(text)
-  }
-  // THE TAPE ACTIVATES the wire too: every committed write notifies the
-  // clients off the append itself
-  tape.watch((hash) => broadcast({ kind: "tape", tip: hash as string }))
-
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!originAllowed(req.headers.origin, extra)) {
-      log.warn("origin_forbidden", { origin: req.headers.origin }) // a refusal leaves no tape record — only the log sees it
-      fault(res, 403, "origin_forbidden", "the endpoint serves loopback origins and BERRY_ORIGINS; native clients send no Origin")
+  async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (!this.#originAllowed(request.headers.origin)) {
+      this.#fault(response, 403, "origin_forbidden", "this endpoint accepts loopback origins and configured origins")
       return
     }
-    if (req.method === "OPTIONS") {
-      res.writeHead(204, { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" })
-      res.end()
+    if (request.method === "OPTIONS") {
+      response.writeHead(204, this.#headers({ "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type" }))
+      response.end()
       return
     }
-    const url = new URL(req.url ?? "/", "http://endpoint")
-    const route = `${req.method} ${url.pathname}`
-    log.trace(route)
+    const url = new URL(request.url ?? "/", "http://berry")
+    const route = `${request.method} ${url.pathname}`
+    this.#logger?.trace(route)
 
     if (route === "GET /trace") {
-      const registers = port.registers
-      // THE LINEAGE: the spine and every child's chain spliced at its call — the operator reads the whole computation, frames and all
-      const chain = lineageOf(tape.read, registers.head)
-      const trace: WireBlock[] = []
-      const descriptors = new Map<string, WireBlock>()
-      for (const block of chain) {
-        if (block.body.kind !== "input" && block.body.kind !== "output" && block.body.kind !== "result") continue
-        trace.push(block)
-        // the descriptors the trace references ride the page: the feed draws an attachment's kind and size with no second fetch
-        for (const part of contentOfBody(block.body)) {
-          if (part.kind !== "block" || descriptors.has(part.block as string)) continue
-          const referenced = tape.read(part.block)
-          if (referenced?.body.kind === "bytes") descriptors.set(part.block as string, referenced)
-        }
-      }
-      // the queue: the inputs after the last output — delivered, not yet drawn into a window
-      const queue: string[] = []
-      for (let at = chain.length - 1; at >= 0 && chain[at]!.body.kind !== "output"; at -= 1) if (chain[at]!.body.kind === "input") queue.unshift(chain[at]!.id as string)
-      // THE FRAME STACK: the top, then every call record of the lineage — returned when its resume stands, current when the
-      // head's frame is it, suspended when it waits for a child (an ancestor of the current frame)
-      const ancestors = new Set<string>()
-      for (let at = registers.frame; at !== undefined; at = tape.read(at)?.body.kind === "output" ? (tape.read(at)!.body as { frame?: Hash }).frame : undefined) ancestors.add(at as string)
-      const returned = new Set(chain.flatMap((block) => (block.body.kind === "result" && frameCallOf(tape.read, block.body.call)?.tool === CALL ? [block.body.call as string] : [])))
-      const frames: FrameRow[] = [{ state: registers.frame === undefined ? "current" : "suspended" }]
-      for (const block of chain) {
-        const use = block.body.kind === "output" ? frameCallOf(tape.read, block.id) : undefined
-        if (use?.tool !== CALL) continue
-        // the declaration's ADDRESS (the record the call's `system` operand names, resolved as compile resolves it) — the
-        // page carries full addresses, the glass spells them
-        const system = declarationOf(tape.read, block.id)?.id
-        const state = returned.has(block.id as string) ? "returned" : registers.frame === block.id ? "current" : ancestors.has(block.id as string) ? "suspended" : "current"
-        frames.push({ frame: block.id as string, ...(system === undefined ? {} : { system: system as string }), state })
-      }
-      answer(res, 200, {
-        model,
-        machineId: registers.tag as string, // the record line: the genesis block — a different one is a different machine
-        status: "open",
-        ...(trace.length === 0 ? {} : { tip: registers.head as string }),
-        trace,
-        queue,
-        busy: port.busy,
-        state: {
-          bindings: {},
-          config: {
-            head: registers.head as string,
-            base: registers.base as string,
-            tag: registers.tag as string,
-            ...(registers.frame === undefined ? {} : { frame: registers.frame as string }),
-            tools: processor.deps.tools.map((tool) => tool.name),
-          },
-        },
-        frames,
-        names: {},
-        descriptors: [...descriptors.values()],
-      } satisfies TracePage)
+      this.#answer(response, 200, this.#trace())
       return
     }
-
     if (route === "GET /compile") {
-      // THE SIGHT: what the machine sees when it next runs — the one compiler's answer, never a client's approximation
-      const context = processor.compile(port.registers)
-      answer(res, 200, { system: [[{ kind: "text", text: context.system }]], messages: context.messages.map(sightOf), tools: context.tools.map((tool) => tool.name) } satisfies SightPage)
+      this.#answer(response, 200, this.#sight())
       return
     }
-
     if (route === "POST /send") {
-      // THE LOCAL WORLD'S COMPOSER: words and the payloads they attach become one input; the port writes its predecessor and its moment
-      const body = await readJson(req, JSON_CAP)
-      const held = isJsonRecord(body) ? body : {}
-      const spoken = held["text"]
-      const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
-      const attached = held["attachments"]
-      const blocks: { address: Hash; name?: string }[] = []
-      if (attached !== undefined) {
-        if (!Array.isArray(attached)) return fault(res, 400, "send_invalid", 'attachments: [{ block: "sha256:…", name?: "file.ext" }]')
-        for (const item of attached) {
-          const row = isJsonRecord(item) ? item : {}
-          if (!isHash(row["block"])) return fault(res, 400, "send_invalid", 'attachments: [{ block: "sha256:…", name?: "file.ext" }] — every block canonical')
-          blocks.push({ address: row["block"], ...(typeof row["name"] === "string" && row["name"] !== "" ? { name: row["name"] } : {}) })
-        }
-      }
-      if (text === undefined && blocks.length === 0) return fault(res, 400, "send_invalid", "POST /send { text?, attachments? } — words, committed payloads, or both")
-      for (const written of blocks) if (tape.read(written.address) === undefined) return fault(res, 404, "block_unknown", "the block must be committed before an input references it — commit it through /blob first")
-      // the names ride one LEADING json part; every referenced block is a part (and a parent, by the closure law)
-      const names = Object.fromEntries(blocks.filter((written) => written.name !== undefined).map((written) => [written.address, written.name as string]))
-      const content: Content = [
-        ...(Object.keys(names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: names } }]),
-        ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
-        ...blocks.map((written) => ({ kind: "block" as const, block: written.address })),
-      ]
-      port.deliver(content)
-      answer(res, 202, { enqueued: true })
+      await this.#send(request, response)
       return
     }
-
-    if (route === "POST /blob") {
-      // the payload streams onto the leaf store FIRST; the descriptor commits after — bytes are durable before the referencing write
-      const mediaType = req.headers["content-type"]
-      if (typeof mediaType !== "string" || mediaType === "" || mediaType.startsWith("application/json")) return fault(res, 400, "blob_invalid", "POST /blob with the payload as the raw body and its media type in content-type")
-      let size = 0
-      const counted = async function* (): AsyncIterable<Uint8Array> {
-        for await (const chunk of req) {
-          size += (chunk as Buffer).length
-          if (size > blobCap) throw new Error("blob_over_cap")
-          yield new Uint8Array(chunk as Buffer)
-        }
-      }
-      let descriptor
-      try {
-        descriptor = await descriptorOf(tape.leaves, counted(), mediaType, "world")
-      } catch (error) {
-        if (error instanceof Error && error.message === "blob_over_cap") return fault(res, 413, "blob_over_cap", `the payload exceeds the blob store's cap of ${blobCap} bytes`)
-        throw error
-      }
-      if (size === 0) return fault(res, 400, "blob_invalid", "an empty body is not a payload")
-      const id = tape.append(descriptor)
-      log.info("blob_committed", { mediaType, size })
-      answer(res, 201, { descriptor: id as string, mediaType, size } satisfies BlobReceipt)
-      return
-    }
-
-    if (route === "GET /blob") {
-      const written = url.searchParams.get("descriptor") ?? ""
-      const block = isHash(written) ? tape.read(written) : undefined
-      if (block === undefined || block.body.kind !== "bytes") return fault(res, 404, "blob_unknown", "GET /blob?descriptor=sha256:… — a committed bytes descriptor names the payload")
-      const body = block.body
-      // the payload streams out leaf by leaf; a Range answers 206 so a player can seek; an address is a checksum, so every answer is immutable
-      const chunksOf = function* (start: number, end: number): Iterable<Uint8Array> {
-        let at = 0
-        for (const leaf of payloadOf(tape.leaves, body)) {
-          const from = Math.max(start - at, 0)
-          const to = Math.min(end - at, leaf.length)
-          if (from < to) yield leaf.subarray(from, to)
-          at += leaf.length
-          if (at >= end) return
-        }
-      }
-      await streamBody(req, res, body.size, { "content-type": body.mediaType, "cache-control": "public, max-age=31536000, immutable" }, chunksOf)
-      return
-    }
-
-    if (route === "POST /closure") {
-      // THE BUNDLE IN: the body is a closure's byte form; it enters by the one law (world/bundle.ts — verify ∘ append, whole or nothing)
-      let committed: readonly Hash[]
-      try {
-        committed = await importBundle(tape, req as AsyncIterable<Uint8Array>, RECORDS_CAP)
-      } catch (error) {
-        if (error instanceof ClosureRefused) return fault(res, 400, error.kind, error.message)
-        throw error
-      }
-      log.info("closure_committed", { records: committed.length })
-      answer(res, 201, { committed: committed as readonly string[] } satisfies ClosureReceipt)
-      return
-    }
-
-    if (route === "GET /closure") {
-      // the reach of one committed root as a bundle (tape/bundle.ts): records leaves-before-roots, then the leaves
-      const written = url.searchParams.get("root") ?? ""
-      const root = isHash(written) ? tape.read(written) : undefined
-      if (root === undefined) return fault(res, 404, "root_unknown", "GET /closure?root=sha256:… — the root must be a committed record")
-      res.writeHead(200, { "content-type": BUNDLE_TYPE, "cache-control": "no-store", "access-control-allow-origin": "*" })
-      for await (const chunk of bundleOf(closureOf(tape.read, [root.id]), tape.leaves)) {
-        if (!res.write(chunk)) await new Promise((drained) => res.once("drain", drained))
-      }
-      res.end()
-      return
-    }
-
     if (route === "POST /interrupt") {
-      if (!port.interrupt()) return fault(res, 409, "nothing_to_interrupt", "the machine runs no cycle — an idle machine cannot be cut")
-      answer(res, 200, { interrupted: true })
+      if (!this.#world.interrupt()) this.#fault(response, 409, "nothing_to_interrupt")
+      else this.#answer(response, 200, { interrupted: true })
       return
     }
-
+    if (route === "POST /blob") {
+      await this.#upload(request, response)
+      return
+    }
+    if (route === "GET /blob") {
+      await this.#payload(request, response, url)
+      return
+    }
+    if (route === "GET /memory") {
+      this.#memory(response, url)
+      return
+    }
+    if (route === "GET /bundle") {
+      this.#bundle(response, url)
+      return
+    }
+    if (route === "POST /bundle") {
+      await this.#installBundle(request, response)
+      return
+    }
     if (route === "GET /stream") {
-      // THE STREAM ENDPOINT: a pass watched in flight — provisional, never a commit path; the reader draws it under
-      // the head's name and replaces it with the record the tape notification brings
-      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "access-control-allow-origin": "*" })
-      res.write(": watching\n\n")
-      const forward = (event: StreamEvent): void => {
-        const notification: WireStreamEvent = { ...event, turn: port.registers.head as string }
-        res.write(`data: ${JSON.stringify(notification)}\n\n`)
-      }
-      const unsubscribe = deps.stream?.subscribe(forward) ?? (() => undefined)
-      const heartbeat = setInterval(() => res.write(": heartbeat\n\n"), HEARTBEAT_MS)
-      req.on("close", () => {
-        clearInterval(heartbeat)
-        unsubscribe()
-      })
+      this.#stream(request, response)
       return
     }
-
-    if (route === "GET /events") return fault(res, 426, "upgrade_required", "GET /events speaks WebSocket — connect with a ws client")
-
-    fault(res, 404, "route_unknown", "GET /trace · GET /compile · POST /send · POST /blob · GET /blob?descriptor= · GET /closure?root= (a bundle) · POST /closure (a bundle) · POST /interrupt · GET /stream (SSE) · WS /events")
+    if (route === "GET /events") {
+      this.#fault(response, 426, "upgrade_required")
+      return
+    }
+    this.#fault(response, 404, "route_unknown")
   }
 
-  const server = createServer((req, res) => {
-    handle(req, res).catch((error: unknown) => {
-      log.fault("request_failed", { hint: String(error).slice(0, 200) })
-      if (!res.headersSent) fault(res, 400, "request_failed", String(error).slice(0, 200))
-      else res.end()
-    })
-  })
+  #trace(): TracePage {
+    const registers = this.#world.registers
+    const blocks = this.#world.lineage()
+    const trace = blocks.map((block) => this.#block(block))
+    const descriptors = new Map<string, WireBlock>()
+    for (const block of blocks) {
+      for (const part of block.content) {
+        if (part.kind !== "block" || descriptors.has(part.block.value)) continue
+        const referenced = this.#world.read(part.block)
+        if (referenced?.body.kind === "bytes") descriptors.set(part.block.value, this.#block(referenced))
+      }
+    }
+    const queue: string[] = []
+    for (let at = blocks.length - 1; at >= 0 && blocks[at]?.body.kind !== "output"; at -= 1) {
+      const block = blocks[at]
+      if (block?.body.kind === "input") queue.unshift(block.address.value)
+    }
+    const returned = new Set(blocks.filter((block) => block.body.kind === "result").map((block) => block.body.kind === "result" ? block.body.call.value : ""))
+    const tag = this.#world.read(registers.tag)
+    const systemPart = tag?.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value))
+    const system = systemPart?.kind === "json" && this.#json.isRecord(systemPart.value) && typeof systemPart.value["system"] === "string"
+      ? systemPart.value["system"]
+      : undefined
+    const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: registers.frame === undefined ? "current" : "suspended" }]
+    for (const block of blocks) {
+      if (block.body.kind !== "output") continue
+      const call = new ModelOutput(block.body.completion).calls.find((held) => held.tool === "call")
+      if (call === undefined) continue
+      const system = this.#json.isRecord(call.args) ? AddressTable.recorded(call.args["system"], block.parents) : undefined
+      frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state: returned.has(block.address.value) ? "returned" : registers.frame?.equals(block.address) === true ? "current" : "suspended" })
+    }
+    let tools: readonly string[] = []
+    try {
+      tools = this.#world.context().tools.map((tool) => tool.name)
+    } catch {
+      tools = []
+    }
+    return {
+      model: this.#world.modelName,
+      machineId: registers.tag.value,
+      status: "open",
+      tip: registers.head.value,
+      trace,
+      queue,
+      busy: this.#world.busy,
+      state: {
+        bindings: {},
+        config: {
+          head: registers.head.value,
+          base: registers.base.value,
+          tag: registers.tag.value,
+          ...(registers.frame === undefined ? {} : { frame: registers.frame.value }),
+          tools,
+        },
+      },
+      frames,
+      names: {},
+      descriptors: [...descriptors.values()],
+    }
+  }
 
-  const wss = new WebSocketServer({ noServer: true })
-  server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://endpoint")
-    if (url.pathname !== "/events" || !originAllowed(req.headers.origin, extra)) {
-      socket.destroy()
+  #sight(): SightPage {
+    const context = this.#world.context()
+    return {
+      system: { address: context.system.address.value, content: [{ kind: "text", text: context.system.text }] },
+      messages: context.messages.map((message) => this.#message(message)),
+      tools: context.tools.map((tool) => tool.name),
+    }
+  }
+
+  async #send(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const body = await this.#readJson(request, 1_000_000)
+    if (!this.#json.isRecord(body)) {
+      this.#fault(response, 400, "send_invalid")
       return
     }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      sockets.add(ws)
-      const heartbeat = setInterval(() => {
-        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ kind: "heartbeat" } satisfies Notification))
-      }, HEARTBEAT_MS)
-      ws.on("close", () => {
-        clearInterval(heartbeat)
-        sockets.delete(ws)
-      })
+    const spoken = body["text"]
+    const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
+    const attached = body["attachments"]
+    const attachments: Array<{ address: Address; name?: string }> = []
+    if (attached !== undefined) {
+      if (!Array.isArray(attached)) {
+        this.#fault(response, 400, "send_invalid")
+        return
+      }
+      try {
+        for (const item of attached) {
+          if (!this.#json.isRecord(item) || typeof item["block"] !== "string") throw new Error("attachment has no address")
+          const address = Address.parse(item["block"])
+          if (this.#world.read(address)?.body.kind !== "bytes") throw new Error("attachment does not name a payload")
+          const name = item["name"]
+          if (name !== undefined && typeof name !== "string") throw new Error("attachment name is invalid")
+          attachments.push({ address, ...(name === undefined || name === "" ? {} : { name }) })
+        }
+      } catch (error) {
+        this.#fault(response, 400, "send_invalid", error instanceof Error ? error.message : undefined)
+        return
+      }
+    }
+    if (text === undefined && attachments.length === 0) {
+      this.#fault(response, 400, "send_invalid", "send words, payloads, or both")
+      return
+    }
+    const names = Object.fromEntries(attachments.filter((held) => held.name !== undefined).map((held) => [held.address.value, held.name as string]))
+    const content: Content = [
+      ...(Object.keys(names).length === 0 ? [] : [{ kind: "json" as const, value: { attachments: names } }]),
+      ...(text === undefined ? [] : [{ kind: "text" as const, text }]),
+      ...attachments.map((held) => ({ kind: "block" as const, block: held.address })),
+    ]
+    const address = this.#world.send(content)
+    this.#answer(response, 202, { address: address.value })
+  }
+
+  async #upload(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const mediaType = request.headers["content-type"]
+    if (typeof mediaType !== "string" || mediaType === "" || mediaType.startsWith("application/json")) {
+      this.#fault(response, 400, "blob_invalid")
+      return
+    }
+    const pieces: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of request) {
+      const bytes = new Uint8Array(chunk as Buffer)
+      size += bytes.length
+      if (size > this.#uploadLimit) {
+        this.#fault(response, 413, "blob_over_limit", `${this.#uploadLimit} bytes maximum`)
+        return
+      }
+      pieces.push(bytes)
+    }
+    if (size === 0) {
+      this.#fault(response, 400, "blob_invalid", "payload is empty")
+      return
+    }
+    const payload = await this.#world.upload(pieces, mediaType)
+    this.#answer(response, 201, { descriptor: payload.descriptor.value, mediaType: payload.mediaType, size: payload.size } satisfies BlobReceipt)
+  }
+
+  async #payload(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
+    let payload
+    try {
+      payload = this.#world.payload(Address.parse(url.searchParams.get("descriptor") ?? ""))
+    } catch {
+      this.#fault(response, 404, "blob_unknown")
+      return
+    }
+    const asked = this.#range(request.headers.range, payload.size)
+    if (asked === "unsatisfiable") {
+      response.writeHead(416, this.#headers({ "content-range": `bytes */${payload.size}` }))
+      response.end()
+      return
+    }
+    const range = asked ?? { start: 0, end: payload.size }
+    response.writeHead(asked === undefined ? 200 : 206, this.#headers({
+      "content-type": payload.mediaType,
+      "content-length": String(range.end - range.start),
+      "accept-ranges": "bytes",
+      "cache-control": "public, max-age=31536000, immutable",
+      ...(asked === undefined ? {} : { "content-range": `bytes ${range.start}-${range.end - 1}/${payload.size}` }),
+    }))
+    let offset = 0
+    for (const chunk of payload.chunks()) {
+      const from = Math.max(range.start - offset, 0)
+      const to = Math.min(range.end - offset, chunk.length)
+      if (from < to && !response.write(chunk.subarray(from, to))) await new Promise<void>((resolve) => response.once("drain", resolve))
+      offset += chunk.length
+      if (offset >= range.end) break
+    }
+    response.end()
+  }
+
+  #memory(response: ServerResponse, url: URL): void {
+    let address: Address
+    try {
+      address = Address.parse(url.searchParams.get("address") ?? "")
+    } catch {
+      this.#fault(response, 400, "address_invalid")
+      return
+    }
+    const entry = this.#world.inspect(address)
+    if (entry === undefined) {
+      this.#fault(response, 404, "address_unknown")
+      return
+    }
+    const wire: WireMemoryEntry = entry.kind === "leaf"
+      ? { kind: "leaf", address: entry.address.value, size: entry.size }
+      : { kind: "block", block: this.#block(entry.block), size: entry.size }
+    this.#answer(response, 200, wire)
+  }
+
+  #bundle(response: ServerResponse, url: URL): void {
+    try {
+      const root = Address.parse(url.searchParams.get("root") ?? "")
+      const bytes = this.#world.bundle(root).encode()
+      response.writeHead(200, this.#headers({ "content-type": BUNDLE_TYPE, "content-length": String(bytes.length) }))
+      response.end(bytes)
+    } catch {
+      this.#fault(response, 404, "root_unknown")
+    }
+  }
+
+  async #installBundle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const bytes = await this.#readBytes(request, this.#uploadLimit)
+    const bundle = Bundle.decode(bytes)
+    const roots = this.#world.install(bundle)
+    this.#answer(response, 201, { committed: bundle.closure.entries.map((entry) => entry.address.value), roots: roots.map((root) => root.value) } satisfies BundleReceipt)
+  }
+
+  #stream(request: IncomingMessage, response: ServerResponse): void {
+    response.writeHead(200, this.#headers({ "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" }))
+    response.write(": watching\n\n")
+    const forward = (event: StreamEvent): void => {
+      const frame: WireStreamEvent = { ...event, turn: this.#world.registers.head.value }
+      response.write(`data: ${JSON.stringify(frame)}\n\n`)
+    }
+    const unsubscribe = this.#events?.subscribe(forward) ?? (() => undefined)
+    const heartbeat = setInterval(() => response.write(": heartbeat\n\n"), HEARTBEAT_MS)
+    request.once("close", () => {
+      clearInterval(heartbeat)
+      unsubscribe()
     })
-  })
-  server.on("close", () => {
-    for (const socket of sockets) socket.close()
-    wss.close()
-  })
-  return server
+  }
+
+  #connected(socket: WebSocket): void {
+    this.#sockets.add(socket)
+    const heartbeat = setInterval(() => {
+      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ kind: "heartbeat" } satisfies Notification))
+    }, HEARTBEAT_MS)
+    socket.once("close", () => {
+      clearInterval(heartbeat)
+      this.#sockets.delete(socket)
+    })
+  }
+
+  #broadcast(notification: Notification): void {
+    const encoded = JSON.stringify(notification)
+    for (const socket of this.#sockets) if (socket.readyState === socket.OPEN) socket.send(encoded)
+  }
+
+  #block(block: Block): WireBlock {
+    return {
+      id: block.address.value,
+      parents: block.parents.map((parent) => parent.value),
+      body: this.#body(block),
+      provenance: block.provenance,
+    }
+  }
+
+  #body(block: Block): WireBody {
+    const body = block.body
+    switch (body.kind) {
+      case "input": return { kind: "input", content: this.#content(body.content), tag: body.tag.value }
+      case "data": return { kind: "data", content: this.#content(body.content) }
+      case "output": return { kind: "output", completion: this.#completion(body.completion), tag: body.tag.value, base: body.base.value, ...(body.frame === undefined ? {} : { frame: body.frame.value }) }
+      case "result": return { kind: "result", call: body.call.value, content: this.#content(body.content), ...(body.at === undefined ? {} : { at: body.at }), tag: body.tag.value }
+      case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
+    }
+  }
+
+  #completion(completion: Completion): WireCompletion {
+    return {
+      stop: completion.stop,
+      content: this.#content(completion.content),
+      ...(completion.call === undefined ? {} : { call: { tool: completion.call.tool, args: completion.call.args as WireJson } }),
+      ...(completion.calls === undefined ? {} : { calls: completion.calls.map((call) => ({ tool: call.tool, args: call.args as WireJson })) }),
+    }
+  }
+
+  #content(content: Content): WireContent {
+    return content.map((part): WirePart => part.kind === "block" ? { kind: "block", block: part.block.value } : part as WirePart)
+  }
+
+  #message(message: Message): SightMessage {
+    return {
+      address: message.address.value,
+      role: message.role,
+      content: message.blocks.map((block): WirePart => {
+        if (block.type === "text") return { kind: "text", text: block.text }
+        if (block.type === "tool_use") return { kind: "json", value: { tool_use: { id: block.id, name: block.name, input: block.input as WireJson } } }
+        if (block.type === "payload") return { kind: "json", value: { payload: { descriptor: block.descriptor.value, mediaType: block.mediaType, size: block.size } } }
+        return { kind: "json", value: { tool_result: { id: block.tool_use_id, content: block.content, error: block.is_error === true } } }
+      }),
+    }
+  }
+
+  #originAllowed(origin: string | undefined): boolean {
+    if (origin === undefined || origin === "berry://app" || this.#origins.includes(origin)) return true
+    try {
+      const host = new URL(origin).hostname
+      return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]"
+    } catch {
+      return false
+    }
+  }
+
+  #range(header: string | undefined, size: number): ByteRange | "unsatisfiable" | undefined {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? "")
+    if (match === null) return undefined
+    const from = match[1] ?? ""
+    const to = match[2] ?? ""
+    let start = 0
+    let end = size
+    if (from === "" && to !== "") start = Math.max(0, size - Number(to))
+    else {
+      start = Number(from === "" ? 0 : from)
+      end = to === "" ? size : Math.min(size, Number(to) + 1)
+    }
+    return !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start >= end ? "unsatisfiable" : { start, end }
+  }
+
+  async #readJson(request: IncomingMessage, limit: number): Promise<WireJson> {
+    const bytes = await this.#readBytes(request, limit)
+    try {
+      return JSON.parse(bytes.length === 0 ? "{}" : new TextDecoder().decode(bytes)) as WireJson
+    } catch {
+      throw new Error("request body is not JSON")
+    }
+  }
+
+  async #readBytes(request: IncomingMessage, limit: number): Promise<Uint8Array> {
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of request) {
+      const bytes = new Uint8Array(chunk as Buffer)
+      size += bytes.length
+      if (size > limit) throw new Error(`request exceeds ${limit} bytes`)
+      chunks.push(bytes)
+    }
+    const joined = new Uint8Array(size)
+    let at = 0
+    for (const chunk of chunks) {
+      joined.set(chunk, at)
+      at += chunk.length
+    }
+    return joined
+  }
+
+  #headers(extra: Readonly<Record<string, string>> = {}): Readonly<Record<string, string>> {
+    return { "access-control-allow-origin": "*", ...extra }
+  }
+
+  #answer(response: ServerResponse, status: number, body: unknown): void {
+    response.writeHead(status, this.#headers({ "content-type": "application/json" }))
+    response.end(JSON.stringify(body))
+  }
+
+  #fault(response: ServerResponse, status: number, code: string, hint?: string): void {
+    this.#answer(response, status, { fault: { code, ...(hint === undefined ? {} : { hint }) } })
+  }
 }

@@ -4,7 +4,7 @@ import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, Vi
 import type { BlobReceipt } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import { ComposerStrip, type StagedAttachment } from "./attachments.tsx"
-import { coalescedStore } from "./coalesced-store.ts"
+import { CoalescedStore } from "./coalesced-store.ts"
 import { documentOf } from "./dom.ts"
 import { color, layout } from "./theme.ts"
 
@@ -26,9 +26,7 @@ const INPUT_MAX_HEIGHT = 148
  * as itself; the shell flushes it empty when the record line rebinds (a
  * draft references nobody's record, but a reset machine should not wake
  * wearing yesterday's words). */
-export const draftStore = coalescedStore<string>("berry/draft", (text) => text ?? "", (text) => text)
-
-let stagedSeq = 0
+export const draftStore = new CoalescedStore<string>("berry/draft", (text) => text ?? "", (text) => text)
 const web = Platform.OS === "web"
 
 const objectUrlOf = (file: File): string | undefined => {
@@ -72,6 +70,7 @@ export const Composer = ({
   }, [])
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [staged, setStaged] = useState<readonly StagedAttachment[]>([])
+  const stagedSequence = useRef(0)
   const [stopping, setStopping] = useState(false)
   const stagedRef = useRef(staged)
   stagedRef.current = staged
@@ -97,8 +96,9 @@ export const Composer = ({
   const addFiles = useCallback(
     (files: readonly File[]) => {
       for (const file of files) {
-        const id = `staged-${(stagedSeq += 1)}`
-        // the media type is the spiller's DECLARATION: the browser's word, or
+        stagedSequence.current += 1
+        const id = `staged-${stagedSequence.current}`
+        // the media type is the sender's stated value: the browser's word, or
         // octet-stream when it has none — written here once, never re-guessed
         const mediaType = file.type !== "" ? file.type : "application/octet-stream"
         const family = mediaType.split("/")[0]

@@ -1,73 +1,76 @@
 import { appendFileSync } from "node:fs"
 
-/**
- * The system's operational log: everything that happens OUTSIDE the tape
- * — endpoint traffic, wire calls, refusals that never committed, composition. A
- * tape record is never mirrored here (the tape is the one truth); the
- * log holds what the tape cannot see.
- *
- * LOG writes levels: `LOG=info` sets the default, `LOG=info,wire=trace`
- * narrows one channel, `LOG=off` silences. Default is warn — dev runs
- * loud by setting info. BERRY_LOG_FILE appends the same lines to a file.
- */
-
 export type Level = "trace" | "info" | "warn" | "fault"
+const RANK: Readonly<Record<string, number>> = { trace: 0, info: 1, warn: 2, fault: 3, off: 4 }
 
-const RANK: Readonly<{ [key: string]: number }> = { trace: 0, info: 1, warn: 2, fault: 3, off: 4 }
+export interface LogSink {
+  write(line: string): void
+}
 
-export type LogSpec = Readonly<{ base: string; channels: Readonly<{ [channel: string]: string }> }>
+export class LogConfig {
+  readonly base: string
+  readonly channels: Readonly<Record<string, string>>
 
-/** Parse a LOG notation: `level[,channel=level]*`; unknown words read as
- * the default — a typo silences nothing. */
-export const readLogSpec = (text: string | undefined): LogSpec => {
-  const channels: { [channel: string]: string } = {}
-  let base = "warn"
-  for (const held of (text ?? "").split(",")) {
-    const message = held.trim()
-    if (message === "") continue
-    const at = message.indexOf("=")
-    if (at < 0) {
-      if (RANK[message] !== undefined) base = message
-    } else {
-      const channel = message.slice(0, at).trim()
-      const level = message.slice(at + 1).trim()
-      if (channel !== "" && RANK[level] !== undefined) channels[channel] = level
+  constructor(text?: string) {
+    const channels: Record<string, string> = {}
+    let base = "warn"
+    for (const held of (text ?? "").split(",")) {
+      const word = held.trim()
+      if (word === "") continue
+      const at = word.indexOf("=")
+      if (at < 0 && RANK[word] !== undefined) base = word
+      else if (at >= 0) {
+        const channel = word.slice(0, at).trim()
+        const level = word.slice(at + 1).trim()
+        if (channel !== "" && RANK[level] !== undefined) channels[channel] = level
+      }
     }
-  }
-  return { base, channels }
-}
-
-export type Log = Readonly<{ [L in Level]: (message: string, data?: unknown) => void }>
-
-export type Sink = (line: string) => void
-
-/** The pure factory — tests inject their own sink and spec. */
-export const makeLog = (channel: string, spec: LogSpec, sink: Sink): Log => {
-  const floor = RANK[spec.channels[channel] ?? spec.base] ?? RANK["warn"] ?? 2
-  const say = (level: Level, message: string, data?: unknown): void => {
-    if ((RANK[level] ?? 4) < floor) return
-    const held = data === undefined ? "" : ` ${JSON.stringify(data)}`
-    sink(`${new Date().toISOString()} ${level} ${channel} ${message}${held}`)
-  }
-  return {
-    trace: (message, data) => say("trace", message, data),
-    info: (message, data) => say("info", message, data),
-    warn: (message, data) => say("warn", message, data),
-    fault: (message, data) => say("fault", message, data),
+    this.base = base
+    this.channels = Object.freeze(channels)
   }
 }
 
-const stderrSink: Sink = (line) => {
-  process.stderr.write(`${line}\n`)
-  const file = process.env["BERRY_LOG_FILE"]
-  if (file !== undefined && file !== "") {
-    try {
-      appendFileSync(file, `${line}\n`, "utf8")
-    } catch {
-      // the log never takes the system down
+export class StderrSink implements LogSink {
+  readonly #file: string | undefined
+
+  constructor(file?: string) {
+    this.#file = file
+  }
+
+  write(line: string): void {
+    process.stderr.write(`${line}\n`)
+    if (this.#file !== undefined && this.#file !== "") {
+      try {
+        appendFileSync(this.#file, `${line}\n`, "utf8")
+      } catch {
+        /* diagnostics never stop the machine */
+      }
     }
   }
 }
 
-/** The one endpoint for production code: channel in, env-configured log out. */
-export const logOf = (channel: string): Log => makeLog(channel, readLogSpec(process.env["LOG"]), stderrSink)
+export class Logger {
+  readonly #channel: string
+  readonly #floor: number
+  readonly #sink: LogSink
+
+  constructor(channel: string, config: LogConfig, sink: LogSink) {
+    this.#channel = channel
+    this.#floor = RANK[config.channels[channel] ?? config.base] ?? 2
+    this.#sink = sink
+  }
+
+  static silent(channel = "silent"): Logger {
+    return new Logger(channel, new LogConfig("off"), { write: () => undefined })
+  }
+
+  trace(message: string, data?: unknown): void { this.#write("trace", message, data) }
+  info(message: string, data?: unknown): void { this.#write("info", message, data) }
+  warn(message: string, data?: unknown): void { this.#write("warn", message, data) }
+  fault(message: string, data?: unknown): void { this.#write("fault", message, data) }
+
+  #write(level: Level, message: string, data?: unknown): void {
+    if ((RANK[level] ?? 4) < this.#floor) return
+    this.#sink.write(`${new Date().toISOString()} ${level} ${this.#channel} ${message}${data === undefined ? "" : ` ${JSON.stringify(data)}`}`)
+  }
+}

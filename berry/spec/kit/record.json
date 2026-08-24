@@ -1,0 +1,4 @@
+{
+  "address": "sha256:05c9ee3cf6b0319ac1a5e3ba12e327aea560f7a631e7cc8b39421488e579c396",
+  "canonical": "{\"body\":{\"content\":[{\"kind\":\"text\",\"text\":\"hello\"}],\"kind\":\"data\"},\"parents\":[],\"provenance\":\"world\"}"
+}

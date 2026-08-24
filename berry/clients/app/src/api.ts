@@ -1,13 +1,12 @@
-import type { BlobReceipt, SightPage, TracePage, WireDraft, WireFault } from "../../../server/wire.ts"
-import { recordsOfBundle } from "../../../server/wire.ts"
+import type { BlobReceipt, SightPage, TracePage, WireFault, WireMemoryEntry } from "../../../server/wire.ts"
 
 /** The client's side of the endpoint: plain JSON over fetch; every non-2xx is
  * the one fault envelope, rethrown as a Fault the UI can state with. */
 
 export type Fault = Readonly<{ code: string; hint?: string }>
 
-/** A payload reference as the client carries it — where the payload is
- * (a `sha256:…` address, or a `disk/…` path) and the name it wore. */
+/** A payload reference as the client carries it: its immutable descriptor
+ * address and the name it wore. */
 export type MediaRef = Readonly<{ block: string; name?: string }>
 
 /** A fault's one human line — the error message and the notification bar share it. */
@@ -37,12 +36,8 @@ export class Api {
     return `${this.base}/stream`
   }
 
-  /** The one URL for either notation of "where the payload is": a
-   * `sha256:…` address reads the pinned bytes (/blob — served immutable,
-   * an address is a checksum, so the browser may cache forever), a
-   * `disk/…` path reads the stored file as it is now (/file). */
-  payloadUrl = (ref: string): string =>
-    ref.startsWith("disk/") ? `${this.base}/file?path=${encodeURIComponent(ref)}` : `${this.base}/blob?descriptor=${encodeURIComponent(ref)}`
+  /** A descriptor address names pinned bytes, so the browser may cache them forever. */
+  payloadUrl = (ref: string): string => `${this.base}/blob?descriptor=${encodeURIComponent(ref)}`
 
   /** The envelope law, stated once: every non-2xx body is
    * { fault: { code, hint? } } — rethrown as a FaultError. */
@@ -67,25 +62,14 @@ export class Api {
     return this.call(process === undefined ? "/compile" : `/compile?process=${encodeURIComponent(process)}`) as Promise<SightPage>
   }
 
-  /** The operator's post: mail a note into a suspended context — the
-   * successor commits, one input names the act, delivery is the
-   * switch-in's. */
-  async post(to: string, input: string): Promise<void> {
-    await this.call("/post", { to, input })
-  }
-
-  /** The reach of one committed root — how the client reads stored trees
-   * (the model catalog) without a second endpoint: the bundle's record
-   * region, in tape order, the ROOT last. */
-  async closure(root: string): Promise<readonly WireDraft[]> {
-    const res = await fetch(`${this.base}/closure?root=${encodeURIComponent(root)}`)
-    if (!res.ok) await this.unwrap(res)
-    return recordsOfBundle(await res.text())
+  /** One immutable memory entry by its canonical address. */
+  memory(address: string): Promise<WireMemoryEntry> {
+    return this.call(`/memory?address=${encodeURIComponent(address)}`) as Promise<WireMemoryEntry>
   }
 
   /** The blob endpoint's write side: the browser streams the file's body —
    * the blob store streams, a video never stands whole in this process. The
-   * media type is the spiller's DECLARATION (the composer names it). */
+   * media type is the sender's stated value (the composer names it). */
   async upload(payload: Blob | ArrayBuffer, mediaType: string): Promise<BlobReceipt> {
     const res = await fetch(`${this.base}/blob`, { method: "POST", headers: { "content-type": mediaType }, body: payload })
     return (await this.unwrap(res)) as BlobReceipt
@@ -103,7 +87,4 @@ export class Api {
   async interrupt(): Promise<void> {
     await this.call("/interrupt", {})
   }
-
-  // closing the trace is the operator's ENDPOINT act (POST /close, e.g. by
-  // curl) — the chat carries no switch that ends a machine forever
 }

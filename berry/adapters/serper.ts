@@ -1,80 +1,37 @@
-import type { Json } from "../tape/hash.ts"
-import { isJsonRecord } from "../tape/hash.ts"
-import type { Handler, ToolDefinition } from "../processor/tools.ts"
-import { faultOf, messageOf, operandOf } from "../processor/tools.ts"
-import { logOf } from "../infra/log.ts"
+import type { Content } from "../memory/block.ts"
+import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
+import type { ToolDefinition } from "../processor/compile.ts"
+import type { Tool } from "../world/tool.ts"
 
-const log = logOf("wire")
-
-/**
- * The Serper adapter: web search as a user tool. Serper's documented
- * interface IS its REST endpoint — the handler reads the query tolerantly
- * (a bare string is the query), executes at the privileged layer (§4) and
- * returns the top results as one json part. Faults state at the point of
- * failure; the key is configured at composition, never read ambiently.
- */
-/** The tool's wire, resident with its handler — control rides the
- * code, never the partition (the workspace is content, writable by programs). */
-export const WEB_SEARCH_TOOL: ToolDefinition = {
-  "name": "web-search",
-  "description": "Search the web. Returns the top results as { results: [{ title, link, snippet }] }. Use it when the answer needs current or external facts.",
-  "parameters": {
-    "type": "object",
-    "properties": {
-      "query": {
-        "type": "string",
-        "description": "the search query"
-      }
-    },
-    "required": [
-      "query"
-    ]
+export class Search implements Tool {
+  readonly definition: ToolDefinition = {
+    name: "search",
+    description: "Search the public web.",
+    parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } }, required: ["query"], additionalProperties: false },
   }
-}
+  readonly #key: string
+  readonly #fetch: typeof globalThis.fetch
+  readonly #json = new CanonicalCodec()
 
-export const serperSearch = (deps: Readonly<{ key: string; budgetMs?: number; fetcher?: typeof globalThis.fetch }>): Handler => {
-  const fetcher = deps.fetcher ?? globalThis.fetch
-  const budgetMs = deps.budgetMs ?? 30_000
-  return async ({ args }) => {
-    const query = operandOf(args, "query")
-    if (query === undefined) {
-      return faultOf("search_query_missing", { expected: 'call web-search with { query: "…" }' })
-    }
-    const started = Date.now()
-    // bounded like every trap: a hung wire would wedge the step forever
-    let response: Response
-    let text: string
-    try {
-      response = await fetcher("https://google.serper.dev/search", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": deps.key },
-        body: JSON.stringify({ q: query }),
-        signal: AbortSignal.timeout(budgetMs),
-      })
-      text = await response.text()
-    } catch (error) {
-      log.fault("search_failed", { ms: Date.now() - started })
-      return faultOf("search_failed", {
-        observed: messageOf(error).slice(0, 200),
-        hint: "the search wire refused or outlived its budget; retry or rephrase",
-      })
-    }
-    if (!response.ok) {
-      log.fault("search_failed", { status: response.status, ms: Date.now() - started })
-      return faultOf("search_failed", { status: response.status, hint: "the search wire refused; retry or rephrase" })
-    }
-    let payload: Json
-    try {
-      payload = JSON.parse(text) as Json
-    } catch {
-      return faultOf("search_failed", { hint: "the search wire answered non-JSON" })
-    }
-    const organic = isJsonRecord(payload) ? payload["organic"] : undefined
-    const results = (Array.isArray(organic) ? organic : []).slice(0, 5).map((held) => {
-      const row = isJsonRecord(held) ? held : {}
-      return { title: row["title"] ?? null, link: row["link"] ?? null, snippet: row["snippet"] ?? null }
+  constructor(key: string, fetcher: typeof globalThis.fetch = globalThis.fetch) {
+    this.#key = key
+    this.#fetch = fetcher
+  }
+
+  async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
+    if (!this.#json.isRecord(args) || typeof args["query"] !== "string") throw new Error("search.query must be a string")
+    if (Object.keys(args).some((key) => !["query", "limit"].includes(key))) throw new Error("search has an unknown argument")
+    const limit = args["limit"] ?? 10
+    if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 20) throw new Error("search.limit must be between 1 and 20")
+    const response = await this.#fetch("https://google.serper.dev/search", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": this.#key },
+      body: JSON.stringify({ q: args["query"], num: limit }),
+      ...(signal === undefined ? {} : { signal }),
     })
-    log.info("search", { ms: Date.now() - started, results: results.length })
-    return { content: [{ kind: "json", value: { results } }] }
+    if (!response.ok) throw new Error(`search failed with HTTP ${response.status}`)
+    const result = await response.json() as Json
+    return [{ kind: "json", value: { ok: true, result } }]
   }
 }

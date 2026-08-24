@@ -1,0 +1,95 @@
+import { readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { FileRoot, FileStorage } from "../adapters/file-storage.ts"
+import { HostClock } from "../adapters/host-clock.ts"
+import { Computer } from "../adapters/computer.ts"
+import { ModelAssembler } from "../adapters/assemble.ts"
+import { Search } from "../adapters/serper.ts"
+import { Shell } from "../adapters/shell.ts"
+import { Web } from "../adapters/web-fetch.ts"
+import { Environment } from "../infra/env.ts"
+import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
+import { Machine } from "../machine.ts"
+import { Bundle } from "../memory/bundle.ts"
+import { Memory } from "../memory/memory.ts"
+import { ModelCatalog } from "../model/catalog.ts"
+import { ModelEvents } from "../model/model.ts"
+import { Clock } from "../world/clock.ts"
+import { World } from "../world/port.ts"
+import type { Tool } from "../world/tool.ts"
+import { Tools } from "../world/tool.ts"
+import { Image } from "./image.ts"
+
+const ROOT = join(import.meta.dirname, "..")
+
+/** The one authority that turns host configuration into a running World. */
+export class Composition {
+  readonly environment: Environment
+  readonly logger: Logger
+  readonly events: ModelEvents
+  readonly modelName: string
+  readonly world: World
+
+  constructor(values: Readonly<Record<string, string | undefined>>) {
+    this.environment = new Environment(values)
+    this.environment.load(join(ROOT, "..", ".env"))
+    this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
+    this.events = new ModelEvents()
+    this.modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
+
+    const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
+    const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(ROOT, "workspace"))
+    const memory = new Memory(new FileStorage(join(directory, "memory")))
+    const model = new ModelAssembler({
+      catalog: ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml")),
+      environment: this.environment.snapshot(),
+      listener: (event) => this.events.emit(event),
+      memory,
+    }).model(this.modelName)
+    const tools: Tool[] = [
+      new Clock(new HostClock()),
+      new Web({
+        memory,
+        timeoutMs: this.integer("BERRY_HTTP_MS", 30_000),
+        inlineBytes: this.integer("BERRY_INLINE_LIMIT", 65_536),
+        maxBytes: this.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
+      }),
+    ]
+    const searchKey = this.environment.get("SERPER_API_KEY")
+    if (searchKey !== undefined && searchKey !== "") tools.push(new Search(searchKey))
+    if (this.environment.get("BERRY_SHELL") === "1") tools.push(new Shell(new Computer({
+      root: workspace,
+      hidden: [directory],
+      isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
+      environment: {
+        PATH: this.environment.get("PATH"),
+        LANG: this.environment.get("LANG"),
+        LC_ALL: this.environment.get("LC_ALL"),
+      },
+    })))
+
+    const root = new FileRoot(directory)
+    const machine = new Machine({ memory, model, modelName: this.modelName, tools: new Tools(tools), root })
+    if (root.read() === undefined) {
+      const bundlePath = this.environment.get("BERRY_BUNDLE")
+      const bundle = bundlePath === undefined || bundlePath === ""
+        ? Image.fromDirectory(join(ROOT, "seed"))
+        : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
+      machine.start(bundle)
+    } else {
+      machine.start()
+    }
+    this.world = new World(machine, {
+      maxSteps: this.integer("BERRY_BUDGET", 64),
+      fault: (error) => this.logger.fault("run_failed", { hint: error instanceof Error ? error.message : String(error) }),
+    })
+  }
+
+  integer(name: string, fallback: number): number {
+    const raw = this.environment.get(name)
+    if (raw === undefined || raw === "") return fallback
+    const value = Number(raw)
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
+    return value
+  }
+}

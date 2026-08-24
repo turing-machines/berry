@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { isJsonRecord } from "../tape/hash.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
+
+const json = new CanonicalCodec()
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -33,7 +35,7 @@ export type ModelEntry = Readonly<{
   emits: readonly string[]
   maxOutput?: number
   temperature?: number
-  /** the model's context window in tokens — the compile's W is set below it (processor/limits.ts limitsOf) */
+  /** The model's context window in tokens; composition may derive compiler policy from it. */
   context?: number
   /** THE UPSTREAM IS NAMED: a router (the openrouter protocol) serves one wire id from several hosts whose serving
    * stacks differ — measured on minimax/minimax-m3: one host's tool-call parser dropped a third of the model's calls
@@ -42,7 +44,7 @@ export type ModelEntry = Readonly<{
   upstream?: readonly string[]
 }>
 
-export type Catalog = Readonly<{
+type CatalogData = Readonly<{
   providers: ReadonlyMap<string, Provider>
   models: ReadonlyMap<string, ModelEntry>
 }>
@@ -64,16 +66,16 @@ const wordsOr = (path: string, value: unknown, expected: string): readonly strin
 }
 const modalitiesOr = (path: string, value: unknown): readonly string[] | undefined => wordsOr(path, value, "a non-empty list of modality words (text, image, …)")
 
-export const parseCatalog = (text: string): Catalog => {
+const parseCatalog = (text: string): CatalogData => {
   const root: unknown = parse(text)
-  if (!isJsonRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
+  if (!json.isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
   const doc = root as { [key: string]: unknown }
 
   const providers = new Map<string, Provider>()
   const rawProviders = doc["providers"]
-  if (!isJsonRecord(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
+  if (!json.isRecord(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
   for (const [name, raw] of Object.entries(rawProviders as { [key: string]: unknown })) {
-    if (!isJsonRecord(raw)) refuse(`providers.${name}`, "a mapping")
+    if (!json.isRecord(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
     if (protocol !== "openai" && protocol !== "openrouter") {
@@ -97,9 +99,9 @@ export const parseCatalog = (text: string): Catalog => {
 
   const models = new Map<string, ModelEntry>()
   const rawModels = doc["models"]
-  if (!isJsonRecord(rawModels)) refuse("models", "a mapping of catalog name to model entry")
+  if (!json.isRecord(rawModels)) refuse("models", "a mapping of catalog name to model entry")
   for (const [name, raw] of Object.entries(rawModels as { [key: string]: unknown })) {
-    if (!isJsonRecord(raw)) refuse(`models.${name}`, "a mapping")
+    if (!json.isRecord(raw)) refuse(`models.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const providerName = held["provider"]
     if (typeof providerName !== "string") refuse(`models.${name}.provider`, "the name of a listed provider")
@@ -133,4 +135,20 @@ export const parseCatalog = (text: string): Catalog => {
   return { providers, models }
 }
 
-export const readCatalog = (path: string): Catalog => parseCatalog(readFileSync(path, "utf8"))
+export class ModelCatalog {
+  readonly providers: ReadonlyMap<string, Provider>
+  readonly models: ReadonlyMap<string, ModelEntry>
+
+  private constructor(data: CatalogData) {
+    this.providers = data.providers
+    this.models = data.models
+  }
+
+  static fromText(text: string): ModelCatalog {
+    return new ModelCatalog(parseCatalog(text))
+  }
+
+  static fromFile(path: string): ModelCatalog {
+    return ModelCatalog.fromText(readFileSync(path, "utf8"))
+  }
+}

@@ -3,9 +3,7 @@ import { useMemo } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
-import { spell } from "./address.ts"
-import { FramePane } from "./frame-pane.tsx"
-import { RecordPane } from "./record-pane.tsx"
+import { ChatPane } from "./chat-pane.tsx"
 import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import type { MachineHandle } from "./use-machine.ts"
@@ -30,7 +28,7 @@ export const AuxDock = ({
   onSight,
   onFrame,
   onMedia,
-  onOpenRecord,
+  onOpenMemory,
   canBack,
   canForward,
   onBack,
@@ -49,8 +47,8 @@ export const AuxDock = ({
   onFrame?: (key: string, label: string) => void
   /** media out of a thread: different content takes the slot */
   onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
-  /** Open an address target in the record pane. */
-  onOpenRecord?: (address: string) => void
+  /** Open an address target on the routed memory screen. */
+  onOpenMemory?: (address: string) => void
   /** the browser's two moves over the dock's pages (ui-state: the history) */
   canBack?: boolean
   canForward?: boolean
@@ -78,11 +76,9 @@ export const AuxDock = ({
           <Text style={styles.title} numberOfLines={1}>
             {content.kind === "sight" || content.kind === "frame"
               ? content.label
-              : content.kind === "record"
-                ? spell(content.address)
-                : entry === undefined
-                  ? "state"
-                  : entry.name}
+              : entry === undefined
+                ? "state"
+                : entry.name}
           </Text>
           {content.kind === "sight" ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -91,10 +87,6 @@ export const AuxDock = ({
           ) : content.kind === "frame" ? (
             <Text style={styles.meta} numberOfLines={1}>
               frame — its stretch of the lineage
-            </Text>
-          ) : content.kind === "record" ? (
-            <Text style={styles.meta} numberOfLines={1}>
-              record — address target
             </Text>
           ) : entry !== undefined ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -109,11 +101,15 @@ export const AuxDock = ({
       {content.kind === "sight" ? (
         <SightPanel machine={machine} {...(content.process === undefined ? {} : { process: content.process })} />
       ) : content.kind === "frame" ? (
-        <FramePane machine={machine} frame={content.key} onFrame={onFrame ?? (() => undefined)} onOpen={onMedia ?? (() => undefined)} onOpenRecord={onOpenRecord ?? (() => undefined)} />
-      ) : content.kind === "record" ? (
-        <RecordPane machine={machine} address={content.address} onOpenRecord={onOpenRecord ?? (() => undefined)} />
+        <ChatPane
+          machine={machine}
+          frame={content.key}
+          onFrame={onFrame ?? (() => undefined)}
+          onDock={onMedia ?? (() => undefined)}
+          onOpenMemory={onOpenMemory ?? (() => undefined)}
+        />
       ) : entry === undefined ? (
-        <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} />
+        <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} {...(onOpenMemory === undefined ? {} : { onOpenMemory })} />
       ) : (
         <View style={styles.body} pointerEvents="box-none">
           <MediaSurface entry={entry} tone="panel" />

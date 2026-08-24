@@ -1,11 +1,13 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { TracePage, WireBlock } from "../server/wire.ts"
-import { pump } from "../clients/app/src/notifications.ts"
+import { RefreshPump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
 import { activityLabel, activityOf, transientOf } from "../clients/app/src/activity.ts"
 import { backPane, DEFAULT_UI_STATE, forwardPane, readUiState, withPane, withoutPane, writeUiState } from "../clients/app/src/ui-state.ts"
 import { piecesOf, spell } from "../clients/app/src/address.ts"
+import { MemorySelection } from "../clients/app/src/memory-entry.ts"
+import { GlassRoute } from "../clients/app/src/route.ts"
 
 /**
  * The client's pure folds, pinned from outside the client: the pump —
@@ -19,25 +21,25 @@ const settle = (): Promise<void> => new Promise((wake) => setTimeout(wake, 0))
 test("the pump is level-triggered — a burst coalesces into one trailing read, and no wake is lost", async () => {
   let reads = 0
   let release: (() => void) | undefined
-  const refresh = pump(async () => {
+  const refresh = new RefreshPump(async () => {
     reads += 1
     await new Promise<void>((wake) => {
       release = wake
     })
   })
-  refresh() // the first read begins and holds
+  refresh.wake() // the first read begins and holds
   await settle()
   assert.equal(reads, 1)
-  refresh()
-  refresh()
-  refresh() // a burst lands while the read is in flight
+  refresh.wake()
+  refresh.wake()
+  refresh.wake() // a burst lands while the read is in flight
   release?.() // the read settles — the level re-runs it exactly once
   await settle()
   assert.equal(reads, 2)
   release?.() // the trailing read settles clean: the pump goes quiet
   await settle()
   assert.equal(reads, 2)
-  refresh() // a later wake starts fresh
+  refresh.wake() // a later wake starts fresh
   await settle()
   assert.equal(reads, 3)
 })
@@ -59,7 +61,7 @@ const pageOf = (trace: readonly WireBlock[], queue: readonly string[] = [], fram
 const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
-test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is the frame pane's; an input appended inside the child's run belongs to the child", () => {
+test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
 const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", input: "the task" } } }, tag: "g", base: "g" } }
   const childOut = { id: "c1", parents: ["call1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { text: "x" } } }, tag: "g", base: "call1", frame: "call1" } }
@@ -86,7 +88,7 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
   const handle = document[1]
   assert.ok(handle?.kind === "chip" && handle.enter?.key === "call1" && handle.busy === true)
   assert.equal(handle.label, `call #${DECL.slice(7, 19)} · 4 records · current`)
-  assert.deepEqual(collapsedFeed(feed, "call1", running.frames, running.busy).map((item) => item.kind), ["bubble", "card", "bubble", "bubble"]) // the frame pane's own thread
+  assert.deepEqual(collapsedFeed(feed, "call1", running.frames, running.busy).map((item) => item.kind), ["bubble", "card", "bubble", "bubble"]) // the frame's own chat projection
   // after the return: the resume lands on the call card, the child is returned, the top speaks again
   const done = pageOf([top, childOut, childResult, aside, childEnd, resume, after], [], [{ state: "current" }, { frame: "call1", system: DECL, state: "returned" }])
   const later = buildFeed(done)
@@ -98,20 +100,20 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
   assert.equal((folded[1] as { busy?: boolean }).busy, undefined)
 })
 
-test("a stale address-column echo is removed from an existing record instead of becoming a dead link", () => {
+test("the glass renders committed words verbatim and never extracts an address envelope from content", () => {
   const items = buildFeed(
     pageOf([
       {
         id: "out1",
         parents: [],
         provenance: "model",
-        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "[01aae2c46667]I have everything I need" }] } },
+        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "[01aae2c46667]I have everything I need" }] }, tag: "g", base: "g" },
       },
     ]),
   )
   assert.equal(items.length, 1)
   assert.ok(items[0]?.kind === "bubble")
-  assert.deepEqual(items[0].segments, [{ kind: "text", text: "I have everything I need" }])
+  assert.deepEqual(items[0].segments, [{ kind: "text", text: "[01aae2c46667]I have everything I need" }])
 })
 
 test("bracketed text without a typed target remains text", () => {
@@ -121,7 +123,7 @@ test("bracketed text without a typed target remains text", () => {
         id: "out1",
         parents: [],
         provenance: "model",
-        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }] } },
+        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }] }, tag: "g", base: "g" },
       },
     ]),
   )
@@ -129,12 +131,42 @@ test("bracketed text without a typed target remains text", () => {
   assert.deepEqual(items[0].segments, [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }])
 })
 
-test("persisted record panes require a canonical full address", () => {
-  const short = readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address: "01aae2c46667" } }))
-  assert.equal(short.pane, null)
+test("/memory is a first-class route and stale record-pane state has no representation", () => {
   const address = `sha256:${"a".repeat(64)}`
-  const full = readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address } }))
-  assert.deepEqual(full.pane, { kind: "record", address })
+  const memory = GlassRoute.memory(address)
+  assert.equal(memory.href, `/memory?address=${encodeURIComponent(address)}`)
+  assert.deepEqual(GlassRoute.parse("/memory", `?address=${encodeURIComponent(address)}`), memory)
+  assert.equal(memory.canonicalAddress, address)
+  assert.equal(GlassRoute.parse("/memory", "?address=short").canonicalAddress, undefined)
+  assert.equal(GlassRoute.parse("/").kind, "chat")
+  assert.equal(readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address } })).pane, null)
+})
+
+test("the memory view verifies one addressed entry, resolves only visible unique prefixes, and derives typed edges", () => {
+  const parent = `sha256:ab12cd34${"1".repeat(56)}`
+  const sibling = `sha256:ab12cd34${"2".repeat(56)}`
+  const root = `sha256:${"f".repeat(64)}`
+  const last: WireBlock = {
+    id: root,
+    parents: [parent, sibling],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "block", block: sibling }] }, tag: parent, base: parent },
+  }
+  const selection = new MemorySelection(root, { kind: "block", block: last, size: 123 })
+  const visible = [root, parent, sibling]
+  assert.deepEqual(selection.resolve(root, visible), { address: root })
+  assert.deepEqual(selection.resolve("#ab12cd341", visible), { address: parent })
+  assert.deepEqual(selection.resolve("#ab12cd34", visible), { fault: "address_ambiguous" })
+  assert.deepEqual(selection.resolve("#01234567", visible), { fault: "address_unknown" })
+  assert.deepEqual(MemorySelection.edges(last), [
+    { role: "tag", address: parent },
+    { role: "base", address: parent },
+    { role: "content", address: sibling },
+  ])
+  const leaf = `sha256:${"e".repeat(64)}`
+  const selectedLeaf = new MemorySelection(leaf, { kind: "leaf", address: leaf, size: 3 })
+  assert.equal(selectedLeaf.block, undefined)
+  assert.throws(() => new MemorySelection(root, { kind: "leaf", address: leaf, size: 3 }), /memory_address_mismatch/)
 })
 
 test("a typed block reference matching an inline address is not rendered twice", () => {
@@ -151,6 +183,8 @@ test("a typed block reference matching an inline address is not rendered twice",
             stop: "halt",
             content: [{ kind: "text", text: "evidence [AB12CD34EF56]" }, { kind: "block", block: target }],
           },
+          tag: "g",
+          base: "g",
         },
       },
     ]),
@@ -174,6 +208,8 @@ test("an ambiguous bracketed prefix remains text — and an output's edges draw 
         body: {
           kind: "output",
           completion: { stop: "halt", content: [{ kind: "text", text: "evidence [ab12cd34]" }, { kind: "block", block: one }, { kind: "block", block: two }] },
+          tag: "g",
+          base: "g",
         },
       },
     ]),
@@ -185,8 +221,8 @@ test("an ambiguous bracketed prefix remains text — and an output's edges draw 
 test("a result with no card to land on is a card of its own — the trap-record's error as the title, its words as the body, tone bad; a trap output that kept its call gets the call's card and the trap-record lands on it", () => {
   const nothingAsked = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "on to q4" }] } } },
-      { id: "res1", parents: ["out1"], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "json", value: { error: "parse_failure" } }, { kind: "text", text: "parse_failure: an empty turn" }] } },
+      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "on to q4" }] }, tag: "g", base: "g" } },
+      { id: "res1", parents: ["out1"], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "json", value: { error: "parse_failure" } }, { kind: "text", text: "parse_failure: an empty turn" }], tag: "g" } },
     ]),
   )
   assert.deepEqual(nothingAsked.map((item) => item.kind), ["bubble", "card"])
@@ -194,8 +230,8 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: "#5ebd40dc7de5" } } } } },
-      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { error: "address_not_found" } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }] } },
+      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: "#5ebd40dc7de5" } } }, tag: "g", base: "g" } },
+      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { error: "address_not_found" } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }], tag: "g" } },
     ]),
   )
   assert.deepEqual(refusedCall.map((item) => item.kind), ["bubble", "card"])
@@ -207,8 +243,8 @@ test("a pair's block part writes its address on the card — the name the machin
   const stored = `sha256:${"b".repeat(64)}`
   const items = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { text: "a note" } } } } },
-      { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }] } },
+      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { text: "a note" } } }, tag: "g", base: "g" } },
+      { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }], tag: "g" } },
     ]),
   )
   const card = items[0]
@@ -267,9 +303,9 @@ test("the glass's one address reader: every notation the model writes — the ha
 })
 
 test("the dock walks its pages like a browser: opening pushes the standing page behind, back and forward step through them, the same page again is no move, a new page after a step back drops the pages ahead, the fold drops the history, and the arrangement round-trips through the store", () => {
-  const a = { kind: "record" as const, address: `sha256:${"1".repeat(64)}` }
-  const b = { kind: "record" as const, address: `sha256:${"2".repeat(64)}` }
-  const c = { kind: "record" as const, address: `sha256:${"3".repeat(64)}` }
+  const a = { kind: "sight" as const, process: `sha256:${"1".repeat(64)}`, label: "first sight" }
+  const b = { kind: "sight" as const, process: `sha256:${"2".repeat(64)}`, label: "second sight" }
+  const c = { kind: "frame" as const, key: `sha256:${"3".repeat(64)}`, label: "a frame" }
   let state = withPane(DEFAULT_UI_STATE, { kind: "state" })
   assert.deepEqual(state.history, { back: [], forward: [] }) // the slot was empty: nothing behind
   state = withPane(state, a)

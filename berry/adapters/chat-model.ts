@@ -1,16 +1,14 @@
 import OpenAI from "openai"
-import type { Json } from "../tape/hash.ts"
-import type { Completion } from "../tape/block.ts"
+import type { Json } from "../memory/codec.ts"
+import type { Completion } from "../memory/block.ts"
+import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/compile.ts"
-import { ProcessorException } from "../processor/exceptions.ts"
+import { ProcessorFault } from "../processor/processor.ts"
 import type { Model, Listener } from "../model/model.ts"
 import type { Protocol } from "../model/catalog.ts"
-import { logOf } from "../infra/log.ts"
-import { carrierOf, foldStream, readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
-import type { BlockReader } from "../tape/closure.ts"
-import type { BlobStore } from "../tape/blob-store.ts"
+import { Logger } from "../infra/log.ts"
+import { ChatWire } from "./chat-wire.ts"
 
-const log = logOf("wire")
 
 /**
  * The chat-dialect model: ONE adapter for every provider speaking the
@@ -69,15 +67,18 @@ export type ChatModelOptions = Readonly<{
   /** The modalities the model reads (the catalog's `reads`; text is the floor) and the memory its adapter reads payloads
    * off by name — the carrier of the window's payload blocks; without a memory nothing but words rides. */
   reads?: readonly string[]
-  memory?: Readonly<{ read: BlockReader; leaves: Pick<BlobStore, "read" | "has"> }>
+  memory?: Memory
+  log?: Logger
 }>
 
 export class ChatModel implements Model {
   private readonly options: ChatModelOptions
   private readonly client: OpenAI
+  private readonly log: Logger
 
   constructor(options: ChatModelOptions) {
     this.options = options
+    this.log = options.log ?? Logger.silent("wire")
     const baseUrl = options.baseUrl ?? DIALECTS[options.protocol].baseUrl
     this.client = new OpenAI({
       apiKey: options.key,
@@ -97,10 +98,10 @@ export class ChatModel implements Model {
   async complete(context: Context, signal?: AbortSignal): Promise<Completion> {
     const options = this.options
     const dialect = DIALECTS[options.protocol]
-    const tools = wireTools(context.tools)
+    const tools = ChatWire.tools(context.tools)
     const request: { [key: string]: unknown } = {
       model: options.wire,
-      messages: wireMessages(context, options.memory === undefined ? undefined : carrierOf(options.reads ?? ["text"], options.memory)),
+      messages: ChatWire.messages(context, options.memory === undefined ? undefined : ChatWire.carrier(options.reads ?? ["text"], options.memory)),
       stream: true,
       stream_options: { include_usage: true }, // the provider's final word on usage rides the last chunk
       ...(tools.length === 0 ? {} : { tools }),
@@ -112,22 +113,22 @@ export class ChatModel implements Model {
     options.listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
     try {
       const chunks = (await this.client.chat.completions.create(request as never, signal === undefined ? undefined : { signal })) as unknown as AsyncIterable<Json>
-      const { payload, unconsumed } = await foldStream(chunks, options.listener)
+      const { payload, unconsumed } = await ChatWire.fold(chunks, options.listener)
       options.listener?.({ kind: "done" })
-      if (Object.keys(unconsumed).length > 0) log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
+      if (Object.keys(unconsumed).length > 0) this.log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
       const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage
-      log.info("complete", {
+      this.log.info("complete", {
         vendor: options.protocol,
         model: options.wire,
         ms: Date.now() - started,
         ...(usage === undefined ? {} : { prompt: usage.prompt_tokens, completion: usage.completion_tokens }),
       })
-      return readCompletion(payload)
+      return ChatWire.completion(payload)
     } catch (error) {
       options.listener?.({ kind: "abort" })
-      log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
+      this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
       const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
-      if (OVERFLOW_SIGNS.test(written)) throw new ProcessorException("context_overflow", written) // typed at the vendor boundary
+      if (OVERFLOW_SIGNS.test(written)) throw new ProcessorFault("context_overflow", written) // typed at the vendor boundary
       throw new Error(written)
     }
   }

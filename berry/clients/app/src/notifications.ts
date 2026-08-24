@@ -1,77 +1,84 @@
 import type { Notification } from "../../../server/wire.ts"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 
-/**
- * The notification wire: one WebSocket per server, auto-reconnect, and a silence
- * watchdog — a wire past HEARTBEAT_TIMEOUT_MS without even a heartbeat is torn and
- * reopened. Notifications carry no data; the reader re-reads its endpoints.
- */
-export const connectNotifications = (
-  url: string,
-  onNotification: (notification: Notification) => void,
-  onLive: (live: boolean) => void,
-): (() => void) => {
-  let socket: WebSocket | undefined
-  let quiet: ReturnType<typeof setTimeout> | undefined
-  let retry: ReturnType<typeof setTimeout> | undefined
-  let disposed = false
+/** One reconnecting notification connection with a bounded silence wait. */
+export class NotificationConnection {
+  readonly #url: string
+  readonly #notification: (notification: Notification) => void
+  readonly #live: (live: boolean) => void
+  #socket: WebSocket | undefined
+  #quiet: ReturnType<typeof setTimeout> | undefined
+  #retry: ReturnType<typeof setTimeout> | undefined
+  #disposed = false
 
-  const rewind = (): void => {
-    if (quiet !== undefined) clearTimeout(quiet)
-    quiet = setTimeout(() => socket?.close(), HEARTBEAT_TIMEOUT_MS)
+  constructor(url: string, notification: (notification: Notification) => void, live: (live: boolean) => void) {
+    this.#url = url
+    this.#notification = notification
+    this.#live = live
   }
 
-  const open = (): void => {
-    if (disposed) return
-    socket = new WebSocket(url)
+  open(): void {
+    if (this.#disposed) return
+    const socket = new WebSocket(this.#url)
+    this.#socket = socket
     socket.onopen = () => {
-      onLive(true)
-      rewind()
+      this.#live(true)
+      this.#rewind()
     }
     socket.onmessage = (event) => {
-      rewind()
+      this.#rewind()
       try {
-        onNotification(JSON.parse(String(event.data)) as Notification)
+        this.#notification(JSON.parse(String(event.data)) as Notification)
       } catch {
-        // a torn frame states nothing; the next re-read heals
+        /* a torn frame states nothing; the next read heals */
       }
     }
     socket.onclose = () => {
-      onLive(false)
-      if (quiet !== undefined) clearTimeout(quiet)
-      if (!disposed) retry = setTimeout(open, 1500)
+      this.#live(false)
+      if (this.#quiet !== undefined) clearTimeout(this.#quiet)
+      if (!this.#disposed) this.#retry = setTimeout(() => this.open(), 1500)
     }
-    socket.onerror = () => socket?.close()
+    socket.onerror = () => socket.close()
   }
 
-  open()
-  return () => {
-    disposed = true
-    if (quiet !== undefined) clearTimeout(quiet)
-    if (retry !== undefined) clearTimeout(retry)
-    socket?.close()
+  dispose(): void {
+    this.#disposed = true
+    if (this.#quiet !== undefined) clearTimeout(this.#quiet)
+    if (this.#retry !== undefined) clearTimeout(this.#retry)
+    this.#socket?.close()
+  }
+
+  #rewind(): void {
+    if (this.#quiet !== undefined) clearTimeout(this.#quiet)
+    this.#quiet = setTimeout(() => this.#socket?.close(), HEARTBEAT_TIMEOUT_MS)
   }
 }
 
-/** A level-triggered read pump: marking dirty during a read re-runs it, so
- * an in-flight read can never swallow a later invalidation. */
-export const pump = (read: () => Promise<void>): (() => void) => {
-  let dirty = false
-  let running = false
-  const run = async (): Promise<void> => {
-    running = true
-    do {
-      dirty = false
-      try {
-        await read()
-      } catch {
-        // the endpoint will state on the next explicit act; a pump stays quiet
-      }
-    } while (dirty)
-    running = false
+/** A level-triggered reader: a wake during a read cannot be lost. */
+export class RefreshPump {
+  readonly #read: () => Promise<void>
+  #dirty = false
+  #running = false
+
+  constructor(read: () => Promise<void>) {
+    this.#read = read
   }
-  return () => {
-    dirty = true
-    if (!running) void run()
+
+  wake(): void {
+    this.#dirty = true
+    if (!this.#running) void this.#run()
+  }
+
+  async #run(): Promise<void> {
+    this.#running = true
+    do {
+      this.#dirty = false
+      try {
+        await this.#read()
+      } catch {
+        /* the endpoint will state on the next explicit act */
+      }
+    } while (this.#dirty)
+    this.#running = false
   }
 }

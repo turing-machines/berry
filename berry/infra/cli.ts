@@ -1,22 +1,25 @@
-/**
- * The shell roads' shared scaffold, stated once: the argv flag reader
- * and the diagnostic exit — every repo-root script (closure, the console)
- * reads its flags and refuses through here.
- */
+export class CommandLine {
+  readonly #args: readonly string[]
 
-export const die = (diagnostic: string): never => {
-  console.error(diagnostic)
-  process.exit(2)
-}
-
-/** Every value of a repeatable flag, in argv order. */
-export const flagsOf = (args: readonly string[], name: string): readonly string[] => {
-  const out: string[] = []
-  for (let at = 0; at < args.length; at++) {
-    const held = args[at + 1]
-    if (args[at] === name && held !== undefined) out.push(held)
+  constructor(args: readonly string[]) {
+    this.#args = args
   }
-  return out
-}
 
-export const flagOf = (args: readonly string[], name: string): string | undefined => flagsOf(args, name)[0]
+  values(name: string): readonly string[] {
+    const out: string[] = []
+    for (let at = 0; at < this.#args.length; at += 1) {
+      const value = this.#args[at + 1]
+      if (this.#args[at] === name && value !== undefined) out.push(value)
+    }
+    return out
+  }
+
+  value(name: string): string | undefined {
+    return this.values(name)[0]
+  }
+
+  fail(diagnostic: string): never {
+    console.error(diagnostic)
+    process.exit(2)
+  }
+}

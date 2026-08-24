@@ -1,75 +1,64 @@
-/**
- * THE ONE COALESCED TEXT STORE for the client's local memory (ui-state,
- * drafts): a guarded localStorage — a platform without it keeps the
- * session only, same reader, same writer — plus a debounced writer, so
- * a drag or a keystroke burst emitting dozens of states costs one
- * write. The mechanism was once rendered twice and the two delays had
- * already drifted apart; the pace lives here, once.
- */
+const SAVE_DELAY_MS = 300
 
-type TextStore = Readonly<{ read: () => string | null; write: (text: string) => void }>
+class TextStorage {
+  readonly #key: string
+  #memory: string | null = null
 
-const textStore = (key: string): TextStore => {
-  const scope = globalThis as { localStorage?: { getItem: (key: string) => string | null; setItem: (key: string, value: string) => void } }
-  const local = scope.localStorage
-  if (local !== undefined) {
-    return {
-      read: () => {
-        try {
-          return local.getItem(key)
-        } catch {
-          return null
-        }
-      },
-      write: (text) => {
-        try {
-          local.setItem(key, text)
-        } catch {
-          // a full or forbidden storage loses persistence, never the surface
-        }
-      },
+  constructor(key: string) {
+    this.#key = key
+  }
+
+  read(): string | null {
+    const local = (globalThis as { localStorage?: Storage }).localStorage
+    if (local === undefined) return this.#memory
+    try {
+      return local.getItem(this.#key)
+    } catch {
+      return this.#memory
     }
   }
-  let held: string | null = null
-  return {
-    read: () => held,
-    write: (text) => {
-      held = text
-    },
+
+  write(text: string): void {
+    this.#memory = text
+    const local = (globalThis as { localStorage?: Storage }).localStorage
+    if (local === undefined) return
+    try {
+      local.setItem(this.#key, text)
+    } catch {
+      /* forbidden persistence loses durability, never current state */
+    }
   }
 }
 
-/** One settle covers a keystroke burst and a drag alike. */
-const SAVE_DELAY_MS = 300
+/** One owned, coalesced client-local value. */
+export class CoalescedStore<T> {
+  readonly #storage: TextStorage
+  readonly #decode: (text: string | null) => T
+  readonly #encode: (value: T) => string
+  #pending: ReturnType<typeof setTimeout> | undefined
+  #latest: T | undefined
 
-export type CoalescedStore<T> = Readonly<{
-  /** The current value: the latest unsaved save, else the decoded storage. */
-  held: () => T
-  /** Replace the current value; ONE write commits after the settle. */
-  save: (value: T) => void
-  /** Replace the current value and write NOW — for a bind that must
-   * not lose a race to a reload. */
-  flush: (value: T) => void
-}>
+  constructor(key: string, decode: (text: string | null) => T, encode: (value: T) => string) {
+    this.#storage = new TextStorage(key)
+    this.#decode = decode
+    this.#encode = encode
+  }
 
-export const coalescedStore = <T>(key: string, decode: (text: string | null) => T, encode: (value: T) => string): CoalescedStore<T> => {
-  const store = textStore(key)
-  let pending: ReturnType<typeof setTimeout> | undefined
-  let latest: T | undefined
-  const held = (): T => latest ?? decode(store.read())
-  return {
-    held,
-    save: (value) => {
-      latest = value
-      if (pending !== undefined) return
-      pending = setTimeout(() => {
-        pending = undefined
-        if (latest !== undefined) store.write(encode(latest))
-      }, SAVE_DELAY_MS)
-    },
-    flush: (value) => {
-      latest = value
-      store.write(encode(value))
-    },
+  held(): T {
+    return this.#latest ?? this.#decode(this.#storage.read())
+  }
+
+  save(value: T): void {
+    this.#latest = value
+    if (this.#pending !== undefined) return
+    this.#pending = setTimeout(() => {
+      this.#pending = undefined
+      if (this.#latest !== undefined) this.#storage.write(this.#encode(this.#latest))
+    }, SAVE_DELAY_MS)
+  }
+
+  flush(value: T): void {
+    this.#latest = value
+    this.#storage.write(this.#encode(value))
   }
 }
