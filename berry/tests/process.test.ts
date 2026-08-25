@@ -117,7 +117,7 @@ test("only a durably suspended session revives, stays quiet, and continues its e
   const process = `process:${output.digest}:0`
   const result = memory.append(BlockDraft.result(output, tag, [{ kind: "json", value: { ok: true, process, state: "running", launch: { kind: "command", command: "fixture" } } }]))
   const suspended = memory.append(BlockDraft.input([{ kind: "json", value: { process, sequence: 7, event: "suspended" } }], tag, result, "process"))
-  const blocks = [output, result, suspended].map((address) => memory.read(address)).filter((block) => block !== undefined)
+  const blocks = [output, result, suspended].map((address) => memory.get(address)).filter((block) => block !== undefined)
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))

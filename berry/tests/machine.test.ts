@@ -156,7 +156,7 @@ test("a new machine needs neither a Bundle nor system.md", () => {
   const machine = new Machine({ memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   machine.start()
   const emptyContext = machine.context()
-  assert.deepEqual(memory.read(emptyContext.system.address)?.content, [])
+  assert.deepEqual(memory.get(emptyContext.system.address)?.content, [])
 
   const source = Memory.volatile()
   const note = source.append(BlockDraft.data([{ kind: "text", text: "note" }], "world"))
@@ -165,7 +165,7 @@ test("a new machine needs neither a Bundle nor system.md", () => {
   const seeded = new Machine({ memory: seededMemory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   seeded.start(Bundle.capture(source, [namespace]))
   const seededContext = seeded.context()
-  assert.deepEqual(seededMemory.read(seededContext.system.address)?.content, [])
+  assert.deepEqual(seededMemory.get(seededContext.system.address)?.content, [])
   assert.match(seededContext.system.text, /note\.md/)
 })
 
@@ -184,19 +184,19 @@ test("start installs one Bundle and records the first system and input in one li
   const model = new ScriptedModel([ScriptedModel.say("answer")])
   const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
   const namespace = NamespaceFixture.create(Memory.volatile(), "first system")
-  assert.equal(memory.has(namespace.namespace), false)
-  assert.equal(memory.has(namespace.system), false)
+  assert.equal(memory.contains(namespace.namespace), false)
+  assert.equal(memory.contains(namespace.system), false)
   const registers = machine.start(namespace.bundle())
   const input = machine.input([{ kind: "text", text: "question" }])
   assert.notEqual(registers.tag.value, namespace.system.value)
   assert.notEqual(registers.tag.value, namespace.namespace.value)
-  assert.equal(memory.has(namespace.namespace), true)
-  assert.equal(memory.read(namespace.system)?.content[0]?.kind, "text")
-  const tag = memory.read(registers.tag)
+  assert.equal(memory.contains(namespace.namespace), true)
+  assert.equal(memory.get(namespace.system)?.content[0]?.kind, "text")
+  const tag = memory.get(registers.tag)
   const configuration = tag?.body.kind === "data" ? tag.body.content.find((part) => part.kind === "json") : undefined
   assert.ok(configuration?.kind === "json" && typeof configuration.value === "object" && configuration.value !== null && !Array.isArray(configuration.value))
   assert.deepEqual(Object.keys(configuration.value).sort(), ["model", "namespace", "system", "tools"])
-  assert.equal(memory.read(input)?.body.kind, "input")
+  assert.equal(memory.get(input)?.body.kind, "input")
   const result = await machine.run(1)
   assert.equal(result.halted, true)
   assert.equal(model.contexts[0]?.messages[0]?.role, "user")
@@ -214,7 +214,7 @@ test("an external tool request consumes one model step", async () => {
   const result = await machine.run(2)
   assert.equal(result.steps, 2)
   assert.equal(result.halted, true)
-  assert.equal(memory.read(result.head)?.body.kind, "output")
+  assert.equal(memory.get(result.head)?.body.kind, "output")
   assert.equal(model.contexts.length, 2)
 })
 
@@ -233,7 +233,7 @@ test("model terminal stops commit once and never dispatches another cycle", asyn
     assert.equal(result.halted, true)
     assert.equal(result.steps, 1)
     assert.equal(model.contexts.length, 1)
-    const terminal = memory.read(result.head)
+    const terminal = memory.get(result.head)
     assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, stop)
   }
 })
@@ -247,7 +247,7 @@ test("a terminal completion cannot smuggle an instruction", async () => {
   await assert.rejects(machine.run(1), (error: unknown) => error instanceof ProcessorFault && error.code === "parse_failure")
 
   assert.equal(model.contexts.length, 1)
-  const terminal = memory.read(machine.registers.head)
+  const terminal = memory.get(machine.registers.head)
   assert.equal(terminal?.provenance, "processor")
   assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "trap")
 })
@@ -386,7 +386,7 @@ test("an explicit interrupt reaches a model through nested frames and fences its
   const tip = world.registers.head
   const currentFrame = world.registers.frame
   assert.ok(currentFrame !== undefined)
-  const frame = memory.read(currentFrame)
+  const frame = memory.get(currentFrame)
   assert.ok(frame?.body.kind === "output" && frame.body.frame !== undefined)
 
   assert.equal(await world.interrupt(), true)
@@ -437,7 +437,7 @@ test("a model refusal becomes one durable trap before World goes idle", async ()
   assert.equal(world.busy, false)
   assert.equal(faults.length, 1)
   assert.equal(faults[0] instanceof ProcessorFault ? faults[0].code : undefined, "infer_failed")
-  const terminal = memory.read(world.registers.head)
+  const terminal = memory.get(world.registers.head)
   assert.equal(terminal?.provenance, "processor")
   assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "trap")
   assert.deepEqual(terminal?.body.kind === "output" ? terminal.body.completion.content : undefined, [
@@ -454,7 +454,7 @@ test("a typed Model fault keeps its code in the durable trap", async () => {
 
   await assert.rejects(machine.run(1), (error: unknown) => error === fault)
 
-  const terminal = memory.read(machine.registers.head)
+  const terminal = memory.get(machine.registers.head)
   assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "trap")
   assert.match(JSON.stringify(terminal?.content), /context_overflow/)
 })

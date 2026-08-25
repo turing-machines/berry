@@ -45,5 +45,5 @@ test("a transferred namespace Tree exposes system.md by a typed address", (t) =>
   const machine = new Machine({ memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   machine.start(Bundle.capture(sourceMemory, [root]))
   assert.match(machine.context().system.text, /system words/)
-  assert.equal(memory.read(root)?.parents.length, 2)
+  assert.equal(memory.get(root)?.parents.length, 2)
 })

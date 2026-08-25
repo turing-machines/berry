@@ -114,6 +114,9 @@ test("register words are operand-local aliases, never a second durable address d
 })
 
 test("memory defines immutable graph values while processor interprets completions", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const memory = read("memory/memory.ts")
+  const graph = read("memory/graph.ts")
   const block = read("memory/block.ts")
   const completion = read("processor/completion.ts")
   const processor = ["processor/completion.ts", "processor/compile.ts", "processor/lineage.ts", "processor/processor.ts", "processor/resolver.ts"].map(read).join("\n")
@@ -121,7 +124,33 @@ test("memory defines immutable graph values while processor interprets completio
   assert.doesNotMatch(block, /class ModelOutput|static watchdog/)
   assert.match(completion, /class CompletionView/)
   assert.match(completion, /value\.calls \?\? \(this\.value\.call/)
-  assert.doesNotMatch(processor, /Address\.derive|BlockCodec|ByteStorage|\.writeBytes\(|\.readBytes\(|\.entry\(/)
+  assert.match(architecture, /partial function `sigma : Address ⇀ \(Block \| Blob\)`/)
+  assert.match(architecture, /fork is two Block appends from one ancestor/)
+  assert.match(architecture, /Processor is a derived transition system over Memory/)
+  assert.match(memory, /append\(draft: BlockDraft\)/)
+  assert.match(memory, /get\(address: Address\)/)
+  assert.match(memory, /type Entry = Block \| Blob/)
+  assert.doesNotMatch(memory, /RecordEntry|LeafEntry/)
+  assert.match(graph, /closure\(roots: Iterable<Address>\)/)
+  assert.match(graph, /difference\(heads: Iterable<Address>, bases: Iterable<Address>\)/)
+  assert.doesNotMatch(processor, /Address\.derive|BlockCodec|ByteStorage|#memory\.(?:appendBlob|getBlob|inspect|contains)\(/)
+})
+
+test("processor derives every structural fact through one graph algebra", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const processor = read("processor/processor.ts")
+  const compiler = read("processor/compile.ts")
+  const lineage = read("processor/lineage.ts")
+
+  assert.match(architecture, /derives one `Graph` from its supplied `Memory` and shares that same\s+algebra/)
+  assert.match(architecture, /`Lineage` is the sole\s+owner of the ordered primary-parent walk/)
+  assert.equal(processor.match(/new Graph\(/g)?.length, 1)
+  assert.doesNotMatch(compiler + lineage, /new Graph\(/)
+  assert.match(processor, /#graph\.tips\(values\)/)
+  assert.match(lineage, /#graph\.difference\(/)
+  assert.match(lineage, /graph\.parents\(block\.address\)\[0\]/)
+  assert.doesNotMatch(processor + compiler, /\.closure\(|\.reachable\(|\.difference\(|\.meet\(/)
+  assert.doesNotMatch(processor, /\.parents\[[^\]]+\]/)
 })
 
 test("firmware describes mechanism while the root system owns routine policy", () => {

@@ -5,6 +5,7 @@ import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
+import type { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Tree } from "../memory/tree.ts"
 
@@ -128,7 +129,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "set_base",
-    description: "Move the window cursor to the first record through which one visible address entered this lineage.",
+    description: "Move the window cursor to the first Block through which one visible address entered this lineage.",
     parameters: {
       type: "object",
       properties: { address: { type: "string", description: "Any exact visible Tree label, address or current register word. One leading # is accepted on a label; the leading # on an address is optional." } },
@@ -167,11 +168,13 @@ export class CompileFault extends Error {
 /** Pure VIEW: registers and their closure become one bounded model context. */
 export class ContextCompiler {
   readonly #memory: Memory
+  readonly #graph: Graph
   readonly #limits: CompilerLimits
   readonly #json = new CanonicalCodec()
 
-  constructor(memory: Memory, limits: Partial<CompilerLimits> = {}) {
+  constructor(memory: Memory, graph: Graph, limits: Partial<CompilerLimits> = {}) {
     this.#memory = memory
+    this.#graph = graph
     this.#limits = { ...DEFAULT_LIMITS, ...limits }
     if (!Number.isSafeInteger(this.#limits.contextWindow) || this.#limits.contextWindow <= 0) throw new Error("contextWindow must be a positive integer")
     if (!Number.isSafeInteger(this.#limits.zipper) || this.#limits.zipper <= 0) throw new Error("zipper must be a positive integer")
@@ -180,13 +183,13 @@ export class ContextCompiler {
   compile(registers: Registers): Context {
     let lineage: Lineage
     try {
-      lineage = new Lineage(this.#memory, registers.head)
+      lineage = new Lineage(this.#memory, this.#graph, registers.head)
     } catch (error) {
       throw new CompileFault("invalid_registers", error instanceof Error ? error.message : "the head lineage is invalid")
     }
     const visibleAfterBase = lineage.after(registers.base)
     if (visibleAfterBase === undefined) throw new CompileFault("invalid_registers", "base is not on the head lineage")
-    if (!this.#memory.has(registers.tag)) throw new CompileFault("invalid_registers", "tag does not stand")
+    if (this.#memory.get(registers.tag) === undefined) throw new CompileFault("invalid_registers", "tag does not stand")
     if (registers.frame !== undefined && !lineage.has(registers.frame)) {
       throw new CompileFault("invalid_registers", "frame is not on the head lineage")
     }
@@ -214,12 +217,12 @@ export class ContextCompiler {
     for (const block of visible) {
       hashes.push(block.address, ...this.#messageReferences(block))
     }
-    const argumentBlock = argument === undefined ? undefined : this.#record(argument.owner, "argument")
+    const argumentBlock = argument === undefined ? undefined : this.#block(argument.owner, "argument")
     if (argument !== undefined && argumentBlock !== undefined) {
       hashes.push(argument.owner)
       hashes.push(...this.#recordedReferences(argumentBlock))
     }
-    const systemBlock = this.#record(systemSource.owner, "system")
+    const systemBlock = this.#block(systemSource.owner, "system")
     hashes.push(...this.#recordedReferences(systemBlock))
     const addresses = new Resolver(hashes, bindings.map((entry) => [entry.label, entry.address] as const))
 
@@ -247,7 +250,7 @@ export class ContextCompiler {
   }
 
   #tools(registers: Registers): readonly ToolDefinition[] {
-    const table = this.#record(this.#role(registers.tag, "tools"), "tools")
+    const table = this.#block(this.#role(registers.tag, "tools"), "tools")
     const part = table.content.find((held) => held.kind === "json" && this.#json.isRecord(held.value) && Array.isArray(held.value["tools"]))
     if (part?.kind !== "json" || !this.#json.isRecord(part.value) || !Array.isArray(part.value["tools"])) return INSTRUCTIONS
     const names = new Set(INSTRUCTIONS.map((tool) => tool.name))
@@ -266,21 +269,21 @@ export class ContextCompiler {
   #system(registers: Registers): Readonly<{ owner: Address; content: Content }> {
     if (registers.frame === undefined) {
       const address = this.#role(registers.tag, "system")
-      const block = this.#record(address, "system")
+      const block = this.#block(address, "system")
       return { owner: block.address, content: block.content }
     }
-    const frame = this.#record(registers.frame, "frame")
-    if (frame.body.kind !== "output") throw new CompileFault("invalid_registers", "frame is not an output record")
+    const frame = this.#block(registers.frame, "frame")
+    if (frame.body.kind !== "output") throw new CompileFault("invalid_registers", "frame is not an output Block")
     const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
     if (call === undefined || !this.#json.isRecord(call.args)) throw new CompileFault("invalid_registers", "frame has no system call")
     const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new CompileFault("invalid_registers", "frame system is not a typed parent")
-    return { owner: system, content: this.#record(system, "system").content }
+    return { owner: system, content: this.#block(system, "system").content }
   }
 
   #namespace(tag: Address): Readonly<{ root: Address; entries: readonly Readonly<{ label: string; address: Address }>[] }> {
     const root = this.#role(tag, "namespace")
-    const block = this.#record(root, "namespace")
+    const block = this.#block(root, "namespace")
     try {
       return { root, entries: Tree.from(block).entries }
     } catch (error) {
@@ -289,7 +292,7 @@ export class ContextCompiler {
   }
 
   #role(tag: Address, name: "system" | "namespace" | "tools"): Address {
-    const block = this.#record(tag, "tag")
+    const block = this.#block(tag, "tag")
     const part = block.content.find((held) => held.kind === "json" && this.#json.isRecord(held.value))
     const held = part?.kind === "json" && this.#json.isRecord(part.value) ? part.value[name] : undefined
     if (typeof held !== "string") throw new CompileFault("invalid_registers", `tag has no ${name}`)
@@ -305,7 +308,7 @@ export class ContextCompiler {
 
   #argument(registers: Registers, spine: readonly Block[]): Readonly<{ owner: Address; value: Json | Content }> | undefined {
     if (registers.frame !== undefined) {
-      const frame = this.#record(registers.frame, "frame")
+      const frame = this.#block(registers.frame, "frame")
       if (frame.body.kind !== "output") return undefined
       const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
       if (call !== undefined && this.#json.isRecord(call.args) && call.args["input"] !== undefined) return { owner: frame.address, value: call.args["input"] as Json }
@@ -327,9 +330,9 @@ export class ContextCompiler {
         return { address: block.address, role: "assistant", blocks }
       }
       case "result": {
-        const record = block.body.content.find((part) => part.kind === "json")
-        const failed = record?.kind === "json" && this.#json.isRecord(record.value) && record.value["ok"] === false
-        const request = this.#record(block.body.call, "result call")
+        const status = block.body.content.find((part) => part.kind === "json")
+        const failed = status?.kind === "json" && this.#json.isRecord(status.value) && status.value["ok"] === false
+        const request = this.#block(block.body.call, "result call")
         const instruction = request.body.kind === "output" ? new CompletionView(request.body.completion).calls[block.body.at ?? 0] : undefined
         const content = instruction?.tool === "store"
           ? block.body.content.map((part) => part.kind === "block" ? `stored ${addresses.addressOf(part.block)}` : this.#partText(part, block, addresses)).filter((held) => held !== "").join("\n")
@@ -357,7 +360,7 @@ export class ContextCompiler {
     const out: MessageBlock[] = []
     for (const part of content) {
       if (part.kind !== "block") continue
-      const block = this.#memory.read(part.block)
+      const block = this.#memory.get(part.block)
       if (block?.body.kind === "bytes") out.push({ type: "payload", descriptor: block.address, mediaType: block.body.mediaType, size: block.body.size })
     }
     return out
@@ -366,7 +369,7 @@ export class ContextCompiler {
   #expandedText(content: Content, owner: Block, addresses: Resolver): string {
     return content.map((part) => {
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
-      const block = this.#memory.read(part.block)
+      const block = this.#memory.get(part.block)
       if (block === undefined) return addresses.addressOf(part.block)
       const tree = Tree.of(block)
       if (tree !== undefined) {
@@ -398,7 +401,7 @@ export class ContextCompiler {
     for (const block of visible) {
       add(block)
       if (block.body.kind === "result") {
-        for (const part of block.body.content) if (part.kind === "block") add(this.#memory.read(part.block))
+        for (const part of block.body.content) if (part.kind === "block") add(this.#memory.get(part.block))
       }
     }
     return out
@@ -450,7 +453,7 @@ export class ContextCompiler {
     if (block.body.kind === "result") {
       for (const part of block.body.content) {
         if (part.kind !== "block") continue
-        const expanded = this.#memory.read(part.block)
+        const expanded = this.#memory.get(part.block)
         if (expanded !== undefined) for (const address of this.#recordedReferences(expanded)) push(address)
       }
     }
@@ -475,12 +478,12 @@ export class ContextCompiler {
 
   #zip(text: string, owner: Address, addresses: Resolver): string {
     if (text.length <= this.#limits.zipper) return text
-    return `${text.slice(0, this.#limits.zipper)} …[+${text.length - this.#limits.zipper} chars; full record: load ${addresses.addressOf(owner)} with offset 0]`
+    return `${text.slice(0, this.#limits.zipper)} …[+${text.length - this.#limits.zipper} chars; full Block: load ${addresses.addressOf(owner)} with offset 0]`
   }
 
-  #record(hash: Address, register: string): Block {
-    const block = this.#memory.read(hash)
-    if (block === undefined) throw new CompileFault("invalid_registers", `${register} does not name a record`)
+  #block(hash: Address, register: string): Block {
+    const block = this.#memory.get(hash)
+    if (block === undefined) throw new CompileFault("invalid_registers", `${register} does not name a Block`)
     return block
   }
 }

@@ -116,10 +116,10 @@ test("Server renders the committed input and output from the same lineage", asyn
   assert.equal(selected.kind === "block" ? selected.block.id : undefined, settled.tip)
   const descriptor = await json(await fetch(`${base}/memory?address=${encodeURIComponent(upload.descriptor)}`)) as WireMemoryEntry
   assert.equal(descriptor.kind, "block")
-  const leaf = descriptor.kind === "block" && descriptor.block.body.kind === "bytes" ? descriptor.block.body.chunks[0]?.leaf : undefined
-  assert.ok(leaf !== undefined)
-  const selectedLeaf = await json(await fetch(`${base}/memory?address=${encodeURIComponent(leaf)}`)) as WireMemoryEntry
-  assert.deepEqual(selectedLeaf, { kind: "leaf", address: leaf, size: 4 })
+  const blob = descriptor.kind === "block" && descriptor.block.body.kind === "bytes" ? descriptor.block.body.chunks[0]?.leaf : undefined
+  assert.ok(blob !== undefined)
+  const selectedBlob = await json(await fetch(`${base}/memory?address=${encodeURIComponent(blob)}`)) as WireMemoryEntry
+  assert.deepEqual(selectedBlob, { kind: "blob", address: blob, size: 4 })
 
   const bundle = await fetch(`${base}/bundle?root=${encodeURIComponent(settled.tip ?? "")}`)
   assert.equal(bundle.ok, true)

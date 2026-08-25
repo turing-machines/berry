@@ -100,12 +100,12 @@ export const MemoryScreen = ({ machine, address, onOpen }: { machine: MachineHan
     {selection === undefined ? <View style={styles.empty}>
       {fault === undefined && selectedAddress !== undefined ? <ActivityIndicator color={color.accent} /> : null}
       <Text style={fault === undefined ? styles.emptyText : styles.fault}>{fault ?? (selectedAddress === undefined ? "Memory has no head yet" : "Reading address")}</Text>
-    </View> : selection.entry.kind === "leaf" ? <>
-      <Text style={styles.caption}>leaf</Text>
+    </View> : selection.entry.kind === "blob" ? <>
+      <Text style={styles.caption}>blob</Text>
       <Text style={styles.address} selectable>{selection.entry.address}</Text>
       <Text style={styles.groupTitle}>content</Text>
-      <Text style={styles.words}>{selection.entry.size} bytes · opaque payload leaf</Text>
-      <Text style={styles.muted}>Payload bytes are read through the descriptor that names this leaf.</Text>
+      <Text style={styles.words}>{selection.entry.size} bytes · immutable byte value</Text>
+      <Text style={styles.muted}>Payload bytes are read through the descriptor Block that names this Blob.</Text>
     </> : block === undefined ? null : <>
       <Text style={styles.caption}>{bodyCaption(block)} · {selection.entry.size} bytes</Text>
       <Text style={styles.address} selectable>{block.id}</Text>

@@ -115,7 +115,7 @@ export class Tree {
   static at(memory: Memory, root: Address, path: readonly string[]): Address | undefined {
     let cursor = root
     for (const label of path) {
-      const block = memory.read(cursor)
+      const block = memory.get(cursor)
       if (block === undefined) return undefined
       const next = Tree.from(block).get(label)
       if (next === undefined) return undefined

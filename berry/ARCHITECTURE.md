@@ -6,14 +6,14 @@ behavioral change starts here or it does not enter the core.
 ## 1. Native vocabulary
 
 Berry is a language machine. Runtime names describe Berry's own objects:
-`Memory`, `Processor`, `Machine`, `World`, `Tool`, `Address`, `Block`,
+`Memory`, `Processor`, `Machine`, `World`, `Tool`, `Address`, `Block`, `Blob`,
 `head`, `base`, `tag`, and `frame`. External implementation analogies
 belong in `research/`, never in runtime names or contracts.
 
 ## 2. Address
 
 An `Address` is `sha256:<64 lowercase hex>`. Identity is derived, never
-accepted from a block author. Record bytes and payload bytes have distinct
+accepted from a Block author. Block bytes and Blob bytes have distinct
 domain prefixes, so equal bytes in the two domains cannot share identity.
 
 ## 3. Canonical value
@@ -37,25 +37,45 @@ a later fact is another block that refers to what it supersedes.
 
 ## 5. Memory
 
-`Memory` is the sole authority over one content-addressed namespace. It
-stores record entries and payload leaves through a `ByteStorage` port.
-Every read re-derives identity. Every append requires all parents to
-stand. Repeating the same write is idempotent; different bytes at one
-address are impossible.
+`Memory` is the partial function `sigma : Address ⇀ (Block | Blob)` over one
+content-addressed namespace. Its irreducible Block algebra is `append(draft)`
+and `get(address)`; Blobs have the same domain-separated operations
+`appendBlob(bytes)` and `getBlob(address)`. `contains` and `inspect` are
+verified observations of that same partial function, never competing indexes.
+Physical bytes cross only the two-operation `ByteStorage` port. Every
+observation re-derives identity. Every Block append requires all referenced
+entries to stand. Repeating the same append is idempotent; different bytes at
+one address are impossible.
 
 Memory accepts resolved `BlockDraft` values and returns derived identities. It
 never parses a language instruction, resolves a designation, selects a
 lineage, or constructs an instruction result. Conversely, Processor never
-encodes or hashes a Block and never reaches `ByteStorage`; it issues only the
-typed operations exposed by Memory and its graph arrangements.
+encodes or hashes a Block or reaches `ByteStorage`; it commits Blocks through
+`append`, reads Blocks through `get`, reaches Blobs only through `Payload`,
+and derives structure through the graph algebra.
 
-`MemoryGraph` performs structural queries without enumerating storage.
-A closure is parent-before-child and contains everything reachable from
-its roots. `Bundle` is the deterministic byte form of a closed graph.
+`Graph` is the structural algebra over that partial function and never
+enumerates storage. `parents` is the local edge observation; `reachable` is
+path existence; `closure(roots)` is the finite down-set of the roots in
+parent-before-child order; `difference(heads, bases)` is
+`closure(heads) \\ closure(bases)`; `tips` returns the maximal supplied
+addresses; and `meet(a,b)` returns the maximal common ancestors. Only
+domain-separated `APPEND`, `GET`, and hashing are irreducible; the Block and
+Blob methods are their two typed realizations. Closure is repeated `parents`,
+fork is two Block appends from one ancestor, and a merge-node is one Block
+append with several references. A least-upper-bound `join` is a query only
+when such an existing descendant is supplied by a larger view; the
+backwards-addressed store cannot discover descendants without an external
+index. Waiting for an unfinished computation is execution scheduling, not a
+Memory operation.
+
+`Bundle` is the deterministic byte form of a closed graph.
 It is transport, not a runtime namespace and not a Block. Installing it
 admits its closure to Memory and yields its root addresses.
 `Payload` chunks large byte values inside that same memory and commits its
-descriptor only after its leaves stand.
+descriptor Block only after its Blobs stand.
+The frozen `bytes.chunks[].leaf` envelope field is an edge-role name whose
+target is a Blob; it does not define a `Leaf` value or memory domain.
 
 `Tree` is the canonical finite map from one non-empty string label to one
 typed block reference. It is an arrangement of a `data` Block, not another
@@ -123,31 +143,51 @@ The system projection includes `tag`, `frame` when present, `base`, the
 namespace and tool-table addresses, and the namespace Tree's stable label
 bindings.
 The rendered bindings and resolvable bindings are the same table. It never
-repeats `head`: the newest visible record already names
+repeats `head`: the newest visible Block already names
 it, and placing a per-commit value before the history would destroy the
 useful model-cache prefix. Moving `base` begins a new window and therefore
 a new cache epoch by construction.
 
-There is one `Address` domain, not separate record and value address kinds.
+There is one `Address` domain, not separate event and value address kinds.
 For the primary-parent lineage `L(head)`, write `x <= y` when `x` is in the
 graph closure of `y`. The lineage projection is
-`pi_L(x) = min { v in L(head) | x <= v }`: the first record through which
-`x` entered that trajectory. It is identity on lineage records, idempotent,
+`pi_L(x) = min { v in L(head) | x <= v }`: the first Block through which
+`x` entered that trajectory. It is identity on lineage Blocks, idempotent,
 and stable when the lineage grows. A visible instruction operand is already
 in the retained closure, so an operation that needs a lineage position uses
 this projection rather than imposing another address type.
 
-The window is bounded. Old visible records may fall outside it, but remain
+The window is bounded. Old visible Blocks may fall outside it, but remain
 reachable by a shown address. The latest top-level operator input is pinned
 as the argument across a cut. When a result expands a loaded block, that
 block's direct typed references enter the same finite address table; visible
 words and usable capabilities therefore cannot disagree. Compilation is pure
-and executes nothing. When one record's projection is zipped, the suffix names
-that record's exact visible address and the scalar `load` form that reads its
-canonical body from offset zero; a URL or other datum inside the record never
+and executes nothing. When one Block's projection is zipped, the suffix names
+that Block's exact visible address and the scalar `load` form that reads its
+canonical body from offset zero; a URL or other datum inside the Block never
 becomes a substitute address.
 
 ## 8. Processor cycle
+
+Processor is a derived transition system over Memory, not another store:
+
+```text
+Processor = Registers + ContextCompiler + Model transition + interpretation
+```
+
+Registers select graph addresses, `ContextCompiler` projects their bounded
+view, Model supplies the non-deterministic transition, and interpretation
+reduces the accepted completion to further immutable appends. No Processor
+state can make a graph fact true.
+
+Processor derives one `Graph` from its supplied `Memory` and shares that same
+algebra with `ContextCompiler` and every `Lineage` view. `Lineage` is the sole
+owner of the ordered primary-parent walk: it derives a finite path and owns no
+state beyond that immutable view. Structural questions stay expressed in the
+algebra: `store` returns `Graph.tips` of the values it appended, window landing
+is `Lineage.project`, and a forward load is `Lineage.stretch`. Processor may
+inspect a Block's finite local edge list, but it never reimplements closure,
+reachability, difference, maximality, or common-ancestor traversal.
 
 One cycle is:
 
@@ -414,10 +454,10 @@ the same `/trace` projection; neither is a competing state channel. Thus
 `busy` cannot race behind the input commit or disappear after the last memory
 notification.
 
-`GET /memory?address` reads exactly one immutable entry: a decoded Block or
-the address and size of a payload leaf. `GET /bundle?root` and `POST /bundle`
+`GET /memory?address` reads exactly one immutable value: a decoded Block or
+the address and size of a Blob. `GET /bundle?root` and `POST /bundle`
 are the only transfer form for a whole closed graph; graph closure remains
-an internal `MemoryGraph` operation and has no competing JSON door. `/blob`
+an internal `Graph` operation and has no competing JSON door. `/blob`
 reads the payload named by a descriptor. Glass exposes `/memory` as a routed,
 read-only projection over the address door. Its selected address and browser
 history are presentation state and never enter Memory.

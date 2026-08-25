@@ -172,16 +172,16 @@ export class Machine {
   }
 
   #systemOf(namespace: Address): Address | undefined {
-    const block = this.memory.read(namespace)
+    const block = this.memory.get(namespace)
     if (block === undefined) throw new Error("namespace root does not stand")
     const system = Tree.from(block).get("system.md")
     if (system === undefined) return undefined
-    if (this.memory.read(system)?.body.kind !== "data") throw new Error("namespace system.md does not name a text block")
+    if (this.memory.get(system)?.body.kind !== "data") throw new Error("namespace system.md does not name a text block")
     return system
   }
 
   #verifySystem(tag: Address, expectedNamespace?: Address): void {
-    const block = this.memory.read(tag)
+    const block = this.memory.get(tag)
     const value = block?.content.find((part) => part.kind === "json")
     if (value?.kind !== "json" || typeof value.value !== "object" || value.value === null || Array.isArray(value.value)) throw new Error("root system has no configuration")
     const configured = value.value as Readonly<Record<string, Json>>
@@ -201,12 +201,12 @@ export class Machine {
     const systemAddress = role("system")
     const namespaceAddress = role("namespace")
     const toolAddress = role("tools")
-    if (this.memory.read(systemAddress)?.body.kind !== "data") throw new Error("root system does not name a data block")
+    if (this.memory.get(systemAddress)?.body.kind !== "data") throw new Error("root system does not name a data block")
     if (expectedNamespace !== undefined && !namespaceAddress.equals(expectedNamespace)) throw new Error(`root system requires namespace ${namespaceAddress}, not ${expectedNamespace}`)
-    const namespaceBlock = this.memory.read(namespaceAddress)
+    const namespaceBlock = this.memory.get(namespaceAddress)
     if (namespaceBlock === undefined) throw new Error("root namespace does not stand")
     Tree.from(namespaceBlock)
-    const toolBlock = this.memory.read(toolAddress)
+    const toolBlock = this.memory.get(toolAddress)
     const stored = toolBlock?.content.find((part) => part.kind === "json" && codec.isRecord(part.value) && Array.isArray(part.value["tools"]))
     if (stored?.kind !== "json" || !codec.isRecord(stored.value)) throw new Error("root tool table is malformed")
     const tools = this.#tools.definitions as unknown as Json

@@ -47,7 +47,7 @@ export class FileSystem {
       this.#segment(entry.label)
       const output = resolve(target, entry.label)
       if (!output.startsWith(`${target}${sep}`)) throw new Error(`filesystem label escapes its root: ${entry.label}`)
-      const block = memory.read(entry.address)
+      const block = memory.get(entry.address)
       const child = Tree.of(block)
       if (child !== undefined) {
         mkdirSync(output, { recursive: true })
@@ -67,7 +67,7 @@ export class FileSystem {
   }
 
   #record(address: Address, memory: Memory) {
-    const block = memory.read(address)
+    const block = memory.get(address)
     if (block === undefined) throw new Error(`filesystem tree does not stand: ${address}`)
     return block
   }

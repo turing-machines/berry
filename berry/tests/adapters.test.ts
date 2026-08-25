@@ -270,7 +270,7 @@ test("WebFetch returns semantic text, stores binary, and never admits an HTTP fa
   assert.deepEqual(html[1], { kind: "text", text: "FINDING\n\nEvidence & result.\n\nSource [/source]" })
   const stored = await web.invoke({ url: "https://example.test/binary" })
   const reference = stored.find((part) => part.kind === "block")
-  assert.ok(reference?.kind === "block" && memory.read(reference.block)?.body.kind === "bytes")
+  assert.ok(reference?.kind === "block" && memory.get(reference.block)?.body.kind === "bytes")
   const fault = await web.invoke({ url: "https://example.test/fault" })
   assert.deepEqual(fault, [{ kind: "json", value: { ok: false, status: 403, url: "https://example.test/fault", mediaType: "text/html", size: 36 } }])
 })

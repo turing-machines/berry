@@ -5,7 +5,7 @@ import { Memory, MemoryFault } from "./memory.ts"
 
 const CHUNK_BYTES = 256 * 1024
 
-/** A chunked byte value whose leaves live in the same Merkle memory. */
+/** A chunked byte value whose Blobs live in the same Merkle memory. */
 export class Payload {
   readonly #memory: Memory
   readonly descriptor: Address
@@ -23,7 +23,7 @@ export class Payload {
     const flush = (): void => {
       if (held === 0) return
       const bytes = pending.slice(0, held)
-      chunks.push({ leaf: memory.writeBytes(bytes), size: bytes.length })
+      chunks.push({ leaf: memory.appendBlob(bytes), size: bytes.length })
       pending = new Uint8Array(CHUNK_BYTES)
       held = 0
     }
@@ -47,14 +47,14 @@ export class Payload {
     const chunks: Array<{ leaf: Address; size: number }> = []
     for (let at = 0; at < bytes.length; at += CHUNK_BYTES) {
       const chunk = bytes.slice(at, at + CHUNK_BYTES)
-      chunks.push({ leaf: memory.writeBytes(chunk), size: chunk.length })
+      chunks.push({ leaf: memory.appendBlob(chunk), size: chunk.length })
     }
     const descriptor = memory.append(BlockDraft.bytes(mediaType, bytes.length, chunks, provenance))
     return new Payload(memory, descriptor)
   }
 
   static open(memory: Memory, descriptor: Address): Payload {
-    const block = memory.read(descriptor)
+    const block = memory.get(descriptor)
     if (block?.body.kind !== "bytes") throw new MemoryFault("wrong_kind", `${descriptor} is not a payload descriptor`)
     return new Payload(memory, descriptor)
   }
@@ -69,7 +69,7 @@ export class Payload {
 
   *chunks(): Iterable<Uint8Array> {
     for (const chunk of this.#body().chunks) {
-      const bytes = this.#memory.readBytes(chunk.leaf)
+      const bytes = this.#memory.getBlob(chunk.leaf).bytes()
       if (bytes.length !== chunk.size) throw new MemoryFault("read_law", `payload chunk has the wrong size at ${chunk.leaf}`)
       yield bytes
     }
@@ -86,7 +86,7 @@ export class Payload {
   }
 
   #body(): Extract<Body, { kind: "bytes" }> {
-    const block = this.#memory.read(this.descriptor)
+    const block = this.#memory.get(this.descriptor)
     if (block?.body.kind !== "bytes") throw new MemoryFault("wrong_kind", `${this.descriptor} is not a payload descriptor`)
     return block.body
   }

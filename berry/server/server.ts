@@ -368,8 +368,8 @@ export class BerryServer {
       this.#fault(response, 404, "address_unknown")
       return
     }
-    const wire: WireMemoryEntry = entry.kind === "leaf"
-      ? { kind: "leaf", address: entry.address.value, size: entry.size }
+    const wire: WireMemoryEntry = entry.kind === "blob"
+      ? { kind: "blob", address: entry.blob.address.value, size: entry.blob.size }
       : { kind: "block", block: this.#block(entry.block), size: entry.size }
     this.#answer(response, 200, wire)
   }

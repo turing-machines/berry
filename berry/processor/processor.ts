@@ -9,6 +9,7 @@ import type { Block, Call, Completion, Content, Part } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
+import { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
@@ -79,6 +80,7 @@ const DEFAULT_OUTPUT_WINDOW = 120_000
 /** The finite deterministic shell around one Model port. */
 export class Processor {
   readonly #memory: Memory
+  readonly #graph: Graph
   readonly #model: Model
   readonly #compiler: ContextCompiler
   readonly #outputWindow: number
@@ -87,8 +89,9 @@ export class Processor {
 
   constructor(options: ProcessorOptions) {
     this.#memory = options.memory
+    this.#graph = new Graph(options.memory)
     this.#model = options.model
-    this.#compiler = new ContextCompiler(options.memory, options.limits)
+    this.#compiler = new ContextCompiler(options.memory, this.#graph, options.limits)
     this.#outputWindow = options.limits?.outputWindow ?? DEFAULT_OUTPUT_WINDOW
     if (!Number.isSafeInteger(this.#outputWindow) || this.#outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
     this.#registers = this.#derive(options.head)
@@ -106,7 +109,7 @@ export class Processor {
     return this.#halted()
   }
 
-  /** RESTORE is a pure fold of the named record; it never scans memory. */
+  /** RESTORE is a pure fold of the named Block; it never scans memory. */
   restore(head: Address): Registers {
     this.#registers = this.#derive(head)
     return this.#registers
@@ -150,7 +153,7 @@ export class Processor {
     const output = this.#memory.append(BlockDraft.output(recorded, cycle, "model", references))
     this.#registers = { ...cycle, head: output }
     if (recorded.stop !== "halt") return { head: output, halted: true }
-    const requests = this.#dispatch(this.#record(output), context)
+    const requests = this.#dispatch(this.#block(output), context)
     return { head: this.#registers.head, halted: this.#halted(), ...(requests === undefined ? {} : { requests }) }
   }
 
@@ -160,8 +163,8 @@ export class Processor {
     if (!this.#registers.head.equals(first.output) || requests.some((request) => !request.output.equals(first.output))) {
       throw new ProcessorFault("invalid_registers", "tool answers do not match the current head")
     }
-    const output = this.#record(first.output)
-    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "tool request is not an output record")
+    const output = this.#block(first.output)
+    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "tool request is not an output Block")
     const context = this.#compile(this.#priorRegisters(output))
     const decoded = this.#decode(output.body.completion, context)
     const expected = decoded.calls.flatMap((call, at) => this.#builtin(call.tool) || decoded.faults.has(at) ? [] : [{ output: output.address, at, tool: call.tool, args: call.args }])
@@ -234,7 +237,7 @@ export class Processor {
   }
 
   #settleRecordedOutput(): readonly ToolRequest[] | undefined {
-    const block = this.#record(this.#registers.head)
+    const block = this.#block(this.#registers.head)
     if (block.body.kind !== "output" || this.#halted()) return undefined
     const context = this.#compile(this.#priorRegisters(block))
     let decoded: Decoded | undefined
@@ -248,7 +251,7 @@ export class Processor {
   }
 
   #dispatch(output: Block, context: Context): readonly ToolRequest[] | undefined {
-    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "dispatch requires an output record")
+    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "dispatch requires an output Block")
     let decoded: Decoded
     try {
       decoded = this.#decode(output.body.completion, context)
@@ -285,7 +288,7 @@ export class Processor {
   }
 
   /** All calls observe one pre-turn context. Outside answers may arrive in
-   * any order; records are committed by call slot, so timing cannot change
+   * any order; Blocks are committed by call slot, so timing cannot change
    * the lineage. */
   #completeCalls(output: Block, decoded: Decoded, external: ReadonlyMap<number, Content>): Address {
     let lead = output.address
@@ -369,28 +372,23 @@ export class Processor {
   }
 
   #execute(output: Block, call: Call, addresses: Resolver): Readonly<{ content: Content; base?: Address; references?: readonly Address[] }> {
-    if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction record")
+    if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction Block")
     const args = call.args
     switch (call.tool) {
       case "store": {
         const blocks = this.#storedBlocks(args["blocks"], addresses)
         const values: Address[] = []
-        const referenced = new Set<string>()
         for (const block of blocks) {
           const content: Part[] = block.content.map((part): Part => {
             if (part.kind !== "block") return part
             if (typeof part.block !== "number") return { kind: "block", block: part.block }
             const address = values[part.block]
             if (address === undefined) throw new ProcessorFault("parse_failure", `store block index ${part.block} is not earlier`)
-            referenced.add(address.value)
             return { kind: "block", block: address }
           })
           values.push(this.#memory.append(BlockDraft.data(content)))
         }
-        const roots: Address[] = []
-        for (const value of values) {
-          if (!referenced.has(value.value) && !roots.some((root) => root.equals(value))) roots.push(value)
-        }
+        const roots = this.#graph.tips(values)
         return {
           content: [
             { kind: "json", value: { ok: true } },
@@ -405,7 +403,7 @@ export class Processor {
       }
       case "set_base": {
         const target = this.#operand(addresses, args["address"])
-        const base = this.#project(output.parents[0] as Address, target)
+        const base = this.#project(this.#priorRegisters(output).head, target)
         if (base.equals(output.body.base)) throw new ProcessorFault("parse_failure", "set_base target is already the current base")
         return {
           content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: target }],
@@ -419,7 +417,7 @@ export class Processor {
   }
 
   #enter(output: Block, call: Call, addresses: Resolver): void {
-    if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid call record")
+    if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid call Block")
     this.#operand(addresses, call.args["system"])
     let base: Address
     if (call.args["base"] === "head") base = output.address
@@ -431,8 +429,8 @@ export class Processor {
   #returnFromFrame(value: Address): void {
     const frameHash = this.#registers.frame
     if (frameHash === undefined) return
-    const frame = this.#record(frameHash)
-    if (frame.body.kind !== "output") throw new ProcessorFault("invalid_registers", "frame is not an output record")
+    const frame = this.#block(frameHash)
+    if (frame.body.kind !== "output") throw new ProcessorFault("invalid_registers", "frame is not an output Block")
     const content: Content = [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }]
     const head = this.#memory.append(BlockDraft.result(frame.address, frame.body.tag, content))
     this.#registers = {
@@ -444,7 +442,7 @@ export class Processor {
   }
 
   #appendResult(output: Block, at: number, lead: Address, content: Content, references: readonly Address[] = []): Address {
-    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result call is not an output")
+    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result call is not an output Block")
     return this.#memory.append(BlockDraft.result(output.address, output.body.tag, content, { at, lead }, references))
   }
 
@@ -461,14 +459,10 @@ export class Processor {
   }
 
   #derive(head: Address): Registers {
-    const inputs: Block[] = []
-    let block = this.#record(head)
-    while (block.body.kind === "input") {
-      inputs.push(block)
-      const parent = block.parents[0]
-      if (parent === undefined) throw new ProcessorFault("invalid_registers", "an input has no preceding configuration")
-      block = this.#record(parent)
-    }
+    const lineage = this.#lineage(head)
+    const inputs = lineage.suffix((block) => block.body.kind === "input")
+    const block = lineage.blocks[lineage.blocks.length - inputs.length - 1]
+    if (block === undefined) throw new ProcessorFault("invalid_registers", "an input has no preceding configuration")
 
     let registers: Registers
     if (block.body.kind === "output") {
@@ -492,7 +486,7 @@ export class Processor {
       registers = { head: block.address, base: block.address, tag: block.address }
     }
 
-    for (const input of inputs.reverse()) {
+    for (const input of inputs) {
       if (input.body.kind !== "input" || !input.body.tag.equals(registers.tag)) throw new ProcessorFault("invalid_registers", "input tag differs from the computation tag")
       registers = { ...registers, head: input.address }
     }
@@ -500,8 +494,8 @@ export class Processor {
   }
 
   #registersOfResult(result: Block): Registers {
-    if (result.body.kind !== "result") throw new ProcessorFault("invalid_registers", "record is not a result")
-    const callBlock = this.#record(result.body.call)
+    if (result.body.kind !== "result") throw new ProcessorFault("invalid_registers", "Block is not a result")
+    const callBlock = this.#block(result.body.call)
     if (callBlock.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result does not answer an output")
     const calls = new CompletionView(callBlock.body.completion).calls
     const at = result.body.at ?? 0
@@ -523,9 +517,7 @@ export class Processor {
       if (instruction?.tool !== "set_base" || !this.#json.isRecord(instruction.args)) continue
       const target = Resolver.recorded(instruction.args["address"], callBlock.parents)
       if (target === undefined) throw new ProcessorFault("invalid_registers", "set_base target is not recorded as a typed parent")
-      const prior = callBlock.parents[0]
-      if (prior === undefined) throw new ProcessorFault("invalid_registers", "set_base output has no preceding head")
-      base = this.#project(prior, target)
+      base = this.#project(this.#priorRegisters(callBlock).head, target)
     }
     return {
       head: result.address,
@@ -536,14 +528,7 @@ export class Processor {
   }
 
   #bundleResults(tip: Block, call: Address): readonly Block[] {
-    const newest: Block[] = []
-    let cursor: Block | undefined = tip
-    while (cursor?.body.kind === "result" && cursor.body.call.equals(call)) {
-      newest.push(cursor)
-      const parent: Address | undefined = cursor.parents[0]
-      cursor = parent === undefined || parent.equals(call) ? undefined : this.#memory.read(parent)
-    }
-    return newest.reverse()
+    return this.#lineage(tip.address).suffix((block) => block.body.kind === "result" && block.body.call.equals(call))
   }
 
   #recordedCallBase(block: Block, call: Call): Address {
@@ -562,8 +547,8 @@ export class Processor {
   }
 
   #priorRegisters(output: Block): Registers {
-    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "record is not an output")
-    const head = output.parents[0]
+    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "Block is not an output")
+    const head = this.#graph.parents(output.address)[0]
     if (head === undefined) throw new ProcessorFault("invalid_registers", "output has no preceding head")
     return {
       head,
@@ -574,7 +559,7 @@ export class Processor {
   }
 
   #halted(): boolean {
-    const block = this.#record(this.#registers.head)
+    const block = this.#block(this.#registers.head)
     if (block.body.kind !== "output") return false
     if (block.body.completion.stop !== "halt") return true
     return new CompletionView(block.body.completion).calls.length === 0 && this.#registers.frame === undefined
@@ -582,7 +567,7 @@ export class Processor {
 
   #lineage(head: Address): Lineage {
     try {
-      return new Lineage(this.#memory, head)
+      return new Lineage(this.#memory, this.#graph, head)
     } catch (error) {
       throw new ProcessorFault("invalid_registers", error instanceof Error ? error.message : "the lineage is invalid", { cause: error })
     }
@@ -777,7 +762,7 @@ export class Processor {
   #read(selection: ReadSelection, at: number, output: Block): Content {
     const { from, to } = selection
     if (from.equals(to)) {
-      const block = this.#record(from)
+      const block = this.#block(from)
       if (block.body.kind === "bytes" && selection.offset !== undefined && !this.#textual(block.body.mediaType)) {
         throw new ProcessorFault("parse_failure", "load offset requires a text payload")
       }
@@ -790,7 +775,7 @@ export class Processor {
       return [{ kind: "json", value: { ok: true, at } }, { kind: "block", block: block.address }]
     }
     if (selection.offset !== undefined) throw new ProcessorFault("parse_failure", "load offset applies to one block")
-    const stretch = this.#lineage(output.parents[0] as Address).stretch(from, to)
+    const stretch = this.#lineage(this.#priorRegisters(output).head).stretch(from, to)
     if (stretch === undefined) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
     return [{ kind: "json", value: { ok: true, at } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))]
   }
@@ -829,9 +814,9 @@ export class Processor {
     return INSTRUCTIONS.some((held) => held.name === tool)
   }
 
-  #record(hash: Address): Block {
-    const block = this.#memory.read(hash)
-    if (block === undefined) throw new ProcessorFault("invalid_registers", `register names no record at ${hash}`)
+  #block(hash: Address): Block {
+    const block = this.#memory.get(hash)
+    if (block === undefined) throw new ProcessorFault("invalid_registers", `register names no Block at ${hash}`)
     return block
   }
 }

@@ -384,7 +384,7 @@ export class ComputerSessions {
     if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
     const program = result.parents.find((parent) => parent.value === value["program"])
     if (program === undefined) return undefined
-    const block = this.#memory.read(program)
+    const block = this.#memory.get(program)
     const bytes = block?.body.kind === "bytes"
       ? Payload.open(this.#memory, program).bytes()
       : block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")

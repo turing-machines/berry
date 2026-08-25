@@ -147,12 +147,14 @@ export class Block {
   readonly parents: readonly Address[]
   readonly body: Body
   readonly provenance: Provenance
+  readonly size: number
 
-  constructor(address: Address, draft: BlockDraft) {
+  constructor(address: Address, draft: BlockDraft, size: number) {
     this.address = address
     this.parents = draft.parents
     this.body = draft.body
     this.provenance = draft.provenance
+    this.size = size
     Object.freeze(this)
   }
 
@@ -196,8 +198,8 @@ export class BlockCodec {
     if (!this.#json.isRecord(body)) throw new Error("block body is invalid")
     const draft = new BlockDraft(this.#bodyFromJson(body), provenance as Provenance, parents.map((parent) => Address.parse(parent as string)))
     const canonical = this.encode(draft)
-    if (!Address.derive("record", canonical).equals(address) || !this.#same(canonical, bytes)) throw new Error("block bytes violate their address or canonical form")
-    return new Block(address, draft)
+    if (!Address.derive("block", canonical).equals(address) || !this.#same(canonical, bytes)) throw new Error("block bytes violate their address or canonical form")
+    return new Block(address, draft, bytes.length)
   }
 
   #bodyToJson(body: Body): Json {

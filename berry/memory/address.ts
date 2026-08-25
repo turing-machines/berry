@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
 
-export type MemoryDomain = "record" | "leaf"
+export type MemoryDomain = "block" | "blob"
 
 const FORM = /^sha256:[0-9a-f]{64}$/
-const TAG: Readonly<Record<MemoryDomain, number>> = { leaf: 0x00, record: 0x01 }
+const TAG: Readonly<Record<MemoryDomain, number>> = { blob: 0x00, block: 0x01 }
 
 /** The content address of one immutable memory entry. */
 export class Address {

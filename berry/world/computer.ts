@@ -58,7 +58,7 @@ class LaunchProjection {
     const designation = program as string
     const address = invocation.addresses.get(designation)
     if (address === undefined) throw new Error(`program ${designation} is not one visible block`)
-    const block = this.#memory.read(address)
+    const block = this.#memory.get(address)
     if (block?.body.kind === "bytes") {
       return { kind: "program", program: address, bytes: Payload.open(this.#memory, address).bytes(), args: argv as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
     }

@@ -1,7 +1,8 @@
 import { Address } from "../memory/address.ts"
-import type { Block, Content, Provenance } from "../memory/block.ts"
+import { Blob } from "../memory/blob.ts"
+import { Block, type Content, type Provenance } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
-import { MemoryGraph } from "../memory/graph.ts"
+import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context, Registers } from "../processor/compile.ts"
 import type { Machine } from "../machine.ts"
@@ -16,7 +17,7 @@ export type WorldOptions = Readonly<{
 
 export type WorldMemoryEntry =
   | Readonly<{ kind: "block"; block: Block; size: number }>
-  | Readonly<{ kind: "leaf"; address: Address; size: number }>
+  | Readonly<{ kind: "blob"; blob: Blob }>
 
 /** The outside world's single door into one started language machine. */
 export class World {
@@ -71,16 +72,15 @@ export class World {
   }
 
   read(value: string | Address): Block | undefined {
-    return this.memory.read(typeof value === "string" ? Address.parse(value) : value)
+    return this.memory.get(typeof value === "string" ? Address.parse(value) : value)
   }
 
   inspect(value: string | Address): WorldMemoryEntry | undefined {
     const address = typeof value === "string" ? Address.parse(value) : value
-    const entry = this.memory.entry(address)
+    const entry = this.memory.inspect(address)
     if (entry === undefined) return undefined
-    if (entry.domain === "leaf") return { kind: "leaf", address, size: entry.bytes.length }
-    const block = this.memory.read(address)
-    return block === undefined ? undefined : { kind: "block", block, size: entry.bytes.length }
+    if (entry instanceof Blob) return { kind: "blob", blob: entry }
+    return { kind: "block", block: entry, size: entry.size }
   }
 
   subscribe(listener: (head: Address) => void): () => void {
@@ -176,10 +176,8 @@ export class World {
   }
 
   closure(root: Address): readonly Block[] {
-    return new MemoryGraph(this.memory).closure([root]).entries
-      .filter((entry) => entry.domain === "record")
-      .map((entry) => this.memory.read(entry.address))
-      .filter((block): block is Block => block !== undefined)
+    return new Graph(this.memory).closure([root]).entries
+      .filter((entry): entry is Block => entry instanceof Block)
   }
 
   lineage(): readonly Block[] {

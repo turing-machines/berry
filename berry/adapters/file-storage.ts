@@ -28,10 +28,6 @@ export class FileStorage implements ByteStorage {
     this.#replace(path, bytes)
   }
 
-  has(address: Address): boolean {
-    return existsSync(this.#path(address))
-  }
-
   #path(address: Address): string {
     return join(this.#directory, address.digest)
   }

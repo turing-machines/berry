@@ -23,7 +23,7 @@ export class ModelSwitchboard implements Model {
   complete(context: Context, signal?: AbortSignal): Promise<Completion> {
     const address = this.#options.register()
     if (address === undefined) return this.#options.fallback.complete(context, signal)
-    const block = this.#options.memory.read(address)
+    const block = this.#options.memory.get(address)
     const name = block?.content.filter((part) => part.kind === "text").map((part) => part.kind === "text" ? part.text : "").join("\n").trim() ?? ""
     if (name === "") return this.#options.fallback.complete(context, signal)
     let model = this.#models.get(name)

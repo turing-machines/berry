@@ -36,7 +36,7 @@ export type WireBody =
   | Readonly<{ kind: "output"; completion: WireCompletion; tag: string; base: string; frame?: string }>
   /** `at` names the answered slot of a bundle (absent = 0). */
   | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number; tag: string }>
-  /** a payload's descriptor: the chunk tree of its leaves (the bytes ride GET /blob) */
+  /** a payload's descriptor: the chunk tree of its Blobs (the bytes ride GET /blob) */
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Readonly<{ leaf: string; size: number }>[] }>
 
 export type WireBlock = Readonly<{
@@ -46,11 +46,11 @@ export type WireBlock = Readonly<{
   provenance: "model" | "processor" | "monitor" | "world" | "process"
 }>
 
-/** One immutable entry read by address. A leaf stays opaque here; payload
+/** One immutable entry read by address. A Blob stays opaque here; payload
  * bytes have their one door at GET /blob. */
 export type WireMemoryEntry =
   | Readonly<{ kind: "block"; block: WireBlock; size: number }>
-  | Readonly<{ kind: "leaf"; address: string; size: number }>
+  | Readonly<{ kind: "blob"; address: string; size: number }>
 
 /** The register file as the processor names it (research/processor-foundation §6):
  * `head` — the chain's tip, the one register whose write commits a step;
@@ -143,7 +143,7 @@ export const BUNDLE_TYPE = "application/x-berry-bundle"
 /** The bundle import receipt: every entry committed, in closure order. */
 export type BundleReceipt = Readonly<{ committed: readonly string[]; roots: readonly string[] }>
 
-/** The blob endpoint's receipt: the payload's leaves stand on the blob
+/** The blob endpoint's receipt: the payload's Blobs stand on the blob
  * store, the descriptor in memory — reference the descriptor from an input. */
 export type BlobReceipt = Readonly<{ descriptor: string; mediaType: string; size: number }>
 

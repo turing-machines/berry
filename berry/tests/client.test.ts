@@ -168,10 +168,10 @@ test("the memory view verifies one addressed entry, resolves only visible unique
     { role: "base", address: parent },
     { role: "content", address: sibling },
   ])
-  const leaf = `sha256:${"e".repeat(64)}`
-  const selectedLeaf = new MemorySelection(leaf, { kind: "leaf", address: leaf, size: 3 })
-  assert.equal(selectedLeaf.block, undefined)
-  assert.throws(() => new MemorySelection(root, { kind: "leaf", address: leaf, size: 3 }), /memory_address_mismatch/)
+  const blob = `sha256:${"e".repeat(64)}`
+  const selectedBlob = new MemorySelection(blob, { kind: "blob", address: blob, size: 3 })
+  assert.equal(selectedBlob.block, undefined)
+  assert.throws(() => new MemorySelection(root, { kind: "blob", address: blob, size: 3 }), /memory_address_mismatch/)
 })
 
 test("a typed block reference matching an inline address is not rendered twice", () => {
