@@ -785,12 +785,23 @@ export class Processor {
         const end = Math.min(text.length, offset + 4_000)
         return [{ kind: "json", value: { ok: true, at, offset, remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }]
       }
-      return [{ kind: "json", value: { ok: true, at } }, { kind: "block", block: block.address }]
+      return [{ kind: "json", value: { ok: true, at } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
     }
     if (selection.offset !== undefined) throw new ProcessorFault("parse_failure", "load offset applies to one block")
     const stretch = this.#lineage(this.#priorRegisters(output).head).stretch(from, to)
     if (stretch === undefined) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
     return [{ kind: "json", value: { ok: true, at } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))]
+  }
+
+  /** A bare point reading resolves a pair to its value: a result Block
+   * stands for the blocks it carried, so reading it reads those, however
+   * many result shells stand between. Offset reads stay on the named
+   * Block — the zipper suffix names that exact continuation spelling. */
+  #valuesOf(block: Block): readonly Address[] {
+    if (block.body.kind !== "result") return [block.address]
+    const carried = block.body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+    if (carried.length === 0) return [block.address]
+    return carried.flatMap((address) => this.#valuesOf(this.#block(address)))
   }
 
   #callReferences(call: Call, addresses: Resolver): readonly Address[] {

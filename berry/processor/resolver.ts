@@ -122,7 +122,12 @@ export class Resolver {
   operand(value: unknown): Address {
     if (typeof value !== "string" || value === "") throw new Error("an operand must be one visible designation")
     const address = this.resolve(value)
-    if (address === undefined) throw new Error(`designation ${value} is not visible`)
+    if (address === undefined) {
+      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+        throw new Error(`designation ${value} is a URL, not a memory address — an operand is a visible label or a written # address`)
+      }
+      throw new Error(`designation ${value} is not visible`)
+    }
     return address
   }
 

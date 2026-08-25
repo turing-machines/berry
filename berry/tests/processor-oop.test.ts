@@ -699,6 +699,51 @@ test("LOAD reads an ordered vector in one result", async () => {
   ])
 })
 
+test("LOAD resolves a pair to its value through any depth of result shells", async () => {
+  const { memory, input } = boot()
+  let pair: string | undefined
+  const model = new TableModel((_context, at) => {
+    if (at === 0) return instruction("store", storeText("the carried note"))
+    assert.ok(pair)
+    return instruction("load", load(pair))
+  })
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+  const stored = memory.get(processor.snapshot())
+  assert.equal(stored?.body.kind, "result")
+  const value = stored?.body.kind === "result" ? stored.body.content.find((part) => part.kind === "block") : undefined
+  assert.ok(value !== undefined && value.kind === "block")
+
+  pair = `#${stored.address.digest.slice(0, 12)}`
+  await processor.step()
+  const read = memory.get(processor.snapshot())
+  assert.equal(read?.body.kind, "result")
+  const carried = read?.body.kind === "result" ? read.body.content.filter((part) => part.kind === "block") : []
+  assert.equal(carried.length === 1 && carried[0]?.kind === "block" && carried[0].block.equals(value.block), true)
+
+  pair = `#${read.address.digest.slice(0, 12)}`
+  await processor.step()
+  const again = memory.get(processor.snapshot())
+  const nested = again?.body.kind === "result" ? again.body.content.filter((part) => part.kind === "block") : []
+  assert.equal(nested.length === 1 && nested[0]?.kind === "block" && nested[0].block.equals(value.block), true)
+  assert.match(JSON.stringify(processor.context().messages), /the carried note/)
+})
+
+test("LOAD refuses a URL operand by category, never by visibility", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("load", { from: "https://example.com/page", offset: 0 }))
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /a URL, not a memory address/)
+  assert.doesNotMatch(JSON.stringify(fault), /is not visible/)
+})
+
 test("LOAD derives point semantics from cardinality and rejects modifiers only on plural vectors", async () => {
   const { memory, genesis, input } = boot()
   const word = (address: typeof genesis): string => `#${address.digest.slice(0, 12)}`
