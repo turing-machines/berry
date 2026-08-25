@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { Machine, VolatileRoot } from "../machine.ts"
+import type { LogPort } from "../machine.ts"
 import type { Completion, Content } from "../memory/block.ts"
 import { Block, BlockDraft } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
@@ -145,6 +146,34 @@ class ParallelFramesModel implements Model {
     }
     return ScriptedModel.say("joined")
   }
+}
+
+class LoggedForkToolsModel implements Model {
+  #rootPasses = 0
+
+  complete(context: Context): Promise<Completion> {
+    if (context.system.text.includes("child doctrine")) {
+      if (context.messages.some((message) => message.role === "tool")) return Promise.resolve(ScriptedModel.say("child done"))
+      return Promise.resolve(ScriptedModel.call("echo", { value: "inside child" }))
+    }
+    this.#rootPasses += 1
+    if (this.#rootPasses === 1) {
+      return Promise.resolve(ScriptedModel.bundle(
+        { tool: "call", args: { system: "child.md", base: "head", input: "one" } },
+        { tool: "call", args: { system: "child.md", base: "head", input: "two" } },
+      ))
+    }
+    return Promise.resolve(ScriptedModel.say("joined"))
+  }
+}
+
+class CaptureLog implements LogPort {
+  readonly events: Array<Readonly<{ level: string; message: string; data?: unknown }>> = []
+
+  trace(message: string, data?: unknown): void { this.events.push({ level: "trace", message, data }) }
+  info(message: string, data?: unknown): void { this.events.push({ level: "info", message, data }) }
+  warn(message: string, data?: unknown): void { this.events.push({ level: "warn", message, data }) }
+  fault(message: string, data?: unknown): void { this.events.push({ level: "fault", message, data }) }
 }
 
 class ParallelFramesGate implements Model {
@@ -362,6 +391,27 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
     const value = memory.get(part.block)
     return value?.content.find((held) => held.kind === "text")?.text
   }), ["one answer", "two answer", "three answer"])
+})
+
+test("diagnostics retain every nested tool bundle under its recorded fork frame", async () => {
+  const memory = Memory.volatile()
+  const fixture = NamespaceFixture.create(Memory.volatile(), "root doctrine", { "child.md": [{ kind: "text", text: "child doctrine" }] })
+  const log = new CaptureLog()
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model: new LoggedForkToolsModel(), tools: new Tools([new Echo()]), root: new VolatileRoot(), log })
+  machine.start(fixture.bundle(), [{ kind: "text", text: "go" }])
+
+  await machine.run(2)
+
+  const nested = (message: string) => log.events.filter((event) => {
+    if (event.message !== message || typeof event.data !== "object" || event.data === null) return false
+    const data = event.data as { tools?: readonly string[]; frame?: string }
+    return data.tools?.length === 1 && data.tools[0] === "echo" && typeof data.frame === "string"
+  })
+  const started = nested("tools_started")
+  const completed = nested("tools_completed")
+  assert.equal(started.length, 2)
+  assert.equal(completed.length, 2)
+  assert.equal(new Set(started.map((event) => (event.data as { frame: string }).frame)).size, 2)
 })
 
 test("one bundle may mix a language instruction with an outside tool", async () => {

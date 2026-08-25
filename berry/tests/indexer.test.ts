@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { RecallTool } from "../adapters/recall.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import type { Embedder } from "../indexer/embed.ts"
-import { TrigramEmbedder } from "../indexer/embed.ts"
+import { EmbedderFault, TeiEmbedder, TrigramEmbedder } from "../indexer/embed.ts"
 import { startSemanticIndex } from "../indexer/semantic.ts"
 import { Machine, VolatileRoot } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
@@ -40,7 +40,31 @@ class RecoveringEmbedder implements Embedder {
   }
 }
 
+class RefusingEmbedder implements Embedder {
+  readonly id = "refusing"
+  calls = 0
+
+  embed(): Promise<readonly Float32Array[]> {
+    this.calls += 1
+    return Promise.reject(new EmbedderFault("the request is permanently invalid", false))
+  }
+}
+
 const json = async <T>(response: Response): Promise<T> => response.json() as Promise<T>
+
+test("TEI partitions a finite embedding request without changing vector order", async () => {
+  const batches: number[] = []
+  const fetcher = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init?.body)) as { inputs: string[] }
+    batches.push(body.inputs.length)
+    return new Response(JSON.stringify(body.inputs.map((text) => [Number(text) + 1, 1])), { status: 200 })
+  }) as typeof globalThis.fetch
+  const texts = Array.from({ length: 65 }, (_, at) => String(at))
+  const vectors = await new TeiEmbedder("http://embed.invalid/embed", fetcher, 32).embed(texts)
+  assert.deepEqual(batches, [32, 32, 1])
+  assert.equal(vectors.length, texts.length)
+  assert.ok((vectors[0]?.[0] ?? Infinity) < (vectors[64]?.[0] ?? -Infinity))
+})
 
 test("semantic recall is a resumable address projection over graph closure", { timeout: 10_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-index-"))
@@ -149,6 +173,34 @@ test("a failed projection retries under its lifetime and catches up without anot
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
     assert.ok(embedder.calls >= 3)
+  } finally {
+    await index?.close().catch(() => undefined)
+    await server.close().catch(() => undefined)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("a permanent embedding refusal is a terminal, not an unquenchable retry", { timeout: 10_000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-index-terminal-"))
+  const memory = Memory.volatile()
+  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  machine.start()
+  const world = new World(machine, { identity: "indexer-terminal" })
+  world.input([{ kind: "text", text: "this record is long enough to require one semantic embedding request" }])
+  const server = new BerryServer({ world })
+  await server.listen(0)
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const embedder = new RefusingEmbedder()
+  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  try {
+    index = await startSemanticIndex({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 10 })
+    await index.caughtUp()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(embedder.calls, 1)
+    world.input([{ kind: "text", text: "another graph transition cannot repair an invalid embedder request" }])
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(embedder.calls, 1)
   } finally {
     await index?.close().catch(() => undefined)
     await server.close().catch(() => undefined)

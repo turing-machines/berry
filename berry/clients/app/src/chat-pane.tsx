@@ -84,7 +84,9 @@ export const ChatPane = ({
   const [composerHeight, setComposerHeight] = useState(76)
   // one opener: the wide client's dock, else the pane's own lightbox
   const open = onDock ?? ((entries: readonly AttachmentEntry[], index: number) => setViewing({ entries, index }))
-  const frameRow = machine.page?.frames.find((held) => (held.frame ?? "base") === frame)
+  const selectedFrame = feed.find((held) => held.kind === "card" && held.enter?.key === frame && held.enter.frame !== undefined)
+  const selectedFrameAddress = selectedFrame?.kind === "card" ? selectedFrame.enter?.frame : undefined
+  const frameRow = machine.page?.frames.find((held) => (held.frame ?? "base") === (selectedFrameAddress ?? frame))
   const [systemTitle, setSystemTitle] = useState<string>()
   useEffect(() => {
     setSystemTitle(undefined)

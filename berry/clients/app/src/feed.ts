@@ -1,4 +1,4 @@
-import type { FrameRow, TracePage, WireContent } from "../../../server/wire.ts"
+import type { FrameRow, TracePage, WireBlock, WireContent } from "../../../server/wire.ts"
 import { Wire } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
@@ -19,9 +19,10 @@ export type BubbleSegment =
   /** words, or an address notation with a canonical typed target (address.ts: the glass's one reader) */
   | AddressPiece
 
-/** Every item carries the context it ran under — the view filter's key
- * (the call record — the frame, or "base" at the top), read off the
- * records themselves: MVC's law, many views over the one feed. */
+/** Every item carries the context it ran under — the view filter's key.
+ * A scalar call is its frame Block; one slot of a recorded bundle is the
+ * durable pair (request, at). Fork frames retain that pair and let the fold
+ * join their child stretches without a client-side branch table. */
 export type FeedItem =
   | Readonly<{
       kind: "bubble"
@@ -48,10 +49,10 @@ export type FeedItem =
       title: string
       body: string
       tone: "pending" | "ok" | "bad"
-      /** A FRAME HANDLE: the card of a closed call — its record is the child's frame; the collapsed document folds the
-       * child's whole stretch behind it (NLS's collapse, the debugger's step-over), a tap opens the frame's own pane.
-       * `key` is the frame (the call record), `target` the system address as the window spells it. */
-      enter?: Readonly<{ key: string; target: string }>
+      /** A FRAME HANDLE: the card of a closed call. `key` is its stable
+       * scalar-frame or bundle-slot context; `frame` is the fork Block once
+       * that recorded branch belongs to the root closure. */
+      enter?: Readonly<{ key: string; target: string; frame?: string }>
     }
   /** `busy` draws the spinner beside the label — the activity in flight. */
   | Readonly<{
@@ -169,6 +170,18 @@ const faultOf = (content: WireContent): string | undefined => {
   return undefined
 }
 
+const forkOf = (block: WireBlock): Readonly<{ call: string; at: number }> | undefined => {
+  if (block.body.kind !== "output") return undefined
+  for (const part of block.body.completion.content) {
+    if (part.kind !== "json") continue
+    const fork = recordOf(recordOf(part.value)?.["fork"])
+    const call = fork?.["call"]
+    const at = fork?.["at"]
+    if (typeof call === "string" && Number.isSafeInteger(at) && (at as number) >= 0) return { call, at: at as number }
+  }
+  return undefined
+}
+
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
   // what the page serves: descriptors some typed part on the trace
@@ -179,15 +192,25 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   for (const held of page.descriptors) served.set(held.id, held.id)
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
+  const contextByForkFrame = new Map<string, string>()
+  const frameByContext = new Map<string, string>()
+  for (const block of page.trace) {
+    const fork = forkOf(block)
+    if (fork === undefined) continue
+    const context = `${fork.call}#${fork.at}`
+    contextByForkFrame.set(block.id, context)
+    frameByContext.set(context, block.id)
+  }
   // THE FRAME IS THE CONTEXT: every output carries the frame it ran under (the call record — the child's head, base and
   // frame register; none at the top, "base"); a result runs under its call's frame; an input under the frame it was
   // appended into — the one running at that point of the lineage. The attribution is read off the records, never off a table.
   const byId = new Map(page.trace.map((held) => [held.id, held]))
   let current = "base"
+  const contextOf = (frame: string | undefined): string => frame === undefined ? "base" : contextByForkFrame.get(frame) ?? frame
   const frameOf = (held: (typeof page.trace)[number]): string => {
     const body = held.body as { kind?: string; frame?: string; call?: string }
-    if (body.kind === "output") return body.frame ?? "base"
-    if (body.kind === "result" && typeof body.call === "string") return (byId.get(body.call)?.body as { frame?: string } | undefined)?.frame ?? "base"
+    if (body.kind === "output") return contextOf(body.frame)
+    if (body.kind === "result" && typeof body.call === "string") return contextOf((byId.get(body.call)?.body as { frame?: string } | undefined)?.frame)
     return current
   }
 
@@ -228,6 +251,10 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       ]
       out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
     } else if (body.kind === "output") {
+      // A fork frame is Processor provenance for one parent bundle slot. Its
+      // call is already represented by that slot's card; drawing it again
+      // gives one operation two handles and duplicates the entry argument.
+      if (forkOf(block) !== undefined) continue
       const completion = body.completion
       const segments = segmentsOf(completion.content, served)
       const bundle = Wire.calls(completion)
@@ -242,6 +269,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           // designation law; address.ts targetOf — the glass's one resolver), so the chip spells it once, never ##
           const asked = held.tool === "call" ? recordOf(held.args)?.["system"] : undefined
           const system = typeof asked === "string" ? (targetOf(asked.replace(/^#/, "").replace(/^sha256:/, "").toLowerCase(), block.parents) ?? asked) : undefined
+          const child = bundle.length === 1 ? block.id : `${block.id}#${at}`
+          const frame = frameByContext.get(child)
           const card: FeedItem & { kind: "card" } = {
             kind: "card",
             id: `${block.id}#${at}`,
@@ -249,7 +278,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
             title: held.tool,
             body: JSON.stringify(held.args, null, 1),
             tone: "pending",
-            ...(held.tool === "call" ? { enter: { key: block.id, target: typeof system === "string" ? system : "call" } } : {}),
+            ...(held.tool === "call" ? { enter: { key: child, target: typeof system === "string" ? system : "call", ...(frame === undefined ? {} : { frame }) } } : {}),
           }
           cards.set(card.id, card)
           out.push(card)
@@ -265,7 +294,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
               out.push({
                 kind: "bubble",
                 id: `${block.id}#${at}-argument`,
-                context: block.id,
+                context: child,
                 side: "user",
                 segments: [{ kind: "text", text }],
                 seam: "argument",
@@ -339,12 +368,13 @@ export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: re
   feed.flatMap((item): readonly FeedItem[] => {
     if (item.context !== key) return []
     if (item.kind !== "card" || item.enter === undefined) return [item]
-    const child = item.enter.key
+    const enter = item.enter
+    const child = enter.key
     // The entry argument is a message in the child's context, but its
     // memory record is the call already represented by this handle.
     const count = feed.filter((held) => held.context === child && !(held.kind === "bubble" && held.seam === "argument")).length
-    const row = frames.find((held) => held.frame === child)
-    const running = row?.state === "current" && busy
+    const row = frames.find((held) => held.frame === (enter.frame ?? child))
+    const running = busy && (row?.state === "current" || (row === undefined && item.tone === "pending"))
     const summary = [`${count} record${count === 1 ? "" : "s"}`, ...(row === undefined ? [] : [row.state])].join(" · ")
-    return [{ kind: "chip", id: item.id, context: item.context, label: `${item.title} ${spell(item.enter.target)} · ${summary}`, enter: item.enter, ...(running ? { busy: true } : {}) }]
+    return [{ kind: "chip", id: item.id, context: item.context, label: `${item.title} ${spell(enter.target)} · ${summary}`, enter, ...(running ? { busy: true } : {}) }]
   })

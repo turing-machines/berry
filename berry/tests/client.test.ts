@@ -105,6 +105,82 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
   assert.equal((folded[1] as { busy?: boolean }).busy, undefined)
 })
 
+test("fork slots keep distinct inputs and fold each recorded branch behind only its own handle", () => {
+  const system = `sha256:${"c".repeat(64)}`
+  const request: WireBlock = {
+    id: "fork-request",
+    parents: [system],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: {
+        stop: "halt",
+        content: [],
+        calls: [
+          { tool: "call", args: { system, base: "head", input: "first brief" } },
+          { tool: "call", args: { system, base: "head", input: "second brief" } },
+        ],
+      },
+      tag: "g",
+      base: "g",
+    },
+  }
+  const frame = (id: string, at: number, input: string): WireBlock => ({
+    id,
+    parents: ["fork-request", system],
+    provenance: "processor",
+    body: {
+      kind: "output",
+      completion: {
+        stop: "halt",
+        content: [{ kind: "json", value: { fork: { call: "fork-request", at } } }],
+        call: { tool: "call", args: { system, base: "head", input } },
+      },
+      tag: "g",
+      base: "g",
+    },
+  })
+  const child = (id: string, frameId: string, text: string): WireBlock => ({
+    id,
+    parents: [frameId],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] }, tag: "g", base: frameId, frame: frameId },
+  })
+  const result = (id: string, at: number, value: string): WireBlock => ({
+    id,
+    parents: ["fork-request", value],
+    provenance: "processor",
+    body: { kind: "result", call: "fork-request", at, content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], tag: "g" },
+  })
+  const trace = [
+    request,
+    frame("frame-0", 0, "first brief"),
+    child("answer-0", "frame-0", "first answer"),
+    frame("frame-1", 1, "second brief"),
+    child("answer-1", "frame-1", "second answer"),
+    result("result-0", 0, "answer-0"),
+    result("result-1", 1, "answer-1"),
+  ]
+  const page = pageOf(trace, [], [{ state: "current" }, { frame: "frame-0", system, state: "returned" }, { frame: "frame-1", system, state: "returned" }])
+  const feed = buildFeed(page)
+  const handles = feed.filter((held) => held.kind === "card" && held.enter !== undefined)
+  assert.equal(handles.length, 2)
+  assert.deepEqual(handles.map((held) => held.kind === "card" ? held.enter : undefined), [
+    { key: "fork-request#0", target: system, frame: "frame-0" },
+    { key: "fork-request#1", target: system, frame: "frame-1" },
+  ])
+  const first = collapsedFeed(feed, "fork-request#0", page.frames, false)
+  const second = collapsedFeed(feed, "fork-request#1", page.frames, false)
+  assert.deepEqual(first.filter((held) => held.kind === "bubble").map((held) => held.kind === "bubble" ? held.segments : []), [
+    [{ kind: "text", text: "first brief" }],
+    [{ kind: "text", text: "first answer" }],
+  ])
+  assert.deepEqual(second.filter((held) => held.kind === "bubble").map((held) => held.kind === "bubble" ? held.segments : []), [
+    [{ kind: "text", text: "second brief" }],
+    [{ kind: "text", text: "second answer" }],
+  ])
+})
+
 test("the glass renders committed words verbatim and never extracts an address envelope from content", () => {
   const items = buildFeed(
     pageOf([

@@ -2,6 +2,7 @@ import { createServer } from "node:http"
 import type { Server } from "node:http"
 import type { WireBlock, WireContent, WireMemoryEntry } from "../server/wire.ts"
 import type { Embedder } from "./embed.ts"
+import { EmbedderFault } from "./embed.ts"
 import { TrigramEmbedder } from "./embed.ts"
 import { GraphFeed } from "./feed.ts"
 import type { SemanticChunk } from "./sidecar.ts"
@@ -108,6 +109,7 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
   let completed = 0
   let active: Promise<void> | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
+  let terminal = false
   const retryMs = options.retryMs ?? 5_000
   if (!Number.isSafeInteger(retryMs) || retryMs <= 0) throw new Error("index retry interval must be a positive integer")
 
@@ -171,6 +173,7 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
 
   const pump = (): Promise<void> => {
     requested += 1
+    if (terminal) return active ?? Promise.resolve()
     if (active !== undefined) return active
     active = (async () => {
       while (completed < requested) {
@@ -182,8 +185,14 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
         } catch (caught) {
           if (lifetime.signal.aborted) return
           error = caught instanceof Error ? caught.message : String(caught)
-          log.fault("index_failed", { hint: error })
-          if (retry === undefined) {
+          const retryable = !(caught instanceof EmbedderFault) || caught.retryable
+          log.fault("index_failed", { hint: error, retryable })
+          if (!retryable) {
+            terminal = true
+            if (retry !== undefined) clearTimeout(retry)
+            retry = undefined
+          }
+          if (retryable && retry === undefined) {
             retry = setTimeout(() => {
               retry = undefined
               void pump()
@@ -193,6 +202,10 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
           }
         }
         completed = target
+        if (terminal) {
+          completed = requested
+          break
+        }
       }
     })().finally(() => { active = undefined })
     return active

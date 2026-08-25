@@ -151,13 +151,10 @@ export class Machine {
       this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
       if (result.requests !== undefined) {
         try {
-          this.#log?.info("tools_started", this.#state({ step: steps, tools: result.requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }))
-          const settlement = await this.#settle(processor, result.requests, maxSteps, signal, run)
+          const settlement = await this.#settle(processor, result.requests, maxSteps, signal, run, steps)
           this.#commit(processor.snapshot())
           settlement.commit()
-          this.#log?.info("tools_completed", this.#state({ step: steps, tools: result.requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }))
         } catch (error) {
-          if (signal?.aborted === true) this.#log?.info("tools_interrupted", this.#state({ step: steps, tools: result.requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }))
           this.#trap(processor, error, signal, run)
         }
       }
@@ -175,8 +172,15 @@ export class Machine {
   /** A recorded request bundle is a finite fork followed by one deterministic
    * join. Outside tools and closed calls start together; Processor alone
    * commits their answers in the model's slot order. */
-  async #settle(processor: Processor, requests: readonly ToolRequest[], maxSteps: number, signal?: AbortSignal, run?: number): Promise<Settlement> {
+  async #settle(processor: Processor, requests: readonly ToolRequest[], maxSteps: number, signal?: AbortSignal, run?: number, step?: number): Promise<Settlement> {
     const completed: Answer[] = []
+    const fields = { ...(step === undefined ? {} : { step }), tools: requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }
+    const frame = processor.registers.frame
+    const state = (data: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => {
+      const current = this.#stateOf(processor, data)
+      return frame === undefined ? current : { ...current, frame: frame.value }
+    }
+    this.#log?.info("tools_started", state(fields))
     try {
       const answers = await Promise.all(requests.map(async (request): Promise<Answer> => {
         const answer = request.tool === "call"
@@ -193,15 +197,23 @@ export class Machine {
           if (settled) return
           settled = true
           for (const answer of answers) answer.commit()
+          this.#log?.info("tools_completed", state(fields))
         },
         abandon: () => {
           if (settled) return
           settled = true
           for (const answer of answers) answer.abandon()
+          this.#log?.info("tools_abandoned", state(fields))
         },
       }
     } catch (error) {
       for (const answer of completed) answer.abandon()
+      const message = signal?.aborted === true ? "tools_interrupted" : "tools_failed"
+      const data = signal?.aborted === true
+        ? fields
+        : { ...fields, hint: error instanceof Error ? error.message : String(error) }
+      if (signal?.aborted === true) this.#log?.info(message, state(data))
+      else this.#log?.fault(message, state(data))
       throw error
     }
   }
@@ -241,7 +253,7 @@ export class Machine {
           this.#log?.fault("frame_trapped", { output: request.output.value, at: request.at, frame: frame.value, value: terminal.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
           return answer(terminal)
         }
-        if (result.requests !== undefined) settlements.push(await this.#settle(processor, result.requests, maxSteps, signal, run))
+        if (result.requests !== undefined) settlements.push(await this.#settle(processor, result.requests, maxSteps, signal, run, steps + 1))
         const delivered = processor.returned(frame)
         if (delivered !== undefined) {
           this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: delivered.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
@@ -253,7 +265,8 @@ export class Machine {
       return answer(terminal)
     } catch (error) {
       for (const held of settlements) held.abandon()
-      this.#log?.info("frame_interrupted", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
+      if (signal?.aborted === true) this.#log?.info("frame_interrupted", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
+      else this.#log?.fault("frame_failed", { output: request.output.value, at: request.at, frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
       throw error
     }
   }
@@ -269,7 +282,11 @@ export class Machine {
   }
 
   #state(fields: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-    const registers = this.#runningProcessor().registers
+    return this.#stateOf(this.#runningProcessor(), fields)
+  }
+
+  #stateOf(processor: Processor, fields: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+    const registers = processor.registers
     return {
       ...fields,
       head: registers.head.value,
