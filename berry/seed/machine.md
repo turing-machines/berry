@@ -78,10 +78,13 @@ choose the child's aperture.
 - `load { from, to?, offset? }` — read one address or an ordered non-empty
   address vector into your next window. Use scalar `from` for one point or a
   vector for independent points instead of spending one turn per address.
+  Repeating aliases of the same resolved address does not make another point;
+  the machine keeps their first position.
   With point cardinality, `to` reads the chain from `from` through `to`, oldest
   first, and `offset` reads one text-payload slice; never combine them. A
-  one-element vector is the same point and normalizes to scalar form when a
-  modifier is present. A range past one window's budget shows its head and names where to continue.
+  vector resolving to one address is the same point and normalizes to scalar
+  form when a modifier is present. A range past one window's budget shows its
+  head and names where to continue.
   A long record shows a slice and ends with where to continue: call again
   with that `offset`. A tree (a record naming other records by name) reads
   as its names beside their addresses — load a child's address to read
@@ -95,7 +98,9 @@ choose the child's aperture.
   `{ kind: "text", text }`, `{ kind: "json", value }`, and
   `{ kind: "block", block }` parts. A `block` value is either an exact visible
   label/address or the zero-based integer position of an earlier draft in this
-  call; a current register word is also accepted and becomes its concrete
+  same call. A Block returned by an earlier `store` must use its visible
+  address string, never that earlier call's local integer. A current register
+  word is also accepted and becomes its concrete
   address. The backward-only rule permits every finite DAG and makes a cycle
   unrepresentable without adding a local name domain. The result contains only
   drafts not referenced by a later draft: the graph roots as typed block parts
@@ -104,8 +109,10 @@ choose the child's aperture.
   `{ "kind": "json", "value": { "tree": ["label", ...] } }`, followed inside
   that vector by one block part per label at the same index. Supply matching
   pairs in any order; the processor records them in canonical label order.
-  `tree` is the array itself, never an `item` wrapper. Local draft positions resolve before storage
-  and never enter a block. The same `store` writes ordinary data, Trees, and
+  `tree` is the array itself, and its block parts stand directly beside it in
+  the same content vector, never inside a `content` or `item` wrapper. Local
+  draft positions resolve before storage and never enter a block. The same
+  `store` writes ordinary data, Trees, and
   their children together;
   the JSON `tree` key is its discriminant and must be in the first part, and an
   invalid declaration fails before any draft is appended. Loading a Tree exposes its entries as local bindings.

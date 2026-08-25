@@ -626,13 +626,15 @@ export class Processor {
       }
       switch (call.tool) {
         case "load": {
+          if (args["to"] === "") delete args["to"]
           const from = args["from"]
           if (Array.isArray(from)) {
-            const recorded = from.map((value): Json => {
+            const relocated = from.map((value): Json => {
               if (typeof value !== "string") return value
               const address = resolve(value)
               return address === undefined ? value : resolver.addressOf(address)
             })
+            const recorded = relocated.filter((value, at) => relocated.findIndex((held) => held === value) === at)
             args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined)
               ? recorded[0] as Json
               : recorded
@@ -704,10 +706,12 @@ export class Processor {
     if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "store blocks must be a non-empty array")
     return value.map((held, at): StoredBlock => {
       if (!this.#json.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
-        throw new ProcessorFault("parse_failure", "store block draft must contain exactly one content array")
+        throw new ProcessorFault("parse_failure", "each store draft must be exactly { content: [...] }")
       }
       const content = held["content"].map((part): StoredPart => {
-        if (!this.#json.isRecord(part) || typeof part["kind"] !== "string") throw new ProcessorFault("parse_failure", "store content part is invalid")
+        if (!this.#json.isRecord(part) || typeof part["kind"] !== "string") {
+          throw new ProcessorFault("parse_failure", "each store content part must be text, json, or block directly inside the draft's content array; content/item wrappers are not parts")
+        }
         const keys = Object.keys(part)
         const exact = (expected: readonly string[]): boolean => keys.length === expected.length && keys.every((key) => expected.includes(key))
         switch (part["kind"]) {
@@ -722,7 +726,9 @@ export class Processor {
             if (Number.isSafeInteger(part["block"]) && (part["block"] as number) >= 0 && (part["block"] as number) < at) {
               return { kind: "block", block: part["block"] as number }
             }
-            if (typeof part["block"] !== "string") throw new ProcessorFault("parse_failure", "store block index must name an earlier draft")
+            if (typeof part["block"] !== "string") {
+              throw new ProcessorFault("parse_failure", `store block index ${String(part["block"])} is local to this call and must name an earlier draft; use a visible address string for a Block from an earlier call`)
+            }
             return { kind: "block", block: this.#operand(addresses, part["block"]) }
           default:
             throw new ProcessorFault("parse_failure", `store content kind ${part["kind"]} is invalid`)
@@ -739,7 +745,7 @@ export class Processor {
 
   #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
     const source = args["from"]
-    const to = args["to"]
+    const to = args["to"] === "" ? undefined : args["to"]
     const offset = args["offset"]
     if (to !== undefined && offset !== undefined) throw new ProcessorFault("parse_failure", "load to and offset are exclusive")
     if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
@@ -747,11 +753,18 @@ export class Processor {
     }
     if (Array.isArray(source)) {
       if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
-      if (to !== undefined || offset !== undefined) throw new ProcessorFault("parse_failure", "load modifiers require point cardinality")
-      return source.map((held): ReadSelection => {
-        const from = this.#operand(addresses, held)
-        return { from, to: from }
-      })
+      const points: Address[] = []
+      for (const held of source) {
+        const point = this.#operand(addresses, held)
+        if (!points.some((address) => address.equals(point))) points.push(point)
+      }
+      if (to !== undefined || offset !== undefined) {
+        if (points.length !== 1) throw new ProcessorFault("parse_failure", "load modifiers require point cardinality")
+        const from = points[0] as Address
+        const end = to === undefined ? from : this.#operand(addresses, to)
+        return [{ from, to: end, ...(offset === undefined ? {} : { offset: offset as number }) }]
+      }
+      return points.map((from): ReadSelection => ({ from, to: from }))
     }
     if (to === undefined && offset === undefined) throw new ProcessorFault("parse_failure", "point load must record from as a vector")
     const from = this.#operand(addresses, source)

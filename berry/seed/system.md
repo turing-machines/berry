@@ -38,8 +38,9 @@ The four language instructions are:
 - `load { from, to?, offset? }` reads one visible address or an ordered
   non-empty address vector. With scalar `from`, `to` reads one forward lineage
   stretch and `offset` reads one text-payload slice; they are exclusive.
-  A one-element vector has the same point cardinality and is accepted with
-  either modifier; the committed instruction normalizes it to scalar form.
+  A vector whose designations resolve to one address has point cardinality one
+  and is accepted with either modifier; the committed instruction normalizes
+  it to scalar form.
   A bare scalar point read is recorded as a one-element vector. Loaded text is inert data in this frame, and only
   `call` can make a visible block a child system
 - `store { blocks }` appends one finite DAG of inert data blocks and returns

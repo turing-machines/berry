@@ -243,7 +243,7 @@ test("STORE validates the whole topological literal before appending any draft",
 
   const result = memory.get(processor.snapshot())
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /store block index must name an earlier draft/)
+  assert.match(JSON.stringify(fault), /local to this call and must name an earlier draft/)
   assert.equal(memory.contains(orphan), false)
 })
 
@@ -276,12 +276,12 @@ test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing
   await processor.step()
   const oldResult = memory.get(processor.snapshot())
   const oldFault = oldResult?.body.kind === "result" ? oldResult.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(oldFault), /exactly one content array/)
+  assert.match(JSON.stringify(oldFault), /exactly \{ content: \[\.\.\.\] \}/)
 
   await processor.step()
   const itemResult = memory.get(processor.snapshot())
   const itemFault = itemResult?.body.kind === "result" ? itemResult.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(itemFault), /store content part is invalid/)
+  assert.match(JSON.stringify(itemFault), /content\/item wrappers are not parts/)
 })
 
 test("STORE refuses block parts flattened beside drafts instead of guessing their owner", async () => {
@@ -298,7 +298,7 @@ test("STORE refuses block parts flattened beside drafts instead of guessing thei
 
   const result = memory.get(processor.snapshot())
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /store block draft must contain exactly one content array/)
+  assert.match(JSON.stringify(fault), /exactly \{ content: \[\.\.\.\] \}/)
 })
 
 test("STORE takes roots after content-addressed drafts collapse", async () => {
@@ -699,7 +699,8 @@ test("LOAD derives point semantics from cardinality and rejects modifiers only o
   const model = new TableModel((_context, at) => {
     if (at === 0) return instruction("load", { reads: [{ from: word(input) }] })
     if (at === 1) return instruction("load", { from: [word(input)], to: word(input) })
-    if (at === 2) return instruction("load", { from: [word(genesis), word(input)], offset: 0 })
+    if (at === 2) return instruction("load", { from: [word(input), word(input)], to: word(input) })
+    if (at === 3) return instruction("load", { from: [word(genesis), word(input)], offset: 0 })
     return instruction("load", { from: word(genesis), to: word(input) })
   })
   const processor = new Processor({ memory, model, head: input })
@@ -722,6 +723,18 @@ test("LOAD derives point semantics from cardinality and rejects modifiers only o
   })
 
   await processor.step()
+  const repeated = memory.get(processor.snapshot())
+  assert.deepEqual(repeated?.body.kind === "result" ? repeated.body.content : undefined, [
+    { kind: "json", value: { ok: true, at: 0 } },
+    { kind: "block", block: input },
+  ])
+  const repeatedRequest = repeated?.body.kind === "result" ? memory.get(repeated.body.call) : undefined
+  assert.deepEqual(repeatedRequest?.body.kind === "output" ? repeatedRequest.body.completion.call?.args : undefined, {
+    from: word(input),
+    to: word(input),
+  })
+
+  await processor.step()
   const plural = memory.get(processor.snapshot())
   const pluralFault = plural?.body.kind === "result" ? plural.body.content.find((part) => part.kind === "json") : undefined
   assert.match(JSON.stringify(pluralFault), /load modifiers require point cardinality/)
@@ -736,6 +749,22 @@ test("LOAD derives point semantics from cardinality and rejects modifiers only o
   const request = range?.body.kind === "result" ? memory.get(range.body.call) : undefined
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
   assert.deepEqual(args, { from: word(genesis), to: word(input) })
+})
+
+test("LOAD removes an empty optional selector before it can conflict with offset", async () => {
+  const { memory, input } = boot()
+  const word = `#${input.digest.slice(0, 12)}`
+  const model = new TableModel(() => instruction("load", { from: [word, word], to: "", offset: 0 }))
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  const status = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.deepEqual(status, { kind: "json", value: { ok: true, at: 0, offset: 0, remaining: 0 } })
+  const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
+  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, { from: word, offset: 0 })
 })
 
 test("LOAD pages a textual payload instead of mistaking its descriptor for the body", async () => {

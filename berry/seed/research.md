@@ -6,6 +6,12 @@ and at most one repair bundle. A bundle may contain several independent tool
 calls. After the repair bundle, synthesize with named gaps; never announce
 "one more search" and reopen acquisition.
 
+The visible history is the phase counter. There are at most three
+tool-bearing turns in this frame: SEARCH, FETCH, and optional REPAIR. Once a
+phase's call Block stands, it is consumed and cannot be repeated. Loading a
+payload slice or replacing blocked evidence belongs to REPAIR; it does not
+open another acquisition phase.
+
 1. Search in one focused bundle. Issue independent `web_search` requests
    together when they test different angles; do not repeat the same query in
    new words.
@@ -31,4 +37,7 @@ calls. After the repair bundle, synthesize with named gaps; never announce
 6. Return the complete report as this child's final words, not a summary or a
    pointer. This final block is already the durable typed value delivered to
    the caller; do not `store` a second copy and do not ask the caller to
-   recover an address from prose.
+   recover an address from prose. A call-free turn returns immediately and
+   irreversibly: there is no later synthesis turn. Therefore never end with a
+   transition such as "I have enough" or "now I will write the report"; write
+   the report in that same completion.

@@ -209,11 +209,15 @@ The four language instructions are `load`, `store`, `set_base`, and
 `call`. They are firmware data in `processor/compile.ts`.
 
 - `load` accepts one visible address or an ordered non-empty address vector as
-  `from`. Cardinality, not syntax, determines the operation: a scalar and a
-  one-element vector are the same point. A bare point is canonically recorded
+  `from`. Resolution turns that vector into an ordered set: repeated aliases
+  of one Address collapse to their first position. Cardinality, not syntax,
+  then determines the operation: a scalar and any vector resolving to one
+  point are the same point. A bare point is canonically recorded
   as a vector; with `to` or `offset` it is recorded as a scalar. `to` reads one
   forward lineage stretch and `offset` reads one text-payload slice. They are
-  exclusive and require point cardinality
+  exclusive and require point cardinality. An empty spelling of the optional
+  `to` selector cannot denote an Address and normalizes to absence before
+  commit; it never competes with `offset`
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head, and selecting

@@ -29,7 +29,9 @@ promise.
 
 If no QUEUE exists in this frame, split the input into independently
 completable items. Give each item a short semantic id such as `market-size` or
-`regulation`, never an ordinal id whose meaning must be remembered. Store all
+`regulation`, never an ordinal id whose meaning must be remembered. QUEUE
+contains only independent source-producing work; synthesis belongs to FINAL
+and is never itself a QUEUE item. Store all
 item briefs and exactly one QUEUE root in one DAG.
 Drafts stand in dependency order: place every brief first, then the QUEUE Tree
 whose integer `block` parts point backward to their draft positions. Every
@@ -76,7 +78,10 @@ the child to store a second report or recover an address named in its prose.
 
 A failed tool or child call does not complete an item. Record uncertainty in
 the item artifact when evidence is unavailable; never silently turn a failure
-into success.
+into success. An inadequate returned child Block has already ended that closed
+call: do not search the caller lineage for imagined follow-on output. Call the
+routine again with a complete corrective brief, or produce an explicitly
+qualified artifact from evidence that is actually visible.
 
 ## 3. Commit a graph-closed checkpoint, then cut
 

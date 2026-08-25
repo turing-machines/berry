@@ -96,7 +96,7 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. With point cardinality, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. A one-element vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. With point cardinality, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
@@ -113,7 +113,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. tree is the label array itself, never an item wrapper.",
+    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. A value returned by an earlier store call must be named by its visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. tree is the label array itself, never an item wrapper or content wrapper.",
     parameters: {
       type: "object",
       properties: {

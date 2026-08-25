@@ -97,7 +97,10 @@ test("load accepts natural point cardinality and records one form per operation"
   assert.ok(load)
   assert.deepEqual((load.parameters as { readonly required?: readonly string[] }).required, ["from"])
   assert.match(load.description, /one address or an ordered address vector/i)
+  assert.match(load.description, /Repeated designations of the same resolved address collapse to their first position/)
   assert.match(load.description, /to and offset are exclusive/)
+  assert.match(architecture, /Resolution turns that vector into an ordered set/)
+  assert.match(architecture, /empty spelling of the optional\s+`to` selector cannot denote an Address and normalizes to absence/)
   assert.match(architecture, /A bare point is canonically recorded\s+as a vector; with `to` or `offset` it is recorded as a scalar/)
   assert.doesNotMatch(JSON.stringify(load.parameters), /"reads"/)
 })
@@ -204,6 +207,8 @@ test("long-work teaching states its indexed completion condition and final artif
   assert.match(longWork, /RESULTS is a function AND domain\(RESULTS\) = domain\(QUEUE\)[\s\S]*AND FINAL has a successful store result/)
   assert.match(longWork, /words-only turn returns from this frame[\s\S]*permits that return\s+only after the condition is visible/)
   assert.match(longWork, /every QUEUE id must occur\s+exactly once in RESULTS/)
+  assert.match(longWork, /synthesis belongs to FINAL\s+and is never itself a QUEUE item/)
+  assert.match(longWork, /do not search the caller lineage for imagined follow-on output/)
   assert.match(longWork, /Store the complete FINAL\s+artifact once/)
   assert.match(longWork, /exact stored FINAL root\s+address/)
   assert.match(longWork, /Do not return an invented process\s+audit/)
@@ -213,7 +218,10 @@ test("research acquisition has a terminal instead of an unquenchable one-more lo
   const research = read("seed/research.md")
 
   assert.match(research, /one search bundle, one fetch bundle,\s+and at most one repair bundle/)
+  assert.match(research, /at most three\s+tool-bearing turns/)
   assert.match(research, /never announce\s+"one more search" and reopen acquisition/)
+  assert.match(research, /A call-free turn returns immediately and\s+irreversibly/)
+  assert.match(research, /never end with a\s+transition/)
 })
 
 test("a child returns its deliverable as the final block without an address handshake", () => {
