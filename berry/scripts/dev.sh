@@ -4,9 +4,25 @@
 # The web client is a DIAL: `BERRY_WEB=off npm run dev` (or --no-web)
 # starts the server alone — the flag wins over the environment.
 # Every child dies with this script — a rerun never meets a busy port.
-# Keys load inside the server (repo-root .env as fallback, never printed).
+# Secrets load inside the server (installation .env as fallback, never printed).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Composition reads the installation .env one directory above this source
+# tree. The dev launcher needs only the three projection dials before the
+# process exists; the rest remain composition's authority.
+if [[ -f ../.env ]]; then
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*# || ! "$line" =~ = ]] && continue
+    key="${line%%=*}"
+    key="${key//[[:space:]]/}"
+    case "$key" in
+      BERRY_RECALL_URL|BERRY_RECALL_PORT|BERRY_EMBED_URL)
+        if ! [[ -v "$key" ]]; then export "$key=${line#*=}"; fi
+        ;;
+    esac
+  done < ../.env
+fi
 
 FRESH=0
 WEB="${BERRY_WEB:-on}"
@@ -24,6 +40,13 @@ done
 
 DIR="${BERRY_DIR:-$PWD/.berry}"
 PORT="${BERRY_PORT:-8787}"
+if ! [[ -v BERRY_RECALL_URL || -v BERRY_RECALL_PORT ]]; then
+  export BERRY_RECALL_PORT=7787
+fi
+if [[ -n "${BERRY_RECALL_URL:-}" && -n "${BERRY_RECALL_PORT:-}" && "${BERRY_RECALL_PORT}" != off ]]; then
+  echo "set either BERRY_RECALL_URL or BERRY_RECALL_PORT, not both" >&2
+  exit 1
+fi
 if [[ "$FRESH" == 1 ]]; then
   case "$DIR" in
     ""|/|"$PWD") echo "refusing unsafe BERRY_DIR: ${DIR:-empty}" >&2; exit 1 ;;
@@ -42,15 +65,32 @@ node scripts/arch-check.ts
 # only this repo's own processes are fair game: a stranger is named and
 # the run refuses instead of killing it.
 repo_dir="$PWD"
-for pid in $(lsof -ti:"$PORT" -sTCP:LISTEN 2>/dev/null || true); do
-  cmd="$(ps -o args= -p "$pid" 2>/dev/null || true)"
-  if [[ "$cmd" == *"$repo_dir"* || "$cmd" == *"main.ts"* ]]; then
-    kill "$pid" 2>/dev/null || true
-  else
-    echo "port ${PORT} is held by pid ${pid} (${cmd:-unknown}), not this dev stack — stop it or set BERRY_PORT." >&2
-    exit 1
-  fi
+ports=("$PORT")
+if [[ "${BERRY_RECALL_PORT:-off}" != off && -z "${BERRY_RECALL_URL:-}" ]]; then ports+=("$BERRY_RECALL_PORT"); fi
+for port in "${ports[@]}"; do
+  for pid in $(lsof -ti:"$port" -sTCP:LISTEN 2>/dev/null || true); do
+    cmd="$(ps -o args= -p "$pid" 2>/dev/null || true)"
+    if [[ "$cmd" == *"$repo_dir"* || "$cmd" == *"main.ts"* || "$cmd" == *"indexer/main.ts"* ]]; then
+      kill "$pid" 2>/dev/null || true
+    else
+      echo "port ${port} is held by pid ${pid} (${cmd:-unknown}), not this dev stack — stop it or choose another port." >&2
+      exit 1
+    fi
+  done
 done
+
+# The semantic projector is derived infrastructure. Development enables its
+# local door by default, reuses a healthy embedder, raises a missing one, and
+# restarts only a demonstrably wedged container. Empty output selects the
+# deterministic projector; a transient TEI outage never changes its identity.
+if [[ "${BERRY_RECALL_PORT:-off}" != off && -z "${BERRY_RECALL_URL:-}" ]]; then
+  embed_url="$(node scripts/infra.ts || true)"
+  if [[ -n "$embed_url" ]]; then
+    export BERRY_EMBED_URL="$embed_url"
+  else
+    unset BERRY_EMBED_URL
+  fi
+fi
 
 # TERM (then KILL) a child and its whole descendant tree — launchers may
 # spawn grandchildren, and killing only the job leader leaves one holding

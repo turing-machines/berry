@@ -35,6 +35,8 @@ BerryServer ← Glass / console / peer
 - `adapters/` — file storage, provider wire, command execution, web and
   search implementations
 - `server/` — JSON, WebSocket, and event-stream transport
+- `indexer/` — disposable address projections over the public machine doors;
+  semantic vectors never enter Memory
 - `clients/app/` — the universal Expo glass
 - `main.ts` — the only composition root
 
@@ -87,6 +89,13 @@ targets.
 - `BERRY_COMPUTER_UNSAFE=1` — explicitly disable Computer's bubblewrap
   workspace boundary; absent means the boundary is required
 - `BERRY_BLOB_MAX` — maximum HTTP payload upload; default `67108864`
+- `BERRY_RECALL_PORT` — connect the `recall` Tool and run the local semantic
+  index on this port; absent or `off` leaves the layer disconnected (`npm run
+  dev` supplies `7787` unless either recall dial was set explicitly)
+- `BERRY_RECALL_URL` — connect the `recall` Tool to an externally managed
+  index instead; mutually exclusive with `BERRY_RECALL_PORT`
+- `BERRY_EMBED_URL` — optional Text Embeddings Inference endpoint for the
+  local index; absent uses the deterministic trigram projection
 - `SERPER_API_KEY` — connect `web_search`
 - `LOG` — diagnostic threshold (`trace`, `info`, `warn`, `fault`, `off`) with
   optional per-channel overrides such as `info,model=trace`; development
@@ -129,6 +138,29 @@ node scripts/task.ts --prompt "your task"
 node scripts/bundle.ts fold ./directory --out ./directory.memory
 node scripts/bundle.ts unfold ./directory.memory --out ./restored
 ```
+
+`npm run dev` checks the local TEI service declared by
+`infra/docker-compose.yml`: it reuses a ready or busy service, raises an
+absent one, restarts only a wedged one, and waits at most 60 seconds. If Docker
+is unavailable it keeps the same index path with the deterministic trigram
+projector. Set `BERRY_EMBED_URL=` explicitly to select that projector even
+when Docker is present, or `BERRY_RECALL_PORT=off` to disconnect recall.
+
+Run a fresh machine with an explicit local semantic port:
+
+```sh
+BERRY_RECALL_PORT=7787 npm run dev:fresh
+```
+
+Or run the projection as a separate process and point a machine at it:
+
+```sh
+BERRY_DOOR=http://127.0.0.1:8787 BERRY_INDEX_DIR=.berry-index npm run indexer
+BERRY_RECALL_URL=http://127.0.0.1:7787 npm run dev:fresh
+```
+
+Recall returns ranked previews and canonical Block addresses. Exact content
+still comes from `load`; deleting an index directory loses only rebuild time.
 
 `npm run check` is the completion gate: backend and glass typechecks,
 dependency walls, and all law witnesses.

@@ -1,0 +1,22 @@
+services:
+  embed:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-latest
+    container_name: berry-embed
+    command: --model-id Qwen/Qwen3-Embedding-0.6B --auto-truncate --max-batch-tokens 2048
+    ports:
+      - "127.0.0.1:8600:80"
+    cpus: 2
+    environment:
+      RAYON_NUM_THREADS: 2
+      OMP_NUM_THREADS: 2
+      MKL_NUM_THREADS: 2
+      TOKENIZERS_PARALLELISM: "false"
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    restart: on-failure:5
+    volumes:
+      - berry-embed-cache:/data
+
+volumes:
+  berry-embed-cache:

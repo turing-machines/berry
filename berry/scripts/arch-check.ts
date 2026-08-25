@@ -49,9 +49,11 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   world: { may: ["memory", "processor", "machine", "world"], types: ["model", "adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the endpoint IS transport; RFC 6455 is a protocol automaton, bought
   server: { may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "server"], platform: "any", npm: ["ws"] },
+  // A derived index is a client of the sealed wire and nothing behind it.
+  indexer: { may: ["indexer", "server"], platform: ["node:crypto", "node:fs", "node:http", "node:os", "node:path"], npm: false },
   /** The repo-root shippables (live.ts, closure.ts): assembly over everything. */
   composition: {
-    may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "server", "composition"],
+    may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "server", "indexer", "composition"],
     platform: "any",
     npm: false,
   },
@@ -130,6 +132,10 @@ export class Architecture {
         continue
       }
       const target = layerOf(edge.to)
+      if (layer === "indexer" && target === "server" && relative(ROOT, edge.to) !== "server/wire.ts") {
+        violations.push(`${rel}: indexer may reach only the sealed server/wire.ts contract, not ${edge.spec}`)
+        continue
+      }
       const granted = law.may.includes(target) || (edge.typeOnly && (law.types?.includes(target) ?? false))
       if (!granted) {
         violations.push(

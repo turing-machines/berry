@@ -5,6 +5,7 @@ import { FileRoot, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostClock } from "../adapters/host-clock.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
+import { RecallTool } from "../adapters/recall.ts"
 import { ModelAssembler } from "../adapters/assemble.ts"
 import { WebSearch } from "../adapters/serper.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
@@ -31,6 +32,7 @@ export class Composition {
   readonly logger: Logger
   readonly events: ModelEvents
   readonly modelName: string
+  readonly semanticIndex: Readonly<{ url: string; directory: string; port?: number; embedUrl?: string }> | undefined
   readonly world: World
 
   constructor(values: Readonly<Record<string, string | undefined>>) {
@@ -73,6 +75,25 @@ export class Composition {
         },
       }),
     })
+    const root = new FileRoot(directory, randomUUID)
+    const externalValue = this.environment.get("BERRY_RECALL_URL")
+    const portValue = this.environment.get("BERRY_RECALL_PORT")
+    const externalIndex = externalValue === undefined || externalValue === "" ? undefined : externalValue
+    const indexPort = portValue === undefined || portValue === "" || portValue === "off" ? undefined : portValue
+    if (externalIndex !== undefined && indexPort !== undefined) throw new Error("set either BERRY_RECALL_URL or BERRY_RECALL_PORT, not both")
+    if (externalIndex !== undefined) {
+      this.semanticIndex = { url: externalIndex, directory: join(directory, "indexes", "semantic") }
+    } else if (indexPort !== undefined) {
+      const port = this.integer("BERRY_RECALL_PORT", 7787)
+      if (port > 65_535) throw new Error("BERRY_RECALL_PORT must be at most 65535")
+      const embedUrl = this.environment.get("BERRY_EMBED_URL")
+      this.semanticIndex = {
+        url: `http://127.0.0.1:${port}`,
+        directory: join(directory, "indexes", "semantic"),
+        port,
+        ...(embedUrl === undefined || embedUrl === "" ? {} : { embedUrl }),
+      }
+    }
     const tools: Tool[] = [
       new Clock(new HostClock()),
       new WebFetch({
@@ -82,10 +103,10 @@ export class Composition {
         maxBytes: this.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
       }),
       ...new ComputerTools({ memory, inlineBytes, sessions }).tools,
+      ...(this.semanticIndex === undefined ? [] : [new RecallTool({ url: this.semanticIndex.url, machineId: root.identity, memory })]),
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
-    const root = new FileRoot(directory, randomUUID)
     const machine = new Machine({
       memory,
       model,

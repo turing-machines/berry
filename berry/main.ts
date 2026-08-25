@@ -1,9 +1,13 @@
 import { Composition } from "./composition/runtime.ts"
+import type { SemanticIndex } from "./indexer/semantic.ts"
+import { startSemanticIndex } from "./indexer/semantic.ts"
+import { TeiEmbedder } from "./indexer/embed.ts"
 import { BerryServer } from "./server/server.ts"
 
 class Application {
   readonly #composition: Composition
   #server: BerryServer | undefined
+  #index: SemanticIndex | undefined
 
   constructor(values: Readonly<Record<string, string | undefined>>) {
     this.#composition = new Composition(values)
@@ -20,14 +24,35 @@ class Application {
     const port = this.#composition.integer("BERRY_PORT", 8787)
     const host = this.#composition.environment.get("BERRY_BIND") ?? "127.0.0.1"
     await this.#server.listen(port, host)
+    const index = this.#composition.semanticIndex
+    if (index?.port !== undefined) {
+      const doorHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
+      try {
+        this.#index = await startSemanticIndex({
+          door: `http://${doorHost}:${port}`,
+          directory: index.directory,
+          port: index.port,
+          ...(index.embedUrl === undefined ? {} : { embedder: new TeiEmbedder(index.embedUrl) }),
+          log: this.#composition.logger.channel("indexer"),
+        })
+      } catch (error) {
+        this.#composition.logger.channel("indexer").fault("index_start_failed", { hint: error instanceof Error ? error.message : String(error) })
+      }
+    }
     const world = this.#composition.world
     console.log(`berry ${world.registers.tag.value} at ${world.registers.head.value} — http://${host}:${port} — ${world.modelName}`)
   }
 
   async stop(): Promise<void> {
+    const index = this.#index
+    this.#index = undefined
     const server = this.#server
     this.#server = undefined
-    if (server !== undefined) await server.close()
+    try {
+      if (index !== undefined) await index.close()
+    } finally {
+      if (server !== undefined) await server.close()
+    }
   }
 }
 

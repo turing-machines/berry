@@ -568,3 +568,39 @@ npm test
 
 New laws require witnesses. A failure fixed by weakening a type, adding a
 compatibility path, or duplicating a source of truth is not a fix.
+
+## 16. Derived indexes
+
+Finding by meaning is a projection over Memory, never a Memory operation.
+An indexer is an HTTP client of the sealed wire: it samples `machineId` and
+`head`, reads immutable entries by Address, and follows only their typed parent
+edges. It does not import Memory, Processor, Machine, World, their adapters, or
+physical storage. Memory therefore retains exactly the algebra in §5; vector
+spaces, tokenization, ranking, chunking, extraction policy, and index files
+remain outside it.
+
+For one projector identity `p` and installation identity `m`, an index is
+derived state `I_(m,p)(head)`. Its coverage law is graph closure: an Address may
+be marked covered only after all of its parents are covered. Thus a covered
+root proves that its complete down-set was considered, and a restart can walk
+from the standing head until it reaches covered vertices without a stored
+queue, global commit position, storage enumeration, or chosen linearization of
+the DAG. Index entries and coverage checkpoints are disposable; deleting them
+loses time, never machine state. A changed `machineId` or projector identity
+opens a different derived space.
+
+Memory notifications are invalidations, not an index feed. They wake a
+level-triggered traversal; connection and reconnection also sample `/trace`,
+so a lost notice cannot lose work and polling is unnecessary. Each projector
+owns its own coverage and failure state. One slow or failed projector cannot
+hold a Machine transition or another projector. A failed projection retries
+under its own lifetime-bound patience; recovery never changes projector
+identity merely because a dependency's weather changed.
+
+A query returns canonical Addresses plus explicitly non-authoritative scores
+and previews. An ordinary outside Tool verifies that returned Blocks stand in
+the connected Memory and carries them as typed block values; exact content is
+then read from Memory. A projector never injects a hit into a model window and
+never writes Memory directly. If a derived layer synthesizes a durable fact,
+that value must cross the ordinary Tool/Processor ingress and reference its
+evidence like every other new Block.

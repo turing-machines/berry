@@ -295,6 +295,16 @@ test("research acquisition has a terminal instead of an unquenchable one-more lo
   assert.match(research, /never end with a\s+transition/)
 })
 
+test("derived indexes cannot enter the Merkle memory waist", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const walls = read("scripts/arch-check.ts")
+
+  assert.match(architecture, /Finding by meaning is a projection over Memory, never a Memory operation/)
+  assert.match(architecture, /covered only after all of its parents are covered/)
+  assert.match(architecture, /query returns canonical Addresses plus explicitly non-authoritative scores/)
+  assert.match(walls, /indexer may reach only the sealed server\/wire\.ts contract/)
+})
+
 test("a child returns its deliverable as the final block without an address handshake", () => {
   const architecture = read("ARCHITECTURE.md")
   const longWork = read("seed/long-work.md")

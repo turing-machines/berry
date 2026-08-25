@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node main.ts",
     "console": "node scripts/console.ts",
+    "indexer": "node indexer/main.ts",
     "dev": "bash scripts/dev.sh",
     "dev:fresh": "bash scripts/dev.sh --fresh",
     "test": "LOG=off node --test tests/*.test.ts",
