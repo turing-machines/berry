@@ -346,8 +346,8 @@ export class Processor {
     }
     switch (call.tool) {
       case "load":
-        exact(["reads"])
-        this.#readSelections(args["reads"], addresses)
+        exact(["from", "to", "offset"])
+        this.#readSelections(args, addresses)
         break
       case "store":
         exact(["blocks"])
@@ -399,7 +399,7 @@ export class Processor {
       }
       case "load": {
         const content: Part[] = []
-        for (const [at, selection] of this.#readSelections(args["reads"], addresses).entries()) content.push(...this.#read(selection, at, output))
+        for (const [at, selection] of this.#readSelections(args, addresses).entries()) content.push(...this.#read(selection, at, output))
         return { content }
       }
       case "set_base": {
@@ -628,30 +628,37 @@ export class Processor {
         if (address !== undefined) args[name] = resolver.addressOf(address)
       }
       switch (call.tool) {
-        case "load":
-          if (Array.isArray(args["reads"])) {
-            args["reads"] = args["reads"].map((read): Json => {
-              if (!this.#json.isRecord(read)) return read
-              const held: Record<string, Json> = { ...read }
-              for (const name of ["from", "to"] as const) {
-                const value = held[name]
-                if (typeof value !== "string") continue
-                const address = resolver.resolve(value)
-                if (address !== undefined) held[name] = resolver.addressOf(address)
-              }
-              return held
+        case "load": {
+          const from = args["from"]
+          if (Array.isArray(from)) {
+            args["from"] = from.map((value): Json => {
+              if (typeof value !== "string") return value
+              const address = resolver.resolve(value)
+              return address === undefined ? value : resolver.addressOf(address)
             })
+          } else if (typeof from === "string") {
+            const address = resolver.resolve(from)
+            const value = address === undefined ? from : resolver.addressOf(address)
+            args["from"] = args["to"] === undefined && args["offset"] === undefined ? [value] : value
           }
+          operand("to")
           break
+        }
         case "store": {
-          const blocks = args["blocks"]
-          if (!Array.isArray(blocks)) break
-          args["blocks"] = blocks.map((block): Json => {
-            if (!this.#json.isRecord(block) || !Array.isArray(block["content"])) return block
-            return { ...block, content: block["content"].map((part): Json => {
+          const source = args["blocks"]
+          const blocks = Array.isArray(source) ? source : this.#json.isRecord(source) ? [source] : undefined
+          if (blocks === undefined) break
+          args["blocks"] = blocks.map((block, at): Json => {
+            if (!this.#json.isRecord(block)) return block
+            const sourceContent = block["content"]
+            const content = Array.isArray(sourceContent) ? sourceContent : this.#json.isRecord(sourceContent) ? [sourceContent] : undefined
+            if (content === undefined) return block
+            return { ...block, content: content.map((part): Json => {
               if (!this.#json.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return part
               const address = resolver.resolve(part["block"])
-              return address === undefined ? part : { ...part, block: resolver.addressOf(address) }
+              if (address !== undefined) return { ...part, block: resolver.addressOf(address) }
+              const index = /^(?:0|[1-9][0-9]*)$/.test(part["block"]) ? Number(part["block"]) : undefined
+              return index !== undefined && Number.isSafeInteger(index) && index < at ? { ...part, block: index } : part
             }) }
           })
           break
@@ -707,20 +714,26 @@ export class Processor {
     })
   }
 
-  #readSelections(value: unknown, addresses: Resolver): readonly ReadSelection[] {
-    if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "load reads must be a non-empty array")
-    return value.map((held): ReadSelection => {
-      if (!this.#json.isRecord(held) || Object.keys(held).some((key) => key !== "from" && key !== "to" && key !== "offset")) {
-        throw new ProcessorFault("parse_failure", "load read is invalid")
-      }
-      const offset = held["offset"]
-      if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
-        throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
-      }
-      const from = this.#operand(addresses, held["from"])
-      const to = held["to"] === undefined ? from : this.#operand(addresses, held["to"])
-      return { from, to, ...(offset === undefined ? {} : { offset: offset as number }) }
-    })
+  #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
+    const source = args["from"]
+    const to = args["to"]
+    const offset = args["offset"]
+    if (to !== undefined && offset !== undefined) throw new ProcessorFault("parse_failure", "load to and offset are exclusive")
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
+      throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
+    }
+    if (Array.isArray(source)) {
+      if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
+      if (to !== undefined || offset !== undefined) throw new ProcessorFault("parse_failure", "load vector cannot have to or offset")
+      return source.map((held): ReadSelection => {
+        const from = this.#operand(addresses, held)
+        return { from, to: from }
+      })
+    }
+    if (to === undefined && offset === undefined) throw new ProcessorFault("parse_failure", "point load must record from as a vector")
+    const from = this.#operand(addresses, source)
+    const end = to === undefined ? from : this.#operand(addresses, to)
+    return [{ from, to: end, ...(offset === undefined ? {} : { offset: offset as number }) }]
   }
 
   #read(selection: ReadSelection, at: number, output: Block): Content {

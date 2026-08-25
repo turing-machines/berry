@@ -69,11 +69,12 @@ an address. A stored checkpoint retains a record only through an explicit
 
 ## words
 
-- `load { reads }` — read one non-empty ordered vector into your next window.
-  Each read is `{ from, to?, offset? }`: one record by its address, or — with
-  `to` — the chain's records from `from` up to `to`, oldest first. Put
-  independent addresses in the same vector instead of spending one turn per
-  address. A range past one window's budget shows its head and names where to continue.
+- `load { from, to?, offset? }` — read one address or an ordered non-empty
+  address vector into your next window. Use scalar `from` for one point or a
+  vector for independent points instead of spending one turn per address.
+  With scalar `from`, `to` reads the chain from `from` through `to`, oldest
+  first, and `offset` reads one text-payload slice; never combine them or attach
+  either to a vector. A range past one window's budget shows its head and names where to continue.
   A long record shows a slice and ends with where to continue: call again
   with that `offset`. A tree (a record naming other records by name) reads
   as its names beside their addresses — load a child's address to read
@@ -82,18 +83,22 @@ an address. A stored checkpoint retains a record only through an explicit
   as itself (a picture you can see) when your model reads its kind: an
   attachment to a message, a loaded payload, beside that line.
 - `store { blocks }` — keep one finite DAG of inert data blocks and get its
-  root addresses back. `blocks` is a non-empty ordered array of draft objects;
-  every draft has exactly one `content` array. Content has
+  root addresses back. `blocks` accepts one draft or a non-empty ordered
+  vector; every draft's `content` accepts one part or a vector. The machine
+  records both as vectors. Content has
   `{ kind: "text", text }`, `{ kind: "json", value }`, and
   `{ kind: "block", block }` parts. A `block` value is either an exact visible
   label/address or the zero-based integer position of an earlier draft in this
-  call. The backward-only rule permits every finite DAG and makes a cycle
-  unrepresentable without adding a local name domain. The result contains only
+  call. A quoted valid position such as `"0"` normalizes to `0` only when no
+  visible designation has that spelling. The backward-only rule permits every
+  finite DAG and makes a cycle unrepresentable without adding a local name
+  domain. The result contains only
   drafts not referenced by a later draft: the graph roots as typed block parts
   in draft order. You never supply an id, parents, provenance, or envelope
-  kind. A canonical Tree uses a first JSON part
-  `{ tree: [label...] }` in code-point order, followed by one block part per
-  label at the same index. Local draft positions are resolved before storage
+  kind. A canonical Tree uses exactly the first JSON part
+  `{ "kind": "json", "value": { "tree": ["label", ...] } }` in code-point
+  order, followed by one block part per label at the same index. `tree` is the
+  array itself, never an `item` wrapper. Local draft positions resolve before storage
   and never enter a block. The same `store` writes ordinary data, Trees, and
   their children together;
   an arrangement that fails the Tree invariant remains ordinary data and

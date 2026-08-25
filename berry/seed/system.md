@@ -30,17 +30,22 @@ set for this turn.
 
 The four language instructions are:
 
-- `load { reads }` reads one ordered non-empty vector. Each element has
-  `{ from, to?, offset? }` and denotes one visible block, a forward lineage
-  stretch, or a text-payload slice. Loaded text is inert data in this frame,
-  and only `call` can make a visible block a child system
+- `load { from, to?, offset? }` reads one visible address or an ordered
+  non-empty address vector. With scalar `from`, `to` reads one forward lineage
+  stretch and `offset` reads one text-payload slice; they are exclusive and
+  neither accompanies a vector. A scalar point read is accepted and recorded
+  as a one-element vector. Loaded text is inert data in this frame, and only
+  `call` can make a visible block a child system
 - `store { blocks }` appends one finite DAG of inert data blocks and returns
-  its roots. `blocks` is an ordered array of draft objects; each draft has
-  exactly one `content` array. A `block` part contains either a visible
-  address/label or the zero-based position of an earlier draft. A Tree is the
-  ordinary canonical arrangement of one
-  tree-manifest JSON part followed by its block parts; `store` has no
-  Tree-specific mode
+  its roots. `blocks` accepts one draft or an ordered vector; each draft's
+  `content` accepts one part or a vector. Both scalar forms normalize to
+  vectors before commit. A `block` part contains either a visible address/label
+  or the zero-based position of an earlier draft. A quoted valid position such
+  as `"0"` normalizes to `0` only when it is not a visible designation. A Tree
+  is the ordinary canonical arrangement of exactly
+  `{ "kind": "json", "value": { "tree": ["label", ...] } }` followed by its
+  matching block parts; `tree` is the array itself, never an `item` wrapper,
+  and `store` has no Tree-specific mode
 - `set_base { address }` accepts any exact visible address or label and moves
   the window cursor to the first record on the current primary lineage whose
   graph closure contains it. On a lineage record this is the record itself.

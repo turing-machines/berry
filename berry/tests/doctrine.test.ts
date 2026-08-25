@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
+import { CanonicalCodec } from "../memory/codec.ts"
 import { INSTRUCTIONS } from "../processor/compile.ts"
 
 const root = join(import.meta.dirname, "..")
@@ -48,7 +49,8 @@ test("store admits one finite content DAG without a nominal Tree mode", () => {
   assert.ok(store)
   assert.deepEqual((store.parameters as { readonly required?: readonly string[] }).required, ["blocks"])
   assert.match(store.description, /finite DAG/i)
-  assert.match(store.description, /\{ content: \[\.\.\.\] \} draft/)
+  assert.match(store.description, /one draft or an ordered vector/)
+  assert.match(store.description, /content accepts one part or a vector/)
   assert.doesNotMatch(INSTRUCTIONS.map((instruction) => instruction.name).join("\n"), /store_tree/i)
   assert.match(architecture, /same operation writes ordinary\s+data, a canonical Tree, or any finite DAG/)
   assert.match(architecture, /accepts no envelope fields/)
@@ -56,19 +58,37 @@ test("store admits one finite content DAG without a nominal Tree mode", () => {
   assert.match(architecture, /no local naming domain is introduced/)
   assert.doesNotMatch(JSON.stringify(store.parameters), /"bind"|"ref"/)
   assert.match(JSON.stringify(store.parameters), /zero-based index/)
-  const parameters = store.parameters as { readonly properties?: { readonly blocks?: { readonly items?: { readonly type?: string; readonly required?: readonly string[] } } } }
-  assert.equal(parameters.properties?.blocks?.items?.type, "object")
-  assert.deepEqual(parameters.properties?.blocks?.items?.required, ["content"])
+  assert.match(JSON.stringify(store.parameters), /"anyOf"/)
+  assert.match(architecture, /normalizes both cardinalities to vectors before the output is committed/)
+  assert.match(architecture, /resolved as a visible designation first/)
+  assert.match(store.description, /tree is the label array itself, never an item wrapper/)
 })
 
-test("load has one ordered vector form", () => {
+test("tool parameters assert the Json domain instead of describing an absent type", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const store = INSTRUCTIONS.find((instruction) => instruction.name === "store")
+  const call = INSTRUCTIONS.find((instruction) => instruction.name === "call")
+  const domain = /"type":\["null","boolean","number","string","array","object"\]/
+
+  assert.ok(store)
+  assert.ok(call)
+  assert.deepEqual(CanonicalCodec.valueSchema.type, ["null", "boolean", "number", "string", "array", "object"])
+  assert.match(JSON.stringify(store.parameters), domain)
+  assert.match(JSON.stringify(call.parameters), domain)
+  assert.match(architecture, /Every parameter property carries an executable type assertion/)
+  assert.match(architecture, /a `description`\s+is an annotation and never substitutes for type/)
+})
+
+test("load accepts natural point cardinality and records one canonical vector form", () => {
   const architecture = read("ARCHITECTURE.md")
   const load = INSTRUCTIONS.find((instruction) => instruction.name === "load")
 
   assert.ok(load)
-  assert.deepEqual((load.parameters as { readonly required?: readonly string[] }).required, ["reads"])
-  assert.match(load.description, /ordered vector/i)
-  assert.match(architecture, /one read is a vector of length one/)
+  assert.deepEqual((load.parameters as { readonly required?: readonly string[] }).required, ["from"])
+  assert.match(load.description, /one address or an ordered address vector/i)
+  assert.match(load.description, /to and offset are exclusive/)
+  assert.match(architecture, /point read is canonically recorded as a vector/)
+  assert.doesNotMatch(JSON.stringify(load.parameters), /"reads"/)
 })
 
 test("memory defines immutable graph values while processor interprets completions", () => {

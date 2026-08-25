@@ -8,6 +8,7 @@ import { ChatWire } from "../adapters/chat-wire.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { Address } from "../memory/address.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
@@ -26,7 +27,11 @@ const context: Context = {
     { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", input: { value: 1 } }] },
     { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "ok" }] },
   ],
-  tools: [{ name: "echo", description: "echo", parameters: { type: "object" } }],
+  tools: [{
+    name: "echo",
+    description: "echo",
+    parameters: { type: "object", properties: { value: CanonicalCodec.valueSchema }, required: ["value"], additionalProperties: false },
+  }],
   addresses: new Map([
     ["#111111111111", systemAddress],
     ["#222222222222", userAddress],
@@ -47,7 +52,14 @@ test("ChatWire preserves call/result adjacency and reads a completion", () => {
   const messages = ChatWire.messages(context)
   assert.deepEqual(messages.map((message) => message["role"]), ["system", "user", "assistant", "tool"])
   assert.deepEqual(messages.map((message) => message["content"]), ["[#111111111111] system", "[#222222222222] hello", "[#333333333333]", "[#444444444444] ok"])
-  assert.equal(ChatWire.tools(context.tools).length, 1)
+  assert.deepEqual(ChatWire.tools(context.tools), [{
+    type: "function",
+    function: {
+      name: "echo",
+      description: "echo",
+      parameters: { type: "object", properties: { value: CanonicalCodec.valueSchema }, required: ["value"], additionalProperties: false },
+    },
+  }])
   assert.deepEqual(ChatWire.completion({
     choices: [{ message: { content: "done", tool_calls: [{ function: { name: "store", arguments: '{"blocks":[{"content":[{"kind":"text","text":"x"}]}]}' } }] }, finish_reason: "tool_calls" }],
   }), { stop: "halt", content: [{ kind: "text", text: "done" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })

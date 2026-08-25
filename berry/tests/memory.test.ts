@@ -20,6 +20,7 @@ test("Address and CanonicalCodec have one stable spelling", () => {
   assert.equal(codec.stringify(codec.decode(left)), '{"a":[true,null,"x"],"z":1}')
   assert.equal(Address.parse(Address.derive("record", left).value).value, Address.derive("record", right).value)
   assert.notEqual(Address.derive("record", left).value, Address.derive("leaf", left).value)
+  assert.deepEqual(CanonicalCodec.valueSchema, { type: ["null", "boolean", "number", "string", "array", "object"] })
 })
 
 test("Memory derives identity, is idempotent, and refuses a missing parent", () => {

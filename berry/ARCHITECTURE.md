@@ -157,8 +157,11 @@ replays from its own bytes and parents without a hidden name environment.
 The four language instructions are `load`, `store`, `set_base`, and
 `call`. They are firmware data in `processor/compile.ts`.
 
-- `load` reads one non-empty ordered vector of visible blocks, forward lineage
-  stretches, or text-payload slices; one read is a vector of length one
+- `load` accepts one visible address or an ordered non-empty address vector as
+  `from`. A point read is canonically recorded as a vector, including a vector
+  of length one. Scalar `from` with `to` reads one forward lineage stretch;
+  scalar `from` with `offset` reads one text-payload slice. `to` and `offset`
+  are exclusive, and neither may accompany a vector
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head, and selecting
@@ -168,11 +171,17 @@ The four language instructions are `load`, `store`, `set_base`, and
   every value needed by the continuation
 - `call` enters a closed child continuation
 
-`store` admits one non-empty ordered vector of draft objects, each containing
-exactly one canonical `content` array. A
-block part contains either a visible address designation or the integer
-position of an earlier draft. The backward-position rule is a topological
-order, so cycles have no notation and no local naming domain is introduced.
+At the model operand boundary, `store.blocks` accepts one draft or a non-empty
+vector, and each draft's `content` accepts one Part or a vector. Processor
+normalizes both cardinalities to vectors before the output is committed; only
+that canonical spelling enters durable identity. A block part contains either
+a visible address designation or the integer position of an earlier draft. A
+string operand is resolved as a visible designation first; only when no such
+designation exists may its canonical unsigned-decimal spelling normalize to a
+valid earlier-draft position. Thus a visible numeric label keeps its meaning,
+while a model's quoted local index does not invent an address. The
+backward-position rule is a topological order, so cycles have no notation and
+no local naming domain is introduced.
 The Processor resolves the finite graph, `BlockDraft` derives each `Parents`,
 and Memory derives each `Address`; the result carries only the graph roots as
 typed block parts in draft order, after identical drafts collapse to their one
@@ -226,6 +235,15 @@ Provider protocols, keys, endpoints, streaming folds, modalities, and
 sampling policy live outside the processor. `ChatWire` is the one mapping
 between a compiled context and provider chat notation. Stream events are
 withdrawable observations; the committed output remains the truth.
+
+The admitted `openai` and `openrouter` protocols share the OpenAI-compatible
+function envelope; its `parameters` is JSON Schema Draft 7 on the router wire.
+Every parameter property carries an executable type assertion. The unrestricted
+`Json` value domain uses the one `CanonicalCodec.valueSchema`; a `description`
+is an annotation and never substitutes for type. A model vendor reached through
+OpenRouter does not create another protocol. If a native provider protocol with
+a different schema subset is admitted, its adapter must compile this schema to
+that wire dialect rather than leaking vendor notation into Processor.
 
 The carrier owns the unreliable wire. It may resend the same immutable
 context after a transport failure, timeout, rate limit, lock timeout, or

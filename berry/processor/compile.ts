@@ -46,79 +46,76 @@ export type CompilerLimits = Readonly<{
   zipper: number
 }>
 
+const STORE_PART: Json = {
+  oneOf: [
+    {
+      type: "object",
+      properties: { kind: { const: "text" }, text: { type: "string" } },
+      required: ["kind", "text"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: {
+        kind: { const: "json" },
+        value: {
+          ...CanonicalCodec.valueSchema,
+          description: "Any JSON value. A canonical Tree manifest is exactly {\"tree\":[\"label\", ...]}; tree is the array itself, with no item wrapper.",
+        },
+      },
+      required: ["kind", "value"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: {
+        kind: { const: "block" },
+        block: {
+          description: "An exact visible Tree label/address, or the zero-based index of an earlier draft in this call.",
+          anyOf: [{ type: "string" }, { type: "integer", minimum: 0 }],
+        },
+      },
+      required: ["kind", "block"],
+      additionalProperties: false,
+    },
+  ],
+}
+
+const STORE_DRAFT: Json = {
+  type: "object",
+  properties: {
+    content: { anyOf: [STORE_PART, { type: "array", items: STORE_PART }] },
+  },
+  required: ["content"],
+  additionalProperties: false,
+}
+
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read one ordered vector of visible blocks, forward lineage stretches, or text-payload slices. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. With scalar from, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
-        reads: {
-          type: "array",
-          minItems: 1,
-          items: {
-            type: "object",
-            properties: {
-              from: { type: "string", description: "An exact visible Tree label or address. One leading # is accepted on a label; the leading # on an address is optional." },
-              to: { type: "string", description: "Optional exact visible Tree label or address on the same lineage; one leading # is accepted on a label." },
-              offset: { type: "integer", minimum: 0 },
-            },
-            required: ["from"],
-            additionalProperties: false,
-          },
+        from: {
+          description: "One exact visible Tree label/address, or an ordered non-empty vector of them. One leading # is accepted on a label.",
+          anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
         },
+        to: { type: "string", description: "Optional exact visible Tree label or address on the same lineage; requires scalar from." },
+        offset: { type: "integer", minimum: 0, description: "Optional text-payload offset; requires scalar from." },
       },
-      required: ["reads"],
+      required: ["from"],
       additionalProperties: false,
     },
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. Each blocks item is one { content: [...] } draft. Drafts stand in array order; a block part may name a visible address or an earlier draft index. A canonical Tree is ordinary content.",
+    description: "Append one finite DAG of inert data blocks and return its roots. blocks accepts one draft or an ordered vector; draft content accepts one part or a vector. Both normalize to vectors before commit. A block part may name a visible address or an earlier draft index. A canonical Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed by matching block parts; tree is the label array itself, never an item wrapper.",
     parameters: {
       type: "object",
       properties: {
         blocks: {
-          type: "array",
-          minItems: 1,
-          items: {
-            type: "object",
-            properties: {
-              content: {
-                type: "array",
-                items: {
-                  oneOf: [
-                    {
-                      type: "object",
-                      properties: { kind: { const: "text" }, text: { type: "string" } },
-                      required: ["kind", "text"],
-                      additionalProperties: false,
-                    },
-                    {
-                      type: "object",
-                      properties: { kind: { const: "json" }, value: {} },
-                      required: ["kind", "value"],
-                      additionalProperties: false,
-                    },
-                    {
-                      type: "object",
-                      properties: {
-                        kind: { const: "block" },
-                        block: {
-                          description: "An exact visible Tree label/address, or the zero-based index of an earlier draft in this call.",
-                          anyOf: [{ type: "string" }, { type: "integer", minimum: 0 }],
-                        },
-                      },
-                      required: ["kind", "block"],
-                      additionalProperties: false,
-                    },
-                  ],
-                },
-              },
-            },
-            required: ["content"],
-            additionalProperties: false,
-          },
+          anyOf: [STORE_DRAFT, { type: "array", minItems: 1, items: STORE_DRAFT }],
         },
       },
       required: ["blocks"],
@@ -143,7 +140,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
       properties: {
         system: { type: "string", description: "Exact visible Tree label or address of the child system; one leading # is accepted on a label." },
         base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
-        input: {},
+        input: CanonicalCodec.valueSchema,
       },
       required: ["system", "base"],
       additionalProperties: false,

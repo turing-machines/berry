@@ -235,7 +235,7 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { reads: [{ from: "#5ebd40dc7de5" }] } } }, tag: "g", base: "g" } },
+      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: ["#5ebd40dc7de5"] } } }, tag: "g", base: "g" } },
       { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { ok: false, error: { code: "address_not_found", message: "not visible" } } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }], tag: "g" } },
     ]),
   )

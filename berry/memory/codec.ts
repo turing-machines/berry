@@ -5,6 +5,12 @@ const decoder = new TextDecoder("utf-8", { fatal: true })
 
 /** The only durable JSON spelling in memory. */
 export class CanonicalCodec {
+  /** The Draft-7 assertion for the exact value domain this codec accepts (§9).
+   * Tool schemas reuse it so a description never stands in for a type. */
+  static readonly valueSchema = Object.freeze({
+    type: Object.freeze(["null", "boolean", "number", "string", "array", "object"] as const),
+  })
+
   encode(value: Json): Uint8Array {
     return encoder.encode(this.stringify(value))
   }

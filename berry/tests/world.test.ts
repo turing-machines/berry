@@ -16,7 +16,9 @@ test("Peer routes a named endpoint and returns its JSON answer", async () => {
     sent = String(init?.body)
     return Response.json({ accepted: true })
   }
-  const content = await new Peer({ alpha: "https://alpha.test/root" }, fetcher as typeof fetch).invoke({ peer: "alpha", message: { text: "hello" } })
+  const peer = new Peer({ alpha: "https://alpha.test/root" }, fetcher as typeof fetch)
+  assert.match(JSON.stringify(peer.definition.parameters), /"message":\{"type":\["null","boolean","number","string","array","object"\]\}/)
+  const content = await peer.invoke({ peer: "alpha", message: { text: "hello" } })
   assert.equal(reached, "https://alpha.test/send")
   assert.equal(sent, '{"text":"{\\"text\\":\\"hello\\"}"}')
   assert.deepEqual(content, [{ kind: "json", value: { ok: true, response: { accepted: true } } }])

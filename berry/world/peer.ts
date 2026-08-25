@@ -9,7 +9,12 @@ export class Peer implements Tool {
   readonly definition: ToolDefinition = {
     name: "peer",
     description: "Send a JSON message to a configured Berry peer.",
-    parameters: { type: "object", properties: { peer: { type: "string" }, message: {} }, required: ["peer", "message"], additionalProperties: false },
+    parameters: {
+      type: "object",
+      properties: { peer: { type: "string" }, message: CanonicalCodec.valueSchema },
+      required: ["peer", "message"],
+      additionalProperties: false,
+    },
   }
   readonly #peers: ReadonlyMap<string, URL>
   readonly #fetch: typeof globalThis.fetch

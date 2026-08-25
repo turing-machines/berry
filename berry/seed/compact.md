@@ -12,7 +12,10 @@ never memory: everything dropped from view stays one `load` away.
    Store prose values and their canonical Tree in one ordered `store` DAG:
    place each prose draft first, then make the final Tree draft point backward
    with integer `block` positions and to already-visible records with string
-   `block` operands. Every draft is one `{ content: [...] }` object. Its
+   `block` operands. Its manifest is exactly
+   `{ "kind": "json", "value": { "tree": ["label", ...] } }`, never a nested
+   `item` object. A one-part draft may use scalar `content`; the machine
+   records it as a one-element vector. Its
    returned root is the checkpoint; its parts are the checkpoint's typed edges.
 2. Load the returned Tree once and verify that its labels resolve to the
    intended records. A malformed or incomplete index is not a checkpoint.
