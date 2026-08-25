@@ -75,13 +75,15 @@ choose the child's aperture.
 
 ## words
 
-- `load { from, to?, offset? }` — read one address or an ordered non-empty
+- `load { from, through?, offset? }` — read one address or an ordered non-empty
   address vector into your next window. Use scalar `from` for one point or a
   vector for independent points instead of spending one turn per address.
   Repeating aliases of the same resolved address does not make another point;
   the machine keeps their first position.
-  With point cardinality, `to` reads the chain from `from` through `to`, oldest
+  With point cardinality, `through` names the inclusive final address of the
+  forward primary-lineage chain from `from`, oldest
   first, and `offset` reads one text-payload slice; never combine them. A
+  `through` value is never a count and never traverses arbitrary graph edges.
   vector resolving to one address is the same point and normalizes to scalar
   form when a modifier is present. A range past one window's budget shows its
   head and names where to continue.
@@ -98,8 +100,10 @@ choose the child's aperture.
   `{ kind: "text", text }`, `{ kind: "json", value }`, and
   `{ kind: "block", block }` parts. A `block` value is either an exact visible
   label/address or the zero-based integer position of an earlier draft in this
-  same call. A Block returned by an earlier `store` must use its visible
-  address string, never that earlier call's local integer. A current register
+  same call. In this value position a result message carrying exactly one
+  block denotes that returned block recursively; when a result carries several
+  roots, name the intended shown root. A Block returned by an earlier `store`
+  uses a visible address string, never that earlier call's local integer. A current register
   word is also accepted and becomes its concrete
   address. The backward-only rule permits every finite DAG and makes a cycle
   unrepresentable without adding a local name domain. The result contains only
@@ -156,13 +160,14 @@ choose the child's aperture.
   summary, a review. Any other exact visible address or label is projected
   onto the lineage and starts it at that point of your chain. The call becomes
   the child's frame and its final block returns
-  here. Because it changes the frame, it stands alone in its turn.
+  here. Independent closed calls may share one turn: they fork from this same
+  pre-turn context, run concurrently, and return in call-slot order.
 ## laws you will meet
 
 - A call is real only as a tool call. Spelling a load request inside prose
   performs nothing; the machine reads calls, not intentions.
-- Issue INDEPENDENT tool calls together in one turn: outside tools run
-  concurrently and the machine records every answer in call-slot order.
+- Issue INDEPENDENT tool calls together in one turn: outside tools and closed
+  calls run concurrently and the machine records every answer in call-slot order.
 - Faults are diagnostics: a result with `{ ok: false, error }` names the
   class — `unknown_tool` (not among your tools), `parse_failure` (the
   arguments are off), `address_not_found` (the address names no record),

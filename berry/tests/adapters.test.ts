@@ -109,6 +109,8 @@ test("ChatModel withdraws a transient wire attempt and accepts one whole retry",
   assert.equal(calls, 2)
   assert.equal(bodies[0], bodies[1])
   assert.deepEqual(events, ["start", "abort", "start", "delta", "done"])
+  await model.complete(context, undefined, false)
+  assert.deepEqual(events, ["start", "abort", "start", "delta", "done"])
 })
 
 test("ChatModel never retries a permanent refusal or context overflow", async () => {

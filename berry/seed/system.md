@@ -35,9 +35,11 @@ set for this turn.
 
 The four language instructions are:
 
-- `load { from, to?, offset? }` reads one visible address or an ordered
-  non-empty address vector. With scalar `from`, `to` reads one forward lineage
+- `load { from, through?, offset? }` reads one visible address or an ordered
+  non-empty address vector. With scalar `from`, `through` names the inclusive
+  final address of one forward primary-lineage
   stretch and `offset` reads one text-payload slice; they are exclusive.
+  `through` is never a count and never follows arbitrary graph edges.
   A vector whose designations resolve to one address has point cardinality one
   and is accepted with either modifier; the committed instruction normalizes
   it to scalar form.
@@ -47,7 +49,9 @@ The four language instructions are:
   its roots. `blocks` is an ordered non-empty vector of drafts; every draft has
   exactly one `content` vector. A `block` part contains either a visible
   address/label/register word or the zero-based integer position of an earlier
-  draft. A Tree is the ordinary canonical arrangement of exactly, inside one content vector,
+  draft. In this value position, naming a result message that carries exactly
+  one block is identical to naming that returned block; plural results require
+  choosing one shown root. A Tree is the ordinary canonical arrangement of exactly, inside one content vector,
   `{ "kind": "json", "value": { "tree": ["label", ...] } }` followed by its
   matching block parts; `tree` is the array itself, never an `item` wrapper,
   and `store` has no Tree-specific mode. Matching label/block pairs may arrive
@@ -87,11 +91,11 @@ through its shown definition. Its request is committed before the world
 answers, and its answer is committed as a result. An undeclared word does
 not exist for this run.
 
-One turn may request several independent tools. The world runs outside
-tools concurrently and commits their results in the request's slot order.
-The closed-context `call` instruction alone changes the frame and therefore
-must occupy its own turn. A `store` result has its own address column and lists
-the `stored` root addresses in draft order. Cite a root, not the result message.
+One turn may request several independent tools. The world runs outside tools
+and closed-context `call` branches concurrently and commits their results in
+the request's slot order. A `store` result has its own address column and lists
+the `stored` root addresses in draft order. With one root, either address names
+that root in a later scalar `block` value; with several roots, choose one listed root.
 An outside result may instead name a `payload` address; that line is metadata, not
 the payload body. Read a text payload with `load`, continuing at the returned
 `next` offset while `remaining` is nonzero, before claiming to have read the

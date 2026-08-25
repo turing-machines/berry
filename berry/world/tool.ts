@@ -1,6 +1,6 @@
 import type { Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
-import type { ToolRequest, Processor } from "../processor/processor.ts"
+import type { ToolRequest } from "../processor/processor.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
 
 export type ToolInvocation = ToolRequest
@@ -12,17 +12,28 @@ export interface Tool {
   abandoned?(invocation: ToolInvocation): void
 }
 
-export class ToolSettlement {
-  readonly #requests: readonly ToolRequest[]
-  readonly #accepted: ReadonlyMap<ToolRequest, Tool>
+export class ToolAnswer {
+  readonly content: Content
+  readonly #request: ToolRequest
+  readonly #tool: Tool | undefined
+  #settled = false
 
-  constructor(requests: readonly ToolRequest[], accepted: ReadonlyMap<ToolRequest, Tool>) {
-    this.#requests = Object.freeze([...requests])
-    this.#accepted = new Map(accepted)
+  constructor(request: ToolRequest, content: Content, tool?: Tool) {
+    this.#request = request
+    this.content = content
+    this.#tool = tool
   }
 
   commit(): void {
-    for (const request of this.#requests) this.#accepted.get(request)?.committed?.(request)
+    if (this.#settled) return
+    this.#settled = true
+    this.#tool?.committed?.(this.#request)
+  }
+
+  abandon(): void {
+    if (this.#settled) return
+    this.#settled = true
+    this.#tool?.abandoned?.(this.#request)
   }
 }
 
@@ -44,32 +55,22 @@ export class Tools {
     return [...this.#tools.values()].map((tool) => tool.definition)
   }
 
-  async service(processor: Processor, requests: readonly ToolRequest[], signal?: AbortSignal): Promise<ToolSettlement> {
+  async answer(request: ToolRequest, signal?: AbortSignal): Promise<ToolAnswer> {
     if (signal?.aborted === true) throw new DOMException("tool bundle interrupted", "AbortError")
-    const accepted = new Map<ToolRequest, Tool>()
-    const invoke = async (request: ToolRequest): Promise<Content> => {
-      const tool = this.#tools.get(request.tool)
-      if (tool === undefined) return [{ kind: "json", value: { ok: false, error: { code: "tool_absent", message: `no tool named ${request.tool}` } } }]
-      try {
-        const content = await tool.invoke(request.args, signal, request)
-        accepted.set(request, tool)
-        return content
-      } catch (error) {
-        if (signal?.aborted === true) throw error
-        return [{
-          kind: "json",
-          value: { ok: false, error: { code: "tool_failed", message: error instanceof Error ? error.message : "tool failed" } },
-        }]
-      }
+    const tool = this.#tools.get(request.tool)
+    if (tool === undefined) {
+      return new ToolAnswer(request, [{ kind: "json", value: { ok: false, error: { code: "tool_absent", message: `no tool named ${request.tool}` } } }])
     }
     try {
-      const answers = await this.#interruptible(Promise.all(requests.map(invoke)), signal)
+      const content = await this.#interruptible(tool.invoke(request.args, signal, request), signal)
       signal?.throwIfAborted()
-      processor.complete(requests, answers)
-      return new ToolSettlement(requests, accepted)
+      return new ToolAnswer(request, content, tool)
     } catch (error) {
-      for (const request of requests) accepted.get(request)?.abandoned?.(request)
-      throw error
+      signal?.throwIfAborted()
+      return new ToolAnswer(request, [{
+        kind: "json",
+        value: { ok: false, error: { code: "tool_failed", message: error instanceof Error ? error.message : "tool failed" } },
+      }])
     }
   }
 

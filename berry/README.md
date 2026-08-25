@@ -88,7 +88,11 @@ targets.
   workspace boundary; absent means the boundary is required
 - `BERRY_BLOB_MAX` — maximum HTTP payload upload; default `67108864`
 - `SERPER_API_KEY` — connect `web_search`
-- `LOG` / `LOG_FILE` — diagnostic threshold and optional destination
+- `LOG` — diagnostic threshold (`trace`, `info`, `warn`, `fault`, `off`) with
+  optional per-channel overrides such as `info,model=trace`; development
+  defaults to `info`
+- `LOG_FILE` — optional second destination for the exact same structured
+  lines; development defaults to `.berry/berry.log` while stderr remains live
 
 `.env` one directory above this package is admitted only as fallback;
 explicit environment values win and secrets are never printed.

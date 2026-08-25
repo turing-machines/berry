@@ -13,7 +13,7 @@ class Application {
     this.#server = new BerryServer({
       world: this.#composition.world,
       events: this.#composition.events,
-      logger: this.#composition.logger,
+      logger: this.#composition.logger.channel("server"),
       origins: (this.#composition.environment.get("BERRY_ORIGINS") ?? "").split(",").map((origin) => origin.trim()).filter((origin) => origin !== ""),
       uploadLimit: this.#composition.integer("BERRY_BLOB_MAX", 64 * 1024 * 1024),
     })

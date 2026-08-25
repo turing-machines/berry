@@ -149,12 +149,25 @@ useful model-cache prefix. Moving `base` begins a new window and therefore
 a new cache epoch by construction.
 
 An instruction result renders values according to the operation that exposed
-them. `load` reads a Block's content. `store` returns only root names and never
+them. A bare `load(x)` reads the value named by `x`: an ordinary Block names
+itself, while a result Block names its carried typed values recursively. Thus
+loading an instruction receipt reaches the value it returned without asking a
+model to peel transport envelopes. `load(x, offset)` deliberately reads the
+exact named Block's bounded representation instead. `store` returns only root names and never
 implicitly reads arbitrary stored content; when a returned root is a Tree, its
 finite label-to-address table is part of that name and is rendered immediately.
 Those bindings already enter `Resolver`, so withholding the table until a
 second `load` would make usable capabilities invisible and violate the one
 rendered/resolvable table.
+
+The same value projection governs a scalar `block` part of `store`: an
+ordinary Block denotes itself and a result Block with exactly one carried
+typed value denotes that value recursively. The receipt address and returned
+address remain two ordinary addresses in the one domain; only the operand
+position asks for the transported value. A plural result cannot inhabit one
+scalar block part and is refused rather than guessed. Consequently copying a
+message's address column into a checkpoint cannot accidentally bind the
+transport envelope instead of the value it introduced.
 
 There is one `Address` domain, not separate event and value address kinds.
 For the primary-parent lineage `L(head)`, write `x <= y` when `x` is in the
@@ -221,10 +234,16 @@ The four language instructions are `load`, `store`, `set_base`, and
   of one Address collapse to their first position. Cardinality, not syntax,
   then determines the operation: a scalar and any vector resolving to one
   point are the same point. A bare point is canonically recorded
-  as a vector; with `to` or `offset` it is recorded as a scalar. `to` reads one
-  forward lineage stretch and `offset` reads one text-payload slice. They are
-  exclusive and require point cardinality. An empty spelling of the optional
-  `to` selector cannot denote an Address and normalizes to absence before
+  as a vector; a singleton vector with `through` or `offset` is recorded as a scalar.
+  `through` names the inclusive final Address of one forward primary-lineage
+  stretch and therefore requires point
+  cardinality. `offset` is the pointwise map that reads one bounded text slice
+  from every selected Block. A slice retains the Block's direct typed value
+  edges as named capabilities without expanding their content; serializing an
+  edge only into the slice text would turn an address into `address-like` prose
+  on the next cycle. `through` and `offset` are exclusive. It is an Address,
+  never a count and never a request to follow arbitrary DAG edges. An empty
+  spelling of the optional `through` selector cannot denote an Address and normalizes to absence before
   commit; it never competes with `offset`
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
@@ -248,7 +267,13 @@ a visible address designation or the integer position of an earlier draft. A
 string operand is resolved as a visible designation first; only when no such
 designation exists may its canonical unsigned-decimal spelling normalize to a
 valid earlier-draft position. Thus a visible numeric label keeps its meaning,
-while a model's quoted local index does not invent an address. The
+while a model's quoted local index does not invent an address. An integer less
+than the current draft position is a local position. Any other non-negative
+safe integer may resolve only as its decimal visible designation and is
+recorded as the canonical address spelling; this recovers a numeric short
+address that a model collapsed from a JSON string without weakening local
+topological references. External block operands then undergo the scalar value
+projection above. The
 backward-position rule is a topological order, so cycles have no notation and
 no local naming domain is introduced.
 The Processor resolves the finite graph, `BlockDraft` derives each `Parents`,
@@ -270,16 +295,30 @@ by a committed root are merely unreachable immutable values, not a partial
 transaction.
 
 Every request, result, fault, return, and watchdog is a block. Independent
-outside calls from one completion start concurrently. Their answers commit
+outside calls and closed `call` instructions from one completion start concurrently. Their answers commit
 in call-slot order, so completion timing cannot change the lineage or its
 addresses. A serviced bundle fixes its arity: every slot is validated
 independently and receives exactly one terminal result in slot order, so one
 bad operand cannot erase a sibling request. Supersession may leave an
 unanswered historical request; it commits no fabricated result and no reader
 may present that request as live. Language instructions in the same
-bundle observe the same pre-turn context; only `call`, which changes `frame`,
-must stand alone. A run budget counts model cycles, including cycles that
-request outside tools.
+bundle observe the same pre-turn context. One `call` may use the standing
+Processor directly. Two or more are a derived fork/join: Processor appends one
+deterministic closed frame per slot from the shared pre-turn lineage, Machine
+runs those Processors concurrently under the one cancellation lease, and
+`Processor.join` appends their final values onto the parent spine in slot order. The
+fork frame retains the parent request as a typed edge, so a recorded unanswered
+bundle replays without a hidden continuation table; partial branches are merely
+unreachable immutable values until the join stands. The top-level run budget
+counts primary model cycles, including cycles that request outside tools; each
+fork has the same finite patience wall.
+
+The provisional model-event stream is a projection of the standing root turn,
+not a second multi-head register. Forked model passes therefore run with that
+watch disabled: their deltas cannot be interleaved into a fictitious answer.
+The joined committed Blocks are their first observable words. A future live
+multi-branch projection must derive branch identity from recorded fork frames;
+it may not smuggle a mutable branch table into Processor state.
 
 A child return appends one result to the caller spine and carries the child's
 final block as a typed value edge. That value is a lawful address operand:
@@ -405,6 +444,12 @@ Provider configuration remains inert tag data and never becomes system text.
 Later starts restore only the existing root: they neither admit a new Bundle
 nor invent a second tag.
 
+Machine schedules a recorded fork but owns no restorable branch table. While
+branches run, the durable root remains at their common request; after every
+branch has one terminal value, Processor's ordered result spine becomes the
+new root. Tool lifecycle acknowledgements are withheld until that join stands
+and are abandoned together if the common cancellation lease is revoked.
+
 `tag` is extensional: equal system, namespace, tool table, and model produce
 the same address. The host installation has a separate nominal `machineId`,
 minted by composition and persisted beside the root, never in Memory or a
@@ -473,6 +518,17 @@ an internal `Graph` operation and has no competing JSON door. `/blob`
 reads the payload named by a descriptor. Glass exposes `/memory` as a routed,
 read-only projection over the address door. Its selected address and browser
 history are presentation state and never enter Memory.
+
+Diagnostics observe transitions and never participate in them. Composition
+supplies one `LogPort`; named channels are projections over its one threshold
+table and one sink, not independent logging paths. A line's message is a stable
+event name and every changing fact is a structured field. The interrupt road
+is observable at its HTTP receipt, World lease revocation, Machine cycle/tool
+fence, logical drain, and HTTP answer. The standing head correlates the whole
+road; World and Machine transitions also carry the World-local run number.
+Development writes each admitted line to stderr and,
+by default, the same line to `.berry/berry.log`; a diagnostics write failure
+cannot stop or alter the machine.
 
 ## 14. Ownership and dependencies
 

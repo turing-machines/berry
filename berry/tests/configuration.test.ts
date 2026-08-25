@@ -51,6 +51,28 @@ test("Logger applies one channel threshold", () => {
   assert.match(lines.values[0] ?? "", /info model shown/)
 })
 
+test("Logger channels share one sink and retain per-boundary thresholds", () => {
+  const lines = new Lines()
+  const root = new Logger("berry", new LogConfig("fault,world=info,machine=trace"), lines)
+
+  root.info("hidden")
+  root.channel("world").info("queued", { run: 3 })
+  root.channel("machine").trace("cycle", { step: 2 })
+
+  assert.equal(lines.values.length, 2)
+  assert.match(lines.values[0] ?? "", /info world queued .*"run":3/)
+  assert.match(lines.values[1] ?? "", /trace machine cycle .*"step":2/)
+})
+
+test("Logger cannot alter a transition when its data or sink refuses", () => {
+  const refusing = new Logger("machine", new LogConfig("trace"), { write: () => { throw new Error("disk refused") } })
+  assert.doesNotThrow(() => refusing.info("transition", { head: "standing" }))
+
+  const cyclic: { self?: unknown } = {}
+  cyclic.self = cyclic
+  assert.doesNotThrow(() => new Logger("machine", new LogConfig("trace"), new Lines()).info("transition", cyclic))
+})
+
 test("ModelCatalog turns provider differences into immutable data", () => {
   const catalog = ModelCatalog.fromText(`
 providers:

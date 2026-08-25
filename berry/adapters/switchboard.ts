@@ -20,18 +20,18 @@ export class ModelSwitchboard implements Model {
     this.#options = options
   }
 
-  complete(context: Context, signal?: AbortSignal): Promise<Completion> {
+  complete(context: Context, signal?: AbortSignal, observe?: boolean): Promise<Completion> {
     const address = this.#options.register()
-    if (address === undefined) return this.#options.fallback.complete(context, signal)
+    if (address === undefined) return this.#options.fallback.complete(context, signal, observe)
     const block = this.#options.memory.get(address)
     const name = block?.content.filter((part) => part.kind === "text").map((part) => part.kind === "text" ? part.text : "").join("\n").trim() ?? ""
-    if (name === "") return this.#options.fallback.complete(context, signal)
+    if (name === "") return this.#options.fallback.complete(context, signal, observe)
     let model = this.#models.get(name)
     if (model === undefined) {
       model = this.#options.backend(name)
-      if (model === undefined) return this.#options.fallback.complete(context, signal)
+      if (model === undefined) return this.#options.fallback.complete(context, signal, observe)
       this.#models.set(name, model)
     }
-    return model.complete(context, signal)
+    return model.complete(context, signal, observe)
   }
 }

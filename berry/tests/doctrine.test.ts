@@ -100,11 +100,31 @@ test("load accepts natural point cardinality and records one form per operation"
   assert.deepEqual((load.parameters as { readonly required?: readonly string[] }).required, ["from"])
   assert.match(load.description, /one address or an ordered address vector/i)
   assert.match(load.description, /Repeated designations of the same resolved address collapse to their first position/)
-  assert.match(load.description, /to and offset are exclusive/)
+  assert.match(load.description, /through and offset are exclusive/)
   assert.match(architecture, /Resolution turns that vector into an ordered set/)
-  assert.match(architecture, /empty spelling of the optional\s+`to` selector cannot denote an Address and normalizes to absence/)
-  assert.match(architecture, /A bare point is canonically recorded\s+as a vector; with `to` or `offset` it is recorded as a scalar/)
+  assert.match(architecture, /empty\s+spelling of the optional `through` selector cannot denote an Address and normalizes to absence/)
+  assert.match(architecture, /A bare point is canonically recorded\s+as a vector; a singleton vector with `through` or `offset` is recorded as a scalar/)
+  assert.match(architecture, /`offset` is the pointwise map that reads one bounded text slice\s+from every selected Block/)
+  assert.match(architecture, /never a count and never a request to follow arbitrary DAG edges/)
   assert.doesNotMatch(JSON.stringify(load.parameters), /"reads"/)
+})
+
+test("bare load denotes returned values while offset denotes the exact block", () => {
+  const architecture = read("ARCHITECTURE.md")
+  assert.match(architecture, /A bare `load\(x\)` reads the value named by `x`/)
+  assert.match(architecture, /a result Block names its carried typed values recursively/)
+  assert.match(architecture, /`load\(x, offset\)` deliberately reads the\s+exact named Block's bounded representation/)
+})
+
+test("a scalar store block part denotes a transported value, not its receipt", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const store = INSTRUCTIONS.find((instruction) => instruction.name === "store")
+
+  assert.ok(store)
+  assert.match(architecture, /same value projection governs a scalar `block` part of `store`/)
+  assert.match(architecture, /result Block with exactly one carried\s+typed value denotes that value recursively/)
+  assert.match(architecture, /plural result cannot inhabit one\s+scalar block part/)
+  assert.match(store.description, /result receipt carrying exactly one value denotes that value recursively/)
 })
 
 test("register words are operand-local aliases, never a second durable address domain", () => {
@@ -164,6 +184,15 @@ test("firmware describes mechanism while the root system owns routine policy", (
   assert.match(read("seed/system.md"), /operator names\s+a routine/)
 })
 
+test("diagnostics are one observational path across interrupt boundaries", () => {
+  const architecture = read("ARCHITECTURE.md")
+  assert.match(architecture, /supplies one `LogPort`/)
+  assert.match(architecture, /named channels are projections over its one threshold\s+table and one sink/)
+  assert.match(architecture, /interrupt road\s+is observable at its HTTP receipt, World lease revocation, Machine cycle\/tool\s+fence, logical drain, and HTTP answer/)
+  assert.match(architecture, /World and Machine transitions also carry the World-local run number/)
+  assert.match(architecture, /diagnostics write failure\s+cannot stop or alter the machine/)
+})
+
 test("teachings never offer an address-shaped placeholder as an operand", () => {
   const teachings = ["seed/system.md", "seed/machine.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
@@ -184,6 +213,18 @@ test("named routines have one activation boundary", () => {
   }
   assert.match(longWork, /Never call `long-work\.md` from this frame/)
   assert.match(longWork, /direct closed call to `research\.md`/)
+})
+
+test("parallel closed calls are a replayable fork and ordered join", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const machine = read("seed/machine.md")
+  assert.match(architecture, /Two or more are a derived fork\/join/)
+  assert.match(architecture, /runs those Processors concurrently under the one cancellation lease/)
+  assert.match(architecture, /appends their final values onto the parent spine in slot order/)
+  assert.match(architecture, /replays without a hidden continuation table/)
+  assert.match(architecture, /Forked model passes therefore run with that\s+watch disabled/)
+  assert.match(architecture, /may not smuggle a mutable branch table into Processor state/)
+  assert.match(machine, /Independent closed calls may share one turn/)
 })
 
 test("computer and MCP teachings preserve the external-device boundary", () => {

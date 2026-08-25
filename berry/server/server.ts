@@ -120,7 +120,10 @@ export class BerryServer {
       return
     }
     if (route === "POST /interrupt") {
-      await this.#world.interrupt()
+      const head = this.#world.registers.head.value
+      this.#logger?.info("interrupt_received", { head, busy: this.#world.busy })
+      const accepted = await this.#world.interrupt()
+      this.#logger?.info("interrupt_answered", { head: this.#world.registers.head.value, busy: this.#world.busy, accepted })
       this.#answer(response, 200, this.#trace(), { "cache-control": "no-store" })
       return
     }
@@ -192,8 +195,9 @@ export class BerryServer {
     }
     for (const block of blocks) {
       if (block.body.kind !== "output") continue
-      const call = new CompletionView(block.body.completion).calls.find((held) => held.tool === "call")
-      if (call === undefined) continue
+      const calls = new CompletionView(block.body.completion).calls
+      const call = calls.length === 1 && calls[0]?.tool === "call" ? calls[0] : undefined
+      if (call === undefined) continue // a bundle request is the fork point; its one-call children are the frames
       const state = registers.frame?.equals(block.address) === true
         ? "current"
         : active.has(block.address.value)

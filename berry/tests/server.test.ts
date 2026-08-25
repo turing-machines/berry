@@ -5,6 +5,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { Machine, VolatileRoot } from "../machine.ts"
 import type { Completion } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
+import { LogConfig, Logger, type LogSink } from "../infra/log.ts"
 import type { Model } from "../model/model.ts"
 import type { Context } from "../processor/compile.ts"
 import { BerryServer } from "../server/server.ts"
@@ -30,6 +31,11 @@ class GatedModel implements Model {
   release(text: string): void {
     this.#release?.({ stop: "halt", content: [{ kind: "text", text }] })
   }
+}
+
+class Lines implements LogSink {
+  readonly values: string[] = []
+  write(line: string): void { this.values.push(line) }
 }
 
 const json = async (response: Response): Promise<unknown> => {
@@ -130,10 +136,12 @@ test("Server renders the committed input and output from the same lineage", asyn
 test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1_000 }, async (t) => {
   const model = new GatedModel()
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const lines = new Lines()
+  const log = new Logger("berry", new LogConfig("info"), lines)
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot(), log: log.channel("machine") })
   machine.start()
-  const world = new World(machine, { identity: "server-two" })
-  const server = new BerryServer({ world })
+  const world = new World(machine, { identity: "server-two", log: log.channel("world") })
+  const server = new BerryServer({ world, logger: log.channel("server") })
   await server.listen(0)
   t.after(() => server.close())
   const address = server.address()
@@ -154,6 +162,12 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
   assert.equal(response.headers.get("cache-control"), "no-store")
   assert.equal(interrupted.busy, false)
   assert.equal(interrupted.tip, sent.address)
+  assert.match(lines.values.join("\n"), /info server interrupt_received/)
+  assert.match(lines.values.join("\n"), /info world interrupt_requested .*"active":true/)
+  assert.match(lines.values.join("\n"), /info world interrupt_signalled/)
+  assert.match(lines.values.join("\n"), /info machine cycle_interrupted .*"run":1/)
+  assert.match(lines.values.join("\n"), /info world interrupt_drained/)
+  assert.match(lines.values.join("\n"), /info server interrupt_answered .*"busy":false.*"accepted":true/)
   assert.deepEqual(await invalidated, { kind: "activity" })
   const page = await json(await fetch(`${base}/trace`)) as TracePage
   assert.equal(page.busy, false)

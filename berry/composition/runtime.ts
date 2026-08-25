@@ -15,7 +15,6 @@ import { Bundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import { ModelEvents } from "../model/model.ts"
-import { ProcessorFault } from "../processor/processor.ts"
 import { Clock } from "../world/clock.ts"
 import { ComputerTools } from "../world/computer.ts"
 import { ComputerSessions } from "../world/process.ts"
@@ -51,7 +50,7 @@ export class Composition {
       memory,
       maxAttempts: this.integer("BERRY_MODEL_ATTEMPTS", 3),
       retryDelayMs: this.integer("BERRY_MODEL_RETRY_MS", 1_000),
-      log: this.logger,
+      log: this.logger.channel("model"),
     }).model(this.modelName)
     const inlineBytes = this.integer("BERRY_INLINE_LIMIT", 65_536)
     const sessions = new ComputerSessions({
@@ -84,7 +83,7 @@ export class Composition {
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
     const root = new FileRoot(directory, randomUUID)
-    const machine = new Machine({ memory, model, modelName: this.modelName, tools: new Tools(tools), root })
+    const machine = new Machine({ memory, model, modelName: this.modelName, tools: new Tools(tools), root, log: this.logger.channel("machine") })
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")
       const bundle = bundlePath === undefined || bundlePath === ""
@@ -97,12 +96,8 @@ export class Composition {
     this.world = new World(machine, {
       identity: root.identity,
       maxSteps: this.integer("BERRY_BUDGET", 256),
-      fault: (error) => this.logger.fault("run_failed", {
-        code: error instanceof ProcessorFault ? error.code : "unknown",
-        head: machine.registers.head.value,
-        hint: error instanceof Error ? error.message : String(error),
-      }),
       sessions,
+      log: this.logger.channel("world"),
     })
   }
 

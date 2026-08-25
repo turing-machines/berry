@@ -3,8 +3,9 @@ import { test } from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { Machine, VolatileRoot } from "../machine.ts"
 import type { Completion, Content } from "../memory/block.ts"
-import { BlockDraft } from "../memory/block.ts"
+import { Block, BlockDraft } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
+import { Graph } from "../memory/graph.ts"
 import type { Json } from "../memory/codec.ts"
 import { Memory } from "../memory/memory.ts"
 import { Tree } from "../memory/tree.ts"
@@ -109,6 +110,63 @@ class NestedBundleModel implements Model {
     if (signal !== undefined) this.signals.push(signal)
     if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", input: `depth ${this.signals.length}` }))
     return Promise.resolve(ScriptedModel.bundle({ tool: "cooperative", args: {} }, { tool: "uncooperative", args: {} }))
+  }
+}
+
+class ParallelFramesModel implements Model {
+  readonly arrivals: string[] = []
+  #rootPasses = 0
+  readonly #barrier: Promise<void>
+  #open: (() => void) | undefined
+
+  constructor() {
+    this.#barrier = new Promise((resolve) => { this.#open = resolve })
+  }
+
+  async complete(context: Context): Promise<Completion> {
+    if (context.system.text.includes("child doctrine")) {
+      const rendered = JSON.stringify(context.messages)
+      const name = ["one", "two", "three"].find((held) => rendered.includes(held))
+      assert.ok(name !== undefined)
+      this.arrivals.push(name)
+      if (this.arrivals.length === 3) this.#open?.()
+      await this.#barrier
+      return ScriptedModel.say(`${name} answer`)
+    }
+    this.#rootPasses += 1
+    if (this.#rootPasses === 1) {
+      return ScriptedModel.bundle(
+        { tool: "call", args: { system: "child.md", base: "head", input: "one" } },
+        { tool: "call", args: { system: "child.md", base: "head", input: "two" } },
+        { tool: "call", args: { system: "child.md", base: "head", input: "three" } },
+      )
+    }
+    return ScriptedModel.say("joined")
+  }
+}
+
+class ParallelFramesGate implements Model {
+  readonly signals: AbortSignal[] = []
+  readonly entered: Promise<void>
+  #arrived = 0
+  #enter: (() => void) | undefined
+
+  constructor() {
+    this.entered = new Promise((resolve) => { this.#enter = resolve })
+  }
+
+  complete(context: Context, signal?: AbortSignal): Promise<Completion> {
+    if (!context.system.text.includes("child doctrine")) {
+      return Promise.resolve(ScriptedModel.bundle(
+        { tool: "call", args: { system: "child.md", base: "head", input: "one" } },
+        { tool: "call", args: { system: "child.md", base: "head", input: "two" } },
+        { tool: "call", args: { system: "child.md", base: "head", input: "three" } },
+      ))
+    }
+    if (signal !== undefined) this.signals.push(signal)
+    this.#arrived += 1
+    if (this.#arrived === 3) this.#enter?.()
+    return new Promise(() => undefined)
   }
 }
 
@@ -281,6 +339,29 @@ test("outside tools in one bundle run concurrently and commit by slot", { timeou
   assert.match(secondAnswer.content, /"name":"two"/)
 })
 
+test("closed calls in one bundle fork concurrently and join by slot without hidden registers", { timeout: 1_000 }, async () => {
+  const model = new ParallelFramesModel()
+  const memory = Memory.volatile()
+  const fixture = NamespaceFixture.create(Memory.volatile(), "root doctrine", { "child.md": [{ kind: "text", text: "child doctrine" }] })
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(fixture.bundle(), [{ kind: "text", text: "go" }])
+
+  const run = await machine.run(2)
+
+  assert.equal(run.halted, true)
+  assert.deepEqual([...model.arrivals].sort(), ["one", "three", "two"])
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  const request = closure.find((block) => block.body.kind === "output" && block.body.completion.calls?.length === 3)
+  assert.ok(request?.body.kind === "output")
+  const joined = closure.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  assert.deepEqual(joined.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
+  const values = joined.flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [part] : []))
+  assert.deepEqual(values.map((part) => {
+    const value = memory.get(part.block)
+    return value?.content.find((held) => held.kind === "text")?.text
+  }), ["one answer", "two answer", "three answer"])
+})
+
 test("one bundle may mix a language instruction with an outside tool", async () => {
   const model = new ScriptedModel([
     ScriptedModel.bundle({ tool: "store", args: storeText("kept") }, { tool: "echo", args: { value: 7 } }),
@@ -374,6 +455,29 @@ test("new input supersedes a model that ignores cancellation", async () => {
   assert.equal(outputs[0]?.content[0]?.kind === "text" ? outputs[0].content[0].text : undefined, "latest")
 })
 
+test("an explicit interrupt revokes a queued run before its first cycle", async () => {
+  let calls = 0
+  const model: Model = {
+    complete: () => {
+      calls += 1
+      return Promise.resolve(ScriptedModel.say("must not run"))
+    },
+  }
+  const memory = Memory.volatile()
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start()
+  const world = new World(machine, { identity: "test" })
+
+  const input = world.send([{ kind: "text", text: "queued" }])
+  assert.equal(world.busy, true)
+  assert.equal(await world.interrupt(), true)
+
+  assert.equal(world.busy, false)
+  assert.equal(world.registers.head.equals(input), true)
+  assert.equal(calls, 0)
+  assert.equal(world.lineage().some((block) => block.body.kind === "output"), false)
+})
+
 test("an explicit interrupt reaches a model through nested frames and fences its late completion", { timeout: 1_000 }, async () => {
   const memory = Memory.volatile()
   const model = new NestedGateModel()
@@ -420,6 +524,26 @@ test("an explicit interrupt fans out to every tool and an uncooperative leaf can
 
   uncooperative.release()
   await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(world.registers.head.equals(tip), true)
+  assert.equal(world.lineage().some((block) => block.body.kind === "result" && block.body.call.equals(tip)), false)
+})
+
+test("an explicit interrupt revokes every parallel call branch and no late join can stand", { timeout: 1_000 }, async () => {
+  const model = new ParallelFramesGate()
+  const memory = Memory.volatile()
+  const fixture = NamespaceFixture.create(Memory.volatile(), "root doctrine", { "child.md": [{ kind: "text", text: "child doctrine" }] })
+  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(fixture.bundle())
+  const world = new World(machine, { identity: "test" })
+
+  world.send([{ kind: "text", text: "fork" }])
+  await model.entered
+  const tip = world.registers.head
+
+  assert.equal(await world.interrupt(), true)
+  assert.equal(world.busy, false)
+  assert.equal(model.signals.length, 3)
+  assert.ok(model.signals.every((signal) => signal === model.signals[0] && signal.aborted))
   assert.equal(world.registers.head.equals(tip), true)
   assert.equal(world.lineage().some((block) => block.body.kind === "result" && block.body.call.equals(tip)), false)
 })

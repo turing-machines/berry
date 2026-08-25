@@ -51,17 +51,26 @@ export class StderrSink implements LogSink {
 
 export class Logger {
   readonly #channel: string
+  readonly #config: LogConfig
   readonly #floor: number
   readonly #sink: LogSink
 
   constructor(channel: string, config: LogConfig, sink: LogSink) {
+    if (channel === "") throw new Error("log channel must not be empty")
     this.#channel = channel
+    this.#config = config
     this.#floor = RANK[config.channels[channel] ?? config.base] ?? 2
     this.#sink = sink
   }
 
   static silent(channel = "silent"): Logger {
     return new Logger(channel, new LogConfig("off"), { write: () => undefined })
+  }
+
+  /** One sink and one threshold table, named at each architectural boundary.
+   * A channel is a projection of the logger, never another diagnostics path. */
+  channel(name: string): Logger {
+    return new Logger(name, this.#config, this.#sink)
   }
 
   trace(message: string, data?: unknown): void { this.#write("trace", message, data) }
@@ -71,6 +80,10 @@ export class Logger {
 
   #write(level: Level, message: string, data?: unknown): void {
     if ((RANK[level] ?? 4) < this.#floor) return
-    this.#sink.write(`${new Date().toISOString()} ${level} ${this.#channel} ${message}${data === undefined ? "" : ` ${JSON.stringify(data)}`}`)
+    try {
+      this.#sink.write(`${new Date().toISOString()} ${level} ${this.#channel} ${message}${data === undefined ? "" : ` ${JSON.stringify(data)}`}`)
+    } catch {
+      /* diagnostics never participate in the observed transition */
+    }
   }
 }

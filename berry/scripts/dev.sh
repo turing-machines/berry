@@ -33,6 +33,7 @@ if [[ "$FRESH" == 1 ]]; then
 fi
 
 export LOG="${LOG:-info}" # development runs loud; the caller's LOG still wins
+export LOG_FILE="${LOG_FILE:-$DIR/berry.log}" # the same structured lines survive beside the machine
 
 # the layer rules are the architecture: a dev stack refuses to start over a breach
 node scripts/arch-check.ts

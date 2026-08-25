@@ -6,6 +6,7 @@ import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context, Registers } from "../processor/compile.ts"
 import type { Machine } from "../machine.ts"
+import type { LogPort } from "../machine.ts"
 import type { ComputerSessions, SessionNotice } from "./process.ts"
 
 export type WorldOptions = Readonly<{
@@ -13,6 +14,7 @@ export type WorldOptions = Readonly<{
   maxSteps?: number
   fault?: (error: unknown) => void
   sessions?: ComputerSessions
+  log?: LogPort
 }>
 
 export type WorldMemoryEntry =
@@ -24,6 +26,7 @@ export class World {
   readonly #machine: Machine
   readonly #maxSteps: number
   readonly #fault: (error: unknown) => void
+  readonly #log: LogPort | undefined
   readonly #activity = new Set<() => void>()
   #active: AbortController | undefined
   #tail: Promise<void> = Promise.resolve()
@@ -37,6 +40,7 @@ export class World {
     this.identity = options.identity
     this.#maxSteps = options.maxSteps ?? 256
     this.#fault = options.fault ?? (() => undefined)
+    this.#log = options.log
     this.#sessions = options.sessions
     if (!Number.isSafeInteger(this.#maxSteps) || this.#maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
     this.#sessions?.connect((notice) => this.#process(notice))
@@ -99,12 +103,14 @@ export class World {
   /** Commit input immediately, then settle exactly the newest requested run. */
   send(content: Content, provenance: Provenance = "world"): Address {
     if (provenance === "world") this.#sessions?.heard()
+    const superseded = this.#active !== undefined
     this.#active?.abort()
     const revision = ++this.#revision
     this.#setBusy(true, false)
     let address: Address
     try {
       address = this.input(content, provenance)
+      this.#log?.info("run_queued", { run: revision, input: address.value, provenance, superseded })
     } catch (error) {
       if (revision === this.#revision) this.#setBusy(false)
       throw error
@@ -114,14 +120,21 @@ export class World {
       if (revision !== this.#revision) return
       const active = new AbortController()
       this.#active = active
+      this.#log?.info("run_started", { run: revision, head: this.registers.head.value, ...(this.registers.frame === undefined ? {} : { frame: this.registers.frame.value }) })
       try {
-        await this.#machine.run(this.#maxSteps, active.signal)
+        await this.#machine.run(this.#maxSteps, active.signal, revision)
       } catch (error) {
-        if (!active.signal.aborted) this.#fault(error)
+        if (active.signal.aborted) {
+          this.#log?.info("run_interrupted", { run: revision, head: this.registers.head.value })
+        } else {
+          this.#log?.fault("run_failed", { run: revision, head: this.registers.head.value, hint: error instanceof Error ? error.message : String(error) })
+          this.#fault(error)
+        }
       } finally {
         if (revision === this.#revision) {
           this.#active = undefined
           this.#setBusy(false)
+          this.#log?.info("run_drained", { run: revision, head: this.registers.head.value })
         }
       }
     })
@@ -134,13 +147,20 @@ export class World {
   }
 
   async interrupt(): Promise<boolean> {
-    if (!this.#busy) return false
+    const run = this.#revision
+    this.#log?.info("interrupt_requested", { run, busy: this.#busy, active: this.#active !== undefined, head: this.registers.head.value, ...(this.registers.frame === undefined ? {} : { frame: this.registers.frame.value }) })
+    if (!this.#busy) {
+      this.#log?.info("interrupt_ignored", { run, reason: "idle", head: this.registers.head.value })
+      return false
+    }
     const active = this.#active
     this.#revision += 1
     this.#active = undefined
     this.#setBusy(false)
     active?.abort()
+    this.#log?.info("interrupt_signalled", { run, active: active !== undefined, head: this.registers.head.value })
     await this.#tail.catch(() => undefined)
+    this.#log?.info("interrupt_drained", { run, head: this.registers.head.value, busy: this.#busy })
     return true
   }
 

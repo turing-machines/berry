@@ -126,8 +126,9 @@ export class ChatModel implements Model {
    * the watch hears it form. A torn stream is withdrawn whole. The carrier
    * may resend the same immutable context after a transient wire fault; it
    * never splices attempts and accepts the first whole stream exactly once. */
-  async complete(context: Context, signal?: AbortSignal): Promise<Completion> {
+  async complete(context: Context, signal?: AbortSignal, observe = true): Promise<Completion> {
     const options = this.options
+    const listener = observe ? options.listener : undefined
     const dialect = DIALECTS[options.protocol]
     const tools = ChatWire.tools(context.tools)
     const request: { [key: string]: unknown } = {
@@ -142,11 +143,11 @@ export class ChatModel implements Model {
     }
     for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
       const started = Date.now()
-      options.listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
+      listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
       try {
         const chunks = (await this.client.chat.completions.create(request as never, signal === undefined ? undefined : { signal })) as unknown as AsyncIterable<Json>
-        const { payload, unconsumed } = await ChatWire.fold(chunks, options.listener)
-        options.listener?.({ kind: "done" })
+        const { payload, unconsumed } = await ChatWire.fold(chunks, listener)
+        listener?.({ kind: "done" })
         if (Object.keys(unconsumed).length > 0) this.log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
         const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage
         this.log.info("complete", {
@@ -157,8 +158,11 @@ export class ChatModel implements Model {
         })
         return ChatWire.completion(payload)
       } catch (error) {
-        options.listener?.({ kind: "abort" })
-        if (signal?.aborted === true) throw error
+        listener?.({ kind: "abort" })
+        if (signal?.aborted === true) {
+          this.log.info("wire_interrupted", { vendor: options.protocol, model: options.wire, attempt, ms: Date.now() - started })
+          throw error
+        }
         const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
         if (OVERFLOW_SIGNS.test(written)) {
           this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })

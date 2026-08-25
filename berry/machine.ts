@@ -8,12 +8,24 @@ import type { Memory } from "./memory/memory.ts"
 import { Tree } from "./memory/tree.ts"
 import type { Model } from "./model/model.ts"
 import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
-import { Processor, ProcessorFault, type StepResult } from "./processor/processor.ts"
+import { Processor, ProcessorFault, type StepResult, type ToolRequest } from "./processor/processor.ts"
 import type { Tools } from "./world/tool.ts"
+
+type Settlement = Readonly<{ commit(): void; abandon(): void }>
+type Answer = Settlement & Readonly<{ content: Content }>
 
 export interface RootCell {
   read(): Address | undefined
   write(address: Address): void
+}
+
+/** The sole diagnostics boundary. Implementations observe transitions but
+ * never participate in them; composition supplies the concrete sink (§13). */
+export interface LogPort {
+  trace(message: string, data?: unknown): void
+  info(message: string, data?: unknown): void
+  warn(message: string, data?: unknown): void
+  fault(message: string, data?: unknown): void
 }
 
 export class VolatileRoot implements RootCell {
@@ -34,6 +46,7 @@ export type MachineOptions = Readonly<{
   modelName?: string
   tools: Tools
   root: RootCell
+  log?: LogPort
   limits?: Partial<CompilerLimits & Readonly<{ outputWindow: number }>>
 }>
 
@@ -44,6 +57,7 @@ export class Machine {
   readonly #modelName: string
   readonly #tools: Tools
   readonly #root: RootCell
+  readonly #log: LogPort | undefined
   readonly #limits: MachineOptions["limits"]
   readonly #listeners = new Set<(head: Address) => void>()
   #processor: Processor | undefined
@@ -54,6 +68,7 @@ export class Machine {
     this.#modelName = options.modelName ?? "model"
     this.#tools = options.tools
     this.#root = options.root
+    this.#log = options.log
     this.#limits = options.limits
     if (this.#modelName === "") throw new Error("modelName must not be empty")
   }
@@ -117,42 +132,150 @@ export class Machine {
     return address
   }
 
-  async run(maxSteps = 256, signal?: AbortSignal): Promise<Readonly<{ head: Address; halted: boolean; steps: number }>> {
+  async run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<Readonly<{ head: Address; halted: boolean; steps: number }>> {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
     const processor = this.#runningProcessor()
     let steps = 0
+    this.#log?.info("run_started", this.#state({ maxSteps, ...(run === undefined ? {} : { run }) }))
     while (steps < maxSteps) {
       let result: StepResult
+      this.#log?.trace("cycle_started", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
       try {
         result = await processor.step(signal)
       } catch (error) {
-        this.#trap(processor, error, signal)
+        if (signal?.aborted === true) this.#log?.info("cycle_interrupted", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
+        this.#trap(processor, error, signal, run)
       }
       steps += 1
       this.#commit(result.head)
+      this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
       if (result.requests !== undefined) {
         try {
-          const settlement = await this.#tools.service(processor, result.requests, signal)
+          this.#log?.info("tools_started", this.#state({ step: steps, tools: result.requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }))
+          const settlement = await this.#settle(processor, result.requests, maxSteps, signal, run)
           this.#commit(processor.snapshot())
           settlement.commit()
+          this.#log?.info("tools_completed", this.#state({ step: steps, tools: result.requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }))
         } catch (error) {
-          this.#trap(processor, error, signal)
+          if (signal?.aborted === true) this.#log?.info("tools_interrupted", this.#state({ step: steps, tools: result.requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }))
+          this.#trap(processor, error, signal, run)
         }
       }
-      if (result.halted) return { head: processor.snapshot(), halted: true, steps }
+      if (result.halted) {
+        this.#log?.info("run_completed", this.#state({ steps, halted: true, ...(run === undefined ? {} : { run }) }))
+        return { head: processor.snapshot(), halted: true, steps }
+      }
     }
     const head = processor.exhaust(maxSteps)
     this.#commit(head)
+    this.#log?.warn("run_exhausted", this.#state({ steps, maxSteps, ...(run === undefined ? {} : { run }) }))
     return { head, halted: processor.halted, steps }
   }
 
-  #trap(processor: Processor, error: unknown, signal?: AbortSignal): never {
+  /** A recorded request bundle is a finite fork followed by one deterministic
+   * join. Outside tools and closed calls start together; Processor alone
+   * commits their answers in the model's slot order. */
+  async #settle(processor: Processor, requests: readonly ToolRequest[], maxSteps: number, signal?: AbortSignal, run?: number): Promise<Settlement> {
+    const completed: Answer[] = []
+    try {
+      const answers = await Promise.all(requests.map(async (request): Promise<Answer> => {
+        const answer = request.tool === "call"
+          ? await this.#frame(processor, request, maxSteps, signal, run)
+          : await this.#tools.answer(request, signal)
+        completed.push(answer)
+        return answer
+      }))
+      signal?.throwIfAborted()
+      processor.join(requests, answers.map((answer) => answer.content))
+      let settled = false
+      return {
+        commit: () => {
+          if (settled) return
+          settled = true
+          for (const answer of answers) answer.commit()
+        },
+        abandon: () => {
+          if (settled) return
+          settled = true
+          for (const answer of answers) answer.abandon()
+        },
+      }
+    } catch (error) {
+      for (const answer of completed) answer.abandon()
+      throw error
+    }
+  }
+
+  async #frame(parent: Processor, request: ToolRequest, maxSteps: number, signal?: AbortSignal, run?: number): Promise<Answer> {
+    const { processor, frame } = parent.fork(request)
+    const settlements: Settlement[] = []
+    let settled = false
+    const answer = (value: Address): Answer => ({
+      content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }],
+      commit: () => {
+        if (settled) return
+        settled = true
+        for (const held of settlements) held.commit()
+      },
+      abandon: () => {
+        if (settled) return
+        settled = true
+        for (const held of settlements) held.abandon()
+      },
+    })
+    this.#log?.info("frame_started", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
+    try {
+      for (let steps = 0; steps < maxSteps; steps += 1) {
+        const returned = processor.returned(frame)
+        if (returned !== undefined) {
+          this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: returned.value, steps, ...(run === undefined ? {} : { run }) })
+          return answer(returned)
+        }
+        let result: StepResult
+        try {
+          result = await processor.step(signal)
+        } catch (error) {
+          if (signal?.aborted === true) throw error
+          processor.trap(error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
+          const terminal = processor.snapshot()
+          this.#log?.fault("frame_trapped", { output: request.output.value, at: request.at, frame: frame.value, value: terminal.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
+          return answer(terminal)
+        }
+        if (result.requests !== undefined) settlements.push(await this.#settle(processor, result.requests, maxSteps, signal, run))
+        const delivered = processor.returned(frame)
+        if (delivered !== undefined) {
+          this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: delivered.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
+          return answer(delivered)
+        }
+      }
+      const terminal = processor.exhaust(maxSteps)
+      this.#log?.warn("frame_exhausted", { output: request.output.value, at: request.at, frame: frame.value, value: terminal.value, maxSteps, ...(run === undefined ? {} : { run }) })
+      return answer(terminal)
+    } catch (error) {
+      for (const held of settlements) held.abandon()
+      this.#log?.info("frame_interrupted", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
+      throw error
+    }
+  }
+
+  #trap(processor: Processor, error: unknown, signal?: AbortSignal, run?: number): never {
     if (signal?.aborted === true) throw error
     const fault = error instanceof ProcessorFault
       ? error
       : new ProcessorFault("processor_failed", "the processor cycle failed", { cause: error })
     this.#commit(processor.trap(fault))
+    this.#log?.fault("run_trapped", this.#state({ code: fault.code, hint: fault.message, ...(run === undefined ? {} : { run }) }))
     throw fault
+  }
+
+  #state(fields: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
+    const registers = this.#runningProcessor().registers
+    return {
+      ...fields,
+      head: registers.head.value,
+      base: registers.base.value,
+      ...(registers.frame === undefined ? {} : { frame: registers.frame.value }),
+    }
   }
 
   #commit(head: Address): void {

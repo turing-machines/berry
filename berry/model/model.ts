@@ -6,8 +6,10 @@ import type { Context } from "../processor/compile.ts"
 export interface Model {
   /** The optional signal is the console interrupt's hand: an aborted
    * completion throws, and the loop discards the turn — the model honors
-   * it or ignores it; the arbiter race stays the correctness fence. */
-  complete(context: Context, signal?: AbortSignal): Promise<Completion>
+   * it or ignores it; the arbiter race stays the correctness fence. Forked
+   * branches pass observe=false because the one transient stream has no
+   * branch register; their committed Blocks remain the observable truth. */
+  complete(context: Context, signal?: AbortSignal, observe?: boolean): Promise<Completion>
 }
 
 /**

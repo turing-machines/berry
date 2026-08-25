@@ -234,6 +234,89 @@ test("STORE resolves a visible numeric label before considering a quoted local i
   assert.match(JSON.stringify(args), /"block":"#[0-9a-f]{12,64}"/)
 })
 
+test("STORE follows a singleton result receipt in a block value position", async () => {
+  const { memory, input } = boot()
+  let receipt: string | undefined
+  const model = new TableModel((_context, at) => {
+    if (at === 0) return instruction("store", storeText("the queue"))
+    assert.ok(receipt)
+    return instruction("store", storeContent([
+      { kind: "json", value: { tree: ["queue"] } },
+      { kind: "block", block: receipt },
+    ]))
+  })
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+  const first = memory.get(processor.snapshot())
+  assert.equal(first?.body.kind, "result")
+  const queue = first?.body.kind === "result" ? first.body.content.find((part) => part.kind === "block") : undefined
+  assert.ok(queue?.kind === "block")
+  receipt = `#${first.address.digest.slice(0, 12)}`
+
+  await processor.step()
+  const second = memory.get(processor.snapshot())
+  const root = second?.body.kind === "result" ? second.body.content.find((part) => part.kind === "block") : undefined
+  assert.ok(root?.kind === "block")
+  const checkpoint = memory.get(root.block)
+  assert.ok(checkpoint)
+  assert.equal(Tree.from(checkpoint).get("queue")?.equals(queue.block), true)
+  assert.equal(Tree.from(checkpoint).get("queue")?.equals(first.address), false)
+})
+
+test("STORE refuses a plural result receipt in one block value position", async () => {
+  const { memory, input } = boot()
+  let receipt: string | undefined
+  const model = new TableModel((_context, at) => {
+    if (at === 0) return instruction("store", {
+      blocks: [
+        { content: [{ kind: "text", text: "left" }] },
+        { content: [{ kind: "text", text: "right" }] },
+      ],
+    })
+    assert.ok(receipt)
+    return instruction("store", storeContent([{ kind: "block", block: receipt }]))
+  })
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+  const first = memory.get(processor.snapshot())
+  assert.equal(first?.body.kind, "result")
+  receipt = `#${first.address.digest.slice(0, 12)}`
+
+  await processor.step()
+  const second = memory.get(processor.snapshot())
+  const status = second?.body.kind === "result" ? second.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(status), /names 2 values; one block part requires exactly one/)
+})
+
+test("STORE recovers an unambiguous numeric short address collapsed to a JSON number", async () => {
+  const { memory, genesis, input } = boot()
+  let value: ReturnType<typeof memory.append> | undefined
+  for (let at = 0; at < 10_000; at += 1) {
+    const candidate = memory.append(BlockDraft.data(text(`numeric short ${at}`)))
+    if (/^[1-9][0-9]{11}$/.test(candidate.digest.slice(0, 12))) {
+      value = candidate
+      break
+    }
+  }
+  assert.ok(value)
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: value }], genesis, input))
+  const collapsed = Number(value.digest.slice(0, 12))
+  const model = new TableModel(() => instruction("store", storeContent([{ kind: "block", block: collapsed }])))
+  const processor = new Processor({ memory, model, head: visible })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  const root = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
+  assert.ok(root?.kind === "block")
+  assert.deepEqual(memory.get(root.block)?.content, [{ kind: "block", block: value }])
+  const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
+  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  assert.match(JSON.stringify(args), /"block":"#[0-9]{12}"/)
+})
+
 test("STORE validates the whole topological literal before appending any draft", async () => {
   const { memory, input } = boot()
   const orphan = Memory.volatile().append(BlockDraft.data(text("must not stand")))
@@ -744,15 +827,15 @@ test("LOAD refuses a URL operand by category, never by visibility", async () => 
   assert.doesNotMatch(JSON.stringify(fault), /is not visible/)
 })
 
-test("LOAD derives point semantics from cardinality and rejects modifiers only on plural vectors", async () => {
+test("LOAD derives point semantics from cardinality and maps offset over vectors", async () => {
   const { memory, genesis, input } = boot()
   const word = (address: typeof genesis): string => `#${address.digest.slice(0, 12)}`
   const model = new TableModel((_context, at) => {
     if (at === 0) return instruction("load", { reads: [{ from: word(input) }] })
-    if (at === 1) return instruction("load", { from: [word(input)], to: word(input) })
-    if (at === 2) return instruction("load", { from: [word(input), word(input)], to: word(input) })
+    if (at === 1) return instruction("load", { from: [word(input)], through: word(input) })
+    if (at === 2) return instruction("load", { from: [word(input), word(input)], through: word(input) })
     if (at === 3) return instruction("load", { from: [word(genesis), word(input)], offset: 0 })
-    return instruction("load", { from: word(genesis), to: word(input) })
+    return instruction("load", { from: word(genesis), through: word(input) })
   })
   const processor = new Processor({ memory, model, head: input })
 
@@ -770,7 +853,7 @@ test("LOAD derives point semantics from cardinality and rejects modifiers only o
   const singletonRequest = singleton?.body.kind === "result" ? memory.get(singleton.body.call) : undefined
   assert.deepEqual(singletonRequest?.body.kind === "output" ? singletonRequest.body.completion.call?.args : undefined, {
     from: word(input),
-    to: word(input),
+    through: word(input),
   })
 
   await processor.step()
@@ -782,13 +865,22 @@ test("LOAD derives point semantics from cardinality and rejects modifiers only o
   const repeatedRequest = repeated?.body.kind === "result" ? memory.get(repeated.body.call) : undefined
   assert.deepEqual(repeatedRequest?.body.kind === "output" ? repeatedRequest.body.completion.call?.args : undefined, {
     from: word(input),
-    to: word(input),
+    through: word(input),
   })
 
   await processor.step()
   const plural = memory.get(processor.snapshot())
-  const pluralFault = plural?.body.kind === "result" ? plural.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(pluralFault), /load modifiers require point cardinality/)
+  assert.equal(plural?.body.kind, "result")
+  const pluralStatuses = plural?.body.kind === "result" ? plural.body.content.filter((part) => part.kind === "json") : []
+  assert.deepEqual(pluralStatuses, [
+    { kind: "json", value: { ok: true, at: 0, offset: 0, remaining: 0 } },
+    { kind: "json", value: { ok: true, at: 1, offset: 0, remaining: 0 } },
+  ])
+  const pluralRequest = plural?.body.kind === "result" ? memory.get(plural.body.call) : undefined
+  assert.deepEqual(pluralRequest?.body.kind === "output" ? pluralRequest.body.completion.call?.args : undefined, {
+    from: [word(genesis), word(input)],
+    offset: 0,
+  })
 
   await processor.step()
   const range = memory.get(processor.snapshot())
@@ -799,13 +891,37 @@ test("LOAD derives point semantics from cardinality and rejects modifiers only o
   ])
   const request = range?.body.kind === "result" ? memory.get(range.body.call) : undefined
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
-  assert.deepEqual(args, { from: word(genesis), to: word(input) })
+  assert.deepEqual(args, { from: word(genesis), through: word(input) })
+})
+
+test("LOAD pages text without erasing its typed value edges", async () => {
+  const { memory, genesis, input } = boot()
+  const value = memory.append(BlockDraft.data([{ kind: "text", text: "the report" }]))
+  const wrapper = memory.append(BlockDraft.data([
+    { kind: "text", text: "artifact" },
+    { kind: "block", block: value },
+  ]))
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: wrapper }], genesis, input))
+  const model = new TableModel(() => instruction("load", { from: `#${wrapper.digest.slice(0, 12)}`, offset: 0 }))
+  const processor = new Processor({ memory, model, head: visible })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(value)), true)
+  const context = processor.context()
+  const word = [...context.addresses].find(([, address]) => address.equals(value))?.[0]
+  assert.ok(word !== undefined)
+  assert.match(JSON.stringify(context.messages), new RegExp(`reference ${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+  assert.doesNotMatch(JSON.stringify(context.messages), /address-like\(/)
+  assert.doesNotMatch(JSON.stringify(context.messages), /the report/)
 })
 
 test("LOAD removes an empty optional selector before it can conflict with offset", async () => {
   const { memory, input } = boot()
   const word = `#${input.digest.slice(0, 12)}`
-  const model = new TableModel(() => instruction("load", { from: [word, word], to: "", offset: 0 }))
+  const model = new TableModel(() => instruction("load", { from: [word, word], through: "", offset: 0 }))
   const processor = new Processor({ memory, model, head: input })
 
   await processor.step()
@@ -864,7 +980,10 @@ test("an available tool request and its answer both become memory", async () => 
 
   const waiting = await processor.step()
   assert.equal(waiting.requests?.[0]?.tool, "echo")
-  await tools.service(processor, waiting.requests as NonNullable<typeof waiting.requests>)
+  const requests = waiting.requests as NonNullable<typeof waiting.requests>
+  const answers = await Promise.all(requests.map((request) => tools.answer(request)))
+  processor.join(requests, answers.map((answer) => answer.content))
+  for (const answer of answers) answer.commit()
   assert.equal(memory.get(processor.snapshot())?.body.kind, "result")
   const ended = await processor.step()
   assert.equal(ended.halted, true)

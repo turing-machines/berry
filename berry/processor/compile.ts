@@ -96,7 +96,7 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. With point cardinality, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional through is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one text slice from every selected point. through and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
@@ -104,8 +104,8 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
           description: "One exact visible Tree label/address/register word, or an ordered non-empty vector of them. One leading # is accepted on a label.",
           anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
         },
-        to: { type: "string", description: "Optional exact visible Tree label, address or register word on the same lineage; requires point cardinality." },
-        offset: { type: "integer", minimum: 0, description: "Optional text-payload offset; requires point cardinality." },
+        through: { type: "string", description: "Inclusive exact visible Tree label, address or register word ending a forward primary-lineage stretch; never a count. Requires point cardinality." },
+        offset: { type: "integer", minimum: 0, description: "Optional text offset applied independently to every selected point." },
       },
       required: ["from"],
       additionalProperties: false,
@@ -113,7 +113,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. A value returned by an earlier store call must be named by its visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. tree is the label array itself, never an item wrapper or content wrapper.",
+    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. tree is the label array itself, never an item wrapper or content wrapper.",
     parameters: {
       type: "object",
       properties: {
@@ -139,7 +139,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "call",
-    description: "Enter one visible block as the system of a closed child context.",
+    description: "Enter one visible block as the system of a closed child context. Independent calls in one completion fork concurrently and return in call-slot order.",
     parameters: {
       type: "object",
       properties: {
@@ -336,7 +336,9 @@ export class ContextCompiler {
         const instruction = request.body.kind === "output" ? new CompletionView(request.body.completion).calls[block.body.at ?? 0] : undefined
         const content = instruction?.tool === "store"
           ? this.#storedText(block.body.content, block, addresses)
-          : this.#expandedText(block.body.content, block, addresses)
+          : instruction?.tool === "load" && this.#json.isRecord(instruction.args) && instruction.args["offset"] !== undefined
+            ? this.#pagedText(block.body.content, block, addresses)
+            : this.#expandedText(block.body.content, block, addresses)
         const blocks: MessageBlock[] = [{
           type: "tool_result",
           tool_use_id: `${addresses.addressOf(block.body.call)}:${block.body.at ?? 0}`,
@@ -399,6 +401,15 @@ export class ContextCompiler {
       const entries = this.#treeText(tree.entries, addresses)
       return `stored ${address}${entries === "" ? "" : `\n${entries}`}`
     }).filter((held) => held !== "").join("\n")
+  }
+
+  /** A page is already the requested representation. Its retained typed
+   * children stay named capabilities, but expanding them would silently turn
+   * a bounded slice back into an unbounded read. */
+  #pagedText(content: Content, owner: Block, addresses: Resolver): string {
+    return content.map((part) => part.kind === "block"
+      ? `reference ${addresses.addressOf(part.block)}`
+      : this.#partText(part, owner, addresses)).filter((held) => held !== "").join("\n")
   }
 
   #contentText(content: Content, owner: Block, addresses: Resolver): string {
