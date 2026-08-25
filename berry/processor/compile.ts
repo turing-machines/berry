@@ -96,7 +96,7 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional through is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point. A page result explicitly names its source and next offset; using that page result with another offset continues the source. through and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
@@ -104,7 +104,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
           description: "One exact visible Tree label/address/register word, or an ordered non-empty vector of them. One leading # is accepted on a label.",
           anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
         },
-        through: { type: "string", description: "Inclusive exact visible Tree label, address or register word ending a forward primary-lineage stretch; never a count. Requires point cardinality." },
+        to: { type: "string", description: "Inclusive exact visible Tree label, address or register word ending a forward primary-lineage stretch; never a count. Requires point cardinality." },
         offset: { type: "integer", minimum: 0, description: "Optional text offset applied independently to every selected point." },
       },
       required: ["from"],

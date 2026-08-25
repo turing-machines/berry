@@ -394,7 +394,7 @@ export class Processor {
     }
     switch (call.tool) {
       case "load":
-        exact(["from", "through", "offset"])
+        exact(["from", "to", "offset"])
         this.#readSelections(args, addresses)
         break
       case "store":
@@ -664,7 +664,7 @@ export class Processor {
       }
       switch (call.tool) {
         case "load": {
-          if (args["through"] === "") delete args["through"]
+          if (args["to"] === "") delete args["to"]
           const from = args["from"]
           if (Array.isArray(from)) {
             const relocated = from.map((value): Json => {
@@ -674,16 +674,16 @@ export class Processor {
               return source === undefined ? value : resolver.addressOf(source)
             })
             const recorded = relocated.filter((value, at) => relocated.findIndex((held) => held === value) === at)
-            args["from"] = recorded.length === 1 && (args["through"] !== undefined || args["offset"] !== undefined)
+            args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined)
               ? recorded[0] as Json
               : recorded
           } else if (typeof from === "string") {
             const address = resolve(from)
             const source = address === undefined || args["offset"] === undefined ? address : this.#pageSource(address)
             const value = source === undefined ? from : resolver.addressOf(source)
-            args["from"] = args["through"] === undefined && args["offset"] === undefined ? [value] : value
+            args["from"] = args["to"] === undefined && args["offset"] === undefined ? [value] : value
           }
-          operand("through")
+          operand("to")
           break
         }
         case "store": {
@@ -798,9 +798,9 @@ export class Processor {
 
   #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
     const source = args["from"]
-    const through = args["through"] === "" ? undefined : args["through"]
+    const to = args["to"] === "" ? undefined : args["to"]
     const offset = args["offset"]
-    if (through !== undefined && offset !== undefined) throw new ProcessorFault("parse_failure", "load through and offset are exclusive")
+    if (to !== undefined && offset !== undefined) throw new ProcessorFault("parse_failure", "load to and offset are exclusive")
     if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
       throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
     }
@@ -812,17 +812,17 @@ export class Processor {
         const point = offset === undefined ? operand : this.#pageSource(operand)
         if (!points.some((address) => address.equals(point))) points.push(point)
       }
-      if (through !== undefined) {
-        if (points.length !== 1) throw new ProcessorFault("parse_failure", "load through requires point cardinality")
+      if (to !== undefined) {
+        if (points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")
         const from = points[0] as Address
-        return [{ from, to: this.#operand(addresses, through) }]
+        return [{ from, to: this.#operand(addresses, to) }]
       }
       return points.map((from): ReadSelection => ({ from, to: from, ...(offset === undefined ? {} : { offset: offset as number }) }))
     }
-    if (through === undefined && offset === undefined) throw new ProcessorFault("parse_failure", "point load must record from as a vector")
+    if (to === undefined && offset === undefined) throw new ProcessorFault("parse_failure", "point load must record from as a vector")
     const operand = this.#operand(addresses, source)
     const from = offset === undefined ? operand : this.#pageSource(operand)
-    const end = through === undefined ? from : this.#operand(addresses, through)
+    const end = to === undefined ? from : this.#operand(addresses, to)
     return [{ from, to: end, ...(offset === undefined ? {} : { offset: offset as number }) }]
   }
 

@@ -238,8 +238,8 @@ The four language instructions are `load`, `store`, `set_base`, and
   of one Address collapse to their first position. Cardinality, not syntax,
   then determines the operation: a scalar and any vector resolving to one
   point are the same point. A bare point is canonically recorded
-  as a vector; a singleton vector with `through` or `offset` is recorded as a scalar.
-  `through` names the inclusive final Address of one forward primary-lineage
+  as a vector; a singleton vector with `to` or `offset` is recorded as a scalar.
+  `to` names the inclusive final Address of one forward primary-lineage
   stretch and therefore requires point
   cardinality. `offset` is the pointwise map that reads one bounded text slice
   from every selected Block. The finite read window is also the compiler's
@@ -247,9 +247,9 @@ The four language instructions are `load`, `store`, `set_base`, and
   carries its source first and then retains the Block's direct typed value
   edges as named capabilities without expanding their content; serializing an
   edge only into the slice text would turn an address into `address-like` prose
-  on the next cycle. `through` and `offset` are exclusive. It is an Address,
+  on the next cycle. `to` and `offset` are exclusive. It is an Address,
   never a count and never a request to follow arbitrary DAG edges. An empty
-  spelling of the optional `through` selector cannot denote an Address and normalizes to absence before
+  spelling of the optional `to` selector cannot denote an Address and normalizes to absence before
   commit; it never competes with `offset`
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same

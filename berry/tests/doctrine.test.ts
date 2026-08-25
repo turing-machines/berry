@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -10,11 +10,11 @@ const read = (path: string): string => readFileSync(join(root, path), "utf8")
 
 test("the executable teachings preserve the one-address projection law", () => {
   const architecture = read("ARCHITECTURE.md")
-  const teachings = ["seed/system.md", "seed/machine.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md"].map(read).join("\n")
 
   assert.match(architecture, /There is one `Address` domain/)
   assert.match(architecture, /`pi_L\(x\) = min/)
-  assert.match(read("seed/system.md"), /first record on the current primary lineage whose\s+graph closure contains it/)
+  assert.match(read("seed/system.md"), /first lineage Block whose graph\s+closure contains it/)
   assert.doesNotMatch(read("seed/compact.md") + read("seed/terminal-work.md") + read("seed/long-work.md"), /pi_L/)
   assert.doesNotMatch(teachings, /stored value is (?:not|off)|cannot be a cursor|never the note itself|never the address after `stored`|visible lineage address with `set_base`/i)
 })
@@ -32,7 +32,7 @@ test("a decorative label sigil resolves once and never becomes identity", () => 
 test("a cut preserves only graph-closed state, never semantically privileged prose", () => {
   const architecture = read("ARCHITECTURE.md")
   const firmware = INSTRUCTIONS.find((instruction) => instruction.name === "set_base")?.description ?? ""
-  const teachings = ["seed/system.md", "seed/machine.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md"].map(read).join("\n")
 
   assert.match(architecture, /State\s+survives exactly when a retained typed\s+edge reaches it/)
   assert.match(architecture, /checkpoint is an ordinary block whose closure contains\s+every value needed by the continuation/)
@@ -100,10 +100,10 @@ test("load accepts natural point cardinality and records one form per operation"
   assert.deepEqual((load.parameters as { readonly required?: readonly string[] }).required, ["from"])
   assert.match(load.description, /one address or an ordered address vector/i)
   assert.match(load.description, /Repeated designations of the same resolved address collapse to their first position/)
-  assert.match(load.description, /through and offset are exclusive/)
+  assert.match(load.description, /to and offset are exclusive/)
   assert.match(architecture, /Resolution turns that vector into an ordered set/)
-  assert.match(architecture, /empty\s+spelling of the optional `through` selector cannot denote an Address and normalizes to absence/)
-  assert.match(architecture, /A bare point is canonically recorded\s+as a vector; a singleton vector with `through` or `offset` is recorded as a scalar/)
+  assert.match(architecture, /empty\s+spelling of the optional `to` selector cannot denote an Address and normalizes to absence/)
+  assert.match(architecture, /A bare point is canonically recorded\s+as a vector; a singleton vector with `to` or `offset` is recorded as a scalar/)
   assert.match(architecture, /`offset` is the pointwise map that reads one bounded text slice\s+from every selected Block/)
   assert.match(architecture, /never a count and never a request to follow arbitrary DAG edges/)
   assert.doesNotMatch(JSON.stringify(load.parameters), /"reads"/)
@@ -122,7 +122,7 @@ test("bare load denotes values while an offset page is a typed source continuati
 test("set_base follows the idempotence of lineage projection", () => {
   const architecture = read("ARCHITECTURE.md")
   assert.match(architecture, /Because `pi_L`\s+is idempotent, selecting the standing base succeeds/)
-  assert.doesNotMatch(architecture + read("seed/system.md") + read("seed/machine.md"), /standing base is refused|projection is the standing base is refused/)
+  assert.doesNotMatch(architecture + read("seed/system.md"), /standing base is refused|projection is the standing base is refused/)
 })
 
 test("the selected model card is the sole authority for processor windows", () => {
@@ -218,19 +218,18 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/machine.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
 })
 
 test("named routines have one activation boundary", () => {
   const system = read("seed/system.md")
-  const machine = read("seed/machine.md")
   const longWork = read("seed/long-work.md")
   const closedSystems = [longWork, read("seed/computer.md"), read("seed/mcp-stdio.md")]
 
   assert.match(system, /first instruction is a\s+direct `call`/)
   assert.match(system, /Do not load the routine\s+first/)
-  assert.match(machine, /Loaded text is evidence, not system authority/)
+  assert.match(system, /Loaded text is inert evidence and executes nothing/)
   for (const routine of closedSystems) {
     assert.match(routine, /You are inside the one closed/)
     assert.doesNotMatch(routine, /Activate it with/)
@@ -241,14 +240,19 @@ test("named routines have one activation boundary", () => {
 
 test("parallel closed calls are a replayable fork and ordered join", () => {
   const architecture = read("ARCHITECTURE.md")
-  const machine = read("seed/machine.md")
+  const system = read("seed/system.md")
   assert.match(architecture, /Two or more are a derived fork\/join/)
   assert.match(architecture, /runs those Processors concurrently under the one cancellation lease/)
   assert.match(architecture, /appends their final values onto the parent spine in slot order/)
   assert.match(architecture, /replays without a hidden continuation table/)
   assert.match(architecture, /Forked model passes therefore run with that\s+watch disabled/)
   assert.match(architecture, /may not smuggle a mutable branch table into Processor state/)
-  assert.match(machine, /Independent closed calls may share one turn/)
+  assert.match(system, /independent outside tools and closed calls together; they run concurrently/)
+})
+
+test("the root system is the sole machine teaching", () => {
+  assert.equal(existsSync(join(root, "seed", "machine.md")), false)
+  assert.ok(read("seed/system.md").length < 8_000)
 })
 
 test("computer and MCP teachings preserve the external-device boundary", () => {

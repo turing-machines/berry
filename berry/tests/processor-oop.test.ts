@@ -837,10 +837,10 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   const word = (address: typeof genesis): string => `#${address.digest.slice(0, 12)}`
   const model = new TableModel((_context, at) => {
     if (at === 0) return instruction("load", { reads: [{ from: word(input) }] })
-    if (at === 1) return instruction("load", { from: [word(input)], through: word(input) })
-    if (at === 2) return instruction("load", { from: [word(input), word(input)], through: word(input) })
+    if (at === 1) return instruction("load", { from: [word(input)], to: word(input) })
+    if (at === 2) return instruction("load", { from: [word(input), word(input)], to: word(input) })
     if (at === 3) return instruction("load", { from: [word(genesis), word(input)], offset: 0 })
-    return instruction("load", { from: word(genesis), through: word(input) })
+    return instruction("load", { from: word(genesis), to: word(input) })
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -858,7 +858,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   const singletonRequest = singleton?.body.kind === "result" ? memory.get(singleton.body.call) : undefined
   assert.deepEqual(singletonRequest?.body.kind === "output" ? singletonRequest.body.completion.call?.args : undefined, {
     from: word(input),
-    through: word(input),
+    to: word(input),
   })
 
   await processor.step()
@@ -870,7 +870,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   const repeatedRequest = repeated?.body.kind === "result" ? memory.get(repeated.body.call) : undefined
   assert.deepEqual(repeatedRequest?.body.kind === "output" ? repeatedRequest.body.completion.call?.args : undefined, {
     from: word(input),
-    through: word(input),
+    to: word(input),
   })
 
   await processor.step()
@@ -896,7 +896,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   ])
   const request = range?.body.kind === "result" ? memory.get(range.body.call) : undefined
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
-  assert.deepEqual(args, { from: word(genesis), through: word(input) })
+  assert.deepEqual(args, { from: word(genesis), to: word(input) })
 })
 
 test("LOAD pages text without erasing its typed value edges", async () => {
@@ -958,7 +958,7 @@ test("LOAD continues the source when the model applies next to a page receipt", 
 test("LOAD removes an empty optional selector before it can conflict with offset", async () => {
   const { memory, input } = boot()
   const word = `#${input.digest.slice(0, 12)}`
-  const model = new TableModel(() => instruction("load", { from: [word, word], through: "", offset: 0 }))
+  const model = new TableModel(() => instruction("load", { from: [word, word], to: "", offset: 0 }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
