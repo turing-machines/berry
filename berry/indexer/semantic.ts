@@ -98,7 +98,7 @@ type WalkFrame = { address: string; entry?: WireMemoryEntry; expanded: boolean }
 /** Semantic recall is one disposable projection over graph closure (§16). */
 export const startSemanticIndex = async (options: SemanticIndexOptions): Promise<SemanticIndex> => {
   const feed = new GraphFeed(options.door, options.fetch)
-  const embedder = options.embedder ?? new TrigramEmbedder()
+  const embedder: Embedder = options.embedder ?? new TrigramEmbedder()
   const log = options.log ?? SILENT
   const lifetime = new AbortController()
   let sidecar: SemanticSidecar | undefined
@@ -110,22 +110,45 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
   let active: Promise<void> | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   let terminal = false
+  let failures = 0
+  let projecting: Readonly<{ address: string; total: number; completed: number }> | undefined
   const retryMs = options.retryMs ?? 5_000
   if (!Number.isSafeInteger(retryMs) || retryMs <= 0) throw new Error("index retry interval must be a positive integer")
 
-  const semanticChunks = async (block: WireBlock): Promise<readonly SemanticChunk[]> => {
+  const semanticChunks = async (block: WireBlock, target: SemanticSidecar): Promise<readonly SemanticChunk[]> => {
     const text = await blockText(block, feed, lifetime.signal)
     if (text === undefined) return []
     const pieces = chunksOf(text)
-    const vectors = await embedder.embed(pieces, lifetime.signal)
-    if (vectors.length !== pieces.length) throw new Error("embedder returned the wrong number of vectors")
-    return pieces.map((piece, at) => ({
-      id: `${block.id}:${at}`,
-      address: block.id,
-      kind: kindOf(block),
-      preview: piece.slice(0, 200).replace(/\s+/g, " ").trim(),
-      vector: vectors[at] as Float32Array,
-    }))
+    const staged = target.staged(block.id)
+    if (staged > pieces.length) throw new Error(`semantic prefix exceeds block ${block.id}`)
+    projecting = { address: block.id, total: pieces.length, completed: staged }
+    const receive = (offset: number, vectors: readonly Float32Array[]): void => {
+      const absolute = staged + offset
+      if (vectors.length === 0 || absolute + vectors.length > pieces.length) throw new Error("embedder returned the wrong number of vectors")
+      target.stage(block.id, vectors.map((vector, at): SemanticChunk => {
+        const ordinal = absolute + at
+        const piece = pieces[ordinal] as string
+        return {
+          id: `${block.id}:${ordinal}`,
+          address: block.id,
+          kind: kindOf(block),
+          preview: piece.slice(0, 200).replace(/\s+/g, " ").trim(),
+          vector,
+        }
+      }))
+      projecting = { address: block.id, total: pieces.length, completed: absolute + vectors.length }
+    }
+    try {
+      const remaining = pieces.slice(staged)
+      if (remaining.length !== 0) {
+        if (embedder.embedBatches === undefined) receive(0, await embedder.embed(remaining, lifetime.signal))
+        else await embedder.embedBatches(remaining, receive, lifetime.signal)
+      }
+    } finally {
+      projecting = undefined
+    }
+    if (target.staged(block.id) !== pieces.length) throw new Error("embedder left an incomplete semantic prefix")
+    return []
   }
 
   const walk = async (head: string, target: SemanticSidecar): Promise<void> => {
@@ -153,7 +176,7 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
         }
         continue
       }
-      const chunks = frame.entry?.kind === "block" ? await semanticChunks(frame.entry.block) : []
+      const chunks = frame.entry?.kind === "block" ? await semanticChunks(frame.entry.block, target) : []
       target.cover(frame.address, chunks)
       visiting.delete(frame.address)
       stack.pop()
@@ -167,26 +190,56 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
     sourceHead = snapshot.head
     const scope = `${snapshot.machineId}|${PROJECTOR}|${embedder.id}`
     if (sidecar === undefined || sidecar.scope !== scope) sidecar = SemanticSidecar.open(options.directory, scope)
-    await walk(snapshot.head, sidecar)
+    const beforeBlocks = sidecar.blocks
+    const beforeChunks = sidecar.chunks
+    log.info("index_sync_started", { head: snapshot.head, blocks: beforeBlocks, chunks: beforeChunks })
+    const progress = setInterval(() => log.info("index_progress", {
+      head: snapshot.head,
+      phase: projecting === undefined ? "walk" : "embed",
+      blocks: sidecar?.blocks ?? beforeBlocks,
+      chunks: sidecar?.chunks ?? beforeChunks,
+      ...(projecting === undefined ? {} : { address: projecting.address, completedChunks: projecting.completed, totalChunks: projecting.total }),
+    }), 30_000)
+    const progressTimer = progress as unknown as { unref?: () => void }
+    progressTimer.unref?.()
+    try {
+      await walk(snapshot.head, sidecar)
+    } finally {
+      clearInterval(progress)
+    }
     error = undefined
+    log.info("index_caught_up", {
+      head: snapshot.head,
+      blocks: sidecar.blocks,
+      chunks: sidecar.chunks,
+      addedBlocks: sidecar.blocks - beforeBlocks,
+      addedChunks: sidecar.chunks - beforeChunks,
+      ...(failures === 0 ? {} : { recoveredAfter: failures }),
+    })
+    failures = 0
   }
 
   const pump = (): Promise<void> => {
     requested += 1
     if (terminal) return active ?? Promise.resolve()
+    if (retry !== undefined) return active ?? Promise.resolve()
     if (active !== undefined) return active
     active = (async () => {
       while (completed < requested) {
         const target = requested
+        let failed = false
         try {
           await synchronize()
           if (retry !== undefined) clearTimeout(retry)
           retry = undefined
         } catch (caught) {
           if (lifetime.signal.aborted) return
+          failed = true
+          failures += 1
           error = caught instanceof Error ? caught.message : String(caught)
           const retryable = !(caught instanceof EmbedderFault) || caught.retryable
-          log.fault("index_failed", { hint: error, retryable })
+          const retryInMs = Math.min(retryMs * (2 ** Math.min(failures - 1, 6)), 5 * 60_000)
+          log.fault("index_failed", { hint: error, retryable, failures, ...(retryable ? { retryInMs } : {}) })
           if (!retryable) {
             terminal = true
             if (retry !== undefined) clearTimeout(retry)
@@ -196,7 +249,7 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
             retry = setTimeout(() => {
               retry = undefined
               void pump()
-            }, retryMs)
+            }, retryInMs)
             const timer = retry as unknown as { unref?: () => void }
             timer.unref?.()
           }
@@ -206,6 +259,9 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
           completed = requested
           break
         }
+        // Notifications accumulated during a refusal are state to sample
+        // after patience, not permission to bypass it with an immediate loop.
+        if (failed) break
       }
     })().finally(() => { active = undefined })
     return active
@@ -276,6 +332,14 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
     port,
     caughtUp: pump,
     async close() {
+      log.info("index_closing", {
+        ...(sourceHead === undefined ? {} : { sourceHead }),
+        ...(sidecar?.indexedHead === undefined ? {} : { indexedHead: sidecar.indexedHead }),
+        blocks: sidecar?.blocks ?? 0,
+        chunks: sidecar?.chunks ?? 0,
+        active: active !== undefined,
+        ...(projecting === undefined ? {} : { address: projecting.address, completedChunks: projecting.completed, totalChunks: projecting.total }),
+      })
       lifetime.abort()
       if (retry !== undefined) clearTimeout(retry)
       watcher.close()
@@ -283,6 +347,12 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
       await new Promise<void>((resolve, reject) => {
         server.close((caught) => caught === undefined ? resolve() : reject(caught))
         server.closeAllConnections()
+      })
+      log.info("index_closed", {
+        ...(sourceHead === undefined ? {} : { sourceHead }),
+        ...(sidecar?.indexedHead === undefined ? {} : { indexedHead: sidecar.indexedHead }),
+        blocks: sidecar?.blocks ?? 0,
+        chunks: sidecar?.chunks ?? 0,
       })
     },
   }

@@ -1,6 +1,7 @@
 export interface Embedder {
   readonly id: string
   embed(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]>
+  embedBatches?(texts: readonly string[], receive: (offset: number, vectors: readonly Float32Array[]) => void, signal?: AbortSignal): Promise<void>
 }
 
 export class EmbedderFault extends Error {
@@ -54,42 +55,103 @@ export class TrigramEmbedder implements Embedder {
 export class TeiEmbedder implements Embedder {
   readonly id: string
   readonly #url: string
+  readonly #infoUrl: string
   readonly #fetch: typeof globalThis.fetch
-  readonly #maxBatch: number
+  #batchLimit: number
+  readonly #timeoutMs: number
+  #capacity: Promise<boolean> | undefined
 
-  constructor(url: string, fetcher: typeof globalThis.fetch = globalThis.fetch, maxBatch = 32) {
+  constructor(url: string, fetcher: typeof globalThis.fetch = globalThis.fetch, maxBatch?: number, timeoutMs = 5 * 60_000) {
     const parsed = new URL(url)
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("embedder URL must be HTTP(S)")
-    if (!Number.isSafeInteger(maxBatch) || maxBatch <= 0) throw new Error("embedder batch size must be a positive integer")
+    if (maxBatch !== undefined && (!Number.isSafeInteger(maxBatch) || maxBatch <= 0)) throw new Error("embedder batch size must be a positive integer")
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error("embedder timeout must be a positive integer")
     this.#url = parsed.href
+    this.#infoUrl = new URL("./info", parsed).href
     this.#fetch = fetcher
-    this.#maxBatch = maxBatch
+    this.#batchLimit = maxBatch ?? 1
+    this.#timeoutMs = timeoutMs
+    this.#capacity = maxBatch === undefined ? undefined : Promise.resolve(true)
     this.id = `tei:${this.#url}`
   }
 
   async embed(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]> {
     const vectors: Float32Array[] = []
-    for (let offset = 0; offset < texts.length; offset += this.#maxBatch) {
+    await this.embedBatches(texts, (_offset, batch) => vectors.push(...batch), signal)
+    return vectors
+  }
+
+  async embedBatches(texts: readonly string[], receive: (offset: number, vectors: readonly Float32Array[]) => void, signal?: AbortSignal): Promise<void> {
+    this.#capacity ??= this.#discover(signal)
+    if (!await this.#capacity) this.#capacity = undefined
+    for (let offset = 0; offset < texts.length;) {
       signal?.throwIfAborted()
-      const batch = texts.slice(offset, offset + this.#maxBatch)
-      const timeout = AbortSignal.timeout(60_000)
-      const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-      const response = await this.#fetch(this.#url, {
+      const batch = texts.slice(offset, offset + this.#batchLimit)
+      receive(offset, await this.#embedBatch(batch, signal))
+      offset += batch.length
+    }
+  }
+
+  /** TEI exposes its physical scheduler bounds. Discovery changes request
+   * packing, never vector identity; absence leaves the universal singleton. */
+  async #discover(signal?: AbortSignal): Promise<boolean> {
+    const timeout = AbortSignal.timeout(Math.min(this.#timeoutMs, 5_000))
+    const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+    try {
+      const response = await this.#fetch(this.#infoUrl, { signal: combined })
+      if (!response.ok) return true
+      const value = await response.json() as unknown
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return true
+      const info = value as Readonly<Record<string, unknown>>
+      const clients = info["max_client_batch_size"]
+      if (!Number.isSafeInteger(clients) || (clients as number) <= 0) return true
+      const requests = info["max_batch_requests"]
+      this.#batchLimit = Number.isSafeInteger(requests) && (requests as number) > 0
+        ? Math.min(clients as number, requests as number)
+        : clients as number
+      return true
+    } catch (error) {
+      if (signal?.aborted === true) throw error
+      return false
+    }
+  }
+
+  /** Request cardinality is adapter weather, not graph policy. An explicit
+   * refusal proves a smaller bound; a timeout has an unknown outcome and is
+   * never permission to duplicate still-running work. */
+  async #embedBatch(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]> {
+    const timeout = AbortSignal.timeout(this.#timeoutMs)
+    const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+    let response: Response
+    try {
+      response = await this.#fetch(this.#url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ inputs: batch, truncate: true }),
+        body: JSON.stringify({ inputs: texts, truncate: true }),
         signal: combined,
       })
-      if (!response.ok) {
-        const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
-        throw new EmbedderFault(`embedder failed with HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`, retryable)
-      }
-      const rows = await response.json()
-      if (!Array.isArray(rows) || rows.length !== batch.length || rows.some((row) => !Array.isArray(row) || row.length === 0 || row.some((value) => typeof value !== "number" || !Number.isFinite(value)))) {
-        throw new EmbedderFault("embedder returned an invalid vector table", false)
-      }
-      vectors.push(...(rows as number[][]).map((row) => normalize(Float32Array.from(row))))
+    } catch (error) {
+      if (signal?.aborted === true) throw error
+      const hint = error instanceof Error ? error.message : String(error)
+      throw new EmbedderFault(timeout.aborted ? "embedder request timed out" : `embedder request failed: ${hint}`, true)
     }
-    return vectors
+    if (!response.ok) {
+      if ((response.status === 413 || response.status === 422) && texts.length > 1) return this.#split(texts, signal)
+      const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500
+      throw new EmbedderFault(`embedder failed with HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`, retryable)
+    }
+    const rows = await response.json()
+    if (!Array.isArray(rows) || rows.length !== texts.length || rows.some((row) => !Array.isArray(row) || row.length === 0 || row.some((value) => typeof value !== "number" || !Number.isFinite(value)))) {
+      throw new EmbedderFault("embedder returned an invalid vector table", false)
+    }
+    return (rows as number[][]).map((row) => normalize(Float32Array.from(row)))
+  }
+
+  async #split(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]> {
+    const middle = Math.ceil(texts.length / 2)
+    this.#batchLimit = Math.min(this.#batchLimit, middle)
+    const left = await this.#embedBatch(texts.slice(0, middle), signal)
+    const right = await this.#embedBatch(texts.slice(middle), signal)
+    return [...left, ...right]
   }
 }

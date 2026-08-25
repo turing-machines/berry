@@ -541,6 +541,10 @@ event name and every changing fact is a structured field. The interrupt road
 is observable at its HTTP receipt, World lease revocation, Machine cycle/tool
 fence, logical drain, and HTTP answer. The standing head correlates the whole
 road; World and Machine transitions also carry the World-local run number.
+Tool diagnostics capture the registers at the transition they describe:
+`tools_prepared` is the branch-local joined value, while `tools_completed` is
+withheld until that settlement belongs to the durable outer join. Neither may
+re-read a Processor after it has advanced or returned to its caller.
 Development writes each admitted line to stderr and,
 by default, the same line to `.berry/berry.log`; a diagnostics write failure
 cannot stop or alter the machine.
@@ -589,13 +593,27 @@ the DAG. Index entries and coverage checkpoints are disposable; deleting them
 loses time, never machine state. A changed `machineId` or projector identity
 opens a different derived space.
 
+An embedding adapter maps one finite ordered vector request onto the capacity
+of its service without changing projector identity or result order. It may
+derive request cardinality from the service's declared client and scheduler
+limits. Without a declaration, point cardinality is the only universal
+physical request. An explicit capacity refusal of a configured plural batch
+bisects that batch and remembers the smaller proven bound. A timeout is
+weather, not evidence of cardinality: its outcome is unknown and must not
+trigger an immediate duplicate split. Derived chunks land idempotently after
+each admitted batch, but an Address is covered only after every chunk stands;
+both covered vertices and a staged prefix of the current vertex are retry
+checkpoints.
+
 Memory notifications are invalidations, not an index feed. They wake a
 level-triggered traversal; connection and reconnection also sample `/trace`,
 so a lost notice cannot lose work and polling is unnecessary. Each projector
 owns its own coverage and failure state. One slow or failed projector cannot
 hold a Machine transition or another projector. A failed projection retries
 under its own lifetime-bound patience; recovery never changes projector
-identity merely because a dependency's weather changed.
+identity merely because a dependency's weather changed. Notices accumulated
+during a failed attempt update the next target but cannot bypass its retry
+patience; repeated weather failures back off under the same lifetime.
 
 A query returns canonical Addresses plus explicitly non-authoritative scores
 and previews. An ordinary outside Tool verifies that returned Blocks stand in

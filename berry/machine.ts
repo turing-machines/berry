@@ -176,11 +176,12 @@ export class Machine {
     const completed: Answer[] = []
     const fields = { ...(step === undefined ? {} : { step }), tools: requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }
     const frame = processor.registers.frame
-    const state = (data: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => {
+    const snapshot = (data: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => {
       const current = this.#stateOf(processor, data)
       return frame === undefined ? current : { ...current, frame: frame.value }
     }
-    this.#log?.info("tools_started", state(fields))
+    const started = snapshot(fields)
+    this.#log?.info("tools_started", started)
     try {
       const answers = await Promise.all(requests.map(async (request): Promise<Answer> => {
         const answer = request.tool === "call"
@@ -191,19 +192,21 @@ export class Machine {
       }))
       signal?.throwIfAborted()
       processor.join(requests, answers.map((answer) => answer.content))
+      const prepared = snapshot(fields)
+      this.#log?.trace("tools_prepared", prepared)
       let settled = false
       return {
         commit: () => {
           if (settled) return
           settled = true
           for (const answer of answers) answer.commit()
-          this.#log?.info("tools_completed", state(fields))
+          this.#log?.info("tools_completed", prepared)
         },
         abandon: () => {
           if (settled) return
           settled = true
           for (const answer of answers) answer.abandon()
-          this.#log?.info("tools_abandoned", state(fields))
+          this.#log?.info("tools_abandoned", prepared)
         },
       }
     } catch (error) {
@@ -212,8 +215,8 @@ export class Machine {
       const data = signal?.aborted === true
         ? fields
         : { ...fields, hint: error instanceof Error ? error.message : String(error) }
-      if (signal?.aborted === true) this.#log?.info(message, state(data))
-      else this.#log?.fault(message, state(data))
+      if (signal?.aborted === true) this.#log?.info(message, { ...started, ...data })
+      else this.#log?.fault(message, { ...started, ...data })
       throw error
     }
   }

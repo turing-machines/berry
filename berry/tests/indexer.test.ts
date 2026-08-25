@@ -50,6 +50,27 @@ class RefusingEmbedder implements Embedder {
   }
 }
 
+class PartialEmbedder implements Embedder {
+  readonly id = "trigram-256"
+  readonly calls: number[] = []
+  readonly #inner = new TrigramEmbedder()
+  #failed = false
+
+  embed(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]> {
+    return this.#inner.embed(texts, signal)
+  }
+
+  async embedBatches(texts: readonly string[], receive: (offset: number, vectors: readonly Float32Array[]) => void, signal?: AbortSignal): Promise<void> {
+    this.calls.push(texts.length)
+    if (!this.#failed) {
+      this.#failed = true
+      receive(0, await this.#inner.embed(texts.slice(0, 1), signal))
+      throw new Error("projection interrupted after one admitted batch")
+    }
+    receive(0, await this.#inner.embed(texts, signal))
+  }
+}
+
 const json = async <T>(response: Response): Promise<T> => response.json() as Promise<T>
 
 test("TEI partitions a finite embedding request without changing vector order", async () => {
@@ -64,6 +85,122 @@ test("TEI partitions a finite embedding request without changing vector order", 
   assert.deepEqual(batches, [32, 32, 1])
   assert.equal(vectors.length, texts.length)
   assert.ok((vectors[0]?.[0] ?? Infinity) < (vectors[64]?.[0] ?? -Infinity))
+})
+
+test("TEI defaults to the universally schedulable point cardinality", async () => {
+  const batches: number[] = []
+  const fetcher = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init?.body)) as { inputs: string[] }
+    batches.push(body.inputs.length)
+    return new Response(JSON.stringify(body.inputs.map(() => [1, 0])), { status: 200 })
+  }) as typeof globalThis.fetch
+  await new TeiEmbedder("http://embed.invalid/embed", fetcher).embed(["one", "two", "three"])
+  assert.deepEqual(batches, [1, 1, 1])
+})
+
+test("TEI packs requests to the client capacity declared by the service", async () => {
+  const batches: number[] = []
+  const fetcher = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    if (init?.method !== "POST") return new Response(JSON.stringify({ max_batch_requests: 4, max_client_batch_size: 32 }), { status: 200 })
+    const body = JSON.parse(String(init.body)) as { inputs: string[] }
+    batches.push(body.inputs.length)
+    return new Response(JSON.stringify(body.inputs.map(() => [1, 0])), { status: 200 })
+  }) as typeof globalThis.fetch
+  await new TeiEmbedder("http://embed.invalid/embed", fetcher).embed(Array.from({ length: 9 }, (_, at) => String(at)))
+  assert.deepEqual(batches, [4, 4, 1])
+})
+
+test("TEI retries transient capacity discovery without failing point work", async () => {
+  const batches: number[] = []
+  let discoveries = 0
+  const fetcher = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    if (init?.method !== "POST") {
+      discoveries += 1
+      if (discoveries === 1) throw new Error("service is warming")
+      return new Response(JSON.stringify({ max_batch_requests: 3, max_client_batch_size: 3 }), { status: 200 })
+    }
+    const body = JSON.parse(String(init.body)) as { inputs: string[] }
+    batches.push(body.inputs.length)
+    return new Response(JSON.stringify(body.inputs.map(() => [1, 0])), { status: 200 })
+  }) as typeof globalThis.fetch
+  const embedder = new TeiEmbedder("http://embed.invalid/embed", fetcher)
+  await embedder.embed(["one", "two"])
+  await embedder.embed(["three", "four", "five", "six"])
+  assert.equal(discoveries, 2)
+  assert.deepEqual(batches, [1, 1, 3, 1])
+})
+
+test("TEI derives and remembers a schedulable batch after an explicit capacity refusal", async () => {
+  const batches: number[] = []
+  const fetcher = (async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const body = JSON.parse(String(init?.body)) as { inputs: string[] }
+    batches.push(body.inputs.length)
+    if (body.inputs.length > 2) return new Response("batch is too large", { status: 422 })
+    return new Response(JSON.stringify(body.inputs.map((text) => [Number(text) + 1, 1])), { status: 200 })
+  }) as typeof globalThis.fetch
+  const embedder = new TeiEmbedder("http://embed.invalid/embed", fetcher, 5, 5)
+
+  assert.equal((await embedder.embed(["0", "1", "2", "3", "4"])).length, 5)
+  assert.deepEqual(batches, [5, 3, 2, 1, 2])
+  batches.length = 0
+  assert.equal((await embedder.embed(["5", "6", "7", "8", "9"])).length, 5)
+  assert.deepEqual(batches, [2, 2, 1])
+})
+
+test("a staged semantic prefix survives interruption without claiming block coverage", { timeout: 10_000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-index-prefix-"))
+  const memory = Memory.volatile()
+  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  machine.start()
+  const world = new World(machine, { identity: "indexer-prefix" })
+  const server = new BerryServer({ world })
+  await server.listen(0)
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const door = `http://127.0.0.1:${address.port}`
+  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  try {
+    index = await startSemanticIndex({ door, directory, embedder: new TrigramEmbedder() })
+    await index.caughtUp()
+    await index.close()
+    index = undefined
+
+    const head = world.input([{ kind: "text", text: "staged orchid ".repeat(250) }])
+    const embedder = new PartialEmbedder()
+    const lifecycle: string[] = []
+    const log = { info: (message: string) => { lifecycle.push(message) }, fault: () => undefined }
+    index = await startSemanticIndex({
+      door,
+      directory,
+      embedder,
+      retryMs: 10_000,
+      log,
+    })
+    await index.caughtUp()
+    let health = await json<{ indexedHead?: string; chunks: number }>(await fetch(`${index.url}/health`))
+    assert.notEqual(health.indexedHead, head.value)
+    const hidden = await json<{ hits: Array<{ address: string }> }>(await fetch(`${index.url}/search?q=${encodeURIComponent("staged orchid")}`))
+    assert.ok(hidden.hits.every((hit) => hit.address !== head.value), "an uncommitted semantic prefix must not be searchable")
+    const stagedChunks = health.chunks
+    await index.close()
+    index = undefined
+
+    index = await startSemanticIndex({ door, directory, embedder, retryMs: 10_000, log })
+    await index.caughtUp()
+    health = await json<{ indexedHead?: string; chunks: number }>(await fetch(`${index.url}/health`))
+    assert.equal(health.indexedHead, head.value)
+    assert.equal(health.chunks, stagedChunks + 2)
+    const visible = await json<{ hits: Array<{ address: string }> }>(await fetch(`${index.url}/search?q=${encodeURIComponent("staged orchid")}`))
+    assert.equal(visible.hits[0]?.address, head.value)
+    assert.deepEqual(embedder.calls, [3, 2])
+    await index.close()
+    index = undefined
+    assert.deepEqual(lifecycle.slice(-2), ["index_closing", "index_closed"])
+  } finally {
+    await index?.close().catch(() => undefined)
+    await server.close().catch(() => undefined)
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test("semantic recall is a resumable address projection over graph closure", { timeout: 10_000 }, async () => {
@@ -176,6 +313,36 @@ test("a failed projection retries under its lifetime and catches up without anot
   } finally {
     await index?.close().catch(() => undefined)
     await server.close().catch(() => undefined)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("memory notices cannot bypass a failed projector's retry patience", { timeout: 10_000 }, async () => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-index-patience-"))
+  const memory = Memory.volatile()
+  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  machine.start()
+  const world = new World(machine, { identity: "indexer-patience" })
+  const embedder = new RecoveringEmbedder()
+  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  try {
+    world.input([{ kind: "text", text: "the first projection attempt waits behind its declared patience wall" }])
+    const server = new BerryServer({ world })
+    await server.listen(0)
+    const address = server.address()
+    assert.ok(address !== undefined)
+    try {
+      index = await startSemanticIndex({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 100 })
+      await index.caughtUp()
+      assert.equal(embedder.calls, 1)
+      world.input([{ kind: "text", text: "a new notice changes the target but cannot waive retry patience" }])
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      assert.equal(embedder.calls, 1)
+    } finally {
+      await server.close().catch(() => undefined)
+    }
+  } finally {
+    await index?.close().catch(() => undefined)
     rmSync(directory, { recursive: true, force: true })
   }
 })

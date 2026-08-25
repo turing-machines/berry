@@ -25,6 +25,7 @@ export class SemanticSidecar {
   readonly #directory: string
   readonly #covered = new Set<string>()
   readonly #ids = new Set<string>()
+  readonly #ordinals = new Map<string, number>()
   readonly #chunks: SemanticChunk[] = []
   #meta: Meta
 
@@ -47,13 +48,12 @@ export class SemanticSidecar {
         sidecar.#covered.add(address)
       }
       let dimension = meta.dimension
-      const ordinals = new Map<string, number>()
       for (const line of readFileSync(join(directory, "vectors.jsonl"), "utf8").split("\n")) {
         if (line === "") continue
         const row = JSON.parse(line) as Omit<SemanticChunk, "vector"> & { vector: string }
-        const ordinal = isCanonicalAddress(row.address) ? ordinals.get(row.address) ?? 0 : -1
+        const ordinal = isCanonicalAddress(row.address) ? sidecar.#ordinals.get(row.address) ?? 0 : -1
         if (!isCanonicalAddress(row.address) || row.id !== `${row.address}:${ordinal}` || typeof row.kind !== "string" || typeof row.preview !== "string" || typeof row.vector !== "string") throw new Error("invalid semantic row")
-        ordinals.set(row.address, ordinal + 1)
+        sidecar.#ordinals.set(row.address, ordinal + 1)
         const bytes = Buffer.from(row.vector, "base64")
         if (bytes.byteLength === 0 || bytes.byteLength % 4 !== 0) throw new Error("invalid vector bytes")
         const vector = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
@@ -97,17 +97,25 @@ export class SemanticSidecar {
     return this.#covered.has(address)
   }
 
-  /** Chunks land before coverage. A crash can repeat an idempotent chunk,
-   * but can never claim a vertex whose representation did not land. */
-  cover(address: string, chunks: readonly SemanticChunk[]): void {
+  staged(address: string): number {
+    return this.#ordinals.get(address) ?? 0
+  }
+
+  /** A physical projection batch lands before graph coverage. Its ordinals
+   * are a durable prefix, so recovery resumes rather than recomputes it. */
+  stage(address: string, chunks: readonly SemanticChunk[]): void {
     if (!isCanonicalAddress(address)) throw new Error("coverage requires a canonical address")
-    if (this.#covered.has(address)) return
+    if (this.#covered.has(address)) {
+      if (chunks.length !== 0) throw new Error("covered vertex cannot accept more semantic chunks")
+      return
+    }
+    const ordinal = this.staged(address)
     const additions: SemanticChunk[] = []
     const queued = new Set<string>()
     let lines = ""
     for (let at = 0; at < chunks.length; at += 1) {
       const chunk = chunks[at] as SemanticChunk
-      if (chunk.address !== address || chunk.id !== `${address}:${at}` || chunk.kind === "" || chunk.preview === "") throw new Error("semantic chunk does not belong to its covered block")
+      if (chunk.address !== address || chunk.id !== `${address}:${ordinal + at}` || chunk.kind === "" || chunk.preview === "") throw new Error("semantic chunk does not continue its staged block")
       if (this.#ids.has(chunk.id) || queued.has(chunk.id)) continue
       if (chunk.vector.length === 0) throw new Error("semantic vector must not be empty")
       if (chunk.vector.some((value) => !Number.isFinite(value))) throw new Error("semantic vector must be finite")
@@ -123,6 +131,14 @@ export class SemanticSidecar {
       this.#chunks.push(chunk)
       this.#ids.add(chunk.id)
     }
+    this.#ordinals.set(address, ordinal + additions.length)
+  }
+
+  /** Coverage is the commit: every semantic chunk must already stand. */
+  cover(address: string, chunks: readonly SemanticChunk[] = []): void {
+    if (!isCanonicalAddress(address)) throw new Error("coverage requires a canonical address")
+    if (this.#covered.has(address)) return
+    this.stage(address, chunks)
     appendFileSync(join(this.#directory, "covered"), `${address}\n`, { flush: true })
     this.#covered.add(address)
     this.#writeMeta()
@@ -137,7 +153,7 @@ export class SemanticSidecar {
   search(query: Float32Array, limit: number): readonly SemanticHit[] {
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error("search limit must be a positive integer")
     if (this.#meta.dimension !== 0 && query.length !== this.#meta.dimension) throw new Error("query vector belongs to another space")
-    const scored = this.#chunks.map((chunk): SemanticHit => {
+    const scored = this.#chunks.filter((chunk) => this.#covered.has(chunk.address)).map((chunk): SemanticHit => {
       let score = 0
       for (let at = 0; at < query.length; at += 1) score += (query[at] as number) * (chunk.vector[at] as number)
       return { address: chunk.address, kind: chunk.kind, preview: chunk.preview, score }

@@ -408,10 +408,17 @@ test("diagnostics retain every nested tool bundle under its recorded fork frame"
     return data.tools?.length === 1 && data.tools[0] === "echo" && typeof data.frame === "string"
   })
   const started = nested("tools_started")
+  const prepared = nested("tools_prepared")
   const completed = nested("tools_completed")
   assert.equal(started.length, 2)
+  assert.equal(prepared.length, 2)
   assert.equal(completed.length, 2)
   assert.equal(new Set(started.map((event) => (event.data as { frame: string }).frame)).size, 2)
+  for (const event of completed) {
+    const data = event.data as { head: string; base: string; frame: string }
+    assert.equal(data.base, data.frame)
+  }
+  assert.equal(new Set(completed.map((event) => (event.data as { head: string }).head)).size, 2)
 })
 
 test("one bundle may mix a language instruction with an outside tool", async () => {
