@@ -64,7 +64,7 @@ const STORED = `sha256:${"b".repeat(64)}`
 test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its input is the child's first user message — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
 const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", input: "the task" } } }, tag: "g", base: "g" } }
-  const childOut = { id: "c1", parents: ["call1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { text: "x" } } }, tag: "g", base: "call1", frame: "call1" } }
+  const childOut = { id: "c1", parents: ["call1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } }, tag: "g", base: "call1", frame: "call1" } }
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }], tag: "g" } }
   const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }], tag: "g" } }
   const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "done" }] }, tag: "g", base: "call1", frame: "call1" } }
@@ -235,7 +235,7 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: "#5ebd40dc7de5" } } }, tag: "g", base: "g" } },
+      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { reads: [{ from: "#5ebd40dc7de5" }] } } }, tag: "g", base: "g" } },
       { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { ok: false, error: { code: "address_not_found", message: "not visible" } } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }], tag: "g" } },
     ]),
   )
@@ -255,8 +255,8 @@ test("an unanswered historical bundle slot is a missing terminal, never perpetua
         stop: "halt",
         content: [],
         calls: [
-          { tool: "store", args: { text: "one" } },
-          { tool: "store", args: { text: "two" } },
+          { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "one" }] }] } },
+          { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "two" }] }] } },
         ],
       },
       tag: "g",
@@ -288,7 +288,7 @@ test("a pair's block part writes its address on the card — the name the machin
   const stored = `sha256:${"b".repeat(64)}`
   const items = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { text: "a note" } } }, tag: "g", base: "g" } },
+      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "a note" }] }] } } }, tag: "g", base: "g" } },
       { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }], tag: "g" } },
     ]),
   )

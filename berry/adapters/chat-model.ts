@@ -68,8 +68,38 @@ export type ChatModelOptions = Readonly<{
    * off by name — the carrier of the window's payload blocks; without a memory nothing but words rides. */
   reads?: readonly string[]
   memory?: Memory
+  /** One immutable context may cross the unreliable wire this many times.
+   * A completed stream is still accepted exactly once. */
+  maxAttempts: number
+  retryDelayMs: number
   log?: Logger
 }>
+
+const retryable = (error: unknown): boolean => {
+  if (error instanceof OpenAI.APIConnectionError) return true
+  if (!(error instanceof OpenAI.APIError)) return false
+  const directed = error.headers?.get("x-should-retry")
+  if (directed === "true") return true
+  if (directed === "false") return false
+  return error.status === 408 || error.status === 409 || error.status === 429 || (error.status !== undefined && error.status >= 500)
+}
+
+const wait = (milliseconds: number, signal?: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
+  if (signal?.aborted === true) {
+    reject(signal.reason)
+    return
+  }
+  const timer = setTimeout(done, milliseconds)
+  function done(): void {
+    signal?.removeEventListener("abort", abort)
+    resolve()
+  }
+  function abort(): void {
+    clearTimeout(timer)
+    reject(signal?.reason)
+  }
+  signal?.addEventListener("abort", abort, { once: true })
+})
 
 export class ChatModel implements Model {
   private readonly options: ChatModelOptions
@@ -77,6 +107,8 @@ export class ChatModel implements Model {
   private readonly log: Logger
 
   constructor(options: ChatModelOptions) {
+    if (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts <= 0) throw new Error("maxAttempts must be a positive integer")
+    if (!Number.isSafeInteger(options.retryDelayMs) || options.retryDelayMs <= 0) throw new Error("retryDelayMs must be a positive integer")
     this.options = options
     this.log = options.log ?? Logger.silent("wire")
     const baseUrl = options.baseUrl ?? DIALECTS[options.protocol].baseUrl
@@ -89,12 +121,11 @@ export class ChatModel implements Model {
     })
   }
 
-  /** ONE road: every pass STREAMS, and the fold assembles the very payload
+  /** ONE road: every attempt STREAMS, and the fold assembles the very payload
    * the whole answer would have been — the step receives one Completion,
-   * the watch hears it form. A stream torn after its first event is the
-   * carrier's fault whole: never spliced, never restarted inside the pass
-   * (two generations in one pass are unrepresentable) — the loop's own
-   * redo re-runs the pass. */
+   * the watch hears it form. A torn stream is withdrawn whole. The carrier
+   * may resend the same immutable context after a transient wire fault; it
+   * never splices attempts and accepts the first whole stream exactly once. */
   async complete(context: Context, signal?: AbortSignal): Promise<Completion> {
     const options = this.options
     const dialect = DIALECTS[options.protocol]
@@ -109,30 +140,47 @@ export class ChatModel implements Model {
       ...(options.maxOutput === undefined ? {} : { [dialect.cap]: options.maxOutput }),
       ...(options.upstream === undefined || dialect.routing === undefined ? {} : { [dialect.routing]: { order: [...options.upstream], allow_fallbacks: false } }),
     }
-    const started = Date.now()
-    options.listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
-    try {
-      const chunks = (await this.client.chat.completions.create(request as never, signal === undefined ? undefined : { signal })) as unknown as AsyncIterable<Json>
-      const { payload, unconsumed } = await ChatWire.fold(chunks, options.listener)
-      options.listener?.({ kind: "done" })
-      if (Object.keys(unconsumed).length > 0) this.log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
-      const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage
-      this.log.info("complete", {
-        vendor: options.protocol,
-        model: options.wire,
-        ms: Date.now() - started,
-        ...(usage === undefined ? {} : { prompt: usage.prompt_tokens, completion: usage.completion_tokens }),
-      })
-      return ChatWire.completion(payload)
-    } catch (error) {
-      options.listener?.({ kind: "abort" })
-      if (signal?.aborted === true) throw error
-      this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
-      const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
-      if (OVERFLOW_SIGNS.test(written)) {
-        throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
+    for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
+      const started = Date.now()
+      options.listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
+      try {
+        const chunks = (await this.client.chat.completions.create(request as never, signal === undefined ? undefined : { signal })) as unknown as AsyncIterable<Json>
+        const { payload, unconsumed } = await ChatWire.fold(chunks, options.listener)
+        options.listener?.({ kind: "done" })
+        if (Object.keys(unconsumed).length > 0) this.log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
+        const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage
+        this.log.info("complete", {
+          vendor: options.protocol,
+          model: options.wire,
+          ms: Date.now() - started,
+          ...(usage === undefined ? {} : { prompt: usage.prompt_tokens, completion: usage.completion_tokens }),
+        })
+        return ChatWire.completion(payload)
+      } catch (error) {
+        options.listener?.({ kind: "abort" })
+        if (signal?.aborted === true) throw error
+        const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
+        if (OVERFLOW_SIGNS.test(written)) {
+          this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
+          throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
+        }
+        if (retryable(error) && attempt < options.maxAttempts) {
+          this.log.warn("wire_retry", {
+            vendor: options.protocol,
+            model: options.wire,
+            attempt,
+            maxAttempts: options.maxAttempts,
+            waitMs: options.retryDelayMs,
+            ms: Date.now() - started,
+            hint: String(error).slice(0, 200),
+          })
+          await wait(options.retryDelayMs, signal)
+          continue
+        }
+        this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
+        throw new Error(written)
       }
-      throw new Error(written)
     }
+    throw new Error("unreachable model attempt boundary")
   }
 }

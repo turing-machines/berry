@@ -28,38 +28,34 @@ export class Tree {
   }
 
   static from(block: Block): Tree {
-    if (block.body.kind !== "data") throw new Error("tree must be a data block")
-    const [manifest, ...parts] = block.body.content
+    return Tree.#from(block)
+  }
+
+  static #from(source: Pick<Block, "body" | "parents">): Tree {
+    if (source.body.kind !== "data") throw new Error("tree must be a data block")
+    const [manifest, ...parts] = source.body.content
     const json = new CanonicalCodec()
     if (manifest?.kind !== "json" || !json.isRecord(manifest.value) || Object.keys(manifest.value).length !== 1) {
       throw new Error("tree manifest is invalid")
     }
     const table = manifest.value["tree"]
-    if (!json.isRecord(table)) throw new Error("tree manifest is invalid")
-    const labels = Object.keys(table).sort(compare)
+    if (!Array.isArray(table) || table.some((label) => typeof label !== "string")) throw new Error("tree manifest is invalid")
+    const labels = table as readonly string[]
     if (labels.length !== parts.length) throw new Error("tree manifest does not name every part")
-    const positions = new Set<number>()
     const entries: TreeEntry[] = []
     for (const [order, label] of labels.entries()) {
       if (label === "") throw new Error("tree label must not be empty")
-      const position = table[label]
-      if (!Number.isSafeInteger(position) || (position as number) < 1 || (position as number) > parts.length) {
-        throw new Error(`tree label ${label} has an invalid part position`)
-      }
-      const at = position as number
-      if (positions.has(at)) throw new Error(`tree part ${at} is named more than once`)
-      if (at !== order + 1) throw new Error(`tree label ${label} is not in canonical part position`)
-      positions.add(at)
-      const part = block.body.content[at]
+      const prior = labels[order - 1]
+      if (prior !== undefined && compare(prior, label) >= 0) throw new Error(`tree label ${label} is not in canonical order`)
+      const part = parts[order]
       if (part?.kind !== "block") throw new Error(`tree label ${label} does not name a block part`)
       entries.push({ label, address: part.block })
     }
-    if (positions.size !== parts.length) throw new Error("tree manifest does not name every part")
     const expectedParents: Address[] = []
     for (const entry of entries) {
       if (!expectedParents.some((held) => held.equals(entry.address))) expectedParents.push(entry.address)
     }
-    if (expectedParents.length !== block.parents.length || expectedParents.some((held, at) => !held.equals(block.parents[at] as Address))) {
+    if (expectedParents.length !== source.parents.length || expectedParents.some((held, at) => !held.equals(source.parents[at] as Address))) {
       throw new Error("tree parents differ from its entries")
     }
     return new Tree(entries)
@@ -70,7 +66,11 @@ export class Tree {
     const manifest = block.body.content[0]
     const json = new CanonicalCodec()
     if (manifest?.kind !== "json" || !json.isRecord(manifest.value) || manifest.value["tree"] === undefined) return undefined
-    return Tree.from(block)
+    try {
+      return Tree.from(block)
+    } catch {
+      return undefined
+    }
   }
 
   static at(memory: Memory, root: Address, path: readonly string[]): Address | undefined {
@@ -90,10 +90,8 @@ export class Tree {
   }
 
   draft(provenance: Provenance = "world"): BlockDraft {
-    const table: Record<string, number> = {}
-    for (const [at, entry] of this.entries.entries()) table[entry.label] = at + 1
     return BlockDraft.data([
-      { kind: "json", value: { tree: table } },
+      { kind: "json", value: { tree: this.entries.map((entry) => entry.label) } },
       ...this.entries.map((entry) => ({ kind: "block" as const, block: entry.address })),
     ], provenance)
   }

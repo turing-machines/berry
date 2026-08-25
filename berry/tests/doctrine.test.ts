@@ -18,6 +18,70 @@ test("the executable teachings preserve the one-address projection law", () => {
   assert.doesNotMatch(teachings, /stored value is (?:not|off)|cannot be a cursor|never the note itself|never the address after `stored`|visible lineage address with `set_base`/i)
 })
 
+test("a decorative label sigil resolves once and never becomes identity", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const system = read("seed/system.md")
+
+  assert.match(architecture, /single leading `#` on a non-address label\s+is a merciful input alias/)
+  assert.match(architecture, /Valid address grammar always denotes an\s+address and cannot be shadowed by a label/)
+  assert.match(architecture, /aliases never enter durable identity/)
+  assert.match(system, /`long-work\.md` and\s+`#long-work\.md` resolve identically/)
+})
+
+test("a cut preserves only graph-closed state, never semantically privileged prose", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const firmware = INSTRUCTIONS.find((instruction) => instruction.name === "set_base")?.description ?? ""
+  const teachings = ["seed/system.md", "seed/machine.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md"].map(read).join("\n")
+
+  assert.match(architecture, /State survives a cut exactly when a retained typed\s+edge reaches it/)
+  assert.match(architecture, /checkpoint is an ordinary block whose closure contains\s+every value needed by the continuation/)
+  assert.doesNotMatch(firmware, /words|summary|checkpoint/i)
+  assert.doesNotMatch(teachings, /carry state|same turn's words|turn's OWN WORDS|Empty words refuse/i)
+  assert.match(read("seed/long-work.md"), /"tree": \["queue", "result\.item-01"/)
+  assert.match(read("seed/long-work.md"), /typed edge makes Q part of the checkpoint's closure/)
+})
+
+test("store admits one finite content DAG without a nominal Tree mode", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const store = INSTRUCTIONS.find((instruction) => instruction.name === "store")
+
+  assert.ok(store)
+  assert.deepEqual((store.parameters as { readonly required?: readonly string[] }).required, ["blocks"])
+  assert.match(store.description, /finite DAG/i)
+  assert.match(store.description, /\{ content: \[\.\.\.\] \} draft/)
+  assert.doesNotMatch(INSTRUCTIONS.map((instruction) => instruction.name).join("\n"), /store_tree/i)
+  assert.match(architecture, /same operation writes ordinary\s+data, a canonical Tree, or any finite DAG/)
+  assert.match(architecture, /accepts no envelope fields/)
+  assert.match(architecture, /backward-position rule is a topological\s+order/)
+  assert.match(architecture, /no local naming domain is introduced/)
+  assert.doesNotMatch(JSON.stringify(store.parameters), /"bind"|"ref"/)
+  assert.match(JSON.stringify(store.parameters), /zero-based index/)
+  const parameters = store.parameters as { readonly properties?: { readonly blocks?: { readonly items?: { readonly type?: string; readonly required?: readonly string[] } } } }
+  assert.equal(parameters.properties?.blocks?.items?.type, "object")
+  assert.deepEqual(parameters.properties?.blocks?.items?.required, ["content"])
+})
+
+test("load has one ordered vector form", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const load = INSTRUCTIONS.find((instruction) => instruction.name === "load")
+
+  assert.ok(load)
+  assert.deepEqual((load.parameters as { readonly required?: readonly string[] }).required, ["reads"])
+  assert.match(load.description, /ordered vector/i)
+  assert.match(architecture, /one read is a vector of length one/)
+})
+
+test("memory defines immutable graph values while processor interprets completions", () => {
+  const block = read("memory/block.ts")
+  const completion = read("processor/completion.ts")
+  const processor = ["processor/completion.ts", "processor/compile.ts", "processor/lineage.ts", "processor/processor.ts", "processor/resolver.ts"].map(read).join("\n")
+
+  assert.doesNotMatch(block, /class ModelOutput|static watchdog/)
+  assert.match(completion, /class CompletionView/)
+  assert.match(completion, /value\.calls \?\? \(this\.value\.call/)
+  assert.doesNotMatch(processor, /Address\.derive|BlockCodec|ByteStorage|\.writeBytes\(|\.readBytes\(|\.entry\(/)
+})
+
 test("firmware describes mechanism while the root system owns routine policy", () => {
   const firmware = INSTRUCTIONS.map((instruction) => instruction.description).join("\n")
   assert.doesNotMatch(firmware, /task names|named routine|research\.md|long-work\.md/i)
@@ -63,8 +127,20 @@ test("long-work teaching states its indexed completion condition and final artif
 
   assert.match(longWork, /RESULTS is a function AND domain\(RESULTS\) = domain\(QUEUE\)[\s\S]*AND FINAL has a successful store result/)
   assert.match(longWork, /words-only turn returns from this frame[\s\S]*permits that return\s+only after the condition is visible/)
-  assert.match(longWork, /every QUEUE id must occur exactly once\s+in RESULTS/)
+  assert.match(longWork, /every QUEUE id must occur\s+exactly once in RESULTS/)
   assert.match(longWork, /Store the complete FINAL\s+artifact once/)
-  assert.match(longWork, /exact stored FINAL address/)
+  assert.match(longWork, /exact stored FINAL root\s+address/)
   assert.match(longWork, /Do not return an invented process\s+audit/)
+})
+
+test("a child returns its deliverable as the final block without an address handshake", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const longWork = read("seed/long-work.md")
+  const research = read("seed/research.md")
+
+  assert.match(architecture, /final child block is the return value itself/)
+  assert.match(longWork, /returned\s+child block is the artifact itself/)
+  assert.match(research, /Return the complete report as this child's final words/)
+  assert.match(research, /do not ask the caller to\s+recover an address from prose/)
+  assert.doesNotMatch(research, /full report:|Deliver by reference/)
 })

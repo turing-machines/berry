@@ -15,7 +15,7 @@ test("Tree has one canonical address for one finite labelled map", () => {
   const block = memory.read(left)
   assert.ok(block)
   assert.deepEqual(block.content, [
-    { kind: "json", value: { tree: { alpha: 1, beta: 2 } } },
+    { kind: "json", value: { tree: ["alpha", "beta"] } },
     { kind: "block", block: alpha },
     { kind: "block", block: beta },
   ])
@@ -33,24 +33,28 @@ test("Tree permits aliases, pins each target once, and resolves paths one hop at
   assert.equal(Tree.at(memory, root, ["missing"]), undefined)
 })
 
-test("Tree refuses manifests whose positions and typed edges disagree", () => {
+test("Tree refuses manifests whose labels and typed edges disagree", () => {
   const memory = Memory.volatile()
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "value" }], "world"))
   const duplicate = memory.append(BlockDraft.data([
-    { kind: "json", value: { tree: { a: 1, b: 1 } } },
+    { kind: "json", value: { tree: ["a", "a"] } },
+    { kind: "block", block: value },
     { kind: "block", block: value },
   ], "world"))
   const unnamed = memory.append(BlockDraft.data([
-    { kind: "json", value: { tree: {} } },
+    { kind: "json", value: { tree: [] } },
     { kind: "block", block: value },
   ], "world"))
   const reorderedAlias = memory.append(BlockDraft.data([
-    { kind: "json", value: { tree: { a: 2, b: 1 } } },
+    { kind: "json", value: { tree: ["b", "a"] } },
     { kind: "block", block: value },
     { kind: "block", block: value },
   ], "world"))
 
-  assert.throws(() => Tree.from(memory.read(duplicate) as NonNullable<ReturnType<typeof memory.read>>), /named more than once|does not name every part/)
+  assert.throws(() => Tree.from(memory.read(duplicate) as NonNullable<ReturnType<typeof memory.read>>), /canonical order/)
   assert.throws(() => Tree.from(memory.read(unnamed) as NonNullable<ReturnType<typeof memory.read>>), /does not name every part/)
-  assert.throws(() => Tree.from(memory.read(reorderedAlias) as NonNullable<ReturnType<typeof memory.read>>), /canonical part position/)
+  assert.throws(() => Tree.from(memory.read(reorderedAlias) as NonNullable<ReturnType<typeof memory.read>>), /canonical order/)
+  assert.equal(Tree.of(memory.read(duplicate)), undefined)
+  assert.equal(Tree.of(memory.read(unnamed)), undefined)
+  assert.equal(Tree.of(memory.read(reorderedAlias)), undefined)
 })

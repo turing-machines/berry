@@ -1,8 +1,8 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
+import { CompletionView } from "./completion.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
-import { ModelOutput } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -49,34 +49,88 @@ export type CompilerLimits = Readonly<{
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read one visible block, or a forward stretch of the current lineage. Reading is inert and executes nothing.",
+    description: "Read one ordered vector of visible blocks, forward lineage stretches, or text-payload slices. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
-        from: { type: "string", description: "An exact visible Tree label or address; the leading # on an address is optional." },
-        to: { type: "string", description: "Optional exact visible Tree label or address on the same lineage." },
-        offset: { type: "integer", minimum: 0 },
+        reads: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              from: { type: "string", description: "An exact visible Tree label or address. One leading # is accepted on a label; the leading # on an address is optional." },
+              to: { type: "string", description: "Optional exact visible Tree label or address on the same lineage; one leading # is accepted on a label." },
+              offset: { type: "integer", minimum: 0 },
+            },
+            required: ["from"],
+            additionalProperties: false,
+          },
+        },
       },
-      required: ["from"],
+      required: ["reads"],
       additionalProperties: false,
     },
   },
   {
     name: "store",
-    description: "Append inert text to memory and return its address.",
+    description: "Append one finite DAG of inert data blocks and return its roots. Each blocks item is one { content: [...] } draft. Drafts stand in array order; a block part may name a visible address or an earlier draft index. A canonical Tree is ordinary content.",
     parameters: {
       type: "object",
-      properties: { text: { type: "string" } },
-      required: ["text"],
+      properties: {
+        blocks: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              content: {
+                type: "array",
+                items: {
+                  oneOf: [
+                    {
+                      type: "object",
+                      properties: { kind: { const: "text" }, text: { type: "string" } },
+                      required: ["kind", "text"],
+                      additionalProperties: false,
+                    },
+                    {
+                      type: "object",
+                      properties: { kind: { const: "json" }, value: {} },
+                      required: ["kind", "value"],
+                      additionalProperties: false,
+                    },
+                    {
+                      type: "object",
+                      properties: {
+                        kind: { const: "block" },
+                        block: {
+                          description: "An exact visible Tree label/address, or the zero-based index of an earlier draft in this call.",
+                          anyOf: [{ type: "string" }, { type: "integer", minimum: 0 }],
+                        },
+                      },
+                      required: ["kind", "block"],
+                      additionalProperties: false,
+                    },
+                  ],
+                },
+              },
+            },
+            required: ["content"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["blocks"],
       additionalProperties: false,
     },
   },
   {
     name: "set_base",
-    description: "Move the window cursor to the first record through which one visible address entered this lineage. Carry state in this turn's words.",
+    description: "Move the window cursor to the first record through which one visible address entered this lineage.",
     parameters: {
       type: "object",
-      properties: { address: { type: "string", description: "Any exact visible Tree label or address; the leading # on an address is optional." } },
+      properties: { address: { type: "string", description: "Any exact visible Tree label or address. One leading # is accepted on a label; the leading # on an address is optional." } },
       required: ["address"],
       additionalProperties: false,
     },
@@ -87,8 +141,8 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        system: { type: "string", description: "Exact visible Tree label or address of the block used as the child system." },
-        base: { description: "head for a closed window, base for the caller window, or any exact visible address projected onto the caller lineage.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
+        system: { type: "string", description: "Exact visible Tree label or address of the child system; one leading # is accepted on a label." },
+        base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         input: {},
       },
       required: ["system", "base"],
@@ -216,7 +270,7 @@ export class ContextCompiler {
     }
     const frame = this.#record(registers.frame, "frame")
     if (frame.body.kind !== "output") throw new CompileFault("invalid_registers", "frame is not an output record")
-    const call = new ModelOutput(frame.body.completion).calls.find((held) => held.tool === "call")
+    const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
     if (call === undefined || !this.#json.isRecord(call.args)) throw new CompileFault("invalid_registers", "frame has no system call")
     const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new CompileFault("invalid_registers", "frame system is not a typed parent")
@@ -252,7 +306,7 @@ export class ContextCompiler {
     if (registers.frame !== undefined) {
       const frame = this.#record(registers.frame, "frame")
       if (frame.body.kind !== "output") return undefined
-      const call = new ModelOutput(frame.body.completion).calls.find((held) => held.tool === "call")
+      const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
       if (call !== undefined && this.#json.isRecord(call.args) && call.args["input"] !== undefined) return { owner: frame.address, value: call.args["input"] as Json }
       return undefined
     }
@@ -266,7 +320,7 @@ export class ContextCompiler {
         return { address: block.address, role: "user", blocks: this.#contentBlocks(block.body.content, block, addresses) }
       case "output": {
         const blocks: MessageBlock[] = this.#contentBlocks(block.body.completion.content, block, addresses)
-        for (const [at, call] of new ModelOutput(block.body.completion).calls.entries()) {
+        for (const [at, call] of new CompletionView(block.body.completion).calls.entries()) {
           blocks.push({ type: "tool_use", id: `${addresses.addressOf(block.address)}:${at}`, name: call.tool, input: this.#relocate(call.args, block.parents, addresses) })
         }
         return { address: block.address, role: "assistant", blocks }
@@ -275,7 +329,7 @@ export class ContextCompiler {
         const record = block.body.content.find((part) => part.kind === "json")
         const failed = record?.kind === "json" && this.#json.isRecord(record.value) && record.value["ok"] === false
         const request = this.#record(block.body.call, "result call")
-        const instruction = request.body.kind === "output" ? new ModelOutput(request.body.completion).calls[block.body.at ?? 0] : undefined
+        const instruction = request.body.kind === "output" ? new CompletionView(request.body.completion).calls[block.body.at ?? 0] : undefined
         const content = instruction?.tool === "store"
           ? block.body.content.map((part) => part.kind === "block" ? `stored ${addresses.addressOf(part.block)}` : this.#partText(part, block, addresses)).filter((held) => held !== "").join("\n")
           : this.#expandedText(block.body.content, block, addresses)
@@ -381,7 +435,7 @@ export class ContextCompiler {
     const content = block.content
     visit(content)
     for (const part of content) if (part.kind === "block") push(part.block)
-    if (block.body.kind === "output") for (const call of new ModelOutput(block.body.completion).calls) visit(call.args)
+    if (block.body.kind === "output") for (const call of new CompletionView(block.body.completion).calls) visit(call.args)
     if (block.body.kind === "result") push(block.body.call)
     return out
   }

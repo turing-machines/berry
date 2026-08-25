@@ -9,6 +9,8 @@ export type ModelAssemblerOptions = Readonly<{
   environment: Readonly<Record<string, string | undefined>>
   listener?: Listener
   memory?: Memory
+  maxAttempts: number
+  retryDelayMs: number
   log?: Logger
 }>
 
@@ -35,6 +37,8 @@ export class ModelAssembler {
       ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       reads: entry.reads,
+      maxAttempts: this.#options.maxAttempts,
+      retryDelayMs: this.#options.retryDelayMs,
       ...(this.#options.memory === undefined ? {} : { memory: this.#options.memory }),
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
     })

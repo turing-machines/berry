@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { test } from "node:test"
+import { ChatModel } from "../adapters/chat-model.ts"
 import { ChatWire } from "../adapters/chat-wire.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
@@ -10,6 +11,7 @@ import { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
+import { ProcessorFault } from "../processor/processor.ts"
 import { ComputerTool } from "../world/computer.ts"
 import { ComputerSessions } from "../world/process.ts"
 
@@ -34,24 +36,31 @@ const context: Context = {
   size: 1,
 }
 
+const completionStream = (): Response => new Response([
+  'data: {"choices":[{"delta":{"content":"done"}}]}',
+  'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}',
+  "data: [DONE]",
+  "",
+].join("\n\n"), { status: 200, headers: { "content-type": "text/event-stream" } })
+
 test("ChatWire preserves call/result adjacency and reads a completion", () => {
   const messages = ChatWire.messages(context)
   assert.deepEqual(messages.map((message) => message["role"]), ["system", "user", "assistant", "tool"])
   assert.deepEqual(messages.map((message) => message["content"]), ["[#111111111111] system", "[#222222222222] hello", "[#333333333333]", "[#444444444444] ok"])
   assert.equal(ChatWire.tools(context.tools).length, 1)
   assert.deepEqual(ChatWire.completion({
-    choices: [{ message: { content: "done", tool_calls: [{ function: { name: "store", arguments: '{"text":"x"}' } }] }, finish_reason: "tool_calls" }],
-  }), { stop: "halt", content: [{ kind: "text", text: "done" }], call: { tool: "store", args: { text: "x" } } })
+    choices: [{ message: { content: "done", tool_calls: [{ function: { name: "store", arguments: '{"blocks":[{"content":[{"kind":"text","text":"x"}]}]}' } }] }, finish_reason: "tool_calls" }],
+  }), { stop: "halt", content: [{ kind: "text", text: "done" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
 })
 
 test("ChatWire folds split text and split call arguments once", async () => {
   async function* chunks() {
     yield { choices: [{ delta: { content: "[#123456789abc] hello " } }] }
-    yield { choices: [{ delta: { content: "world", tool_calls: [{ index: 0, function: { name: "store", arguments: '{"te' } }] } }] }
-    yield { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'xt":"x"}' } }] }, finish_reason: "tool_calls" }] }
+    yield { choices: [{ delta: { content: "world", tool_calls: [{ index: 0, function: { name: "store", arguments: '{"blocks":[{"content":[{"kind":"te' } }] } }] }
+    yield { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'xt","text":"x"}]}]}' } }] }, finish_reason: "tool_calls" }] }
   }
   const folded = await ChatWire.fold(chunks())
-  assert.deepEqual(ChatWire.completion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "hello world" }], call: { tool: "store", args: { text: "x" } } })
+  assert.deepEqual(ChatWire.completion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "hello world" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
 })
 
 test("ChatWire removes a model's placeholder imitation of the address column", async () => {
@@ -61,6 +70,84 @@ test("ChatWire removes a model's placeholder imitation of the address column", a
   }
   const folded = await ChatWire.fold(chunks())
   assert.deepEqual(ChatWire.completion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "actual words" }] })
+})
+
+test("ChatModel withdraws a transient wire attempt and accepts one whole retry", async () => {
+  let calls = 0
+  const bodies: string[] = []
+  const events: string[] = []
+  const fetcher = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    calls += 1
+    const request = input instanceof Request ? input : new Request(input, init)
+    bodies.push(await request.clone().text())
+    if (calls === 1) throw new TypeError("socket reset")
+    return completionStream()
+  }
+  const model = new ChatModel({
+    protocol: "openrouter",
+    key: "test",
+    wire: "test",
+    fetch: fetcher as typeof globalThis.fetch,
+    maxAttempts: 2,
+    retryDelayMs: 1,
+    listener: (event) => events.push(event.kind),
+  })
+
+  assert.deepEqual(await model.complete(context), { stop: "halt", content: [{ kind: "text", text: "done" }] })
+  assert.equal(calls, 2)
+  assert.equal(bodies[0], bodies[1])
+  assert.deepEqual(events, ["start", "abort", "start", "delta", "done"])
+})
+
+test("ChatModel never retries a permanent refusal or context overflow", async () => {
+  let calls = 0
+  const refusal = new ChatModel({
+    protocol: "openrouter",
+    key: "test",
+    wire: "test",
+    fetch: (async () => {
+      calls += 1
+      return new Response('{"error":{"message":"bad request"}}', { status: 400, headers: { "content-type": "application/json" } })
+    }) as typeof globalThis.fetch,
+    maxAttempts: 3,
+    retryDelayMs: 1,
+  })
+  await assert.rejects(refusal.complete(context), /bad request/)
+  assert.equal(calls, 1)
+
+  calls = 0
+  const overflow = new ChatModel({
+    protocol: "openrouter",
+    key: "test",
+    wire: "test",
+    fetch: (async () => {
+      calls += 1
+      return new Response('{"error":{"message":"maximum context length exceeded"}}', { status: 400, headers: { "content-type": "application/json" } })
+    }) as typeof globalThis.fetch,
+    maxAttempts: 3,
+    retryDelayMs: 1,
+  })
+  await assert.rejects(overflow.complete(context), (error: unknown) => error instanceof ProcessorFault && error.code === "context_overflow")
+  assert.equal(calls, 1)
+})
+
+test("ChatModel bounds transient attempts and an interrupt cancels retry patience", async () => {
+  let calls = 0
+  const fetcher = (async () => {
+    calls += 1
+    throw new TypeError("socket reset")
+  }) as typeof globalThis.fetch
+  const exhausted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, retryDelayMs: 1 })
+  await assert.rejects(exhausted.complete(context), /Connection error/)
+  assert.equal(calls, 3)
+
+  calls = 0
+  const stop = new AbortController()
+  const interrupted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, retryDelayMs: 10_000 })
+  const pending = interrupted.complete(context, stop.signal)
+  setTimeout(() => stop.abort(), 10)
+  await assert.rejects(pending)
+  assert.equal(calls, 1)
 })
 
 test("Computer starts in its root, refuses a cwd escape, and bounds child lifetime", async (t) => {

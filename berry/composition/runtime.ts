@@ -49,6 +49,8 @@ export class Composition {
       environment: this.environment.snapshot(),
       listener: (event) => this.events.emit(event),
       memory,
+      maxAttempts: this.integer("BERRY_MODEL_ATTEMPTS", 3),
+      retryDelayMs: this.integer("BERRY_MODEL_RETRY_MS", 1_000),
       log: this.logger,
     }).model(this.modelName)
     const inlineBytes = this.integer("BERRY_INLINE_LIMIT", 65_536)

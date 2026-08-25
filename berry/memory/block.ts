@@ -60,18 +60,6 @@ const frozenBody = (body: Body): Body => {
   }
 }
 
-export class ModelOutput {
-  readonly value: Completion
-
-  constructor(value: Completion) {
-    this.value = value
-  }
-
-  get calls(): readonly Call[] {
-    return this.value.calls ?? (this.value.call === undefined ? [] : [this.value.call])
-  }
-}
-
 export class BlockDraft {
   readonly parents: readonly Address[]
   readonly body: Body
@@ -113,10 +101,6 @@ export class BlockDraft {
       "processor",
       slot === undefined ? references : [slot.lead, ...references],
     )
-  }
-
-  static watchdog(content: Content, registers: Readonly<{ head: Address; base: Address; tag: Address; frame?: Address }>, provenance: Provenance = "processor"): BlockDraft {
-    return BlockDraft.output({ stop: "watchdog", content }, registers, provenance)
   }
 
   static bytes(mediaType: string, size: number, chunks: readonly Chunk[], provenance: Provenance): BlockDraft {

@@ -7,10 +7,11 @@ inside this frame.
 
 The graph is the work state; the window is only its current projection. Derive
 the next action from committed records, never from recollection or intention.
-There is one immutable QUEUE, a succession of RESULTS indexes, and one FINAL
-artifact. QUEUE is an ordered finite map from unique item ids to brief
-addresses; each RESULTS index is a finite partial function from those same ids
-to artifact addresses.
+There is one immutable QUEUE Tree, a succession of checkpoint RESULTS Trees,
+and one FINAL artifact. QUEUE maps unique item ids to brief addresses. Each
+RESULTS Tree has one `queue` binding to QUEUE and zero or more
+`result.<item-id>` bindings to artifact addresses. In the formula below,
+`domain(RESULTS)` means the item ids obtained by removing that prefix.
 
 The completion condition of this routine is:
 
@@ -20,74 +21,101 @@ AND FINAL has a successful store result
 ```
 
 A words-only turn returns from this frame. This routine permits that return
-only after the condition is visible. Until then, every turn must contain the instruction that
-advances or verifies the state; never end on a plan, checkpoint, or promise.
+only after the condition is visible. Until then, every turn must contain the
+instruction that advances or verifies the state; never end on a plan,
+checkpoint, or promise.
 
 ## 1. Establish QUEUE once
 
 If no QUEUE exists in this frame, split the input into independently
-completable items. Store each item brief as its own record. Independent stores
-may share one turn. After every returned item address exists, store exactly one
-QUEUE note in stable order:
+completable items. Store all item briefs and exactly one QUEUE root in one DAG.
+Drafts stand in dependency order: place every brief first, then the QUEUE Tree
+whose integer `block` parts point backward to their draft positions. Its
+manifest labels and block parts must both occur in code-point order:
 
-```text
-item-01 <actual brief address>
-item-02 <actual brief address>
+```json
+{
+  "blocks": [
+    { "content": [{ "kind": "text", "text": "complete first brief" }] },
+    { "content": [{ "kind": "text", "text": "complete second brief" }] },
+    {
+      "content": [
+        { "kind": "json", "value": { "tree": ["item-01", "item-02"] } },
+        { "kind": "block", "block": 0 },
+        { "kind": "block", "block": 1 }
+      ]
+    }
+  ]
+}
 ```
 
-The angle-bracket text above is notation, not content. Every QUEUE entry must
-contain the exact address returned by a successful store. Never write a
-placeholder, guessed address, empty item, or duplicate id. Once QUEUE exists,
-never plan again and never replace it.
+Only draft 2 is a root because it reaches every brief, so the successful result
+returns only its address. If the complete literal exceeds the output window,
+store brief batches first and use their returned visible addresses as `block` parts
+in one later QUEUE draft. Never write a placeholder, forward ref, guessed
+address, empty item, or duplicate id. Once QUEUE exists, load it and verify
+that every item label resolves to its intended brief. Never plan again and
+never replace it.
 
 ## 2. Derive and complete the next item
 
-Let Q be the immutable QUEUE and R the newest RESULTS index, or the empty map
-before the first result. Load Q and R whenever their contents are not visible.
-The next item is the first id in Q that is absent from R. Never choose it from
-memory and never skip an id because work was merely attempted.
+Let Q be the immutable QUEUE and R the newest RESULTS checkpoint, or the empty
+map before the first result. Load Q and R whenever their contents are not
+visible. The next item is the first id in Q that is absent from R. Never choose
+it from memory and never skip an id because work was merely attempted.
 
 Load that item's brief and produce one durable result. Use the matching named
 routine when the namespace supplies its discipline. Current factual research
 must be a direct closed call to `research.md`, with `base: "head"` and the
-complete item brief in `input`; do not load the routine first. A child result
-is not automatically the artifact: if its final words name a stored report,
-load the returned child block and use the exact report address it proves.
+complete item brief in `input`; do not load the routine first. The returned
+child block is the artifact itself. Load it to inspect the result; never ask
+the child to store a second report or recover an address named in its prose.
 
 A failed tool or child call does not complete an item. Record uncertainty in
 the item artifact when evidence is unavailable; never silently turn a failure
 into success.
 
-## 3. Commit RESULTS, then cut
+## 3. Commit a graph-closed checkpoint, then cut
 
-After the item artifact exists, store a new RESULTS note containing every
-entry from the preceding R plus exactly this item and its durable artifact
-address. A RESULTS note is an immutable full index, not a delta. Never omit an
-older entry, index a brief as its result, or mark an attempted item complete.
+After the item artifact exists, store a new RESULTS checkpoint Tree in this
+form. Its sole Content draft begins with this manifest:
 
-The successful store result exposes the new RESULTS value address R2. On the
-next turn call `set_base` with R2 itself. It lands on the result through which
-R2 entered this lineage; no second
-address kind or message-column extraction is needed. The SAME turn's words
-must carry a checkpoint with actual addresses and ids:
-
-```text
-queue Q · results R2 · done item-01..item-N · next item-M
+```json
+{ "kind": "json", "value": { "tree": ["queue", "result.item-01", "result.item-02"] } }
 ```
 
-After the move result, immediately continue with a real instruction on the
-next model turn. Do not repeat the checkpoint as a words-only turn. On restart,
-load Q and R2 from the newest checkpoint, recompute the first missing id, and
-continue. Do not recreate either structure.
+Follow it with one string-valued `block` part per label, using the exact
+currently visible Q and artifact operands in that same order. The snippet is
+only the manifest; never copy descriptive words as a block operand.
+
+The checkpoint contains every entry from the preceding R plus exactly the new
+item. It is an immutable full index, not a delta. Its `queue` binding is
+mandatory: that typed edge makes Q part of the checkpoint's closure. The
+`result.` prefix keeps its bindings distinct from QUEUE's item bindings when
+both Trees are loaded. Never omit an older entry, index a brief as its result,
+or mark an attempted item complete.
+
+The successful store result exposes the checkpoint value address R2. On the
+next turn call `set_base` with R2 itself. It lands on the result through which
+R2 entered this lineage; no second address kind or message-column extraction
+is needed. `set_base` only moves the aperture and does not interpret its
+completion words.
+
+After the move result, load R2. Loading it restores the exact Q and artifact
+capabilities through its typed edges. Then load Q, recompute the first missing
+id from the two records, and continue. Never recreate QUEUE or RESULTS from a
+summary and never scan Memory for a predecessor.
 
 ## 4. Prove completion and store FINAL
 
-When no id appears missing, load the final RESULTS index and the artifact
-records it names. Check ids, not counts: every QUEUE id must occur exactly once
-in RESULTS. If any is absent or duplicated, repair RESULTS before synthesis.
+When no id appears missing, load the final RESULTS checkpoint, QUEUE, and the
+artifact records it names. Check ids, not counts: every QUEUE id must occur
+exactly once in RESULTS. If any is absent or duplicated, repair RESULTS before
+synthesis.
 
 Assemble the artifact requested by the original input from those records. Use
 only claims and source links established in them. Store the complete FINAL
-artifact once. After its successful store result is visible, return one short
-summary plus the exact stored FINAL address. Do not return an invented process
-audit, guessed tool counts, or a recital of intermediate records.
+artifact once as one Content draft. After its successful store result is
+visible, return one short summary plus the exact stored FINAL root
+address. Do not return an invented process audit, guessed tool counts, or a
+recital of intermediate records.

@@ -43,6 +43,12 @@ Every read re-derives identity. Every append requires all parents to
 stand. Repeating the same write is idempotent; different bytes at one
 address are impossible.
 
+Memory accepts resolved `BlockDraft` values and returns derived identities. It
+never parses a language instruction, resolves a designation, selects a
+lineage, or constructs an instruction result. Conversely, Processor never
+encodes or hashes a Block and never reaches `ByteStorage`; it issues only the
+typed operations exposed by Memory and its graph arrangements.
+
 `MemoryGraph` performs structural queries without enumerating storage.
 A closure is parent-before-child and contains everything reachable from
 its roots. `Bundle` is the deterministic byte form of a closed graph.
@@ -53,13 +59,14 @@ descriptor only after its leaves stand.
 
 `Tree` is the canonical finite map from one non-empty string label to one
 typed block reference. It is an arrangement of a `data` Block, not another
-primitive: its first part is `{ tree: { label: partIndex } }`, and every
-following part is the corresponding `block` part in canonical label order.
-An address never appears as JSON inside a Tree. Labels are unique, every
-part position is named exactly once, aliases may name the same Address, and
-the empty Tree has one canonical form. A Tree names one level only. A target
-that is itself a Tree supplies nesting; a path is a derived list of labels
-relative to an explicit root, never a global name.
+primitive: its first part is `{ tree: [label...] }`, with labels in code-point
+order, and every following part is the corresponding `block` part at the same
+index. Positions are derived and therefore never stored. An address never
+appears as JSON inside a Tree. Labels are non-empty and unique, every label has
+exactly one part, aliases may name the same Address, and the empty Tree has one
+canonical form. A Tree names one level only. A target that is itself a Tree
+supplies nesting; a path is a derived list of labels relative to an explicit
+root, never a global name.
 
 ## 6. Complete execution state
 
@@ -92,8 +99,12 @@ namespace Tree's exact label bindings; an operand is valid only when that
 resolver maps it uniquely. It is derived during compilation, not stored in
 Memory and not part of the register file. The operand boundary accepts an
 exact visible label, the shown `#` spelling, the same local digest without
-`#`, or a full canonical address; address rendering always returns the one
-local `#` spelling.
+`#`, or a full canonical address. A single leading `#` on a non-address label
+is a merciful input alias: an exact literal label with that spelling wins;
+otherwise the sigil is removed once. Valid address grammar always denotes an
+address and cannot be shadowed by a label. Address rendering always returns
+the one local `#` spelling. Before commit, every accepted instruction operand
+is replaced by that spelling, so aliases never enter durable identity.
 
 An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `ChatWire` alone renders that field as the leading
@@ -146,12 +157,31 @@ replays from its own bytes and parents without a hidden name environment.
 The four language instructions are `load`, `store`, `set_base`, and
 `call`. They are firmware data in `processor/compile.ts`.
 
-- `load` reads one visible block or a forward lineage stretch
-- `store` appends inert text
+- `load` reads one non-empty ordered vector of visible blocks, forward lineage
+  stretches, or text-payload slices; one read is a vector of length one
+- `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head, and selecting
-  the standing base is refused as a non-instruction
+  the standing base is refused as a non-instruction. It assigns no semantics
+  to completion words. State survives a cut exactly when a retained typed
+  edge reaches it; a checkpoint is an ordinary block whose closure contains
+  every value needed by the continuation
 - `call` enters a closed child continuation
+
+`store` admits one non-empty ordered vector of draft objects, each containing
+exactly one canonical `content` array. A
+block part contains either a visible address designation or the integer
+position of an earlier draft. The backward-position rule is a topological
+order, so cycles have no notation and no local naming domain is introduced.
+The Processor resolves the finite graph, `BlockDraft` derives each `Parents`,
+and Memory derives each `Address`; the result carries only the graph roots as
+typed block parts in draft order, after identical drafts collapse to their one
+content address. The instruction accepts no envelope fields and is blind to
+arrangements inside a draft's content. Thus the same operation writes ordinary
+data, a canonical Tree, or any finite DAG without a Tree-specific instruction.
+A replay after a partial storage failure is idempotent; blocks not yet reached
+by a committed root are merely unreachable immutable values, not a partial
+transaction.
 
 Every request, result, fault, return, and watchdog is a block. Independent
 outside calls from one completion start concurrently. Their answers commit
@@ -169,7 +199,10 @@ A child return appends one result to the caller spine and carries the child's
 final block as a typed value edge. That value is a lawful address operand:
 `set_base(value)` projects to the caller result through which it entered the
 lineage. The move changes only the caller's aperture; it does not enter or
-resume the child. Continuing unfinished child work requires another `call`.
+resume the child. The final child block is the return value itself, so a
+routine returns its deliverable there rather than asking its caller to recover
+a second value named in prose. Continuing unfinished child work requires
+another `call`.
 
 A non-aborted cycle failure commits one terminal `trap` output before the
 failure leaves Machine. Its stable fault code and public message are memory;
@@ -193,6 +226,15 @@ Provider protocols, keys, endpoints, streaming folds, modalities, and
 sampling policy live outside the processor. `ChatWire` is the one mapping
 between a compiled context and provider chat notation. Stream events are
 withdrawable observations; the committed output remains the truth.
+
+The carrier owns the unreliable wire. It may resend the same immutable
+context after a transport failure, timeout, rate limit, lock timeout, or
+server failure. Attempts and their abortable delay are finite composition
+policy. Every torn stream is withdrawn whole; chunks from different attempts
+are never joined, and the first whole completion is accepted exactly once.
+Cancellation, context overflow, permanent refusal, and exhausted attempts
+leave the carrier immediately and the cycle's ordinary terminal-trap law
+applies.
 
 ## 10. Tool
 

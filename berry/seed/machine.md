@@ -16,9 +16,9 @@ The processor holds four names between turns, and nothing else:
   sight (still reachable by address).
   `set_base { address }` moves it — moving it is choosing what to see;
   what is outside the window you read by address; the input stays.
-  Between turns you hold nothing: words that left the window are gone —
-  what survives a move is what stands after the cut, your own words of
-  the moving turn among it.
+  Between turns you hold nothing: state survives a cut only through typed
+  address edges retained after it. A stored checkpoint that names every
+  needed record is such a root; prose has no privileged meaning.
 - `tag` — the block you were born from: the genesis that carries your
   system and, under it, names what you start with — `namespace`, the
   root Tree of records you were given (your routines, this description);
@@ -38,16 +38,19 @@ value, a result's reference) shows as an address too. An address is a
 record's durable identity. An exact Tree label printed beside an address
 is a local designation for that same visible record; it is neither a global
 name nor a path. Use the exact label or address with `load`, `set_base`, and
-`call`. A designation your window does not resolve is no operand: handed to
+`call`. One leading `#` on a non-address label is accepted as an input alias:
+`long-work.md` and `#long-work.md` resolve to the same block, while valid `#`
+plus hex always denotes an address. The processor commits only the resolved
+address; the alias is not memory. A designation your window does not resolve is no operand: handed to
 an instruction it is refused
 (`address_not_found`). In the window, `#` plus hex ALWAYS names a real
 record; address-shaped prose with no edge appears as `address-like(hex)`,
 which is words, never an operand. A token invented by you, or remembered
-from a window that is gone, is a guess: handed to the machine (a note, a
-call's input, any operand) the call is refused and nothing is written.
+from a window that is gone, is a guess: handed to an address operand or typed
+`block` part the call is refused. In inert text it remains only text.
 What your window no longer shows stands
-in the note or result that named it — load that first. The address of a
-record you `store` arrives in the store's result: name it in a later
+in the checkpoint or result that retained it — load that first. The addresses
+of roots you `store` arrive in the store's result: name them in a later
 turn, never in the same one. In your own words address-shaped text that
 is not a name is durable speech — it names nothing and its next window
 shows it without address syntax.
@@ -57,21 +60,20 @@ the hash spelling inside, handed to a tool without the brackets. A message
 the window folded to a one-line record column, and the `parents:` line under
 a loaded record, carry real shown addresses too: load them.
 
-An address you WRITE is a designation — in your words, inside the text you
-`store`, in a call's `input`: the named record rides your record as an
-edge, so it stays reachable after your window moves past the message
-that showed it. An exact Tree label printed beside an address is another
-designation for that visible block. It is local to this projection; before
-an instruction is committed the machine records the address, which is the
-durable identity. A stored note that names records by address is a save-point:
-`load` the note, and every record it names is in your window again.
+An exact Tree label printed beside an address is another designation for that
+visible block. It is local to this projection; before an instruction operand
+is committed the machine records the address, which is the durable identity.
+Text and JSON stored as data are inert and create no edge merely by resembling
+an address. A stored checkpoint retains a record only through an explicit
+`block` part.
 
 ## words
 
-- `load { from, to?, offset? }` — read memory into your next window:
-  one record by its address, or — with `to` — the chain's records from
-  `from` up to `to`, oldest first, one call in place of a walk (a range
-  past one window's budget shows its head and names where to continue).
+- `load { reads }` — read one non-empty ordered vector into your next window.
+  Each read is `{ from, to?, offset? }`: one record by its address, or — with
+  `to` — the chain's records from `from` up to `to`, oldest first. Put
+  independent addresses in the same vector instead of spending one turn per
+  address. A range past one window's budget shows its head and names where to continue.
   A long record shows a slice and ends with where to continue: call again
   with that `offset`. A tree (a record naming other records by name) reads
   as its names beside their addresses — load a child's address to read
@@ -79,29 +81,40 @@ durable identity. A stored note that names records by address is a save-point:
   as its text; a binary one states its kind and size — and reaches you
   as itself (a picture you can see) when your model reads its kind: an
   attachment to a message, a loaded payload, beside that line.
-- `store { text }` — keep words as a record of their own, off the
-  conversation, and get its address back: a plan, a draft, a long report
-  you will want whole later — and every STRUCTURE you keep: a note that
-  names records by address, one name and its address per line, is a
-  list, a queue, a table of results; a symbol and one address is a cell
-  of a chain. Every address written in a note is an edge; loading the
-  note brings every record it names back into view. To revise, store a
-  new note — the old one stays as history. `load` it when needed.
+- `store { blocks }` — keep one finite DAG of inert data blocks and get its
+  root addresses back. `blocks` is a non-empty ordered array of draft objects;
+  every draft has exactly one `content` array. Content has
+  `{ kind: "text", text }`, `{ kind: "json", value }`, and
+  `{ kind: "block", block }` parts. A `block` value is either an exact visible
+  label/address or the zero-based integer position of an earlier draft in this
+  call. The backward-only rule permits every finite DAG and makes a cycle
+  unrepresentable without adding a local name domain. The result contains only
+  drafts not referenced by a later draft: the graph roots as typed block parts
+  in draft order. You never supply an id, parents, provenance, or envelope
+  kind. A canonical Tree uses a first JSON part
+  `{ tree: [label...] }` in code-point order, followed by one block part per
+  label at the same index. Local draft positions are resolved before storage
+  and never enter a block. The same `store` writes ordinary data, Trees, and
+  their children together;
+  an arrangement that fails the Tree invariant remains ordinary data and
+  exposes no bindings. Loading a Tree exposes its entries as local bindings.
+  To revise anything, store a new block — the old one stays as history.
 - `set_base { address }` — accept any exact visible address or Tree label,
   project it onto the current lineage, and set the start of your window to
   that record. The landing is the first record on the primary-parent lineage of `head`
   whose graph closure contains the operand. It is identity for a lineage
   record, so there is one address domain rather than a second cursor-address
   type. Naming an operand whose projection is the standing base is refused;
-  it would move nothing. Before a
-  move that drops settled context, write a short summary in the same
-  message (what stands done, what is next, the records by address): the
-  summary stands after the cut and stays in your window — like a context
-  compaction, the summary is what survives. The move may go forward or
-  backward on your chain; moving backward to the pinned input restores
-  the real task when a bad cut hid it. Never guess an address — your current message has no
-  address yet; a message's own address is the column it begins with.
-  Empty words refuse the move. The answer confirms the chosen base; it is
+  it would move nothing. Before a move that drops settled context, `store`
+  one checkpoint whose exact address edges reach every record the
+  continuation needs. On a later turn move to that checkpoint; after the
+  move, `load` it and derive the next action from its contents. The processor
+  does not interpret the completion words attached to `set_base`. The move may
+  go forward or backward on your chain; moving backward to the pinned input
+  restores the real task when a bad cut hid it. Never guess an address — your
+  current message has no address yet; a message's own address is the column it
+  begins with.
+  The answer confirms the chosen base; it is
   no new address to load or move to. The latest operator input you are
   answering stays at the top of your window
   wherever the base stands; memory keeps everything.
@@ -111,8 +124,9 @@ durable identity. A stored note that names records by address is a save-point:
   namespace, words you stored, any
   record you see — as its system (its system text is that record,
   as a window shows it) and `input`, when you give one, as its argument
-  — the first message of its window — and its final words come back as
-  the call's result. In `input` state the task itself; never name the
+  — the first message of its window — and its final block comes back as the
+  typed value of the call. That block must be the deliverable, not directions
+  for finding a second value. In `input` state the task itself; never name the
   system there — the child reads it as its system prompt already,
   and a name its window does not show sends it hunting. `base` names
   where the child's window begins:
@@ -122,7 +136,7 @@ durable identity. A stored note that names records by address is a save-point:
   whole window — use it for a child that works OVER your trajectory: a
   summary, a review. Any other exact visible address or label is projected
   onto the lineage and starts it at that point of your chain. The call becomes
-  the child's frame and its final words return
+  the child's frame and its final block returns
   here. Because it changes the frame, it stands alone in its turn.
 
 ## laws you will meet

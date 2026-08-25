@@ -25,6 +25,9 @@ class Echo implements Tool {
   }
 }
 
+const storeText = (value: string): Json => ({ blocks: [{ content: [{ kind: "text", text: value }] }] })
+const storeBlock = (value: string): Json => ({ blocks: [{ content: [{ kind: "block", block: value }] }] })
+
 class ParallelProbe implements Tool {
   readonly definition: ToolDefinition
   readonly #arrivals: string[]
@@ -237,7 +240,7 @@ test("model terminal stops commit once and never dispatches another cycle", asyn
 
 test("a terminal completion cannot smuggle an instruction", async () => {
   const memory = Memory.volatile()
-  const model = new ScriptedModel([{ stop: "policy", content: [], call: { tool: "store", args: { text: "must not stand" } } }])
+  const model = new ScriptedModel([{ stop: "policy", content: [], call: { tool: "store", args: storeText("must not stand") } }])
   const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
 
@@ -280,7 +283,7 @@ test("outside tools in one bundle run concurrently and commit by slot", { timeou
 
 test("one bundle may mix a language instruction with an outside tool", async () => {
   const model = new ScriptedModel([
-    ScriptedModel.bundle({ tool: "store", args: { text: "kept" } }, { tool: "echo", args: { value: 7 } }),
+    ScriptedModel.bundle({ tool: "store", args: storeText("kept") }, { tool: "echo", args: { value: 7 } }),
     ScriptedModel.say("done"),
   ])
   const memory = Memory.volatile()
@@ -303,8 +306,8 @@ test("one bundle may mix a language instruction with an outside tool", async () 
 test("a recorded bundle has one terminal per slot — one invalid operand cannot erase a sibling", async () => {
   const model = new ScriptedModel([
     ScriptedModel.bundle(
-      { tool: "store", args: { text: "kept" } },
-      { tool: "store", args: { text: "guessed #aaaaaaaaaaaa" } },
+      { tool: "store", args: storeText("kept") },
+      { tool: "store", args: storeBlock("#aaaaaaaaaaaa") },
     ),
     ScriptedModel.say("done"),
   ])

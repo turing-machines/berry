@@ -4,29 +4,30 @@ Follow these steps when your window grows heavy with settled work, or
 when the operator asks for a compaction. Compaction folds your window,
 never memory: everything dropped from view stays one `load` away.
 
-1. The summary is an INDEX PAGE, never a retelling:
+1. The checkpoint is an INDEX Tree, never a retelling:
    - what stands done (what was asked stays at the top of your window);
    - the open threads, each with its next step;
    - the key records by address — the report, the decisions, the data;
    - what to `load` for which likely question.
-2. Write it and cut in ONE turn: call `set_base` with any exact visible
-   address whose lineage landing is not the standing base — with
-   the index as that turn's OWN WORDS. A stored value is a lawful operand; the
-   processor projects it to the result through which it entered this lineage.
-   The words
-   stand after the cut and stay in your window; every address written
-   in them stays a live edge.
-3. A long index outgrows a turn's words: `store` it first, then cut in
-   the NEXT turn — call `set_base` with the exact stored value address and
-   write one line naming that value and the next action.
-   The note stays one `load` away. If the line omitted its real address,
-   recover through the cut line or pinned input; never continue from a
-   reconstructed name.
+   Store prose values and their canonical Tree in one ordered `store` DAG:
+   place each prose draft first, then make the final Tree draft point backward
+   with integer `block` positions and to already-visible records with string
+   `block` operands. Every draft is one `{ content: [...] }` object. Its
+   returned root is the checkpoint; its parts are the checkpoint's typed edges.
+2. Load the returned Tree once and verify that its labels resolve to the
+   intended records. A malformed or incomplete index is not a checkpoint.
+3. On the NEXT turn call `set_base` with the exact checkpoint address. The
+   processor projects it to the result through which it entered this lineage;
+   it does not interpret the completion words. After the move, `load` the
+   checkpoint and derive the continuation from it. If the checkpoint omitted
+   a needed edge, recover through a retained record or the pinned input; never
+   reconstruct an address.
 4. A long trajectory is folded by a child instead: call this routine's exact
    visible label or address with `base: "base"` — the child sees your
-   whole window, writes the index, stores it and returns; then cut as in
-   step 3, naming the returned address.
-5. A deliberate clean slate is lawful — say so in one line.
+   whole window and returns the complete index as its final block. Store a
+   checkpoint that names that returned value, then cut as in step 3.
+5. A deliberate clean slate needs no checkpoint; move directly to the chosen
+   visible address.
 
-Before declaring anything lost, `load` the record your summary named
+Before declaring anything lost, `load` the record your checkpoint named
 for it — never conclude absence from what your window no longer shows.

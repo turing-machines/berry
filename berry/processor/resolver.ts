@@ -17,6 +17,8 @@ const localWord = (value: string): string | undefined => {
 export class Resolver {
   readonly #byDesignation: ReadonlyMap<string, Address>
   readonly #byValue: ReadonlyMap<string, string>
+  readonly #addressSyntax: ReadonlyMap<string, Address>
+  readonly #occupied: ReadonlySet<string>
 
   constructor(addresses: Iterable<Address>, bindings: Iterable<readonly [string, Address]> = []) {
     const heldBindings = [...bindings]
@@ -37,17 +39,22 @@ export class Resolver {
       candidates.set(designation, values)
     }
     const byValue = new Map<string, string>()
+    const addressSyntax = new Map<string, Address>()
     for (const address of unique) {
       const short = `#${address.digest.slice(0, 12)}`
       const word = (prefixes.get(short)?.length ?? 0) === 1 ? short : `#${address.digest}`
       add(word, address)
       byValue.set(address.value, word)
+      addressSyntax.set(`#${address.digest}`, address)
+      if (word.length === 13) addressSyntax.set(word, address)
     }
     for (const [designation, address] of heldBindings) {
-      if (designation !== "") add(designation, address)
+      if (designation !== "" && localWord(designation) === undefined) add(designation, address)
     }
     this.#byDesignation = new Map([...candidates].flatMap(([designation, values]) => values.length === 1 ? [[designation, values[0] as Address]] : []))
     this.#byValue = byValue
+    this.#addressSyntax = addressSyntax
+    this.#occupied = new Set(candidates.keys())
   }
 
   static from(table: ReadonlyMap<string, Address>): Resolver {
@@ -66,12 +73,10 @@ export class Resolver {
 
   resolve(word: string): Address | undefined {
     const local = localWord(word)
-    if (local === undefined) return this.#byDesignation.get(word)
-    if (local.length === 65) {
-      const shown = this.#byValue.get(`sha256:${local.slice(1)}`)
-      return shown === undefined ? undefined : this.#byDesignation.get(shown)
-    }
-    return this.#byDesignation.get(local)
+    if (local !== undefined) return this.#addressSyntax.get(local)
+    const exact = this.#byDesignation.get(word)
+    if (exact !== undefined || !word.startsWith("#") || word.length === 1 || this.#occupied.has(word)) return exact
+    return this.#byDesignation.get(word.slice(1))
   }
 
   references(value: Json | Content): readonly Address[] {

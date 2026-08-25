@@ -30,6 +30,8 @@ class LiveRun {
       catalog: ModelCatalog.fromFile(join(import.meta.dirname, "catalog", "models.yaml")),
       environment: this.#environment.snapshot(),
       memory,
+      maxAttempts: this.#integer("BERRY_MODEL_ATTEMPTS", 3),
+      retryDelayMs: this.#integer("BERRY_MODEL_RETRY_MS", 1_000),
     }).model(this.#model)
     const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
     const bundle = new Seed(new FileSystem()).bundle(join(import.meta.dirname, "seed"))
@@ -42,6 +44,14 @@ class LiveRun {
 
   #text(content: Content): string {
     return content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block.value : JSON.stringify(part.value)).join(" ")
+  }
+
+  #integer(name: string, fallback: number): number {
+    const raw = this.#environment.get(name)
+    if (raw === undefined || raw === "") return fallback
+    const value = Number(raw)
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
+    return value
   }
 }
 

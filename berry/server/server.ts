@@ -4,12 +4,12 @@ import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import { Address } from "../memory/address.ts"
 import type { Block, Completion, Content } from "../memory/block.ts"
-import { ModelOutput } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { ModelEvents } from "../model/model.ts"
 import type { Message } from "../processor/compile.ts"
+import { CompletionView } from "../processor/completion.ts"
 import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
@@ -192,7 +192,7 @@ export class BerryServer {
     }
     for (const block of blocks) {
       if (block.body.kind !== "output") continue
-      const call = new ModelOutput(block.body.completion).calls.find((held) => held.tool === "call")
+      const call = new CompletionView(block.body.completion).calls.find((held) => held.tool === "call")
       if (call === undefined) continue
       const state = registers.frame?.equals(block.address) === true
         ? "current"

@@ -1,11 +1,12 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
+import { CompletionView } from "./completion.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
-import type { Block, Call, Completion, Content } from "../memory/block.ts"
-import { BlockDraft, ModelOutput } from "../memory/block.ts"
+import type { Block, Call, Completion, Content, Part } from "../memory/block.ts"
+import { BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -64,6 +65,13 @@ type Decoded = Readonly<{
   addresses: Resolver
   faults: ReadonlyMap<number, ProcessorFault>
 }>
+
+type StoredPart =
+  | Readonly<{ kind: "text"; text: string }>
+  | Readonly<{ kind: "json"; value: Json }>
+  | Readonly<{ kind: "block"; block: Address | number }>
+type StoredBlock = Readonly<{ content: readonly StoredPart[] }>
+type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number }>
 
 const DEFAULT_OUTPUT_WINDOW = 120_000
 
@@ -126,7 +134,7 @@ export class Processor {
     if (signal?.aborted === true || !this.#registers.head.equals(cycle.head)) throw new DOMException("cycle superseded", "AbortError")
     const addresses = Resolver.from(context.addresses)
     const recorded = this.#recordedCompletion(completion, addresses)
-    const calls = new ModelOutput(recorded).calls
+    const calls = new CompletionView(recorded).calls
     if (recorded.stop !== "halt" && calls.length > 0) {
       throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
     }
@@ -136,7 +144,7 @@ export class Processor {
 
     const references: Address[] = [...addresses.references(recorded.content)]
     for (const call of calls) {
-      for (const hash of addresses.references(call.args)) if (!references.includes(hash)) references.push(hash)
+      for (const hash of this.#callReferences(call, addresses)) if (!references.includes(hash)) references.push(hash)
     }
     const output = this.#memory.append(BlockDraft.output(recorded, cycle, "model", references))
     this.#registers = { ...cycle, head: output }
@@ -183,7 +191,11 @@ export class Processor {
   exhaust(maxSteps: number): Address {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
     if (this.#halted()) return this.#registers.head
-    const draft = BlockDraft.watchdog([{ kind: "json", value: { error: "watchdog", maxSteps } }], this.#registers)
+    const draft = BlockDraft.output(
+      { stop: "watchdog", content: [{ kind: "json", value: { error: "watchdog", maxSteps } }] },
+      this.#registers,
+      "processor",
+    )
     const head = this.#memory.append(draft)
     this.#registers = { ...this.#registers, head }
     return head
@@ -303,7 +315,7 @@ export class Processor {
   #decode(completion: Completion, context: Context): Decoded {
     if (completion.call !== undefined && completion.calls !== undefined) throw new ProcessorFault("parse_failure", "completion has two call notations")
     if (completion.stop !== "halt") throw new ProcessorFault("parse_failure", `model stop ${completion.stop} is not an instruction boundary`)
-    const calls = new ModelOutput(completion).calls
+    const calls = new CompletionView(completion).calls
     const permitted = new Set(context.tools.map((tool) => tool.name))
     const addresses = Resolver.from(context.addresses)
     const faults = new Map<number, ProcessorFault>()
@@ -321,10 +333,12 @@ export class Processor {
 
   #validateCall(call: Call, addresses: Resolver): void {
     const args = call.args as { readonly [key: string]: Json }
-    try {
-      addresses.assertVisibleReferences(call.args)
-    } catch (error) {
-      throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "an argument names an invisible address", { cause: error })
+    if (call.tool !== "store") {
+      try {
+        addresses.assertVisibleReferences(call.args)
+      } catch (error) {
+        throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "an argument names an invisible address", { cause: error })
+      }
     }
     const keys = Object.keys(args)
     const exact = (allowed: readonly string[]): void => {
@@ -332,16 +346,12 @@ export class Processor {
     }
     switch (call.tool) {
       case "load":
-        exact(["from", "to", "offset"])
-        this.#operand(addresses, args["from"])
-        if (args["to"] !== undefined) this.#operand(addresses, args["to"])
-        if (args["offset"] !== undefined && (!Number.isSafeInteger(args["offset"]) || (args["offset"] as number) < 0)) {
-          throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
-        }
+        exact(["reads"])
+        this.#readSelections(args["reads"], addresses)
         break
       case "store":
-        exact(["text"])
-        if (typeof args["text"] !== "string") throw new ProcessorFault("parse_failure", "store text must be a string")
+        exact(["blocks"])
+        this.#storedBlocks(args["blocks"], addresses)
         break
       case "set_base":
         exact(["address"])
@@ -362,37 +372,37 @@ export class Processor {
     const args = call.args
     switch (call.tool) {
       case "store": {
-        const text = args["text"]
-        if (typeof text !== "string") throw new ProcessorFault("parse_failure", "store text must be a string")
-        const refs = addresses.references(text)
-        const value = this.#memory.append(BlockDraft.data([{ kind: "text", text }], "processor", refs))
-        return { content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }] }
+        const blocks = this.#storedBlocks(args["blocks"], addresses)
+        const values: Address[] = []
+        const referenced = new Set<string>()
+        for (const block of blocks) {
+          const content: Part[] = block.content.map((part): Part => {
+            if (part.kind !== "block") return part
+            if (typeof part.block !== "number") return { kind: "block", block: part.block }
+            const address = values[part.block]
+            if (address === undefined) throw new ProcessorFault("parse_failure", `store block index ${part.block} is not earlier`)
+            referenced.add(address.value)
+            return { kind: "block", block: address }
+          })
+          values.push(this.#memory.append(BlockDraft.data(content)))
+        }
+        const roots: Address[] = []
+        for (const value of values) {
+          if (!referenced.has(value.value) && !roots.some((root) => root.equals(value))) roots.push(value)
+        }
+        return {
+          content: [
+            { kind: "json", value: { ok: true } },
+            ...roots.map((block) => ({ kind: "block" as const, block })),
+          ],
+        }
       }
       case "load": {
-        const from = this.#operand(addresses, args["from"])
-        const to = args["to"] === undefined ? from : this.#operand(addresses, args["to"])
-        const offset = (args["offset"] ?? 0) as number
-        if (from.equals(to)) {
-          const block = this.#record(from)
-          if (block.body.kind === "bytes" && args["offset"] !== undefined && !this.#textual(block.body.mediaType)) {
-            throw new ProcessorFault("parse_failure", "load offset requires a text payload")
-          }
-          if (args["offset"] !== undefined || (block.body.kind === "bytes" && this.#textual(block.body.mediaType))) {
-            const text = this.#readable(block)
-            const end = Math.min(text.length, offset + 4_000)
-            return { content: [{ kind: "json", value: { ok: true, offset, remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }] }
-          }
-          return { content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: block.address }] }
-        }
-        if (args["offset"] !== undefined) throw new ProcessorFault("parse_failure", "load offset applies to one block")
-        const stretch = this.#lineage(output.parents[0] as Address).stretch(from, to)
-        if (stretch === undefined) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
-        return { content: [{ kind: "json", value: { ok: true } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))] }
+        const content: Part[] = []
+        for (const [at, selection] of this.#readSelections(args["reads"], addresses).entries()) content.push(...this.#read(selection, at, output))
+        return { content }
       }
       case "set_base": {
-        if (!output.body.completion.content.some((part) => part.kind === "text" && part.text.trim() !== "")) {
-          throw new ProcessorFault("parse_failure", "set_base must carry state in the same turn's words")
-        }
         const target = this.#operand(addresses, args["address"])
         const base = this.#project(output.parents[0] as Address, target)
         if (base.equals(output.body.base)) throw new ProcessorFault("parse_failure", "set_base target is already the current base")
@@ -488,7 +498,7 @@ export class Processor {
     if (result.body.kind !== "result") throw new ProcessorFault("invalid_registers", "record is not a result")
     const callBlock = this.#record(result.body.call)
     if (callBlock.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result does not answer an output")
-    const calls = new ModelOutput(callBlock.body.completion).calls
+    const calls = new CompletionView(callBlock.body.completion).calls
     const at = result.body.at ?? 0
     const call = calls[at]
     if (call?.tool === "call" && this.#successful(result.body.content)) {
@@ -562,7 +572,7 @@ export class Processor {
     const block = this.#record(this.#registers.head)
     if (block.body.kind !== "output") return false
     if (block.body.completion.stop !== "halt") return true
-    return new ModelOutput(block.body.completion).calls.length === 0 && this.#registers.frame === undefined
+    return new CompletionView(block.body.completion).calls.length === 0 && this.#registers.frame === undefined
   }
 
   #lineage(head: Address): Lineage {
@@ -619,9 +629,33 @@ export class Processor {
       }
       switch (call.tool) {
         case "load":
-          operand("from")
-          operand("to")
+          if (Array.isArray(args["reads"])) {
+            args["reads"] = args["reads"].map((read): Json => {
+              if (!this.#json.isRecord(read)) return read
+              const held: Record<string, Json> = { ...read }
+              for (const name of ["from", "to"] as const) {
+                const value = held[name]
+                if (typeof value !== "string") continue
+                const address = resolver.resolve(value)
+                if (address !== undefined) held[name] = resolver.addressOf(address)
+              }
+              return held
+            })
+          }
           break
+        case "store": {
+          const blocks = args["blocks"]
+          if (!Array.isArray(blocks)) break
+          args["blocks"] = blocks.map((block): Json => {
+            if (!this.#json.isRecord(block) || !Array.isArray(block["content"])) return block
+            return { ...block, content: block["content"].map((part): Json => {
+              if (!this.#json.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return part
+              const address = resolver.resolve(part["block"])
+              return address === undefined ? part : { ...part, block: resolver.addressOf(address) }
+            }) }
+          })
+          break
+        }
         case "set_base":
           operand("address")
           break
@@ -640,6 +674,88 @@ export class Processor {
       ...(completion.call === undefined ? {} : { call: relocate(completion.call) }),
       ...(completion.calls === undefined ? {} : { calls: completion.calls.map(relocate) }),
     }
+  }
+
+  #storedBlocks(value: unknown, addresses: Resolver): readonly StoredBlock[] {
+    if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "store blocks must be a non-empty array")
+    return value.map((held, at): StoredBlock => {
+      if (!this.#json.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
+        throw new ProcessorFault("parse_failure", "store block draft must contain exactly one content array")
+      }
+      return { content: held["content"].map((part): StoredPart => {
+        if (!this.#json.isRecord(part) || typeof part["kind"] !== "string") throw new ProcessorFault("parse_failure", "store content part is invalid")
+        const keys = Object.keys(part)
+        const exact = (expected: readonly string[]): boolean => keys.length === expected.length && keys.every((key) => expected.includes(key))
+        switch (part["kind"]) {
+          case "text":
+            if (!exact(["kind", "text"]) || typeof part["text"] !== "string") throw new ProcessorFault("parse_failure", "store text part is invalid")
+            return { kind: "text", text: part["text"] }
+          case "json":
+            if (!exact(["kind", "value"]) || part["value"] === undefined) throw new ProcessorFault("parse_failure", "store json part is invalid")
+            return { kind: "json", value: part["value"] }
+          case "block":
+            if (!exact(["kind", "block"])) throw new ProcessorFault("parse_failure", "store block part is invalid")
+            if (Number.isSafeInteger(part["block"]) && (part["block"] as number) >= 0 && (part["block"] as number) < at) {
+              return { kind: "block", block: part["block"] as number }
+            }
+            if (typeof part["block"] !== "string") throw new ProcessorFault("parse_failure", "store block index must name an earlier draft")
+            return { kind: "block", block: this.#operand(addresses, part["block"]) }
+          default:
+            throw new ProcessorFault("parse_failure", `store content kind ${part["kind"]} is invalid`)
+        }
+      }) }
+    })
+  }
+
+  #readSelections(value: unknown, addresses: Resolver): readonly ReadSelection[] {
+    if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "load reads must be a non-empty array")
+    return value.map((held): ReadSelection => {
+      if (!this.#json.isRecord(held) || Object.keys(held).some((key) => key !== "from" && key !== "to" && key !== "offset")) {
+        throw new ProcessorFault("parse_failure", "load read is invalid")
+      }
+      const offset = held["offset"]
+      if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
+        throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
+      }
+      const from = this.#operand(addresses, held["from"])
+      const to = held["to"] === undefined ? from : this.#operand(addresses, held["to"])
+      return { from, to, ...(offset === undefined ? {} : { offset: offset as number }) }
+    })
+  }
+
+  #read(selection: ReadSelection, at: number, output: Block): Content {
+    const { from, to } = selection
+    if (from.equals(to)) {
+      const block = this.#record(from)
+      if (block.body.kind === "bytes" && selection.offset !== undefined && !this.#textual(block.body.mediaType)) {
+        throw new ProcessorFault("parse_failure", "load offset requires a text payload")
+      }
+      if (selection.offset !== undefined || (block.body.kind === "bytes" && this.#textual(block.body.mediaType))) {
+        const offset = selection.offset ?? 0
+        const text = this.#readable(block)
+        const end = Math.min(text.length, offset + 4_000)
+        return [{ kind: "json", value: { ok: true, at, offset, remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }]
+      }
+      return [{ kind: "json", value: { ok: true, at } }, { kind: "block", block: block.address }]
+    }
+    if (selection.offset !== undefined) throw new ProcessorFault("parse_failure", "load offset applies to one block")
+    const stretch = this.#lineage(output.parents[0] as Address).stretch(from, to)
+    if (stretch === undefined) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
+    return [{ kind: "json", value: { ok: true, at } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))]
+  }
+
+  #callReferences(call: Call, addresses: Resolver): readonly Address[] {
+    if (call.tool !== "store" || !this.#json.isRecord(call.args) || !Array.isArray(call.args["blocks"])) return addresses.references(call.args)
+    const references: Address[] = []
+    for (const block of call.args["blocks"]) {
+      if (!this.#json.isRecord(block) || !Array.isArray(block["content"])) continue
+      for (const part of block["content"]) {
+        if (!this.#json.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") continue
+        const address = addresses.resolve(part["block"])
+        if (address !== undefined && !references.some((held) => held.equals(address))) references.push(address)
+      }
+    }
+    return references
   }
 
   #operand(addresses: Resolver, value: unknown): Address {
