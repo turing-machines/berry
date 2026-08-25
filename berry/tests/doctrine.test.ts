@@ -71,6 +71,8 @@ test("store admits one finite content DAG without a nominal Tree mode", () => {
   assert.match(architecture, /A JSON object key\s+named `tree` is the Tree discriminant and must occur in the first part/)
   assert.match(architecture, /Processor sorts those pairs by label before the output is committed/)
   assert.match(architecture, /Order is representation, not model semantics/)
+  assert.match(architecture, /`store` returns only root names and never\s+implicitly reads arbitrary stored content/)
+  assert.match(architecture, /returned root is a Tree, its\s+finite label-to-address table is part of that name and is rendered immediately/)
   assert.match(architecture, /before appending\s+any draft/)
   assert.match(read("seed/long-work.md"), /manifest label and its block part must occur at the same relative position/)
 })

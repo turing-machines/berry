@@ -148,6 +148,14 @@ it, and placing a per-commit value before the history would destroy the
 useful model-cache prefix. Moving `base` begins a new window and therefore
 a new cache epoch by construction.
 
+An instruction result renders values according to the operation that exposed
+them. `load` reads a Block's content. `store` returns only root names and never
+implicitly reads arbitrary stored content; when a returned root is a Tree, its
+finite label-to-address table is part of that name and is rendered immediately.
+Those bindings already enter `Resolver`, so withholding the table until a
+second `load` would make usable capabilities invisible and violate the one
+rendered/resolvable table.
+
 There is one `Address` domain, not separate event and value address kinds.
 For the primary-parent lineage `L(head)`, write `x <= y` when `x` is in the
 graph closure of `y`. The lineage projection is

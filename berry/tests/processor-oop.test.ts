@@ -157,6 +157,12 @@ test("STORE evaluates one ordered finite DAG and returns only its roots", async 
   const tree = Tree.from(queue)
   assert.equal(memory.get(tree.get("item-01") as NonNullable<ReturnType<typeof tree.get>>)?.content[0]?.kind, "text")
   assert.equal(memory.get(tree.get("item-02") as NonNullable<ReturnType<typeof tree.get>>)?.content[0]?.kind, "text")
+  const shown = processor.context().messages.findLast((message) => message.role === "tool")?.blocks.find((block) => block.type === "tool_result")
+  assert.ok(shown?.type === "tool_result")
+  assert.match(shown.content, /stored #[0-9a-f]{12,64}/)
+  assert.match(shown.content, /item-01 #[0-9a-f]{12,64}/)
+  assert.match(shown.content, /item-02 #[0-9a-f]{12,64}/)
+  assert.doesNotMatch(shown.content, /\bfirst\b|\bsecond\b/)
   const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
   const call = request?.body.kind === "output" ? request.body.completion.call : undefined
   assert.match(JSON.stringify(call?.args), /"block":0,"kind":"block"/)

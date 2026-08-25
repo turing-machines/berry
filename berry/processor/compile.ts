@@ -335,7 +335,7 @@ export class ContextCompiler {
         const request = this.#block(block.body.call, "result call")
         const instruction = request.body.kind === "output" ? new CompletionView(request.body.completion).calls[block.body.at ?? 0] : undefined
         const content = instruction?.tool === "store"
-          ? block.body.content.map((part) => part.kind === "block" ? `stored ${addresses.addressOf(part.block)}` : this.#partText(part, block, addresses)).filter((held) => held !== "").join("\n")
+          ? this.#storedText(block.body.content, block, addresses)
           : this.#expandedText(block.body.content, block, addresses)
         const blocks: MessageBlock[] = [{
           type: "tool_result",
@@ -383,6 +383,21 @@ export class ContextCompiler {
       }
       const value = this.#contentText(block.content, block, addresses)
       return `[${addresses.addressOf(part.block)}]${value === "" ? "" : ` ${value}`}`
+    }).filter((held) => held !== "").join("\n")
+  }
+
+  /** STORE returns names, never an implicit read. A root Tree's finite label
+   * table is nevertheless part of that name: Resolver already admits those
+   * exact bindings, so hiding them would violate the visible-capability law
+   * (§7) and make the model load a value merely to discover what it can name. */
+  #storedText(content: Content, owner: Block, addresses: Resolver): string {
+    return content.map((part) => {
+      if (part.kind !== "block") return this.#partText(part, owner, addresses)
+      const address = addresses.addressOf(part.block)
+      const tree = Tree.of(this.#memory.get(part.block))
+      if (tree === undefined) return `stored ${address}`
+      const entries = this.#treeText(tree.entries, addresses)
+      return `stored ${address}${entries === "" ? "" : `\n${entries}`}`
     }).filter((held) => held !== "").join("\n")
   }
 
