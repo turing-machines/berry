@@ -246,7 +246,9 @@ test("parallel closed calls are a replayable fork and ordered join", () => {
   assert.match(architecture, /appends their final values onto the parent spine in slot order/)
   assert.match(architecture, /replays without a hidden continuation table/)
   assert.match(architecture, /Forked model passes therefore run with that\s+watch disabled/)
-  assert.match(architecture, /may not smuggle a mutable branch table into Processor state/)
+  assert.match(architecture, /closure of the durable head plus Machine's live fork heads/)
+  assert.match(architecture, /observation set is an\s+aperture over Blocks that already stand, never Processor state or continuation\s+authority/)
+  assert.match(architecture, /Removing that aperture cannot alter execution or the eventual join/)
   assert.match(system, /independent outside tools and closed calls together; they run concurrently/)
 })
 

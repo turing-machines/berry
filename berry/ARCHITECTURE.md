@@ -323,9 +323,11 @@ fork has the same finite patience wall.
 The provisional model-event stream is a projection of the standing root turn,
 not a second multi-head register. Forked model passes therefore run with that
 watch disabled: their deltas cannot be interleaved into a fictitious answer.
-The joined committed Blocks are their first observable words. A future live
-multi-branch projection must derive branch identity from recorded fork frames;
-it may not smuggle a mutable branch table into Processor state.
+Their committed Blocks are nevertheless observable before the join through
+the finite closure of the durable head plus Machine's live fork heads. Branch
+identity comes only from the recorded fork frames; the observation set is an
+aperture over Blocks that already stand, never Processor state or continuation
+authority. Removing that aperture cannot alter execution or the eventual join.
 
 A child return appends one result to the caller spine and carries the child's
 final block as a typed value edge. That value is a lawful address operand:
@@ -448,8 +450,10 @@ metadata. HTTP fault bodies never enter Memory.
 
 `Machine` assembles Memory, Model, Tools, Processor, and one mutable
 `RootCell`. The root is only the durable write cursor; it is not memory.
-Every observable notification happens after the root accepts the new
-head. On its standard first start, composition folds `seed/` into a Bundle;
+Every durable-head notification happens after the root accepts the new head.
+A live fork-head movement emits only an activity invalidation after its Block
+stands and never claims the durable root moved. On its standard first start,
+composition folds `seed/` into a Bundle;
 the Bundle itself is optional. When supplied, Machine installs it before
 resolving its sole namespace root. Without one, Machine creates the empty
 Tree as its namespace. Machine commits a tag with typed edges named `system`,
@@ -460,10 +464,14 @@ Later starts restore only the existing root: they neither admit a new Bundle
 nor invent a second tag.
 
 Machine schedules a recorded fork but owns no restorable branch table. While
-branches run, the durable root remains at their common request; after every
-branch has one terminal value, Processor's ordered result spine becomes the
-new root. Tool lifecycle acknowledgements are withheld until that join stands
-and are abandoned together if the common cancellation lease is revoked.
+branches run, the durable root remains at their common request. Machine retains
+only an observational set of the Processors it is already awaiting, publishing
+their current immutable heads as a live read aperture; this set is not used to
+resume, order, settle, or restore work. After every branch has one terminal
+value, Processor's ordered result spine becomes the new root and the aperture
+collapses back to that root. Tool lifecycle acknowledgements are withheld until
+that join stands and are abandoned together if the common cancellation lease
+is revoked.
 
 `tag` is extensional: equal system, namespace, tool table, and model produce
 the same address. The host installation has a separate nominal `machineId`,
@@ -501,11 +509,13 @@ revocation may commit. Cancellation changes no memory by itself.
 ## 13. Server and glass
 
 `BerryServer` is transport over `World`. It never constructs a Block and
-never writes Memory directly. `/trace` folds the graph at the current
-head; `/compile` returns the compiler's own view; `/send` delegates one
-input to World. WebSocket notifications are invalidations that cause clients
-to re-read. Server-sent model events are provisional and are replaced by
-committed output.
+never writes Memory directly. `/trace` folds the graph at the durable head
+plus any live fork heads exposed by Machine; with no fork this is the ordinary
+single-root closure. `/compile` returns the compiler's own view; `/send`
+delegates one input to World. WebSocket notifications are invalidations that
+cause clients to re-read. A fork-head movement is an activity invalidation,
+not a root commit. Server-sent model events are provisional and are replaced
+by committed output.
 
 Mutable projections are never cacheable. `POST /interrupt` is an idempotent
 transition, not an edge-triggered acknowledgement: after revoking the run that
@@ -517,7 +527,9 @@ of the cancellation lease.
 Thus backend context, HTTP feed, and glass share one source of truth:
 
 ```text
-input block → graph closure at head → context projection / feed projection
+input block → Memory
+              ├── closure(durable head) → context projection
+              └── closure(durable head + live fork heads) → feed projection
 ```
 
 A memory invalidation carries the changed head. An activity invalidation

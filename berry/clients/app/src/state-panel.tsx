@@ -8,10 +8,10 @@ import { color, font } from "./theme.ts"
 
 /** The state panel: the machine's register file, folded straight from the
  * memory — status, queue, the registers (head, base, tag, frame), the step's
- * tools, the frame stack. The machine is the only
+ * tools, the frame forest. The machine is the only
  * truth; this panel renders it and edits nothing. Chrome belongs to
  * whoever hosts it (the aux dock, the narrow overlay). The frame rows
- * are the call stack (the debugger's): a tap opens that frame's pane —
+ * are the call forest (the debugger's): a tap opens that frame's pane —
  * the eye's own arrangement, never a record. */
 export const StatePanel = ({
   machine,
@@ -54,8 +54,8 @@ export const StatePanel = ({
         <>
           <Text style={[styles.title, styles.later]}>frames</Text>
           {page.frames.map((row) => {
-            // THE FRAME STACK: the top and every closed call of the lineage — a tap opens the frame's own pane (the debugger's
-            // call stack); the current one holds the machine, a suspended one waits for its child, a returned one is history
+            // THE FRAME FOREST: the top and every observed closed call — a tap opens the frame's own pane. Several fork leaves
+            // may be current; only the register file's own frame has one exact compiler sight at /compile.
             const key = row.frame ?? "base"
             const label = row.system === undefined ? "top" : nameOf(row.system)
             return (
@@ -68,7 +68,7 @@ export const StatePanel = ({
                 >
                   <StateRow name={row.state} value={row.system === undefined ? "top" : nameOf(row.system)} selected={view === key} />
                 </Pressable>
-                {onSight !== undefined && row.state === "current" && (
+                {onSight !== undefined && row.state === "current" && (row.frame === undefined || row.frame === state?.config.frame) && (
                   <Pressable accessibilityLabel="the current frame's sight" onPress={() => onSight(undefined, label)} hitSlop={6} style={styles.sight}>
                     <Ionicons name="eye-outline" size={13} color={color.inkSecondary} />
                   </Pressable>

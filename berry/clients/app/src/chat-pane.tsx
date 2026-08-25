@@ -64,10 +64,6 @@ export const ChatPane = ({
   const document = useMemo(() => (machine.page === undefined ? [] : collapsedFeed(feed, frame, machine.page.frames, machine.page.busy)), [feed, frame, machine.page])
   const items = flat ? feed : document
   const folded = feed.length !== document.length
-  // the current frame: the stack's row that holds the machine — in the folded document a running child spins on its
-  // call card, not at the tail
-  const currentKey = machine.page?.frames.find((held) => held.state === "current")?.frame ?? "base"
-  const liveTail = flat || currentKey === frame
   // THE COMPOSER SPEAKS TO THE MACHINE: the world's words are appended to the chain wherever the head stands — under a
   // child's run the loop takes them into the child's window (the inbox); the document IS the top frame's thread, the
   // words go to the machine all the same
@@ -87,6 +83,15 @@ export const ChatPane = ({
   const selectedFrame = feed.find((held) => held.kind === "card" && held.enter?.key === frame && held.enter.frame !== undefined)
   const selectedFrameAddress = selectedFrame?.kind === "card" ? selectedFrame.enter?.frame : undefined
   const frameRow = machine.page?.frames.find((held) => (held.frame ?? "base") === (selectedFrameAddress ?? frame))
+  // Several fork leaves may be current at once. Each pane therefore reads
+  // its own recorded frame row; picking the first current row made every
+  // sibling look empty until the common join. Forked model streams are
+  // intentionally disabled, so their live tail states only the exact fact
+  // available before the next Block stands: this frame is working.
+  const liveTail = flat || frameRow?.state === "current"
+  const paneActivity = selectedFrameAddress !== undefined && frameRow?.state === "current"
+    ? ({ kind: "pending" } as const)
+    : machine.activity
   const [systemTitle, setSystemTitle] = useState<string>()
   useEffect(() => {
     setSystemTitle(undefined)
@@ -139,7 +144,7 @@ export const ChatPane = ({
           <Text style={styles.viewLabel} numberOfLines={1}>
             {flat
               ? "record · closure order — back to the document"
-              : currentKey !== "base"
+              : machine.page?.frames.some((held) => held.frame !== undefined && held.state === "current") === true
                 ? "document · a frame is running — tap its card to watch it live; show the record"
                 : "document · frames folded — show the record"}
           </Text>
@@ -205,21 +210,21 @@ export const ChatPane = ({
               for the model, thinking, answering, calling a tool (the call
               forming after the words), running the trap's tools, a carrier
               fault and its retry */}
-          {liveTail && machine.activity.kind === "answer" ? (
+          {liveTail && paneActivity.kind === "answer" ? (
             <FeedRow
-              item={{ kind: "bubble", id: "activity", context: frame, side: "assistant", segments: [{ kind: "text", text: machine.activity.text }], pending: true }}
+              item={{ kind: "bubble", id: "activity", context: frame, side: "assistant", segments: [{ kind: "text", text: paneActivity.text }], pending: true }}
               blob={machine.api.payloadUrl}
               descriptors={machine.descriptors}
               onOpen={open}
             />
           ) : null}
-          {liveTail && activityLabel(machine.activity, machine.currentModel) !== undefined ? (
+          {liveTail && activityLabel(paneActivity, machine.currentModel) !== undefined ? (
             <FeedRow
               item={{
                 kind: "chip",
                 id: "activity",
                 context: frame,
-                label: activityLabel(machine.activity, machine.currentModel) as string,
+                label: activityLabel(paneActivity, machine.currentModel) as string,
                 busy: true,
               }}
               blob={machine.api.payloadUrl}

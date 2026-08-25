@@ -152,12 +152,16 @@ test("fork slots keep distinct inputs and fold each recorded branch behind only 
     provenance: "processor",
     body: { kind: "result", call: "fork-request", at, content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], tag: "g" },
   })
+  const firstFrame = frame("frame-0", 0, "first brief")
+  const secondFrame = frame("frame-1", 1, "second brief")
+  const firstAnswer = child("answer-0", "frame-0", "first answer")
+  const secondAnswer = child("answer-1", "frame-1", "second answer")
   const trace = [
     request,
-    frame("frame-0", 0, "first brief"),
-    child("answer-0", "frame-0", "first answer"),
-    frame("frame-1", 1, "second brief"),
-    child("answer-1", "frame-1", "second answer"),
+    firstFrame,
+    firstAnswer,
+    secondFrame,
+    secondAnswer,
     result("result-0", 0, "answer-0"),
     result("result-1", 1, "answer-1"),
   ]
@@ -179,6 +183,22 @@ test("fork slots keep distinct inputs and fold each recorded branch behind only 
     [{ kind: "text", text: "second brief" }],
     [{ kind: "text", text: "second answer" }],
   ])
+
+  const live = pageOf(
+    [request, firstFrame, firstAnswer, secondFrame],
+    [],
+    [{ state: "suspended" }, { frame: "frame-0", system, state: "returned" }, { frame: "frame-1", system, state: "current" }],
+    true,
+  )
+  const liveFeed = buildFeed(live)
+  const liveTop = collapsedFeed(liveFeed, "base", live.frames, live.busy)
+  const liveHandles = liveTop.filter((held) => held.kind === "chip")
+  assert.deepEqual(liveHandles.map((held) => held.kind === "chip" ? [held.label, held.busy ?? false] : []), [
+    [`call #${system.slice(7, 19)} · 1 record · returned`, false],
+    [`call #${system.slice(7, 19)} · 0 records · current`, true],
+  ])
+  assert.deepEqual(collapsedFeed(liveFeed, "fork-request#0", live.frames, live.busy).map((held) => held.kind), ["bubble", "bubble"])
+  assert.deepEqual(collapsedFeed(liveFeed, "fork-request#1", live.frames, live.busy).map((held) => held.kind), ["bubble"])
 })
 
 test("the glass renders committed words verbatim and never extracts an address envelope from content", () => {

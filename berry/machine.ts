@@ -14,6 +14,23 @@ import type { Tools } from "./world/tool.ts"
 type Settlement = Readonly<{ commit(): void; abandon(): void }>
 type Answer = Settlement & Readonly<{ content: Content }>
 
+export type MachineFrameState = Readonly<{
+  frame: Address
+  state: "current" | "suspended" | "returned"
+}>
+
+export type MachineProjection = Readonly<{
+  heads: readonly Address[]
+  frames: readonly MachineFrameState[]
+}>
+
+type FrameObservation = {
+  frame: Address
+  processor: Processor
+  state: MachineFrameState["state"]
+  value?: Address
+}
+
 export interface RootCell {
   read(): Address | undefined
   write(address: Address): void
@@ -60,6 +77,8 @@ export class Machine {
   readonly #log: LogPort | undefined
   readonly #limits: MachineOptions["limits"]
   readonly #listeners = new Set<(head: Address) => void>()
+  readonly #projectionListeners = new Set<() => void>()
+  readonly #frames = new Map<string, FrameObservation>()
   #processor: Processor | undefined
 
   constructor(options: MachineOptions) {
@@ -118,6 +137,43 @@ export class Machine {
   subscribe(listener: (head: Address) => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
+  }
+
+  /** Live fork roots widen an observer's aperture only. They are neither
+   * Processor state nor durable continuation authority (§10–11, §13). */
+  projection(): MachineProjection {
+    const heads: Address[] = [this.#runningProcessor().snapshot()]
+    const states = new Map<string, MachineFrameState["state"]>()
+    const rank = (state: MachineFrameState["state"]): number => state === "current" ? 3 : state === "suspended" ? 2 : 1
+    const admit = (frame: Address, state: MachineFrameState["state"]): void => {
+      const prior = states.get(frame.value)
+      if (prior === undefined || rank(state) > rank(prior)) states.set(frame.value, state)
+    }
+    for (const observation of this.#frames.values()) {
+      const head = observation.value ?? observation.processor.snapshot()
+      if (!heads.some((held) => held.equals(head))) heads.push(head)
+      if (observation.state === "returned") {
+        admit(observation.frame, "returned")
+        continue
+      }
+      let cursor = observation.processor.registers.frame
+      let leaf = true
+      while (cursor !== undefined) {
+        admit(cursor, observation.state === "current" && leaf ? "current" : "suspended")
+        const block = this.memory.get(cursor)
+        cursor = block?.body.kind === "output" ? block.body.frame : undefined
+        leaf = false
+      }
+    }
+    return {
+      heads: Object.freeze(heads),
+      frames: Object.freeze([...states].map(([frame, state]) => ({ frame: Address.parse(frame), state }))),
+    }
+  }
+
+  subscribeProjection(listener: () => void): () => void {
+    this.#projectionListeners.add(listener)
+    return () => this.#projectionListeners.delete(listener)
   }
 
   context(): Context {
@@ -223,6 +279,9 @@ export class Machine {
 
   async #frame(parent: Processor, request: ToolRequest, maxSteps: number, signal?: AbortSignal, run?: number): Promise<Answer> {
     const { processor, frame } = parent.fork(request)
+    const observation: FrameObservation = { frame, processor, state: "current" }
+    this.#frames.set(frame.value, observation)
+    this.#publishProjection()
     const settlements: Settlement[] = []
     let settled = false
     const answer = (value: Address): Answer => ({
@@ -231,43 +290,62 @@ export class Machine {
         if (settled) return
         settled = true
         for (const held of settlements) held.commit()
+        this.#frames.delete(frame.value)
+        this.#publishProjection()
       },
       abandon: () => {
         if (settled) return
         settled = true
         for (const held of settlements) held.abandon()
+        this.#frames.delete(frame.value)
+        this.#publishProjection()
       },
     })
+    const returned = (value: Address): Answer => {
+      observation.state = "returned"
+      observation.value = value
+      this.#publishProjection()
+      return answer(value)
+    }
     this.#log?.info("frame_started", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
     try {
       for (let steps = 0; steps < maxSteps; steps += 1) {
-        const returned = processor.returned(frame)
-        if (returned !== undefined) {
-          this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: returned.value, steps, ...(run === undefined ? {} : { run }) })
-          return answer(returned)
+        const standing = processor.returned(frame)
+        if (standing !== undefined) {
+          this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: standing.value, steps, ...(run === undefined ? {} : { run }) })
+          return returned(standing)
         }
         let result: StepResult
         try {
           result = await processor.step(signal)
+          this.#publishProjection()
         } catch (error) {
           if (signal?.aborted === true) throw error
           processor.trap(error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
           const terminal = processor.snapshot()
           this.#log?.fault("frame_trapped", { output: request.output.value, at: request.at, frame: frame.value, value: terminal.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
-          return answer(terminal)
+          return returned(terminal)
         }
-        if (result.requests !== undefined) settlements.push(await this.#settle(processor, result.requests, maxSteps, signal, run, steps + 1))
+        if (result.requests !== undefined) {
+          observation.state = result.requests.some((held) => held.tool === "call") ? "suspended" : "current"
+          this.#publishProjection()
+          settlements.push(await this.#settle(processor, result.requests, maxSteps, signal, run, steps + 1))
+          observation.state = "current"
+          this.#publishProjection()
+        }
         const delivered = processor.returned(frame)
         if (delivered !== undefined) {
           this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: delivered.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
-          return answer(delivered)
+          return returned(delivered)
         }
       }
       const terminal = processor.exhaust(maxSteps)
       this.#log?.warn("frame_exhausted", { output: request.output.value, at: request.at, frame: frame.value, value: terminal.value, maxSteps, ...(run === undefined ? {} : { run }) })
-      return answer(terminal)
+      return returned(terminal)
     } catch (error) {
       for (const held of settlements) held.abandon()
+      this.#frames.delete(frame.value)
+      this.#publishProjection()
       if (signal?.aborted === true) this.#log?.info("frame_interrupted", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
       else this.#log?.fault("frame_failed", { output: request.output.value, at: request.at, frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
       throw error
@@ -305,6 +383,16 @@ export class Machine {
         listener(head)
       } catch {
         /* observers do not participate in commit */
+      }
+    }
+  }
+
+  #publishProjection(): void {
+    for (const listener of this.#projectionListeners) {
+      try {
+        listener()
+      } catch {
+        /* observers do not participate in scheduling */
       }
     }
   }

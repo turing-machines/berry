@@ -35,6 +35,40 @@ class GatedModel implements Model {
   }
 }
 
+class LiveForkModel implements Model {
+  readonly entered: Promise<void>
+  readonly #releases = new Map<string, (completion: Completion) => void>()
+  #enter: (() => void) | undefined
+  #rootPasses = 0
+
+  constructor() {
+    this.entered = new Promise((resolve) => { this.#enter = resolve })
+  }
+
+  complete(context: Context): Promise<Completion> {
+    if (!context.system.text.includes("child system")) {
+      this.#rootPasses += 1
+      return Promise.resolve(this.#rootPasses === 1
+        ? ScriptedModel.bundle(
+            { tool: "call", args: { system: "child.md", base: "head", input: "first branch" } },
+            { tool: "call", args: { system: "child.md", base: "head", input: "second branch" } },
+          )
+        : ScriptedModel.say("joined"))
+    }
+    const rendered = JSON.stringify(context.messages)
+    const name = rendered.includes("first branch") ? "first" : rendered.includes("second branch") ? "second" : undefined
+    assert.ok(name !== undefined)
+    return new Promise((resolve) => {
+      this.#releases.set(name, resolve)
+      if (this.#releases.size === 2) this.#enter?.()
+    })
+  }
+
+  release(name: "first" | "second"): void {
+    this.#releases.get(name)?.(ScriptedModel.say(`${name} answer`))
+  }
+}
+
 class Lines implements LogSink {
   readonly values: string[] = []
   write(line: string): void { this.values.push(line) }
@@ -133,6 +167,74 @@ test("Server renders the committed input and output from the same lineage", asyn
   assert.equal(bundle.ok, true)
   assert.equal(bundle.headers.get("content-type"), BUNDLE_TYPE)
   assert.ok((await bundle.arrayBuffer()).byteLength > 0)
+})
+
+test("trace projects every live fork head before the common join", { timeout: 2_000 }, async (t) => {
+  const model = new LiveForkModel()
+  const memory = Memory.volatile()
+  const fixture = NamespaceFixture.create(Memory.volatile(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  machine.start(fixture.bundle())
+  const world = new World(machine, { identity: "server-fork" })
+  const server = new BerryServer({ world })
+  await server.listen(0)
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const base = `http://127.0.0.1:${address.port}`
+
+  world.send([{ kind: "text", text: "fork now" }])
+  await model.entered
+  const initial = await json(await fetch(`${base}/trace`)) as TracePage
+  assert.equal(initial.busy, true)
+  assert.equal(initial.frames[0]?.state, "suspended")
+  assert.equal(initial.frames.filter((frame) => frame.frame !== undefined && frame.state === "current").length, 2)
+  const forkFrames = initial.trace.filter((block) => block.provenance === "processor" && block.body.kind === "output" && JSON.stringify(block.body.completion.content).includes('"fork"'))
+  assert.equal(forkFrames.length, 2)
+
+  const socket = new WebSocket(`ws://127.0.0.1:${address.port}/events`)
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve)
+    socket.once("error", reject)
+  })
+  t.after(() => socket.close())
+  const advanced = new Promise<Notification>((resolve) => {
+    const receive = (data: WebSocket.RawData): void => {
+      const notification = JSON.parse(String(data)) as Notification
+      if (notification.kind !== "activity") return
+      socket.off("message", receive)
+      resolve(notification)
+    }
+    socket.on("message", receive)
+  })
+  model.release("first")
+  assert.deepEqual(await advanced, { kind: "activity" })
+
+  let partial = initial
+  for (let at = 0; at < 100 && !JSON.stringify(partial.trace).includes("first answer"); at += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    partial = await json(await fetch(`${base}/trace`)) as TracePage
+  }
+  assert.match(JSON.stringify(partial.trace), /first answer/)
+  assert.doesNotMatch(JSON.stringify(partial.trace), /second answer/)
+  const firstFrame = forkFrames.find((block) => JSON.stringify(block.body).includes('"at":0'))
+  const secondFrame = forkFrames.find((block) => JSON.stringify(block.body).includes('"at":1'))
+  assert.ok(firstFrame !== undefined && secondFrame !== undefined)
+  assert.equal(partial.frames.find((frame) => frame.frame === firstFrame.id)?.state, "returned")
+  assert.equal(partial.frames.find((frame) => frame.frame === secondFrame.id)?.state, "current")
+  assert.equal(partial.trace.some((block) => block.body.kind === "result" && block.body.call === firstFrame.id), false)
+
+  model.release("second")
+  let settled = partial
+  for (let at = 0; at < 100 && settled.busy; at += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    settled = await json(await fetch(`${base}/trace`)) as TracePage
+  }
+  assert.equal(settled.busy, false)
+  assert.match(JSON.stringify(settled.trace), /first answer/)
+  assert.match(JSON.stringify(settled.trace), /second answer/)
+  assert.equal(settled.frames.find((frame) => frame.frame === firstFrame.id)?.state, "returned")
+  assert.equal(settled.frames.find((frame) => frame.frame === secondFrame.id)?.state, "returned")
 })
 
 test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1_000 }, async (t) => {

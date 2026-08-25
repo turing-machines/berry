@@ -160,7 +160,8 @@ export class BerryServer {
 
   #trace(): TracePage {
     const registers = this.#world.registers
-    const blocks = this.#world.lineage()
+    const projection = this.#world.projection()
+    const blocks = this.#world.lineage(projection.heads)
     const trace = blocks.map((block) => this.#block(block))
     const descriptors = new Map<string, WireBlock>()
     for (const block of blocks) {
@@ -175,17 +176,30 @@ export class BerryServer {
       const block = blocks[at]
       if (block?.body.kind === "input") queue.unshift(block.address.value)
     }
+    const answered = new Set<string>()
     const returned = new Set(blocks.flatMap((block) => {
       if (block.body.kind !== "result") return []
       const record = block.body.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value))
-      return record?.kind === "json" && this.#json.isRecord(record.value) && record.value["ok"] === true ? [block.body.call.value] : []
+      if (record?.kind !== "json" || !this.#json.isRecord(record.value) || record.value["ok"] !== true) return []
+      answered.add(`${block.body.call.value}#${block.body.at ?? 0}`)
+      return [block.body.call.value]
     }))
+    for (const block of blocks) {
+      if (block.body.kind !== "output") continue
+      const marker = block.body.completion.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value) && this.#json.isRecord(part.value["fork"]))
+      const fork = marker?.kind === "json" && this.#json.isRecord(marker.value) ? marker.value["fork"] : undefined
+      if (!this.#json.isRecord(fork)) continue
+      const call = fork["call"]
+      const at = fork["at"]
+      if (typeof call === "string" && Number.isSafeInteger(at) && answered.has(`${call}#${at as number}`)) returned.add(block.address.value)
+    }
     const tag = this.#world.read(registers.tag)
     const systemPart = tag?.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value))
     const system = systemPart?.kind === "json" && this.#json.isRecord(systemPart.value) && typeof systemPart.value["system"] === "string"
       ? systemPart.value["system"]
       : undefined
-    const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: registers.frame === undefined ? "current" : "suspended" }]
+    const observed = new Map(projection.frames.map((held) => [held.frame.value, held.state] as const))
+    const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: registers.frame === undefined && observed.size === 0 ? "current" : "suspended" }]
     const active = new Set<string>()
     let cursor = registers.frame
     while (cursor !== undefined) {
@@ -198,13 +212,13 @@ export class BerryServer {
       const calls = new CompletionView(block.body.completion).calls
       const call = calls.length === 1 && calls[0]?.tool === "call" ? calls[0] : undefined
       if (call === undefined) continue // a bundle request is the fork point; its one-call children are the frames
-      const state = registers.frame?.equals(block.address) === true
+      const state = observed.get(block.address.value) ?? (registers.frame?.equals(block.address) === true
         ? "current"
         : active.has(block.address.value)
           ? "suspended"
           : returned.has(block.address.value)
             ? "returned"
-            : undefined
+            : undefined)
       if (state === undefined) continue
       const system = this.#json.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
       frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })

@@ -5,7 +5,7 @@ import { Bundle } from "../memory/bundle.ts"
 import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context, Registers } from "../processor/compile.ts"
-import type { Machine } from "../machine.ts"
+import type { Machine, MachineProjection } from "../machine.ts"
 import type { LogPort } from "../machine.ts"
 import type { ComputerSessions, SessionNotice } from "./process.ts"
 
@@ -93,7 +93,15 @@ export class World {
 
   subscribeActivity(listener: () => void): () => void {
     this.#activity.add(listener)
-    return () => this.#activity.delete(listener)
+    const releaseProjection = this.#machine.subscribeProjection(listener)
+    return () => {
+      this.#activity.delete(listener)
+      releaseProjection()
+    }
+  }
+
+  projection(): MachineProjection {
+    return this.#machine.projection()
   }
 
   input(content: Content, provenance: Provenance = "world"): Address {
@@ -200,8 +208,10 @@ export class World {
       .filter((entry): entry is Block => entry instanceof Block)
   }
 
-  lineage(): readonly Block[] {
-    return this.closure(this.registers.head).filter((block) => block.body.kind === "input" || block.body.kind === "output" || block.body.kind === "result")
+  lineage(roots: readonly Address[] = [this.registers.head]): readonly Block[] {
+    return new Graph(this.memory).closure(roots).entries
+      .filter((entry): entry is Block => entry instanceof Block)
+      .filter((block) => block.body.kind === "input" || block.body.kind === "output" || block.body.kind === "result")
   }
 
   payload(descriptor: Address): Payload {

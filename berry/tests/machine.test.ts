@@ -380,6 +380,8 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
   const run = await machine.run(2)
 
   assert.equal(run.halted, true)
+  assert.equal(machine.projection().heads.length, 1)
+  assert.deepEqual(machine.projection().frames, [])
   assert.deepEqual([...model.arrivals].sort(), ["one", "three", "two"])
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   const request = closure.find((block) => block.body.kind === "output" && block.body.completion.calls?.length === 3)
@@ -605,6 +607,8 @@ test("an explicit interrupt revokes every parallel call branch and no late join 
   assert.ok(model.signals.every((signal) => signal === model.signals[0] && signal.aborted))
   assert.equal(world.registers.head.equals(tip), true)
   assert.equal(world.lineage().some((block) => block.body.kind === "result" && block.body.call.equals(tip)), false)
+  assert.equal(machine.projection().heads.length, 1)
+  assert.deepEqual(machine.projection().frames, [])
 })
 
 test("a model refusal becomes one durable trap before World goes idle", async () => {

@@ -64,13 +64,13 @@ export type StateView = Readonly<{
   config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; model?: string; tools?: readonly string[] }>
 }>
 
-/** One row of THE FRAME STACK as the operator sees it:
+/** One row of THE FRAME FOREST as the operator sees it:
  * the top (the register file's own chain — no `frame`), and every closed
  * call the lineage holds: `frame` is the call record (the child's head,
  * base and frame register), `system` the address of its system block,
- * `state` where it stands — `current` holds the machine (the head's own
- * frame), `suspended` waits for a child's return (an ancestor of the
- * current frame), `returned` has its resume on its caller's chain.
+ * `state` where it stands — every concurrently running fork leaf may be
+ * `current`; `suspended` waits for a descendant's return, and `returned`
+ * has produced its value for the caller's join.
  * Folded from memory with the page, a derivation, never a report. */
 export type FrameRow = Readonly<{
   /** the call record — absent for the top frame */
@@ -89,10 +89,10 @@ export type TracePage = Readonly<{
   status: "open" | "closed"
   /** The chain's tip; absent until the first output starts the chain. */
   tip?: string
-  /** THE LINEAGE: every trace-bearing record the computation wrote,
-   * oldest first — the spine, and where a resume pairs a closed call, the
-   * child's own chain spliced between the call record and the resume (the
-   * debugger's full trace; each output carries its `frame`). Stored data
+  /** THE OBSERVED TRACE: trace-bearing records in parent-before-child order
+   * from the durable head plus every live fork head. Before join, sibling
+   * branches are separate roots over their common request; after join the
+   * durable result spine alone reaches the same child values. Stored data
    * stays off the page — load one entry by address through GET /memory. */
   trace: readonly WireBlock[]
   /** Addresses of inputs delivered but not yet drawn into the trace. */
@@ -100,9 +100,9 @@ export type TracePage = Readonly<{
   /** Activity derived from committed memory and the current world request. */
   busy: boolean
   state: StateView
-  /** THE FRAME STACK: the top and every closed call the lineage holds,
-   * folded at the same moment as the rest of the page, so the stack, the
-   * registers and the trace are one coherent frame at one tip. */
+  /** THE FRAME FOREST: the top and every closed call the observed trace
+   * holds, folded at the same moment as the page. Parallel fork leaves may
+   * all be current while `tip` remains the durable parent request. */
   frames: readonly FrameRow[]
   /** The translation table read backwards — addr2line for the eye: the
    * name of every address a binding or a walked manifest names. A client
