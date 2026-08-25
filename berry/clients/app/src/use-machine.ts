@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { Notification, TracePage, WireStreamEvent, WireBlock } from "../../../server/wire.ts"
 import type { Activity, Transient } from "./activity.ts"
 import { activityOf, transientOf } from "./activity.ts"
@@ -42,16 +42,22 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   const [live, setLive] = useState(false)
   const [page, setPage] = useState<TracePage>()
   const [diagnostic, setDiagnostic] = useState<string>()
+  // A command receipt is newer than every projection read already in flight.
+  // This is an acceptance fence, not another account of machine state (§13).
+  const projection = useRef(0)
 
   const refresh = useMemo(
     () =>
       new RefreshPump(async () => {
-        setPage(await api.trace())
+        const revision = projection.current
+        const read = await api.trace()
+        if (revision === projection.current) setPage(read)
       }),
     [api],
   )
 
   useEffect(() => {
+    projection.current += 1
     setPage(undefined)
     setDiagnostic(undefined)
     refresh.wake()
@@ -157,11 +163,15 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     },
     interrupt: async () => {
       try {
-        await api.interrupt()
+        const receipt = await api.interrupt()
+        projection.current += 1
+        setPage(receipt)
       } catch (error) {
-        if (!(error instanceof FaultError && error.fault.code === "nothing_to_interrupt")) diagnose(error)
+        diagnose(error)
       } finally {
         setTransient(undefined)
+        // The receipt is sufficient. This trailing read heals a response lost
+        // after the server performed the transition (§13).
         refresh.wake()
       }
     },

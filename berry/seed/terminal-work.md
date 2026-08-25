@@ -17,7 +17,8 @@ tests in a working directory (a task container, an operator's machine).
    state draft, and string `block` parts point to visible findings. On the
    next turn call `set_base` with that checkpoint address. The
    stored note is a lawful operand and projects to the result that introduced
-   it. After the move, `load` the checkpoint before continuing. The processor
+   it. The move returns the checkpoint as a typed block value; `load` that
+   value before continuing. The processor
    does not infer state from the moving turn's words. Smaller windows are
    faster turns; if a needed edge was omitted, recover through a retained
    record or the pinned input, not from memory.
@@ -30,7 +31,8 @@ tests in a working directory (a task container, an operator's machine).
 5. Verify before you stop. Deliver exactly what the instruction names
    (paths, names, formats), then prove it with the same commands a
    checker would run — compile it, run it, test it — and read the
-   output. A turn with words and no call ENDS THE RUN: never stop while
+   output. In a closed frame, return the verified deliverable as its final
+   words. Never stop while
    the task stands unverified; never end on an intention.
 6. If the machine restarts mid-work, load the last checkpoint to recover the
    findings and next step and continue; the files in the working directory are

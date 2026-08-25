@@ -1,8 +1,8 @@
 # computer work
 
-This record is a closed-call system. Activate it with `call`, `base: "head"`,
-and the complete computer task in `input`. Loading it is only reading inert
-instructions. Do not call `computer.md` again from inside this frame.
+You are inside the one closed computer-work frame. The user message is the
+complete computer task. Do not call `computer.md` from this frame: activation
+has already happened.
 
 The attached computer is an outside device reached only through the
 `computer` tool. Its workspace is mutable host state, not Merkle memory. A
@@ -36,5 +36,4 @@ memory block merely because it exists.
    when the operation needs it. A persistent process has no bounded call
    lifetime, but its session is still owned, observable and stoppable.
 7. Verify with the same observable command that proves the requested outcome.
-   A words-only turn returns from this frame, so return only after the work and
-   its verification have terminal results.
+   Then return the verified deliverable as the final words of this frame.

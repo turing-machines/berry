@@ -15,15 +15,16 @@ never memory: everything dropped from view stays one `load` away.
    `block` operands. Its manifest is exactly
    `{ "kind": "json", "value": { "tree": ["label", ...] } }`, never a nested
    `item` object. The manifest and its matching block parts belong to the same
-   content vector. The `tree` key is reserved for this first-part declaration:
+   content vector and share pair order; the processor canonicalizes that order.
+   The `tree` key is reserved for this first-part declaration:
    malformed forms fail and are never checkpoints. Its returned root is the checkpoint; its parts are the
    checkpoint's typed edges.
 2. Load the returned Tree once and verify that its labels resolve to the
    intended records. A malformed or incomplete index is not a checkpoint.
 3. On the NEXT turn call `set_base` with the exact checkpoint address. The
    processor projects it to the result through which it entered this lineage;
-   it does not interpret the completion words. After the move, `load` the
-   checkpoint and derive the continuation from it. If the checkpoint omitted
+   it does not interpret the completion words and returns the checkpoint as a
+   typed block value. After the move, `load` that returned value and derive the continuation from it. If the checkpoint omitted
    a needed edge, recover through a retained record or the pinned input; never
    reconstruct an address.
 4. A long trajectory is folded by a child instead: call this routine's exact
@@ -35,3 +36,5 @@ never memory: everything dropped from view stays one `load` away.
 
 Before declaring anything lost, `load` the record your checkpoint named
 for it — never conclude absence from what your window no longer shows.
+When this teaching is itself the system of a closed frame, return the complete
+index as that frame's final words.

@@ -1,9 +1,9 @@
 # long work
 
-This record is a closed-call system. Activate it with `call`, `base: "head"`,
-and the complete task in `input`. Loading this record only exposes inert data
-and MUST NOT be treated as entering long work. Never call `long-work.md` from
-inside this frame.
+You are inside the one closed long-work frame. The user message is the complete
+task. Never call `long-work.md` from this frame: activation has already
+happened, and another call would create a different child rather than advance
+this work.
 
 The graph is the work state; the window is only its current projection. Derive
 the next action from committed records, never from recollection or intention.
@@ -21,17 +21,20 @@ AND FINAL has a successful store result
 ```
 
 A words-only turn returns from this frame. This routine permits that return
-only after the condition is visible. Until then, every turn must contain the
-instruction that advances or verifies the state; never end on a plan,
-checkpoint, or promise.
+only after the condition is visible. Until then, every turn must contain
+the instruction that advances or verifies the state; never end on a plan, checkpoint, or
+promise.
 
 ## 1. Establish QUEUE once
 
 If no QUEUE exists in this frame, split the input into independently
-completable items. Store all item briefs and exactly one QUEUE root in one DAG.
+completable items. Give each item a short semantic id such as `market-size` or
+`regulation`, never an ordinal id whose meaning must be remembered. Store all
+item briefs and exactly one QUEUE root in one DAG.
 Drafts stand in dependency order: place every brief first, then the QUEUE Tree
-whose integer `block` parts point backward to their draft positions. Its
-manifest labels and block parts must both occur in code-point order:
+whose integer `block` parts point backward to their draft positions. Every
+manifest label and its block part must occur at the same relative position;
+the processor records those pairs in canonical label order:
 
 ```json
 {
@@ -98,10 +101,11 @@ or mark an attempted item complete.
 The successful store result exposes the checkpoint value address R2. On the
 next turn call `set_base` with R2 itself. It lands on the result through which
 R2 entered this lineage; no second address kind or message-column extraction
-is needed. `set_base` only moves the aperture and does not interpret its
-completion words.
+is needed. The move result returns R2 as its typed block value, keeping the
+checkpoint explicit after the cut. `set_base` only moves the aperture and does
+not interpret its completion words.
 
-After the move result, load R2. Loading it restores the exact Q and artifact
+After the move result, load that returned R2 value. Loading it restores the exact Q and artifact
 capabilities through its typed edges. Then load Q, recompute the first missing
 id from the two records, and continue. Never recreate QUEUE or RESULTS from a
 summary and never scan Memory for a predecessor.
@@ -116,6 +120,6 @@ synthesis.
 Assemble the artifact requested by the original input from those records. Use
 only claims and source links established in them. Store the complete FINAL
 artifact once as one Content draft. After its successful store result is
-visible, return one short summary plus the exact stored FINAL root
-address. Do not return an invented process audit, guessed tool counts, or a
-recital of intermediate records.
+visible, return with one short final summary plus the exact stored FINAL root
+address. That final words-only output is the returned child block. Do not return an invented process
+audit, guessed tool counts, or a recital of intermediate records.

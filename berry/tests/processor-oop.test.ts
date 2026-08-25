@@ -93,6 +93,18 @@ test("a namespace label is resolved once and the committed instruction keeps onl
   assert.match(restored.context().system.text, /child doctrine/)
 })
 
+test("a zipped record names its own lawful continuation operand", () => {
+  const { memory, genesis } = boot()
+  const input = memory.append(BlockDraft.input(text("evidence ".repeat(20)), genesis, genesis))
+  const processor = new Processor({ memory, model: new TableModel(() => halt()), head: input, limits: { zipper: 40 } })
+
+  const message = processor.context().messages.find((held) => held.address.equals(input))
+  const projected = message?.blocks.find((held) => held.type === "text")
+
+  assert.ok(projected?.type === "text")
+  assert.match(projected.text, /full record: load #[0-9a-f]{12,64} with offset 0/)
+})
+
 test("STORE writes canonical Content, resolves block labels, and can form a Tree", async () => {
   const { memory, childSystem, input } = boot()
   const model = new TableModel(() => instruction("store", storeContent([
@@ -149,6 +161,48 @@ test("STORE evaluates one ordered finite DAG and returns only its roots", async 
   assert.match(JSON.stringify(call?.args), /"block":0,"kind":"block"/)
   assert.doesNotMatch(JSON.stringify(call?.args), /"block":"[01]"/)
   assert.equal(request?.parents.some((parent) => roots[0]?.kind === "block" && parent.equals(roots[0].block)), false)
+})
+
+test("STORE canonicalizes unordered Tree pairs without asking the model to sort representation", async () => {
+  const { memory, input } = boot()
+  const briefs = ["market-state", "key-players", "use-cases", "trends", "forecast"]
+  const labels = ["market-state", "key-players", "use-cases", "trends", "forecast"]
+  const model = new TableModel(() => instruction("store", {
+    blocks: [
+      ...briefs.map((brief) => ({ content: [{ kind: "text", text: brief }] })),
+      { content: [
+        { kind: "json", value: { tree: labels } },
+        ...labels.map((_label, block) => ({ kind: "block", block })),
+      ] },
+    ],
+  }))
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.read(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  const root = result.body.content.find((part) => part.kind === "block")
+  assert.ok(root?.kind === "block")
+  const tree = Tree.from(memory.read(root.block) as NonNullable<ReturnType<typeof memory.read>>)
+  assert.deepEqual(tree.entries.map((entry) => entry.label), ["forecast", "key-players", "market-state", "trends", "use-cases"])
+  for (const label of labels) {
+    const address = tree.get(label)
+    assert.ok(address)
+    assert.deepEqual(memory.read(address)?.content, text(label))
+  }
+  const request = memory.read(result.body.call)
+  const args = request?.body.kind === "output" ? request.body.completion.call?.args as Readonly<{ blocks?: readonly Json[] }> | undefined : undefined
+  assert.deepEqual(args?.blocks?.[5], {
+    content: [
+      { kind: "json", value: { tree: ["forecast", "key-players", "market-state", "trends", "use-cases"] } },
+      { kind: "block", block: 4 },
+      { kind: "block", block: 1 },
+      { kind: "block", block: 0 },
+      { kind: "block", block: 3 },
+      { kind: "block", block: 2 },
+    ],
+  })
 })
 
 test("STORE resolves a visible numeric label before considering a quoted local index", async () => {
@@ -517,6 +571,11 @@ test("SET_BASE is restored from its result record without hidden state", async (
   const result = memory.read(processor.snapshot())
   const request = result?.body.kind === "result" ? memory.read(result.body.call) : undefined
   assert.equal(request?.parents.some((parent) => parent.equals(input)), true)
+  assert.deepEqual(result?.body.kind === "result" ? result.body.content : undefined, [
+    { kind: "json", value: { ok: true } },
+    { kind: "block", block: input },
+  ])
+  assert.equal(result?.parents.some((parent) => parent.equals(input)), true)
   const restored = new Processor({ memory, model, head: processor.snapshot() })
   assert.equal(restored.registers.base.equals(input), true)
   assert.equal(restored.registers.head.equals(processor.registers.head), true)
@@ -632,12 +691,13 @@ test("LOAD reads an ordered vector in one result", async () => {
   ])
 })
 
-test("LOAD keeps ranges scalar and rejects the removed reads envelope and mixed cardinalities", async () => {
+test("LOAD derives point semantics from cardinality and rejects modifiers only on plural vectors", async () => {
   const { memory, genesis, input } = boot()
   const word = (address: typeof genesis): string => `#${address.digest.slice(0, 12)}`
   const model = new TableModel((_context, at) => {
     if (at === 0) return instruction("load", { reads: [{ from: word(input) }] })
     if (at === 1) return instruction("load", { from: [word(input)], to: word(input) })
+    if (at === 2) return instruction("load", { from: [word(genesis), word(input)], offset: 0 })
     return instruction("load", { from: word(genesis), to: word(input) })
   })
   const processor = new Processor({ memory, model, head: input })
@@ -648,9 +708,21 @@ test("LOAD keeps ranges scalar and rejects the removed reads envelope and mixed 
   assert.match(JSON.stringify(obsoleteFault), /load has an unknown argument/)
 
   await processor.step()
-  const mixed = memory.read(processor.snapshot())
-  const mixedFault = mixed?.body.kind === "result" ? mixed.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(mixedFault), /load vector cannot have to or offset/)
+  const singleton = memory.read(processor.snapshot())
+  assert.deepEqual(singleton?.body.kind === "result" ? singleton.body.content : undefined, [
+    { kind: "json", value: { ok: true, at: 0 } },
+    { kind: "block", block: input },
+  ])
+  const singletonRequest = singleton?.body.kind === "result" ? memory.read(singleton.body.call) : undefined
+  assert.deepEqual(singletonRequest?.body.kind === "output" ? singletonRequest.body.completion.call?.args : undefined, {
+    from: word(input),
+    to: word(input),
+  })
+
+  await processor.step()
+  const plural = memory.read(processor.snapshot())
+  const pluralFault = plural?.body.kind === "result" ? plural.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(pluralFault), /load modifiers require point cardinality/)
 
   await processor.step()
   const range = memory.read(processor.snapshot())

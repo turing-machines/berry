@@ -142,7 +142,10 @@ reachable by a shown address. The latest top-level operator input is pinned
 as the argument across a cut. When a result expands a loaded block, that
 block's direct typed references enter the same finite address table; visible
 words and usable capabilities therefore cannot disagree. Compilation is pure
-and executes nothing.
+and executes nothing. When one record's projection is zipped, the suffix names
+that record's exact visible address and the scalar `load` form that reads its
+canonical body from offset zero; a URL or other datum inside the record never
+becomes a substitute address.
 
 ## 8. Processor cycle
 
@@ -166,15 +169,18 @@ The four language instructions are `load`, `store`, `set_base`, and
 `call`. They are firmware data in `processor/compile.ts`.
 
 - `load` accepts one visible address or an ordered non-empty address vector as
-  `from`. A point read is canonically recorded as a vector, including a vector
-  of length one. Scalar `from` with `to` reads one forward lineage stretch;
-  scalar `from` with `offset` reads one text-payload slice. `to` and `offset`
-  are exclusive, and neither may accompany a vector
+  `from`. Cardinality, not syntax, determines the operation: a scalar and a
+  one-element vector are the same point. A bare point is canonically recorded
+  as a vector; with `to` or `offset` it is recorded as a scalar. `to` reads one
+  forward lineage stretch and `offset` reads one text-payload slice. They are
+  exclusive and require point cardinality
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head, and selecting
   the standing base is refused as a non-instruction. It assigns no semantics
-  to completion words. State survives a cut exactly when a retained typed
+  to completion words. Its result returns `x` as a typed block value, so the
+  operand that justified the cut remains explicit after the cut. State
+  survives exactly when a retained typed
   edge reaches it; a checkpoint is an ordinary block whose closure contains
   every value needed by the continuation
 - `call` enters a closed child continuation
@@ -198,9 +204,12 @@ and Memory derives each `Address`; the result carries only the graph roots as
 typed block parts in draft order, after identical drafts collapse to their one
 content address. The instruction accepts no envelope fields. A JSON object key
 named `tree` is the Tree discriminant and must occur in the first part:
-Processor asks Tree's one grammar to validate every such declaration in the
-finite literal before appending any draft. An invalid declaration is a
-`parse_failure`, never successful unrelated data; content without that
+the model supplies labels and corresponding block parts in the same order,
+and Processor sorts those pairs by label before the output is committed.
+Order is representation, not model semantics. Processor then asks Tree's one
+grammar to validate every declaration in the finite literal before appending
+any draft. An empty or duplicate label, mismatched part, or invalid manifest
+is a `parse_failure`, never successful unrelated data; content without that
 discriminant remains ordinary inert data. Thus the same operation writes
 ordinary data, a canonical Tree, or any finite DAG without a Tree-specific
 instruction.
@@ -385,6 +394,13 @@ head; `/compile` returns the compiler's own view; `/send` delegates one
 input to World. WebSocket notifications are invalidations that cause clients
 to re-read. Server-sent model events are provisional and are replaced by
 committed output.
+
+Mutable projections are never cacheable. `POST /interrupt` is an idempotent
+transition, not an edge-triggered acknowledgement: after revoking the run that
+stood when the request arrived, it returns the resulting `/trace` projection.
+Glass installs that answer directly. Therefore a lost invalidation, a failed
+follow-up read, or a repeated press cannot leave a second client-side account
+of the cancellation lease.
 
 Thus backend context, HTTP feed, and glass share one source of truth:
 

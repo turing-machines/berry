@@ -48,7 +48,9 @@ export class Api {
   }
 
   private async call(path: string, body?: unknown): Promise<unknown> {
-    return this.unwrap(await fetch(`${this.base}${path}`, body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }))
+    return this.unwrap(await fetch(`${this.base}${path}`, body === undefined
+      ? { cache: "no-store" }
+      : { method: "POST", body: JSON.stringify(body) }))
   }
 
   trace(): Promise<TracePage> {
@@ -82,9 +84,9 @@ export class Api {
     })
   }
 
-  /** The console interrupt: cut the running turn. The endpoint answers 409
-   * when nothing runs — the caller treats that as a quiet no-op. */
-  async interrupt(): Promise<void> {
-    await this.call("/interrupt", {})
+  /** The console interrupt returns the authoritative post-transition page.
+   * Repeating it is a no-op with the same observable state. */
+  interrupt(): Promise<TracePage> {
+    return this.call("/interrupt", {}) as Promise<TracePage>
   }
 }

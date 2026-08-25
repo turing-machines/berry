@@ -108,11 +108,11 @@ export class BerryServer {
     this.#logger?.trace(route)
 
     if (route === "GET /trace") {
-      this.#answer(response, 200, this.#trace())
+      this.#answer(response, 200, this.#trace(), { "cache-control": "no-store" })
       return
     }
     if (route === "GET /compile") {
-      this.#answer(response, 200, this.#sight())
+      this.#answer(response, 200, this.#sight(), { "cache-control": "no-store" })
       return
     }
     if (route === "POST /send") {
@@ -120,8 +120,8 @@ export class BerryServer {
       return
     }
     if (route === "POST /interrupt") {
-      if (!await this.#world.interrupt()) this.#fault(response, 409, "nothing_to_interrupt")
-      else this.#answer(response, 200, { interrupted: true })
+      await this.#world.interrupt()
+      this.#answer(response, 200, this.#trace(), { "cache-control": "no-store" })
       return
     }
     if (route === "POST /blob") {
@@ -525,8 +525,8 @@ export class BerryServer {
     return { "access-control-allow-origin": "*", ...extra }
   }
 
-  #answer(response: ServerResponse, status: number, body: unknown): void {
-    response.writeHead(status, this.#headers({ "content-type": "application/json" }))
+  #answer(response: ServerResponse, status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): void {
+    response.writeHead(status, this.#headers({ "content-type": "application/json", ...headers }))
     response.end(JSON.stringify(body))
   }
 

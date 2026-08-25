@@ -95,7 +95,7 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. With scalar from, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. With point cardinality, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. A one-element vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
@@ -103,8 +103,8 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
           description: "One exact visible Tree label/address/register word, or an ordered non-empty vector of them. One leading # is accepted on a label.",
           anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
         },
-        to: { type: "string", description: "Optional exact visible Tree label, address or register word on the same lineage; requires scalar from." },
-        offset: { type: "integer", minimum: 0, description: "Optional text-payload offset; requires scalar from." },
+        to: { type: "string", description: "Optional exact visible Tree label, address or register word on the same lineage; requires point cardinality." },
+        offset: { type: "integer", minimum: 0, description: "Optional text-payload offset; requires point cardinality." },
       },
       required: ["from"],
       additionalProperties: false,
@@ -112,7 +112,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft. A canonical Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed inside that same content vector by matching block parts; tree is the label array itself, never an item wrapper.",
+    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. tree is the label array itself, never an item wrapper.",
     parameters: {
       type: "object",
       properties: {
@@ -238,7 +238,7 @@ export class ContextCompiler {
       const text = Array.isArray(argument.value)
         ? this.#contentText(argument.value as Content, argumentBlock as Block, addresses)
         : this.#json.stringify(this.#relocate(argument.value as Json, (argumentBlock as Block).parents, addresses))
-      messages.push({ address: argument.owner, role: "user", blocks: [{ type: "text", text: this.#zip(text) }] })
+      messages.push({ address: argument.owner, role: "user", blocks: [{ type: "text", text: this.#zip(text, argument.owner, addresses) }] })
     }
     for (const block of visible) messages.push(this.#message(block, addresses))
 
@@ -337,20 +337,20 @@ export class ContextCompiler {
         const blocks: MessageBlock[] = [{
           type: "tool_result",
           tool_use_id: `${addresses.addressOf(block.body.call)}:${block.body.at ?? 0}`,
-          content: this.#zip(content),
+          content: this.#zip(content, block.address, addresses),
           ...(failed ? { is_error: true } : {}),
         }]
         blocks.push(...this.#payloads(block.body.content))
         return { address: block.address, role: "tool", blocks }
       }
       default:
-        return { address: block.address, role: "user", blocks: [{ type: "text", text: this.#zip(this.#contentText(block.content, block, addresses)) }] }
+        return { address: block.address, role: "user", blocks: [{ type: "text", text: this.#zip(this.#contentText(block.content, block, addresses), block.address, addresses) }] }
     }
   }
 
   #contentBlocks(content: Content, owner: Block, addresses: Resolver): MessageBlock[] {
     const text = this.#contentText(content, owner, addresses)
-    return [{ type: "text", text: this.#zip(text) }, ...this.#payloads(content)]
+    return [{ type: "text", text: this.#zip(text, owner.address, addresses) }, ...this.#payloads(content)]
   }
 
   #payloads(content: Content): MessageBlock[] {
@@ -473,9 +473,9 @@ export class ContextCompiler {
     })
   }
 
-  #zip(text: string): string {
+  #zip(text: string, owner: Address, addresses: Resolver): string {
     if (text.length <= this.#limits.zipper) return text
-    return `${text.slice(0, this.#limits.zipper)} …[+${text.length - this.#limits.zipper} chars]`
+    return `${text.slice(0, this.#limits.zipper)} …[+${text.length - this.#limits.zipper} chars; full record: load ${addresses.addressOf(owner)} with offset 0]`
   }
 
   #record(hash: Address, register: string): Block {

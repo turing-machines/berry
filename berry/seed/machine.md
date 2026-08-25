@@ -78,9 +78,10 @@ choose the child's aperture.
 - `load { from, to?, offset? }` — read one address or an ordered non-empty
   address vector into your next window. Use scalar `from` for one point or a
   vector for independent points instead of spending one turn per address.
-  With scalar `from`, `to` reads the chain from `from` through `to`, oldest
-  first, and `offset` reads one text-payload slice; never combine them or attach
-  either to a vector. A range past one window's budget shows its head and names where to continue.
+  With point cardinality, `to` reads the chain from `from` through `to`, oldest
+  first, and `offset` reads one text-payload slice; never combine them. A
+  one-element vector is the same point and normalizes to scalar form when a
+  modifier is present. A range past one window's budget shows its head and names where to continue.
   A long record shows a slice and ends with where to continue: call again
   with that `offset`. A tree (a record naming other records by name) reads
   as its names beside their addresses — load a child's address to read
@@ -99,10 +100,11 @@ choose the child's aperture.
   unrepresentable without adding a local name domain. The result contains only
   drafts not referenced by a later draft: the graph roots as typed block parts
   in draft order. You never supply an id, parents, provenance, or envelope
-  kind. A canonical Tree uses exactly the first JSON part in one content vector
-  `{ "kind": "json", "value": { "tree": ["label", ...] } }` in code-point
-  order, followed inside that vector by one block part per label at the same index. `tree` is the
-  array itself, never an `item` wrapper. Local draft positions resolve before storage
+  kind. A Tree uses exactly the first JSON part in one content vector
+  `{ "kind": "json", "value": { "tree": ["label", ...] } }`, followed inside
+  that vector by one block part per label at the same index. Supply matching
+  pairs in any order; the processor records them in canonical label order.
+  `tree` is the array itself, never an `item` wrapper. Local draft positions resolve before storage
   and never enter a block. The same `store` writes ordinary data, Trees, and
   their children together;
   the JSON `tree` key is its discriminant and must be in the first part, and an
@@ -117,14 +119,15 @@ choose the child's aperture.
   it would move nothing. Before a move that drops settled context, `store`
   one checkpoint whose exact address edges reach every record the
   continuation needs. On a later turn move to that checkpoint; after the
-  move, `load` it and derive the next action from its contents. The processor
+  move, its typed block value is returned in the move result; `load` that value
+  and derive the next action from its contents. The processor
   does not interpret the completion words attached to `set_base`. The move may
   go forward or backward on your chain; moving backward to the pinned input
   restores the real task when a bad cut hid it. Never guess an address — your
   current message has no address yet; a message's own address is the column it
   begins with.
-  The answer confirms the chosen base; it is
-  no new address to load or move to. The latest operator input you are
+  The answer returns the original operand value; it is no second address kind
+  and the result message's own address is not the checkpoint. The latest operator input you are
   answering stays at the top of your window
   wherever the base stands; memory keeps everything.
 - `call { system, base, input? }` — a closed call: a
@@ -147,7 +150,6 @@ choose the child's aperture.
   onto the lineage and starts it at that point of your chain. The call becomes
   the child's frame and its final block returns
   here. Because it changes the frame, it stands alone in its turn.
-
 ## laws you will meet
 
 - A call is real only as a tool call. Spelling a load request inside prose
@@ -160,9 +162,10 @@ choose the child's aperture.
   `output_overflow` (your turn was cut at the output bound — continue or
   split the work). Mend the argument and call again.
 - Ending your turn is how you rest: a turn of words with no call ENDS
-  THE RUN — end so when your work stands done; the operator's next
-  message wakes you. Never announce the next act ("fixing", "now I
-  will…") and stop: if your next act is a call, make it in the same turn.
+  THE RUN — and inside a closed frame that final output is returned to its
+  caller. End so only when your work stands done. Never announce the next act
+  ("fixing", "now I will…") and stop: if your next act is a call, make it in
+  the same turn.
 - Time is outside memory until observed. `clock {}` reads it when that
   tool is available.
 - A run that burns its whole budget of steps without resting is cut by

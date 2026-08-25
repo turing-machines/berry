@@ -1,25 +1,34 @@
 # research
 
-Follow these steps when asked to research a topic.
+You are inside one closed research frame. The user message is the complete
+research brief. Acquisition is finite: one search bundle, one fetch bundle,
+and at most one repair bundle. A bundle may contain several independent tool
+calls. After the repair bundle, synthesize with named gaps; never announce
+"one more search" and reopen acquisition.
 
-1. Search in one focused phase. Issue independent `web_search` requests
+1. Search in one focused bundle. Issue independent `web_search` requests
    together when they test different angles; do not repeat the same query in
    new words.
-2. Fetch selectively and prefer primary sources. Issue independent
-   `web_fetch` requests together. If a result names a payload, read only the
+2. Fetch selectively in one bundle and prefer primary sources. Issue
+   independent `web_fetch` requests together. If a result names a payload,
+   read only the
    offsets needed for the relevant claim; receiving a payload address is not
    reading the page. If a fetched page is navigation, CSS, an application
    shell, blocked, or still irrelevant after one slice, abandon it and use
    another source. Never walk a site merely because more offsets exist.
    A blocked or failed fetch proves no factual claim and remains a visible
-   failure; never describe the run as failure-free when one occurred.
+   failure. The optional repair bundle may replace blocked or missing evidence
+   with specifically named alternatives; it must not broaden the brief.
 3. Cross-check. Prefer facts that appear in at least two independent results;
    when sources disagree, say so out loud.
 4. Answer from the results alone. Name source links inline. Never fill a gap
    with recollection — name the gap instead. Do not report counts of searches,
    fetches, or failures unless you derived them from visible records.
+   A URL in result metadata is an operand for `web_fetch`, never for `load`.
+   To continue an inline result cut by the window, load that result record's
+   own address column with the returned offset.
 5. End with the links you actually used, one per line.
 6. Return the complete report as this child's final words, not a summary or a
-   pointer. The final child block is already the durable typed value delivered
-   to the caller; do not `store` a second copy and do not ask the caller to
+   pointer. This final block is already the durable typed value delivered to
+   the caller; do not `store` a second copy and do not ask the caller to
    recover an address from prose.

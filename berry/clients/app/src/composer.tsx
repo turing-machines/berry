@@ -71,7 +71,6 @@ export const Composer = ({
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [staged, setStaged] = useState<readonly StagedAttachment[]>([])
   const stagedSequence = useRef(0)
-  const [stopping, setStopping] = useState(false)
   const stagedRef = useRef(staged)
   stagedRef.current = staged
 
@@ -181,7 +180,6 @@ export const Composer = ({
   }, [addFiles, closed])
 
   const submit = useCallback(async () => {
-    if (stopping) return
     const text = draft.trim()
     const attachments = stagedRef.current
     if (attachments.some((item) => item.status !== "ready")) return
@@ -209,7 +207,7 @@ export const Composer = ({
     // accepted: the record's own bytes render the send now — the local
     // previews retire here
     for (const item of attachments) revokeObjectUrl(item.previewUrl)
-  }, [draft, holdDraft, onSend, stopping])
+  }, [draft, holdDraft, onSend])
 
   if (closed) {
     return (
@@ -226,7 +224,7 @@ export const Composer = ({
   const failed = staged.some((item) => item.status === "failed")
   // Activity and input are independent: a newer input supersedes the active
   // run, while Stop remains an explicit cancellation control (§12).
-  const canSend = hasContent && !uploading && !failed && !stopping
+  const canSend = hasContent && !uploading && !failed
 
   return (
     <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
@@ -266,19 +264,9 @@ export const Composer = ({
             <Pressable
               accessibilityLabel="Stop"
               style={[styles.actionButton, styles.stopAction]}
-              onPress={() => {
-                setStopping(true)
-                void (async () => {
-                  try {
-                    await onStop()
-                  } finally {
-                    setStopping(false)
-                  }
-                })()
-              }}
-              disabled={stopping}
+              onPress={() => void onStop()}
             >
-              {stopping ? <ActivityIndicator size="small" color={color.onAccent} /> : <Ionicons name="stop" size={18} color={color.onAccent} />}
+              <Ionicons name="stop" size={18} color={color.onAccent} />
             </Pressable>
           )}
           <Pressable

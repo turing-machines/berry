@@ -51,7 +51,7 @@ test("Tree refuses manifests whose labels and typed edges disagree", () => {
     { kind: "block", block: value },
   ], "world"))
 
-  assert.throws(() => Tree.from(memory.read(duplicate) as NonNullable<ReturnType<typeof memory.read>>), /canonical order/)
+  assert.throws(() => Tree.from(memory.read(duplicate) as NonNullable<ReturnType<typeof memory.read>>), /occurs twice/)
   assert.throws(() => Tree.from(memory.read(unnamed) as NonNullable<ReturnType<typeof memory.read>>), /does not name every part/)
   assert.throws(() => Tree.from(memory.read(reorderedAlias) as NonNullable<ReturnType<typeof memory.read>>), /canonical order/)
   assert.equal(Tree.of(memory.read(duplicate)), undefined)

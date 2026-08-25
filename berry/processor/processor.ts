@@ -407,7 +407,11 @@ export class Processor {
         const target = this.#operand(addresses, args["address"])
         const base = this.#project(output.parents[0] as Address, target)
         if (base.equals(output.body.base)) throw new ProcessorFault("parse_failure", "set_base target is already the current base")
-        return { content: [{ kind: "json", value: { ok: true } }], base }
+        return {
+          content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: target }],
+          base,
+          references: [target],
+        }
       }
       default:
         throw new ProcessorFault("unknown_tool", `tool ${call.tool} has no instruction semantics`)
@@ -639,11 +643,14 @@ export class Processor {
         case "load": {
           const from = args["from"]
           if (Array.isArray(from)) {
-            args["from"] = from.map((value): Json => {
+            const recorded = from.map((value): Json => {
               if (typeof value !== "string") return value
               const address = resolve(value)
               return address === undefined ? value : resolver.addressOf(address)
             })
+            args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined)
+              ? recorded[0] as Json
+              : recorded
           } else if (typeof from === "string") {
             const address = resolve(from)
             const value = address === undefined ? from : resolver.addressOf(address)
@@ -661,13 +668,14 @@ export class Processor {
             const sourceContent = block["content"]
             const content = Array.isArray(sourceContent) ? sourceContent : this.#json.isRecord(sourceContent) ? [sourceContent] : undefined
             if (content === undefined) return block
-            return { ...block, content: content.map((part): Json => {
+            const recorded = content.map((part): Json => {
               if (!this.#json.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return part
               const address = resolve(part["block"])
               if (address !== undefined) return { ...part, block: resolver.addressOf(address) }
               const index = /^(?:0|[1-9][0-9]*)$/.test(part["block"]) ? Number(part["block"]) : undefined
               return index !== undefined && Number.isSafeInteger(index) && index < at ? { ...part, block: index } : part
-            }) }
+            })
+            return { ...block, content: this.#canonicalTree(recorded) }
           })
           break
         }
@@ -689,6 +697,22 @@ export class Processor {
       ...(completion.call === undefined ? {} : { call: relocate(completion.call) }),
       ...(completion.calls === undefined ? {} : { calls: completion.calls.map(relocate) }),
     }
+  }
+
+  #canonicalTree(content: readonly Json[]): readonly Json[] {
+    let declaration: ReturnType<typeof Tree.declaration>
+    try {
+      declaration = Tree.declaration(content)
+    } catch {
+      return content
+    }
+    if (declaration === undefined || declaration.order.every((position, at) => position === at)) return content
+    const manifest = content[0]
+    if (!this.#json.isRecord(manifest)) return content
+    return [
+      { ...manifest, value: { tree: declaration.order.map((position) => declaration.labels[position] as string) } },
+      ...declaration.order.map((position) => content[position + 1] as Json),
+    ]
   }
 
   #storedBlocks(value: unknown, addresses: Resolver): readonly StoredBlock[] {
@@ -738,7 +762,7 @@ export class Processor {
     }
     if (Array.isArray(source)) {
       if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
-      if (to !== undefined || offset !== undefined) throw new ProcessorFault("parse_failure", "load vector cannot have to or offset")
+      if (to !== undefined || offset !== undefined) throw new ProcessorFault("parse_failure", "load modifiers require point cardinality")
       return source.map((held): ReadSelection => {
         const from = this.#operand(addresses, held)
         return { from, to: from }

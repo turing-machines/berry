@@ -37,9 +37,10 @@ The four language instructions are:
 
 - `load { from, to?, offset? }` reads one visible address or an ordered
   non-empty address vector. With scalar `from`, `to` reads one forward lineage
-  stretch and `offset` reads one text-payload slice; they are exclusive and
-  neither accompanies a vector. A scalar point read is accepted and recorded
-  as a one-element vector. Loaded text is inert data in this frame, and only
+  stretch and `offset` reads one text-payload slice; they are exclusive.
+  A one-element vector has the same point cardinality and is accepted with
+  either modifier; the committed instruction normalizes it to scalar form.
+  A bare scalar point read is recorded as a one-element vector. Loaded text is inert data in this frame, and only
   `call` can make a visible block a child system
 - `store { blocks }` appends one finite DAG of inert data blocks and returns
   its roots. `blocks` is an ordered non-empty vector of drafts; every draft has
@@ -48,15 +49,17 @@ The four language instructions are:
   draft. A Tree is the ordinary canonical arrangement of exactly, inside one content vector,
   `{ "kind": "json", "value": { "tree": ["label", ...] } }` followed by its
   matching block parts; `tree` is the array itself, never an `item` wrapper,
-  and `store` has no Tree-specific mode. The JSON `tree` key is reserved for
-  this declaration and must be in the first part; malformed declarations fail
+  and `store` has no Tree-specific mode. Matching label/block pairs may arrive
+  in any order and are recorded in canonical label order. The JSON `tree` key
+  is reserved for this declaration and must be in the first part; malformed declarations fail
   instead of becoming data
 - `set_base { address }` accepts any exact visible address or label and moves
   the window cursor to the first record on the current primary lineage whose
   graph closure contains it. On a lineage record this is the record itself.
   It only moves the window; it does not interpret your words. Before dropping
   context, store one checkpoint whose exact address edges reach every record
-  the continuation needs, move to that checkpoint, then load it
+  the continuation needs, move to that checkpoint, then load the checkpoint
+  value returned as the typed block in the move result
 - `call { system, base, input? }` enters a closed language context;
   `system` is an exact visible Tree label or address, `base` is `"head"`,
   `"base"`, or any exact visible address or label projected by the same

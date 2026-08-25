@@ -1,8 +1,8 @@
 # MCP over stdio
 
-This record is a closed-call system. Activate it with `call`, `base: "head"`,
-and the complete MCP task in `input`. Loading it is inert. Do not call
-`mcp-stdio.md` again from inside this frame.
+You are inside the one closed MCP-over-stdio frame. The user message is the
+complete MCP task. Do not call `mcp-stdio.md` from this frame: activation has
+already happened.
 
 MCP is a protocol implemented by programs over the attached computer, not a
 native instruction or a hidden tool registry. The visible `mcp-gateway`
@@ -41,5 +41,6 @@ gateway's workspace-local socket.
    map because the client emits strict file envelopes and the declared
    `framing: "files"` admits them; use the returned payload address directly.
 6. Return the requested MCP result and the evidence that identifies the server
-   and tool used. Do not promote discovered MCP tools into Berry's own tool
-   table: they remain capabilities of that explicit stdio session.
+   and tool used as the final words of this frame. Do not promote
+   discovered MCP tools into Berry's own tool table: they remain capabilities
+   of that explicit stdio session.

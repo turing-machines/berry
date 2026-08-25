@@ -2,11 +2,9 @@ import { Address } from "./address.ts"
 import type { Block, Provenance } from "./block.ts"
 import { BlockDraft } from "./block.ts"
 import { CanonicalCodec } from "./codec.ts"
-import type { Json } from "./codec.ts"
 import type { Memory } from "./memory.ts"
 
 export type TreeEntry = Readonly<{ label: string; address: Address }>
-type DeclarationPart = Readonly<{ kind: string; value?: Json }>
 
 const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
@@ -33,35 +31,53 @@ export class Tree {
     return Tree.#from(block)
   }
 
-  /** A leading `tree` key declares the arrangement; declarations never
-   * silently degrade to unrelated data after an operand mistake (§5, §8). */
-  static assertDeclaration(content: readonly DeclarationPart[]): void {
+  /** Parse the extensional pairs separately from their derived canonical
+   * order, so an operand boundary can normalize representation (§5, §8). */
+  static declaration(content: readonly unknown[]): Readonly<{ labels: readonly string[]; order: readonly number[] }> | undefined {
     const json = new CanonicalCodec()
-    const at = content.findIndex((part) => part.kind === "json" && json.isRecord(part.value) && Object.hasOwn(part.value, "tree"))
+    const at = content.findIndex((part) => json.isRecord(part) && part["kind"] === "json" && json.isRecord(part["value"]) && Object.hasOwn(part["value"], "tree"))
     if (at < 0) return
     if (at !== 0) throw new Error("tree manifest must be the first content part")
-    Tree.#labels(content)
-  }
-
-  static #labels(content: readonly DeclarationPart[]): readonly string[] {
     const [manifest, ...parts] = content
-    const json = new CanonicalCodec()
-    if (manifest?.kind !== "json" || !json.isRecord(manifest.value) || Object.keys(manifest.value).length !== 1) {
+    if (!json.isRecord(manifest) || manifest["kind"] !== "json" || !json.isRecord(manifest["value"]) || Object.keys(manifest["value"]).length !== 1) {
       throw new Error("tree manifest is invalid")
     }
-    const table = manifest.value["tree"]
+    const table = manifest["value"]["tree"]
     if (!Array.isArray(table) || table.some((label) => typeof label !== "string")) {
       throw new Error("tree manifest must contain one string array")
     }
     const labels = table as readonly string[]
     if (labels.length !== parts.length) throw new Error("tree manifest does not name every part")
-    for (const [order, label] of labels.entries()) {
+    const ordered = labels.map((label, position) => ({ label, position })).sort((left, right) => compare(left.label, right.label))
+    for (const [order, entry] of ordered.entries()) {
+      const { label } = entry
       if (label === "") throw new Error("tree label must not be empty")
-      const prior = labels[order - 1]
-      if (prior !== undefined && compare(prior, label) >= 0) throw new Error(`tree label ${label} is not in canonical order`)
-      if (parts[order]?.kind !== "block") throw new Error(`tree label ${label} does not name a block part`)
+      if (ordered[order - 1]?.label === label) throw new Error(`tree label occurs twice: ${label}`)
+      const part = parts[entry.position]
+      if (!json.isRecord(part) || part["kind"] !== "block") throw new Error(`tree label ${label} does not name a block part`)
     }
-    return labels
+    return { labels, order: ordered.map((entry) => entry.position) }
+  }
+
+  /** A `tree` key declares the arrangement; malformed or non-canonical
+   * durable declarations never silently degrade to unrelated data. */
+  static assertDeclaration(content: readonly unknown[]): void {
+    const declaration = Tree.declaration(content)
+    if (declaration === undefined) return
+    Tree.#assertOrder(declaration)
+  }
+
+  static #assertOrder(declaration: Readonly<{ labels: readonly string[]; order: readonly number[] }>): void {
+    const displaced = declaration.order.findIndex((position, at) => position !== at)
+    if (displaced < 0) return
+    throw new Error(`tree label ${declaration.labels[declaration.order[displaced] as number]} is not in canonical order`)
+  }
+
+  static #labels(content: readonly unknown[]): readonly string[] {
+    const declaration = Tree.declaration(content)
+    if (declaration === undefined) throw new Error("tree manifest is invalid")
+    Tree.#assertOrder(declaration)
+    return declaration.labels
   }
 
   static #from(source: Pick<Block, "body" | "parents">): Tree {

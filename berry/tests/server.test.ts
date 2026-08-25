@@ -73,7 +73,9 @@ test("Server renders the committed input and output from the same lineage", asyn
   const activeSight = await json(await fetch(`${base}/compile`)) as SightPage
   assert.equal(typeof activeSight.messages[0]?.address, "string")
   assert.doesNotMatch(JSON.stringify(activeSight.messages[0]?.content), /\[#/)
-  const pending = await json(await fetch(`${base}/trace`)) as TracePage
+  const pendingResponse = await fetch(`${base}/trace`)
+  const pending = await json(pendingResponse) as TracePage
+  assert.equal(pendingResponse.headers.get("cache-control"), "no-store")
   assert.equal(pending.machineId, "server-one")
   assert.notEqual(pending.machineId, machine.registers.tag.value)
   assert.equal(pending.state.bindings["system.md"], fixture.system.value)
@@ -147,8 +149,11 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
   })
   t.after(() => socket.close())
   const invalidated = new Promise<Notification>((resolve) => socket.once("message", (data) => resolve(JSON.parse(String(data)) as Notification)))
-  const interrupted = await json(await fetch(`${base}/interrupt`, { method: "POST", body: "{}" }))
-  assert.deepEqual(interrupted, { interrupted: true })
+  const response = await fetch(`${base}/interrupt`, { method: "POST", body: "{}" })
+  const interrupted = await json(response) as TracePage
+  assert.equal(response.headers.get("cache-control"), "no-store")
+  assert.equal(interrupted.busy, false)
+  assert.equal(interrupted.tip, sent.address)
   assert.deepEqual(await invalidated, { kind: "activity" })
   const page = await json(await fetch(`${base}/trace`)) as TracePage
   assert.equal(page.busy, false)
@@ -159,6 +164,10 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
   const after = await json(await fetch(`${base}/trace`)) as TracePage
   assert.equal(after.tip, sent.address)
   assert.equal(after.trace.some((block) => block.body.kind === "output"), false)
+
+  const repeated = await json(await fetch(`${base}/interrupt`, { method: "POST", body: "{}" })) as TracePage
+  assert.equal(repeated.busy, false)
+  assert.equal(repeated.tip, sent.address)
 })
 
 test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {
