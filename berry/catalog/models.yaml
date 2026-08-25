@@ -7,9 +7,9 @@
 # reads / emits name the model's modalities (text is the baseline and the
 # default): a model that reads image unfolds image descriptors at the wire.
 #
-# context is the model's window in tokens — the compile's W is set BELOW it
-# (processor/limits.ts), so the window collapses before the vendor refuses;
-# a model without it runs under the policy's default W.
+# context_window and max_output are the provider's advertised token limits.
+# They are required model facts: composition carries the selected row into
+# the processor, so no second model-size table exists in source.
 #
 # upstream pins the hosts a router (openrouter) runs the model on, in order,
 # no fallback beyond the list: one wire id is served by several hosts whose
@@ -26,49 +26,49 @@ providers:
 
 models:
   gpt-5:
-    context: 400000
+    context_window: 400000
     provider: openai
     wire: gpt-5
-    max_output: 32768
+    max_output: 128000
     reads: [text, image]
     emits: [text]
   gpt-5-mini:
-    context: 400000
+    context_window: 400000
     provider: openai
     wire: gpt-5-mini
-    max_output: 32768
+    max_output: 128000
     reads: [text, image]
     emits: [text]
   gpt-4o-mini:
-    context: 128000
+    context_window: 128000
     provider: openrouter
     wire: openai/gpt-4o-mini
     max_output: 16384
     reads: [text, image]
     emits: [text]
   claude-sonnet:
-    context: 200000
+    context_window: 1000000
     provider: openrouter
     wire: anthropic/claude-sonnet-4
-    max_output: 32768
+    max_output: 64000
     reads: [text, image]
     emits: [text]
   minimax-m3:
-    context: 200000
+    context_window: 1048576
     provider: openrouter
     wire: minimax/minimax-m3
     # measured 2026-08-22 on one live window: DeepInfra dropped 4 of 12 tool calls (finish `stop`, the words alone); MiniMax 0 of 16
     upstream: [MiniMax]
-    max_output: 32768
+    max_output: 262144
     reads: [text, image, video]
     emits: [text]
   qwen3-coder:
-    context: 262144
+    context_window: 262144
     provider: openrouter
     wire: qwen/qwen3-coder
-    max_output: 32768
+    max_output: 65536
   deepseek-chat:
-    context: 128000
+    context_window: 163840
     provider: openrouter
     wire: deepseek/deepseek-chat
-    max_output: 8192
+    max_output: 16000

@@ -153,7 +153,11 @@ them. A bare `load(x)` reads the value named by `x`: an ordinary Block names
 itself, while a result Block names its carried typed values recursively. Thus
 loading an instruction receipt reaches the value it returned without asking a
 model to peel transport envelopes. `load(x, offset)` deliberately reads the
-exact named Block's bounded representation instead. `store` returns only root names and never
+exact named Block's bounded representation instead. Its result is a typed
+continuation: the first carried Block is the source and the status names the
+next offset. Applying a later offset to that page receipt normalizes to the
+source, so a transport receipt cannot accidentally become the document being
+paged. `store` returns only root names and never
 implicitly reads arbitrary stored content; when a returned root is a Tree, its
 finite label-to-address table is part of that name and is rendered immediately.
 Those bindings already enter `Resolver`, so withholding the table until a
@@ -238,7 +242,9 @@ The four language instructions are `load`, `store`, `set_base`, and
   `through` names the inclusive final Address of one forward primary-lineage
   stretch and therefore requires point
   cardinality. `offset` is the pointwise map that reads one bounded text slice
-  from every selected Block. A slice retains the Block's direct typed value
+  from every selected Block. The finite read window is also the compiler's
+  per-Block zipper window, and a page is not zipped a second time. A slice
+  carries its source first and then retains the Block's direct typed value
   edges as named capabilities without expanding their content; serializing an
   edge only into the slice text would turn an address into `address-like` prose
   on the next cycle. `through` and `offset` are exclusive. It is an Address,
@@ -247,8 +253,9 @@ The four language instructions are `load`, `store`, `set_base`, and
   commit; it never competes with `offset`
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
-  effective address from the recorded target and prior head, and selecting
-  the standing base is refused as a non-instruction. It assigns no semantics
+  effective address from the recorded target and prior head. Because `pi_L`
+  is idempotent, selecting the standing base succeeds as the same move rather
+  than introducing a special failure outside the graph algebra. It assigns no semantics
   to completion words. Its result returns `x` as a typed block value, so the
   operand that justified the cut remains explicit after the cut. State
   survives exactly when a retained typed
@@ -351,6 +358,14 @@ Provider protocols, keys, endpoints, streaming folds, modalities, and
 sampling policy live outside the processor. `ChatWire` is the one mapping
 between a compiled context and provider chat notation. Stream events are
 withdrawable observations; the committed output remains the truth.
+
+Every model row has required `context_window` and `max_output` token facts in
+`catalog/models.yaml`. Composition reserves `max_output` from
+`context_window` and supplies the remaining input window plus the output cap
+to `Machine`. Its bounded page is the lesser of those two capacities, so it
+also contains no independent model-size guess. Processor has no model-size
+fallback. Selecting another catalog row therefore changes the wire and all
+three finite windows as one configuration.
 
 The admitted `openai` and `openrouter` protocols share the OpenAI-compatible
 function envelope; its `parameters` is JSON Schema Draft 7 on the router wire.

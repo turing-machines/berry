@@ -18,6 +18,8 @@ import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
 import { NamespaceFixture } from "./namespace-fixture.ts"
 
+const MACHINE_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
+
 class Echo implements Tool {
   readonly definition: ToolDefinition = { name: "echo", description: "Return the input.", parameters: { type: "object" } }
 
@@ -211,7 +213,7 @@ class AbortProbe implements Tool {
 
 test("a new machine needs neither a Bundle nor system.md", () => {
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   machine.start()
   const emptyContext = machine.context()
   assert.deepEqual(memory.get(emptyContext.system.address)?.content, [])
@@ -220,7 +222,7 @@ test("a new machine needs neither a Bundle nor system.md", () => {
   const note = source.append(BlockDraft.data([{ kind: "text", text: "note" }], "world"))
   const namespace = new Tree([{ label: "note.md", address: note }]).write(source)
   const seededMemory = Memory.volatile()
-  const seeded = new Machine({ memory: seededMemory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const seeded = new Machine({ limits: MACHINE_LIMITS, memory: seededMemory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   seeded.start(Bundle.capture(source, [namespace]))
   const seededContext = seeded.context()
   assert.deepEqual(seededMemory.get(seededContext.system.address)?.content, [])
@@ -228,8 +230,8 @@ test("a new machine needs neither a Bundle nor system.md", () => {
 })
 
 test("tag is extensional while World identity is nominal", () => {
-  const first = new Machine({ memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
-  const second = new Machine({ memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const first = new Machine({ limits: MACHINE_LIMITS, memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const second = new Machine({ limits: MACHINE_LIMITS, memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   first.start()
   second.start()
 
@@ -240,7 +242,7 @@ test("tag is extensional while World identity is nominal", () => {
 test("start installs one Bundle and records the first system and input in one lineage", async () => {
   const memory = Memory.volatile()
   const model = new ScriptedModel([ScriptedModel.say("answer")])
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   const namespace = NamespaceFixture.create(Memory.volatile(), "first system")
   assert.equal(memory.contains(namespace.namespace), false)
   assert.equal(memory.contains(namespace.system), false)
@@ -266,7 +268,7 @@ test("start installs one Bundle and records the first system and input in one li
 test("an external tool request consumes one model step", async () => {
   const memory = Memory.volatile()
   const model = new ScriptedModel([ScriptedModel.call("echo", { value: 7 }), ScriptedModel.say("done")])
-  const machine = new Machine({ memory, model, tools: new Tools([new Echo()]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([new Echo()]), root: new VolatileRoot() })
   const namespace = NamespaceFixture.create(Memory.volatile(), "system")
   machine.start(namespace.bundle(), [{ kind: "text", text: "go" }])
   const result = await machine.run(2)
@@ -283,7 +285,7 @@ test("model terminal stops commit once and never dispatches another cycle", asyn
       { stop, content: [{ kind: "text", text: stop }] },
       ScriptedModel.say("unreachable"),
     ])
-    const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+    const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
     machine.start(undefined, [{ kind: "text", text: "go" }])
 
     const result = await machine.run(2)
@@ -299,7 +301,7 @@ test("model terminal stops commit once and never dispatches another cycle", asyn
 test("a terminal completion cannot smuggle an instruction", async () => {
   const memory = Memory.volatile()
   const model = new ScriptedModel([{ stop: "policy", content: [], call: { tool: "store", args: storeText("must not stand") } }])
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
 
   await assert.rejects(machine.run(1), (error: unknown) => error instanceof ProcessorFault && error.code === "parse_failure")
@@ -323,7 +325,7 @@ test("outside tools in one bundle run concurrently and commit by slot", { timeou
     ScriptedModel.say("done"),
   ])
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model, tools, root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools, root: new VolatileRoot() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
 
   const result = await machine.run(2)
@@ -343,7 +345,7 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
   const model = new ParallelFramesModel()
   const memory = Memory.volatile()
   const fixture = NamespaceFixture.create(Memory.volatile(), "root doctrine", { "child.md": [{ kind: "text", text: "child doctrine" }] })
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(fixture.bundle(), [{ kind: "text", text: "go" }])
 
   const run = await machine.run(2)
@@ -368,7 +370,7 @@ test("one bundle may mix a language instruction with an outside tool", async () 
     ScriptedModel.say("done"),
   ])
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model, tools: new Tools([new Echo()]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([new Echo()]), root: new VolatileRoot() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
 
   await machine.run(2)
@@ -393,7 +395,7 @@ test("a recorded bundle has one terminal per slot — one invalid operand cannot
     ScriptedModel.say("done"),
   ])
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
 
   const result = await machine.run(2)
@@ -413,13 +415,13 @@ test("a recorded bundle has one terminal per slot — one invalid operand cannot
 test("a durable root restores the entire register file without hidden state", async () => {
   const memory = Memory.volatile()
   const root = new VolatileRoot()
-  const first = new Machine({ memory, model: new ScriptedModel([ScriptedModel.say("done")]), tools: new Tools([]), root })
+  const first = new Machine({ limits: MACHINE_LIMITS, memory, model: new ScriptedModel([ScriptedModel.say("done")]), tools: new Tools([]), root })
   const namespace = NamespaceFixture.create(Memory.volatile(), "system")
   first.start(namespace.bundle(), [{ kind: "text", text: "go" }])
   await first.run(1)
   const standing = first.registers
 
-  const second = new Machine({ memory, model: new ScriptedModel([]), tools: new Tools([]), root })
+  const second = new Machine({ limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root })
   assert.throws(() => second.start(namespace.bundle()), /restores from its committed root/)
   const restored = second.start()
   assert.equal(restored.head.value, standing.head.value)
@@ -431,17 +433,17 @@ test("a durable root restores the entire register file without hidden state", as
 test("restore refuses composition that differs from the root system", () => {
   const memory = Memory.volatile()
   const root = new VolatileRoot()
-  const first = new Machine({ memory, model: new ScriptedModel([]), modelName: "one", tools: new Tools([]), root })
+  const first = new Machine({ limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), modelName: "one", tools: new Tools([]), root })
   const namespace = NamespaceFixture.create(Memory.volatile(), "system")
   first.start(namespace.bundle())
-  const changed = new Machine({ memory, model: new ScriptedModel([]), modelName: "two", tools: new Tools([]), root })
+  const changed = new Machine({ limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), modelName: "two", tools: new Tools([]), root })
   assert.throws(() => changed.start(), /requires model one/)
 })
 
 test("new input supersedes a model that ignores cancellation", async () => {
   const memory = Memory.volatile()
   const model = new IgnoringModel()
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   const namespace = NamespaceFixture.create(Memory.volatile(), "system")
   machine.start(namespace.bundle())
   const world = new World(machine, { identity: "test" })
@@ -464,7 +466,7 @@ test("an explicit interrupt revokes a queued run before its first cycle", async 
     },
   }
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start()
   const world = new World(machine, { identity: "test" })
 
@@ -481,7 +483,7 @@ test("an explicit interrupt revokes a queued run before its first cycle", async 
 test("an explicit interrupt reaches a model through nested frames and fences its late completion", { timeout: 1_000 }, async () => {
   const memory = Memory.volatile()
   const model = new NestedGateModel()
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(NamespaceFixture.create(Memory.volatile(), "system").bundle())
   const world = new World(machine, { identity: "test" })
 
@@ -508,7 +510,7 @@ test("an explicit interrupt fans out to every tool and an uncooperative leaf can
   const model = new NestedBundleModel()
   const cooperative = new AbortProbe("cooperative", true)
   const uncooperative = new AbortProbe("uncooperative", false)
-  const machine = new Machine({ memory, model, tools: new Tools([cooperative, uncooperative]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([cooperative, uncooperative]), root: new VolatileRoot() })
   machine.start(NamespaceFixture.create(Memory.volatile(), "system").bundle())
   const world = new World(machine, { identity: "test" })
 
@@ -532,7 +534,7 @@ test("an explicit interrupt revokes every parallel call branch and no late join 
   const model = new ParallelFramesGate()
   const memory = Memory.volatile()
   const fixture = NamespaceFixture.create(Memory.volatile(), "root doctrine", { "child.md": [{ kind: "text", text: "child doctrine" }] })
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(fixture.bundle())
   const world = new World(machine, { identity: "test" })
 
@@ -550,7 +552,7 @@ test("an explicit interrupt revokes every parallel call branch and no late join 
 
 test("a model refusal becomes one durable trap before World goes idle", async () => {
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model: new FailingModel(new Error("private wire cause")), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model: new FailingModel(new Error("private wire cause")), tools: new Tools([]), root: new VolatileRoot() })
   machine.start()
   const faults: unknown[] = []
   const world = new World(machine, { identity: "test", fault: (error) => faults.push(error) })
@@ -573,7 +575,7 @@ test("a model refusal becomes one durable trap before World goes idle", async ()
 test("a typed Model fault keeps its code in the durable trap", async () => {
   const memory = Memory.volatile()
   const fault = new ProcessorFault("context_overflow", "the provider refused the compiled window")
-  const machine = new Machine({ memory, model: new FailingModel(fault), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model: new FailingModel(fault), tools: new Tools([]), root: new VolatileRoot() })
   machine.start(undefined, [{ kind: "text", text: "continue" }])
 
   await assert.rejects(machine.run(1), (error: unknown) => error === fault)

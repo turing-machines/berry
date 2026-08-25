@@ -23,8 +23,7 @@ export class ModelAssembler {
   }
 
   model(name: string): Model {
-    const entry = this.#options.catalog.models.get(name)
-    if (entry === undefined) throw new Error(`model ${name} is not in the catalog — listed: ${[...this.#options.catalog.models.keys()].join(", ")}`)
+    const entry = this.#options.catalog.entry(name)
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
     return new ChatModel({
@@ -33,7 +32,7 @@ export class ModelAssembler {
       wire: entry.wire,
       ...(entry.provider.baseUrl === undefined ? {} : { baseUrl: entry.provider.baseUrl }),
       ...(this.#options.listener === undefined ? {} : { listener: this.#options.listener }),
-      ...(entry.maxOutput === undefined ? {} : { maxOutput: entry.maxOutput }),
+      maxOutput: entry.maxOutput,
       ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       reads: entry.reads,

@@ -26,14 +26,23 @@ class LiveRun {
 
   async run(): Promise<void> {
     const memory = Memory.volatile()
+    const catalog = ModelCatalog.fromFile(join(import.meta.dirname, "catalog", "models.yaml"))
+    const entry = catalog.entry(this.#model)
+    const inputWindow = entry.contextWindow - entry.maxOutput
     const model = new ModelAssembler({
-      catalog: ModelCatalog.fromFile(join(import.meta.dirname, "catalog", "models.yaml")),
+      catalog,
       environment: this.#environment.snapshot(),
       memory,
       maxAttempts: this.#integer("BERRY_MODEL_ATTEMPTS", 3),
       retryDelayMs: this.#integer("BERRY_MODEL_RETRY_MS", 1_000),
     }).model(this.#model)
-    const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+    const machine = new Machine({
+      memory,
+      model,
+      tools: new Tools([]),
+      root: new VolatileRoot(),
+      limits: { contextWindow: inputWindow, outputWindow: entry.maxOutput, zipper: Math.min(inputWindow, entry.maxOutput) },
+    })
     const bundle = new Seed(new FileSystem()).bundle(join(import.meta.dirname, "seed"))
     machine.start(bundle)
     const world = new World(machine, { identity: randomUUID() })

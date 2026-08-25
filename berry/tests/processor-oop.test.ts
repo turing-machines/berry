@@ -37,6 +37,7 @@ const instruction = (tool: string, args: Json, words = "working state"): Complet
 const storeContent = (content: Json): Json => ({ blocks: [{ content }] })
 const storeText = (value: string): Json => storeContent([{ kind: "text", text: value }])
 const load = (...from: readonly string[]): Json => ({ from })
+const PROCESSOR_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
 
 const boot = (tools: readonly Context["tools"][number][] = []) => {
   const memory = Memory.volatile()
@@ -75,7 +76,7 @@ test("Resolver maps only exact unambiguous visible designations", () => {
 test("a namespace label is resolved once and the committed instruction keeps only its address", async () => {
   const { memory, childSystem, input } = boot()
   const model = new TableModel(() => instruction("call", { system: "#child.md", base: "head", input: "work" }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -89,7 +90,7 @@ test("a namespace label is resolved once and the committed instruction keeps onl
   assert.match(String(args["system"]), /^#[0-9a-f]{12,64}$/)
   assert.equal(block?.parents.some((parent) => parent.equals(childSystem)), true)
 
-  const restored = new Processor({ memory, model, head: frame })
+  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: frame })
   assert.equal(restored.registers.frame?.equals(frame), true)
   assert.match(restored.context().system.text, /child doctrine/)
 })
@@ -97,7 +98,7 @@ test("a namespace label is resolved once and the committed instruction keeps onl
 test("a zipped Block names its own lawful continuation operand", () => {
   const { memory, genesis } = boot()
   const input = memory.append(BlockDraft.input(text("evidence ".repeat(20)), genesis, genesis))
-  const processor = new Processor({ memory, model: new TableModel(() => halt()), head: input, limits: { zipper: 40 } })
+  const processor = new Processor({ limits: { ...PROCESSOR_LIMITS, zipper: 40 }, memory, model: new TableModel(() => halt()), head: input })
 
   const message = processor.context().messages.find((held) => held.address.equals(input))
   const projected = message?.blocks.find((held) => held.type === "text")
@@ -112,7 +113,7 @@ test("STORE writes canonical Content, resolves block labels, and can form a Tree
       { kind: "json", value: { tree: ["child"] } },
       { kind: "block", block: "child.md" },
   ])))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -142,7 +143,7 @@ test("STORE evaluates one ordered finite DAG and returns only its roots", async 
       ] },
     ],
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -183,7 +184,7 @@ test("STORE canonicalizes unordered Tree pairs without asking the model to sort 
       ] },
     ],
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -221,7 +222,7 @@ test("STORE resolves a visible numeric label before considering a quoted local i
   const model = new TableModel(() => instruction("store", {
     blocks: { content: { kind: "block", block: "0" } },
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -245,7 +246,7 @@ test("STORE follows a singleton result receipt in a block value position", async
       { kind: "block", block: receipt },
     ]))
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const first = memory.get(processor.snapshot())
@@ -277,7 +278,7 @@ test("STORE refuses a plural result receipt in one block value position", async 
     assert.ok(receipt)
     return instruction("store", storeContent([{ kind: "block", block: receipt }]))
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const first = memory.get(processor.snapshot())
@@ -304,7 +305,7 @@ test("STORE recovers an unambiguous numeric short address collapsed to a JSON nu
   const visible = memory.append(BlockDraft.input([{ kind: "block", block: value }], genesis, input))
   const collapsed = Number(value.digest.slice(0, 12))
   const model = new TableModel(() => instruction("store", storeContent([{ kind: "block", block: collapsed }])))
-  const processor = new Processor({ memory, model, head: visible })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
   await processor.step()
 
@@ -326,7 +327,7 @@ test("STORE validates the whole topological literal before appending any draft",
       { content: [{ kind: "text", text: "must not stand" }] },
     ],
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -341,7 +342,7 @@ test("STORE canonicalizes scalar draft and content before committing the instruc
   const model = new TableModel(() => instruction("store", {
     blocks: { content: { kind: "text", text: "one" } },
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -360,7 +361,7 @@ test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing
   const model = new TableModel((_context, at) => at === 0
     ? instruction("store", { blocks: [[{ kind: "text", text: "old form" }]] })
     : instruction("store", { blocks: [{ content: [{ kind: "text", text: "A" }, { item: { kind: "text", text: "B" } }] }] }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const oldResult = memory.get(processor.snapshot())
@@ -381,7 +382,7 @@ test("STORE refuses block parts flattened beside drafts instead of guessing thei
       { kind: "block", block: "0" },
     ],
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -399,7 +400,7 @@ test("STORE takes roots after content-addressed drafts collapse", async () => {
       { content: [{ kind: "block", block: 0 }] },
     ],
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -424,7 +425,7 @@ test("a declared Tree is canonical or the whole STORE literal is refused before 
       ] },
     ],
   }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -438,7 +439,7 @@ test("a declared Tree is canonical or the whole STORE literal is refused before 
 test("VIEW projects the root input and one model pass commits a terminal Block", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => halt("answer"))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   const result = await processor.step()
 
@@ -464,7 +465,7 @@ test("a cut pins the latest operator input, never the first input of the lineage
   const cut = memory.append(BlockDraft.output(halt("cut point"), { head: processInput, base: genesis, tag: genesis }))
   const head = memory.append(BlockDraft.output(halt("after cut"), { head: cut, base: cut, tag: genesis }))
 
-  const context = new ContextCompiler(memory, new Graph(memory)).compile({ head, base: cut, tag: genesis })
+  const context = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS).compile({ head, base: cut, tag: genesis })
 
   assert.match(JSON.stringify(context.messages), /actual task/)
   assert.doesNotMatch(JSON.stringify(context.messages), /process noise/)
@@ -478,7 +479,7 @@ test("loading a note admits the note's typed children to the next address table"
   const request = memory.append(BlockDraft.output(instruction("load", load(`#${note.digest.slice(0, 12)}`)), { head: input, base: genesis, tag: genesis }, "model", [note]))
   const result = memory.append(BlockDraft.result(request, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: note }], { at: 0, lead: request }))
 
-  const context = new ContextCompiler(memory, new Graph(memory)).compile({ head: result, base: input, tag: genesis })
+  const context = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS).compile({ head: result, base: input, tag: genesis })
 
   assert.equal([...context.addresses.values()].some((address) => address.equals(item)), true)
   assert.match(JSON.stringify(context.messages), /item-01 #[0-9a-f]+/)
@@ -568,7 +569,7 @@ test("a graph-closed checkpoint restores its queue and artifact after a wordless
     assert.match(JSON.stringify(context.messages), /item-01 #[0-9a-f]+/)
     return halt("done")
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   const result = await processor.run({ maxSteps: 8 })
 
@@ -591,14 +592,14 @@ test("CALL projects a visible value onto the caller lineage and restores the sam
     assert.ok(base)
     return instruction("call", { system, base, input: "child" })
   })
-  const processor = new Processor({ memory, model, head: landing })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: landing })
 
   await processor.step()
 
   const frame = processor.registers.frame
   assert.ok(frame)
   assert.equal(processor.registers.base.equals(landing), true)
-  const restored = new Processor({ memory, model, head: frame })
+  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: frame })
   assert.equal(restored.registers.base.equals(landing), true)
 })
 
@@ -612,7 +613,7 @@ test("restore preserves base and frame through an input appended inside a closed
     }
     return halt(at === 1 ? "child value" : "root value")
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const frame = processor.registers.frame
@@ -620,7 +621,7 @@ test("restore preserves base and frame through an input appended inside a closed
   assert.equal(processor.registers.base.equals(frame), true)
 
   const delivered = memory.append(BlockDraft.input(text("inside child"), genesis, frame))
-  const restored = new Processor({ memory, model, head: delivered })
+  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: delivered })
   assert.equal(restored.registers.head.equals(delivered), true)
   assert.equal(restored.registers.base.equals(frame), true)
   assert.equal(restored.registers.frame?.equals(frame), true)
@@ -655,7 +656,7 @@ test("SET_BASE is restored from its result Block without hidden state", async ()
     assert.ok(address)
     return { stop: "halt", content: [], call: { tool: "set_base", args: { address: address.slice(1) } } }
   })
-  const processor = new Processor({ memory, model, head: second })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: second })
 
   await processor.step()
   assert.equal(processor.registers.base.equals(input), true)
@@ -667,26 +668,30 @@ test("SET_BASE is restored from its result Block without hidden state", async ()
     { kind: "block", block: input },
   ])
   assert.equal(result?.parents.some((parent) => parent.equals(input)), true)
-  const restored = new Processor({ memory, model, head: processor.snapshot() })
+  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: processor.snapshot() })
   assert.equal(restored.registers.base.equals(input), true)
   assert.equal(restored.registers.head.equals(processor.registers.head), true)
 })
 
-test("SET_BASE refuses the standing base because a cursor instruction must change the aperture", async () => {
+test("SET_BASE is idempotent at the standing base", async () => {
   const { memory, genesis, input } = boot()
   const model = new TableModel((context) => {
     const address = [...context.addresses].find(([, held]) => held.equals(genesis))?.[0]
     assert.ok(address)
     return { stop: "halt", content: [], call: { tool: "set_base", args: { address } } }
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
   assert.equal(processor.registers.base.equals(genesis), true)
   const result = memory.get(processor.snapshot())
-  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /target is already the current base/)
+  assert.deepEqual(result?.body.kind === "result" ? result.body.content : undefined, [
+    { kind: "json", value: { ok: true } },
+    { kind: "block", block: genesis },
+  ])
+  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: processor.snapshot() })
+  assert.equal(restored.registers.base.equals(genesis), true)
 })
 
 test("STORE keeps address-shaped text inert and refuses an unknown typed block", async () => {
@@ -697,7 +702,7 @@ test("STORE keeps address-shaped text inert and refuses an unknown typed block",
     if (at === 2) return instruction("store", storeContent([{ kind: "block", block: "#aaaaaaaaaaaa" }]))
     return halt()
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const storedPair = memory.get(processor.snapshot())
@@ -724,7 +729,7 @@ test("LOAD reads every block admitted to the finite address table", async () => 
     assert.ok(address)
     return instruction("load", { from: address.slice(1) })
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -741,7 +746,7 @@ test("LOAD reads every block admitted to the finite address table", async () => 
 test("LOAD samples a register designation and records only its concrete address", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("load", { from: ["head"] }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -768,7 +773,7 @@ test("LOAD reads an ordered vector in one result", async () => {
     }
     return instruction("load", load(word(first), word(second)))
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -790,7 +795,7 @@ test("LOAD resolves a pair to its value through any depth of result shells", asy
     assert.ok(pair)
     return instruction("load", load(pair))
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const stored = memory.get(processor.snapshot())
@@ -816,7 +821,7 @@ test("LOAD resolves a pair to its value through any depth of result shells", asy
 test("LOAD refuses a URL operand by category, never by visibility", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("load", { from: "https://example.com/page", offset: 0 }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -837,7 +842,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
     if (at === 3) return instruction("load", { from: [word(genesis), word(input)], offset: 0 })
     return instruction("load", { from: word(genesis), through: word(input) })
   })
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const obsolete = memory.get(processor.snapshot())
@@ -903,26 +908,58 @@ test("LOAD pages text without erasing its typed value edges", async () => {
   ]))
   const visible = memory.append(BlockDraft.input([{ kind: "block", block: wrapper }], genesis, input))
   const model = new TableModel(() => instruction("load", { from: `#${wrapper.digest.slice(0, 12)}`, offset: 0 }))
-  const processor = new Processor({ memory, model, head: visible })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
   await processor.step()
 
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(wrapper)), true)
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(value)), true)
   const context = processor.context()
+  const sourceWord = [...context.addresses].find(([, address]) => address.equals(wrapper))?.[0]
   const word = [...context.addresses].find(([, address]) => address.equals(value))?.[0]
+  assert.ok(sourceWord !== undefined)
   assert.ok(word !== undefined)
+  assert.match(JSON.stringify(context.messages), new RegExp(`source ${sourceWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
   assert.match(JSON.stringify(context.messages), new RegExp(`reference ${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
   assert.doesNotMatch(JSON.stringify(context.messages), /address-like\(/)
   assert.doesNotMatch(JSON.stringify(context.messages), /the report/)
+})
+
+test("LOAD continues the source when the model applies next to a page receipt", async () => {
+  const { memory, genesis, input } = boot()
+  const source = memory.append(BlockDraft.data(text("0123456789".repeat(2_000))))
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], genesis, input))
+  const model = new TableModel((context, at) => {
+    if (at === 0) return instruction("load", { from: `#${source.digest.slice(0, 12)}`, offset: 0 })
+    const receipt = context.messages.findLast((message) => message.role === "tool")?.address
+    assert.ok(receipt)
+    return instruction("load", { from: [`#${receipt.digest.slice(0, 12)}`], offset: 16_000 })
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
+
+  await processor.step()
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
+  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, {
+    from: `#${source.digest.slice(0, 12)}`,
+    offset: 16_000,
+  })
+  assert.deepEqual(result?.body.kind === "result" ? result.body.content[0] : undefined, {
+    kind: "json",
+    value: { ok: true, at: 0, offset: 16_000, remaining: 0 },
+  })
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(source)), true)
 })
 
 test("LOAD removes an empty optional selector before it can conflict with offset", async () => {
   const { memory, input } = boot()
   const word = `#${input.digest.slice(0, 12)}`
   const model = new TableModel(() => instruction("load", { from: [word, word], through: "", offset: 0 }))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -936,11 +973,11 @@ test("LOAD removes an empty optional selector before it can conflict with offset
 
 test("LOAD pages a textual payload instead of mistaking its descriptor for the body", async () => {
   const { memory, genesis } = boot()
-  const body = "source ".repeat(800)
+  const body = "source ".repeat(3_000)
   const payload = await Payload.write(memory, [new TextEncoder().encode(body)], "text/html", "world")
   const input = memory.append(BlockDraft.input([{ kind: "block", block: payload.descriptor }], genesis, genesis))
   const model = new TableModel(() => instruction("load", load(`#${payload.descriptor.digest.slice(0, 12)}`)))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
 
@@ -948,15 +985,16 @@ test("LOAD pages a textual payload instead of mistaking its descriptor for the b
   const block = result?.blocks.find((held) => held.type === "tool_result")
   assert.ok(block?.type === "tool_result")
   assert.match(block.content, /"offset":0/)
-  assert.match(block.content, /"next":4000/)
-  assert.match(block.content, /"remaining":1600/)
+  assert.match(block.content, /"next":16000/)
+  assert.match(block.content, /"remaining":5000/)
+  assert.match(block.content, /source #[0-9a-f]{12,64}/)
   assert.match(block.content, /source source/)
 })
 
 test("the run budget ends as a durable watchdog Block", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("store", storeText("tick")))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   const result = await processor.run({ maxSteps: 2 })
 
@@ -971,7 +1009,7 @@ test("an available tool request and its answer both become memory", async () => 
   const definition = { name: "echo", description: "echo one value", parameters: { type: "object" } } as const
   const { memory, input } = boot([definition])
   const model = new TableModel((_context, at) => at === 0 ? instruction("echo", { value: "outside" }) : halt("after I/O"))
-  const processor = new Processor({ memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
   const tool: Tool = {
     definition,
     invoke: (args) => Promise.resolve([{ kind: "json", value: { ok: true, echoed: args } }]),

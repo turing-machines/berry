@@ -10,6 +10,8 @@ import { Bundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
 import { Tools } from "../world/tool.ts"
 
+const MACHINE_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
+
 test("FileSystem round-trips a nested directory through one closed graph", (t) => {
   const source = mkdtempSync(join(tmpdir(), "berry-source-"))
   const target = mkdtempSync(join(tmpdir(), "berry-target-"))
@@ -42,7 +44,7 @@ test("a transferred namespace Tree exposes system.md by a typed address", (t) =>
   const sourceMemory = Memory.volatile()
   const root = new FileSystem().capture(source, sourceMemory)
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
   machine.start(Bundle.capture(sourceMemory, [root]))
   assert.match(machine.context().system.text, /system words/)
   assert.equal(memory.get(root)?.parents.length, 2)

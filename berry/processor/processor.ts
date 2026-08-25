@@ -38,7 +38,7 @@ export type ProcessorOptions = Readonly<{
   memory: Memory
   model: Model
   head: Address
-  limits?: Partial<CompilerLimits & Readonly<{ outputWindow: number }>>
+  limits: CompilerLimits & Readonly<{ outputWindow: number }>
   observe?: boolean
 }>
 
@@ -78,8 +78,6 @@ type StoredPart =
 type StoredBlock = Readonly<{ content: readonly StoredPart[] }>
 type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number }>
 
-const DEFAULT_OUTPUT_WINDOW = 120_000
-
 /** The finite deterministic shell around one Model port. */
 export class Processor {
   readonly #memory: Memory
@@ -89,6 +87,7 @@ export class Processor {
   readonly #limits: ProcessorOptions["limits"]
   readonly #observe: boolean
   readonly #outputWindow: number
+  readonly #loadWindow: number
   readonly #json = new CanonicalCodec()
   #registers: Registers
 
@@ -99,7 +98,8 @@ export class Processor {
     this.#limits = options.limits
     this.#observe = options.observe ?? true
     this.#compiler = new ContextCompiler(options.memory, this.#graph, options.limits)
-    this.#outputWindow = options.limits?.outputWindow ?? DEFAULT_OUTPUT_WINDOW
+    this.#outputWindow = options.limits.outputWindow
+    this.#loadWindow = options.limits.zipper
     if (!Number.isSafeInteger(this.#outputWindow) || this.#outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
     this.#registers = this.#derive(options.head)
   }
@@ -146,7 +146,7 @@ export class Processor {
     }, prior, "processor", [output.address, ...this.#callReferences(call, decoded.addresses)]))
     return {
       frame,
-      processor: new Processor({ memory: this.#memory, model: this.#model, head: frame, observe: false, ...(this.#limits === undefined ? {} : { limits: this.#limits }) }),
+      processor: new Processor({ memory: this.#memory, model: this.#model, head: frame, observe: false, limits: this.#limits }),
     }
   }
 
@@ -448,7 +448,6 @@ export class Processor {
       case "set_base": {
         const target = this.#operand(addresses, args["address"])
         const base = this.#project(this.#priorRegisters(output).head, target)
-        if (base.equals(output.body.base)) throw new ProcessorFault("parse_failure", "set_base target is already the current base")
         return {
           content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: target }],
           base,
@@ -671,7 +670,8 @@ export class Processor {
             const relocated = from.map((value): Json => {
               if (typeof value !== "string") return value
               const address = resolve(value)
-              return address === undefined ? value : resolver.addressOf(address)
+              const source = address === undefined || args["offset"] === undefined ? address : this.#pageSource(address)
+              return source === undefined ? value : resolver.addressOf(source)
             })
             const recorded = relocated.filter((value, at) => relocated.findIndex((held) => held === value) === at)
             args["from"] = recorded.length === 1 && (args["through"] !== undefined || args["offset"] !== undefined)
@@ -679,7 +679,8 @@ export class Processor {
               : recorded
           } else if (typeof from === "string") {
             const address = resolve(from)
-            const value = address === undefined ? from : resolver.addressOf(address)
+            const source = address === undefined || args["offset"] === undefined ? address : this.#pageSource(address)
+            const value = source === undefined ? from : resolver.addressOf(source)
             args["from"] = args["through"] === undefined && args["offset"] === undefined ? [value] : value
           }
           operand("through")
@@ -807,7 +808,8 @@ export class Processor {
       if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
       const points: Address[] = []
       for (const held of source) {
-        const point = this.#operand(addresses, held)
+        const operand = this.#operand(addresses, held)
+        const point = offset === undefined ? operand : this.#pageSource(operand)
         if (!points.some((address) => address.equals(point))) points.push(point)
       }
       if (through !== undefined) {
@@ -818,7 +820,8 @@ export class Processor {
       return points.map((from): ReadSelection => ({ from, to: from, ...(offset === undefined ? {} : { offset: offset as number }) }))
     }
     if (through === undefined && offset === undefined) throw new ProcessorFault("parse_failure", "point load must record from as a vector")
-    const from = this.#operand(addresses, source)
+    const operand = this.#operand(addresses, source)
+    const from = offset === undefined ? operand : this.#pageSource(operand)
     const end = through === undefined ? from : this.#operand(addresses, through)
     return [{ from, to: end, ...(offset === undefined ? {} : { offset: offset as number }) }]
   }
@@ -833,8 +836,11 @@ export class Processor {
       if (selection.offset !== undefined || (block.body.kind === "bytes" && this.#textual(block.body.mediaType))) {
         const offset = selection.offset ?? 0
         const text = this.#readable(block)
-        const end = Math.min(text.length, offset + 4_000)
-        const references = block.content.flatMap((part) => part.kind === "block" ? [{ kind: "block" as const, block: part.block }] : [])
+        const end = Math.min(text.length, offset + this.#loadWindow)
+        const references = [
+          { kind: "block" as const, block: from },
+          ...block.content.flatMap((part) => part.kind === "block" && !part.block.equals(from) ? [{ kind: "block" as const, block: part.block }] : []),
+        ]
         return [{ kind: "json", value: { ok: true, at, offset, remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
       }
       return [{ kind: "json", value: { ok: true, at } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
@@ -854,6 +860,26 @@ export class Processor {
     const carried = block.body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
     if (carried.length === 0) return [block.address]
     return carried.flatMap((address) => this.#valuesOf(this.#block(address)))
+  }
+
+  /** §8: an offset-load result is a typed continuation of its source. The
+   * source comes from immutable instruction bytes, not a continuation table. */
+  #pageSource(address: Address): Address {
+    const seen: Address[] = []
+    let current = address
+    while (!seen.some((held) => held.equals(current))) {
+      seen.push(current)
+      const result = this.#memory.get(current)
+      if (result?.body.kind !== "result") return current
+      const request = this.#memory.get(result.body.call)
+      if (request?.body.kind !== "output") return current
+      const call = new CompletionView(request.body.completion).calls[result.body.at ?? 0]
+      if (call?.tool !== "load" || !this.#json.isRecord(call.args) || call.args["offset"] === undefined) return current
+      const source = Resolver.recorded(call.args["from"], request.parents)
+      if (source === undefined) return current
+      current = source
+    }
+    return current
   }
 
   #callReferences(call: Call, addresses: Resolver): readonly Address[] {

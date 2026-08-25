@@ -109,11 +109,35 @@ test("load accepts natural point cardinality and records one form per operation"
   assert.doesNotMatch(JSON.stringify(load.parameters), /"reads"/)
 })
 
-test("bare load denotes returned values while offset denotes the exact block", () => {
+test("bare load denotes values while an offset page is a typed source continuation", () => {
   const architecture = read("ARCHITECTURE.md")
   assert.match(architecture, /A bare `load\(x\)` reads the value named by `x`/)
   assert.match(architecture, /a result Block names its carried typed values recursively/)
   assert.match(architecture, /`load\(x, offset\)` deliberately reads the\s+exact named Block's bounded representation/)
+  assert.match(architecture, /first carried Block is the source/)
+  assert.match(architecture, /Applying a later offset to that page receipt normalizes to the\s+source/)
+  assert.match(architecture, /page is not zipped a second time/)
+})
+
+test("set_base follows the idempotence of lineage projection", () => {
+  const architecture = read("ARCHITECTURE.md")
+  assert.match(architecture, /Because `pi_L`\s+is idempotent, selecting the standing base succeeds/)
+  assert.doesNotMatch(architecture + read("seed/system.md") + read("seed/machine.md"), /standing base is refused|projection is the standing base is refused/)
+})
+
+test("the selected model card is the sole authority for processor windows", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const compiler = read("processor/compile.ts")
+  const processor = read("processor/processor.ts")
+  const composition = read("composition/runtime.ts")
+
+  assert.match(architecture, /required `context_window` and `max_output` token facts/)
+  assert.match(architecture, /Processor has no model-size\s+fallback/)
+  assert.doesNotMatch(compiler + processor, /contextWindow:\s*120_000|DEFAULT_OUTPUT_WINDOW|DEFAULT_LOAD_WINDOW/)
+  assert.match(composition, /const inputWindow = modelEntry\.contextWindow - modelEntry\.maxOutput/)
+  assert.match(composition, /contextWindow: inputWindow/)
+  assert.match(composition, /outputWindow: modelEntry\.maxOutput/)
+  assert.match(composition, /zipper: Math\.min\(inputWindow, modelEntry\.maxOutput\)/)
 })
 
 test("a scalar store block part denotes a transported value, not its receipt", () => {

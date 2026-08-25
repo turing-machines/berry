@@ -30,13 +30,13 @@ export type Provider = Readonly<{
 export type ModelEntry = Readonly<{
   provider: Provider
   wire: string
+  /** Provider-advertised token limits; required facts of every model row. */
+  contextWindow: number
+  maxOutput: number
   /** The modalities the model reads (in) and emits (out); text is the floor. */
   reads: readonly string[]
   emits: readonly string[]
-  maxOutput?: number
   temperature?: number
-  /** The model's context window in tokens; composition may derive compiler policy from it. */
-  context?: number
   /** THE UPSTREAM IS NAMED: a router (the openrouter protocol) serves one wire id from several hosts whose serving
    * stacks differ — measured on minimax/minimax-m3: one host's tool-call parser dropped a third of the model's calls
    * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
@@ -56,6 +56,11 @@ const refuse = (path: string, diagnostic: string): never => {
 const numberOr = (path: string, value: unknown): number | undefined => {
   if (value === undefined) return undefined
   if (typeof value !== "number" || !Number.isFinite(value)) refuse(path, "expected a finite number")
+  return value as number
+}
+
+const positiveInteger = (path: string, value: unknown): number => {
+  if (!Number.isSafeInteger(value) || (value as number) <= 0) refuse(path, "expected a positive integer")
   return value as number
 }
 
@@ -111,9 +116,10 @@ const parseCatalog = (text: string): CatalogData => {
     }
     const wire = held["wire"]
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
-    const maxOutput = numberOr(`models.${name}.max_output`, held["max_output"])
+    const maxOutput = positiveInteger(`models.${name}.max_output`, held["max_output"])
     const temperature = numberOr(`models.${name}.temperature`, held["temperature"])
-    const context = numberOr(`models.${name}.context`, held["context"])
+    const contextWindow = positiveInteger(`models.${name}.context_window`, held["context_window"])
+    if (maxOutput >= contextWindow) refuse(`models.${name}.max_output`, "must be smaller than context_window")
     const upstream = wordsOr(`models.${name}.upstream`, held["upstream"], "a non-empty list of upstream host names, in order of preference")
     if (upstream !== undefined && (provider as Provider).protocol !== "openrouter") {
       refuse(`models.${name}.upstream`, "only a router (the openrouter protocol) picks an upstream host — an openai endpoint is its own host")
@@ -123,11 +129,11 @@ const parseCatalog = (text: string): CatalogData => {
     models.set(name, {
       provider: provider as Provider,
       wire: wire as string,
+      contextWindow,
+      maxOutput,
       reads,
       emits,
-      ...(maxOutput === undefined ? {} : { maxOutput }),
       ...(temperature === undefined ? {} : { temperature }),
-      ...(context === undefined ? {} : { context }),
       ...(upstream === undefined ? {} : { upstream }),
     })
   }
@@ -150,5 +156,11 @@ export class ModelCatalog {
 
   static fromFile(path: string): ModelCatalog {
     return ModelCatalog.fromText(readFileSync(path, "utf8"))
+  }
+
+  entry(name: string): ModelEntry {
+    const entry = this.models.get(name)
+    if (entry === undefined) throw new Error(`model ${name} is not in the catalog — listed: ${[...this.models.keys()].join(", ")}`)
+    return entry
   }
 }

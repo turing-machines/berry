@@ -44,7 +44,9 @@ The four language instructions are:
   and is accepted with either modifier; the committed instruction normalizes
   it to scalar form.
   A bare scalar point read is recorded as a one-element vector. Loaded text is inert data in this frame, and only
-  `call` can make a visible block a child system
+  `call` can make a visible block a child system. A page result explicitly
+  names its source and `next`; applying the next offset to either the source
+  or that page result continues the same source
 - `store { blocks }` appends one finite DAG of inert data blocks and returns
   its roots. `blocks` is an ordered non-empty vector of drafts; every draft has
   exactly one `content` vector. A `block` part contains either a visible
@@ -61,7 +63,8 @@ The four language instructions are:
 - `set_base { address }` accepts any exact visible address or label and moves
   the window cursor to the first record on the current primary lineage whose
   graph closure contains it. On a lineage record this is the record itself.
-  It only moves the window; it does not interpret your words. Before dropping
+  It only moves the window; it does not interpret your words. Repeating a
+  target whose projection is already the current base succeeds idempotently. Before dropping
   context, store one checkpoint whose exact address edges reach every record
   the continuation needs, move to that checkpoint, then load the checkpoint
   value returned as the typed block in the move result

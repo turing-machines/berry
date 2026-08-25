@@ -47,7 +47,7 @@ export type MachineOptions = Readonly<{
   tools: Tools
   root: RootCell
   log?: LogPort
-  limits?: Partial<CompilerLimits & Readonly<{ outputWindow: number }>>
+  limits: CompilerLimits & Readonly<{ outputWindow: number }>
 }>
 
 /** One configured language machine with a durable commit cursor. */
@@ -98,7 +98,7 @@ export class Machine {
       if (bundle !== undefined) throw new Error("an existing machine restores from its committed root")
       if (input !== undefined) throw new Error("restored start cannot carry new input")
     }
-    this.#processor = new Processor({ memory: this.memory, model: this.#model, head, ...(this.#limits === undefined ? {} : { limits: this.#limits }) })
+    this.#processor = new Processor({ memory: this.memory, model: this.#model, head, limits: this.#limits })
     this.#verifySystem(this.#processor.registers.tag, expectedNamespace)
     return this.#processor.registers
   }

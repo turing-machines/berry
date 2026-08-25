@@ -43,8 +43,11 @@ export class Composition {
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(ROOT, "workspace"))
     const memory = new Memory(new FileStorage(join(directory, "memory")))
+    const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
+    const modelEntry = catalog.entry(this.modelName)
+    const inputWindow = modelEntry.contextWindow - modelEntry.maxOutput
     const model = new ModelAssembler({
-      catalog: ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml")),
+      catalog,
       environment: this.environment.snapshot(),
       listener: (event) => this.events.emit(event),
       memory,
@@ -83,7 +86,17 @@ export class Composition {
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
     const root = new FileRoot(directory, randomUUID)
-    const machine = new Machine({ memory, model, modelName: this.modelName, tools: new Tools(tools), root, log: this.logger.channel("machine") })
+    const machine = new Machine({
+      memory,
+      model,
+      modelName: this.modelName,
+      tools: new Tools(tools),
+      root,
+      log: this.logger.channel("machine"),
+      // The advertised window contains prompt and completion. Reserving the
+      // configured completion cap leaves the compiler its lawful input side.
+      limits: { contextWindow: inputWindow, outputWindow: modelEntry.maxOutput, zipper: Math.min(inputWindow, modelEntry.maxOutput) },
+    })
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")
       const bundle = bundlePath === undefined || bundlePath === ""

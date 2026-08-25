@@ -88,7 +88,8 @@ choose the child's aperture.
   form when a modifier is present. A range past one window's budget shows its
   head and names where to continue.
   A long record shows a slice and ends with where to continue: call again
-  with that `offset`. A tree (a record naming other records by name) reads
+  with that `offset`, naming either its shown source or the page result itself.
+  Both continue the same source. A tree (a record naming other records by name) reads
   as its names beside their addresses — load a child's address to read
   it. A stored payload (a fetched page, a payload you were given) reads
   as its text; a binary one states its kind and size — and reaches you
@@ -126,8 +127,8 @@ choose the child's aperture.
   that record. The landing is the first record on the primary-parent lineage of `head`
   whose graph closure contains the operand. It is identity for a lineage
   record, so there is one address domain rather than a second cursor-address
-  type. Naming an operand whose projection is the standing base is refused;
-  it would move nothing. Before a move that drops settled context, `store`
+  type. Naming an operand whose projection is the standing base succeeds as
+  the same idempotent move. Before a move that drops settled context, `store`
   one checkpoint whose exact address edges reach every record the
   continuation needs. On a later turn move to that checkpoint; after the
   move, its typed block value is returned in the move result; `load` that value

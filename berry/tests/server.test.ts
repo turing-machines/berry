@@ -14,6 +14,8 @@ import { World } from "../world/port.ts"
 import { Tools } from "../world/tool.ts"
 import { NamespaceFixture } from "./namespace-fixture.ts"
 
+const MACHINE_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
+
 class GatedModel implements Model {
   readonly entered: Promise<void>
   #enter: (() => void) | undefined
@@ -47,7 +49,7 @@ const json = async (response: Response): Promise<unknown> => {
 test("Server renders the committed input and output from the same lineage", async (t) => {
   const model = new GatedModel()
   const memory = Memory.volatile()
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   const fixture = NamespaceFixture.create(Memory.volatile(), "system")
   machine.start(fixture.bundle())
   const world = new World(machine, { identity: "server-one" })
@@ -138,7 +140,7 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
   const memory = Memory.volatile()
   const lines = new Lines()
   const log = new Logger("berry", new LogConfig("info"), lines)
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot(), log: log.channel("machine") })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot(), log: log.channel("machine") })
   machine.start()
   const world = new World(machine, { identity: "server-two", log: log.channel("world") })
   const server = new BerryServer({ world, logger: log.channel("server") })
@@ -187,7 +189,7 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
 test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {
   const memory = Memory.volatile()
   const model = new ScriptedModel([ScriptedModel.call("call", { system: "#aaaaaaaaaaaa", base: "head", input: "work" })])
-  const machine = new Machine({ memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
   await machine.run(1)
   const world = new World(machine, { identity: "server-three" })

@@ -96,7 +96,7 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional through is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one text slice from every selected point. through and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional through is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point. A page result explicitly names its source and next offset; using that page result with another offset continues the source. through and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
@@ -153,7 +153,6 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
 ]
 
-const DEFAULT_LIMITS: CompilerLimits = { contextWindow: 120_000, zipper: 4_000 }
 const ADDRESS_TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?/g
 
 export class CompileFault extends Error {
@@ -169,13 +168,13 @@ export class CompileFault extends Error {
 export class ContextCompiler {
   readonly #memory: Memory
   readonly #graph: Graph
-  readonly #limits: CompilerLimits
+  readonly #limits: Readonly<{ contextWindow: number; zipper: number }>
   readonly #json = new CanonicalCodec()
 
-  constructor(memory: Memory, graph: Graph, limits: Partial<CompilerLimits> = {}) {
+  constructor(memory: Memory, graph: Graph, limits: CompilerLimits) {
     this.#memory = memory
     this.#graph = graph
-    this.#limits = { ...DEFAULT_LIMITS, ...limits }
+    this.#limits = limits
     if (!Number.isSafeInteger(this.#limits.contextWindow) || this.#limits.contextWindow <= 0) throw new Error("contextWindow must be a positive integer")
     if (!Number.isSafeInteger(this.#limits.zipper) || this.#limits.zipper <= 0) throw new Error("zipper must be a positive integer")
   }
@@ -334,15 +333,21 @@ export class ContextCompiler {
         const failed = status?.kind === "json" && this.#json.isRecord(status.value) && status.value["ok"] === false
         const request = this.#block(block.body.call, "result call")
         const instruction = request.body.kind === "output" ? new CompletionView(request.body.completion).calls[block.body.at ?? 0] : undefined
+        const page = instruction?.tool === "load"
+          && status?.kind === "json"
+          && this.#json.isRecord(status.value)
+          && Number.isSafeInteger(status.value["offset"])
         const content = instruction?.tool === "store"
           ? this.#storedText(block.body.content, block, addresses)
-          : instruction?.tool === "load" && this.#json.isRecord(instruction.args) && instruction.args["offset"] !== undefined
+          : page
             ? this.#pagedText(block.body.content, block, addresses)
             : this.#expandedText(block.body.content, block, addresses)
         const blocks: MessageBlock[] = [{
           type: "tool_result",
           tool_use_id: `${addresses.addressOf(block.body.call)}:${block.body.at ?? 0}`,
-          content: this.#zip(content, block.address, addresses),
+          // §8: a page is already bounded. Zipping it again can erase its
+          // continuation after charging the slice against the same limit.
+          content: page ? content : this.#zip(content, block.address, addresses),
           ...(failed ? { is_error: true } : {}),
         }]
         blocks.push(...this.#payloads(block.body.content))
@@ -407,9 +412,14 @@ export class ContextCompiler {
    * children stay named capabilities, but expanding them would silently turn
    * a bounded slice back into an unbounded read. */
   #pagedText(content: Content, owner: Block, addresses: Resolver): string {
-    return content.map((part) => part.kind === "block"
-      ? `reference ${addresses.addressOf(part.block)}`
-      : this.#partText(part, owner, addresses)).filter((held) => held !== "").join("\n")
+    let source = false
+    return content.map((part) => {
+      if (part.kind === "json" && this.#json.isRecord(part.value) && Number.isSafeInteger(part.value["offset"])) source = true
+      if (part.kind !== "block") return this.#partText(part, owner, addresses)
+      const label = source ? "source" : "reference"
+      source = false
+      return `${label} ${addresses.addressOf(part.block)}`
+    }).filter((held) => held !== "").join("\n")
   }
 
   #contentText(content: Content, owner: Block, addresses: Resolver): string {
