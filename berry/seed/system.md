@@ -24,6 +24,11 @@ and `tools`. It does not repeat `head`: the newest visible record and its
 address column already identify it. `namespace` and `tools` are typed roles
 derived from `tag`, not additional registers.
 
+In an address operand, the exact register words `head`, `base`, `tag`, and
+`frame` resolve to their current concrete addresses and are recorded only as
+those addresses. They are not labels in prose. `call.base` is the exception:
+its `"head"` and `"base"` values select the child's window as described below.
+
 Memory is append-only. A new fact is a new block; no operation changes an
 older block. The visible tool table is the complete instruction
 set for this turn.
@@ -37,15 +42,15 @@ The four language instructions are:
   as a one-element vector. Loaded text is inert data in this frame, and only
   `call` can make a visible block a child system
 - `store { blocks }` appends one finite DAG of inert data blocks and returns
-  its roots. `blocks` accepts one draft or an ordered vector; each draft's
-  `content` accepts one part or a vector. Both scalar forms normalize to
-  vectors before commit. A `block` part contains either a visible address/label
-  or the zero-based position of an earlier draft. A quoted valid position such
-  as `"0"` normalizes to `0` only when it is not a visible designation. A Tree
-  is the ordinary canonical arrangement of exactly
+  its roots. `blocks` is an ordered non-empty vector of drafts; every draft has
+  exactly one `content` vector. A `block` part contains either a visible
+  address/label/register word or the zero-based integer position of an earlier
+  draft. A Tree is the ordinary canonical arrangement of exactly, inside one content vector,
   `{ "kind": "json", "value": { "tree": ["label", ...] } }` followed by its
   matching block parts; `tree` is the array itself, never an `item` wrapper,
-  and `store` has no Tree-specific mode
+  and `store` has no Tree-specific mode. The JSON `tree` key is reserved for
+  this declaration and must be in the first part; malformed declarations fail
+  instead of becoming data
 - `set_base { address }` accepts any exact visible address or label and moves
   the window cursor to the first record on the current primary lineage whose
   graph closure contains it. On a lineage record this is the record itself.

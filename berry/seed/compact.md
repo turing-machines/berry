@@ -14,9 +14,10 @@ never memory: everything dropped from view stays one `load` away.
    with integer `block` positions and to already-visible records with string
    `block` operands. Its manifest is exactly
    `{ "kind": "json", "value": { "tree": ["label", ...] } }`, never a nested
-   `item` object. A one-part draft may use scalar `content`; the machine
-   records it as a one-element vector. Its
-   returned root is the checkpoint; its parts are the checkpoint's typed edges.
+   `item` object. The manifest and its matching block parts belong to the same
+   content vector. The `tree` key is reserved for this first-part declaration:
+   malformed forms fail and are never checkpoints. Its returned root is the checkpoint; its parts are the
+   checkpoint's typed edges.
 2. Load the returned Tree once and verify that its labels resolve to the
    intended records. A malformed or incomplete index is not a checkpoint.
 3. On the NEXT turn call `set_base` with the exact checkpoint address. The

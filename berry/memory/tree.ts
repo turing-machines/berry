@@ -2,9 +2,11 @@ import { Address } from "./address.ts"
 import type { Block, Provenance } from "./block.ts"
 import { BlockDraft } from "./block.ts"
 import { CanonicalCodec } from "./codec.ts"
+import type { Json } from "./codec.ts"
 import type { Memory } from "./memory.ts"
 
 export type TreeEntry = Readonly<{ label: string; address: Address }>
+type DeclarationPart = Readonly<{ kind: string; value?: Json }>
 
 const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
@@ -31,22 +33,43 @@ export class Tree {
     return Tree.#from(block)
   }
 
-  static #from(source: Pick<Block, "body" | "parents">): Tree {
-    if (source.body.kind !== "data") throw new Error("tree must be a data block")
-    const [manifest, ...parts] = source.body.content
+  /** A leading `tree` key declares the arrangement; declarations never
+   * silently degrade to unrelated data after an operand mistake (§5, §8). */
+  static assertDeclaration(content: readonly DeclarationPart[]): void {
+    const json = new CanonicalCodec()
+    const at = content.findIndex((part) => part.kind === "json" && json.isRecord(part.value) && Object.hasOwn(part.value, "tree"))
+    if (at < 0) return
+    if (at !== 0) throw new Error("tree manifest must be the first content part")
+    Tree.#labels(content)
+  }
+
+  static #labels(content: readonly DeclarationPart[]): readonly string[] {
+    const [manifest, ...parts] = content
     const json = new CanonicalCodec()
     if (manifest?.kind !== "json" || !json.isRecord(manifest.value) || Object.keys(manifest.value).length !== 1) {
       throw new Error("tree manifest is invalid")
     }
     const table = manifest.value["tree"]
-    if (!Array.isArray(table) || table.some((label) => typeof label !== "string")) throw new Error("tree manifest is invalid")
+    if (!Array.isArray(table) || table.some((label) => typeof label !== "string")) {
+      throw new Error("tree manifest must contain one string array")
+    }
     const labels = table as readonly string[]
     if (labels.length !== parts.length) throw new Error("tree manifest does not name every part")
-    const entries: TreeEntry[] = []
     for (const [order, label] of labels.entries()) {
       if (label === "") throw new Error("tree label must not be empty")
       const prior = labels[order - 1]
       if (prior !== undefined && compare(prior, label) >= 0) throw new Error(`tree label ${label} is not in canonical order`)
+      if (parts[order]?.kind !== "block") throw new Error(`tree label ${label} does not name a block part`)
+    }
+    return labels
+  }
+
+  static #from(source: Pick<Block, "body" | "parents">): Tree {
+    if (source.body.kind !== "data") throw new Error("tree must be a data block")
+    const labels = Tree.#labels(source.body.content)
+    const parts = source.body.content.slice(1)
+    const entries: TreeEntry[] = []
+    for (const [order, label] of labels.entries()) {
       const part = parts[order]
       if (part?.kind !== "block") throw new Error(`tree label ${label} does not name a block part`)
       entries.push({ label, address: part.block })

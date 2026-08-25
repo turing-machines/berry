@@ -106,6 +106,14 @@ address and cannot be shadowed by a label. Address rendering always returns
 the one local `#` spelling. Before commit, every accepted instruction operand
 is replaced by that spelling, so aliases never enter durable identity.
 
+The exact words `head`, `base`, `tag`, and `frame` are reserved register
+designations at address-operand positions. Processor samples them from the
+cycle being compiled and records only the concrete visible address. They do
+not enter `Resolver`: the same words in prose or inert JSON create no edge,
+and an absent `frame` resolves nothing. `call.base` retains its two control
+selectors: `"head"` opens the child at the committed call and `"base"` shares
+the caller aperture; those selectors are not address aliases.
+
 An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `ChatWire` alone renders that field as the leading
 `[#local]` column required by a text model. A model completion contains words
@@ -171,10 +179,13 @@ The four language instructions are `load`, `store`, `set_base`, and
   every value needed by the continuation
 - `call` enters a closed child continuation
 
-At the model operand boundary, `store.blocks` accepts one draft or a non-empty
-vector, and each draft's `content` accepts one Part or a vector. Processor
-normalizes both cardinalities to vectors before the output is committed; only
-that canonical spelling enters durable identity. A block part contains either
+Firmware projects one generative grammar for `store`: `blocks` is a non-empty
+draft vector and every draft's `content` is a Part vector. Processor's operand
+boundary is a merciful superset: it also accepts either singleton after a
+model collapses cardinality, then normalizes both to vectors before the output
+is committed. Only the projected vector spelling enters durable identity. The
+tolerant parser grammar is never expanded into the model schema: projection
+has one nesting, while recovery remains possible. A block part contains either
 a visible address designation or the integer position of an earlier draft. A
 string operand is resolved as a visible designation first; only when no such
 designation exists may its canonical unsigned-decimal spelling normalize to a
@@ -185,9 +196,14 @@ no local naming domain is introduced.
 The Processor resolves the finite graph, `BlockDraft` derives each `Parents`,
 and Memory derives each `Address`; the result carries only the graph roots as
 typed block parts in draft order, after identical drafts collapse to their one
-content address. The instruction accepts no envelope fields and is blind to
-arrangements inside a draft's content. Thus the same operation writes ordinary
-data, a canonical Tree, or any finite DAG without a Tree-specific instruction.
+content address. The instruction accepts no envelope fields. A JSON object key
+named `tree` is the Tree discriminant and must occur in the first part:
+Processor asks Tree's one grammar to validate every such declaration in the
+finite literal before appending any draft. An invalid declaration is a
+`parse_failure`, never successful unrelated data; content without that
+discriminant remains ordinary inert data. Thus the same operation writes
+ordinary data, a canonical Tree, or any finite DAG without a Tree-specific
+instruction.
 A replay after a partial storage failure is idempotent; blocks not yet reached
 by a committed root are merely unreachable immutable values, not a partial
 transaction.

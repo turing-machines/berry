@@ -229,6 +229,23 @@ test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing
   assert.match(JSON.stringify(itemFault), /store content part is invalid/)
 })
 
+test("STORE refuses block parts flattened beside drafts instead of guessing their owner", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("store", {
+    blocks: [
+      { content: [{ kind: "text", text: "item" }] },
+      { kind: "block", block: "0" },
+    ],
+  }))
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.read(processor.snapshot())
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /store block draft must contain exactly one content array/)
+})
+
 test("STORE takes roots after content-addressed drafts collapse", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("store", {
@@ -250,25 +267,28 @@ test("STORE takes roots after content-addressed drafts collapse", async () => {
   assert.equal(root?.parents[0]?.equals(Memory.volatile().append(BlockDraft.data(text("same")))), true)
 })
 
-test("a malformed Tree arrangement remains inert data and creates no bindings", async () => {
+test("a declared Tree is canonical or the whole STORE literal is refused before append", async () => {
   const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", storeContent([
-      { kind: "json", value: { tree: ["child", "missing"] } },
-      { kind: "block", block: "child.md" },
-  ])))
+  const brief = "brief that must not become an unreachable partial write"
+  const briefAddress = Memory.volatile().append(BlockDraft.data(text(brief)))
+  const model = new TableModel(() => instruction("store", {
+    blocks: [
+      { content: [{ kind: "text", text: brief }] },
+      { content: [
+        { kind: "json", value: { tree: { item: ["queue-item-01"] } } },
+        { kind: "block", block: 0 },
+      ] },
+    ],
+  }))
   const processor = new Processor({ memory, model, head: input })
 
   await processor.step()
 
   const result = memory.read(processor.snapshot())
   assert.equal(result?.body.kind, "result")
-  const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(value?.kind === "block")
-  const data = memory.read(value.block)
-  assert.ok(data)
-  assert.throws(() => Tree.from(data), /does not name every part/)
-  assert.equal(Tree.of(data), undefined)
-  assert.equal(processor.context().addresses.has("child"), false)
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /tree manifest must contain one string array/)
+  assert.equal(memory.has(briefAddress), false)
 })
 
 test("VIEW projects the root input and one model pass commits a terminal record", async () => {
@@ -566,6 +586,23 @@ test("LOAD reads every block admitted to the finite address table", async () => 
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
   assert.deepEqual(args, { from: [`#${childSystem.digest.slice(0, 12)}`] })
   assert.match(JSON.stringify(processor.context().messages), /child doctrine/)
+})
+
+test("LOAD samples a register designation and records only its concrete address", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("load", { from: ["head"] }))
+  const processor = new Processor({ memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.read(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(input)), true)
+  const request = result?.body.kind === "result" ? memory.read(result.body.call) : undefined
+  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  assert.deepEqual(args, { from: [`#${input.digest.slice(0, 12)}`] })
+  assert.equal(request?.parents[0]?.equals(input), true)
+  assert.doesNotMatch(JSON.stringify(args), /head/)
 })
 
 test("LOAD reads an ordered vector in one result", async () => {

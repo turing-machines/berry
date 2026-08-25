@@ -60,7 +60,9 @@ const STORE_PART: Json = {
         kind: { const: "json" },
         value: {
           ...CanonicalCodec.valueSchema,
-          description: "Any JSON value. A canonical Tree manifest is exactly {\"tree\":[\"label\", ...]}; tree is the array itself, with no item wrapper.",
+          description: "Any JSON value. A leading object with a tree key declares a Tree and must be exactly {\"tree\":[\"label\", ...]}; tree is the array itself, with no item wrapper.",
+          properties: { tree: { type: "array", items: { type: "string" } } },
+          examples: [{ tree: ["item-01", "item-02"] }],
         },
       },
       required: ["kind", "value"],
@@ -71,7 +73,7 @@ const STORE_PART: Json = {
       properties: {
         kind: { const: "block" },
         block: {
-          description: "An exact visible Tree label/address, or the zero-based index of an earlier draft in this call.",
+          description: "An exact visible Tree label/address, a current register word, or the zero-based index of an earlier draft in this call.",
           anyOf: [{ type: "string" }, { type: "integer", minimum: 0 }],
         },
       },
@@ -84,7 +86,7 @@ const STORE_PART: Json = {
 const STORE_DRAFT: Json = {
   type: "object",
   properties: {
-    content: { anyOf: [STORE_PART, { type: "array", items: STORE_PART }] },
+    content: { type: "array", items: STORE_PART },
   },
   required: ["content"],
   additionalProperties: false,
@@ -93,15 +95,15 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. With scalar from, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. With scalar from, optional to reads one forward lineage stretch and optional offset reads one text-payload slice; to and offset are exclusive. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
         from: {
-          description: "One exact visible Tree label/address, or an ordered non-empty vector of them. One leading # is accepted on a label.",
+          description: "One exact visible Tree label/address/register word, or an ordered non-empty vector of them. One leading # is accepted on a label.",
           anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
         },
-        to: { type: "string", description: "Optional exact visible Tree label or address on the same lineage; requires scalar from." },
+        to: { type: "string", description: "Optional exact visible Tree label, address or register word on the same lineage; requires scalar from." },
         offset: { type: "integer", minimum: 0, description: "Optional text-payload offset; requires scalar from." },
       },
       required: ["from"],
@@ -110,12 +112,14 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. blocks accepts one draft or an ordered vector; draft content accepts one part or a vector. Both normalize to vectors before commit. A block part may name a visible address or an earlier draft index. A canonical Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed by matching block parts; tree is the label array itself, never an item wrapper.",
+    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft. A canonical Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed inside that same content vector by matching block parts; tree is the label array itself, never an item wrapper.",
     parameters: {
       type: "object",
       properties: {
         blocks: {
-          anyOf: [STORE_DRAFT, { type: "array", minItems: 1, items: STORE_DRAFT }],
+          type: "array",
+          minItems: 1,
+          items: STORE_DRAFT,
         },
       },
       required: ["blocks"],
@@ -127,7 +131,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
     description: "Move the window cursor to the first record through which one visible address entered this lineage.",
     parameters: {
       type: "object",
-      properties: { address: { type: "string", description: "Any exact visible Tree label or address. One leading # is accepted on a label; the leading # on an address is optional." } },
+      properties: { address: { type: "string", description: "Any exact visible Tree label, address or current register word. One leading # is accepted on a label; the leading # on an address is optional." } },
       required: ["address"],
       additionalProperties: false,
     },
@@ -138,7 +142,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
     parameters: {
       type: "object",
       properties: {
-        system: { type: "string", description: "Exact visible Tree label or address of the child system; one leading # is accepted on a label." },
+        system: { type: "string", description: "Exact visible Tree label, address or current register word of the child system; one leading # is accepted on a label." },
         base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         input: CanonicalCodec.valueSchema,
       },

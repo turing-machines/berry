@@ -49,19 +49,27 @@ test("store admits one finite content DAG without a nominal Tree mode", () => {
   assert.ok(store)
   assert.deepEqual((store.parameters as { readonly required?: readonly string[] }).required, ["blocks"])
   assert.match(store.description, /finite DAG/i)
-  assert.match(store.description, /one draft or an ordered vector/)
-  assert.match(store.description, /content accepts one part or a vector/)
+  assert.match(store.description, /blocks is one ordered non-empty vector of drafts/)
+  assert.match(store.description, /every draft contains one content vector/)
   assert.doesNotMatch(INSTRUCTIONS.map((instruction) => instruction.name).join("\n"), /store_tree/i)
-  assert.match(architecture, /same operation writes ordinary\s+data, a canonical Tree, or any finite DAG/)
+  assert.match(architecture, /same\s+operation\s+writes\s+ordinary\s+data,\s+a\s+canonical\s+Tree,\s+or\s+any\s+finite\s+DAG/)
   assert.match(architecture, /accepts no envelope fields/)
   assert.match(architecture, /backward-position rule is a topological\s+order/)
   assert.match(architecture, /no local naming domain is introduced/)
   assert.doesNotMatch(JSON.stringify(store.parameters), /"bind"|"ref"/)
   assert.match(JSON.stringify(store.parameters), /zero-based index/)
-  assert.match(JSON.stringify(store.parameters), /"anyOf"/)
-  assert.match(architecture, /normalizes both cardinalities to vectors before the output is committed/)
+  const parameters = store.parameters as { readonly properties?: { readonly blocks?: { readonly type?: string; readonly items?: { readonly properties?: { readonly content?: { readonly type?: string; readonly items?: unknown } } } } } }
+  assert.equal(parameters.properties?.blocks?.type, "array")
+  assert.equal(parameters.properties?.blocks?.items?.properties?.content?.type, "array")
+  assert.ok(parameters.properties?.blocks?.items?.properties?.content?.items !== undefined)
+  assert.match(architecture, /normalizes both to vectors before the output\s+is committed/)
+  assert.match(architecture, /tolerant parser grammar is never expanded into the model schema/)
   assert.match(architecture, /resolved as a visible designation first/)
   assert.match(store.description, /tree is the label array itself, never an item wrapper/)
+  assert.match(JSON.stringify(store.parameters), /"examples":\[\{"tree":\["item-01","item-02"\]\}\]/)
+  assert.match(JSON.stringify(store.parameters), /"tree":\{"type":"array","items":\{"type":"string"\}\}/)
+  assert.match(architecture, /A JSON object key\s+named `tree` is the Tree discriminant and must occur in the first part/)
+  assert.match(architecture, /before appending\s+any draft/)
 })
 
 test("tool parameters assert the Json domain instead of describing an absent type", () => {
@@ -89,6 +97,17 @@ test("load accepts natural point cardinality and records one canonical vector fo
   assert.match(load.description, /to and offset are exclusive/)
   assert.match(architecture, /point read is canonically recorded as a vector/)
   assert.doesNotMatch(JSON.stringify(load.parameters), /"reads"/)
+})
+
+test("register words are operand-local aliases, never a second durable address domain", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const load = INSTRUCTIONS.find((instruction) => instruction.name === "load")
+
+  assert.ok(load)
+  assert.match(load.description, /register words head, base, tag and frame are accepted and recorded as their concrete addresses/)
+  assert.match(architecture, /reserved register\s+designations at address-operand positions/)
+  assert.match(architecture, /They do\s+not enter `Resolver`/)
+  assert.match(architecture, /`call\.base` retains its two control\s+selectors/)
 })
 
 test("memory defines immutable graph values while processor interprets completions", () => {

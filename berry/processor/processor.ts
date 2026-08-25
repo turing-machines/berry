@@ -11,6 +11,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { Tree } from "../memory/tree.ts"
 
 export type ProcessorFaultCode =
   | "invalid_registers"
@@ -133,7 +134,7 @@ export class Processor {
     }
     if (signal?.aborted === true || !this.#registers.head.equals(cycle.head)) throw new DOMException("cycle superseded", "AbortError")
     const addresses = Resolver.from(context.addresses)
-    const recorded = this.#recordedCompletion(completion, addresses)
+    const recorded = this.#recordedCompletion(completion, addresses, cycle)
     const calls = new CompletionView(recorded).calls
     if (recorded.stop !== "halt" && calls.length > 0) {
       throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
@@ -617,14 +618,21 @@ export class Processor {
     }
   }
 
-  #recordedCompletion(completion: Completion, resolver: Resolver): Completion {
+  #recordedCompletion(completion: Completion, resolver: Resolver, registers: Registers): Completion {
     const relocate = (call: Call): Call => {
       if (!this.#json.isRecord(call.args)) return call
       const args: Record<string, Json> = { ...call.args }
+      const resolve = (value: string): Address | undefined => {
+        if (value === "head") return registers.head
+        if (value === "base") return registers.base
+        if (value === "tag") return registers.tag
+        if (value === "frame") return registers.frame
+        return resolver.resolve(value)
+      }
       const operand = (name: string): void => {
         const value = args[name]
         if (typeof value !== "string") return
-        const address = resolver.resolve(value)
+        const address = resolve(value)
         if (address !== undefined) args[name] = resolver.addressOf(address)
       }
       switch (call.tool) {
@@ -633,11 +641,11 @@ export class Processor {
           if (Array.isArray(from)) {
             args["from"] = from.map((value): Json => {
               if (typeof value !== "string") return value
-              const address = resolver.resolve(value)
+              const address = resolve(value)
               return address === undefined ? value : resolver.addressOf(address)
             })
           } else if (typeof from === "string") {
-            const address = resolver.resolve(from)
+            const address = resolve(from)
             const value = address === undefined ? from : resolver.addressOf(address)
             args["from"] = args["to"] === undefined && args["offset"] === undefined ? [value] : value
           }
@@ -655,7 +663,7 @@ export class Processor {
             if (content === undefined) return block
             return { ...block, content: content.map((part): Json => {
               if (!this.#json.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return part
-              const address = resolver.resolve(part["block"])
+              const address = resolve(part["block"])
               if (address !== undefined) return { ...part, block: resolver.addressOf(address) }
               const index = /^(?:0|[1-9][0-9]*)$/.test(part["block"]) ? Number(part["block"]) : undefined
               return index !== undefined && Number.isSafeInteger(index) && index < at ? { ...part, block: index } : part
@@ -689,7 +697,7 @@ export class Processor {
       if (!this.#json.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
         throw new ProcessorFault("parse_failure", "store block draft must contain exactly one content array")
       }
-      return { content: held["content"].map((part): StoredPart => {
+      const content = held["content"].map((part): StoredPart => {
         if (!this.#json.isRecord(part) || typeof part["kind"] !== "string") throw new ProcessorFault("parse_failure", "store content part is invalid")
         const keys = Object.keys(part)
         const exact = (expected: readonly string[]): boolean => keys.length === expected.length && keys.every((key) => expected.includes(key))
@@ -710,7 +718,13 @@ export class Processor {
           default:
             throw new ProcessorFault("parse_failure", `store content kind ${part["kind"]} is invalid`)
         }
-      }) }
+      })
+      try {
+        Tree.assertDeclaration(content)
+      } catch (error) {
+        throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : "tree declaration is invalid", { cause: error })
+      }
+      return { content }
     })
   }
 
