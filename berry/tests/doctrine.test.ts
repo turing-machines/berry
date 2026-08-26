@@ -32,14 +32,12 @@ test("a decorative label sigil resolves once and never becomes identity", () => 
 test("a cut preserves only graph-closed state, never semantically privileged prose", () => {
   const architecture = read("ARCHITECTURE.md")
   const firmware = INSTRUCTIONS.find((instruction) => instruction.name === "set_base")?.description ?? ""
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md"].map(read).join("\n")
 
   assert.match(architecture, /State\s+survives exactly when a retained typed\s+edge reaches it/)
   assert.match(architecture, /checkpoint is an ordinary block whose closure contains\s+every value needed by the continuation/)
   assert.doesNotMatch(firmware, /words|summary|checkpoint/i)
   assert.doesNotMatch(teachings, /carry state|same turn's words|turn's OWN WORDS|Empty words refuse/i)
-  assert.match(read("seed/long-work.md"), /"tree": \["queue", "result\.item-01"/)
-  assert.match(read("seed/long-work.md"), /typed edge makes Q part of the checkpoint's closure/)
 })
 
 test("store admits one finite content DAG without a nominal Tree mode", () => {
@@ -76,7 +74,7 @@ test("store admits one finite content DAG without a nominal Tree mode", () => {
   assert.match(architecture, /`store` returns only root names and never\s+implicitly reads arbitrary stored content/)
   assert.match(architecture, /returned root is a Tree, its\s+finite label-to-address table is part of that name and is rendered immediately/)
   assert.match(architecture, /before appending\s+any draft/)
-  assert.match(read("seed/long-work.md"), /manifest label and its block part must occur at the same relative position/)
+  assert.match(read("seed/compact.md"), /manifest and its matching block parts belong to the same\s+content vector and share pair order/)
 })
 
 test("tool parameters assert the Json domain instead of describing an absent type", () => {
@@ -226,8 +224,7 @@ test("teachings never offer an address-shaped placeholder as an operand", () => 
 
 test("named routines have one activation boundary", () => {
   const system = read("seed/system.md")
-  const longWork = read("seed/long-work.md")
-  const closedSystems = [longWork, read("seed/computer.md"), read("seed/mcp-stdio.md")]
+  const closedSystems = [read("seed/computer.md"), read("seed/mcp-stdio.md")]
 
   assert.match(system, /first instruction is a\s+direct `call`/)
   assert.match(system, /Do not load the routine\s+first/)
@@ -236,8 +233,6 @@ test("named routines have one activation boundary", () => {
     assert.match(routine, /You are inside the one closed/)
     assert.doesNotMatch(routine, /Activate it with/)
   }
-  assert.match(longWork, /Never call `long-work\.md` from this frame/)
-  assert.match(longWork, /direct closed call to `research\.md`/)
 })
 
 test("parallel closed calls are a replayable fork and ordered join", () => {
@@ -299,17 +294,15 @@ test("computer and MCP teachings preserve the external-device boundary", () => {
   assert.match(mcp, /mcp_dispatch_unanswered.*indeterminate/)
 })
 
-test("long-work teaching states its indexed completion condition and final artifact", () => {
+test("long-work states semantic completion without prescribing execution representation", () => {
   const longWork = read("seed/long-work.md")
 
-  assert.match(longWork, /RESULTS is a function AND domain\(RESULTS\) = domain\(QUEUE\)[\s\S]*AND FINAL has a successful store result/)
-  assert.match(longWork, /words-only turn returns from this frame[\s\S]*permits that return\s+only after the condition is visible/)
-  assert.match(longWork, /every QUEUE id must occur\s+exactly once in RESULTS/)
-  assert.match(longWork, /synthesis belongs to FINAL\s+and is never itself a QUEUE item/)
-  assert.match(longWork, /do not search the caller lineage for imagined follow-on output/)
-  assert.match(longWork, /Store the complete FINAL\s+artifact once/)
-  assert.match(longWork, /exact stored FINAL root\s+address/)
-  assert.match(longWork, /Do not return an invented process\s+audit/)
+  assert.match(longWork, /derive the required parts, their dependencies,\s+and the completion criteria from its meaning/)
+  assert.match(longWork, /Pursue independent parts concurrently/)
+  assert.match(longWork, /every required part has one\s+corresponding result/)
+  assert.match(longWork, /final answer must\s+contain the deliverable itself/)
+  assert.match(longWork, /Never substitute a plan, status report, shortened placeholder, or\s+pointer to work elsewhere/)
+  assert.doesNotMatch(longWork, /\b(?:Processor|Block|Tree|QUEUE|RESULTS|store|load|set_base|address|frame|lineage|graph|closure|slot)\b/i)
 })
 
 test("research acquisition has a terminal instead of an unquenchable one-more loop", () => {
@@ -338,7 +331,7 @@ test("a child returns its deliverable as the final block without an address hand
   const research = read("seed/research.md")
 
   assert.match(architecture, /final child block is the return value itself/)
-  assert.match(longWork, /returned\s+child block is the artifact itself/)
+  assert.match(longWork, /final answer must\s+contain the deliverable itself/)
   assert.match(research, /Return the complete report as this child's final words/)
   assert.match(research, /do not ask the caller to\s+recover an address from prose/)
   assert.doesNotMatch(research, /full report:|Deliver by reference/)
