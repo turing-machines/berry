@@ -337,7 +337,7 @@ class PinTree extends FileTool {
     const node = this.files.read(path)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
     const root = this.graph.capture(node, "world")
-    return [{ kind: "json", value: { ok: true, path, kind: "tree" } }, { kind: "block", block: root }]
+    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 

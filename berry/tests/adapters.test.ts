@@ -245,6 +245,10 @@ test("Bash is one bounded projection of ComputerSessions and returns shell statu
     { kind: "text", text: "stderr\ndiagnostic" },
   ])
 
+  const pipeline = await bash.invoke({ command: "{ printf failed; exit 7; } | tail -1" })
+  assert.deepEqual(pipeline[0], { kind: "json", value: { ok: false, exitCode: 7, signal: null, stdoutBytes: 6, stderrBytes: 0 } })
+  assert.deepEqual(pipeline[1], { kind: "text", text: "stdout\nfailed" })
+
   const source = Payload.fromBytes(memory, new TextEncoder().encode("printf addressed-bash"), "text/plain", "world").descriptor
   const word = `#${source.digest.slice(0, 12)}`
   const addressed = await bash.invoke({ command: word }, undefined, {

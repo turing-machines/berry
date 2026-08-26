@@ -16,6 +16,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 
 export { ProcessorFault } from "./fault.ts"
@@ -854,8 +855,9 @@ export class Processor {
       })
       try {
         Tree.assertDeclaration(content)
+        Sequence.assertDeclaration(content)
       } catch (error) {
-        throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : "tree declaration is invalid", { cause: error })
+        throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : "arrangement declaration is invalid", { cause: error })
       }
       return { content }
     })

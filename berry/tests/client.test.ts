@@ -10,6 +10,7 @@ import { piecesOf, spell } from "../clients/app/src/address.ts"
 import { MemorySelection } from "../clients/app/src/memory-entry.ts"
 import { GlassRoute } from "../clients/app/src/route.ts"
 import { entriesOf } from "../clients/app/src/entry.ts"
+import { presentedBindings, resultBindings } from "../clients/app/src/bindings.ts"
 
 /**
  * The client's pure folds, pinned from outside the client: the pump —
@@ -19,6 +20,43 @@ import { entriesOf } from "../clients/app/src/entry.ts"
  */
 
 const settle = (): Promise<void> => new Promise((wake) => setTimeout(wake, 0))
+
+test("the state panel names resolver-relative aliases only when they are distinct capabilities", () => {
+  assert.deepEqual(presentedBindings({
+    "computer.md": "computer",
+    "./computer.md": "computer",
+    "./relative-only": "relative",
+    first: "shared",
+    second: "shared",
+  }), [
+    ["computer.md", "computer"],
+    ["./relative-only", "relative"],
+    ["first", "shared"],
+    ["second", "shared"],
+  ])
+})
+
+test("result attachment bindings are one exact ordered suffix", () => {
+  assert.deepEqual(resultBindings([
+    { kind: "json", value: { ok: true } },
+    { kind: "json", value: { kind: "files", bindings: ["a.png", "b.png"] } },
+    { kind: "block", block: "a" },
+    { kind: "block", block: "b" },
+  ]), [
+    { name: "a.png", block: "a" },
+    { name: "b.png", block: "b" },
+  ])
+  assert.deepEqual(resultBindings([
+    { kind: "json", value: { bindings: ["a.png"] } },
+    { kind: "block", block: "a" },
+    { kind: "text", text: "not part of the relation" },
+  ]), [])
+  assert.deepEqual(resultBindings([
+    { kind: "json", value: { bindings: ["same", "same"] } },
+    { kind: "block", block: "a" },
+    { kind: "block", block: "b" },
+  ]), [])
+})
 
 test("attachment entries are one typed projection of Payload and Tree blocks", () => {
   const payload: WireBlock = {
@@ -287,6 +325,175 @@ test("a payload-qualified markdown reference consumes its whole wrapper", () => 
     { kind: "media", block: shot, name: "YouTube" },
     { kind: "text", text: " after" },
   ])
+})
+
+test("explicit media follows one result receipt to its unique carried payload", () => {
+  const shot = `sha256:${"7".repeat(64)}`
+  const receipt = `sha256:${"b".repeat(64)}`
+  const call: WireBlock = {
+    id: "shot-call",
+    parents: [],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [], call: { tool: "run", args: {} } },
+      tag: "g",
+      base: "g",
+    },
+  }
+  const result: WireBlock = {
+    id: receipt,
+    parents: ["shot-call", shot],
+    provenance: "processor",
+    body: {
+      kind: "result",
+      call: "shot-call",
+      content: [
+        { kind: "json", value: { ok: true } },
+        { kind: "block", block: shot },
+      ],
+      tag: "g",
+    },
+  }
+  const output: WireBlock = {
+    id: "answer",
+    parents: [receipt],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [{ kind: "text", text: `Before ![YouTube](payload://#${"b".repeat(12)}) after` }] },
+      tag: "g",
+      base: "g",
+    },
+  }
+  const descriptor: WireBlock = {
+    id: shot,
+    parents: [],
+    provenance: "process",
+    body: { kind: "bytes", mediaType: "image/png", size: 29_811, chunks: [] },
+  }
+
+  const answer = buildFeed(pageOf([call, result, output], [], [{ state: "current" }], false, [descriptor]))
+    .find((item) => item.kind === "bubble" && item.id === "answer")
+
+  assert.ok(answer?.kind === "bubble")
+  assert.deepEqual(answer.segments, [
+    { kind: "text", text: "Before " },
+    { kind: "media", block: shot, name: "YouTube" },
+    { kind: "text", text: " after" },
+  ])
+
+  const other = `sha256:${"8".repeat(64)}`
+  const plural: WireBlock = {
+    ...result,
+    parents: ["shot-call", shot, other],
+    body: {
+      kind: "result",
+      call: "shot-call",
+      content: [
+        { kind: "json", value: { ok: true } },
+        { kind: "block", block: shot },
+        { kind: "block", block: other },
+      ],
+      tag: "g",
+    },
+  }
+  const otherDescriptor: WireBlock = {
+    ...descriptor,
+    id: other,
+  }
+  const refused = buildFeed(pageOf([call, plural, output], [], [{ state: "current" }], false, [descriptor, otherDescriptor]))
+    .find((item) => item.kind === "bubble" && item.id === "answer")
+
+  assert.ok(refused?.kind === "bubble")
+  assert.equal(refused.segments.some((segment) => segment.kind === "media"), false)
+})
+
+test("declared result attachments render immediately, coalesce across call cards, and never infer undeclared edges", () => {
+  const first = `sha256:${"1".repeat(64)}`
+  const second = `sha256:${"2".repeat(64)}`
+  const descriptor = (id: string): WireBlock => ({
+    id,
+    parents: [],
+    provenance: "world",
+    body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] },
+  })
+  const call = (id: string, path: string): WireBlock => ({
+    id,
+    parents: [],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [], call: { tool: "pin_file", args: { path } } },
+      tag: "g",
+      base: "g",
+    },
+  })
+  const result = (id: string, callId: string, path: string, block: string): WireBlock => ({
+    id,
+    parents: [callId, block],
+    provenance: "processor",
+    body: {
+      kind: "result",
+      call: callId,
+      content: [
+        { kind: "json", value: { ok: true, bindings: [path] } },
+        { kind: "block", block },
+      ],
+      tag: "g",
+    },
+  })
+  const trace = [
+    call("call-a", "a.png"),
+    result("result-a", "call-a", "a.png", first),
+    call("call-b", "b.png"),
+    result("result-b", "call-b", "b.png", second),
+  ]
+  const feed = buildFeed(pageOf(trace, [], [{ state: "current" }], false, [descriptor(first), descriptor(second)]))
+
+  assert.deepEqual(feed.map((item) => item.kind), ["card", "card", "attachments"])
+  const evidence = feed.find((item) => item.kind === "attachments")
+  assert.ok(evidence?.kind === "attachments")
+  assert.deepEqual(evidence.refs, [{ block: first, name: "a.png" }, { block: second, name: "b.png" }])
+
+  const undeclared = { ...trace[1] as WireBlock, body: { kind: "result" as const, call: "call-a", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: first }], tag: "g" } }
+  assert.equal(buildFeed(pageOf([trace[0] as WireBlock, undeclared], [], [{ state: "current" }], false, [descriptor(first)])).some((item) => item.kind === "attachments"), false)
+})
+
+test("explicit Markdown placement owns a declared result value without duplicating its default gallery", () => {
+  const shot = `sha256:${"3".repeat(64)}`
+  const call: WireBlock = {
+    id: "pin-call",
+    parents: [],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "pin_file", args: { path: "youtube.png" } } }, tag: "g", base: "g" },
+  }
+  const result: WireBlock = {
+    id: "pin-result",
+    parents: ["pin-call", shot],
+    provenance: "processor",
+    body: {
+      kind: "result",
+      call: "pin-call",
+      content: [{ kind: "json", value: { ok: true, bindings: ["youtube.png"] } }, { kind: "block", block: shot }],
+      tag: "g",
+    },
+  }
+  const answer: WireBlock = {
+    id: "pin-answer",
+    parents: ["pin-result", shot],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "Screenshot: ![YouTube](youtube.png)" }] }, tag: "g", base: "g" },
+  }
+  const descriptor: WireBlock = { id: shot, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] } }
+  const page = pageOf([call, result, answer], [], [{ state: "current" }], false, [descriptor])
+  const named = { ...page, state: { ...page.state, bindings: { "youtube.png": shot, "./youtube.png": shot } } }
+  const feed = buildFeed(named)
+  const bubble = feed.find((item) => item.kind === "bubble" && item.id === "pin-answer")
+
+  assert.equal(feed.some((item) => item.kind === "attachments"), false)
+  assert.ok(bubble?.kind === "bubble")
+  assert.deepEqual(bubble.segments, [{ kind: "text", text: "Screenshot: " }, { kind: "media", block: shot, name: "YouTube" }])
 })
 
 test("a recorded filename renders only through its exact typed payload edge", () => {

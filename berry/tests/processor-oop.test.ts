@@ -15,6 +15,7 @@ import type { Json } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
 import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import { Tools } from "../world/tool.ts"
 import type { Tool } from "../world/tool.ts"
@@ -586,6 +587,67 @@ test("a declared Tree is canonical or the whole STORE literal is refused before 
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
   assert.match(JSON.stringify(fault), /tree manifest must contain one string array/)
   assert.equal(memory.contains(briefAddress), false)
+})
+
+test("a declared Sequence is ordered or the whole STORE literal is refused before append", async () => {
+  const { memory, input } = boot()
+  const value = "value that must not become an unreachable partial write"
+  const valueAddress = Memory.volatile().append(BlockDraft.data(text(value)))
+  const model = new TableModel(() => instruction("store", {
+    blocks: [
+      { content: [{ kind: "text", text: value }] },
+      { content: [
+        { kind: "json", value: { sequence: false } },
+        { kind: "block", block: 0 },
+      ] },
+    ],
+  }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /sequence manifest must be exactly/)
+  assert.equal(memory.contains(valueAddress), false)
+})
+
+test("STORE preserves Sequence order and projects its derived positions", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("store", {
+    blocks: [
+      { content: [{ kind: "text", text: "alpha" }] },
+      { content: [{ kind: "text", text: "beta" }] },
+      { content: [
+        { kind: "json", value: { sequence: true } },
+        { kind: "block", block: 1 },
+        { kind: "block", block: 0 },
+        { kind: "block", block: 1 },
+      ] },
+    ],
+  }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  const roots = result?.body.kind === "result" ? result.body.content.filter((part) => part.kind === "block") : []
+  assert.equal(roots.length, 1)
+  const root = roots[0]?.kind === "block" ? memory.get(roots[0].block) : undefined
+  assert.ok(root)
+  const sequence = Sequence.from(root)
+  assert.deepEqual(sequence.values.map((address) => memory.get(address)?.content[0]), [
+    { kind: "text", text: "beta" },
+    { kind: "text", text: "alpha" },
+    { kind: "text", text: "beta" },
+  ])
+  const toolResult = processor.context().messages
+    .find((message) => message.role === "tool")?.blocks
+    .find((block) => block.type === "tool_result")
+  assert.equal(toolResult?.type, "tool_result")
+  assert.match(toolResult?.type === "tool_result" ? toolResult.content : "", /stored #[0-9a-f]+\n0 #[0-9a-f]+\n1 #[0-9a-f]+\n2 #[0-9a-f]+/)
+  assert.doesNotMatch(toolResult?.type === "tool_result" ? toolResult.content : "", /sequence.*true/)
 })
 
 test("VIEW projects the root input and one model pass commits a terminal Block", async () => {

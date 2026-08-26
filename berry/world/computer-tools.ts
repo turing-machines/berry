@@ -16,6 +16,12 @@ export type ComputerToolsOptions = Readonly<{
   inlineBytes?: number
 }>
 
+type ProjectedOutput = Readonly<{
+  size: number
+  content: Content
+  declaration?: Readonly<{ value: Json; blocks: readonly Address[] }>
+}>
+
 class LaunchProjection {
   readonly #memory: Memory
   readonly #json = new CanonicalCodec()
@@ -99,6 +105,9 @@ class OutputProjection {
         ? this.#payload("stdout", result.stdout, stdoutMediaType)
         : this.#output("stdout", result.stdout)
     const stderr = this.#output("stderr", result.stderr)
+    const declaration: Content = stdout.declaration === undefined
+      ? []
+      : [{ kind: "json", value: stdout.declaration.value }, ...stdout.declaration.blocks.map((block) => ({ kind: "block" as const, block }))]
     return [{
       kind: "json",
       value: {
@@ -108,10 +117,10 @@ class OutputProjection {
         stdoutBytes: stdout.size,
         stderrBytes: stderr.size,
       },
-    }, ...stdout.content, ...stderr.content]
+    }, ...stdout.content, ...stderr.content, ...declaration]
   }
 
-  #output(name: "stdout" | "stderr", bytes: Uint8Array): Readonly<{ size: number; content: Content }> {
+  #output(name: "stdout" | "stderr", bytes: Uint8Array): ProjectedOutput {
     if (bytes.length === 0) return { size: 0, content: [] }
     let text: string | undefined
     try {
@@ -127,16 +136,17 @@ class OutputProjection {
     }
   }
 
-  #payload(name: "stdout", bytes: Uint8Array, mediaType: string): Readonly<{ size: number; content: Content }> {
+  #payload(name: "stdout", bytes: Uint8Array, mediaType: string): ProjectedOutput {
     if (bytes.length === 0) return { size: 0, content: [] }
     const descriptor = this.#fileGraph.capture({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType }, "process")
     return {
       size: bytes.length,
-      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes, ${mediaType})` }, { kind: "block", block: descriptor }],
+      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes, ${mediaType})` }],
+      declaration: { value: { kind: "payload", bindings: [name] }, blocks: [descriptor] },
     }
   }
 
-  #files(bytes: Uint8Array, framing: "files" | "tree"): Readonly<{ size: number; content: Content }> {
+  #files(bytes: Uint8Array, framing: "files" | "tree"): ProjectedOutput {
     let text: string
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
@@ -160,7 +170,8 @@ class OutputProjection {
       const root = this.#fileGraph.capturePaths([...files].map(([path, file]) => ({ path, mediaType: file.mediaType, bytes: file.bytes })), "process")
       return {
         size: bytes.length,
-        content: [...plain.content, { kind: "json", value: { files: [...files.keys()], kind: "tree" } }, { kind: "block", block: root }],
+        content: plain.content,
+        declaration: { value: { files: [...files.keys()], kind: "tree", bindings: ["files"] }, blocks: [root] },
       }
     }
     const payloads = [...files].map(([path, file]) => ({
@@ -169,7 +180,11 @@ class OutputProjection {
     }))
     return {
       size: bytes.length,
-      content: [...plain.content, { kind: "json", value: { kind: "files", bindings: payloads.map((payload) => payload.path) } }, ...payloads.map((payload) => ({ kind: "block" as const, block: payload.descriptor }))],
+      content: plain.content,
+      declaration: {
+        value: { kind: "files", bindings: payloads.map((payload) => payload.path) },
+        blocks: payloads.map((payload) => payload.descriptor),
+      },
     }
   }
 
@@ -248,7 +263,7 @@ export class RunTool implements Tool {
 export class BashTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "bash",
-    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself.",
+    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself.",
     parameters: {
       type: "object",
       properties: {

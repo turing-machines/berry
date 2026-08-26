@@ -8,6 +8,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "./port.ts"
 
@@ -57,9 +58,9 @@ const STORE_PART: Json = {
         kind: { const: "json" },
         value: {
           ...CanonicalCodec.valueSchema,
-          description: "Any JSON value. A leading object with a tree key declares a Tree and must be exactly {\"tree\":[\"label\", ...]}; tree is the array itself, with no item wrapper.",
-          properties: { tree: { type: "array", items: { type: "string" } } },
-          examples: [{ tree: ["item-01", "item-02"] }],
+          description: "Any JSON value. A leading object with a tree key declares a Tree and must be exactly {\"tree\":[\"label\", ...]}; a leading {\"sequence\":true} declares an ordered Sequence of the following block parts.",
+          properties: { tree: { type: "array", items: { type: "string" } }, sequence: { const: true } },
+          examples: [{ tree: ["item-01", "item-02"] }, { sequence: true }],
         },
       },
       required: ["kind", "value"],
@@ -110,7 +111,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. tree is the label array itself, never an item wrapper or content wrapper.",
+    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
     parameters: {
       type: "object",
       properties: {
@@ -389,6 +390,11 @@ export class ContextCompiler {
         const entries = this.#treeText(tree.entries, addresses)
         return `[${addresses.addressOf(part.block)}]${entries === "" ? "" : `\n${entries}`}`
       }
+      const sequence = Sequence.of(block)
+      if (sequence !== undefined) {
+        const values = this.#sequenceText(sequence.values, addresses)
+        return `[${addresses.addressOf(part.block)}]${values === "" ? "" : `\n${values}`}`
+      }
       if (block.body.kind === "bytes") {
         const target = addresses.addressOf(part.block)
         const unread = block.body.mediaType.startsWith("text/") || block.body.mediaType === "application/json" ? "; body unread — load this address with offset to read it" : ""
@@ -399,18 +405,26 @@ export class ContextCompiler {
     }).filter((held) => held !== "").join("\n")
   }
 
-  /** STORE returns names, never an implicit read. A root Tree's finite label
-   * table is nevertheless part of that name: Resolver already admits those
-   * exact bindings, so hiding them would violate the visible-capability law
-   * (§7) and make the model load a value merely to discover what it can name. */
+  /** STORE returns names, never an implicit content read. A root arrangement's
+   * finite structure is nevertheless part of that name: Tree labels and
+   * Sequence positions expose only existing typed edges. Hiding them would
+   * violate the visible-capability law (§7) and force a content read merely to
+   * discover already-visible structure. */
   #storedText(content: Content, owner: Block, addresses: Resolver): string {
     return content.map((part) => {
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
       const address = addresses.addressOf(part.block)
       const tree = Tree.of(this.#memory.get(part.block))
-      if (tree === undefined) return `stored ${address}`
-      const entries = this.#treeText(tree.entries, addresses)
-      return `stored ${address}${entries === "" ? "" : `\n${entries}`}`
+      if (tree !== undefined) {
+        const entries = this.#treeText(tree.entries, addresses)
+        return `stored ${address}${entries === "" ? "" : `\n${entries}`}`
+      }
+      const sequence = Sequence.of(this.#memory.get(part.block))
+      if (sequence !== undefined) {
+        const values = this.#sequenceText(sequence.values, addresses)
+        return `stored ${address}${values === "" ? "" : `\n${values}`}`
+      }
+      return `stored ${address}`
     }).filter((held) => held !== "").join("\n")
   }
 
@@ -431,6 +445,8 @@ export class ContextCompiler {
   #contentText(content: Content, owner: Block, addresses: Resolver): string {
     const tree = Tree.of(owner)
     if (tree !== undefined && content === owner.content) return this.#treeText(tree.entries, addresses)
+    const sequence = Sequence.of(owner)
+    if (sequence !== undefined && content === owner.content) return this.#sequenceText(sequence.values, addresses)
     return content.map((part) => this.#partText(part, owner, addresses)).filter((held) => held !== "").join("\n")
   }
 
@@ -460,6 +476,10 @@ export class ContextCompiler {
         ? `${entry.label} ${addresses.addressOf(entry.address)}`
         : addresses.addressOf(entry.address)
     }).join("\n")
+  }
+
+  #sequenceText(values: readonly Address[], addresses: Resolver): string {
+    return values.map((address, at) => `${at} ${addresses.addressOf(address)}`).join("\n")
   }
 
   /** Namespace presentation states the operation domains already enforced by

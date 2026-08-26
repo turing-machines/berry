@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
 import { spell } from "./address.ts"
+import { presentedBindings } from "./bindings.ts"
 import { color, font } from "./theme.ts"
 
 
@@ -32,6 +33,7 @@ export const StatePanel = ({
 }) => {
   const page = machine.page
   const state = page?.state
+  const bindings = presentedBindings(state?.bindings ?? {})
   // addr2line for the eye: the page's names label what the panel draws,
   // the short hash stands where no name does
   const nameOf = (address: string): string => page?.names[address] ?? spell(address)
@@ -78,10 +80,10 @@ export const StatePanel = ({
           })}
         </>
       ) : null}
-      {state !== undefined && Object.keys(state.bindings).length > 0 ? (
+      {bindings.length > 0 ? (
         <>
           <Text style={[styles.title, styles.later]}>bindings</Text>
-          {Object.entries(state.bindings).map(([name, pin]) => (
+          {bindings.map(([name, pin]) => (
             <StateRow key={name} name={name} value={spell(pin)} {...(onOpenMemory === undefined ? {} : { onPress: () => onOpenMemory(pin) })} />
           ))}
         </>

@@ -65,7 +65,9 @@ export class HostComputer implements ComputerPort {
     const cwd = this.#cwd(launch.cwd)
     const argv = launch.kind === "program"
       ? [this.#program(launch.bytes), ...launch.args]
-      : [launch.kind === "bash" ? "/bin/bash" : "/bin/sh", "-lc", launch.command]
+      : launch.kind === "bash"
+        ? ["/bin/bash", "-o", "pipefail", "-lc", launch.command]
+        : ["/bin/sh", "-lc", launch.command]
     const command = this.#isolated ? this.#isolatedCommand(cwd, argv) : argv
     const child = spawn(command[0] as string, command.slice(1), {
       cwd,

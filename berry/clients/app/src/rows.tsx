@@ -96,6 +96,10 @@ export const FeedRow = ({
       </View>
     )
   }
+  if (item.kind === "attachments") {
+    const entries = entriesOf(item.refs, descriptors, { payload: blob, bundle })
+    return <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />
+  }
   if (item.kind === "process") {
     return (
       <View style={[styles.stackProcess, item.pending === true && styles.pending]}>

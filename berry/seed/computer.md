@@ -1,8 +1,9 @@
 # computer work
 
-You are inside the one closed computer-work frame. The user message is the
-complete computer task. Do not call `computer.md` from this frame: activation
-has already happened.
+Apply this discipline to the complete computer task. When this Block is loaded,
+continue the work in the current frame. When it is selected as the system of a
+closed call, the call input is the task and the final Block returns to the
+caller. Neither form requires selecting this routine again.
 
 The attached computer is an outside device reached through its execution and
 file tools. Its workspace is mutable host state, not Merkle memory. A tool
@@ -25,10 +26,9 @@ block merely because it exists.
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or
    missing exit code is not success even when useful text was printed. A large
    stream is returned as a payload address rather than inline text; load that
-   exact payload before claiming what it contains. Do not put the operation
-   whose status matters before a pipeline stage that can replace its exit
-   status; inspect or filter output only when the observed status still belongs
-   to that operation.
+   exact payload before claiming what it contains. Bash pipelines retain a
+   failing stage as their terminal status; handle a failure explicitly only
+   when the requested operation defines it as acceptable.
 4. A process that must outlive one call starts with `spawn`, not with shell
    backgrounding. Keep its returned `process` name. Its stdout and stderr
    arrive on the process event surface, carrying `process`, `sequence`, and

@@ -103,6 +103,15 @@ canonical form. A Tree names one level only. A target that is itself a Tree
 supplies nesting; a path is a derived list of labels relative to an explicit
 root, never a global name.
 
+`Sequence` is the canonical finite function `s : [0,n) -> Address` whose values
+are typed block references. It is likewise an arrangement of one `data` Block,
+not a Memory primitive: its first part is exactly `{ sequence: true }` and every
+following part is one `block` value in extensional order. Zero-based positions
+and length are derived and never stored; repeated Addresses are meaningful,
+parent edges retain first-occurrence order, and the empty Sequence has one
+canonical form. Sequence is a static graph value, never a second spelling of
+primary lineage, call-slot order, or Payload chunking.
+
 ## 6. Complete execution state
 
 The complete volatile state of one computation space is exactly:
@@ -247,11 +256,23 @@ that Block's exact visible address and the scalar `load` form that reads its
 canonical body from offset zero; a URL or other datum inside the Block never
 becomes a substitute address.
 
-Namespace routines remain inert Blocks until a recorded `call` selects one.
-Routine selection is root-system policy, never Processor instruction semantics: that policy
-may map an operator task to a semantically matching namespace routine without
-requiring the operator to repeat its filename. Selection records the routine's
-visible address as `call.system`; loading its text cannot activate it.
+Namespace routines are inert Blocks with two valid compositions. `load`
+reveals a routine as ordinary guidance in the current frame without changing
+its system or registers. A recorded `call` instead selects the routine as the
+system of a closed child and records its visible address as `call.system`.
+Choosing open or closed composition is root-system policy, never Processor
+instruction semantics; that policy may map an operator task to a semantically
+matching namespace routine without requiring the operator to repeat its
+filename. Loading does not grant system authority, and system authority is not
+required to use visible routine text in the open form.
+
+A long-horizon routine states semantic progress, not an execution format. It
+derives finite obligations, their true prerequisite relation, accepted results
+and a completion predicate from the operator request. The ready frontier and
+termination are recomputed from retained evidence. Names preserve identity;
+order is retained only when it is extensional to the request or its dependency
+relation. No routine introduces scheduler state, a privileged work record, or
+another transition mechanism.
 
 ## 8. Processor cycle
 
@@ -372,13 +393,16 @@ content address. The instruction accepts no envelope fields. A JSON object key
 named `tree` is the Tree discriminant and must occur in the first part:
 the model supplies labels and corresponding block parts in the same order,
 and Processor sorts those pairs by label before the output is committed.
-Order is representation, not model semantics. Processor then asks Tree's one
-grammar to validate every declaration in the finite literal before appending
-any draft. An empty or duplicate label, mismatched part, or invalid manifest
-is a `parse_failure`, never successful unrelated data; content without that
-discriminant remains ordinary inert data. Thus the same operation writes
-ordinary data, a canonical Tree, or any finite DAG without a Tree-specific
-instruction.
+Order is representation, not model semantics. Processor then asks each
+arrangement's one grammar to validate every declaration in the finite literal
+before appending any draft. An empty or duplicate label, mismatched part, or
+invalid manifest is a `parse_failure`, never successful unrelated data; content without that
+discriminant remains ordinary inert data. A `sequence` key is the Sequence
+discriminant and likewise must occur first as exactly `{ sequence: true }`;
+every remaining part is an ordered typed block value and Processor performs no
+sorting because order is extensional. Thus the same operation writes ordinary
+data, a canonical Tree, a canonical Sequence, or any finite DAG without an
+arrangement-specific instruction.
 A replay after a partial storage failure is idempotent; blocks not yet reached
 by a committed root are merely unreachable immutable values, not a partial
 transaction.
@@ -503,9 +527,9 @@ session, or Tool implementation.
 
 The bounded `run` and `bash` Tools and the persistent `spawn`, `stdin`,
 `stop`, and `processes` Tools are projections of that one session algebra.
-`bash` fixes the command language to Bash and closes stdin; it owns no process,
-stream, timeout, workspace, or result mechanism of its own. A spawn does not
-publish output until its acknowledgement is committed. The caller may instead
+`bash` fixes the command language to Bash with `pipefail` and closes stdin; it
+owns no process, stream, timeout, workspace, or result mechanism of its own. A
+spawn does not publish output until its acknowledgement is committed. The caller may instead
 request an event class under a finite wall; the observed prefix through its
 first occurrence is consumed from the stream and carried by the spawn result,
 without assigning it a readiness meaning. If a physical terminal occurs first,
@@ -539,7 +563,9 @@ domain. `run.command` is exactly one explicit visible Block address; Processor
 resolves it before the outside Tool sees it, and `run` executes the addressed
 textual or byte content as an immutable program. `bash.command` is either
 complete Bash source or an explicit visible textual Block address; every
-literal is interpreted by `/bin/bash -lc`. Both return exit code and signal as
+literal is interpreted by `/bin/bash -o pipefail -lc`. A pipeline therefore
+retains the rightmost failing stage as its terminal status unless its Bash
+program explicitly handles that failure. Both return exit code and signal as
 result data, including nonzero status. `args` belongs only to `run`. The
 persistent `spawn` retains the same literal-command or addressed-program union
 because persistence is its semantic distinction. The port adapter retains the
@@ -589,9 +615,14 @@ MCP over stdio remains ordinary program composition, not a Processor
 instruction, a native Tool, or another capability table. The seeded
 `mcp-gateway` program owns one response-dependent stdio child and projects its
 serialized calls through a workspace-local socket. The bounded `mcp-client`
-program performs list, describe, or call through that socket. The gateway is a
-normal persistent Computer session, so stdin ownership, terminal truth,
-cancellation, suspension, and revival add no MCP-specific runtime law.
+program accepts one JSON request on stdin and performs list, describe, or call
+through that socket. Empty or malformed input is a public input refusal, never
+a leaked parser exception. The gateway is the sole owner of the socket
+lifecycle: it refuses a live listener, removes a stale socket before binding,
+and removes only the socket it owns. Cleanup and replacement launch are ordered
+transitions, never parallel slots. The gateway is a normal persistent Computer
+session, so stdin ownership, terminal truth, cancellation, suspension, and
+revival add no MCP-specific runtime law.
 
 An outside representation is normalized at its adapter boundary before it
 enters addressable Memory. In particular, a successful HTML fetch yields the
@@ -720,6 +751,16 @@ an edge reads that child through `/memory`, while exporting it uses the one
 closure door `/bundle`. The client never recursively mirrors a Tree and never
 infers one from a host path. `/send` admits only Payloads and valid Trees as
 attachments; arbitrary Blocks remain addressable memory, not files.
+The same ordered `bindings` relation that grants result-local designations is
+the default presentation of successful outside results: its presentable typed
+values stand immediately as attachment evidence. This rule is independent of
+the Tool name. Results adjacent in one context, with only their call cards
+between them, coalesce into one gallery; words or a context boundary end the
+group. A value is drawn at most once in one feed projection. When a model
+output explicitly places that value in its document, the explicit placement
+owns it and suppresses the default evidence tile; before that output commits,
+the result gallery remains visible. Malformed declarations, failed results,
+unbound block edges and non-presentable values never become attachments.
 The reverse name table is presentation of the same finite Resolver table, not
 a filename server. Glass may render `![caption](path)` only when `path`
 uniquely names a descriptor, that descriptor is a direct typed target of the
@@ -730,7 +771,11 @@ committed answer.
 A Markdown image is the sole in-prose media placement operator. A normal
 Markdown link, code-spelled address, or bare address remains an address link
 even when its typed target is a presentable Payload. Reachability authorizes
-the target; syntax determines its presentation.
+the target; syntax determines its presentation. When that explicit image
+designation names a result receipt, Glass applies the same scalar value law as
+a block-valued operand: it follows result shells only while each carries
+exactly one typed value and draws that value only if it is presentable. A
+plural result cannot inhabit one media position.
 
 Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold

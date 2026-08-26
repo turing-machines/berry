@@ -299,6 +299,16 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
   sessions.commit(sessionName)
   await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "text" && part.text.includes('"event":"ready"'))))
 
+  const missingInput = await sessions.run({ kind: "program", program: client, bytes: clientBytes, args: [] }, { timeoutMs: 3_000 })
+  assert.equal(missingInput.exitCode, 1)
+  const missingFault = new TextDecoder().decode(missingInput.stderr)
+  assert.match(missingFault, /"code":"input_invalid"/)
+  assert.doesNotMatch(missingFault, /Unexpected end of JSON input/)
+
+  const malformedInput = await sessions.run({ kind: "program", program: client, bytes: clientBytes, args: [] }, { input: "{", timeoutMs: 3_000 })
+  assert.equal(malformedInput.exitCode, 1)
+  assert.match(new TextDecoder().decode(malformedInput.stderr), /"code":"input_invalid","message":"input must be valid JSON"/)
+
   const listed = await sessions.run({ kind: "program", program: client, bytes: clientBytes, args: [] }, {
     input: JSON.stringify({ socket: ".mcp/fixture.sock" }),
     timeoutMs: 3_000,
@@ -352,8 +362,11 @@ test("bounded stdout becomes one caller-declared typed payload without media sni
   const invocation = { output: program, at: 0, tool: "run", args: { command }, references: new Map([[command, program]]) }
   const content = await tool.invoke({ command, stdoutMediaType: "image/png" }, undefined, invocation)
   const payloadPart = content.find((part) => part.kind === "block")
+  const declaration = content.find((part) => part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value) && "bindings" in part.value)
 
   assert.ok(payloadPart?.kind === "block")
+  assert.deepEqual(declaration?.kind === "json" ? declaration.value : undefined, { kind: "payload", bindings: ["stdout"] })
+  assert.equal(content.at(-1)?.kind, "block", "the declaration's typed suffix remains exact")
   const payload = Payload.open(memory, payloadPart.block)
   assert.equal(payload.mediaType, "image/png")
   assert.deepEqual(payload.bytes(), new Uint8Array([1, 2, 3]))
@@ -372,7 +385,7 @@ test("declared file envelopes can enter as one nested Tree", async (t) => {
     JSON.stringify({ path: "images/a.png", mediaType: "image/png", base64: "AQI=" }),
     JSON.stringify({ path: "notes/a.txt", mediaType: "text/plain", base64: "aGk=" }),
   ].join("\n")
-  const source = `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(lines)})`
+  const source = `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(lines)}); process.stderr.write("diagnostic")`
   const program = Payload.fromBytes(memory, new TextEncoder().encode(source), "application/octet-stream", "world").descriptor
   const command = `#${program.digest.slice(0, 12)}`
   const content = await new RunTool({ sessions, memory }).invoke({ command, framing: "tree" }, undefined, {
@@ -383,7 +396,10 @@ test("declared file envelopes can enter as one nested Tree", async (t) => {
     references: new Map([[command, program]]),
   })
   const root = content.find((part) => part.kind === "block")
+  const declaration = content.find((part) => part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value) && "bindings" in part.value)
   assert.ok(root?.kind === "block")
+  assert.deepEqual(declaration?.kind === "json" ? declaration.value : undefined, { files: ["images/a.png", "notes/a.txt"], kind: "tree", bindings: ["files"] })
+  assert.equal(content.at(-1)?.kind, "block", "stderr stands before the exact binding suffix")
   const node = new FileGraph(memory).project(root.block)
   assert.equal(node.kind, "tree")
   assert.deepEqual(node.kind === "tree" ? node.entries.map((entry) => entry.label) : [], ["images", "notes"])

@@ -2,7 +2,8 @@ import type { FrameRow, TracePage, WireBlock, WireContent } from "../../../serve
 import { Wire } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
-import { piecesOf, spell, targetOf } from "./address.ts"
+import { notationsOf, piecesOf, spell, targetOf } from "./address.ts"
+import { resultBindings } from "./bindings.ts"
 import { recordOf } from "./record.ts"
 
 /**
@@ -48,6 +49,15 @@ export type FeedItem =
       context: string
       segments: readonly BubbleSegment[]
       pending?: boolean
+    }>
+  /** A successful result's declared presentable values. This is the
+   * attachment default; an explicit placement in assistant prose owns the
+   * same value instead, so one graph value never draws twice. */
+  | Readonly<{
+      kind: "attachments"
+      id: string
+      context: string
+      refs: readonly MediaRef[]
     }>
   | {
       kind: "card"
@@ -125,9 +135,10 @@ const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTa
   for (const match of text.matchAll(PROSE_MEDIA)) {
     const writtenTarget = match[2] ?? match[0]
     const named = names.get(writtenTarget)
+    const notation = [...notationsOf(writtenTarget)][0]
     const target = named !== undefined && typedTargets.includes(named)
       ? named
-      : targetOf(writtenTarget.replace(/^#|^sha256:/, "").toLowerCase(), typedTargets)
+      : notation === undefined ? undefined : targetOf(notation.digest, typedTargets)
     const block = target === undefined ? undefined : served.get(target)
     if (block === undefined) continue
     pushText(text.slice(at, match.index))
@@ -195,10 +206,28 @@ const forkOf = (block: WireBlock): Readonly<{ call: string; at: number }> | unde
 
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
+  const byId = new Map(page.trace.map((held) => [held.id, held]))
   // what the page serves: presentable values a direct typed edge on the
   // trace designates — prose draws these and only these
   const served = new Map<string, string>()
   for (const held of page.descriptors) served.set(held.id, held.id)
+  /** A result is a transport envelope. Explicit media placement may name
+   * that receipt, but only its unique carried value can inhabit one media
+   * slot; plural transport has no scalar projection. */
+  const carriedValue = (address: string, seen = new Set<string>()): string | undefined => {
+    const presentable = served.get(address)
+    if (presentable !== undefined) return presentable
+    if (seen.has(address)) return undefined
+    seen.add(address)
+    const block = byId.get(address)
+    if (block?.body.kind !== "result") return undefined
+    const carried = block.body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+    return carried.length === 1 ? carriedValue(carried[0] as string, seen) : undefined
+  }
+  for (const block of page.trace) {
+    const value = carriedValue(block.id)
+    if (value !== undefined) served.set(block.id, value)
+  }
   const namedTargets = new Map<string, string>()
   const ambiguousNames = new Set<string>()
   for (const [name, address] of Object.entries(page.state.bindings)) {
@@ -207,8 +236,20 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     else namedTargets.set(name, address)
   }
   for (const name of ambiguousNames) namedTargets.delete(name)
+  // Explicit output placement wins over the result gallery. This pre-pass
+  // lets a later final answer move an already landed value into its document
+  // without leaving the default tile behind; before that answer commits, the
+  // same pure fold still shows the result evidence immediately.
+  const explicitlyPlaced = new Set<string>()
+  for (const block of page.trace) {
+    if (block.body.kind !== "output" || block.provenance !== "model" || forkOf(block) !== undefined) continue
+    for (const segment of segmentsOf(block.body.completion.content, served, namedTargets, block.parents)) {
+      if (segment.kind === "media") explicitlyPlaced.add(segment.block)
+    }
+  }
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
+  const attached = new Set<string>()
   const contextByForkFrame = new Map<string, string>()
   const frameByContext = new Map<string, string>()
   for (const block of page.trace) {
@@ -221,7 +262,6 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   // THE FRAME IS THE CONTEXT: every output carries the frame it ran under (the call record — the child's head, base and
   // frame register; none at the top, "base"); a result runs under its call's frame; an input under the frame it was
   // appended into — the one running at that point of the lineage. The attribution is read off the records, never off a table.
-  const byId = new Map(page.trace.map((held) => [held.id, held]))
   let current = "base"
   const contextOf = (frame: string | undefined): string => frame === undefined ? "base" : contextByForkFrame.get(frame) ?? frame
   const frameOf = (held: (typeof page.trace)[number]): string => {
@@ -330,10 +370,6 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       }
     } else if (body.kind === "result") {
       const card = cards.get(`${body.call}#${body.at ?? 0}`)
-      // a result's typed parts stay OFF the card: the card is work
-      // chrome, and SHOWING is the model's deliberate act in the
-      // document — a loaded frame once drew twice, on the card and in
-      // the answer that wrote it
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
       if (card !== undefined) {
@@ -348,6 +384,19 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         // empty turn, a refused stop), or a pair whose call stands outside the page — is a card of its own: its
         // refusal as the title, its words as the body; a bare label would hide what the machine said
         out.push({ kind: "card", id: block.id, context, title: fault ?? "result", body: answer, tone: fault === undefined ? "ok" : "bad" })
+      }
+      // A declaration is the presentation contract: labels and trailing
+      // typed edges form one exact relation. Only presentable values served
+      // by this trace become evidence. Ordinary result edges (loaded memory,
+      // executable programs, call returns) remain addresses, never files.
+      if (fault === undefined) {
+        const refs = resultBindings(body.content).flatMap(({ name, block: held }): readonly MediaRef[] => {
+          const value = served.get(held)
+          if (value === undefined || explicitlyPlaced.has(value) || attached.has(value)) return []
+          attached.add(value)
+          return [{ block: value, name }]
+        })
+        if (refs.length > 0) out.push({ kind: "attachments", id: `${block.id}-attachments`, context, refs })
       }
     }
   }
@@ -364,11 +413,41 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     card.tone = "bad"
     card.body = card.body === "" ? "missing result" : `${card.body}\n→ missing result`
   }
+  // Consecutive attachment evidence is one gallery. Cards may stand between
+  // results because each call remains independently inspectable; any words,
+  // context change or other row is a structural boundary.
+  const coalesced: FeedItem[] = []
+  for (let at = 0; at < out.length; at += 1) {
+    const item = out[at] as FeedItem
+    if (item.kind !== "attachments") {
+      coalesced.push(item)
+      continue
+    }
+    const refs = [...item.refs]
+    let end = at
+    for (let ahead = at + 1; ahead < out.length; ahead += 1) {
+      const candidate = out[ahead] as FeedItem
+      if (candidate.context !== item.context) break
+      if (candidate.kind === "attachments") {
+        refs.push(...candidate.refs)
+        end = ahead
+        continue
+      }
+      if (candidate.kind === "card") continue
+      break
+    }
+    for (let between = at + 1; between <= end; between += 1) {
+      const candidate = out[between] as FeedItem
+      if (candidate.kind === "card") coalesced.push(candidate)
+    }
+    coalesced.push(end === at ? item : { ...item, refs })
+    at = end
+  }
   // the document's breaks: an answer that follows an answer of the same frame with nothing between (no word of the
   // world, no card) takes a dinkus before it — read per frame, so a fold never inherits another frame's break
   const separated: FeedItem[] = []
   const last = new Map<string, FeedItem>()
-  for (const item of out) {
+  for (const item of coalesced) {
     const prior = last.get(item.context)
     if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
       separated.push({ kind: "divider", id: `${item.id}-before`, context: item.context })

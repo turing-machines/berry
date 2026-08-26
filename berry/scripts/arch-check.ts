@@ -413,7 +413,7 @@ export class Architecture {
   // component. The adapter owns filesystem effects, never Memory writes.
   const fileAdapterFile = join(ROOT, "adapters", "file-system.ts")
   const fileAdapterSource = sourceOf(fileAdapterFile)
-  const forbiddenFileAdapterNames = new Set(["Address", "BlockDraft", "Memory", "Payload", "Tree"])
+  const forbiddenFileAdapterNames = new Set(["Address", "BlockDraft", "Memory", "Payload", "Sequence", "Tree"])
   visit(fileAdapterSource, (node) => {
     if (ts.isIdentifier(node) && forbiddenFileAdapterNames.has(node.text)) {
       violations.push(`adapters/file-system.ts: FileSystem cannot own graph name ${node.text} (§5, §10)`)
@@ -479,8 +479,8 @@ export class Architecture {
   if (!computerText.includes("class OutputProjection") || !computerText.includes("this.#output.content(result)")) {
     violations.push("world/computer-tools.ts: bounded Tools must share only their completed-output projection (§10)")
   }
-  if (!hostComputerText.includes('launch.kind === "bash" ? "/bin/bash" : "/bin/sh"') || !processText.includes('kind: "bash"; command: string')) {
-    violations.push("Computer: bash must declare its language in the launch value and use the standing process port (§10)")
+  if (!hostComputerText.includes('["/bin/bash", "-o", "pipefail", "-lc", launch.command]') || !processText.includes('kind: "bash"; command: string')) {
+    violations.push("Computer: bash must declare its language, retain pipeline failure and use the standing process port (§10)")
   }
   const processorPortText = readFileSync(processorPortFile, "utf8")
   const dispatcherText = readFileSync(dispatchFile, "utf8")
@@ -493,11 +493,27 @@ export class Architecture {
   if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("references: decoded.addresses.argumentReferences(call.args)")) {
     violations.push("processor: explicit argument addresses must resolve before outside dispatch (§7, §10)")
   }
-  if (!fileWorldText.includes("bindings: [path]")) {
-    violations.push("world/files.ts: pin_file must bind its returned path to its typed value (§7, §10)")
+  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 2) {
+    violations.push("world/files.ts: pin_file and pin_tree must bind each returned path to its typed value (§7, §10, §13)")
   }
   if (!computerText.includes('kind: "files", bindings:')) {
     violations.push("world/computer-tools.ts: declared files must bind their paths to their typed values (§7, §10)")
+  }
+  const mcpClientText = readFileSync(join(ROOT, "seed", "mcp-client"), "utf8")
+  const mcpGatewayText = readFileSync(join(ROOT, "seed", "mcp-gateway"), "utf8")
+  const mcpTeachingText = readFileSync(join(ROOT, "seed", "mcp-stdio.md"), "utf8")
+  const systemTeachingText = readFileSync(join(ROOT, "seed", "system.md"), "utf8")
+  if (!mcpClientText.includes("Request.parse(Buffer.concat(chunks))") || !mcpClientText.includes('new ClientFault("input_invalid", "input must be valid JSON")')) {
+    violations.push("seed/mcp-client: malformed stdin must end as the public input_invalid terminal (§10)")
+  }
+  if (!mcpGatewayText.includes('new PublicFault("socket_live"') || !mcpGatewayText.includes("if (this.ownsSocket) await unlink(this.socket)")) {
+    violations.push("seed/mcp-gateway: the gateway must own live/stale socket arbitration and cleanup (§10)")
+  }
+  if (!mcpTeachingText.includes("Never unlink its socket with `bash`") || /Markdown image|attached in chat|Glass/.test(mcpTeachingText)) {
+    violations.push("seed/mcp-stdio.md: the routine must preserve socket ownership without owning client presentation (§10, §13)")
+  }
+  if (!systemTeachingText.includes("open composition uses `load`") || !systemTeachingText.includes("closed composition uses `call`") || !systemTeachingText.includes("one brief handoff sentence—no recap")) {
+    violations.push("seed/system.md: routines must expose both composition forms and returned deliverables must have one boundary (§7)")
   }
 
   const serverText = readFileSync(join(ROOT, "server", "server.ts"), "utf8")
@@ -514,6 +530,18 @@ export class Architecture {
   const entryText = readFileSync(join(ROOT, "clients", "app", "src", "entry.ts"), "utf8")
   for (const required of ["entryOfBlock", "entriesOf", "treeChildren"]) {
     if (!entryText.includes(required)) violations.push(`clients/app/src/entry.ts: attachment projection must own ${required} (§13)`)
+  }
+  const feedText = readFileSync(join(ROOT, "clients", "app", "src", "feed.ts"), "utf8")
+  const bindingViewText = readFileSync(join(ROOT, "clients", "app", "src", "bindings.ts"), "utf8")
+  const rowsText = readFileSync(join(ROOT, "clients", "app", "src", "rows.tsx"), "utf8")
+  if (!bindingViewText.includes("resultBindings") || !feedText.includes("resultBindings(body.content)")) {
+    violations.push("Glass: result attachment evidence must derive from the exact ordered binding suffix (§7, §13)")
+  }
+  if (!feedText.includes("explicitlyPlaced.has(value)") || !feedText.includes('kind: "attachments"')) {
+    violations.push("clients/app/src/feed.ts: explicit placement must own a value over its default result evidence (§13)")
+  }
+  if (!rowsText.includes('item.kind === "attachments"') || !rowsText.includes("<Gallery entries={entries}")) {
+    violations.push("clients/app/src/rows.tsx: result evidence must use the one attachment Gallery (§13)")
   }
 
     return violations

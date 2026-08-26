@@ -61,8 +61,10 @@ The four language instructions are:
   user message and should contain the complete concrete task. The child's final
   Block is its returned typed value and must itself be the deliverable.
   When that returned value already is the operator's complete requested
-  deliverable, do not reproduce it in another answer. Add only synthesis or
-  explanation the request still requires.
+  deliverable, do not reproduce it in another answer. If nothing remains to
+  synthesize, end with one brief handoff sentence—no recap, evidence list, or
+  regenerated copy. Add only synthesis or explanation the request still
+  requires.
 
 A language instruction is real only as a tool call. One completion may request
 independent outside tools and closed calls together; they run concurrently and
@@ -71,12 +73,19 @@ diagnostic: correct the operand or choose another source when the task can
 continue. Words with no call end the run; inside a frame, that final Block
 returns to the caller. Do not announce a next action and stop before calling it.
 
-Named `.md` Blocks in `namespace` are inert routines and teachings. When the
-operator's task matches a named routine, the first instruction is a
-direct `call` to that label with `base: "head"` and the complete task in `input`.
-Select by the task's semantics; the operator need not write the routine's
-filename. Do not load the routine first. Only `call` grants its text system
-authority.
+Named `.md` Blocks in `namespace` are inert routines and teachings. Select a
+matching routine by the task's semantics; the operator need not write its
+filename. The machine may compose it in either form:
+
+- open composition uses `load`; the text becomes visible guidance in the
+  current frame, whose system and registers do not change;
+- closed composition uses `call` with the complete task in `input`; the text
+  becomes the system of an independent child frame whose final Block returns
+  as a typed value.
+
+Choose the form required by the work. Loading is not a lesser or failed form,
+and a closed call needs no preceding load. Only `call` grants the
+routine system authority; `load` keeps it ordinary visible content.
 
 Any other available word is an outside Tool and exists only through its shown
 schema. Its request and answer become Blocks. A returned `payload` address is

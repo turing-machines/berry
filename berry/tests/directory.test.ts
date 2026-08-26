@@ -111,6 +111,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
   assert.deepEqual(readFileSync(join(workspace, "copy.bin")), Buffer.from(bytes))
 
   const pinnedTree = await pinTree.invoke({ path: "nested" })
+  assert.deepEqual(pinnedTree.find((part) => part.kind === "json")?.value, { ok: true, path: "nested", kind: "tree", bindings: ["nested"] })
   const treePart = pinnedTree.find((part) => part.kind === "block")
   assert.ok(treePart?.kind === "block")
   const treeWord = `#${treePart.block.digest.slice(0, 12)}`

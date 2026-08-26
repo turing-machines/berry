@@ -19,6 +19,17 @@ class ClientFault extends Error {
 }
 
 class Request {
+  static parse(bytes) {
+    const text = bytes.toString("utf8")
+    if (text.trim() === "") throw new ClientFault("input_invalid", "input must be one JSON object on stdin")
+    try {
+      return new Request(JSON.parse(text))
+    } catch (error) {
+      if (error instanceof ClientFault) throw error
+      throw new ClientFault("input_invalid", "input must be valid JSON")
+    }
+  }
+
   constructor(value) {
     if (value === null || typeof value !== "object" || Array.isArray(value)) throw new ClientFault("input_invalid", "input must be one JSON object")
     if (typeof value.socket !== "string" || value.socket === "") throw new ClientFault("input_invalid", "socket is required")
@@ -199,8 +210,7 @@ class Projection {
 try {
   const chunks = []
   for await (const chunk of process.stdin) chunks.push(chunk)
-  const value = JSON.parse(Buffer.concat(chunks).toString("utf8"))
-  const request = new Request(value)
+  const request = Request.parse(Buffer.concat(chunks))
   const result = Projection.result(Projection.safe(await new GatewayClient(request).call()), request)
   process.stdout.write(`${JSON.stringify(result.value)}\n`)
   for (const file of result.files) process.stdout.write(`${JSON.stringify(file)}\n`)

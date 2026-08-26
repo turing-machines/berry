@@ -1,8 +1,9 @@
 # MCP over stdio
 
-You are inside the one closed MCP-over-stdio frame. The user message is the
-complete MCP task. Do not call `mcp-stdio.md` from this frame: activation has
-already happened.
+Apply this discipline to the complete MCP task. When this Block is loaded,
+continue the work in the current frame. When it is selected as the system of a
+closed call, the call input is the task and the final Block returns to the
+caller. Neither form requires selecting this routine again.
 
 MCP is a protocol implemented by programs over the attached computer, not a
 native instruction or a hidden tool registry. The visible `mcp-gateway`
@@ -24,10 +25,14 @@ gateway's workspace-local socket.
    under a finite `timeoutMs`. Verify that the event carried in that result is
    the gateway's `ready` stdout event before claiming protocol readiness. Keep
    the returned process name; `stop` ends the gateway and its server child
-   together. Do not poll the socket for readiness.
+   together. The gateway alone owns its socket: startup refuses a live listener
+   and removes a stale socket. Never unlink its socket with `bash`. A restart is
+   an ordered transition: first commit `stop`, then start the replacement in a
+   later completion. Do not poll the socket for readiness.
 3. From the same namespace projection, place the explicit visible Block
-   address of `mcp-client` in `run.command`, select `framing: "files"`,
-   and pass one JSON object through `input`.
+   address of `mcp-client` in `run.command`, select `framing: "files"`, pass no
+   client request through `args`, and pass exactly one JSON object through
+   `input`; the client reads requests only from stdin.
    The input object is `{ "socket": ".mcp/<name>.sock" }` to list,
    `{ "socket": ..., "describe": "<tool>" }` to read one declaration,
    or `{ "socket": ..., "tool": "<tool>", "args": {...} }` to invoke.
@@ -49,12 +54,14 @@ gateway's workspace-local socket.
    `bindings` declaration and trailing typed values because the client emits
    strict file envelopes and the declared `framing: "files"` admits them; use
    the returned payload address directly.
-   When media itself is requested, leave an optional save-only filename unset
-   if it suppresses the media response. If a foreign tool nevertheless returns
-   only a verified workspace path, admit that exact file with `pin_file` and
-   return its typed payload. A
+   When media itself is requested, leave an optional filename unset when the
+   declaration permits this and the response must carry media. Omission does
+   not prove that the foreign tool avoided its own default workspace file; the
+   returned typed payload, not that path, is the deliverable. If a foreign tool
+   nevertheless returns only a verified workspace path, admit that exact file
+   with `pin_file` and return its typed payload. A
    text path is not a media deliverable and `load` does not read host paths.
 6. Return the requested MCP result and the evidence that identifies the server
-   and tool used as the final words of this frame. Do not promote
-   discovered MCP tools into Berry's own tool table: they remain capabilities
-   of that explicit stdio session.
+   and tool used as the final words of this frame. Do not promote discovered
+   MCP tools into Berry's own tool table: they remain capabilities of that
+   explicit stdio session.
