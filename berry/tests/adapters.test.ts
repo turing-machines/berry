@@ -13,7 +13,7 @@ import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
 import { ProcessorFault } from "../processor/processor.ts"
-import { ComputerTool } from "../world/computer.ts"
+import { BashTool, RunTool } from "../world/computer-tools.ts"
 import { ComputerSessions } from "../world/process.ts"
 
 const systemAddress = Address.parse(`sha256:${"1".repeat(64)}`)
@@ -171,14 +171,41 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   const memory = Memory.volatile()
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 20 })
   t.after(() => sessions.shutdown())
-  const tool = new ComputerTool({ sessions, memory })
+  const tool = new RunTool({ sessions, memory })
   const location = await sessions.run({ kind: "command", command: "pwd" }, {})
   assert.equal(new TextDecoder().decode(location.stdout).trim(), realpathSync(root))
-  const content = await tool.invoke({ command: "read value; printf '%s' \"$value\"", input: "berry\n" })
-  assert.equal(tool.definition.name, "computer")
+  const inputProgram = Payload.fromBytes(memory, new TextEncoder().encode("#!/bin/sh\nread value\nprintf '%s' \"$value\""), "application/octet-stream", "world").descriptor
+  const inputWord = `#${inputProgram.digest.slice(0, 12)}`
+  const content = await tool.invoke({ command: inputWord, input: "berry\n" }, undefined, {
+    output: inputProgram,
+    at: 0,
+    tool: "run",
+    args: { command: inputWord, input: "berry\n" },
+    references: new Map([[inputWord, inputProgram]]),
+  })
+  assert.equal(tool.definition.name, "run")
   assert.deepEqual(content[0], { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
   assert.deepEqual(content[1], { kind: "text", text: "stdout\nberry" })
-  const large = await new ComputerTool({ sessions, memory, inlineBytes: 4 }).invoke({ command: "printf berry" })
+  await assert.rejects(tool.invoke({ command: "printf" }), /run\.command must be one explicit visible Block address/)
+  const executable = Payload.fromBytes(memory, new TextEncoder().encode("#!/bin/sh\nprintf addressed"), "application/octet-stream", "world").descriptor
+  const executableWord = `#${executable.digest.slice(0, 12)}`
+  const addressed = await tool.invoke({ command: executableWord, args: [] }, undefined, {
+    output: executable,
+    at: 0,
+    tool: "run",
+    args: { command: executableWord, args: [] },
+    references: new Map([[executableWord, executable]]),
+  })
+  assert.deepEqual(addressed[1], { kind: "text", text: "stdout\naddressed" })
+  const largeProgram = Payload.fromBytes(memory, new TextEncoder().encode("#!/bin/sh\nprintf berry"), "application/octet-stream", "world").descriptor
+  const largeWord = `#${largeProgram.digest.slice(0, 12)}`
+  const large = await new RunTool({ sessions, memory, inlineBytes: 4 }).invoke({ command: largeWord }, undefined, {
+    output: largeProgram,
+    at: 0,
+    tool: "run",
+    args: { command: largeWord },
+    references: new Map([[largeWord, largeProgram]]),
+  })
   const reference = large.find((part) => part.kind === "block")
   assert.ok(reference?.kind === "block")
   assert.equal(new TextDecoder().decode(Payload.open(memory, reference.block).bytes()), "berry")
@@ -193,6 +220,58 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   const sleeping = sessions.run({ kind: "command", command: "sleep 10" }, { signal: stop.signal })
   stop.abort()
   await assert.rejects(sleeping, /aborted/)
+})
+
+test("Bash is one bounded projection of ComputerSessions and returns shell status as data", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "berry-bash-"))
+  t.after(() => rmSync(root, { recursive: true }))
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({
+    computer: new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false }),
+    memory,
+  })
+  t.after(() => sessions.shutdown())
+  const bash = new BashTool({ sessions, memory })
+
+  const dialect = await bash.invoke({ command: "values=(alpha beta); [[ ${values[1]} == beta ]] && printf '%s' \"${values[0]}\"" })
+  assert.equal(bash.definition.name, "bash")
+  assert.deepEqual(dialect[0], { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
+  assert.deepEqual(dialect[1], { kind: "text", text: "stdout\nalpha" })
+
+  const refused = await bash.invoke({ command: "printf observed; printf diagnostic >&2; exit 7" })
+  assert.deepEqual(refused[0], { kind: "json", value: { ok: false, exitCode: 7, signal: null, stdoutBytes: 8, stderrBytes: 10 } })
+  assert.deepEqual(refused.slice(1), [
+    { kind: "text", text: "stdout\nobserved" },
+    { kind: "text", text: "stderr\ndiagnostic" },
+  ])
+
+  const source = Payload.fromBytes(memory, new TextEncoder().encode("printf addressed-bash"), "text/plain", "world").descriptor
+  const word = `#${source.digest.slice(0, 12)}`
+  const addressed = await bash.invoke({ command: word }, undefined, {
+    output: source,
+    at: 0,
+    tool: "bash",
+    args: { command: word },
+    references: new Map([[word, source]]),
+  })
+  assert.deepEqual(addressed[1], { kind: "text", text: "stdout\naddressed-bash" })
+})
+
+test("Computer contains a child stdin refusal within the write operation", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "berry-computer-stdin-"))
+  t.after(() => rmSync(root, { recursive: true }))
+  const lifetime = new AbortController()
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false })
+  const child = await computer.spawn({ kind: "command", command: "exec 0<&-; printf ready; sleep 1" }, lifetime.signal)
+  t.after(async () => {
+    lifetime.abort()
+    await child.stop()
+  })
+  const events = child.events()[Symbol.asyncIterator]()
+  const ready = await events.next()
+  assert.equal(ready.value?.kind, "stdout")
+  if (ready.value?.kind === "stdout") assert.equal(new TextDecoder().decode(ready.value.bytes), "ready")
+  await assert.rejects(child.write(new TextEncoder().encode("berry")), /EPIPE|stdin is closed|write/)
 })
 
 test("isolated Computer writes its workspace but not the surrounding host", async (t) => {
@@ -217,10 +296,11 @@ test("isolated Computer writes its workspace but not the surrounding host", asyn
   const sessions = new ComputerSessions({ computer, memory: Memory.volatile() })
   t.after(() => sessions.shutdown())
 
-  const result = await sessions.run({ kind: "command", command: `printf inside > kept; printf hardcoded > /tmp/hardcoded; printf configured > "$TMPDIR/configured"; printf outside > ../${outsideName}` }, {})
+  const result = await sessions.run({ kind: "command", command: `test "$PWD" = /workspace; test "$HOME" = /workspace; mkdir -p /workspace/.mcp; printf stable > /workspace/.mcp/kept; printf inside > kept; printf hardcoded > /tmp/hardcoded; printf configured > "$TMPDIR/configured"; printf outside > ../${outsideName}` }, {})
 
   assert.notEqual(result.exitCode, 0)
   assert.equal(existsSync(join(root, "kept")), true)
+  assert.equal(readFileSync(join(root, ".mcp", "kept"), "utf8"), "stable")
   assert.equal(readFileSync(join(root, ".tmp", "hardcoded"), "utf8"), "hardcoded")
   assert.equal(readFileSync(join(root, ".tmp", "configured"), "utf8"), "configured")
   assert.equal(existsSync(outside), false)

@@ -54,7 +54,7 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   // driven by an adapter; type-only, the mirror of world's ToolDefinition read
   adapters: { may: ["memory", "processor", "model", "infra", "adapters"], types: ["world"], platform: "any", npm: true },
   // crypto: the peer endpoint's keys — a machine's identity lives beside memory, never in it
-  world: { may: ["memory", "processor", "machine", "world"], types: ["model", "adapters"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
+  world: { may: ["memory", "machine", "world"], types: ["model", "adapters", "processor"], platform: ["node:crypto", "node:fs", "node:path"], npm: false },
   // ws: the endpoint IS transport; RFC 6455 is a protocol automaton, bought
   server: { may: ["memory", "processor", "model", "machine", "infra", "adapters", "world", "server"], platform: "any", npm: ["ws"] },
   // A derived index is a client of the sealed wire and nothing behind it.
@@ -167,6 +167,10 @@ export class Architecture {
         violations.push(`${rel}: indexer may reach only the sealed server/wire.ts contract, not ${edge.spec}`)
         continue
       }
+      if (layer === "world" && target === "processor" && (!edge.typeOnly || relative(ROOT, edge.to) !== "processor/port.ts")) {
+        violations.push(`${rel}: World may depend only on the type-only processor/port.ts contract, not ${edge.spec}`)
+        continue
+      }
       const granted = law.may.includes(target) || (edge.typeOnly && (law.types?.includes(target) ?? false))
       if (!granted) {
         violations.push(
@@ -225,6 +229,7 @@ export class Architecture {
   // EXECUTION OWNERSHIP (§8, §11): one Processor may advance many
   // graph-named spaces. Machine assembles executors but cannot become one.
   const processorFile = join(ROOT, "processor", "processor.ts")
+  const processorPortFile = join(ROOT, "processor", "port.ts")
   const loopFile = join(ROOT, "processor", "loop.ts")
   const dispatchFile = join(ROOT, "processor", "dispatch.ts")
   const machineFile = join(ROOT, "machine.ts")
@@ -338,7 +343,7 @@ export class Architecture {
     visit(source, (node) => {
       if (ts.isInterfaceDeclaration(node) && node.name.text === "HeadPort") {
         headPortDeclarations += 1
-        if (file !== processorFile) violations.push(`${relative(ROOT, file)}: HeadPort is declared only by Processor`)
+        if (file !== processorPortFile) violations.push(`${relative(ROOT, file)}: HeadPort is declared only at Processor's port boundary`)
       }
       if (!ts.isClassDeclaration(node)) return
       const implementsHead = node.heritageClauses?.some((clause) => (
@@ -353,7 +358,7 @@ export class Architecture {
       }
     })
   }
-  if (headPortDeclarations !== 1) violations.push("processor/processor.ts: HeadPort must have exactly one declaration")
+  if (headPortDeclarations !== 1) violations.push("processor/port.ts: HeadPort must have exactly one declaration")
   if (headPortAdapters === 0) violations.push("adapters: at least one concrete HeadPort is required")
 
   // INSTALLATION IDENTITY (§11–12): World is a door, not another identity
@@ -392,6 +397,17 @@ export class Architecture {
     ) fixedWorkspace = true
   })
   if (!fixedWorkspace) violations.push("composition/runtime.ts: Computer root must be join(directory, \"workspace\") (§10)")
+  const hostComputerSource = sourceOf(join(ROOT, "adapters", "host-computer.ts"))
+  const isolatedComputerText = hostComputerSource.getFullText()
+  if (!/const SANDBOX_WORKSPACE = "\/workspace"/.test(isolatedComputerText)) {
+    violations.push("adapters/host-computer.ts: isolated Computer must expose the fixed /workspace name (§10)")
+  }
+  if (!/"--bind", this\.#root, SANDBOX_WORKSPACE/.test(isolatedComputerText) || !/"--chdir", projectedCwd/.test(isolatedComputerText)) {
+    violations.push("adapters/host-computer.ts: isolated Computer must bind and enter its one workspace projection (§10)")
+  }
+  if (!/"--remount-ro", "\/"/.test(isolatedComputerText)) {
+    violations.push("adapters/host-computer.ts: isolated Computer synthetic root must be read-only (§10)")
+  }
 
   // FILE SEAM (§5, §10): host paths and graph identity meet in exactly one
   // component. The adapter owns filesystem effects, never Memory writes.
@@ -419,7 +435,7 @@ export class Architecture {
   }
   const fileSeamConsumers: Readonly<Record<string, string>> = {
     "composition/seed.ts": "new FileGraph",
-    "world/computer.ts": "new FileGraph",
+    "world/computer-tools.ts": "new FileGraph",
     "world/port.ts": "new FileGraph",
   }
   for (const [file, spelling] of Object.entries(fileSeamConsumers)) {
@@ -428,6 +444,60 @@ export class Architecture {
   const runtimeText = readFileSync(runtimeFile, "utf8")
   if ((runtimeText.match(/files: fileGraph/g) ?? []).length !== 2 || !runtimeText.includes("graph: fileGraph")) {
     violations.push("composition/runtime.ts: standard file ingresses must share the one FileGraph for their Memory (§5, §10)")
+  }
+  const resolverText = readFileSync(join(ROOT, "processor", "resolver.ts"), "utf8")
+  const fileWorldText = readFileSync(fileWorldFile, "utf8")
+  const computerPortText = readFileSync(join(ROOT, "world", "computer.ts"), "utf8")
+  const computerText = readFileSync(join(ROOT, "world", "computer-tools.ts"), "utf8")
+  if (!resolverText.includes("static bindings(content: Content)")) {
+    violations.push("processor/resolver.ts: result-local names must be derived from typed binding suffixes (§7)")
+  }
+  if (!resolverText.includes("MARKDOWN_TARGET")) {
+    violations.push("processor/resolver.ts: visible Markdown targets must record their resolved typed edge (§7)")
+  }
+  if (!resolverText.includes('const relative = `./${designation}`')) {
+    violations.push("processor/resolver.ts: one leading ./ must derive the canonical relative designation (§7)")
+  }
+  const compilerText = readFileSync(join(ROOT, "processor", "compile.ts"), "utf8")
+  if (!compilerText.includes("#namespaceText") || /call · command|operations\s*=/.test(compilerText)) {
+    violations.push("processor/compile.ts: namespace entries may expose structure, never their consumers (§7)")
+  }
+  if ((computerText.match(/required: \["command"\]/g) ?? []).length !== 3 || computerText.includes("LAUNCH_CHOICE") || computerText.includes('args["program"]')) {
+    violations.push("world/computer-tools.ts: run, bash and spawn expose one command field (§10)")
+  }
+  if (!computerText.includes('name: "run"') || computerText.includes('name: "computer"') || !computerText.includes("run.command must be one explicit visible Block address") || !computerText.includes("new RunTool(options)")) {
+    violations.push("world/computer-tools.ts: run must be the address-only bounded program projection (§10)")
+  }
+  if (/ToolDefinition|implements Tool|ComputerSessions|Memory|FileGraph/.test(computerPortText)) {
+    violations.push("world/computer.ts: the external Computer port cannot contain Tool implementations or graph/session dependencies (§10)")
+  }
+  const hostComputerText = readFileSync(join(ROOT, "adapters", "host-computer.ts"), "utf8")
+  const processText = readFileSync(join(ROOT, "world", "process.ts"), "utf8")
+  if (computerText.includes("BoundedComputerTool") || computerText.includes("#language") || !computerText.includes("class RunTool implements Tool") || !computerText.includes("class BashTool implements Tool") || !computerText.includes("new BashTool(options)")) {
+    violations.push("world/computer-tools.ts: run and bash must be independent Tool contracts composed over the one session mechanism (§10)")
+  }
+  if (!computerText.includes("class OutputProjection") || !computerText.includes("this.#output.content(result)")) {
+    violations.push("world/computer-tools.ts: bounded Tools must share only their completed-output projection (§10)")
+  }
+  if (!hostComputerText.includes('launch.kind === "bash" ? "/bin/bash" : "/bin/sh"') || !processText.includes('kind: "bash"; command: string')) {
+    violations.push("Computer: bash must declare its language in the launch value and use the standing process port (§10)")
+  }
+  const processorPortText = readFileSync(processorPortFile, "utf8")
+  const dispatcherText = readFileSync(dispatchFile, "utf8")
+  if (/ContextCompiler|Resolver|Dispatcher|\bclass\s/.test(processorPortText)) {
+    violations.push("processor/port.ts: the outside contract cannot contain Processor subsystems or implementations (§14)")
+  }
+  if (!processorPortText.includes("references: ReadonlyMap<string, Address>") || processorPortText.includes("addresses: ReadonlyMap")) {
+    violations.push("processor/port.ts: ToolRequest must expose only this call's resolved references (§7, §10)")
+  }
+  if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("references: decoded.addresses.argumentReferences(call.args)")) {
+    violations.push("processor: explicit argument addresses must resolve before outside dispatch (§7, §10)")
+  }
+  if (!fileWorldText.includes("bindings: [path]")) {
+    violations.push("world/files.ts: pin_file must bind its returned path to its typed value (§7, §10)")
+  }
+  if (!computerText.includes('kind: "files", bindings:')) {
+    violations.push("world/computer-tools.ts: declared files must bind their paths to their typed values (§7, §10)")
   }
 
   const serverText = readFileSync(join(ROOT, "server", "server.ts"), "utf8")

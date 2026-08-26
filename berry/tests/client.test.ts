@@ -104,7 +104,13 @@ test("the pump is level-triggered — a burst coalesces into one trailing read, 
 })
 
 /** A minimal page around the given trace — the fold reads nothing else. */
-const pageOf = (trace: readonly WireBlock[], queue: readonly string[] = [], frames: TracePage["frames"] = [{ state: "current" }], busy = false): TracePage => ({
+const pageOf = (
+  trace: readonly WireBlock[],
+  queue: readonly string[] = [],
+  frames: TracePage["frames"] = [{ state: "current" }],
+  busy = false,
+  descriptors: TracePage["descriptors"] = [],
+): TracePage => ({
   model: "scripted",
   machineId: "line",
   status: "open",
@@ -114,7 +120,7 @@ const pageOf = (trace: readonly WireBlock[], queue: readonly string[] = [], fram
   state: { bindings: {}, config: {} },
   frames,
   names: {},
-  descriptors: [],
+  descriptors,
 })
 
 const DECL = `sha256:${"a".repeat(64)}`
@@ -159,9 +165,166 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
   const landed = later.find((item) => item.kind === "card" && item.enter !== undefined)
   assert.ok(landed?.kind === "card" && landed.tone === "ok" && landed.body.endsWith("→ #c2")) // the resume's block, spelled, on the card
   const folded = collapsedFeed(later, "base", done.frames, done.busy)
-  assert.deepEqual(folded.map((item) => item.kind), ["bubble", "chip", "bubble"])
+  assert.deepEqual(folded.map((item) => item.kind), ["bubble", "chip", "bubble", "divider", "bubble"])
+  const returned = folded[2]
+  assert.ok(returned?.kind === "bubble" && returned.id === "call1#0-returned")
+  assert.deepEqual(returned.segments, [{ kind: "text", text: "done" }])
   assert.equal((folded[1] as { label: string }).label, `call #${DECL.slice(7, 19)} · 4 records · returned`)
   assert.equal((folded[1] as { busy?: boolean }).busy, undefined)
+})
+
+test("a collapsed call projects its exact returned final block and renders a presentable parent where that block cites it", () => {
+  const shot = `sha256:${"d".repeat(64)}`
+  const descriptor: WireBlock = {
+    id: shot,
+    parents: [],
+    provenance: "process",
+    body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] },
+  }
+  const call: WireBlock = {
+    id: "shot-call",
+    parents: [DECL],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", input: "take a screenshot" } } },
+      tag: "g",
+      base: "g",
+    },
+  }
+  const final: WireBlock = {
+    id: "shot-final",
+    parents: ["shot-call", shot],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [{ kind: "text", text: `Screenshot: ![Screenshot](${shot})` }] },
+      tag: "g",
+      base: "shot-call",
+      frame: "shot-call",
+    },
+  }
+  const result: WireBlock = {
+    id: "shot-result",
+    parents: ["shot-call", "shot-final"],
+    provenance: "processor",
+    body: {
+      kind: "result",
+      call: "shot-call",
+      content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: "shot-final" }],
+      tag: "g",
+    },
+  }
+  const page = pageOf([call, final, result], [], [{ state: "current" }, { frame: "shot-call", system: DECL, state: "returned" }], false, [descriptor])
+
+  const folded = collapsedFeed(buildFeed(page), "base", page.frames, page.busy)
+
+  assert.deepEqual(folded.map((item) => item.kind), ["chip", "bubble"])
+  const returned = folded[1]
+  assert.ok(returned?.kind === "bubble")
+  assert.equal(returned.id, "shot-call#0-returned")
+  assert.deepEqual(returned.segments, [
+    { kind: "text", text: "Screenshot: " },
+    { kind: "media", block: shot, name: "Screenshot" },
+  ])
+})
+
+test("a visible payload address remains an address until markdown explicitly places media", () => {
+  const program = `sha256:${"a".repeat(64)}`
+  const descriptor: WireBlock = {
+    id: program,
+    parents: [],
+    provenance: "world",
+    body: { kind: "bytes", mediaType: "application/octet-stream", size: 14_000, chunks: [] },
+  }
+  const output: WireBlock = {
+    id: "program-answer",
+    parents: [program],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [{ kind: "text", text: `The gateway is at the visible Block address #${"a".repeat(12)}.` }] },
+      tag: "g",
+      base: "g",
+    },
+  }
+
+  const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, [descriptor]))
+
+  assert.ok(item?.kind === "bubble")
+  assert.deepEqual(item.segments, [
+    { kind: "text", text: "The gateway is at the visible Block address " },
+    { kind: "address", address: program, notation: "a".repeat(12) },
+    { kind: "text", text: "." },
+  ])
+})
+
+test("a payload-qualified markdown reference consumes its whole wrapper", () => {
+  const shot = `sha256:${"e".repeat(64)}`
+  const output: WireBlock = {
+    id: "answer",
+    parents: [shot],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [{ kind: "text", text: `Before ![YouTube](payload #${"e".repeat(12)}) after` }] },
+      tag: "g",
+      base: "g",
+    },
+  }
+  const descriptor: WireBlock = {
+    id: shot,
+    parents: [],
+    provenance: "world",
+    body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] },
+  }
+
+  const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, [descriptor]))
+
+  assert.ok(item?.kind === "bubble")
+  assert.deepEqual(item.segments, [
+    { kind: "text", text: "Before " },
+    { kind: "media", block: shot, name: "YouTube" },
+    { kind: "text", text: " after" },
+  ])
+})
+
+test("a recorded filename renders only through its exact typed payload edge", () => {
+  const shot = `sha256:${"f".repeat(64)}`
+  const output: WireBlock = {
+    id: "named-answer",
+    parents: [shot],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [{ kind: "text", text: "Before ![YouTube](youtube.png) after" }] },
+      tag: "g",
+      base: "g",
+    },
+  }
+  const descriptor: WireBlock = {
+    id: shot,
+    parents: [],
+    provenance: "world",
+    body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] },
+  }
+  const page = pageOf([output], [], [{ state: "current" }], false, [descriptor])
+  const namedPage = { ...page, state: { ...page.state, bindings: { "youtube.png": shot, "./youtube.png": shot } } }
+
+  const [item] = buildFeed(namedPage)
+
+  assert.ok(item?.kind === "bubble")
+  assert.deepEqual(item.segments, [
+    { kind: "text", text: "Before " },
+    { kind: "media", block: shot, name: "YouTube" },
+    { kind: "text", text: " after" },
+  ])
+
+  const untyped = pageOf([{ ...output, parents: [] }], [], [{ state: "current" }], false, [descriptor])
+  const namedUntyped = { ...untyped, state: { ...untyped.state, bindings: { "youtube.png": shot, "./youtube.png": shot } } }
+  const [plain] = buildFeed(namedUntyped)
+  assert.ok(plain?.kind === "bubble")
+  assert.deepEqual(plain.segments, [{ kind: "text", text: "Before ![YouTube](youtube.png) after" }])
 })
 
 test("fork slots keep distinct inputs and fold each recorded branch behind only its own handle", () => {
@@ -229,8 +392,8 @@ test("fork slots keep distinct inputs and fold each recorded branch behind only 
   const handles = feed.filter((held) => held.kind === "card" && held.enter !== undefined)
   assert.equal(handles.length, 2)
   assert.deepEqual(handles.map((held) => held.kind === "card" ? held.enter : undefined), [
-    { key: "fork-request#0", target: system, frame: "frame-0" },
-    { key: "fork-request#1", target: system, frame: "frame-1" },
+    { key: "fork-request#0", target: system, frame: "frame-0", returned: "answer-0" },
+    { key: "fork-request#1", target: system, frame: "frame-1", returned: "answer-1" },
   ])
   const first = collapsedFeed(feed, "fork-request#0", page.frames, false)
   const second = collapsedFeed(feed, "fork-request#1", page.frames, false)

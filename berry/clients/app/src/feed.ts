@@ -59,7 +59,7 @@ export type FeedItem =
       /** A FRAME HANDLE: the card of a closed call. `key` is its stable
        * scalar-frame or bundle-slot context; `frame` is the fork Block once
        * that recorded branch belongs to the root closure. */
-      enter?: Readonly<{ key: string; target: string; frame?: string }>
+      enter?: Readonly<{ key: string; target: string; frame?: string; returned?: string }>
     }
   /** `busy` draws the spinner beside the label — the activity in flight. */
   | Readonly<{
@@ -100,10 +100,10 @@ export const shortName = (name: string): string => (name.length > 24 ? `${name.s
 const wordsOf = (content: WireContent): string =>
   content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : spell(part.block))).join("\n")
 
-/** Markdown image or link over an address, or a bare address — the
- * notations a text-only wire can put a picture into prose with; the
- * bracket text rides as the drawn file's name. */
-const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64})\)|sha256:[0-9a-f]{64}/g
+/** Markdown image is the one explicit placement operator for a typed
+ * payload. Links, code spans and bare addresses remain address notation;
+ * a typed edge proves their target but never changes their presentation. */
+const PROSE_MEDIA = /!\[([^\]]*)\]\((?:payload\s+)?([^()\s]+)\)/g
 
 /** The tolerant read of model-written references (Postel at the
  * client): the model's wire is text-only, so its one statement of a
@@ -115,7 +115,7 @@ const PROSE_MEDIA = /!?\[([^\]]*)\]\((sha256:[0-9a-f]{64})\)|sha256:[0-9a-f]{64}
  * hash, so the address an outside command's sha256sum prints resolves to the
  * loaded frame it names); unserved, it stays prose — no typed edge
  * promises its payload. */
-const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTargets: readonly string[]): readonly BubbleSegment[] => {
+const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTargets: readonly string[], names: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const pushText = (piece: string): void => {
     const held = piece.replace(/^\n+|\n+$/g, "")
@@ -123,8 +123,12 @@ const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTa
   }
   let at = 0
   for (const match of text.matchAll(PROSE_MEDIA)) {
-    const target = match[2] ?? match[0]
-    const block = served.get(target)
+    const writtenTarget = match[2] ?? match[0]
+    const named = names.get(writtenTarget)
+    const target = named !== undefined && typedTargets.includes(named)
+      ? named
+      : targetOf(writtenTarget.replace(/^#|^sha256:/, "").toLowerCase(), typedTargets)
+    const block = target === undefined ? undefined : served.get(target)
     if (block === undefined) continue
     pushText(text.slice(at, match.index))
     const written = match[1]
@@ -142,12 +146,12 @@ const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTa
  * words and calls designated, already written where they were designated
  * — so they draw only where the words cite them (a link over the written
  * handle), never as a row of chips after the text. */
-const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
+const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>, names: ReadonlyMap<string, string>, parents: readonly string[] = []): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
-  const typedTargets = [...new Set(content.flatMap((part) => (part.kind === "block" ? [part.block] : [])))]
+  const typedTargets = [...new Set([...parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
   const drawn = new Set<string>()
   for (const part of content) {
-    if (part.kind === "text") out.push(...textSegments(part.text, served, typedTargets))
+    if (part.kind === "text") out.push(...textSegments(part.text, served, typedTargets, names))
     else if (part.kind === "json") out.push({ kind: "text", text: proseOfJson(part.value) })
     else {
       const media = served.get(part.block)
@@ -191,12 +195,18 @@ const forkOf = (block: WireBlock): Readonly<{ call: string; at: number }> | unde
 
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
-  // what the page serves: descriptors some typed part on the trace
-  // carries — the prose tolerance draws these and only these, reachable
-  // by the descriptor's id or by its payload key (the content hash a
-  // model can compute for itself)
+  // what the page serves: presentable values a direct typed edge on the
+  // trace designates — prose draws these and only these
   const served = new Map<string, string>()
   for (const held of page.descriptors) served.set(held.id, held.id)
+  const namedTargets = new Map<string, string>()
+  const ambiguousNames = new Set<string>()
+  for (const [name, address] of Object.entries(page.state.bindings)) {
+    const prior = namedTargets.get(name)
+    if (prior !== undefined && prior !== address) ambiguousNames.add(name)
+    else namedTargets.set(name, address)
+  }
+  for (const name of ambiguousNames) namedTargets.delete(name)
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
   const contextByForkFrame = new Map<string, string>()
@@ -267,7 +277,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // gives one operation two handles and duplicates the entry argument.
       if (forkOf(block) !== undefined) continue
       const completion = body.completion
-      const segments = segmentsOf(completion.content, served)
+      const segments = segmentsOf(completion.content, served, namedTargets, block.parents)
       const bundle = Wire.calls(completion)
       if (bundle.length > 0) {
         // a turn that asks: its words, then one card per SLOT of the bundle
@@ -329,6 +339,10 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       if (card !== undefined) {
         card.tone = fault === undefined ? "ok" : "bad"
         card.body = card.body === "" ? answer : `${card.body}\n→ ${answer}`
+        const returned = body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+        if (fault === undefined && card.enter !== undefined && returned.length === 1) {
+          card.enter = { ...card.enter, returned: returned[0] as string }
+        }
       } else {
         // a result with no card to land on — the answer to a turn that asked nothing (a trap-record answering an
         // empty turn, a refused stop), or a pair whose call stands outside the page — is a card of its own: its
@@ -371,12 +385,13 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
  * the frame's own items stand, a child's whole stretch folds behind its
  * handle — the closed call's card, rewritten with the summary (the
  * child's record count, its state off the stack, the spinner while the
- * child holds the machine and it runs) — and nothing of the child shows
- * but that card. Presentation, never the truth: the flat lineage in closure
- * order stands one toggle away.
+ * child holds the machine and it runs). Once the result edge stands, the
+ * exact terminal value it carries is projected after the handle; intermediate
+ * child records remain folded. Presentation, never the truth: the flat lineage
+ * in closure order stands one toggle away.
  */
-export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: readonly FrameRow[], busy: boolean): readonly FeedItem[] =>
-  feed.flatMap((item): readonly FeedItem[] => {
+export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: readonly FrameRow[], busy: boolean): readonly FeedItem[] => {
+  const folded = feed.flatMap((item): readonly FeedItem[] => {
     if (item.context !== key) return []
     if (item.kind !== "card" || item.enter === undefined) return [item]
     const enter = item.enter
@@ -387,5 +402,27 @@ export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: re
     const row = frames.find((held) => held.frame === (enter.frame ?? child))
     const running = busy && (row?.state === "current" || (row === undefined && item.tone === "pending"))
     const summary = [`${count} record${count === 1 ? "" : "s"}`, ...(row === undefined ? [] : [row.state])].join(" · ")
-    return [{ kind: "chip", id: item.id, context: item.context, label: `${item.title} ${spell(enter.target)} · ${summary}`, enter, ...(running ? { busy: true } : {}) }]
+    const chip: FeedItem = {
+      kind: "chip",
+      id: item.id,
+      context: item.context,
+      label: `${item.title} ${spell(enter.target)} · ${summary}`,
+      enter: { key: enter.key, target: enter.target },
+      ...(running ? { busy: true } : {}),
+    }
+    if (enter.returned === undefined) return [chip]
+    const returned = feed.find((held) => held.id === enter.returned && held.context === child && held.kind === "bubble" && held.side === "assistant")
+    if (returned === undefined || returned.kind !== "bubble") return [chip]
+    return [chip, { ...returned, id: `${item.id}-returned`, context: item.context }]
   })
+  const separated: FeedItem[] = []
+  let prior: FeedItem | undefined
+  for (const item of folded) {
+    if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
+      separated.push({ kind: "divider", id: `${item.id}-before`, context: item.context })
+    }
+    separated.push(item)
+    prior = item.kind === "divider" ? undefined : item
+  }
+  return separated
+}

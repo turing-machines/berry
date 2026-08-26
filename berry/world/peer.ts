@@ -1,7 +1,7 @@
 import type { Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
-import type { ToolDefinition } from "../processor/compile.ts"
+import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool } from "./tool.ts"
 
 /** A remote machine reached as an explicit tool, never as shared memory. */

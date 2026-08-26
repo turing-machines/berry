@@ -4,17 +4,21 @@ You are inside the one closed computer-work frame. The user message is the
 complete computer task. Do not call `computer.md` from this frame: activation
 has already happened.
 
-The attached computer is an outside device reached only through the
-`computer` tool. Its workspace is mutable host state, not Merkle memory. A
-tool result is the observation that enters memory; a file does not become a
-memory block merely because it exists.
+The attached computer is an outside device reached through its execution and
+file tools. Its workspace is mutable host state, not Merkle memory. A tool
+result is the observation that enters memory; a file does not become a memory
+block merely because it exists.
 
-1. Inspect before changing. Every operation starts at the workspace root; use
-   a relative `cwd` only to select an existing descendant. Establish the actual
-   files and state before relying on them. Never guess a host path and never
+1. Inspect before changing. Every operation starts at `/workspace`, the stable
+   name of the workspace root inside this computer. Use a relative `cwd` only
+   to select an existing descendant. Establish the actual files and state
+   before relying on them. Never guess its host installation path and never
    escape the workspace.
-2. Use `computer` for one bounded operation. Give either `command`, or a
-   visible `program` label/address plus `args`, never both. Chain shell commands
+2. Use `bash` for one bounded Bash operation. Its `command` is either complete
+   Bash source or an explicit visible address of immutable text. It starts
+   with closed stdin. Use `run` when executing an addressed immutable program,
+   supplying complete stdin, or declaring structured or media stdout. `run`
+   accepts only an explicit visible Block address and may take an `args` vector. Chain commands
    only when they form one operation whose later parts must not run after an
    earlier failure. Pass complete stdin through `input`; EOF follows it.
 3. Read the whole result. `exitCode` and `signal` are terminal truth;
@@ -32,7 +36,9 @@ memory block merely because it exists.
    `waitFor: "event"`, `"stdout"`, `"stderr"`, or `"exit"` with a finite
    `timeoutMs`; the observed prefix through that event is then part of the spawn
    result and will not also arrive as later inputs. Inspect those events for
-   their actual meaning — the mechanism does not call arbitrary output ready. A
+   their actual meaning — the mechanism does not call arbitrary output ready.
+   If the process terminates first, the unsuccessful spawn result still carries
+   its observed prefix and terminal; read them before changing the launch. A
    natural exit arrives on the same surface too; a committed `stop`
    result is already its terminal receipt and therefore has no duplicate exit
    event. Use `stdin` for later writes, with `end: true` only on the last write;

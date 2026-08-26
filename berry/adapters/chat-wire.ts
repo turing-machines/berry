@@ -3,7 +3,8 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Call, Completion } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
-import type { Context, MessageBlock, ToolDefinition } from "../processor/compile.ts"
+import type { Context, MessageBlock } from "../processor/compile.ts"
+import type { ToolDefinition } from "../processor/port.ts"
 import type { Listener } from "../model/model.ts"
 
 const json = new CanonicalCodec()

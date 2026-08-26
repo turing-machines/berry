@@ -3,7 +3,7 @@ import type { Block, Call, Completion, Content } from "../memory/block.ts"
 import type { Context, Registers } from "./compile.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { Resolver } from "./resolver.ts"
-import type { ToolRequest } from "./processor.ts"
+import type { ToolRequest } from "./port.ts"
 
 export type DispatchDecoded = Readonly<{
   calls: readonly Call[]
@@ -88,7 +88,7 @@ export class Dispatcher {
     }
     const external = decoded.calls.flatMap((call, at) => (this.#semantics.builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at)
       ? []
-      : [{ output: output.address, at, tool: call.tool, args: call.args, addresses: context.addresses }])
+      : [{ output: output.address, at, tool: call.tool, args: call.args, references: decoded.addresses.argumentReferences(call.args) }])
     if (external.length > 0) return { registers, requests: external }
     return { registers: this.completeCalls(output, decoded, new Map()) }
   }

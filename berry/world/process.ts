@@ -7,11 +7,14 @@ import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
 
 export type SessionLaunch =
   | Readonly<{ kind: "command"; command: string; cwd?: string }>
+  | Readonly<{ kind: "bash"; command: string; cwd?: string }>
   | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string }>
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 export type SessionTerminal = "exit" | "lost" | "suspended"
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
+export type SessionObservation = Readonly<{ content: Content; selected: boolean }>
+export type SessionResult = Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array }>
 export type LiveSession = Readonly<{ process: string; launch: Json }>
 export type PreparedStop = Readonly<{
   terminal: SessionTerminal | "gone"
@@ -196,9 +199,10 @@ export class ComputerSessions {
   }
 
   describe(launch: SessionLaunch): Json {
-    return launch.kind === "command"
-      ? { kind: "command", command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
-      : { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+    if (launch.kind === "command" || launch.kind === "bash") {
+      return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+    }
+    return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
   }
 
   async open(process: string, launch: SessionLaunch, restored = false, sequence = 0): Promise<"running" | "exited"> {
@@ -240,7 +244,7 @@ export class ComputerSessions {
 
   /** An explicitly awaited observation is carried by the spawn receipt
    * instead of racing that receipt as a second World input (§10). */
-  async waitForEvent(process: string, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<Content> {
+  async waitForEvent(process: string, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<SessionObservation> {
     const state = this.#required(process, false)
     if (state.announced) throw new Error("only an uncommitted spawn can await its first event")
     const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
@@ -253,8 +257,11 @@ export class ComputerSessions {
     const through = state.pending.findIndex(accepts)
     if (through < 0) throw new Error("process ended without the requested observable event")
     const observed = state.pending[through]
-    if (waitFor !== "event" && observed?.kind !== waitFor) throw new Error(`process terminated before its first ${awaited}`)
-    return state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state.sequence++, delivery))
+    if (observed === undefined) throw new Error("process observation disappeared")
+    return {
+      content: state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state.sequence++, delivery)),
+      selected: waitFor === "event" || observed.kind === waitFor,
+    }
   }
 
   async write(process: string, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
@@ -306,7 +313,7 @@ export class ComputerSessions {
     this.#lifetime.abort()
   }
 
-  async run(launch: SessionLaunch, options: Readonly<{ input?: string; timeoutMs?: number; signal?: AbortSignal }>): Promise<Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array }>> {
+  async run(launch: SessionLaunch, options: Readonly<{ input?: string; timeoutMs?: number; signal?: AbortSignal }>): Promise<SessionResult> {
     const timeout = Math.min(options.timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
     if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("computer timeout must be a positive integer")
     const lifetime = new AbortController()
@@ -463,9 +470,9 @@ export class ComputerSessions {
   }
 
   #external(launch: SessionLaunch): ComputerLaunch {
-    return launch.kind === "command"
-      ? launch
-      : { kind: "program", bytes: launch.bytes, args: launch.args, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+    return launch.kind === "program"
+      ? { kind: "program", bytes: launch.bytes, args: launch.args, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+      : launch
   }
 
   #required(process: string, announced = true): SessionState {
@@ -477,7 +484,9 @@ export class ComputerSessions {
   #restoreLaunch(value: Json | undefined, result: Block): SessionLaunch | undefined {
     if (!this.#record(value) || typeof value["kind"] !== "string") return undefined
     const cwd = typeof value["cwd"] === "string" ? value["cwd"] : undefined
-    if (value["kind"] === "command" && typeof value["command"] === "string") return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }) }
+    if ((value["kind"] === "command" || value["kind"] === "bash") && typeof value["command"] === "string") {
+      return { kind: value["kind"], command: value["command"], ...(cwd === undefined ? {} : { cwd }) }
+    }
     if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
     const program = result.parents.find((parent) => parent.value === value["program"])
     if (program === undefined) return undefined

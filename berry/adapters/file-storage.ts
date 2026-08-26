@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import { Address } from "../memory/address.ts"
 import type { ByteStorage } from "../memory/memory.ts"
-import type { HeadPort } from "../processor/processor.ts"
+import type { HeadPort } from "../processor/port.ts"
 
 /** Durable physical bytes. Merkle laws remain owned by Memory. */
 export class FileStorage implements ByteStorage {

@@ -17,15 +17,17 @@ gateway's workspace-local socket.
    a continuing session depend on a moving `latest` selector. If a runtime
    component is missing, use the documented installer belonging to that exact
    server package and version, not a similarly named sibling package.
-2. Start exactly one gateway with
-   `spawn { program: "mcp-gateway", args: ["--socket",
-   ".mcp/<name>.sock", "--", "<server-command>", ...], waitFor: "stdout",
-   timeoutMs: <finite-bound> }`. Verify that the event carried in that result is
+2. From the namespace entries, take the explicit visible Block address shown
+   for `mcp-gateway`. Start exactly one gateway with `spawn`, placing that
+   address in `command` and passing `--socket`, the workspace-local socket,
+   `--`, and the exact server command through `args`. Select `waitFor: "stdout"`
+   under a finite `timeoutMs`. Verify that the event carried in that result is
    the gateway's `ready` stdout event before claiming protocol readiness. Keep
    the returned process name; `stop` ends the gateway and its server child
    together. Do not poll the socket for readiness.
-3. Call the gateway with
-   `computer { program: "mcp-client", framing: "files", input: "<one JSON object>" }`.
+3. From the same namespace projection, place the explicit visible Block
+   address of `mcp-client` in `run.command`, select `framing: "files"`,
+   and pass one JSON object through `input`.
    The input object is `{ "socket": ".mcp/<name>.sock" }` to list,
    `{ "socket": ..., "describe": "<tool>" }` to read one declaration,
    or `{ "socket": ..., "tool": "<tool>", "args": {...} }` to invoke.
@@ -43,9 +45,10 @@ gateway's workspace-local socket.
    owns them, never connect two gateways to one socket, and never unlink a live
    socket. The gateway serializes calls in arrival order and drops a request
    whose deadline expired before dispatch.
-   Image and audio content cross as typed payloads under the result's `files`
-   map because the client emits strict file envelopes and the declared
-   `framing: "files"` admits them; use the returned payload address directly.
+   Image and audio content cross as typed payloads under the result's ordered
+   `bindings` declaration and trailing typed values because the client emits
+   strict file envelopes and the declared `framing: "files"` admits them; use
+   the returned payload address directly.
    When media itself is requested, leave an optional save-only filename unset
    if it suppresses the media response. If a foreign tool nevertheless returns
    only a verified workspace path, admit that exact file with `pin_file` and

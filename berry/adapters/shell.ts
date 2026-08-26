@@ -1,7 +1,7 @@
 import type { Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
-import type { ToolDefinition } from "../processor/compile.ts"
+import type { ToolDefinition } from "../processor/port.ts"
 import type { ComputerSessions } from "../world/process.ts"
 import type { Tool } from "../world/tool.ts"
 

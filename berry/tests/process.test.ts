@@ -9,7 +9,7 @@ import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
-import { ComputerTool, SpawnTool, StopTool } from "../world/computer.ts"
+import { RunTool, SpawnTool, StopTool } from "../world/computer-tools.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 import { FileGraph } from "../world/files.ts"
 import { ComputerSessions } from "../world/process.ts"
@@ -119,7 +119,7 @@ test("spawn carries the observed prefix through a selected event without competi
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
   const output = Address.parse(`sha256:${"d".repeat(64)}`)
-  const invocation = { output, at: 3, tool: "spawn", args: {}, addresses: new Map<string, Address>() }
+  const invocation = { output, at: 3, tool: "spawn", args: {}, references: new Map<string, Address>() }
   const tool = new SpawnTool({ sessions, memory })
 
   const pending = tool.invoke({ command: "fixture", waitFor: "stdout", timeoutMs: 100 }, undefined, invocation)
@@ -147,7 +147,7 @@ test("an awaited spawn event has a finite wall and abandons the uncommitted proc
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
   sessions.connect(() => undefined)
   const output = Address.parse(`sha256:${"e".repeat(64)}`)
-  const invocation = { output, at: 0, tool: "spawn", args: {}, addresses: new Map<string, Address>() }
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
   const tool = new SpawnTool({ sessions, memory })
 
   await assert.rejects(tool.invoke({ command: "silent", waitFor: "event", timeoutMs: 2 }, undefined, invocation), /produced no event/)
@@ -155,21 +155,37 @@ test("an awaited spawn event has a finite wall and abandons the uncommitted proc
   await sessions.shutdown()
 })
 
-test("a process terminal before the selected spawn event is a bounded failure", async () => {
+test("a process terminal before the selected spawn event is the unsuccessful spawn receipt with its observed prefix", async () => {
   const computer = new FakeComputer()
   const memory = Memory.volatile()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
   sessions.connect(() => undefined)
   const output = Address.parse(`sha256:${"f".repeat(64)}`)
-  const invocation = { output, at: 0, tool: "spawn", args: {}, addresses: new Map<string, Address>() }
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
   const tool = new SpawnTool({ sessions, memory })
 
   const pending = tool.invoke({ command: "finite", waitFor: "stdout", timeoutMs: 100 }, undefined, invocation)
   await until(() => computer.processes.length === 1)
   const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode("cannot start\n") })
   external.emit({ kind: "exit", code: 1, signal: null })
-  await assert.rejects(pending, /terminated before its first stdout event/)
-  assert.equal(sessions.live().length, 0)
+  const content = await pending
+  assert.deepEqual(content, [
+    {
+      kind: "json",
+      value: {
+        ok: false,
+        process: sessions.name(output, 0),
+        launch: { kind: "command", command: "finite" },
+        error: { code: "spawn_terminated", message: "process terminated before its first stdout event" },
+      },
+    },
+    { kind: "json", value: { process: sessions.name(output, 0), sequence: 0, event: "stderr", bytes: 13 } },
+    { kind: "text", text: "cannot start\n" },
+    { kind: "json", value: { process: sessions.name(output, 0), sequence: 1, event: "exit", code: 1, signal: null } },
+  ])
+  tool.committed(invocation)
+  await until(() => sessions.live().length === 0)
   await sessions.shutdown()
 })
 
@@ -202,7 +218,7 @@ test("a committed stop result consumes its terminal process event", async () => 
   await sessions.open(process, { kind: "command", command: "fixture" })
   sessions.commit(process)
 
-  const invocation = { output, at: 1, tool: "stop", args: { process }, addresses: new Map<string, Address>() }
+  const invocation = { output, at: 1, tool: "stop", args: { process }, references: new Map<string, Address>() }
   const tool = new StopTool(sessions)
   const content = await tool.invoke({ process }, undefined, invocation)
   assert.deepEqual(content, [{ kind: "json", value: { ok: true, process, terminal: "exit" } }])
@@ -224,7 +240,7 @@ test("an interrupted stop releases its prepared terminal event", async () => {
   const process = sessions.name(output, 0)
   await sessions.open(process, { kind: "command", command: "fixture" })
   sessions.commit(process)
-  const invocation = { output, at: 1, tool: "stop", args: { process }, addresses: new Map<string, Address>() }
+  const invocation = { output, at: 1, tool: "stop", args: { process }, references: new Map<string, Address>() }
   const tool = new StopTool(sessions)
   const controller = new AbortController()
 
@@ -302,19 +318,20 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
   const invocation = {
     output: client,
     at: 0,
-    tool: "computer",
+    tool: "run",
     args: {},
-    addresses: new Map([["mcp-client", client]]),
+    references: new Map([[`#${client.digest.slice(0, 12)}`, client]]),
   }
-  const framed = await new ComputerTool({ sessions, memory }).invoke({
-    program: "mcp-client",
+  const framed = await new RunTool({ sessions, memory }).invoke({
+    command: `#${client.digest.slice(0, 12)}`,
     framing: "files",
     input: JSON.stringify({ socket: ".mcp/fixture.sock", tool: "image", args: {} }),
   }, undefined, invocation)
-  const fileIndex = framed.find((part) => part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value) && "files" in part.value)
+  const fileIndex = framed.find((part) => part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value) && "bindings" in part.value)
   const payloadPart = framed.find((part) => part.kind === "block")
   assert.ok(fileIndex?.kind === "json")
   assert.ok(payloadPart?.kind === "block")
+  assert.deepEqual(fileIndex.value, { kind: "files", bindings: ["mcp/image-0.png"] })
   assert.deepEqual(Payload.open(memory, payloadPart.block).bytes(), new Uint8Array([1, 2, 3]))
   const stopped = await sessions.prepareStop(sessionName)
   assert.equal(stopped.terminal, "exit")
@@ -329,16 +346,18 @@ test("bounded stdout becomes one caller-declared typed payload without media sni
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 50 })
   t.after(() => sessions.shutdown())
   sessions.connect(() => undefined)
-  const tool = new ComputerTool({ sessions, memory })
-  const command = `${JSON.stringify(process.execPath)} -e 'process.stdout.write(Buffer.from([1,2,3]))'`
-  const content = await tool.invoke({ command, stdoutMediaType: "image/png" })
+  const tool = new RunTool({ sessions, memory })
+  const program = Payload.fromBytes(memory, new TextEncoder().encode("#!/usr/bin/env node\nprocess.stdout.write(Buffer.from([1,2,3]))"), "application/octet-stream", "world").descriptor
+  const command = `#${program.digest.slice(0, 12)}`
+  const invocation = { output: program, at: 0, tool: "run", args: { command }, references: new Map([[command, program]]) }
+  const content = await tool.invoke({ command, stdoutMediaType: "image/png" }, undefined, invocation)
   const payloadPart = content.find((part) => part.kind === "block")
 
   assert.ok(payloadPart?.kind === "block")
   const payload = Payload.open(memory, payloadPart.block)
   assert.equal(payload.mediaType, "image/png")
   assert.deepEqual(payload.bytes(), new Uint8Array([1, 2, 3]))
-  await assert.rejects(tool.invoke({ command, framing: "files", stdoutMediaType: "image/png" }), /exclusive/)
+  await assert.rejects(tool.invoke({ command, framing: "files", stdoutMediaType: "image/png" }, undefined, invocation), /exclusive/)
 })
 
 test("declared file envelopes can enter as one nested Tree", async (t) => {
@@ -353,9 +372,16 @@ test("declared file envelopes can enter as one nested Tree", async (t) => {
     JSON.stringify({ path: "images/a.png", mediaType: "image/png", base64: "AQI=" }),
     JSON.stringify({ path: "notes/a.txt", mediaType: "text/plain", base64: "aGk=" }),
   ].join("\n")
-  const source = `process.stdout.write(${JSON.stringify(lines)})`
-  const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(source)}`
-  const content = await new ComputerTool({ sessions, memory }).invoke({ command, framing: "tree" })
+  const source = `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(lines)})`
+  const program = Payload.fromBytes(memory, new TextEncoder().encode(source), "application/octet-stream", "world").descriptor
+  const command = `#${program.digest.slice(0, 12)}`
+  const content = await new RunTool({ sessions, memory }).invoke({ command, framing: "tree" }, undefined, {
+    output: program,
+    at: 0,
+    tool: "run",
+    args: { command, framing: "tree" },
+    references: new Map([[command, program]]),
+  })
   const root = content.find((part) => part.kind === "block")
   assert.ok(root?.kind === "block")
   const node = new FileGraph(memory).project(root.block)

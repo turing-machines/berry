@@ -3,15 +3,8 @@ import type { Content } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Registers } from "./compile.ts"
 import { ProcessorFault } from "./fault.ts"
-import type {
-  LogPort,
-  ProcessorFrameState,
-  ProcessorProjection,
-  RunResult,
-  StepResult,
-  ToolPort,
-  ToolRequest,
-} from "./processor.ts"
+import type { ProcessorFrameState, ProcessorProjection, RunResult, StepResult } from "./processor.ts"
+import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
 
 type Settlement = Readonly<{ commit(): void; abandon(): void }>
 type HeadSettlement = Settlement & Readonly<{ head: Address }>

@@ -1,12 +1,15 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcessByStdio } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
-import { resolve, join } from "node:path"
+import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { resolve, join, relative } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { Address } from "../memory/address.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 
 const ISOLATOR = "bwrap"
+const SANDBOX_WORKSPACE = "/workspace"
+const SANDBOX_PROGRAMS = "/.programs"
+const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
 
 export type HostComputerOptions = Readonly<{
   root: string
@@ -60,13 +63,15 @@ export class HostComputer implements ComputerPort {
 
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
     const cwd = this.#cwd(launch.cwd)
-    const argv = launch.kind === "command"
-      ? ["/bin/sh", "-lc", launch.command]
-      : [this.#program(launch.bytes), ...launch.args]
+    const argv = launch.kind === "program"
+      ? [this.#program(launch.bytes), ...launch.args]
+      : [launch.kind === "bash" ? "/bin/bash" : "/bin/sh", "-lc", launch.command]
     const command = this.#isolated ? this.#isolatedCommand(cwd, argv) : argv
     const child = spawn(command[0] as string, command.slice(1), {
       cwd,
-      env: this.#environment,
+      env: this.#isolated
+        ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }) }
+        : this.#environment,
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     })
@@ -112,20 +117,27 @@ export class HostComputer implements ComputerPort {
 
   #isolatedCommand(cwd: string, argv: readonly string[]): readonly string[] {
     const hiddenDirectories = this.#hidden.filter((path) => statSync(path).isDirectory())
+    const roots = readdirSync("/").map((name) => resolve("/", name)).filter((path) => !SPECIAL_ROOTS.has(path))
+    const projectedCwd = join(SANDBOX_WORKSPACE, relative(this.#root, cwd))
+    const executable = argv[0]?.startsWith(`${this.#programs}/`)
+      ? join(SANDBOX_PROGRAMS, relative(this.#programs, argv[0]))
+      : argv[0]
     return [
       ISOLATOR,
-      "--ro-bind", "/", "/",
+      "--tmpfs", "/",
+      ...roots.flatMap((path) => ["--ro-bind", path, path]),
       "--dev", "/dev",
       "--proc", "/proc",
       ...this.#hidden.flatMap((path) => hiddenDirectories.includes(path) ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]),
-      "--bind", this.#root, this.#root,
-      ...(this.#temporary === undefined ? [] : ["--bind", this.#temporary, "/tmp"]),
-      "--ro-bind", this.#programs, this.#programs,
+      "--bind", this.#root, SANDBOX_WORKSPACE,
+      ...(this.#temporary === undefined ? ["--dir", "/tmp"] : ["--bind", this.#temporary, "/tmp"]),
+      "--ro-bind", this.#programs, SANDBOX_PROGRAMS,
       ...hiddenDirectories.flatMap((path) => ["--remount-ro", path]),
-      "--chdir", cwd,
+      "--remount-ro", "/",
+      "--chdir", projectedCwd,
       "--die-with-parent",
       "--",
-      ...argv,
+      ...(executable === undefined ? [] : [executable, ...argv.slice(1)]),
     ]
   }
 }
@@ -133,9 +145,11 @@ export class HostComputer implements ComputerPort {
 class HostProcess implements ComputerProcess {
   readonly #child: ChildProcessByStdio<Writable, Readable, Readable>
   readonly #queue: ComputerEvent[] = []
+  readonly #stdinFailures = new Set<(error: Error) => void>()
   #notify: (() => void) | undefined
   #done = false
   #stopped = false
+  #stdinFailure: Error | undefined
   readonly #grace: number
 
   constructor(child: ChildProcessByStdio<Writable, Readable, Readable>, grace: number) {
@@ -144,7 +158,9 @@ class HostProcess implements ComputerProcess {
     child.stdout.on("data", (bytes: Buffer) => this.#push({ kind: "stdout", bytes: new Uint8Array(bytes) }))
     child.stderr.on("data", (bytes: Buffer) => this.#push({ kind: "stderr", bytes: new Uint8Array(bytes) }))
     child.on("error", (error) => this.#push({ kind: "stderr", bytes: new TextEncoder().encode(`${String(error)}\n`) }))
+    child.stdin.on("error", (error) => this.#failStdin(error))
     child.once("close", (code, signal) => {
+      this.#failStdin(new Error("process stdin is closed"))
       this.#push({ kind: "exit", code, signal })
       this.#done = true
       this.#notify?.()
@@ -152,6 +168,11 @@ class HostProcess implements ComputerProcess {
   }
 
   write(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+    if (bytes.length === 0) return Promise.resolve(0)
+    if (this.#stdinFailure !== undefined) return Promise.reject(this.#stdinFailure)
+    if (this.#done || this.#child.stdin.destroyed || this.#child.stdin.writableEnded || !this.#child.stdin.writable) {
+      return Promise.reject(new Error("process stdin is closed"))
+    }
     return new Promise((resolve, reject) => {
       if (signal?.aborted === true) {
         reject(new DOMException("stdin write aborted", "AbortError"))
@@ -162,18 +183,49 @@ class HostProcess implements ComputerProcess {
         if (settled) return
         settled = true
         signal?.removeEventListener("abort", abort)
+        this.#stdinFailures.delete(fail)
         if (error !== undefined && error !== null) reject(error)
         else resolve(bytes.length)
       }
       const abort = (): void => finish(new DOMException("stdin write aborted", "AbortError"))
+      const fail = (error: Error): void => finish(error)
       signal?.addEventListener("abort", abort, { once: true })
-      this.#child.stdin.write(Buffer.from(bytes), finish)
+      this.#stdinFailures.add(fail)
+      if (this.#stdinFailure !== undefined) {
+        finish(this.#stdinFailure)
+        return
+      }
+      try {
+        this.#child.stdin.write(Buffer.from(bytes), finish)
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)))
+      }
     })
   }
 
   close(): Promise<void> {
     if (this.#child.stdin.destroyed || this.#child.stdin.writableEnded) return Promise.resolve()
-    return new Promise((resolve) => this.#child.stdin.end(resolve))
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const finish = (error?: Error | null): void => {
+        if (settled) return
+        settled = true
+        this.#stdinFailures.delete(fail)
+        if (error !== undefined && error !== null) reject(error)
+        else resolve()
+      }
+      const fail = (error: Error): void => finish(error)
+      this.#stdinFailures.add(fail)
+      if (this.#stdinFailure !== undefined) {
+        finish(this.#stdinFailure)
+        return
+      }
+      try {
+        this.#child.stdin.end(finish)
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
   }
 
   events(): AsyncIterable<ComputerEvent> {
@@ -214,6 +266,11 @@ class HostProcess implements ComputerProcess {
   #push(event: ComputerEvent): void {
     this.#queue.push(event)
     this.#notify?.()
+  }
+
+  #failStdin(error: Error): void {
+    this.#stdinFailure ??= error
+    for (const fail of [...this.#stdinFailures]) fail(this.#stdinFailure)
   }
 
   #signal(signal: NodeJS.Signals): void {

@@ -162,7 +162,12 @@ only; the machine assigns the output block and therefore owns its column.
 
 The system projection includes `tag`, `frame` when present, `base`, the
 namespace and tool-table addresses, and the namespace Tree's stable label
-bindings.
+bindings. The namespace projection states only each value's structural kind
+or declared media type and size. It never lists consumers such as an
+instruction or outside Tool: each consumer independently checks whether the
+resolved value inhabits its required domain. The projection therefore adds no
+role or authority and does not decide which system matches an operator's
+meaning; that semantic selection remains the Model transition.
 The rendered bindings and resolvable bindings are the same table. It never
 repeats `head`: the newest visible Block already names
 it, and placing a per-commit value before the history would destroy the
@@ -184,6 +189,35 @@ finite label-to-address table is part of that name and is rendered immediately.
 Those bindings already enter `Resolver`, so withholding the table until a
 second `load` would make usable capabilities invisible and violate the one
 rendered/resolvable table.
+
+An outside result may likewise name its trailing typed values with one ordered
+`bindings` declaration. The declaration contains labels only; its following
+`block` parts contain the values in the same order. It is admitted only when
+the suffix has exact cardinality, every label is non-empty and unique, and
+every value is a typed edge. Thus a workspace path returned by `pin_file` or a
+declared Computer file envelope becomes an ordinary finite Resolver
+designation without putting an Address in JSON or creating a global filename
+table. Competing bindings of one label are ambiguous and therefore resolve to
+nothing. A Markdown link target is an address use: when it is one exact visible
+designation, the committed output records that value as a typed parent just as
+an explicit address spelling does. Arbitrary prose and unresolved links grant
+no edge.
+For a non-address designation, one leading `./` is the relative-path spelling
+of the same visible label when no literal binding occupies that spelling. The
+literal spelling wins on collision, exactly as for the merciful leading `#`
+label alias. This normalization is Resolver-derived and never enters a
+committed instruction or creates a filesystem lookup.
+
+Every outside-tool Json parameter has one representation law independent of
+its field name: a whole string in explicit Address syntax is a reference; any
+other Json value remains itself. Processor alone resolves those references
+against the current finite window before dispatch. A written but invisible or
+ambiguous Address is a fault and is never demoted to text. The outside request
+carries only the finite relation between address spellings actually present in
+that call and their resolved Blocks, never Resolver or the window's complete
+designation table. The receiving Tool then checks whether each referenced
+Block inhabits the domain required by that parameter; resolution does not make
+an image executable or a Tree writable as one file.
 
 The same value projection governs a scalar `block` part of `store`: an
 ordinary Block denotes itself and a result Block with exactly one carried
@@ -212,6 +246,12 @@ and executes nothing. When one Block's projection is zipped, the suffix names
 that Block's exact visible address and the scalar `load` form that reads its
 canonical body from offset zero; a URL or other datum inside the Block never
 becomes a substitute address.
+
+Namespace routines remain inert Blocks until a recorded `call` selects one.
+Routine selection is root-system policy, never Processor instruction semantics: that policy
+may map an operator task to a semantically matching namespace routine without
+requiring the operator to repeat its filename. Selection records the routine's
+visible address as `call.system`; loading its text cannot activate it.
 
 ## 8. Processor cycle
 
@@ -264,26 +304,32 @@ Completion words are never rewritten. The durable instruction therefore
 replays from its own bytes and parents without a hidden name environment.
 
 The four language instructions are `load`, `store`, `set_base`, and
-`call`. They are firmware data in `processor/compile.ts`.
+`call`. Their definitions are immutable Processor data in `processor/compile.ts`.
 
 - `load` accepts one visible address or an ordered non-empty address vector as
   `from`. Resolution turns that vector into an ordered set: repeated aliases
   of one Address collapse to their first position. Cardinality, not syntax,
   then determines the operation: a scalar and any vector resolving to one
   point are the same point. A bare point is canonically recorded
-  as a vector; a singleton vector with `to` or `offset` is recorded as a scalar.
+  as a vector; a singleton vector with `to`, `offset`, or `limit` is recorded as a scalar.
   `to` names the inclusive final Address of one forward primary-lineage
   stretch and therefore requires point
   cardinality. `offset` is the pointwise map that reads one bounded text slice
-  from every selected Block. The finite read window is also the compiler's
+  from every selected Block. A positive `limit` may reduce, but never enlarge,
+  that slice below the standing machine bound. The finite read window is also the compiler's
   per-Block zipper window, and a page is not zipped a second time. A slice
   carries its source first and then retains the Block's direct typed value
   edges as named capabilities without expanding their content; serializing an
   edge only into the slice text would turn an address into `address-like` prose
-  on the next cycle. `to` and `offset` are exclusive. It is an Address,
+  on the next cycle. `to` is exclusive with `offset` and `limit`. It is an Address,
   never a count and never a request to follow arbitrary DAG edges. An empty
   spelling of the optional `to` selector cannot denote an Address and normalizes to absence before
-  commit; it never competes with `offset`
+  commit; it never competes with `offset` or `limit`. As a merciful input
+  boundary, one selection supplied as a strict object or as its JSON string is
+  accepted after an exact visible string label fails to resolve. Its keys are
+  exactly `address`, optional `offset`, and optional positive `limit`; the
+  result warns with the preferred top-level spelling. Exact labels win, so this
+  extension adds no ambiguous interpretation
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head. Because `pi_L`
@@ -296,7 +342,7 @@ The four language instructions are `load`, `store`, `set_base`, and
   every value needed by the continuation
 - `call` enters a closed child continuation
 
-Firmware projects one generative grammar for `store`: `blocks` is a non-empty
+The `store` definition projects one generative grammar: `blocks` is a non-empty
 draft vector and every draft's `content` is a Part vector. Processor's operand
 boundary is a merciful superset: it also accepts either singleton after a
 model collapses cardinality, or Parts flattened immediately after their owning
@@ -376,6 +422,12 @@ routine returns its deliverable there rather than asking its caller to recover
 a second value named in prose. Continuing unfinished child work requires
 another `call`.
 
+The collapsed Glass projection folds a child's intermediate stretch behind
+the call handle but projects the exact final block carried by the caller's
+result immediately after that handle. It neither hides the returned value nor
+chooses an artifact by interpreting prose; parallel returns remain paired by
+their recorded call slots and value edges.
+
 A non-aborted cycle failure commits one terminal `trap` output before the
 failure leaves Processor. Its stable fault code and public message are memory;
 its host cause remains diagnostic data. Supersession is not a failed cycle and
@@ -440,14 +492,25 @@ stdout/stderr/exit stream, and stop. `ComputerSessions` is the sole owner of
 live processes and the sole consumer of every stream. A process name is a pure
 function of the already recorded tool-call address and its slot; it is not a
 second address domain. Exactly one observed exit is terminal. Stream completion
-without exit is `lost`, never fabricated success.
+without exit is `lost`, never fabricated success. A closed stdin refuses only
+the pending write or close operation; its host stream error is consumed at the
+adapter boundary and never escapes as ambient process failure.
 
-The bounded `computer` Tool and the persistent `spawn`, `stdin`, `stop`, and
-`processes` Tools are projections of that one session algebra. A spawn does not
+The source boundary follows the same ownership: `world/computer.ts` declares
+only the external port algebra, while `world/computer-tools.ts` contains Tool
+projections over `ComputerSessions`. The port module imports no Memory, graph,
+session, or Tool implementation.
+
+The bounded `run` and `bash` Tools and the persistent `spawn`, `stdin`,
+`stop`, and `processes` Tools are projections of that one session algebra.
+`bash` fixes the command language to Bash and closes stdin; it owns no process,
+stream, timeout, workspace, or result mechanism of its own. A spawn does not
 publish output until its acknowledgement is committed. The caller may instead
 request an event class under a finite wall; the observed prefix through its
 first occurrence is consumed from the stream and carried by the spawn result,
-without assigning it a readiness meaning. Afterwards each remaining process
+without assigning it a readiness meaning. If a physical terminal occurs first,
+that same prefix and terminal become an unsuccessful spawn result rather than
+being erased by a generic Tool fault. Afterwards each remaining process
 event enters World as the ordinary `input` Block the compiler and glass already
 render, distinguished only by `process` provenance. Thus one physical event has one computational
 receipt and cannot race its own spawn acknowledgement. Per-session order is
@@ -464,6 +527,25 @@ a later start may recreate only a session whose committed launch and
 suspension both stand. A bounded call closes stdin and waits for exit under a
 finite wall; it never claims persistence.
 
+Each public Tool class owns exactly its own schema and argument validation.
+`RunTool` and `BashTool` are independent objects, not empty subclasses of a
+mode-switched Tool. They compose the same `LaunchProjection`,
+`OutputProjection`, and `ComputerSessions`; those internal projections own no
+process and expose no Tool definition. Thus shared mechanics have one owner
+without turning distinct language contracts into flags or inheritance.
+
+A process launch has one `command` field and its Tool determines the value
+domain. `run.command` is exactly one explicit visible Block address; Processor
+resolves it before the outside Tool sees it, and `run` executes the addressed
+textual or byte content as an immutable program. `bash.command` is either
+complete Bash source or an explicit visible textual Block address; every
+literal is interpreted by `/bin/bash -lc`. Both return exit code and signal as
+result data, including nonzero status. `args` belongs only to `run`. The
+persistent `spawn` retains the same literal-command or addressed-program union
+because persistence is its semantic distinction. The port adapter retains the
+derived command, Bash, and bytes launch union, but that distinction never
+becomes a second process algebra.
+
 Framing is explicit at the bounded Tool boundary. With `framing: "files"`,
 only a strict newline object `{ path, mediaType, base64 }` becomes a typed
 Payload through the same `FileGraph` seam; every malformed or undeclared line
@@ -476,11 +558,14 @@ without the caller's declaration.
 
 Composition attaches a `Computer`; its current `HostComputer` selection has
 one working filesystem root: the machine directory's `workspace` (normally
-`.berry/workspace`). No environment
-value selects or renames that root. Every process starts there unless its call
-selects an existing descendant, and canonical-path validation rejects every
-`cwd` escape. In the standard isolated composition the host is read-only
-outside the workspace; `/tmp` is a projection of `.berry/workspace/.tmp`, so temporary
+`.berry/workspace`). Inside the isolated Computer that exact directory has the
+stable name `/workspace`; the host installation path is not part of the
+Computer program. No environment value selects or renames either side of that
+one projection. Every process starts at `/workspace` unless its call selects
+an existing descendant, and canonical-path validation rejects every `cwd`
+escape. In the standard isolated composition the host and synthetic root are
+read-only outside the workspace; `/tmp` is a projection of `.berry/workspace/.tmp`,
+so temporary
 writes do not create a second mutable region. The explicit unsafe test harness
 may delegate that outer boundary to its enclosing container, but it does not
 redirect the working root. Visible program
@@ -626,7 +711,7 @@ history are presentation state and never enter Memory.
 
 An attachment is a typed edge to a presentable graph value, never a copied
 file record. `/trace.descriptors` widens the current aperture with only the
-directly referenced `Payload` descriptors and valid `Tree` roots. Glass folds
+directly designated `Payload` descriptors and valid `Tree` roots. Glass folds
 those Blocks through one React-free entry projection shared by feed, composer,
 viewer, and dock. Payload renderers use their declared media type; textual
 Payloads have one bounded reader with an editor gutter, and HTML is read as
@@ -635,6 +720,17 @@ an edge reads that child through `/memory`, while exporting it uses the one
 closure door `/bundle`. The client never recursively mirrors a Tree and never
 infers one from a host path. `/send` admits only Payloads and valid Trees as
 attachments; arbitrary Blocks remain addressable memory, not files.
+The reverse name table is presentation of the same finite Resolver table, not
+a filename server. Glass may render `![caption](path)` only when `path`
+uniquely names a descriptor, that descriptor is a direct typed target of the
+same output, and `/trace.descriptors` serves it. HTTP still reads bytes only by
+descriptor through `/blob`; it never reopens the mutable workspace by path.
+Replacing or deleting the host file after `pin_file` therefore cannot alter a
+committed answer.
+A Markdown image is the sole in-prose media placement operator. A normal
+Markdown link, code-spelled address, or bare address remains an address link
+even when its typed target is a presentable Payload. Reachability authorizes
+the target; syntax determines its presentation.
 
 Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold
@@ -664,6 +760,12 @@ executable in `scripts/arch-check.ts`. Memory and Processor do not import
 adapters, World, Server, or composition. Adapters are
 concrete realizations of typed ports: some translate model/provider protocols,
 some persist bytes or the head register, and some expose host capabilities.
+`processor/port.ts` is Processor's sole outside Tool and head contract. It
+contains readonly request and port shapes, no compiler, Resolver, transition,
+loop, dispatcher, Memory access, or implementation. World may type-import that
+contract and no other Processor module. In particular an outside Tool receives
+only arguments plus their call-local resolved references; it cannot inspect or
+resolve against the Processor window.
 The name states a boundary role, not a second computational layer. The wire
 contract imports nothing. `npm run arch` must pass with every change.
 

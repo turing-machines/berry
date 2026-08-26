@@ -106,9 +106,11 @@ export type TracePage = Readonly<{
   frames: readonly FrameRow[]
   /** The translation table read backwards — addr2line for the eye: the
    * name of every address a binding or a walked manifest names. A client
-   * labels the addresses it draws and falls back to the short hash. */
+   * labels the addresses it draws and falls back to the short hash. A name
+   * is never a transport URL; drawing still requires the output's typed edge
+   * and one served descriptor. */
   names: Readonly<{ [address: string]: string }>
-  /** The presentable values the trace's parts reference: Payload descriptors
+  /** The presentable values the trace's direct typed edges reference: Payload descriptors
    * and Tree roots. Bytes stay behind GET /blob; descendants are read lazily
    * through GET /memory, so this remains an aperture rather than a mirror. */
   descriptors: readonly WireBlock[]

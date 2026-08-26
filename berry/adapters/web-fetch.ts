@@ -3,7 +3,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
-import type { ToolDefinition } from "../processor/compile.ts"
+import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { convert } from "html-to-text"
 

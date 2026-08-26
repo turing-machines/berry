@@ -5,7 +5,7 @@ import { Bundle } from "../memory/bundle.ts"
 import type { Json } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Tree } from "../memory/tree.ts"
-import type { ToolDefinition } from "../processor/compile.ts"
+import type { ToolDefinition } from "../processor/port.ts"
 
 export class NamespaceFixture {
   readonly memory: Memory

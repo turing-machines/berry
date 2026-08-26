@@ -166,11 +166,17 @@ export class BerryServer {
     const trace = blocks.map((block) => this.#block(block))
     const descriptors = new Map<string, WireBlock>()
     for (const block of blocks) {
-      for (const part of block.content) {
-        if (part.kind !== "block" || descriptors.has(part.block.value)) continue
-        const referenced = this.#world.read(part.block)
+      const written = block.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+      const output = block.body.kind === "output" ? block.body : undefined
+      const designated = output === undefined
+        ? []
+        : block.parents.filter((parent, at) => at !== 0 && !parent.equals(output.tag) && !parent.equals(output.base) && (output.frame === undefined || !parent.equals(output.frame)))
+      const references = [...written, ...designated]
+      for (const reference of references) {
+        if (descriptors.has(reference.value)) continue
+        const referenced = this.#world.read(reference)
         if (referenced === undefined) continue
-        if (referenced.body.kind === "bytes" || Tree.of(referenced) !== undefined) descriptors.set(part.block.value, this.#block(referenced))
+        if (referenced.body.kind === "bytes" || Tree.of(referenced) !== undefined) descriptors.set(reference.value, this.#block(referenced))
       }
     }
     const queue: string[] = []
@@ -233,7 +239,10 @@ export class BerryServer {
       tools = context.tools.map((tool) => tool.name)
       const labels = [...context.addresses]
         .filter(([designation]) => !designation.startsWith("#"))
-        .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+        .sort(([left], [right]) => {
+          const relative = Number(left.startsWith("./")) - Number(right.startsWith("./"))
+          return relative !== 0 ? relative : left < right ? -1 : left > right ? 1 : 0
+        })
       for (const [label, address] of labels) {
         bindings[label] = address.value
         names[address.value] ??= label

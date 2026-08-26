@@ -2,7 +2,8 @@ import type { Content } from "../memory/block.ts"
 import { Address } from "../memory/address.ts"
 import type { Json } from "../memory/codec.ts"
 
-const TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?/g
+const TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?|sha256:[0-9a-f]{64}/g
+const MARKDOWN_TARGET = /!?\[[^\]\r\n]*\]\((?:payload\s+)?([^()\s]+)\)/g
 const LOCAL = /^#?([0-9a-f]{12}|[0-9a-f]{64})$/
 const CANONICAL = /^sha256:([0-9a-f]{64})$/
 
@@ -51,7 +52,13 @@ export class Resolver {
     for (const [designation, address] of heldBindings) {
       if (designation !== "" && localWord(designation) === undefined) add(designation, address)
     }
-    this.#byDesignation = new Map([...candidates].flatMap(([designation, values]) => values.length === 1 ? [[designation, values[0] as Address]] : []))
+    const resolved = new Map([...candidates].flatMap(([designation, values]) => values.length === 1 ? [[designation, values[0] as Address]] : []))
+    for (const [designation, address] of [...resolved]) {
+      if (designation.startsWith("./") || localWord(designation) !== undefined) continue
+      const relative = `./${designation}`
+      if (!candidates.has(relative)) resolved.set(relative, address)
+    }
+    this.#byDesignation = resolved
     this.#byValue = byValue
     this.#addressSyntax = addressSyntax
     this.#occupied = new Set(candidates.keys())
@@ -59,6 +66,23 @@ export class Resolver {
 
   static from(table: ReadonlyMap<string, Address>): Resolver {
     return new Resolver(table.values(), table)
+  }
+
+  /** A result may name its trailing typed values without copying addresses
+   * into JSON. The ordered declaration and the ordered edges are the whole
+   * relation; malformed declarations grant no designation. */
+  static bindings(content: Content): readonly Readonly<{ label: string; address: Address }>[] {
+    for (const [at, part] of content.entries()) {
+      if (part.kind !== "json" || typeof part.value !== "object" || part.value === null || Array.isArray(part.value)) continue
+      const declared = (part.value as Readonly<{ [key: string]: Json }>)["bindings"]
+      if (!Array.isArray(declared) || declared.some((label) => typeof label !== "string" || label === "")) continue
+      const labels = declared as readonly string[]
+      if (new Set(labels).size !== labels.length) continue
+      const values = content.slice(at + 1)
+      if (values.length !== labels.length || values.some((value) => value.kind !== "block")) continue
+      return labels.map((label, index) => ({ label, address: (values[index] as Extract<Content[number], { kind: "block" }>).block }))
+    }
+    return []
   }
 
   get table(): ReadonlyMap<string, Address> {
@@ -79,6 +103,27 @@ export class Resolver {
     return this.#byDesignation.get(word.slice(1))
   }
 
+  /** Json has one universal reference form: a whole string whose spelling is
+   * an address. Every other string remains a value. The returned relation is
+   * local to one argument tree and exposes no unused window capability. */
+  argumentReferences(value: Json): ReadonlyMap<string, Address> {
+    const references = new Map<string, Address>()
+    const visit = (held: Json): void => {
+      if (typeof held === "string") {
+        if (localWord(held) === undefined) return
+        const address = this.resolve(held)
+        if (address === undefined) throw new Error(`address ${held} is not visible`)
+        references.set(held, address)
+      } else if (Array.isArray(held)) {
+        for (const item of held) visit(item)
+      } else if (typeof held === "object" && held !== null) {
+        for (const item of Object.values(held)) visit(item)
+      }
+    }
+    visit(value)
+    return references
+  }
+
   references(value: Json | Content): readonly Address[] {
     const out: Address[] = []
     const push = (address: Address): void => {
@@ -88,6 +133,12 @@ export class Resolver {
       if (typeof held === "string") {
         const exact = this.resolve(held)
         if (exact !== undefined) push(exact)
+        for (const match of held.matchAll(MARKDOWN_TARGET)) {
+          const target = match[1]
+          if (target === undefined) continue
+          const address = this.resolve(target)
+          if (address !== undefined) push(address)
+        }
         for (const match of held.matchAll(TOKEN)) {
           const hash = this.resolve(match[0])
           if (hash !== undefined) push(hash)
@@ -132,7 +183,10 @@ export class Resolver {
   }
 
   text(text: string): string {
-    return text.replace(TOKEN, (token) => (this.resolve(token) === undefined ? `address-like(${token.slice(1)})` : token))
+    return text.replace(TOKEN, (token) => {
+      if (this.resolve(token) !== undefined) return token
+      return `address-like(${localWord(token)?.slice(1) ?? token})`
+    })
   }
 
   static recorded(address: unknown, parents: readonly Address[]): Address | undefined {

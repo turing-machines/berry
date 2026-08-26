@@ -6,7 +6,8 @@ import { ContextCompiler } from "../processor/compile.ts"
 import { Lineage } from "../processor/lineage.ts"
 import { Resolver } from "../processor/resolver.ts"
 import { Processor as CoreProcessor } from "../processor/processor.ts"
-import type { StepResult, ToolRequest } from "../processor/processor.ts"
+import type { StepResult } from "../processor/processor.ts"
+import type { ToolRequest } from "../processor/port.ts"
 import type { Address } from "../memory/address.ts"
 import type { Completion, Content } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
@@ -132,11 +133,24 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   const shown = resolver.addressOf(childSystem)
 
   assert.equal(resolver.operand("child.md").equals(childSystem), true)
+  assert.equal(resolver.operand("./child.md").equals(childSystem), true)
   assert.equal(resolver.operand("#child.md").equals(childSystem), true)
   assert.equal(resolver.operand(shown).equals(childSystem), true)
   assert.equal(resolver.operand(shown.slice(1)).equals(childSystem), true)
   assert.equal(resolver.operand(childSystem.value).equals(childSystem), true)
   assert.equal(resolver.resolve("ambiguous"), undefined)
+  assert.deepEqual(resolver.references(`returned image ${childSystem.value}`).map((address) => address.value), [childSystem.value])
+  assert.deepEqual(resolver.references("![child](child.md)").map((address) => address.value), [childSystem.value])
+
+  assert.deepEqual(Resolver.bindings([
+    { kind: "json", value: { ok: true, bindings: ["child.md"] } },
+    { kind: "block", block: childSystem },
+  ]), [{ label: "child.md", address: childSystem }])
+  assert.deepEqual(Resolver.bindings([
+    { kind: "json", value: { bindings: ["same", "same"] } },
+    { kind: "block", block: childSystem },
+    { kind: "block", block: other },
+  ]), [])
 
   const literal = new Resolver([childSystem, other], [["foo", childSystem], ["#foo", other]])
   assert.equal(literal.operand("#foo").equals(other), true)
@@ -144,6 +158,52 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   assert.equal(occupied.resolve("#foo"), undefined)
   const addressWins = new Resolver([childSystem, other], [[shown, other]])
   assert.equal(addressWins.operand(shown).equals(childSystem), true)
+})
+
+test("a tool result names immutable values and a later markdown target records that exact edge", async () => {
+  const definition = { name: "outside", description: "returns a named value", parameters: { type: "object" } }
+  const { memory, input } = boot([definition])
+  const payload = Payload.fromBytes(memory, new Uint8Array([1, 2, 3]), "image/png", "world").descriptor
+  const model = new TableModel((_context, at) => at === 0
+    ? instruction("outside", {})
+    : halt("![YouTube](./youtube.png)"))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  const waiting = await processor.run({ maxSteps: 2 })
+  assert.equal(waiting.requests?.length, 1)
+  processor.join(waiting.requests ?? [], [[
+    { kind: "json", value: { ok: true, bindings: ["youtube.png"] } },
+    { kind: "block", block: payload },
+  ]])
+  assert.equal(processor.context().addresses.get("youtube.png")?.equals(payload), true)
+  assert.equal(processor.context().addresses.get("./youtube.png")?.equals(payload), true)
+
+  await processor.step()
+  const final = memory.get(processor.snapshot())
+  assert.equal(final?.parents.some((parent) => parent.equals(payload)), true)
+})
+
+test("outside arguments keep values literal and expose only explicit address references", async () => {
+  const definition = { name: "outside", description: "observe arguments", parameters: { type: "object" } }
+  const { memory, childSystem, input } = boot([definition])
+  let written = ""
+  const model = new TableModel((context) => {
+    const word = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
+    if (word === undefined || !word.startsWith("#")) throw new Error("child address is not rendered")
+    written = word
+    return instruction("outside", { literal: "child.md", direct: word, canonical: childSystem.value })
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  const waiting = await processor.run({ maxSteps: 1 })
+  const request = waiting.requests?.[0]
+  assert.ok(request !== undefined)
+  assert.deepEqual(request.args, { literal: "child.md", direct: written, canonical: childSystem.value })
+  assert.equal(request.references.has("child.md"), false)
+  assert.equal(request.references.get(written)?.equals(childSystem), true)
+  assert.equal(request.references.get(childSystem.value)?.equals(childSystem), true)
+  const output = memory.get(request.output)
+  assert.equal(output?.parents.filter((parent) => parent.equals(childSystem)).length, 1)
 })
 
 test("a namespace label is resolved once and the committed instruction keeps only its address", async () => {
@@ -541,6 +601,8 @@ test("VIEW projects the root input and one model pass commits a terminal Block",
   assert.doesNotMatch(model.seen[0]?.system.text ?? "", /\bhead /)
   assert.doesNotMatch(model.seen[0]?.system.text ?? "", /"tools"/)
   assert.match(model.seen[0]?.system.text ?? "", /tag #[0-9a-f]+ · base #[0-9a-f]+/)
+  assert.match(model.seen[0]?.system.text ?? "", /namespace entries/)
+  assert.match(model.seen[0]?.system.text ?? "", /child\.md #[0-9a-f]+ · data/)
   assert.equal(model.seen[0]?.messages[0]?.address.equals(input), true)
   assert.deepEqual(model.seen[0]?.messages[0]?.blocks, [{ type: "text", text: "hello" }])
   assert.doesNotMatch(model.seen[0]?.system.text ?? "", /^\[#/)
@@ -989,6 +1051,48 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   const request = range?.body.kind === "result" ? memory.get(range.body.call) : undefined
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
   assert.deepEqual(args, { from: word(genesis), to: word(input) })
+})
+
+test("LOAD executes a strict encoded selection, warns with the preferred form, and honors its finite limit", async () => {
+  const { memory, genesis, input } = boot()
+  const source = Payload.fromBytes(memory, new TextEncoder().encode("0123456789"), "text/plain", "world").descriptor
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], genesis, input))
+  const word = `#${source.digest.slice(0, 12)}`
+  const encoded = JSON.stringify({ address: word, offset: 2, limit: 4 })
+  const model = new TableModel((_context, at) => at === 0
+    ? instruction("load", { from: [encoded] })
+    : instruction("load", { from: word, offset: 6, limit: 3 }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
+
+  await processor.step()
+  const merciful = memory.get(processor.snapshot())
+  assert.equal(merciful?.body.kind, "result")
+  assert.deepEqual(merciful?.body.kind === "result" ? merciful.body.content.slice(0, 2) : undefined, [
+    {
+      kind: "json",
+      value: {
+        ok: true,
+        at: 0,
+        offset: 2,
+        limit: 4,
+        remaining: 4,
+        next: 6,
+        warning: `load selection normalized; use {"from":"${word}","limit":4,"offset":2}`,
+      },
+    },
+    { kind: "text", text: "2345" },
+  ])
+  const mercifulRequest = merciful?.body.kind === "result" ? memory.get(merciful.body.call) : undefined
+  assert.deepEqual(mercifulRequest?.body.kind === "output" ? mercifulRequest.body.completion.call?.args : undefined, {
+    from: [`{"address":"${word}","limit":4,"offset":2}`],
+  })
+
+  await processor.step()
+  const canonical = memory.get(processor.snapshot())
+  assert.deepEqual(canonical?.body.kind === "result" ? canonical.body.content.slice(0, 2) : undefined, [
+    { kind: "json", value: { ok: true, at: 0, offset: 6, limit: 3, remaining: 1, next: 9 } },
+    { kind: "text", text: "678" },
+  ])
 })
 
 test("LOAD pages text without erasing its typed value edges", async () => {

@@ -4,9 +4,8 @@ import { Block, type Content, type Provenance } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
-import type { Context, Registers } from "../processor/compile.ts"
 import type { Machine } from "../machine.ts"
-import type { LogPort, ProcessorProjection } from "../processor/processor.ts"
+import type { LogPort } from "../processor/port.ts"
 import type { ComputerSessions, SessionNotice } from "./process.ts"
 import { FileGraph } from "./files.ts"
 
@@ -60,7 +59,7 @@ export class World {
     return this.#machine.modelName
   }
 
-  get registers(): Registers {
+  get registers() {
     return this.#machine.registers
   }
 
@@ -72,7 +71,7 @@ export class World {
     return this.#machine.halted
   }
 
-  context(): Context {
+  context() {
     return this.#machine.context()
   }
 
@@ -101,7 +100,7 @@ export class World {
     }
   }
 
-  projection(): ProcessorProjection {
+  projection() {
     return this.#machine.projection()
   }
 

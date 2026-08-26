@@ -5,9 +5,8 @@
  * text can carry are read here alone: the handle `#…`, the bracketed
  * short address `[…]` of the earlier vocabulary, a full `sha256:…`, and
  * the markdown link a model writes over any of them — `[label](#…)`. A
- * notation only POINTS; the promise of a target is a typed edge of the
- * same record (the designation law: every address the executor wrote
- * rides its record as a block part) — resolve against those, and a
+ * notation only POINTS; the promise of a target is a direct typed edge of
+ * the same record (the designation law) — resolve against those, and a
  * notation that no edge answers stays prose.
  */
 export const spell = (address: string): string => `#${address.replace(/^sha256:/, "").slice(0, 12)}`

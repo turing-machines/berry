@@ -4,7 +4,7 @@ import type { Json } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
-import type { ToolDefinition } from "../processor/compile.ts"
+import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
 
 export type FileNode =
@@ -215,9 +215,9 @@ abstract class FileTool implements Tool {
 
   address(input: Readonly<Record<string, Json>>, invocation?: ToolInvocation): Address {
     const from = input["from"]
-    if (typeof from !== "string" || from === "") throw new Error(`${this.definition.name}.from must be one visible designation`)
-    const address = invocation?.addresses.get(from)
-    if (address === undefined) throw new Error(`${this.definition.name}.from is not one visible block`)
+    if (typeof from !== "string" || from === "") throw new Error(`${this.definition.name}.from must be one visible address`)
+    const address = invocation?.references.get(from)
+    if (address === undefined) throw new Error(`${this.definition.name}.from is not one visible address`)
     return address
   }
 }
@@ -315,7 +315,7 @@ class PinFile extends FileTool {
     if (source.kind !== "file") throw new Error(`${path} is not a file`)
     const node: FileNode = mediaType === undefined ? source : { ...source, mediaType }
     const root = this.graph.capture(node, "world")
-    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size } }, { kind: "block", block: root }]
+    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 
@@ -349,7 +349,7 @@ class WriteFile extends FileTool {
       type: "object",
       properties: {
         path: { type: "string", description: "Destination path relative to the workspace." },
-        from: { type: "string", description: "Exact visible Payload or text Block designation." },
+        from: { type: "string", description: "Exact visible Payload or text Block address." },
       },
       required: ["path", "from"],
       additionalProperties: false,
@@ -375,7 +375,7 @@ class WriteTree extends FileTool {
       type: "object",
       properties: {
         path: { type: "string", description: "Destination directory relative to the workspace." },
-        from: { type: "string", description: "Exact visible Tree designation." },
+        from: { type: "string", description: "Exact visible Tree address." },
       },
       required: ["path", "from"],
       additionalProperties: false,

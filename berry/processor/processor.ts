@@ -4,8 +4,9 @@ import { CompletionView } from "./completion.ts"
 import { Dispatcher, type DispatchDecoded, type InstructionOutcome } from "./dispatch.ts"
 import { ProcessorFault } from "./fault.ts"
 import { Loop } from "./loop.ts"
-import type { CompilerLimits, Context, Registers, ToolDefinition } from "./compile.ts"
+import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
+import type { HeadPort, LogPort, ToolPort, ToolRequest } from "./port.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
@@ -41,38 +42,7 @@ export type StepResult = Readonly<{
   requests?: readonly ToolRequest[]
 }>
 
-export type ToolRequest = Readonly<{
-  output: Address
-  at: number
-  tool: string
-  args: Json
-  addresses: ReadonlyMap<string, Address>
-}>
-
-export interface HeadPort {
-  read(): Address | undefined
-  write(address: Address): void
-}
-
-export interface ToolAnswerPort {
-  readonly content: Content
-  commit(): void
-  abandon(): void
-}
-
-export interface ToolPort {
-  readonly definitions: readonly ToolDefinition[]
-  answer(request: ToolRequest, signal?: AbortSignal): Promise<ToolAnswerPort>
-}
-
-/** The sole diagnostics boundary. Implementations observe transitions but
- * never participate in them; composition supplies the concrete sink (§13). */
-export interface LogPort {
-  trace(message: string, data?: unknown): void
-  info(message: string, data?: unknown): void
-  warn(message: string, data?: unknown): void
-  fault(message: string, data?: unknown): void
-}
+export type { HeadPort, LogPort, ToolAnswerPort, ToolPort, ToolRequest } from "./port.ts"
 
 export type ProcessorFrameState = Readonly<{
   frame: Address
@@ -95,7 +65,7 @@ type StoredPart =
   | Readonly<{ kind: "json"; value: Json }>
   | Readonly<{ kind: "block"; block: Address | number }>
 type StoredBlock = Readonly<{ content: readonly StoredPart[] }>
-type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number }>
+type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number; limit?: number; warning?: string }>
 
 /** The finite deterministic executor of one or more head-named computation
  * spaces through one Model port. */
@@ -446,7 +416,8 @@ export class Processor {
     const args = call.args as { readonly [key: string]: Json }
     if (call.tool !== "store") {
       try {
-        addresses.assertVisibleReferences(call.args)
+        if (this.#builtin(call.tool)) addresses.assertVisibleReferences(call.args)
+        else addresses.argumentReferences(call.args)
       } catch (error) {
         throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "an argument names an invisible address", { cause: error })
       }
@@ -457,7 +428,7 @@ export class Processor {
     }
     switch (call.tool) {
       case "load":
-        exact(["from", "to", "offset"])
+        exact(["from", "to", "offset", "limit"])
         this.#readSelections(args, addresses)
         break
       case "store":
@@ -728,22 +699,36 @@ export class Processor {
         case "load": {
           if (args["to"] === "") delete args["to"]
           const from = args["from"]
-          if (Array.isArray(from)) {
-            const relocated = from.map((value): Json => {
-              if (typeof value !== "string") return value
+          const relocateFrom = (value: Json): Json => {
+            if (typeof value === "string") {
               const address = resolve(value)
-              const source = address === undefined || args["offset"] === undefined ? address : this.#pageSource(address)
-              return source === undefined ? value : resolver.addressOf(source)
+              if (address !== undefined) {
+                const source = args["offset"] === undefined && args["limit"] === undefined ? address : this.#pageSource(address)
+                return resolver.addressOf(source)
+              }
+            }
+            const selection = this.#readSelectionObject(value)
+            if (selection === undefined) return value
+            const operand = selection["address"]
+            const address = typeof operand === "string" ? resolve(operand) : undefined
+            if (address === undefined) return value
+            const source = selection["offset"] === undefined && selection["limit"] === undefined ? address : this.#pageSource(address)
+            const recorded: Json = { ...selection, address: resolver.addressOf(source) }
+            return typeof value === "string" ? this.#json.stringify(recorded) : recorded
+          }
+          if (Array.isArray(from)) {
+            const relocated = from.map(relocateFrom)
+            const recorded = relocated.filter((value, at) => {
+              const spelling = this.#json.stringify(value)
+              return relocated.findIndex((held) => this.#json.stringify(held) === spelling) === at
             })
-            const recorded = relocated.filter((value, at) => relocated.findIndex((held) => held === value) === at)
-            args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined)
+            args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined || args["limit"] !== undefined)
               ? recorded[0] as Json
               : recorded
-          } else if (typeof from === "string") {
-            const address = resolve(from)
-            const source = address === undefined || args["offset"] === undefined ? address : this.#pageSource(address)
-            const value = source === undefined ? from : resolver.addressOf(source)
-            args["from"] = args["to"] === undefined && args["offset"] === undefined ? [value] : value
+          } else if (typeof from === "string" || this.#json.isRecord(from)) {
+            const value = relocateFrom(from)
+            const selection = this.#readSelectionObject(value)
+            args["from"] = selection === undefined && args["to"] === undefined && args["offset"] === undefined && args["limit"] === undefined ? [value] : value
           }
           operand("to")
           break
@@ -876,34 +861,108 @@ export class Processor {
     })
   }
 
+  #readSelectionObject(value: unknown): Readonly<{ [key: string]: Json }> | undefined {
+    if (this.#json.isRecord(value) && Object.hasOwn(value, "address")) return value
+    if (typeof value !== "string" || !value.trimStart().startsWith("{")) return undefined
+    try {
+      const decoded = this.#json.decode(new TextEncoder().encode(value))
+      return this.#json.isRecord(decoded) && Object.hasOwn(decoded, "address") ? decoded : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  #readPoint(value: unknown, addresses: Resolver): Readonly<{ from: Address; offset?: number; limit?: number; warning?: string }> {
+    if (typeof value === "string") {
+      const exact = addresses.resolve(value)
+      if (exact !== undefined) return { from: exact }
+    }
+    const selection = this.#readSelectionObject(value)
+    if (selection === undefined) return { from: this.#operand(addresses, value) }
+    const keys = Object.keys(selection)
+    if (keys.some((key) => !["address", "offset", "limit"].includes(key))) {
+      throw new ProcessorFault("parse_failure", "a load selection has an unknown argument")
+    }
+    const from = this.#operand(addresses, selection["address"])
+    const offset = selection["offset"]
+    const limit = selection["limit"]
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
+      throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
+    }
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) <= 0)) {
+      throw new ProcessorFault("parse_failure", "load limit must be a positive integer")
+    }
+    const preferred: Json = {
+      from: offset === undefined && limit === undefined ? [addresses.addressOf(from)] : addresses.addressOf(from),
+      ...(offset === undefined ? {} : { offset }),
+      ...(limit === undefined ? {} : { limit }),
+    }
+    return {
+      from,
+      ...(offset === undefined ? {} : { offset: offset as number }),
+      ...(limit === undefined ? {} : { limit: limit as number }),
+      warning: `load selection normalized; use ${this.#json.stringify(preferred)}`,
+    }
+  }
+
   #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
     const source = args["from"]
     const to = args["to"] === "" ? undefined : args["to"]
     const offset = args["offset"]
-    if (to !== undefined && offset !== undefined) throw new ProcessorFault("parse_failure", "load to and offset are exclusive")
+    const limit = args["limit"]
+    if (to !== undefined && (offset !== undefined || limit !== undefined)) throw new ProcessorFault("parse_failure", "load to is exclusive with offset and limit")
     if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
       throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
     }
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) <= 0)) {
+      throw new ProcessorFault("parse_failure", "load limit must be a positive integer")
+    }
+    const topOffset = offset as number | undefined
+    const topLimit = limit as number | undefined
     if (Array.isArray(source)) {
       if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
-      const points: Address[] = []
+      const points: Array<Readonly<{ from: Address; offset?: number; limit?: number; warning?: string }>> = []
       for (const held of source) {
-        const operand = this.#operand(addresses, held)
-        const point = offset === undefined ? operand : this.#pageSource(operand)
-        if (!points.some((address) => address.equals(point))) points.push(point)
+        const parsed = this.#readPoint(held, addresses)
+        if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || offset !== undefined || limit !== undefined)) {
+          throw new ProcessorFault("parse_failure", "a structured load selection cannot be combined with top-level to, offset, or limit")
+        }
+        const selectedLimit = parsed.limit ?? topLimit
+        const selectedOffset = parsed.offset ?? (selectedLimit === undefined ? topOffset : topOffset ?? 0)
+        const point = selectedOffset === undefined ? parsed.from : this.#pageSource(parsed.from)
+        const selected = {
+          from: point,
+          ...(selectedOffset === undefined ? {} : { offset: selectedOffset }),
+          ...(selectedLimit === undefined ? {} : { limit: selectedLimit }),
+          ...(parsed.warning === undefined ? {} : { warning: parsed.warning }),
+        }
+        if (!points.some((held) => held.from.equals(selected.from) && held.offset === selected.offset && held.limit === selected.limit)) points.push(selected)
       }
       if (to !== undefined) {
         if (points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")
-        const from = points[0] as Address
-        return [{ from, to: this.#operand(addresses, to) }]
+        const point = points[0] as (typeof points)[number]
+        return [{ from: point.from, to: this.#operand(addresses, to), ...(point.warning === undefined ? {} : { warning: point.warning }) }]
       }
-      return points.map((from): ReadSelection => ({ from, to: from, ...(offset === undefined ? {} : { offset: offset as number }) }))
+      return points.map((point): ReadSelection => ({ ...point, to: point.from }))
     }
-    if (to === undefined && offset === undefined) throw new ProcessorFault("parse_failure", "point load must record from as a vector")
-    const operand = this.#operand(addresses, source)
-    const from = offset === undefined ? operand : this.#pageSource(operand)
+    const parsed = this.#readPoint(source, addresses)
+    if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || offset !== undefined || limit !== undefined)) {
+      throw new ProcessorFault("parse_failure", "a structured load selection cannot be combined with top-level to, offset, or limit")
+    }
+    if (to === undefined && offset === undefined && limit === undefined && parsed.offset === undefined && parsed.limit === undefined && parsed.warning === undefined) {
+      throw new ProcessorFault("parse_failure", "point load must record from as a vector")
+    }
+    const selectedLimit = parsed.limit ?? topLimit
+    const selectedOffset = parsed.offset ?? (selectedLimit === undefined ? topOffset : topOffset ?? 0)
+    const from = selectedOffset === undefined ? parsed.from : this.#pageSource(parsed.from)
     const end = to === undefined ? from : this.#operand(addresses, to)
-    return [{ from, to: end, ...(offset === undefined ? {} : { offset: offset as number }) }]
+    return [{
+      from,
+      to: end,
+      ...(selectedOffset === undefined ? {} : { offset: selectedOffset }),
+      ...(selectedLimit === undefined ? {} : { limit: selectedLimit }),
+      ...(parsed.warning === undefined ? {} : { warning: parsed.warning }),
+    }]
   }
 
   #read(selection: ReadSelection, at: number, output: Block): Content {
@@ -916,19 +975,20 @@ export class Processor {
       if (selection.offset !== undefined || (block.body.kind === "bytes" && this.#textual(block.body.mediaType))) {
         const offset = selection.offset ?? 0
         const text = this.#readable(block)
-        const end = Math.min(text.length, offset + this.#loadWindow)
+        const window = Math.min(selection.limit ?? this.#loadWindow, this.#loadWindow)
+        const end = Math.min(text.length, offset + window)
         const references = [
           { kind: "block" as const, block: from },
           ...block.content.flatMap((part) => part.kind === "block" && !part.block.equals(from) ? [{ kind: "block" as const, block: part.block }] : []),
         ]
-        return [{ kind: "json", value: { ok: true, at, offset, remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
+        return [{ kind: "json", value: { ok: true, at, offset, ...(selection.limit === undefined ? {} : { limit: window }), remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}), ...(selection.warning === undefined ? {} : { warning: selection.warning }) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
       }
-      return [{ kind: "json", value: { ok: true, at } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
+      return [{ kind: "json", value: { ok: true, at, ...(selection.warning === undefined ? {} : { warning: selection.warning }) } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
     }
     if (selection.offset !== undefined) throw new ProcessorFault("parse_failure", "load offset applies to one block")
     const stretch = this.#lineage(this.#priorRegisters(output).head).stretch(from, to)
     if (stretch === undefined) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
-    return [{ kind: "json", value: { ok: true, at } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))]
+    return [{ kind: "json", value: { ok: true, at, ...(selection.warning === undefined ? {} : { warning: selection.warning }) } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))]
   }
 
   /** A bare point reading resolves a pair to its value: a result Block
@@ -954,8 +1014,13 @@ export class Processor {
       const request = this.#memory.get(result.body.call)
       if (request?.body.kind !== "output") return current
       const call = new CompletionView(request.body.completion).calls[result.body.at ?? 0]
-      if (call?.tool !== "load" || !this.#json.isRecord(call.args) || call.args["offset"] === undefined) return current
-      const source = Resolver.recorded(call.args["from"], request.parents)
+      if (call?.tool !== "load" || !this.#json.isRecord(call.args)) return current
+      const from = call.args["from"]
+      const point = Array.isArray(from) && from.length === 1 ? from[0] : from
+      const selection = this.#readSelectionObject(point)
+      const paged = call.args["offset"] !== undefined || call.args["limit"] !== undefined || selection?.["offset"] !== undefined || selection?.["limit"] !== undefined
+      if (!paged) return current
+      const source = Resolver.recorded(selection?.["address"] ?? point, request.parents)
       if (source === undefined) return current
       current = source
     }
@@ -963,6 +1028,7 @@ export class Processor {
   }
 
   #callReferences(call: Call, addresses: Resolver): readonly Address[] {
+    if (!this.#builtin(call.tool)) return [...addresses.argumentReferences(call.args).values()]
     if (call.tool !== "store" || !this.#json.isRecord(call.args) || !Array.isArray(call.args["blocks"])) return addresses.references(call.args)
     const references: Address[] = []
     for (const block of call.args["blocks"]) {

@@ -11,12 +11,10 @@ import type { Model } from "./model/model.ts"
 import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
 import {
   Processor,
-  type HeadPort,
-  type LogPort,
   type ProcessorProjection,
   type RunResult,
-  type ToolPort,
 } from "./processor/processor.ts"
+import type { HeadPort, LogPort, ToolPort } from "./processor/port.ts"
 
 export type MachineOptions = Readonly<{
   machineId: string

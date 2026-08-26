@@ -1,7 +1,6 @@
 import type { Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
-import type { ToolRequest } from "../processor/processor.ts"
-import type { ToolDefinition } from "../processor/compile.ts"
+import type { ToolDefinition, ToolRequest } from "../processor/port.ts"
 
 export type ToolInvocation = ToolRequest
 

@@ -87,29 +87,39 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
   await assert.rejects(readFile.invoke({ path: "nested/source.bin" }), /pin_file admits binary bytes/)
 
   const pinned = await pinFile.invoke({ path: "nested/source.bin" })
+  const pinnedState = pinned.find((part) => part.kind === "json")
   const payloadPart = pinned.find((part) => part.kind === "block")
   assert.ok(payloadPart?.kind === "block")
+  assert.deepEqual(pinnedState?.kind === "json" ? pinnedState.value : undefined, {
+    ok: true,
+    path: "nested/source.bin",
+    mediaType: "application/octet-stream",
+    size: 600_000,
+    bindings: ["nested/source.bin"],
+  })
   const payload = memory.get(payloadPart.block)
   assert.equal(payload?.body.kind, "bytes")
   assert.equal(payload.body.kind === "bytes" ? payload.body.chunks.length : 0, 3)
-  await writeFile.invoke({ path: "copy.bin", from: "source" }, undefined, {
+  const payloadWord = `#${payloadPart.block.digest.slice(0, 12)}`
+  await writeFile.invoke({ path: "copy.bin", from: payloadWord }, undefined, {
     output: payloadPart.block,
     at: 0,
     tool: "write_file",
-    args: { path: "copy.bin", from: "source" },
-    addresses: new Map([["source", payloadPart.block]]),
+    args: { path: "copy.bin", from: payloadWord },
+    references: new Map([[payloadWord, payloadPart.block]]),
   })
   assert.deepEqual(readFileSync(join(workspace, "copy.bin")), Buffer.from(bytes))
 
   const pinnedTree = await pinTree.invoke({ path: "nested" })
   const treePart = pinnedTree.find((part) => part.kind === "block")
   assert.ok(treePart?.kind === "block")
-  await writeTree.invoke({ path: "exported", from: "nested" }, undefined, {
+  const treeWord = `#${treePart.block.digest.slice(0, 12)}`
+  await writeTree.invoke({ path: "exported", from: treeWord }, undefined, {
     output: treePart.block,
     at: 0,
     tool: "write_tree",
-    args: { path: "exported", from: "nested" },
-    addresses: new Map([["nested", treePart.block]]),
+    args: { path: "exported", from: treeWord },
+    references: new Map([[treeWord, treePart.block]]),
   })
   assert.deepEqual(readFileSync(join(workspace, "exported", "source.bin")), Buffer.from(bytes))
 })

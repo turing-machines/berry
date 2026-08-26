@@ -1,5 +1,5 @@
 import { Address } from "../memory/address.ts"
-import type { HeadPort } from "../processor/processor.ts"
+import type { HeadPort } from "../processor/port.ts"
 
 /** Ephemeral implementation of the Processor head port. */
 export class VolatileHead implements HeadPort {

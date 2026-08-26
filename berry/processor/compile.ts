@@ -9,14 +9,9 @@ import type { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
+import type { ToolDefinition } from "./port.ts"
 
 export type Registers = Readonly<{ head: Address; base: Address; tag: Address; frame?: Address }>
-
-export type ToolDefinition = Readonly<{
-  name: string
-  description: string
-  parameters: Json
-}>
 
 export type MessageBlock =
   | Readonly<{ type: "text"; text: string }>
@@ -97,7 +92,7 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to and offset are exclusive. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point; optional positive limit bounds that slice at or below the machine window. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to is exclusive with offset and limit. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
@@ -107,6 +102,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
         },
         to: { type: "string", description: "Inclusive exact visible Tree label, address or register word ending a forward primary-lineage stretch; never a count. Requires point cardinality." },
         offset: { type: "integer", minimum: 0, description: "Optional text offset applied independently to every selected point." },
+        limit: { type: "integer", minimum: 1, description: "Optional maximum characters returned per selected point; the machine window remains the upper bound." },
       },
       required: ["from"],
       additionalProperties: false,
@@ -211,7 +207,7 @@ export class ContextCompiler {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const namespace = this.#namespace(registers.tag)
-    const bindings = [...namespace.entries, ...this.#treeBindings(visible)]
+    const bindings = [...namespace.entries, ...this.#treeBindings(visible), ...this.#resultBindings(visible)]
     const hashes: Address[] = [registers.head, registers.base, registers.tag, systemSource.owner, toolTable, namespace.root, ...namespace.entries.map((entry) => entry.address)]
     if (registers.frame !== undefined) hashes.push(registers.frame)
     for (const block of visible) {
@@ -234,8 +230,8 @@ export class ContextCompiler {
       `namespace ${addresses.addressOf(namespace.root)}`,
       `tools ${addresses.addressOf(toolTable)}`,
     ].join(" · ")
-    const namespaceTable = this.#treeText(namespace.entries, addresses)
-    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\n${namespaceTable}` }
+    const namespaceTable = this.#namespaceText(namespace.entries, addresses)
+    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}` }
     const messages: Message[] = []
     if (argument !== undefined && !visible.some((block) => block.address.equals(argument.owner) && block.body.kind === "input")) {
       const text = Array.isArray(argument.value)
@@ -453,12 +449,29 @@ export class ContextCompiler {
     return out
   }
 
+  #resultBindings(visible: readonly Block[]): readonly Readonly<{ label: string; address: Address }>[] {
+    return visible.flatMap((block) => block.body.kind === "result" ? Resolver.bindings(block.body.content) : [])
+  }
+
   #treeText(entries: readonly Readonly<{ label: string; address: Address }>[], addresses: Resolver): string {
     return entries.map((entry) => {
       const resolved = addresses.resolve(entry.label)
       return resolved?.equals(entry.address) === true
         ? `${entry.label} ${addresses.addressOf(entry.address)}`
         : addresses.addressOf(entry.address)
+    }).join("\n")
+  }
+
+  /** Namespace presentation states the operation domains already enforced by
+   * the machine. It assigns no semantic role and adds no capability. */
+  #namespaceText(entries: readonly Readonly<{ label: string; address: Address }>[], addresses: Resolver): string {
+    return entries.map((entry) => {
+      const block = this.#memory.get(entry.address)
+      if (block === undefined) return `${entry.label} ${addresses.addressOf(entry.address)}`
+      if (block.body.kind === "bytes") {
+        return `${entry.label} ${addresses.addressOf(entry.address)} · ${block.body.mediaType} · ${block.body.size} bytes`
+      }
+      return `${entry.label} ${addresses.addressOf(entry.address)} · ${block.body.kind}`
     }).join("\n")
   }
 
