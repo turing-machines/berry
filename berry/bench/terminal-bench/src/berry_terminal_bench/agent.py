@@ -70,7 +70,7 @@ class BerryAgent(BaseInstalledAgent):
 
     @override
     async def install(self, environment: BaseEnvironment) -> None:
-        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar", "bubblewrap", "rsync"))
+        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar"))
         archive, commit = self._archive()
         await environment.upload_file(archive, "/tmp/berry.tar.gz")
         await self.exec_as_agent(
@@ -103,12 +103,15 @@ class BerryAgent(BaseInstalledAgent):
             environment,
             command=(
                 f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && set -o pipefail; "
-                f"mkdir -p {LOGS}/.berry/workspace; rsync -a --delete --exclude=.tmp/ /app/ {LOGS}/.berry/workspace/; "
+                f"mkdir -p {LOGS}/.berry/workspace; "
+                f"(cd /app && tar --exclude=./.tmp -cf - .) | (cd {LOGS}/.berry/workspace && tar -xf -); "
                 f"status=0; BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry "
                 f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} LOG=info "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "
                 f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out || status=$?; "
-                f"rsync -a --delete --exclude=.tmp/ {LOGS}/.berry/workspace/ /app/; exit $status"
+                f"find /app -mindepth 1 -maxdepth 1 ! -name .tmp -exec rm -rf -- {{}} +; "
+                f"(cd {LOGS}/.berry/workspace && tar --exclude=./.tmp -cf - .) | (cd /app && tar -xf -); "
+                f"exit $status"
             ),
             env=env,
         )
