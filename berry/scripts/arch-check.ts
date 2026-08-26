@@ -386,10 +386,10 @@ export class Architecture {
       ts.isVariableDeclaration(node)
       && ts.isIdentifier(node.name)
       && node.name.text === "workspace"
-      && node.initializer?.getText(runtimeSource) === 'join(ROOT, "workspace")'
+      && node.initializer?.getText(runtimeSource) === 'join(directory, "workspace")'
     ) fixedWorkspace = true
   })
-  if (!fixedWorkspace) violations.push("composition/runtime.ts: Computer root must be join(ROOT, \"workspace\") (§10)")
+  if (!fixedWorkspace) violations.push("composition/runtime.ts: Computer root must be join(directory, \"workspace\") (§10)")
 
     return violations
   }

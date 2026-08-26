@@ -103,12 +103,12 @@ class BerryAgent(BaseInstalledAgent):
             environment,
             command=(
                 f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && set -o pipefail; "
-                f"rsync -a --delete --exclude=.tmp/ /app/ workspace/; "
+                f"mkdir -p {LOGS}/.berry/workspace; rsync -a --delete --exclude=.tmp/ /app/ {LOGS}/.berry/workspace/; "
                 f"status=0; BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry "
                 f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} LOG=info "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "
                 f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out || status=$?; "
-                f"rsync -a --delete --exclude=.tmp/ workspace/ /app/; exit $status"
+                f"rsync -a --delete --exclude=.tmp/ {LOGS}/.berry/workspace/ /app/; exit $status"
             ),
             env=env,
         )

@@ -111,15 +111,17 @@ export class HostComputer implements ComputerPort {
   }
 
   #isolatedCommand(cwd: string, argv: readonly string[]): readonly string[] {
+    const hiddenDirectories = this.#hidden.filter((path) => statSync(path).isDirectory())
     return [
       ISOLATOR,
       "--ro-bind", "/", "/",
       "--dev", "/dev",
       "--proc", "/proc",
-      ...this.#hidden.flatMap((path) => statSync(path).isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]),
+      ...this.#hidden.flatMap((path) => hiddenDirectories.includes(path) ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]),
       "--bind", this.#root, this.#root,
       ...(this.#temporary === undefined ? [] : ["--bind", this.#temporary, "/tmp"]),
       "--ro-bind", this.#programs, this.#programs,
+      ...hiddenDirectories.flatMap((path) => ["--remount-ro", path]),
       "--chdir", cwd,
       "--die-with-parent",
       "--",

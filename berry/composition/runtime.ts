@@ -43,7 +43,7 @@ export class Composition {
     this.modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
-    const workspace = join(ROOT, "workspace")
+    const workspace = join(directory, "workspace")
     const memory = new Memory(new FileStorage(join(directory, "memory")))
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     const modelEntry = catalog.entry(this.modelName)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { test } from "node:test"
 import { ChatModel } from "../adapters/chat-model.ts"
 import { ChatWire } from "../adapters/chat-wire.ts"
@@ -200,14 +200,20 @@ test("isolated Computer writes its workspace but not the surrounding host", asyn
     t.skip("bubblewrap is unavailable")
     return
   }
-  const root = mkdtempSync(join(import.meta.dirname, "..", "workspace", ".test-computer-isolated-"))
-  const outsideName = `${basename(root)}-outside`
-  const outside = join(root, "..", outsideName)
+  const directory = mkdtempSync(join(import.meta.dirname, "..", ".test-machine-directory-"))
+  const root = join(directory, "workspace")
+  const outsideName = "outside"
+  const outside = join(directory, outsideName)
   t.after(() => {
-    rmSync(root, { recursive: true })
-    rmSync(outside, { force: true })
+    rmSync(directory, { recursive: true })
   })
-  const computer = new HostComputer({ root, temporary: join(root, ".tmp"), environment: { PATH: process.env["PATH"], TMPDIR: join(root, ".tmp") } })
+  const computer = new HostComputer({
+    root,
+    temporary: join(root, ".tmp"),
+    programs: join(directory, "programs"),
+    hidden: [directory],
+    environment: { PATH: process.env["PATH"], TMPDIR: join(root, ".tmp") },
+  })
   const sessions = new ComputerSessions({ computer, memory: Memory.volatile() })
   t.after(() => sessions.shutdown())
 
