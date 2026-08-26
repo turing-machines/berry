@@ -280,8 +280,22 @@ test("the root system is the sole machine teaching", () => {
 
 test("the architecture source set excludes the mutable computer workspace", () => {
   const walls = read("scripts/arch-check.ts")
+  const architecture = read("ARCHITECTURE.md")
+  const runtime = read("composition/runtime.ts")
+  const host = read("adapters/host-computer.ts")
 
   assert.match(walls, /SKIP_DIRS = new Set\(\[[^\]]*"workspace"/)
+  assert.match(walls, /COMPUTER ROOT/)
+  assert.match(walls, /Computer root must be join\(ROOT/)
+  assert.match(architecture, /one working filesystem root: the installation's `workspace`/)
+  assert.match(architecture, /No environment\s+value selects or renames that root/)
+  assert.match(architecture, /`\/tmp` is a\s+projection of `workspace\/\.tmp`/)
+  assert.match(architecture, /unsafe test harness\s+may delegate that outer boundary to its enclosing container, but it does not\s+redirect the working root/)
+  assert.match(runtime, /const workspace = join\(ROOT, "workspace"\)/)
+  assert.doesNotMatch(runtime, /BERRY_WORKSPACE/)
+  assert.match(runtime, /temporary: join\(workspace, "\.tmp"\)/)
+  assert.match(runtime, /TMPDIR: join\(workspace, "\.tmp"\)/)
+  assert.match(host, /this\.#temporary === undefined \? \[\] : \["--bind", this\.#temporary, "\/tmp"\]/)
 })
 
 test("computer and MCP teachings preserve the external-device boundary", () => {

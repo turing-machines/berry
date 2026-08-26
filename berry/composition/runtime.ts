@@ -43,7 +43,7 @@ export class Composition {
     this.modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
-    const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(ROOT, "workspace"))
+    const workspace = join(ROOT, "workspace")
     const memory = new Memory(new FileStorage(join(directory, "memory")))
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     const modelEntry = catalog.entry(this.modelName)
@@ -63,12 +63,13 @@ export class Composition {
       inlineBytes,
       computer: new HostComputer({
         root: workspace,
+        temporary: join(workspace, ".tmp"),
         programs: join(directory, "programs"),
         hidden: [directory, join(ROOT, "..", ".env")],
         isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
         environment: {
           HOME: workspace,
-          TMPDIR: workspace,
+          TMPDIR: join(workspace, ".tmp"),
           PATH: this.environment.get("PATH"),
           LANG: this.environment.get("LANG"),
           LC_ALL: this.environment.get("LC_ALL"),

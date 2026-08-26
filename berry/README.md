@@ -76,7 +76,8 @@ targets.
 
 - `BERRY_MODEL` — catalog name; default `gpt-4o-mini`
 - `BERRY_DIR` — durable Memory and head; default `.berry`
-- `BERRY_WORKSPACE` — root visible to Computer; default `workspace`
+- Computer always starts in the installation's `workspace`; it has no path
+  configuration
 - `BERRY_PORT` — HTTP port; default `8787`
 - `BERRY_BIND` — listen address; default `127.0.0.1`
 - `BERRY_ORIGINS` — comma-separated additional browser origins

@@ -9,9 +9,10 @@ The attached computer is an outside device reached only through the
 tool result is the observation that enters memory; a file does not become a
 memory block merely because it exists.
 
-1. Inspect before changing. Use a relative `cwd` inside the workspace and
-   establish the actual files and state before relying on them. Never guess a
-   host path and never escape the workspace.
+1. Inspect before changing. Every operation starts at the workspace root; use
+   a relative `cwd` only to select an existing descendant. Establish the actual
+   files and state before relying on them. Never guess a host path and never
+   escape the workspace.
 2. Use `computer` for one bounded operation. Give either `command`, or a
    visible `program` label/address plus `args`, never both. Chain shell commands
    only when they form one operation whose later parts must not run after an

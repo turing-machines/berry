@@ -7,7 +7,7 @@ import ts from "typescript"
  * Builds and tests call the same Architecture checker; both
  * consult this one table, so the layer rules and their enforcement cannot drift.
  *
- * Five laws:
+ * Six laws:
  * 1. DIRECTION — each layer names exactly what it may reach; the table is
  *    the whole grant. The core (memory, processor) is pure: its one host
  *    import is node:crypto, and no layer above it is reachable even as a
@@ -20,6 +20,8 @@ import ts from "typescript"
  *    primitives, Loop schedules spaces, Dispatcher reduces bundles; Machine
  *    composes one or more Processors and lifecycle.
  * 5. INSTALLATION IDENTITY — Machine owns machineId; World may only project it.
+ * 6. COMPUTER ROOT — standard composition fixes Computer's mutable filesystem
+ *    at the installation workspace; host configuration cannot redirect it.
  *
  * Imports are read with the TypeScript parser, never a regex — a
  * multi-line import clause is one statement to the compiler and must be
@@ -370,6 +372,24 @@ export class Architecture {
   if (identity === undefined || !/return this\.#machine\.machineId\b/.test(identity.getText(worldSource))) {
     violations.push("world/port.ts: World.identity must project Machine.machineId")
   }
+
+  // COMPUTER ROOT (§10): configuration may select adapters and policy, but
+  // cannot redirect the standard Computer's mutable filesystem authority.
+  const runtimeFile = join(ROOT, "composition", "runtime.ts")
+  const runtimeSource = sourceOf(runtimeFile)
+  let fixedWorkspace = false
+  visit(runtimeSource, (node) => {
+    if (ts.isStringLiteral(node) && node.text === "BERRY_WORKSPACE") {
+      violations.push("composition/runtime.ts: Computer root is fixed; BERRY_WORKSPACE is not an authority")
+    }
+    if (
+      ts.isVariableDeclaration(node)
+      && ts.isIdentifier(node.name)
+      && node.name.text === "workspace"
+      && node.initializer?.getText(runtimeSource) === 'join(ROOT, "workspace")'
+    ) fixedWorkspace = true
+  })
+  if (!fixedWorkspace) violations.push("composition/runtime.ts: Computer root must be join(ROOT, \"workspace\") (§10)")
 
     return violations
   }

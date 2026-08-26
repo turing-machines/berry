@@ -4,9 +4,11 @@ Harbor agent adapter for Berry — the language machine as a Terminal-Bench agen
 The agent is INSTALLED in the task container (node via nvm, the repo at a
 pinned ref) and RUN once per task: the
 instruction is the machine's input, the machine runs to idle with the shell
-Computer attached (BERRY_COMPUTER_UNSAFE=1 — the container is the sandbox), and Memory
-it leaves under /logs/agent/berry is the whole record of the attempt: every
-step replayable, every command and its output a record.
+Computer attached (BERRY_COMPUTER_UNSAFE=1 — the container is the sandbox).
+The harness stages the task into Berry's fixed workspace and synchronizes the
+result back to the task directory. Memory under /logs/agent/berry is the whole
+record of the attempt: every step replayable, every command and its output a
+record.
 
     harbor run -d terminal-bench@2.0 \
       --agent-import-path berry_terminal_bench:BerryAgent \
@@ -68,7 +70,7 @@ class BerryAgent(BaseInstalledAgent):
 
     @override
     async def install(self, environment: BaseEnvironment) -> None:
-        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar", "bubblewrap"))
+        await self.ensure_system_dependencies(environment, ("curl", "bash", "tar", "bubblewrap", "rsync"))
         archive, commit = self._archive()
         await environment.upload_file(archive, "/tmp/berry.tar.gz")
         await self.exec_as_agent(
@@ -100,12 +102,13 @@ class BerryAgent(BaseInstalledAgent):
         await self.exec_as_agent(
             environment,
             command=(
-                f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && "
-                f"cwd=/app; [ -d /app ] || cwd=$HOME; "
-                f"BERRY_COMPUTER_UNSAFE=1 BERRY_WORKSPACE=$cwd BERRY_DIR={LOGS}/.berry "
+                f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && set -o pipefail; "
+                f"rsync -a --delete --exclude=.tmp/ /app/ workspace/; "
+                f"status=0; BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry "
                 f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} LOG=info "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "
-                f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out"
+                f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out || status=$?; "
+                f"rsync -a --delete --exclude=.tmp/ workspace/ /app/; exit $status"
             ),
             env=env,
         )

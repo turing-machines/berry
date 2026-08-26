@@ -457,9 +457,15 @@ the two declarations are exclusive. The projection never sniffs a media type,
 never treats a text path as a file, and never gives protocol syntax authority
 without the caller's declaration.
 
-Composition attaches a `Computer`; its current `HostComputer` selection has a
-dedicated workspace, a sealed environment, and a read-only host outside that
-workspace. Visible program
+Composition attaches a `Computer`; its current `HostComputer` selection has
+one working filesystem root: the installation's `workspace`. No environment
+value selects or renames that root. Every process starts there unless its call
+selects an existing descendant, and canonical-path validation rejects every
+`cwd` escape. In the standard isolated composition the host is read-only
+outside the workspace; `/tmp` is a projection of `workspace/.tmp`, so temporary
+writes do not create a second mutable region. The explicit unsafe test harness
+may delegate that outer boundary to its enclosing container, but it does not
+redirect the working root. Visible program
 bytes materialize content-addressed in a composition-owned area outside the
 mutable workspace and are mounted read-only; workspace state can therefore
 never change what a program Address executes. `Clock`, `WebFetch`,

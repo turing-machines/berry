@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { test } from "node:test"
@@ -172,6 +172,8 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 20 })
   t.after(() => sessions.shutdown())
   const tool = new ComputerTool({ sessions, memory })
+  const location = await sessions.run({ kind: "command", command: "pwd" }, {})
+  assert.equal(new TextDecoder().decode(location.stdout).trim(), realpathSync(root))
   const content = await tool.invoke({ command: "read value; printf '%s' \"$value\"", input: "berry\n" })
   assert.equal(tool.definition.name, "computer")
   assert.deepEqual(content[0], { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
@@ -198,21 +200,23 @@ test("isolated Computer writes its workspace but not the surrounding host", asyn
     t.skip("bubblewrap is unavailable")
     return
   }
-  const root = mkdtempSync(join(tmpdir(), "berry-computer-isolated-"))
+  const root = mkdtempSync(join(import.meta.dirname, "..", "workspace", ".test-computer-isolated-"))
   const outsideName = `${basename(root)}-outside`
   const outside = join(root, "..", outsideName)
   t.after(() => {
     rmSync(root, { recursive: true })
     rmSync(outside, { force: true })
   })
-  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] } })
+  const computer = new HostComputer({ root, temporary: join(root, ".tmp"), environment: { PATH: process.env["PATH"], TMPDIR: join(root, ".tmp") } })
   const sessions = new ComputerSessions({ computer, memory: Memory.volatile() })
   t.after(() => sessions.shutdown())
 
-  const result = await sessions.run({ kind: "command", command: `printf inside > kept; printf outside > ../${outsideName}` }, {})
+  const result = await sessions.run({ kind: "command", command: `printf inside > kept; printf hardcoded > /tmp/hardcoded; printf configured > "$TMPDIR/configured"; printf outside > ../${outsideName}` }, {})
 
   assert.notEqual(result.exitCode, 0)
   assert.equal(existsSync(join(root, "kept")), true)
+  assert.equal(readFileSync(join(root, ".tmp", "hardcoded"), "utf8"), "hardcoded")
+  assert.equal(readFileSync(join(root, ".tmp", "configured"), "utf8"), "configured")
   assert.equal(existsSync(outside), false)
 })
 

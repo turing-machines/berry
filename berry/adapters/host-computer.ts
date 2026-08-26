@@ -11,6 +11,7 @@ const ISOLATOR = "bwrap"
 export type HostComputerOptions = Readonly<{
   root: string
   programs?: string
+  temporary?: string
   environment: Readonly<Record<string, string | undefined>>
   hidden?: readonly string[]
   isolated?: boolean
@@ -22,6 +23,7 @@ export class HostComputer implements ComputerPort {
   readonly #root: string
   readonly #environment: Readonly<Record<string, string | undefined>>
   readonly #programs: string
+  readonly #temporary: string | undefined
   readonly #hidden: readonly string[]
   readonly #isolated: boolean
   readonly #grace: number
@@ -31,6 +33,12 @@ export class HostComputer implements ComputerPort {
     const root = resolve(options.root)
     mkdirSync(root, { recursive: true })
     this.#root = realpathSync(root)
+    if (options.temporary !== undefined) {
+      const temporary = resolve(options.temporary)
+      mkdirSync(temporary, { recursive: true })
+      this.#temporary = realpathSync(temporary)
+      if (!this.#inside(this.#temporary)) throw new Error("Computer temporary directory escapes the workspace")
+    }
     const programs = resolve(options.programs ?? join(this.#root, ".programs"))
     mkdirSync(programs, { recursive: true })
     this.#programs = realpathSync(programs)
@@ -78,15 +86,19 @@ export class HostComputer implements ComputerPort {
 
   #cwd(value?: string): string {
     const requested = resolve(this.#root, value ?? ".")
-    if (requested !== this.#root && !requested.startsWith(`${this.#root}/`)) throw new Error("computer cwd escapes the workspace")
+    if (!this.#inside(requested)) throw new Error("computer cwd escapes the workspace")
     let cwd: string
     try {
       cwd = realpathSync(requested)
     } catch {
       throw new Error("computer cwd does not exist")
     }
-    if (cwd !== this.#root && !cwd.startsWith(`${this.#root}/`)) throw new Error("computer cwd escapes the workspace")
+    if (!this.#inside(cwd)) throw new Error("computer cwd escapes the workspace")
     return cwd
+  }
+
+  #inside(path: string): boolean {
+    return path === this.#root || path.startsWith(`${this.#root}/`)
   }
 
   #program(bytes: Uint8Array): string {
@@ -106,6 +118,7 @@ export class HostComputer implements ComputerPort {
       "--proc", "/proc",
       ...this.#hidden.flatMap((path) => statSync(path).isDirectory() ? ["--tmpfs", path] : ["--ro-bind", "/dev/null", path]),
       "--bind", this.#root, this.#root,
+      ...(this.#temporary === undefined ? [] : ["--bind", this.#temporary, "/tmp"]),
       "--ro-bind", this.#programs, this.#programs,
       "--chdir", cwd,
       "--die-with-parent",
