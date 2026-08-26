@@ -4,6 +4,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
+import { FileGraph } from "./files.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
 import type { ComputerSessions, PreparedStop, SessionLaunch, SessionWait } from "./process.ts"
 
@@ -30,6 +31,7 @@ export interface Computer {
 export type ComputerToolsOptions = Readonly<{
   sessions: ComputerSessions
   memory: Memory
+  files?: FileGraph
   inlineBytes?: number
 }>
 
@@ -84,7 +86,7 @@ export class ComputerTool implements Tool {
         cwd: { type: "string" },
         input: { type: "string", description: "Complete stdin; EOF follows." },
         timeoutMs: { type: "integer", minimum: 1 },
-        framing: { type: "string", enum: ["files"], description: "Decode strict newline file envelopes into typed payloads. Mutually exclusive with stdoutMediaType." },
+        framing: { type: "string", enum: ["files", "tree"], description: "Decode strict newline file envelopes as separate typed payloads or one nested Tree. Mutually exclusive with stdoutMediaType." },
         stdoutMediaType: { type: "string", description: "Declare stdout bytes as one payload of this media type. Mutually exclusive with framing." },
       },
       additionalProperties: false,
@@ -92,14 +94,14 @@ export class ComputerTool implements Tool {
   }
   readonly #sessions: ComputerSessions
   readonly #projection: LaunchProjection
-  readonly #memory: Memory
+  readonly #fileGraph: FileGraph
   readonly #inline: number
   readonly #json = new CanonicalCodec()
 
   constructor(options: ComputerToolsOptions) {
     this.#sessions = options.sessions
     this.#projection = new LaunchProjection(options.memory)
-    this.#memory = options.memory
+    this.#fileGraph = options.files ?? new FileGraph(options.memory)
     this.#inline = options.inlineBytes ?? 64_000
     if (!Number.isSafeInteger(this.#inline) || this.#inline < 0) throw new Error("inlineBytes must be a non-negative integer")
   }
@@ -113,7 +115,7 @@ export class ComputerTool implements Tool {
     const stdoutMediaType = args["stdoutMediaType"]
     if (input !== undefined && typeof input !== "string") throw new Error("computer.input must be a string")
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("computer.timeoutMs must be a positive integer")
-    if (framing !== undefined && framing !== "files") throw new Error("computer.framing must be files")
+    if (framing !== undefined && framing !== "files" && framing !== "tree") throw new Error("computer.framing must be files or tree")
     if (stdoutMediaType !== undefined && (typeof stdoutMediaType !== "string" || stdoutMediaType === "")) throw new Error("computer.stdoutMediaType must be a non-empty string")
     if (framing !== undefined && stdoutMediaType !== undefined) throw new Error("computer.framing and computer.stdoutMediaType are exclusive")
     const launch = this.#projection.read(args, invocation)
@@ -122,8 +124,8 @@ export class ComputerTool implements Tool {
       ...(timeout === undefined ? {} : { timeoutMs: timeout as number }),
       ...(signal === undefined ? {} : { signal }),
     })
-    const stdout = framing === "files"
-      ? this.#files(result.stdout)
+    const stdout = framing === "files" || framing === "tree"
+      ? this.#files(result.stdout, framing)
       : typeof stdoutMediaType === "string"
         ? this.#payload("stdout", result.stdout, stdoutMediaType)
         : this.#output("stdout", result.stdout)
@@ -149,23 +151,23 @@ export class ComputerTool implements Tool {
       text = undefined
     }
     if (text !== undefined && bytes.length <= this.#inline) return { size: bytes.length, content: [{ kind: "text", text: `${name}\n${text}` }] }
-    const payload = Payload.fromBytes(this.#memory, bytes, text === undefined ? "application/octet-stream" : "text/plain", "process")
+    const descriptor = this.#fileGraph.capture({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType: text === undefined ? "application/octet-stream" : "text/plain" }, "process")
     return {
       size: bytes.length,
-      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes)` }, { kind: "block", block: payload.descriptor }],
+      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes)` }, { kind: "block", block: descriptor }],
     }
   }
 
   #payload(name: "stdout", bytes: Uint8Array, mediaType: string): Readonly<{ size: number; content: Content }> {
     if (bytes.length === 0) return { size: 0, content: [] }
-    const payload = Payload.fromBytes(this.#memory, bytes, mediaType, "process")
+    const descriptor = this.#fileGraph.capture({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType }, "process")
     return {
       size: bytes.length,
-      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes, ${mediaType})` }, { kind: "block", block: payload.descriptor }],
+      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes, ${mediaType})` }, { kind: "block", block: descriptor }],
     }
   }
 
-  #files(bytes: Uint8Array): Readonly<{ size: number; content: Content }> {
+  #files(bytes: Uint8Array, framing: "files" | "tree"): Readonly<{ size: number; content: Content }> {
     let text: string
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
@@ -173,21 +175,33 @@ export class ComputerTool implements Tool {
       return this.#output("stdout", bytes)
     }
     const ordinary: string[] = []
-    const files = new Map<string, ReturnType<typeof Payload.fromBytes>>()
+    const files = new Map<string, Readonly<{ mediaType: string; bytes: Uint8Array }>>()
     for (const line of text.split("\n")) {
       const envelope = this.#file(line)
       if (envelope === undefined) {
         ordinary.push(line)
         continue
       }
-      files.set(envelope.path, Payload.fromBytes(this.#memory, envelope.bytes, envelope.mediaType, "process"))
+      if (files.has(envelope.path)) throw new Error(`file envelope path occurs twice: ${envelope.path}`)
+      files.set(envelope.path, { mediaType: envelope.mediaType, bytes: envelope.bytes })
     }
     const plain = this.#output("stdout", new TextEncoder().encode(ordinary.join("\n").replace(/\n$/, "")))
     if (files.size === 0) return { size: bytes.length, content: plain.content }
-    const index = Object.fromEntries([...files].map(([path, payload]) => [path, payload.descriptor.value]))
+    if (framing === "tree") {
+      const root = this.#fileGraph.capturePaths([...files].map(([path, file]) => ({ path, mediaType: file.mediaType, bytes: file.bytes })), "process")
+      return {
+        size: bytes.length,
+        content: [...plain.content, { kind: "json", value: { files: [...files.keys()], kind: "tree" } }, { kind: "block", block: root }],
+      }
+    }
+    const payloads = [...files].map(([path, file]) => ({
+      path,
+      descriptor: this.#fileGraph.capture({ kind: "file", size: file.bytes.length, chunks: () => [file.bytes], mediaType: file.mediaType }, "process"),
+    }))
+    const index = Object.fromEntries(payloads.map((payload) => [payload.path, payload.descriptor.value]))
     return {
       size: bytes.length,
-      content: [...plain.content, { kind: "json", value: { files: index } }, ...[...files.values()].map((payload) => ({ kind: "block" as const, block: payload.descriptor }))],
+      content: [...plain.content, { kind: "json", value: { files: index } }, ...payloads.map((payload) => ({ kind: "block" as const, block: payload.descriptor }))],
     }
   }
 

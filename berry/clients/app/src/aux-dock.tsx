@@ -56,8 +56,8 @@ export const AuxDock = ({
   onForward?: () => void
 }) => {
   const entries = useMemo(
-    () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, machine.api.payloadUrl) : []),
-    [content, machine.descriptors, machine.api.payloadUrl],
+    () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, { payload: machine.api.payloadUrl, bundle: machine.api.bundleUrl }) : []),
+    [content, machine.descriptors, machine.api.payloadUrl, machine.api.bundleUrl],
   )
   const entry = content.kind === "media" ? entries[content.index] : undefined
   if (content.kind === "media" && entry === undefined) return null
@@ -112,7 +112,7 @@ export const AuxDock = ({
         <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} {...(onOpenMemory === undefined ? {} : { onOpenMemory })} />
       ) : (
         <View style={styles.body} pointerEvents="box-none">
-          <MediaSurface entry={entry} tone="panel" />
+          <MediaSurface entry={entry} tone="panel" api={machine.api} />
         </View>
       )}
       {content.kind === "media" && <Pager index={content.index} count={entries.length} onIndex={onIndex} tone="panel" />}

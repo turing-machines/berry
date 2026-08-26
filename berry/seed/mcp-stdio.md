@@ -48,8 +48,8 @@ gateway's workspace-local socket.
    `framing: "files"` admits them; use the returned payload address directly.
    When media itself is requested, leave an optional save-only filename unset
    if it suppresses the media response. If a foreign tool nevertheless returns
-   only a verified workspace path, read that exact file in one bounded
-   `computer` call and declare `stdoutMediaType`; return its typed payload. A
+   only a verified workspace path, admit that exact file with `pin_file` and
+   return its typed payload. A
    text path is not a media deliverable and `load` does not read host paths.
 6. Return the requested MCP result and the evidence that identifies the server
    and tool used as the final words of this frame. Do not promote

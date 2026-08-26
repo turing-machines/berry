@@ -9,6 +9,7 @@ import { backPane, DEFAULT_UI_STATE, forwardPane, readUiState, withPane, without
 import { piecesOf, spell } from "../clients/app/src/address.ts"
 import { MemorySelection } from "../clients/app/src/memory-entry.ts"
 import { GlassRoute } from "../clients/app/src/route.ts"
+import { entriesOf } from "../clients/app/src/entry.ts"
 
 /**
  * The client's pure folds, pinned from outside the client: the pump —
@@ -18,6 +19,30 @@ import { GlassRoute } from "../clients/app/src/route.ts"
  */
 
 const settle = (): Promise<void> => new Promise((wake) => setTimeout(wake, 0))
+
+test("attachment entries are one typed projection of Payload and Tree blocks", () => {
+  const payload: WireBlock = {
+    id: "payload",
+    parents: [],
+    provenance: "world",
+    body: { kind: "bytes", mediaType: "text/plain", size: 12, chunks: [] },
+  }
+  const tree: WireBlock = {
+    id: "tree",
+    parents: ["payload"],
+    provenance: "world",
+    body: { kind: "data", content: [{ kind: "json", value: { tree: ["note.txt"] } }, { kind: "block", block: "payload" }] },
+  }
+  const entries = entriesOf(
+    [{ block: "payload", name: "note.txt" }, { block: "tree", name: "workspace" }],
+    new Map([[payload.id, payload], [tree.id, tree]]),
+    { payload: (block) => `/blob/${block}`, bundle: (root) => `/bundle/${root}` },
+  )
+  assert.deepEqual(entries, [
+    { block: "payload", kind: "document", mediaType: "text/plain", size: 12, name: "note.txt", meta: "12 B · text/plain", uri: "/blob/payload", download: "/blob/payload" },
+    { block: "tree", kind: "tree", name: "workspace", meta: "1 entry · tree", children: [{ name: "note.txt", block: "payload" }], exportUrl: "/bundle/tree" },
+  ])
+})
 
 test("message prose stays inside the glass column even when a protocol word has no break", () => {
   const rows = readFileSync(new URL("../clients/app/src/rows.tsx", import.meta.url), "utf8")

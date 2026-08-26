@@ -79,6 +79,19 @@ descriptor Block only after its Blobs stand.
 The frozen `bytes.chunks[].leaf` envelope field is an edge-role name whose
 target is a Blob; it does not define a `Leaf` value or memory domain.
 
+An external file is not a fifth memory primitive. The filesystem port exposes
+only a finite tree of labelled byte streams with declared media types.
+`FileGraph` is the one normalization seam: a file becomes one `Payload`, a
+directory becomes one nested `Tree`, and each path segment becomes exactly one
+Tree label. Empty files and empty directories therefore have canonical graph
+forms without path strings or addresses hidden in JSON. The inverse projection
+writes those same bytes and labels through the port and changes no graph fact.
+The host `FileSystem` adapter is graph-blind: it cannot append a Block or Blob.
+Fresh seed capture, browser upload, declared Computer file output, and the
+workspace file Tools all use this same seam. A restored installation never
+rescans seed or workspace; external state enters Memory only through an
+explicit ingress, so reopening one head cannot change its closure.
+
 `Tree` is the canonical finite map from one non-empty string label to one
 typed block reference. It is an arrangement of a `data` Block, not another
 primitive: its first part is `{ tree: [label...] }`, with labels in code-point
@@ -341,7 +354,9 @@ edge, so a recorded unanswered bundle replays without a hidden continuation
 table; partial branches are merely
 unreachable immutable values until the join stands. The top-level run budget
 counts primary model cycles, including cycles that request outside tools; each
-fork has the same finite patience wall.
+fork has the same finite patience wall. A delayed Computer termination is
+fenced by the exact child's terminal before signalling again: a host PID is
+recyclable authority and cannot identify that child after it exits.
 
 The provisional model-event stream is a projection of the standing root turn,
 not a second multi-head register. Forked model passes therefore run with that
@@ -451,7 +466,9 @@ finite wall; it never claims persistence.
 
 Framing is explicit at the bounded Tool boundary. With `framing: "files"`,
 only a strict newline object `{ path, mediaType, base64 }` becomes a typed
-Payload; every malformed or undeclared line remains ordinary stdout. The
+Payload through the same `FileGraph` seam; every malformed or undeclared line
+remains ordinary stdout. With `framing: "tree"`, the same envelopes become one
+nested Tree; duplicate and structurally conflicting paths are refused. The
 caller may alternatively declare all stdout bytes as one Payload media type;
 the two declarations are exclusive. The projection never sniffs a media type,
 never treats a text path as a file, and never gives protocol syntax authority
@@ -472,6 +489,16 @@ mutable workspace and are mounted read-only; workspace state can therefore
 never change what a program Address executes. `Clock`, `WebFetch`,
 `WebSearch`, and `Peer` are other Tools. Their authority is supplied only by
 composition.
+
+The workspace exposes ordinary outside Tools over its filesystem port.
+`read_file` returns one bounded UTF-8 snapshot as result content with a derived
+line-number overlay; it does not mint a second Payload, and its line numbers
+are navigation metadata rather than file bytes. `pin_file` and `pin_tree`
+explicitly admit a file or directory through
+`FileGraph`; `write_file` and `write_tree` project one exact visible graph
+value back out. The latter never accepts prose as an address and a Tree writes
+only to an empty destination, so graph identity and host replacement policy
+cannot be confused. These are Tool arrangements, not Processor instructions.
 
 MCP over stdio remains ordinary program composition, not a Processor
 instruction, a native Tool, or another capability table. The seeded
@@ -508,6 +535,9 @@ closure is admitted before its selected namespace root is resolved; `Bundle`
 is only that closure's deterministic byte representation. Machine commits a
 tag with typed edges named `system`, `namespace`, and `tools`; absent
 `system.md` resolves to one canonical empty data block.
+That same empty data block is the tag's primary origin. Role values remain
+typed reference edges rather than accidentally selecting a Payload's Blob
+chunk as a computation predecessor.
 Provider configuration remains inert tag data and never becomes system text.
 Later starts restore only the existing root: they neither admit a new Bundle
 nor invent a second tag.
@@ -593,6 +623,18 @@ an internal `Graph` operation and has no competing JSON door. `/blob`
 reads the payload named by a descriptor. Glass exposes `/memory` as a routed,
 read-only projection over the address door. Its selected address and browser
 history are presentation state and never enter Memory.
+
+An attachment is a typed edge to a presentable graph value, never a copied
+file record. `/trace.descriptors` widens the current aperture with only the
+directly referenced `Payload` descriptors and valid `Tree` roots. Glass folds
+those Blocks through one React-free entry projection shared by feed, composer,
+viewer, and dock. Payload renderers use their declared media type; textual
+Payloads have one bounded reader with an editor gutter, and HTML is read as
+source rather than executed. A Tree opens as a lazy graph browser: expanding
+an edge reads that child through `/memory`, while exporting it uses the one
+closure door `/bundle`. The client never recursively mirrors a Tree and never
+infers one from a host path. `/send` admits only Payloads and valid Trees as
+attachments; arbitrary Blocks remain addressable memory, not files.
 
 Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold

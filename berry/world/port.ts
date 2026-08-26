@@ -8,11 +8,13 @@ import type { Context, Registers } from "../processor/compile.ts"
 import type { Machine } from "../machine.ts"
 import type { LogPort, ProcessorProjection } from "../processor/processor.ts"
 import type { ComputerSessions, SessionNotice } from "./process.ts"
+import { FileGraph } from "./files.ts"
 
 export type WorldOptions = Readonly<{
   maxSteps?: number
   fault?: (error: unknown) => void
   sessions?: ComputerSessions
+  files?: FileGraph
   log?: LogPort
 }>
 
@@ -32,6 +34,7 @@ export class World {
   #revision = 0
   #busy = false
   readonly #sessions: ComputerSessions | undefined
+  readonly #files: FileGraph
 
   constructor(machine: Machine, options: WorldOptions) {
     this.#machine = machine
@@ -39,6 +42,7 @@ export class World {
     this.#fault = options.fault ?? (() => undefined)
     this.#log = options.log
     this.#sessions = options.sessions
+    this.#files = options.files ?? new FileGraph(machine.memory)
     if (!Number.isSafeInteger(this.#maxSteps) || this.#maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
     this.#sessions?.connect((notice) => this.#process(notice))
     this.#sessions?.restore(this.lineage())
@@ -217,6 +221,6 @@ export class World {
   }
 
   upload(pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, mediaType: string, provenance: Provenance = "world"): Promise<Payload> {
-    return Payload.write(this.memory, pieces, mediaType, provenance)
+    return this.#files.captureStream(pieces, mediaType, provenance)
   }
 }

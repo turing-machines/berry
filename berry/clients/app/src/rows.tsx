@@ -39,6 +39,7 @@ const groupsOf = (segments: Extract<FeedItem, { kind: "bubble" | "process" }>["s
 export const FeedRow = ({
   item,
   blob,
+  bundle,
   descriptors,
   onOpen,
   onFrame,
@@ -46,6 +47,7 @@ export const FeedRow = ({
 }: {
   item: FeedItem
   blob: (descriptor: string) => string
+  bundle: (root: string) => string
   descriptors: ReadonlyMap<string, WireBlock>
   onOpen: (entries: readonly AttachmentEntry[], index: number) => void
   /** open a frame's pane — hands a call card and a folded handle chip their tap; without it they draw as any card or chip */
@@ -107,7 +109,7 @@ export const FeedRow = ({
               </View>
             )
           }
-          const entries = entriesOf(group.refs, descriptors, blob)
+          const entries = entriesOf(group.refs, descriptors, { payload: blob, bundle })
           return <Gallery key={at} entries={entries} onOpen={(index) => onOpen(entries, index)} />
         })}
       </View>
@@ -124,7 +126,7 @@ export const FeedRow = ({
   if (item.side === "user") {
     const media = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "media" }> => held.kind === "media")
     const words = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "text" }> => held.kind === "text")
-    const entries = entriesOf(media, descriptors, blob)
+    const entries = entriesOf(media, descriptors, { payload: blob, bundle })
     // the captions, the messenger's grammar: who spoke (a machine's name)
     // ABOVE the bubble, when it was spoken BELOW it — the message's own timestamp,
     // the sender's wall clock as HH:MM of its RFC 3339
@@ -168,7 +170,7 @@ export const FeedRow = ({
             </Text>
           )
         }
-        const entries = entriesOf(group.refs, descriptors, blob)
+        const entries = entriesOf(group.refs, descriptors, { payload: blob, bundle })
         return <Gallery key={at} entries={entries} onOpen={(index) => onOpen(entries, index)} />
       })}
     </View>

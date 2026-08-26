@@ -108,9 +108,9 @@ export type TracePage = Readonly<{
    * name of every address a binding or a walked manifest names. A client
    * labels the addresses it draws and falls back to the short hash. */
   names: Readonly<{ [address: string]: string }>
-  /** The bytes descriptors the trace's parts reference — served with the
-   * page so the feed can DRAW an attachment (kind, size) without a
-   * second fetch; the payloads themselves stay behind GET /blob. */
+  /** The presentable values the trace's parts reference: Payload descriptors
+   * and Tree roots. Bytes stay behind GET /blob; descendants are read lazily
+   * through GET /memory, so this remains an aperture rather than a mirror. */
   descriptors: readonly WireBlock[]
 }>
 

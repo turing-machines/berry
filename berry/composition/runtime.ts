@@ -18,6 +18,7 @@ import { ModelCatalog } from "../model/catalog.ts"
 import { ModelEvents } from "../model/model.ts"
 import { Clock } from "../world/clock.ts"
 import { ComputerTools } from "../world/computer.ts"
+import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
 import { ComputerSessions } from "../world/process.ts"
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
@@ -58,6 +59,8 @@ export class Composition {
       log: this.logger.channel("model"),
     }).model(this.modelName)
     const inlineBytes = this.integer("BERRY_INLINE_LIMIT", 65_536)
+    const fileGraph = new FileGraph(memory)
+    const workspaceFiles = new FileSystem({ root: workspace, mediaType: mediaTypeOf, create: true })
     const sessions = new ComputerSessions({
       memory,
       inlineBytes,
@@ -103,7 +106,8 @@ export class Composition {
         inlineBytes,
         maxBytes: this.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
       }),
-      ...new ComputerTools({ memory, inlineBytes, sessions }).tools,
+      ...new ComputerTools({ memory, inlineBytes, sessions, files: fileGraph }).tools,
+      ...new FileTools({ files: workspaceFiles, graph: fileGraph }).tools,
       ...(this.semanticIndex === undefined ? [] : [new RecallTool({ url: this.semanticIndex.url, machineId: root.identity, memory })]),
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
@@ -123,7 +127,7 @@ export class Composition {
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")
       const bundle = bundlePath === undefined || bundlePath === ""
-        ? new Seed(new FileSystem()).bundle(join(ROOT, "seed"))
+        ? new Seed(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf })).bundle()
         : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
       machine.start(bundle)
     } else {
@@ -132,6 +136,7 @@ export class Composition {
     this.world = new World(machine, {
       maxSteps: this.integer("BERRY_BUDGET", 256),
       sessions,
+      files: fileGraph,
       log: this.logger.channel("world"),
     })
   }

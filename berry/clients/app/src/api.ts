@@ -39,6 +39,9 @@ export class Api {
   /** A descriptor address names pinned bytes, so the browser may cache them forever. */
   payloadUrl = (ref: string): string => `${this.base}/blob?descriptor=${encodeURIComponent(ref)}`
 
+  /** One Tree root exports its complete graph closure, not a host directory. */
+  bundleUrl = (root: string): string => `${this.base}/bundle?root=${encodeURIComponent(root)}`
+
   /** The envelope law, stated once: every non-2xx body is
    * { fault: { code, hint? } } — rethrown as a FaultError. */
   private async unwrap(res: Response): Promise<unknown> {

@@ -39,12 +39,18 @@ memory block merely because it exists.
    use `stop` to ensure termination; use `processes` when the live name is no
    longer visible. Never use `&`, `nohup`, or another orphaning mechanism as a
    substitute for a session.
-5. Keep artifacts as files and keep learned facts in memory. Read a file with
-   the computer when its contents are needed in the language trajectory. When
-   binary stdout is itself the requested artifact, declare its
+5. Keep artifacts as files and keep learned facts in memory. `read_file` pages
+   UTF-8 workspace text with a 1-indexed line-number overlay; those numbers are
+   navigation metadata and never file content. `pin_file` admits
+   one completed workspace file as a typed payload; `pin_tree` admits a whole
+   completed directory as one nested tree. Use those exact returned values when
+   the file or directory is the deliverable. `write_file` and `write_tree`
+   perform the inverse projection for an exact visible value. When binary
+   stdout is itself the requested artifact, declare its
    `stdoutMediaType`; this creates one typed payload without guessing from bytes
-   or a filename. `framing: "files"` is the alternative for programs that emit
-   declared file envelopes, and the two forms are exclusive. Store only durable
+   or a filename. `framing: "files"` admits separately declared file envelopes;
+   `framing: "tree"` admits their paths as one nested tree. Framing and
+   `stdoutMediaType` are exclusive. Store only durable
    conclusions or requested artifacts. Never print secrets or host environment
    values into a result.
 6. Every bounded invocation is cancellable. Choose a larger `timeoutMs` only

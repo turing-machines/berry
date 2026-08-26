@@ -1,80 +1,125 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
-import { extname, join, resolve, sep } from "node:path"
-import type { Address } from "../memory/address.ts"
-import { BlockDraft } from "../memory/block.ts"
-import type { Memory } from "../memory/memory.ts"
-import { Payload } from "../memory/payload.ts"
-import { Tree } from "../memory/tree.ts"
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, writeSync } from "node:fs"
+import { dirname, isAbsolute, resolve, sep } from "node:path"
+import type { FileNode, FilePort } from "../world/files.ts"
 
 const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
-const utf8 = new TextDecoder("utf-8", { fatal: true })
+export type FileSystemOptions = Readonly<{
+  root: string
+  mediaType(path: string): string
+  create?: boolean
+}>
 
-/** The filesystem boundary: host paths become Trees and Trees become paths. */
-export class FileSystem {
-  capture(path: string, memory: Memory): Address {
-    return this.#capture(resolve(path), memory)
+/** Host filesystem mechanics behind one confined root. Graph normalization
+ * belongs to FileGraph; this adapter can only observe and reproduce bytes. */
+export class FileSystem implements FilePort {
+  readonly #root: string
+  readonly #mediaType: (path: string) => string
+
+  constructor(options: FileSystemOptions) {
+    const root = resolve(options.root)
+    if (options.create === true) mkdirSync(root, { recursive: true })
+    const stat = lstatSync(root)
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("filesystem root must be one standing directory")
+    this.#root = realpathSync(root)
+    this.#mediaType = options.mediaType
   }
 
-  materialize(root: Address, memory: Memory, path: string): void {
-    const target = resolve(path)
-    mkdirSync(target, { recursive: true })
-    this.#materialize(root, memory, target)
+  read(path = "."): FileNode {
+    return this.#read(this.#target(path))
   }
 
-  #capture(path: string, memory: Memory): Address {
-    const entries: Array<{ label: string; address: Address }> = []
-    for (const entry of readdirSync(path, { withFileTypes: true }).sort((left, right) => compare(left.name, right.name))) {
-      const child = join(path, entry.name)
-      let address: Address
-      if (entry.isDirectory()) {
-        address = this.#capture(child, memory)
-      } else if (entry.isFile()) {
-        const bytes = new Uint8Array(readFileSync(child))
-        address = extname(entry.name).toLowerCase() === ".md"
-          ? memory.append(BlockDraft.data([{ kind: "text", text: utf8.decode(bytes) }], "world"))
-          : Payload.fromBytes(memory, bytes, "application/octet-stream", "world").descriptor
-      } else {
-        throw new Error(`unsupported filesystem entry ${child}`)
+  write(path: string, node: FileNode): void {
+    this.#write(this.#target(path), node)
+  }
+
+  #read(path: string): FileNode {
+    const stat = lstatSync(path)
+    if (stat.isSymbolicLink()) throw new Error(`symbolic links do not enter file memory: ${path}`)
+    if (stat.isFile()) return { kind: "file", mediaType: this.#mediaType(path), size: stat.size, chunks: () => this.#chunks(path) }
+    if (!stat.isDirectory()) throw new Error(`unsupported filesystem entry ${path}`)
+    const entries = readdirSync(path, { withFileTypes: true })
+      .sort((left, right) => compare(left.name, right.name))
+      .map((entry) => {
+        this.#segment(entry.name)
+        if (!entry.isDirectory() && !entry.isFile()) throw new Error(`unsupported filesystem entry ${resolve(path, entry.name)}`)
+        return { label: entry.name, node: this.#read(resolve(path, entry.name)) }
+      })
+    return { kind: "tree", entries }
+  }
+
+  #write(path: string, node: FileNode): void {
+    if (node.kind === "file") {
+      this.#parents(dirname(path))
+      if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error(`refusing to replace symbolic link ${path}`)
+      if (existsSync(path) && !lstatSync(path).isFile()) throw new Error(`file destination is not a file: ${path}`)
+      const handle = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o600)
+      let size = 0
+      try {
+        for (const chunk of node.chunks()) {
+          let at = 0
+          while (at < chunk.length) at += writeSync(handle, chunk, at)
+          size += chunk.length
+        }
+      } finally {
+        closeSync(handle)
       }
-      entries.push({ label: entry.name, address })
+      if (size !== node.size) throw new Error(`file changed while leaving graph memory: expected ${node.size} bytes, wrote ${size}`)
+      return
     }
-    return new Tree(entries).write(memory)
-  }
-
-  #materialize(root: Address, memory: Memory, target: string): void {
-    const tree = Tree.from(this.#record(root, memory))
-    for (const entry of tree.entries) {
+    this.#parents(path)
+    if (existsSync(path)) {
+      const stat = lstatSync(path)
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`tree destination is not a directory: ${path}`)
+      if (readdirSync(path).length > 0) throw new Error(`tree destination must be empty: ${path}`)
+    } else {
+      mkdirSync(path)
+    }
+    for (const entry of node.entries) {
       this.#segment(entry.label)
-      const output = resolve(target, entry.label)
-      if (!output.startsWith(`${target}${sep}`)) throw new Error(`filesystem label escapes its root: ${entry.label}`)
-      const block = memory.get(entry.address)
-      const child = Tree.of(block)
-      if (child !== undefined) {
-        mkdirSync(output, { recursive: true })
-        this.#materialize(entry.address, memory, output)
-        continue
-      }
-      let bytes: Uint8Array
-      if (block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")) {
-        bytes = new TextEncoder().encode(block.body.content.map((part) => part.kind === "text" ? part.text : "").join(""))
-      } else if (block?.body.kind === "bytes") {
-        bytes = Payload.open(memory, entry.address).bytes()
-      } else {
-        throw new Error(`tree entry ${entry.label} cannot be represented as a file`)
-      }
-      writeFileSync(output, bytes)
+      this.#write(resolve(path, entry.label), entry.node)
     }
   }
 
-  #record(address: Address, memory: Memory) {
-    const block = memory.get(address)
-    if (block === undefined) throw new Error(`filesystem tree does not stand: ${address}`)
-    return block
+  #parents(path: string): void {
+    if (path === this.#root) return
+    const relative = path.slice(this.#root.length + 1)
+    let cursor = this.#root
+    for (const segment of relative.split(sep).filter((held) => held !== "")) {
+      this.#segment(segment)
+      cursor = resolve(cursor, segment)
+      if (existsSync(cursor)) {
+        const stat = lstatSync(cursor)
+        if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`filesystem parent is not a directory: ${cursor}`)
+      } else {
+        mkdirSync(cursor)
+      }
+    }
+  }
+
+  *#chunks(path: string): Iterable<Uint8Array> {
+    const handle = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      while (true) {
+        const chunk = new Uint8Array(256 * 1024)
+        const size = readSync(handle, chunk, 0, chunk.length, null)
+        if (size === 0) return
+        yield chunk.slice(0, size)
+      }
+    } finally {
+      closeSync(handle)
+    }
+  }
+
+  #target(path: string): string {
+    if (path === "" || isAbsolute(path)) throw new Error("filesystem path must be relative to its configured root")
+    const target = resolve(this.#root, path)
+    if (target !== this.#root && !target.startsWith(`${this.#root}${sep}`)) throw new Error(`filesystem path escapes its root: ${path}`)
+    return target
   }
 
   #segment(label: string): void {
-    if (label === "." || label === ".." || label.includes("/") || label.includes("\\") || label.includes("\0")) {
-      throw new Error(`tree label is not one filesystem segment: ${label}`)
+    if (label === "" || label === "." || label === ".." || label.includes("/") || label.includes("\\") || label.includes("\0")) {
+      throw new Error(`filesystem label is not one segment: ${label}`)
     }
   }
 }

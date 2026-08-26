@@ -195,6 +195,7 @@ export const ChatPane = ({
                 key={item.id}
                 item={item}
                 blob={machine.api.payloadUrl}
+                bundle={machine.api.bundleUrl}
                 descriptors={machine.descriptors}
                 onOpen={open}
                 {...(onFrame === undefined ? {} : { onFrame })}
@@ -214,6 +215,7 @@ export const ChatPane = ({
             <FeedRow
               item={{ kind: "bubble", id: "activity", context: frame, side: "assistant", segments: [{ kind: "text", text: paneActivity.text }], pending: true }}
               blob={machine.api.payloadUrl}
+              bundle={machine.api.bundleUrl}
               descriptors={machine.descriptors}
               onOpen={open}
             />
@@ -228,6 +230,7 @@ export const ChatPane = ({
                 busy: true,
               }}
               blob={machine.api.payloadUrl}
+              bundle={machine.api.bundleUrl}
               descriptors={machine.descriptors}
               onOpen={() => undefined}
             />
@@ -259,6 +262,7 @@ export const ChatPane = ({
         <Viewer
           entries={viewing.entries}
           index={viewing.index}
+          api={machine.api}
           onClose={() => setViewing(undefined)}
           onIndex={(index) => setViewing((held) => (held === undefined ? held : { ...held, index }))}
         />

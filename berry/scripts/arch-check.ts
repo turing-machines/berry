@@ -7,7 +7,7 @@ import ts from "typescript"
  * Builds and tests call the same Architecture checker; both
  * consult this one table, so the layer rules and their enforcement cannot drift.
  *
- * Six laws:
+ * Seven laws:
  * 1. DIRECTION — each layer names exactly what it may reach; the table is
  *    the whole grant. The core (memory, processor) is pure: its one host
  *    import is node:crypto, and no layer above it is reachable even as a
@@ -22,6 +22,8 @@ import ts from "typescript"
  * 5. INSTALLATION IDENTITY — Machine owns machineId; World may only project it.
  * 6. COMPUTER ROOT — standard composition fixes Computer's mutable filesystem
  *    at the installation workspace; host configuration cannot redirect it.
+ * 7. FILE SEAM — the filesystem adapter is graph-blind and every standard
+ *    file ingress is normalized by the one FileGraph component.
  *
  * Imports are read with the TypeScript parser, never a regex — a
  * multi-line import clause is one statement to the compiler and must be
@@ -390,6 +392,59 @@ export class Architecture {
     ) fixedWorkspace = true
   })
   if (!fixedWorkspace) violations.push("composition/runtime.ts: Computer root must be join(directory, \"workspace\") (§10)")
+
+  // FILE SEAM (§5, §10): host paths and graph identity meet in exactly one
+  // component. The adapter owns filesystem effects, never Memory writes.
+  const fileAdapterFile = join(ROOT, "adapters", "file-system.ts")
+  const fileAdapterSource = sourceOf(fileAdapterFile)
+  const forbiddenFileAdapterNames = new Set(["Address", "BlockDraft", "Memory", "Payload", "Tree"])
+  visit(fileAdapterSource, (node) => {
+    if (ts.isIdentifier(node) && forbiddenFileAdapterNames.has(node.text)) {
+      violations.push(`adapters/file-system.ts: FileSystem cannot own graph name ${node.text} (§5, §10)`)
+    }
+  })
+  const fileWorldFile = join(ROOT, "world", "files.ts")
+  const fileWorldSource = sourceOf(fileWorldFile)
+  const fileGraph = classNamed(fileWorldSource, "FileGraph")
+  if (fileGraph === undefined) {
+    violations.push("world/files.ts: FileGraph is the required external-tree normalization seam")
+  } else {
+    const names = new Set(fileGraph.members.flatMap((member) => {
+      const name = memberName(member, fileWorldSource)
+      return name === undefined ? [] : [name]
+    }))
+    for (const required of ["capture", "captureStream", "project"]) {
+      if (!names.has(required)) violations.push(`world/files.ts: FileGraph must own ${required} (§5, §10)`)
+    }
+  }
+  const fileSeamConsumers: Readonly<Record<string, string>> = {
+    "composition/seed.ts": "new FileGraph",
+    "world/computer.ts": "new FileGraph",
+    "world/port.ts": "new FileGraph",
+  }
+  for (const [file, spelling] of Object.entries(fileSeamConsumers)) {
+    if (!readFileSync(join(ROOT, file), "utf8").includes(spelling)) violations.push(`${file}: standard file ingress must use FileGraph (§5, §10)`)
+  }
+  const runtimeText = readFileSync(runtimeFile, "utf8")
+  if ((runtimeText.match(/files: fileGraph/g) ?? []).length !== 2 || !runtimeText.includes("graph: fileGraph")) {
+    violations.push("composition/runtime.ts: standard file ingresses must share the one FileGraph for their Memory (§5, §10)")
+  }
+
+  const serverText = readFileSync(join(ROOT, "server", "server.ts"), "utf8")
+  if (!serverText.includes('referenced.body.kind === "bytes" || Tree.of(referenced) !== undefined')) {
+    violations.push("server/server.ts: the attachment aperture must be exactly Payload or Tree (§13)")
+  }
+  if (!serverText.includes('block?.body.kind !== "bytes" && Tree.of(block) === undefined')) {
+    violations.push("server/server.ts: attachment ingress must admit exactly Payload or Tree (§13)")
+  }
+  const attachmentText = readFileSync(join(ROOT, "clients", "app", "src", "attachments.tsx"), "utf8")
+  if (!attachmentText.includes('from "./entry.ts"') || /export type AttachmentEntry\s*=/.test(attachmentText)) {
+    violations.push("clients/app/src/attachments.tsx: attachment identity must come from the pure entry projection (§13)")
+  }
+  const entryText = readFileSync(join(ROOT, "clients", "app", "src", "entry.ts"), "utf8")
+  for (const required of ["entryOfBlock", "entriesOf", "treeChildren"]) {
+    if (!entryText.includes(required)) violations.push(`clients/app/src/entry.ts: attachment projection must own ${required} (§13)`)
+  }
 
     return violations
   }

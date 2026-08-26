@@ -296,6 +296,8 @@ test("the architecture source set excludes the mutable computer workspace", () =
   assert.match(runtime, /temporary: join\(workspace, "\.tmp"\)/)
   assert.match(runtime, /TMPDIR: join\(workspace, "\.tmp"\)/)
   assert.match(host, /this\.#temporary === undefined \? \[\] : \["--bind", this\.#temporary, "\/tmp"\]/)
+  assert.match(host, /if \(!this\.#done\) this\.#signal\("SIGKILL"\)/)
+  assert.match(host, /timer\.unref\(\)/)
 })
 
 test("computer and MCP teachings preserve the external-device boundary", () => {

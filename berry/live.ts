@@ -9,6 +9,7 @@ import type { Content } from "./memory/block.ts"
 import { Memory } from "./memory/memory.ts"
 import { ModelCatalog } from "./model/catalog.ts"
 import { World } from "./world/port.ts"
+import { mediaTypeOf } from "./world/files.ts"
 import { Tools } from "./world/tool.ts"
 import { Seed } from "./composition/seed.ts"
 
@@ -45,7 +46,7 @@ class LiveRun {
       head: new VolatileHead(),
       limits: { contextWindow: inputWindow, outputWindow: entry.maxOutput, zipper: Math.min(inputWindow, entry.maxOutput) },
     })
-    const bundle = new Seed(new FileSystem()).bundle(join(import.meta.dirname, "seed"))
+    const bundle = new Seed(new FileSystem({ root: join(import.meta.dirname, "seed"), mediaType: mediaTypeOf })).bundle()
     machine.start(bundle)
     const world = new World(machine, {})
     world.input([{ kind: "text", text: this.#prompt }])

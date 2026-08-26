@@ -11,6 +11,7 @@ import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { ComputerTool, SpawnTool, StopTool } from "../world/computer.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
+import { FileGraph } from "../world/files.ts"
 import { ComputerSessions } from "../world/process.ts"
 import type { SessionNotice } from "../world/process.ts"
 
@@ -338,4 +339,26 @@ test("bounded stdout becomes one caller-declared typed payload without media sni
   assert.equal(payload.mediaType, "image/png")
   assert.deepEqual(payload.bytes(), new Uint8Array([1, 2, 3]))
   await assert.rejects(tool.invoke({ command, framing: "files", stdoutMediaType: "image/png" }), /exclusive/)
+})
+
+test("declared file envelopes can enter as one nested Tree", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-file-tree-"))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  const memory = Memory.volatile()
+  const computer = new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 50 })
+  const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 50 })
+  t.after(() => sessions.shutdown())
+  sessions.connect(() => undefined)
+  const lines = [
+    JSON.stringify({ path: "images/a.png", mediaType: "image/png", base64: "AQI=" }),
+    JSON.stringify({ path: "notes/a.txt", mediaType: "text/plain", base64: "aGk=" }),
+  ].join("\n")
+  const source = `process.stdout.write(${JSON.stringify(lines)})`
+  const command = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(source)}`
+  const content = await new ComputerTool({ sessions, memory }).invoke({ command, framing: "tree" })
+  const root = content.find((part) => part.kind === "block")
+  assert.ok(root?.kind === "block")
+  const node = new FileGraph(memory).project(root.block)
+  assert.equal(node.kind, "tree")
+  assert.deepEqual(node.kind === "tree" ? node.entries.map((entry) => entry.label) : [], ["images", "notes"])
 })

@@ -5,6 +5,7 @@ import type { Bundle } from "./memory/bundle.ts"
 import type { Json } from "./memory/codec.ts"
 import { CanonicalCodec } from "./memory/codec.ts"
 import type { Memory } from "./memory/memory.ts"
+import { Payload } from "./memory/payload.ts"
 import { Tree } from "./memory/tree.ts"
 import type { Model } from "./model/model.ts"
 import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
@@ -63,7 +64,8 @@ export class Machine {
       if (namespace === undefined || (bundle !== undefined && bundle.closure.roots.length !== 1)) throw new Error("start bundle must have exactly one namespace root")
       expectedNamespace = namespace
       bundle?.install(this.memory)
-      const system = this.#systemOf(namespace) ?? this.memory.append(BlockDraft.data([], "world"))
+      const origin = this.memory.append(BlockDraft.data([], "world"))
+      const system = this.#systemOf(namespace) ?? origin
       const tools = this.#tools.definitions as unknown as Json
       const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
       const tag = this.memory.append(BlockDraft.data([
@@ -71,7 +73,7 @@ export class Machine {
         { kind: "block", block: system },
         { kind: "block", block: namespace },
         { kind: "block", block: toolTable },
-      ], "world"))
+      ], "world", [origin]))
       const head = input === undefined ? tag : this.memory.append(BlockDraft.input(input, tag, tag))
       this.#processor.start(head)
     } else {
@@ -136,7 +138,7 @@ export class Machine {
     if (block === undefined) throw new Error("namespace root does not stand")
     const system = Tree.from(block).get("system.md")
     if (system === undefined) return undefined
-    if (this.memory.get(system)?.body.kind !== "data") throw new Error("namespace system.md does not name a text block")
+    if (!this.#textual(system)) throw new Error("namespace system.md does not name a textual value")
     return system
   }
 
@@ -161,7 +163,7 @@ export class Machine {
     const systemAddress = role("system")
     const namespaceAddress = role("namespace")
     const toolAddress = role("tools")
-    if (this.memory.get(systemAddress)?.body.kind !== "data") throw new Error("root system does not name a data block")
+    if (!this.#textual(systemAddress)) throw new Error("root system does not name a textual value")
     if (expectedNamespace !== undefined && !namespaceAddress.equals(expectedNamespace)) throw new Error(`root system requires namespace ${namespaceAddress}, not ${expectedNamespace}`)
     const namespaceBlock = this.memory.get(namespaceAddress)
     if (namespaceBlock === undefined) throw new Error("root namespace does not stand")
@@ -172,5 +174,17 @@ export class Machine {
     const tools = this.#tools.definitions as unknown as Json
     if (configured["model"] !== this.#modelName) throw new Error(`root system requires model ${String(configured["model"])}, not ${this.#modelName}`)
     if (codec.stringify(stored.value["tools"] ?? null) !== codec.stringify(tools)) throw new Error("connected tools differ from the root system")
+  }
+
+  #textual(address: Address): boolean {
+    const block = this.memory.get(address)
+    if (block?.body.kind === "data") return true
+    if (block?.body.kind !== "bytes") return false
+    try {
+      Payload.open(this.memory, address).text()
+      return true
+    } catch {
+      return false
+    }
   }
 }

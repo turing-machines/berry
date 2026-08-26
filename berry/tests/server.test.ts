@@ -5,7 +5,9 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { Machine } from "../machine.ts"
 import type { Completion } from "../memory/block.ts"
+import { BlockDraft } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
+import { Tree } from "../memory/tree.ts"
 import { LogConfig, Logger, type LogSink } from "../infra/log.ts"
 import type { Model } from "../model/model.ts"
 import type { Context } from "../processor/compile.ts"
@@ -108,8 +110,16 @@ test("Server renders the committed input and output from the same lineage", asyn
   t.after(() => socket.close())
   const moved = new Promise<Notification>((resolve) => socket.once("message", (data) => resolve(JSON.parse(String(data)) as Notification)))
 
+  const jsonUpload = await json(await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })) as { descriptor: string; mediaType: string; size: number }
+  assert.deepEqual({ mediaType: jsonUpload.mediaType, size: jsonUpload.size }, { mediaType: "application/json", size: 2 })
+  const emptyUpload = await json(await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "text/plain" }, body: new Uint8Array() })) as { descriptor: string; size: number }
+  assert.equal(emptyUpload.size, 0)
+  assert.equal((await fetch(`${base}/blob?descriptor=${encodeURIComponent(emptyUpload.descriptor)}`)).status, 200)
+
   const upload = await json(await fetch(`${base}/blob`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array([1, 2, 3, 4]) })) as { descriptor: string }
-  const receipt = await json(await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "same input", attachments: [{ block: upload.descriptor }] }) })) as { address: string }
+  const note = memory.append(BlockDraft.data([{ kind: "text", text: "inside" }], "world"))
+  const directory = new Tree([{ label: "note.txt", address: note }]).write(memory)
+  const receipt = await json(await fetch(`${base}/send`, { method: "POST", body: JSON.stringify({ text: "same input", attachments: [{ block: upload.descriptor }, { block: directory.value, name: "workspace" }] }) })) as { address: string }
   const notification = await moved
   assert.deepEqual(notification, { kind: "memory", head: receipt.address })
   await model.entered
@@ -126,7 +136,13 @@ test("Server renders the committed input and output from the same lineage", asyn
   assert.equal(pending.tip, receipt.address)
   assert.equal(pending.busy, true)
   const input = pending.trace.find((block) => block.id === receipt.address)
-  assert.deepEqual(input?.body.kind === "input" ? input.body.content : undefined, [{ kind: "text", text: "same input" }, { kind: "block", block: upload.descriptor }])
+  assert.deepEqual(input?.body.kind === "input" ? input.body.content : undefined, [{ kind: "json", value: { attachments: { [directory.value]: "workspace" } } }, { kind: "text", text: "same input" }, { kind: "block", block: upload.descriptor }, { kind: "block", block: directory.value }])
+  assert.deepEqual(new Set(pending.descriptors.map((held) => held.id)), new Set([upload.descriptor, directory.value]))
+  const treeDescriptor = pending.descriptors.find((held) => held.id === directory.value)
+  assert.deepEqual(treeDescriptor?.body.kind === "data" ? treeDescriptor.body.content : undefined, [
+    { kind: "json", value: { tree: ["note.txt"] } },
+    { kind: "block", block: note.value },
+  ])
 
   const settledNotifications = new Promise<readonly Notification[]>((resolve) => {
     const notifications: Notification[] = []

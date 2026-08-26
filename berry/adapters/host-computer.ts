@@ -199,8 +199,15 @@ class HostProcess implements ComputerProcess {
   }
 
   terminate(): void {
+    if (this.#done) return
     this.#signal("SIGTERM")
-    const timer = setTimeout(() => this.#signal("SIGKILL"), this.#grace)
+    // A PID is recyclable host authority. The patience wall may fire only
+    // while this exact child is still live; a stale timer once killed an
+    // unrelated process group that inherited the numeric pid.
+    const timer = setTimeout(() => {
+      if (!this.#done) this.#signal("SIGKILL")
+    }, this.#grace)
+    timer.unref()
     this.#child.once("close", () => clearTimeout(timer))
   }
 

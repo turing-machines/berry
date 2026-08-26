@@ -999,7 +999,7 @@ export class Processor {
   }
 
   #textual(mediaType: string): boolean {
-    return mediaType.startsWith("text/") || mediaType === "application/json"
+    return Payload.textual(mediaType)
   }
 
   #builtin(tool: string): boolean {

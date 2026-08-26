@@ -5,6 +5,43 @@ import { Memory, MemoryFault } from "./memory.ts"
 
 const CHUNK_BYTES = 256 * 1024
 
+class PayloadWriter {
+  readonly #memory: Memory
+  readonly #chunks: Array<{ leaf: Address; size: number }> = []
+  #pending = new Uint8Array(CHUNK_BYTES)
+  #held = 0
+  #size = 0
+
+  constructor(memory: Memory) {
+    this.#memory = memory
+  }
+
+  write(piece: Uint8Array): void {
+    let at = 0
+    while (at < piece.length) {
+      const length = Math.min(CHUNK_BYTES - this.#held, piece.length - at)
+      this.#pending.set(piece.subarray(at, at + length), this.#held)
+      this.#held += length
+      at += length
+      this.#size += length
+      if (this.#held === CHUNK_BYTES) this.#flush()
+    }
+  }
+
+  close(mediaType: string, provenance: Provenance): Address {
+    this.#flush()
+    return this.#memory.append(BlockDraft.bytes(mediaType, this.#size, this.#chunks, provenance))
+  }
+
+  #flush(): void {
+    if (this.#held === 0) return
+    const bytes = this.#pending.slice(0, this.#held)
+    this.#chunks.push({ leaf: this.#memory.appendBlob(bytes), size: bytes.length })
+    this.#pending = new Uint8Array(CHUNK_BYTES)
+    this.#held = 0
+  }
+}
+
 /** A chunked byte value whose Blobs live in the same Merkle memory. */
 export class Payload {
   readonly #memory: Memory
@@ -16,47 +53,35 @@ export class Payload {
   }
 
   static async write(memory: Memory, pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, mediaType: string, provenance: Provenance): Promise<Payload> {
-    const chunks: Array<{ leaf: Address; size: number }> = []
-    let pending = new Uint8Array(CHUNK_BYTES)
-    let held = 0
-    let size = 0
-    const flush = (): void => {
-      if (held === 0) return
-      const bytes = pending.slice(0, held)
-      chunks.push({ leaf: memory.appendBlob(bytes), size: bytes.length })
-      pending = new Uint8Array(CHUNK_BYTES)
-      held = 0
-    }
-    for await (const piece of pieces) {
-      let at = 0
-      while (at < piece.length) {
-        const length = Math.min(CHUNK_BYTES - held, piece.length - at)
-        pending.set(piece.subarray(at, at + length), held)
-        held += length
-        at += length
-        size += length
-        if (held === CHUNK_BYTES) flush()
-      }
-    }
-    flush()
-    const descriptor = memory.append(BlockDraft.bytes(mediaType, size, chunks, provenance))
-    return new Payload(memory, descriptor)
+    const writer = new PayloadWriter(memory)
+    for await (const piece of pieces) writer.write(piece)
+    return new Payload(memory, writer.close(mediaType, provenance))
+  }
+
+  static fromPieces(memory: Memory, pieces: Iterable<Uint8Array>, mediaType: string, provenance: Provenance): Payload {
+    const writer = new PayloadWriter(memory)
+    for (const piece of pieces) writer.write(piece)
+    return new Payload(memory, writer.close(mediaType, provenance))
   }
 
   static fromBytes(memory: Memory, bytes: Uint8Array, mediaType: string, provenance: Provenance): Payload {
-    const chunks: Array<{ leaf: Address; size: number }> = []
-    for (let at = 0; at < bytes.length; at += CHUNK_BYTES) {
-      const chunk = bytes.slice(at, at + CHUNK_BYTES)
-      chunks.push({ leaf: memory.appendBlob(chunk), size: chunk.length })
-    }
-    const descriptor = memory.append(BlockDraft.bytes(mediaType, bytes.length, chunks, provenance))
-    return new Payload(memory, descriptor)
+    return Payload.fromPieces(memory, [bytes], mediaType, provenance)
   }
 
   static open(memory: Memory, descriptor: Address): Payload {
     const block = memory.get(descriptor)
     if (block?.body.kind !== "bytes") throw new MemoryFault("wrong_kind", `${descriptor} is not a payload descriptor`)
     return new Payload(memory, descriptor)
+  }
+
+  static textual(mediaType: string): boolean {
+    const essence = mediaType.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+    return essence.startsWith("text/")
+      || essence === "application/json"
+      || essence === "application/xml"
+      || essence === "application/yaml"
+      || essence.endsWith("+json")
+      || essence.endsWith("+xml")
   }
 
   get mediaType(): string {
@@ -83,6 +108,11 @@ export class Payload {
       at += chunk.length
     }
     return out
+  }
+
+  text(): string {
+    if (!Payload.textual(this.mediaType)) throw new MemoryFault("wrong_kind", `${this.descriptor} is not a textual payload`)
+    return new TextDecoder("utf-8", { fatal: true }).decode(this.bytes())
   }
 
   #body(): Extract<Body, { kind: "bytes" }> {

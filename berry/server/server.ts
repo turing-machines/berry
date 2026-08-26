@@ -6,6 +6,7 @@ import { Address } from "../memory/address.ts"
 import type { Block, Completion, Content } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
+import { Tree } from "../memory/tree.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { ModelEvents } from "../model/model.ts"
 import type { Message } from "../processor/compile.ts"
@@ -168,7 +169,8 @@ export class BerryServer {
       for (const part of block.content) {
         if (part.kind !== "block" || descriptors.has(part.block.value)) continue
         const referenced = this.#world.read(part.block)
-        if (referenced?.body.kind === "bytes") descriptors.set(part.block.value, this.#block(referenced))
+        if (referenced === undefined) continue
+        if (referenced.body.kind === "bytes" || Tree.of(referenced) !== undefined) descriptors.set(part.block.value, this.#block(referenced))
       }
     }
     const queue: string[] = []
@@ -291,7 +293,8 @@ export class BerryServer {
         for (const item of attached) {
           if (!this.#json.isRecord(item) || typeof item["block"] !== "string") throw new Error("attachment has no address")
           const address = Address.parse(item["block"])
-          if (this.#world.read(address)?.body.kind !== "bytes") throw new Error("attachment does not name a payload")
+          const block = this.#world.read(address)
+          if (block?.body.kind !== "bytes" && Tree.of(block) === undefined) throw new Error("attachment does not name a Payload or Tree")
           const name = item["name"]
           if (name !== undefined && typeof name !== "string") throw new Error("attachment name is invalid")
           attachments.push({ address, ...(name === undefined || name === "" ? {} : { name }) })
@@ -302,7 +305,7 @@ export class BerryServer {
       }
     }
     if (text === undefined && attachments.length === 0) {
-      this.#fault(response, 400, "send_invalid", "send words, payloads, or both")
+      this.#fault(response, 400, "send_invalid", "send words, attachments, or both")
       return
     }
     const names = Object.fromEntries(attachments.filter((held) => held.name !== undefined).map((held) => [held.address.value, held.name as string]))
@@ -317,7 +320,7 @@ export class BerryServer {
 
   async #upload(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const mediaType = request.headers["content-type"]
-    if (typeof mediaType !== "string" || mediaType === "" || mediaType.startsWith("application/json")) {
+    if (typeof mediaType !== "string" || mediaType === "") {
       this.#fault(response, 400, "blob_invalid")
       return
     }
@@ -331,10 +334,6 @@ export class BerryServer {
         return
       }
       pieces.push(bytes)
-    }
-    if (size === 0) {
-      this.#fault(response, 400, "blob_invalid", "payload is empty")
-      return
     }
     const payload = await this.#world.upload(pieces, mediaType)
     this.#answer(response, 201, { descriptor: payload.descriptor.value, mediaType: payload.mediaType, size: payload.size } satisfies BlobReceipt)

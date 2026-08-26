@@ -1,10 +1,17 @@
 import { Ionicons } from "@expo/vector-icons"
 import { createElement, useCallback, useState } from "react"
 import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import type { WireBlock } from "../../../server/wire.ts"
-import type { MediaRef } from "./api.ts"
+import type { Api } from "./api.ts"
+import { DocumentView } from "./document-view.tsx"
+import type { AttachmentEntry, AttachmentKind } from "./entry.ts"
+import { attachmentKindOf, sizeLabel } from "./entry.ts"
+import { readingOf } from "./reading.ts"
 import { useKeydown } from "./dom.ts"
 import { color } from "./theme.ts"
+import { TreeView } from "./tree-view.tsx"
+
+export type { AttachmentEntry } from "./entry.ts"
+export { entriesOf, sizeLabel } from "./entry.ts"
 
 /**
  * THE ONE attachment surface: every place an attachment appears — a
@@ -15,17 +22,6 @@ import { color } from "./theme.ts"
  * load degrades to its identity, never to a blank square. The viewer
  * wears the committed overlay family — it does not follow the color scheme.
  */
-
-export type AttachmentKind = "image" | "video" | "audio" | "pdf" | "doc"
-
-export type AttachmentEntry = Readonly<{
-  block: string
-  kind: AttachmentKind
-  mediaType: string
-  size?: number
-  name: string
-  uri: string
-}>
 
 /** A staged file in the composer: uploaded the moment it is added, so a
  * staged item is already durable bytes and the send only references it. */
@@ -41,57 +37,18 @@ export type StagedAttachment = Readonly<{
   descriptor?: string
 }>
 
-export const kindOf = (mediaType: string): AttachmentKind => {
-  const base = mediaType.split(";")[0] ?? ""
-  if (base.startsWith("image/")) return "image"
-  if (base.startsWith("video/")) return "video"
-  if (base.startsWith("audio/")) return "audio"
-  if (base === "application/pdf") return "pdf"
-  return "doc"
-}
-
-export const sizeLabel = (size: number | undefined): string => {
-  if (size === undefined) return ""
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KB`
-  if (size < 1024 * 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(1)} MB`
-  return `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
 /** An entry's one meta line — the type and, when known, the size: the
  * viewer's header, the pane's header and the identity card read it. */
-export const metaLabel = (entry: Readonly<{ mediaType: string; size?: number }>): string =>
-  `${entry.mediaType}${entry.size === undefined ? "" : ` · ${sizeLabel(entry.size)}`}`
+export const metaLabel = (entry: AttachmentEntry): string => entry.meta
 
 const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
   image: "◻",
   video: "▶",
   audio: "♪",
   pdf: "▤",
-  doc: "▣",
+  document: "▣",
+  tree: "▦",
 }
-
-/** The trace's references into display entries. A ref names an immutable
- * descriptor; that block declares kind and size and `/blob` serves its bytes. */
-export const entriesOf = (
-  refs: readonly MediaRef[],
-  descriptors: ReadonlyMap<string, WireBlock>,
-  payloadUrl: (ref: string) => string,
-): readonly AttachmentEntry[] =>
-  refs.map((ref) => {
-    const held = descriptors.get(ref.block)
-    const mediaType = held !== undefined && held.body.kind === "bytes" ? held.body.mediaType : "application/octet-stream"
-    const size = held !== undefined && held.body.kind === "bytes" ? held.body.size : undefined
-    const kind = kindOf(mediaType)
-    return {
-      block: ref.block,
-      kind,
-      mediaType,
-      ...(size === undefined ? {} : { size }),
-      name: ref.name ?? `${kind} · ${mediaType.split(";")[0]}`,
-      uri: payloadUrl(ref.block),
-    }
-  })
 
 const web = Platform.OS === "web"
 
@@ -120,7 +77,7 @@ const TileBody = ({
   large,
   onRatio,
 }: {
-  entry: Readonly<{ kind: AttachmentKind; name: string; uri?: string; size?: number; mediaType: string }>
+  entry: Readonly<{ kind: AttachmentKind; name: string; uri?: string; size?: number; meta: string }>
   large: boolean
   onRatio?: (ratio: number) => void
 }) => {
@@ -213,7 +170,7 @@ export const Gallery = ({ entries, onOpen }: { entries: readonly AttachmentEntry
   if (entries.length === 0) return null
   const single = entries.length === 1
   const lone = entries[0]
-  if (single && lone !== undefined && lone.kind === "audio" && web) {
+  if (single && lone !== undefined && lone.kind === "audio" && lone.uri !== undefined && web) {
     return (
       <View style={styles.audioInline}>
         <DomMedia tag="audio" uri={lone.uri} />
@@ -272,7 +229,7 @@ export const ComposerStrip = ({
         {staged.map((item) => (
           <View key={item.id} style={styles.stripTile}>
             <TileBody
-              entry={{ kind: kindOf(item.mediaType), name: item.name, size: item.size, mediaType: item.mediaType, ...(item.previewUrl === undefined ? {} : { uri: item.previewUrl }) }}
+              entry={{ kind: attachmentKindOf(item.mediaType), name: item.name, size: item.size, meta: `${sizeLabel(item.size)} · ${item.mediaType}`, ...(item.previewUrl === undefined ? {} : { uri: item.previewUrl }) }}
               large={false}
             />
             {item.status === "uploading" && (
@@ -314,10 +271,12 @@ export const ComposerStrip = ({
 export const MediaSurface = ({
   entry,
   tone,
+  api,
   onPressImage,
 }: {
   entry: AttachmentEntry
   tone: "backdrop" | "panel"
+  api: Api
   onPressImage?: () => void
 }) => {
   const ink =
@@ -325,6 +284,7 @@ export const MediaSurface = ({
       ? { glyph: color.overlayMuted, name: color.overlayInk, meta: color.overlayMuted }
       : { glyph: color.inkMuted, name: color.ink, meta: color.inkMuted }
   if (entry.kind === "image") {
+    if (entry.uri === undefined) return null
     const image = <Image source={{ uri: entry.uri }} style={styles.viewerImage} resizeMode="contain" accessibilityLabel={entry.name} />
     return onPressImage === undefined ? (
       <View style={styles.viewerFill}>{image}</View>
@@ -335,6 +295,7 @@ export const MediaSurface = ({
     )
   }
   if ((entry.kind === "video" || entry.kind === "audio") && web) {
+    if (entry.uri === undefined) return null
     return (
       <View style={styles.viewerMedia} pointerEvents="box-none">
         <DomMedia tag={entry.kind} uri={entry.uri} autoPlay />
@@ -342,12 +303,16 @@ export const MediaSurface = ({
     )
   }
   if (entry.kind === "pdf" && web) {
+    if (entry.uri === undefined) return null
     return (
       <View style={styles.viewerPdf}>
         <DomPdf uri={entry.uri} title={entry.name} />
       </View>
     )
   }
+  if (entry.kind === "tree" && entry.children !== undefined) return <TreeView key={entry.block} children={entry.children} api={api} />
+  const reading = entry.mediaType === undefined ? undefined : readingOf(entry.name, entry.mediaType)
+  if (reading !== undefined && entry.uri !== undefined && web) return <DocumentView uri={entry.uri} name={entry.name} reading={reading} size={entry.size} />
   return (
     <View style={styles.identity}>
       <Text style={[styles.identityGlyph, { color: ink.glyph }]}>{GLYPH[entry.kind]}</Text>
@@ -355,9 +320,11 @@ export const MediaSurface = ({
         {entry.name}
       </Text>
       <Text style={[styles.identityMeta, { color: ink.meta }]}>{metaLabel(entry)}</Text>
-      <Pressable accessibilityLabel={`Open ${entry.name}`} style={styles.openButton} onPress={() => void Linking.openURL(entry.uri)}>
-        <Text style={styles.openButtonText}>Open</Text>
-      </Pressable>
+      {(entry.download ?? entry.exportUrl) !== undefined && (
+        <Pressable accessibilityLabel={`Open ${entry.name}`} style={styles.openButton} onPress={() => void Linking.openURL((entry.download ?? entry.exportUrl) as string)}>
+          <Text style={styles.openButtonText}>{entry.kind === "tree" ? "Export bundle" : "Open"}</Text>
+        </Pressable>
+      )}
     </View>
   )
 }
@@ -403,11 +370,13 @@ export const Pager = ({ index, count, onIndex, tone }: { index: number; count: n
 export const Viewer = ({
   entries,
   index,
+  api,
   onClose,
   onIndex,
 }: {
   entries: readonly AttachmentEntry[]
   index: number
+  api: Api
   onClose: () => void
   onIndex: (index: number) => void
 }) => {
@@ -424,7 +393,7 @@ export const Viewer = ({
 
   const entry = entries[index]
   if (entry === undefined) return null
-  const body = <MediaSurface entry={entry} tone="backdrop" onPressImage={onClose} />
+  const body = <MediaSurface entry={entry} tone="backdrop" api={api} onPressImage={onClose} />
 
   return (
     <View style={styles.viewerBackdrop}>
@@ -439,9 +408,11 @@ export const Viewer = ({
               {metaLabel(entry)}
             </Text>
           </View>
-          <Pressable accessibilityLabel="Download" style={styles.action} onPress={() => void Linking.openURL(entry.uri)} hitSlop={6}>
-            <Ionicons name="download-outline" size={18} color={color.overlayInk} />
-          </Pressable>
+          {(entry.download ?? entry.exportUrl) !== undefined && (
+            <Pressable accessibilityLabel={entry.kind === "tree" ? "Export bundle" : "Download"} style={styles.action} onPress={() => void Linking.openURL((entry.download ?? entry.exportUrl) as string)} hitSlop={6}>
+              <Ionicons name={entry.kind === "tree" ? "share-outline" : "download-outline"} size={18} color={color.overlayInk} />
+            </Pressable>
+          )}
           <Pressable accessibilityLabel="Close viewer" style={styles.action} onPress={onClose} hitSlop={6}>
             <Ionicons name="close" size={18} color={color.overlayInk} />
           </Pressable>

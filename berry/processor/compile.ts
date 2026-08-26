@@ -7,6 +7,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
+import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 
 export type Registers = Readonly<{ head: Address; base: Address; tag: Address; frame?: Address }>
@@ -268,8 +269,7 @@ export class ContextCompiler {
   #system(registers: Registers): Readonly<{ owner: Address; content: Content }> {
     if (registers.frame === undefined) {
       const address = this.#role(registers.tag, "system")
-      const block = this.#block(address, "system")
-      return { owner: block.address, content: block.content }
+      return { owner: address, content: this.#systemContent(address) }
     }
     const frame = this.#block(registers.frame, "frame")
     if (frame.body.kind !== "output") throw new CompileFault("invalid_registers", "frame is not an output Block")
@@ -277,7 +277,17 @@ export class ContextCompiler {
     if (call === undefined || !this.#json.isRecord(call.args)) throw new CompileFault("invalid_registers", "frame has no system call")
     const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new CompileFault("invalid_registers", "frame system is not a typed parent")
-    return { owner: system, content: this.#block(system, "system").content }
+    return { owner: system, content: this.#systemContent(system) }
+  }
+
+  #systemContent(address: Address): Content {
+    const block = this.#block(address, "system")
+    if (block.body.kind !== "bytes") return block.content
+    try {
+      return [{ kind: "text", text: Payload.open(this.#memory, address).text() }]
+    } catch {
+      throw new CompileFault("invalid_registers", "system does not name a textual value")
+    }
   }
 
   #namespace(tag: Address): Readonly<{ root: Address; entries: readonly Readonly<{ label: string; address: Address }>[] }> {
