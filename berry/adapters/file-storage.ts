@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import { Address } from "../memory/address.ts"
 import type { ByteStorage } from "../memory/memory.ts"
+import type { HeadPort } from "../processor/processor.ts"
 
 /** Durable physical bytes. Merkle laws remain owned by Memory. */
 export class FileStorage implements ByteStorage {
@@ -46,7 +47,7 @@ export class FileStorage implements ByteStorage {
 }
 
 /** The one durable mutable root outside content-addressed memory. */
-export class FileRoot {
+export class FileRoot implements HeadPort {
   readonly identity: string
   readonly #directory: string
   readonly #path: string

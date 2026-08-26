@@ -7,15 +7,19 @@ import ts from "typescript"
  * Builds and tests call the same Architecture checker; both
  * consult this one table, so the layer rules and their enforcement cannot drift.
  *
- * Three laws:
+ * Five laws:
  * 1. DIRECTION — each layer names exactly what it may reach; the table is
  *    the whole grant. The core (memory, processor) is pure: its one host
  *    import is node:crypto, and no layer above it is reachable even as a
- *    type — except the sanctioned organ seam (machine ⇄ model, type-only).
+ *    type — except the sanctioned component seam (machine ⇄ model, type-only).
  * 2. NO VALUE CYCLE — a value cycle evaluates a partially initialized
  *    module; type-only edges are erased at runtime and stay lawful.
  * 3. SEALED ENDPOINTS — server/wire.ts imports nothing, so a client bundle
  *    stays repo-free; the app reaches the repo only through that wire.
+ * 4. EXECUTION OWNERSHIP — Processor owns HeadPort and transition
+ *    primitives, Loop schedules spaces, Dispatcher reduces bundles; Machine
+ *    composes one or more Processors and lifecycle.
+ * 5. INSTALLATION IDENTITY — Machine owns machineId; World may only project it.
  *
  * Imports are read with the TypeScript parser, never a regex — a
  * multi-line import clause is one statement to the compiler and must be
@@ -81,8 +85,31 @@ const layerOf = (file: string): string => {
   return at < 0 ? "composition" : (rel.slice(0, at) as string)
 }
 
+const sourceOf = (file: string): ts.SourceFile => (
+  ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true)
+)
+
+const classNamed = (source: ts.SourceFile, name: string): ts.ClassDeclaration | undefined => (
+  source.statements.find((statement): statement is ts.ClassDeclaration => (
+    ts.isClassDeclaration(statement) && statement.name?.text === name
+  ))
+)
+
+const memberName = (member: ts.ClassElement, source: ts.SourceFile): string | undefined => {
+  if (member.name === undefined) return undefined
+  return member.name.getText(source).replace(/^#/, "")
+}
+
+const visit = (root: ts.Node, accept: (node: ts.Node) => void): void => {
+  const descend = (node: ts.Node): void => {
+    accept(node)
+    ts.forEachChild(node, descend)
+  }
+  descend(root)
+}
+
 const readEdges = (file: string): readonly Edge[] => {
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true)
+  const source = sourceOf(file)
   const edges: Edge[] = []
   const visit = (node: ts.Node): void => {
     let spec: string | undefined
@@ -189,6 +216,159 @@ export class Architecture {
         violations.push(`${relative(ROOT, file)}: the app reaches the repo only through server/wire.ts, not ${match[1]}`)
       }
     }
+  }
+
+  // EXECUTION OWNERSHIP (§8, §11): one Processor may advance many
+  // graph-named spaces. Machine assembles executors but cannot become one.
+  const processorFile = join(ROOT, "processor", "processor.ts")
+  const loopFile = join(ROOT, "processor", "loop.ts")
+  const dispatchFile = join(ROOT, "processor", "dispatch.ts")
+  const machineFile = join(ROOT, "machine.ts")
+  const processorSource = sourceOf(processorFile)
+  const loopSource = sourceOf(loopFile)
+  const dispatchSource = sourceOf(dispatchFile)
+  const machineSource = sourceOf(machineFile)
+  const processorClass = classNamed(processorSource, "Processor")
+  const loopClass = classNamed(loopSource, "Loop")
+  const dispatcherClass = classNamed(dispatchSource, "Dispatcher")
+  const machineClass = classNamed(machineSource, "Machine")
+  if (processorClass === undefined) {
+    violations.push("processor/processor.ts: Processor is the required execution owner")
+  } else {
+    const names = new Set(processorClass.members.flatMap((member) => {
+      const name = memberName(member, processorSource)
+      return name === undefined ? [] : [name]
+    }))
+    for (const required of ["head", "stepAt", "fork", "joinAt"]) {
+      if (!names.has(required)) violations.push(`processor/processor.ts: Processor must own ${required} (§8, §11)`)
+    }
+    const heads = processorClass.members.filter((member) => (
+      ts.isPropertyDeclaration(member) && member.type?.getText(processorSource) === "HeadPort"
+    ))
+    if (heads.length !== 1 || memberName(heads[0] as ts.ClassElement, processorSource) !== "head") {
+      violations.push("processor/processor.ts: Processor must own exactly one selected HeadPort")
+    }
+    for (const component of ["Loop", "Dispatcher"]) {
+      const fields = processorClass.members.filter((member) => (
+        ts.isPropertyDeclaration(member) && member.type?.getText(processorSource) === component
+      ))
+      if (fields.length !== 1) violations.push(`processor/processor.ts: Processor must compose exactly one ${component}`)
+      let constructions = 0
+      visit(processorClass, (node) => {
+        if (ts.isNewExpression(node) && node.expression.getText(processorSource) === component) constructions += 1
+      })
+      if (constructions !== 1) violations.push(`processor/processor.ts: Processor must assemble exactly one ${component}`)
+    }
+  }
+  if (loopClass === undefined) {
+    violations.push("processor/loop.ts: Loop is the required computation-space scheduler")
+  } else {
+    const names = new Set(loopClass.members.flatMap((member) => {
+      const name = memberName(member, loopSource)
+      return name === undefined ? [] : [name]
+    }))
+    for (const required of ["frames", "run", "settle", "frame"]) {
+      if (!names.has(required)) violations.push(`processor/loop.ts: Loop must own ${required} (§8)`)
+    }
+    visit(loopClass, (node) => {
+      if (ts.isIdentifier(node) && (node.text === "HeadPort" || node.text === "Model")) {
+        violations.push(`processor/loop.ts: Loop cannot own the ${node.text} port (§8)`)
+      }
+    })
+  }
+  if (dispatcherClass === undefined) {
+    violations.push("processor/dispatch.ts: Dispatcher is the required bundle reducer")
+  } else {
+    const names = new Set(dispatcherClass.members.flatMap((member) => {
+      const name = memberName(member, dispatchSource)
+      return name === undefined ? [] : [name]
+    }))
+    for (const required of ["settleRecordedOutput", "dispatch", "completeCalls"]) {
+      if (!names.has(required)) violations.push(`processor/dispatch.ts: Dispatcher must own ${required} (§8)`)
+    }
+    visit(dispatcherClass, (node) => {
+      if (ts.isIdentifier(node) && (node.text === "HeadPort" || node.text === "Model")) {
+        violations.push(`processor/dispatch.ts: Dispatcher cannot own the ${node.text} port (§8)`)
+      }
+    })
+  }
+  if (machineClass === undefined) {
+    violations.push("machine.ts: Machine is the required installation composite")
+  } else {
+    const names = new Set(machineClass.members.flatMap((member) => {
+      const name = memberName(member, machineSource)
+      return name === undefined ? [] : [name]
+    }))
+    for (const required of ["machineId", "start", "stop"]) {
+      if (!names.has(required)) violations.push(`machine.ts: Machine must own ${required} (§11)`)
+    }
+    for (const forbidden of ["head", "frames", "selectedHead", "stepAt", "fork", "frame", "settle", "join", "joinAt", "commit", "loop", "dispatcher", "dispatch"]) {
+      if (names.has(forbidden)) violations.push(`machine.ts: ${forbidden} is Processor execution state, not Machine composition (§8, §11)`)
+    }
+    const processors = machineClass.members.filter((member) => (
+      ts.isPropertyDeclaration(member) && member.type?.getText(machineSource) === "Processor"
+    ))
+    if (processors.length === 0) violations.push("machine.ts: Machine must compose at least one Processor")
+    let constructions = 0
+    let parallelJoins = 0
+    visit(machineClass, (node) => {
+      if (ts.isNewExpression(node) && node.expression.getText(machineSource) === "Processor") constructions += 1
+      if (
+        ts.isCallExpression(node)
+        && ts.isPropertyAccessExpression(node.expression)
+        && node.expression.expression.getText(machineSource) === "Promise"
+        && node.expression.name.text === "all"
+      ) parallelJoins += 1
+    })
+    if (constructions !== processors.length) violations.push("machine.ts: every declared Processor must be assembled exactly once")
+    if (parallelJoins !== 0) violations.push("machine.ts: concurrent branch settlement belongs to Processor, not Machine")
+  }
+
+  // The HeadPort contract is Processor-owned; concrete persistence belongs
+  // behind adapters. Explicit implements clauses keep structural typing from
+  // silently smearing this boundary across layers.
+  let headPortDeclarations = 0
+  let headPortAdapters = 0
+  for (const file of files) {
+    const source = sourceOf(file)
+    visit(source, (node) => {
+      if (ts.isInterfaceDeclaration(node) && node.name.text === "HeadPort") {
+        headPortDeclarations += 1
+        if (file !== processorFile) violations.push(`${relative(ROOT, file)}: HeadPort is declared only by Processor`)
+      }
+      if (!ts.isClassDeclaration(node)) return
+      const implementsHead = node.heritageClauses?.some((clause) => (
+        clause.token === ts.SyntaxKind.ImplementsKeyword
+        && clause.types.some((type) => /(?:^|\.)HeadPort$/.test(type.expression.getText(source)))
+      )) ?? false
+      if (!implementsHead) return
+      if (layerOf(file) !== "adapters") {
+        violations.push(`${relative(ROOT, file)}: a concrete HeadPort belongs behind adapters`)
+      } else {
+        headPortAdapters += 1
+      }
+    })
+  }
+  if (headPortDeclarations !== 1) violations.push("processor/processor.ts: HeadPort must have exactly one declaration")
+  if (headPortAdapters === 0) violations.push("adapters: at least one concrete HeadPort is required")
+
+  // INSTALLATION IDENTITY (§11–12): World is a door, not another identity
+  // owner. Its getter must project the Machine-owned nominal identifier.
+  const worldFile = join(ROOT, "world", "port.ts")
+  const worldSource = sourceOf(worldFile)
+  const worldClass = classNamed(worldSource, "World")
+  const worldOptions = worldSource.statements.find((statement): statement is ts.TypeAliasDeclaration => (
+    ts.isTypeAliasDeclaration(statement) && statement.name.text === "WorldOptions"
+  ))
+  if (worldOptions !== undefined && ts.isTypeLiteralNode(worldOptions.type)) {
+    const ownsIdentity = worldOptions.type.members.some((member) => member.name?.getText(worldSource) === "identity")
+    if (ownsIdentity) violations.push("world/port.ts: WorldOptions cannot inject a second installation identity")
+  }
+  const identity = worldClass?.members.find((member): member is ts.GetAccessorDeclaration => (
+    ts.isGetAccessorDeclaration(member) && member.name.getText(worldSource) === "identity"
+  ))
+  if (identity === undefined || !/return this\.#machine\.machineId\b/.test(identity.getText(worldSource))) {
+    violations.push("world/port.ts: World.identity must project Machine.machineId")
   }
 
     return violations

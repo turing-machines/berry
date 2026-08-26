@@ -69,9 +69,11 @@ backwards-addressed store cannot discover descendants without an external
 index. Waiting for an unfinished computation is execution scheduling, not a
 Memory operation.
 
-`Bundle` is the deterministic byte form of a closed graph.
-It is transport, not a runtime namespace and not a Block. Installing it
-admits its closure to Memory and yields its root addresses.
+`Bundle` is the deterministic byte form of one non-empty rooted graph closure
+and is the unit of closed-graph exchange between Machines. It is transport,
+not a runtime namespace and not a Block. Installing it admits its closure to
+Memory and yields its root addresses. The empty down-set remains a lawful
+internal graph query but has no exchange representation.
 `Payload` chunks large byte values inside that same memory and commits its
 descriptor Block only after its Blobs stand.
 The frozen `bytes.chunks[].leaf` envelope field is an edge-role name whose
@@ -90,7 +92,7 @@ root, never a global name.
 
 ## 6. Complete execution state
 
-The complete volatile state of `Processor` is exactly:
+The complete volatile state of one computation space is exactly:
 
 ```text
 Registers = { head, base, tag, frame? }
@@ -103,10 +105,16 @@ Registers = { head, base, tag, frame? }
 - `frame` names the closed call whose continuation is running
 - absent `frame` means the top level
 
-There is no separate activation object, activation table, instruction cursor,
-or hidden continuation state. `Processor.restore(head)` derives the other
-registers by folding the named graph. An input committed while a frame is
-open preserves that frame and base.
+There is no separate activation object, instruction cursor, or hidden
+continuation state. A head is the sufficient durable name of a computation
+space: Processor derives the other registers by folding that named graph.
+Processor owns the selected primary head through one `HeadPort`; the port is
+the persistence boundary of that register, not a second owner. During a
+recorded fork the same Processor also advances the finite set of child heads it
+is awaiting. Those live selections are scheduling state only: every restorable
+fact remains in the graph, and losing them abandons work rather than losing a
+continuation. An input committed while a frame is open preserves that frame
+and base.
 
 ## 7. Context
 
@@ -194,16 +202,27 @@ becomes a substitute address.
 
 ## 8. Processor cycle
 
-Processor is a derived transition system over Memory, not another store:
+Processor is one reentrant execution system over Memory, not another store:
 
 ```text
-Processor = Registers + ContextCompiler + Model transition + interpretation
+Space(head) = derive Registers
+Processor(Space) = ContextCompiler + Model transition + interpretation
 ```
 
-Registers select graph addresses, `ContextCompiler` projects their bounded
-view, Model supplies the non-deterministic transition, and interpretation
-reduces the accepted completion to further immutable appends. No Processor
-state can make a graph fact true.
+Its source is split into three internal components, not three runtime
+primitives:
+`Processor` owns the selected `HeadPort` and one-cycle graph transition,
+`Loop` schedules primary and forked spaces through that transition, and
+`Dispatcher` reduces one recorded call bundle to its deterministic successor.
+Loop has no head port; Dispatcher has neither a head nor a Model port. The
+public execution boundary remains `Processor`.
+
+Each selected head names graph addresses, `ContextCompiler` projects the
+derived registers' bounded view, Model supplies the non-deterministic
+transition, and interpretation reduces the accepted completion to further
+immutable appends. No Processor state can make a graph fact true. Concurrent
+child cycles share the Processor's mechanism and Model port; each cycle
+consumes one selected head and produces its successor.
 
 Processor derives one `Graph` from its supplied `Memory` and shares that same
 algebra with `ContextCompiler` and every `Lineage` view. `Lineage` is the sole
@@ -223,7 +242,8 @@ compile → Model.complete → append output → interpret call bundle → commi
 Exactly one accepted model completion belongs to one cycle. The output is
 committed before an instruction or external tool is serviced. If input
 supersedes the cycle while the model is running, the completion is
-discarded and cannot commit against the new head.
+discarded and cannot commit against the new head. Supersession is cancellation,
+not a Processor fault, and cannot append a trap to the newer head.
 
 Before that commit, a valid designation in a language-instruction operand
 is recorded in its canonical visible address spelling and as a typed parent.
@@ -309,13 +329,13 @@ independently and receives exactly one terminal result in slot order, so one
 bad operand cannot erase a sibling request. Supersession may leave an
 unanswered historical request; it commits no fabricated result and no reader
 may present that request as live. Language instructions in the same
-bundle observe the same pre-turn context. One `call` may use the standing
-Processor directly. Two or more are a derived fork/join: Processor appends one
-deterministic closed frame per slot from the shared pre-turn lineage, Machine
-runs those Processors concurrently under the one cancellation lease, and
-`Processor.join` appends their final values onto the parent spine in slot order. The
-fork frame retains the parent request as a typed edge, so a recorded unanswered
-bundle replays without a hidden continuation table; partial branches are merely
+bundle observe the same pre-turn context. A closed `call` is the same derived
+fork/join operation at every cardinality: Processor appends one deterministic
+closed frame per slot from the shared pre-turn lineage, advances those frame
+heads concurrently under one cancellation lease, and appends their final
+values onto the parent spine in slot order. The fork frame retains the parent request as a typed
+edge, so a recorded unanswered bundle replays without a hidden continuation
+table; partial branches are merely
 unreachable immutable values until the join stands. The top-level run budget
 counts primary model cycles, including cycles that request outside tools; each
 fork has the same finite patience wall.
@@ -324,10 +344,10 @@ The provisional model-event stream is a projection of the standing root turn,
 not a second multi-head register. Forked model passes therefore run with that
 watch disabled: their deltas cannot be interleaved into a fictitious answer.
 Their committed Blocks are nevertheless observable before the join through
-the finite closure of the durable head plus Machine's live fork heads. Branch
+the finite closure of the durable head plus Processor's live fork heads. Branch
 identity comes only from the recorded fork frames; the observation set is an
-aperture over Blocks that already stand, never Processor state or continuation
-authority. Removing that aperture cannot alter execution or the eventual join.
+aperture over Blocks that already stand, never continuation authority.
+Removing that aperture cannot alter execution or the eventual join.
 
 A child return appends one result to the caller spine and carries the child's
 final block as a typed value edge. That value is a lawful address operand:
@@ -339,7 +359,7 @@ a second value named in prose. Continuing unfinished child work requires
 another `call`.
 
 A non-aborted cycle failure commits one terminal `trap` output before the
-failure leaves Machine. Its stable fault code and public message are memory;
+failure leaves Processor. Its stable fault code and public message are memory;
 its host cause remains diagnostic data. Supersession is not a failed cycle and
 commits nothing from the cancelled pass. Thus a run can never stop with an
 ordinary input or result falsely standing as its terminal record.
@@ -448,30 +468,36 @@ metadata. HTTP fault bodies never enter Memory.
 
 ## 11. Machine and root
 
-`Machine` assembles Memory, Model, Tools, Processor, and one mutable
-`RootCell`. The root is only the durable write cursor; it is not memory.
-Every durable-head notification happens after the root accepts the new head.
-A live fork-head movement emits only an activity invalidation after its Block
-stands and never claims the durable root moved. On its standard first start,
-composition folds `seed/` into a Bundle;
-the Bundle itself is optional. When supplied, Machine installs it before
-resolving its sole namespace root. Without one, Machine creates the empty
-Tree as its namespace. Machine commits a tag with typed edges named `system`,
-`namespace`, and `tools`; absent `system.md` resolves to one canonical empty
-data block.
+`Machine` is the installation composite. It owns its nominal `machineId` and
+assembles Memory, Model, Tools, Processor, diagnostics, and persistence ports;
+it does not interpret completions, schedule calls, join branches, or own a
+second head. The current composition contains one Processor; admitting more
+changes only the composition and never moves Processor mechanics into Machine.
+`start` admits or restores the installation and activates its Processor;
+`stop` revokes the Processor lifetime and leaves the durable head standing for
+the next start. Lifecycle changes no graph fact and mints no alternate cursor.
+Every durable-head notification happens after Processor's `HeadPort` accepts
+the new head. A live fork-head movement emits only an activity invalidation
+after its Block stands and never claims the durable primary head moved.
+
+On first start Machine may start without transferred state or from one graph
+closure. A naked start creates the empty Tree as its namespace. A transferred
+closure is admitted before its selected namespace root is resolved; `Bundle`
+is only that closure's deterministic byte representation. Machine commits a
+tag with typed edges named `system`, `namespace`, and `tools`; absent
+`system.md` resolves to one canonical empty data block.
 Provider configuration remains inert tag data and never becomes system text.
 Later starts restore only the existing root: they neither admit a new Bundle
 nor invent a second tag.
 
-Machine schedules a recorded fork but owns no restorable branch table. While
-branches run, the durable root remains at their common request. Machine retains
-only an observational set of the Processors it is already awaiting, publishing
-their current immutable heads as a live read aperture; this set is not used to
-resume, order, settle, or restore work. After every branch has one terminal
-value, Processor's ordered result spine becomes the new root and the aperture
-collapses back to that root. Tool lifecycle acknowledgements are withheld until
-that join stands and are abandoned together if the common cancellation lease
-is revoked.
+While Processor advances forked spaces, the durable primary head remains at
+their common request. Processor publishes their current immutable heads as a
+live read aperture. This observational projection does not authorize resume
+and is not a restorable branch table. After every branch has one terminal
+value, Processor's ordered result spine becomes the selected primary head and
+the aperture collapses back to it. Tool lifecycle acknowledgements are
+withheld until that join stands and are abandoned together if the common
+cancellation lease is revoked.
 
 `tag` is extensional: equal system, namespace, tool table, and model produce
 the same address. The host installation has a separate nominal `machineId`,
@@ -488,8 +514,8 @@ renders. A newer input aborts the older in-flight generation; only the
 newest requested run may continue. The committed graph, not a parallel
 message queue, preserves all inputs.
 
-World carries the host's nominal identity for transport and presentation. It
-does not expose that identity to Machine or to the model context.
+World projects Machine's nominal identity for transport and presentation. The
+identity does not enter Memory, the tag, Processor registers, or model context.
 
 Process output uses the same ingress and the same input-block body as operator
 input. A process event observed while a pass is active supersedes that pass in
@@ -510,7 +536,7 @@ revocation may commit. Cancellation changes no memory by itself.
 
 `BerryServer` is transport over `World`. It never constructs a Block and
 never writes Memory directly. `/trace` folds the graph at the durable head
-plus any live fork heads exposed by Machine; with no fork this is the ordinary
+plus any live fork heads exposed by Processor; with no fork this is the ordinary
 single-root closure. `/compile` returns the compiler's own view; `/send`
 delegates one input to World. WebSocket notifications are invalidations that
 cause clients to re-read. A fork-head movement is an activity invalidation,
@@ -529,7 +555,7 @@ Thus backend context, HTTP feed, and glass share one source of truth:
 ```text
 input block → Memory
               ├── closure(durable head) → context projection
-              └── closure(durable head + live fork heads) → feed projection
+              └── closure(durable head + Processor live heads) → feed projection
 ```
 
 A memory invalidation carries the changed head. An activity invalidation
@@ -550,9 +576,10 @@ Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold
 table and one sink, not independent logging paths. A line's message is a stable
 event name and every changing fact is a structured field. The interrupt road
-is observable at its HTTP receipt, World lease revocation, Machine cycle/tool
-fence, logical drain, and HTTP answer. The standing head correlates the whole
-road; World and Machine transitions also carry the World-local run number.
+is observable at its HTTP receipt, World lease revocation, Processor
+cycle/tool fence, logical drain, and HTTP answer. The standing head correlates
+the whole road; World and Processor transitions also carry the World-local run
+number.
 Tool diagnostics capture the registers at the transition they describe:
 `tools_prepared` is the branch-local joined value, while `tools_completed` is
 withheld until that settlement belongs to the durable outer join. Neither may
@@ -568,8 +595,12 @@ Dependencies enter through constructors. There are no exported service
 factories, compatibility aliases, service locators, or module-level
 mutable state. Immutable envelopes and wire values remain readonly data.
 
-Dependency direction is executable in `scripts/arch-check.ts`. Memory and
-Processor do not import adapters, World, Server, or composition. The wire
+Dependency direction, execution ownership, and installation identity are
+executable in `scripts/arch-check.ts`. Memory and Processor do not import
+adapters, World, Server, or composition. Adapters are
+concrete realizations of typed ports: some translate model/provider protocols,
+some persist bytes or the head register, and some expose host capabilities.
+The name states a boundary role, not a second computational layer. The wire
 contract imports nothing. `npm run arch` must pass with every change.
 
 ## 15. Completion gate

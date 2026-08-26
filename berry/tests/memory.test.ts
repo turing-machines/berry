@@ -137,6 +137,11 @@ test("Bundle is the deterministic byte form of a graph closure", () => {
   assert.throws(() => Bundle.decode(damaged))
 })
 
+test("Bundle exchange requires at least one rooted value", () => {
+  const memory = Memory.volatile()
+  assert.throws(() => Bundle.capture(memory, []), /non-empty rooted closure/)
+})
+
 test("Payload chunks bytes inside the same closed Merkle memory", async () => {
   const memory = Memory.volatile()
   const first = new Uint8Array(200_000).fill(1)

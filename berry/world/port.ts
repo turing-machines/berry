@@ -5,12 +5,11 @@ import { Bundle } from "../memory/bundle.ts"
 import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context, Registers } from "../processor/compile.ts"
-import type { Machine, MachineProjection } from "../machine.ts"
-import type { LogPort } from "../machine.ts"
+import type { Machine } from "../machine.ts"
+import type { LogPort, ProcessorProjection } from "../processor/processor.ts"
 import type { ComputerSessions, SessionNotice } from "./process.ts"
 
 export type WorldOptions = Readonly<{
-  identity: string
   maxSteps?: number
   fault?: (error: unknown) => void
   sessions?: ComputerSessions
@@ -36,8 +35,6 @@ export class World {
 
   constructor(machine: Machine, options: WorldOptions) {
     this.#machine = machine
-    if (options.identity === "") throw new Error("World identity must not be empty")
-    this.identity = options.identity
     this.#maxSteps = options.maxSteps ?? 256
     this.#fault = options.fault ?? (() => undefined)
     this.#log = options.log
@@ -47,9 +44,9 @@ export class World {
     this.#sessions?.restore(this.lineage())
   }
 
-  /** Stable nominal identity of this host installation. It is deliberately
-   * outside Machine: equal configurations retain equal tags (§11–12). */
-  readonly identity: string
+  get identity(): string {
+    return this.#machine.machineId
+  }
 
   get memory() {
     return this.#machine.memory
@@ -100,7 +97,7 @@ export class World {
     }
   }
 
-  projection(): MachineProjection {
+  projection(): ProcessorProjection {
     return this.#machine.projection()
   }
 
@@ -175,6 +172,7 @@ export class World {
   async shutdown(): Promise<void> {
     await this.interrupt()
     await this.#sessions?.shutdown()
+    this.#machine.stop()
   }
 
   #process(notice: SessionNotice): void {

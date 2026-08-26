@@ -29,7 +29,7 @@ const TIMEOUT_MS = 240_000
 
 /** The overflow's vendor notations: each dialect words its window
  * refusal its own way; the signs map them all onto the ONE processor
- * exception whose terminal trap Machine commits. */
+ * exception whose terminal trap Processor commits. */
 const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
 
 /** The dialect table: everything one protocol writes differently from

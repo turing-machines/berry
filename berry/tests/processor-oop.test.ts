@@ -1,11 +1,13 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import type { Model } from "../model/model.ts"
-import type { Context } from "../processor/compile.ts"
+import type { Context, Registers } from "../processor/compile.ts"
 import { ContextCompiler } from "../processor/compile.ts"
 import { Lineage } from "../processor/lineage.ts"
 import { Resolver } from "../processor/resolver.ts"
-import { Processor } from "../processor/processor.ts"
+import { Processor as CoreProcessor } from "../processor/processor.ts"
+import type { StepResult, ToolRequest } from "../processor/processor.ts"
+import type { Address } from "../memory/address.ts"
 import type { Completion, Content } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
@@ -39,6 +41,66 @@ const storeText = (value: string): Json => storeContent([{ kind: "text", text: v
 const load = (...from: readonly string[]): Json => ({ from })
 const PROCESSOR_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
 
+class TestHead {
+  #head: Address | undefined
+
+  read(): Address | undefined {
+    return this.#head
+  }
+
+  write(head: Address): void {
+    this.#head = head
+  }
+}
+
+class Processor {
+  readonly #processor: CoreProcessor
+
+  constructor(options: Readonly<{ limits: typeof PROCESSOR_LIMITS; memory: Memory; model: Model; head: Address }>) {
+    this.#processor = new CoreProcessor({ limits: options.limits, memory: options.memory, model: options.model, tools: new Tools([]), head: new TestHead() })
+    this.#processor.start(options.head)
+  }
+
+  get registers(): Registers {
+    return this.#processor.registers
+  }
+
+  get halted(): boolean {
+    return this.#processor.halted
+  }
+
+  snapshot(): Address {
+    return this.#processor.snapshot()
+  }
+
+  context(): Context {
+    return this.#processor.context()
+  }
+
+  async step(signal?: AbortSignal): Promise<StepResult> {
+    return this.#processor.step(signal)
+  }
+
+  join(requests: readonly ToolRequest[], answers: readonly Content[]): Address {
+    return this.#processor.join(requests, answers)
+  }
+
+  exhaust(maxSteps: number): Address {
+    return this.#processor.exhaust(maxSteps)
+  }
+
+  async run(options: Readonly<{ maxSteps: number; signal?: AbortSignal }>): Promise<Readonly<{ head: Address; halted: boolean; steps: number; requests?: readonly ToolRequest[] }>> {
+    let steps = 0
+    while (!this.halted && steps < options.maxSteps) {
+      const result = await this.step(options.signal)
+      steps += 1
+      if (result.requests !== undefined) return { head: result.head, halted: false, steps, requests: result.requests }
+    }
+    if (!this.halted) this.exhaust(options.maxSteps)
+    return { head: this.snapshot(), halted: this.halted, steps }
+  }
+}
+
 const boot = (tools: readonly Context["tools"][number][] = []) => {
   const memory = Memory.volatile()
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
@@ -47,6 +109,17 @@ const boot = (tools: readonly Context["tools"][number][] = []) => {
   const input = memory.append(BlockDraft.input(text("hello"), genesis, genesis))
   return { memory, childSystem, genesis, input }
 }
+
+test("Processor owns its selected head", async () => {
+  const { memory, input } = boot()
+  const processor = new CoreProcessor({ limits: PROCESSOR_LIMITS, memory, model: new TableModel(() => halt()), tools: new Tools([]), head: new TestHead() })
+  processor.start(input)
+
+  const result = await processor.step()
+
+  assert.equal(processor.snapshot().equals(result.head), true)
+  assert.equal(processor.registers.head.equals(result.head), true)
+})
 
 test("Resolver maps only exact unambiguous visible designations", () => {
   const { memory, childSystem } = boot()

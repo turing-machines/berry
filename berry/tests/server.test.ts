@@ -2,7 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import WebSocket from "ws"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
-import { Machine, VolatileRoot } from "../machine.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { Machine } from "../machine.ts"
 import type { Completion } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
 import { LogConfig, Logger, type LogSink } from "../infra/log.ts"
@@ -83,10 +84,10 @@ const json = async (response: Response): Promise<unknown> => {
 test("Server renders the committed input and output from the same lineage", async (t) => {
   const model = new GatedModel()
   const memory = Memory.volatile()
-  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "server-one", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   const fixture = NamespaceFixture.create(Memory.volatile(), "system")
   machine.start(fixture.bundle())
-  const world = new World(machine, { identity: "server-one" })
+  const world = new World(machine, {})
   const server = new BerryServer({ world })
   await server.listen(0)
   t.after(() => server.close())
@@ -173,9 +174,9 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   const model = new LiveForkModel()
   const memory = Memory.volatile()
   const fixture = NamespaceFixture.create(Memory.volatile(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
-  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "server-fork", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   machine.start(fixture.bundle())
-  const world = new World(machine, { identity: "server-fork" })
+  const world = new World(machine, {})
   const server = new BerryServer({ world })
   await server.listen(0)
   t.after(() => server.close())
@@ -242,9 +243,9 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
   const memory = Memory.volatile()
   const lines = new Lines()
   const log = new Logger("berry", new LogConfig("info"), lines)
-  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot(), log: log.channel("machine") })
+  const machine = new Machine({ machineId: "server-two", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead(), log: log.channel("machine") })
   machine.start()
-  const world = new World(machine, { identity: "server-two", log: log.channel("world") })
+  const world = new World(machine, { log: log.channel("world") })
   const server = new BerryServer({ world, logger: log.channel("server") })
   await server.listen(0)
   t.after(() => server.close())
@@ -291,10 +292,10 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
 test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {
   const memory = Memory.volatile()
   const model = new ScriptedModel([ScriptedModel.call("call", { system: "#aaaaaaaaaaaa", base: "head", input: "work" })])
-  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "server-three", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
   await machine.run(1)
-  const world = new World(machine, { identity: "server-three" })
+  const world = new World(machine, {})
   const server = new BerryServer({ world })
   await server.listen(0)
   t.after(() => server.close())

@@ -1,11 +1,14 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
 import { CompletionView } from "./completion.ts"
-import type { CompilerLimits, Context, Registers } from "./compile.ts"
+import { Dispatcher, type DispatchDecoded, type InstructionOutcome } from "./dispatch.ts"
+import { ProcessorFault } from "./fault.ts"
+import { Loop } from "./loop.ts"
+import type { CompilerLimits, Context, Registers, ToolDefinition } from "./compile.ts"
 import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
-import type { Block, Call, Completion, Content, Part } from "../memory/block.ts"
+import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -14,44 +17,27 @@ import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 
-export type ProcessorFaultCode =
-  | "invalid_registers"
-  | "context_overflow"
-  | "output_overflow"
-  | "parse_failure"
-  | "unknown_tool"
-  | "address_not_found"
-  | "infer_failed"
-  | "processor_failed"
-  | "halted"
-
-export class ProcessorFault extends Error {
-  readonly code: ProcessorFaultCode
-
-  constructor(code: ProcessorFaultCode, message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.code = code
-  }
-}
+export { ProcessorFault } from "./fault.ts"
+export type { ProcessorFaultCode } from "./fault.ts"
 
 export type ProcessorOptions = Readonly<{
   memory: Memory
   model: Model
-  head: Address
+  tools: ToolPort
+  head: HeadPort
+  log?: LogPort
   limits: CompilerLimits & Readonly<{ outputWindow: number }>
+}>
+
+type StepOptions = Readonly<{
+  signal?: AbortSignal
   observe?: boolean
+  isCurrent?: () => boolean
 }>
 
 export type StepResult = Readonly<{
   head: Address
   halted: boolean
-  requests?: readonly ToolRequest[]
-}>
-
-export type RunResult = Readonly<{
-  head: Address
-  halted: boolean
-  steps: number
   requests?: readonly ToolRequest[]
 }>
 
@@ -63,12 +49,45 @@ export type ToolRequest = Readonly<{
   addresses: ReadonlyMap<string, Address>
 }>
 
-export type Fork = Readonly<{ processor: Processor; frame: Address }>
+export interface HeadPort {
+  read(): Address | undefined
+  write(address: Address): void
+}
 
-type Decoded = Readonly<{
-  calls: readonly Call[]
-  addresses: Resolver
-  faults: ReadonlyMap<number, ProcessorFault>
+export interface ToolAnswerPort {
+  readonly content: Content
+  commit(): void
+  abandon(): void
+}
+
+export interface ToolPort {
+  readonly definitions: readonly ToolDefinition[]
+  answer(request: ToolRequest, signal?: AbortSignal): Promise<ToolAnswerPort>
+}
+
+/** The sole diagnostics boundary. Implementations observe transitions but
+ * never participate in them; composition supplies the concrete sink (§13). */
+export interface LogPort {
+  trace(message: string, data?: unknown): void
+  info(message: string, data?: unknown): void
+  warn(message: string, data?: unknown): void
+  fault(message: string, data?: unknown): void
+}
+
+export type ProcessorFrameState = Readonly<{
+  frame: Address
+  state: "current" | "suspended" | "returned"
+}>
+
+export type ProcessorProjection = Readonly<{
+  heads: readonly Address[]
+  frames: readonly ProcessorFrameState[]
+}>
+
+export type RunResult = Readonly<{
+  head: Address
+  halted: boolean
+  steps: number
 }>
 
 type StoredPart =
@@ -78,60 +97,175 @@ type StoredPart =
 type StoredBlock = Readonly<{ content: readonly StoredPart[] }>
 type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number }>
 
-/** The finite deterministic shell around one Model port. */
+/** The finite deterministic executor of one or more head-named computation
+ * spaces through one Model port. */
 export class Processor {
   readonly #memory: Memory
   readonly #graph: Graph
   readonly #model: Model
+  readonly #head: HeadPort
   readonly #compiler: ContextCompiler
-  readonly #limits: ProcessorOptions["limits"]
-  readonly #observe: boolean
+  readonly #dispatcher: Dispatcher
+  readonly #loop: Loop
   readonly #outputWindow: number
   readonly #loadWindow: number
   readonly #json = new CanonicalCodec()
-  #registers: Registers
+  readonly #listeners = new Set<(head: Address) => void>()
+  #lifetime = new AbortController()
 
   constructor(options: ProcessorOptions) {
     this.#memory = options.memory
     this.#graph = new Graph(options.memory)
     this.#model = options.model
-    this.#limits = options.limits
-    this.#observe = options.observe ?? true
+    this.#head = options.head
     this.#compiler = new ContextCompiler(options.memory, this.#graph, options.limits)
     this.#outputWindow = options.limits.outputWindow
     this.#loadWindow = options.limits.zipper
     if (!Number.isSafeInteger(this.#outputWindow) || this.#outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
-    this.#registers = this.#derive(options.head)
+    this.#dispatcher = new Dispatcher({
+      semantics: {
+        appendFault: (output, at, fault, registers, lead) => this.#appendFault(output, at, fault, registers, lead ?? output.address),
+        appendResult: (output, at, lead, content, references) => this.#appendResult(output, at, lead, content, references ?? []),
+        block: (address) => this.#block(address),
+        builtin: (tool) => this.#builtin(tool),
+        compile: (registers) => this.#compile(registers),
+        decode: (completion, context) => this.#decode(completion, context),
+        enter: (output, call, addresses) => this.#enter(output, call, addresses),
+        execute: (output, call, addresses) => this.#execute(output, call, addresses),
+        halted: (registers) => this.#halted(registers),
+        priorRegisters: (output) => this.#priorRegisters(output),
+        returnFromFrame: (registers, value) => this.#returnFromFrame(registers, value),
+      },
+    })
+    this.#loop = new Loop({
+      memory: options.memory,
+      tools: options.tools,
+      ...(options.log === undefined ? {} : { log: options.log }),
+      transition: {
+        commit: (head) => this.#commit(head),
+        exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
+        fork: (request) => this.#fork(request),
+        haltedAt: (head) => this.#haltedAt(head),
+        joinAt: (head, requests, answers) => this.#joinAt(head, requests, answers),
+        registersAt: (head) => this.#registersAt(head),
+        returnedAt: (head, frame) => this.#returnedAt(head, frame),
+        snapshot: () => this.#selectedHead(),
+        stepAt: (head, stepOptions) => this.#stepAt(head, stepOptions),
+        trapAt: (head, fault) => this.#trapAt(head, fault),
+      },
+    })
   }
 
-  get registers(): Registers {
-    return this.#registers
+  get started(): boolean {
+    return this.#head.read() !== undefined
+  }
+
+  /** Select the first primary computation space. A standing selection is
+   * restored from its durable head and cannot be replaced by startup. */
+  start(head: Address): Registers {
+    const standing = this.#head.read()
+    if (standing !== undefined && !standing.equals(head)) throw new ProcessorFault("invalid_registers", "processor already has a selected head")
+    const registers = this.#derive(head)
+    if (standing === undefined) this.#commit(head)
+    if (this.#lifetime.signal.aborted) this.#lifetime = new AbortController()
+    return registers
+  }
+
+  stop(): void {
+    this.#lifetime.abort()
   }
 
   snapshot(): Address {
-    return this.#registers.head
+    return this.#selectedHead()
+  }
+
+  get registers(): Registers {
+    return this.#registersAt(this.#selectedHead())
   }
 
   get halted(): boolean {
-    return this.#halted()
-  }
-
-  /** RESTORE is a pure fold of the named Block; it never scans memory. */
-  restore(head: Address): Registers {
-    this.#registers = this.#derive(head)
-    return this.#registers
+    return this.#haltedAt(this.#selectedHead())
   }
 
   context(): Context {
-    return this.#compile(this.#registers)
+    return this.#contextAt(this.#selectedHead())
+  }
+
+  subscribe(listener: (head: Address) => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  projection(): ProcessorProjection {
+    return this.#loop.projection()
+  }
+
+  subscribeProjection(listener: () => void): () => void {
+    return this.#loop.subscribe(listener)
+  }
+
+  input(content: Content, provenance: Provenance = "world"): Address {
+    const registers = this.registers
+    const address = this.#memory.append(BlockDraft.input(content, registers.tag, registers.head, provenance))
+    this.#commit(address)
+    return address
+  }
+
+  /** One selected-space cycle. The explicit head remains internal so callers
+   * cannot split ownership of the primary cursor. */
+  async step(signal?: AbortSignal): Promise<StepResult> {
+    const lease = this.#lease(signal)
+    const cycle = this.#selectedHead()
+    const result = await this.#stepAt(cycle, { signal: lease, isCurrent: () => this.#selectedHead().equals(cycle) })
+    lease.throwIfAborted()
+    if (!this.#selectedHead().equals(cycle)) throw new DOMException("cycle superseded", "AbortError")
+    this.#commit(result.head)
+    return result
+  }
+
+  join(requests: readonly ToolRequest[], answers: readonly Content[]): Address {
+    const head = this.#joinAt(this.#selectedHead(), requests, answers)
+    this.#commit(head)
+    return head
+  }
+
+  exhaust(maxSteps: number): Address {
+    const head = this.#exhaustAt(this.#selectedHead(), maxSteps)
+    this.#commit(head)
+    return head
+  }
+
+  async run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
+    return this.#loop.run(maxSteps, this.#lease(signal), run)
+  }
+
+  #lease(signal?: AbortSignal): AbortSignal {
+    return signal === undefined ? this.#lifetime.signal : AbortSignal.any([signal, this.#lifetime.signal])
+  }
+
+  #commit(head: Address): void {
+    this.#head.write(head)
+    for (const listener of this.#listeners) {
+      try {
+        listener(head)
+      } catch {
+        /* observers do not participate in commit */
+      }
+    }
+  }
+
+  #selectedHead(): Address {
+    const head = this.#head.read()
+    if (head === undefined) throw new Error("processor has not started")
+    return head
   }
 
   /** FORK composes one closed call as an independent primary lineage. The
    * recorded parent output remains a typed edge, while the child's primary
    * parent is the caller state before the bundle; replay can therefore mint
    * the same branch without a hidden scheduler record. */
-  fork(request: ToolRequest): Fork {
-    if (request.tool !== "call" || !this.#registers.head.equals(request.output)) throw new ProcessorFault("invalid_registers", "fork requires a current call request")
+  #fork(request: ToolRequest): Address {
+    if (request.tool !== "call") throw new ProcessorFault("invalid_registers", "fork requires a call request")
     const output = this.#block(request.output)
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "fork request is not an output Block")
     const context = this.#compile(this.#priorRegisters(output))
@@ -144,42 +278,61 @@ export class Processor {
       content: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }],
       call,
     }, prior, "processor", [output.address, ...this.#callReferences(call, decoded.addresses)]))
-    return {
-      frame,
-      processor: new Processor({ memory: this.#memory, model: this.#model, head: frame, observe: false, limits: this.#limits }),
-    }
+    return frame
+  }
+
+  /** A head sufficiently names one computation space; registers are its
+   * pure graph fold. */
+  #registersAt(head: Address): Registers {
+    return this.#derive(head)
+  }
+
+  #contextAt(head: Address): Context {
+    return this.#compile(this.#derive(head))
+  }
+
+  #haltedAt(head: Address): boolean {
+    return this.#halted(this.#derive(head))
   }
 
   /** JOIN reads the value returned through one fork frame. A terminal child
    * is itself a value; an ordinary return is the one typed value carried by
    * the frame's result pair. */
-  returned(frame: Address): Address | undefined {
-    const head = this.#block(this.#registers.head)
+  #returnedAt(headAddress: Address, frame: Address): Address | undefined {
+    const registers = this.#derive(headAddress)
+    const head = this.#block(registers.head)
     if (head.body.kind === "result" && head.body.call.equals(frame) && this.#successful(head.body.content)) {
       const values = this.#valuesOf(head)
       if (values.length !== 1) throw new ProcessorFault("invalid_registers", "a closed call must return exactly one value")
       return values[0]
     }
-    return this.#halted() ? head.address : undefined
+    return this.#halted(registers) ? head.address : undefined
   }
 
   /** One instruction cycle contains exactly one accepted model completion. */
-  async step(signal?: AbortSignal): Promise<StepResult> {
-    const standing = this.#settleRecordedOutput()
-    if (standing !== undefined) return { head: this.#registers.head, halted: false, requests: standing }
-    if (this.#halted()) return { head: this.#registers.head, halted: true }
+  async #stepAt(head: Address, options: StepOptions = {}): Promise<StepResult> {
+    const registers = this.#derive(head)
+    const standing = this.#dispatcher.settleRecordedOutput(registers)
+    if (standing !== undefined) {
+      return {
+        head: standing.registers.head,
+        halted: false,
+        ...(standing.requests === undefined ? {} : { requests: standing.requests }),
+      }
+    }
+    if (this.#halted(registers)) return { head: registers.head, halted: true }
 
-    const cycle = this.#registers
+    const cycle = registers
     const context = this.#compile(cycle)
     let completion: Completion
     try {
-      completion = await this.#infer(context, signal)
+      completion = await this.#infer(context, options.observe ?? true, options.signal)
     } catch (error) {
-      if (signal?.aborted === true) throw error
+      if (options.signal?.aborted === true || options.isCurrent?.() === false) throw new DOMException("cycle superseded", "AbortError")
       if (error instanceof ProcessorFault) throw error
       throw new ProcessorFault("infer_failed", "the model did not complete the cycle", { cause: error })
     }
-    if (signal?.aborted === true || !this.#registers.head.equals(cycle.head)) throw new DOMException("cycle superseded", "AbortError")
+    if (options.signal?.aborted === true || options.isCurrent?.() === false) throw new DOMException("cycle superseded", "AbortError")
     const addresses = Resolver.from(context.addresses)
     const recorded = this.#recordedCompletion(completion, addresses, cycle)
     const calls = new CompletionView(recorded).calls
@@ -195,16 +348,20 @@ export class Processor {
       for (const hash of this.#callReferences(call, addresses)) if (!references.includes(hash)) references.push(hash)
     }
     const output = this.#memory.append(BlockDraft.output(recorded, cycle, "model", references))
-    this.#registers = { ...cycle, head: output }
     if (recorded.stop !== "halt") return { head: output, halted: true }
-    const requests = this.#dispatch(this.#block(output), context)
-    return { head: this.#registers.head, halted: this.#halted(), ...(requests === undefined ? {} : { requests }) }
+    const dispatched = this.#dispatcher.dispatch(this.#block(output), context, { ...cycle, head: output })
+    return {
+      head: dispatched.registers.head,
+      halted: this.#halted(dispatched.registers),
+      ...(dispatched.requests === undefined ? {} : { requests: dispatched.requests }),
+    }
   }
 
-  join(requests: readonly ToolRequest[], answers: readonly Content[]): Address {
+  #joinAt(head: Address, requests: readonly ToolRequest[], answers: readonly Content[]): Address {
+    const registers = this.#derive(head)
     const first = requests[0]
     if (first === undefined || requests.length !== answers.length) throw new ProcessorFault("invalid_registers", "tool answers do not match the recorded bundle")
-    if (!this.#registers.head.equals(first.output) || requests.some((request) => !request.output.equals(first.output))) {
+    if (!registers.head.equals(first.output) || requests.some((request) => !request.output.equals(first.output))) {
       throw new ProcessorFault("invalid_registers", "tool answers do not match the current head")
     }
     const output = this.#block(first.output)
@@ -221,40 +378,26 @@ export class Processor {
       }
       bySlot.set(request.at, answers[at] as Content)
     }
-    return this.#completeCalls(output, decoded, bySlot)
+    return this.#dispatcher.completeCalls(output, decoded, bySlot).head
   }
 
-  async run(options: Readonly<{ maxSteps: number; signal?: AbortSignal }> = { maxSteps: 256 }): Promise<RunResult> {
-    if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
-    let steps = 0
-    while (!this.#halted() && steps < options.maxSteps) {
-      const result = await this.step(options.signal)
-      steps += 1
-      if (result.requests !== undefined) return { head: result.head, halted: false, steps, requests: result.requests }
-    }
-    if (!this.#halted()) this.exhaust(options.maxSteps)
-    return { head: this.#registers.head, halted: this.#halted(), steps }
-  }
-
-  exhaust(maxSteps: number): Address {
+  #exhaustAt(headAddress: Address, maxSteps: number): Address {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
-    if (this.#halted()) return this.#registers.head
+    const registers = this.#derive(headAddress)
+    if (this.#halted(registers)) return registers.head
     const draft = BlockDraft.output(
       { stop: "watchdog", content: [{ kind: "json", value: { error: "watchdog", maxSteps } }] },
-      this.#registers,
+      registers,
       "processor",
     )
-    const head = this.#memory.append(draft)
-    this.#registers = { ...this.#registers, head }
-    return head
+    return this.#memory.append(draft)
   }
 
-  trap(fault: ProcessorFault): Address {
-    if (this.#halted()) return this.#registers.head
+  #trapAt(headAddress: Address, fault: ProcessorFault): Address {
+    const registers = this.#derive(headAddress)
+    if (this.#halted(registers)) return registers.head
     const content: Content = [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }]
-    const head = this.#memory.append(BlockDraft.output({ stop: "trap", content }, this.#registers, "processor"))
-    this.#registers = { ...this.#registers, head }
-    return head
+    return this.#memory.append(BlockDraft.output({ stop: "trap", content }, registers, "processor"))
   }
 
   #compile(registers: Registers): Context {
@@ -266,101 +409,21 @@ export class Processor {
     }
   }
 
-  async #infer(context: Context, signal?: AbortSignal): Promise<Completion> {
-    if (signal === undefined) return this.#model.complete(context, undefined, this.#observe)
+  async #infer(context: Context, observe: boolean, signal?: AbortSignal): Promise<Completion> {
+    if (signal === undefined) return this.#model.complete(context, undefined, observe)
     if (signal.aborted) throw new DOMException("cycle superseded", "AbortError")
     let rejectAbort: ((reason: DOMException) => void) | undefined
     const interrupted = new Promise<never>((_resolve, reject) => { rejectAbort = reject })
     const abort = (): void => rejectAbort?.(new DOMException("cycle superseded", "AbortError"))
     signal.addEventListener("abort", abort, { once: true })
     try {
-      return await Promise.race([this.#model.complete(context, signal, this.#observe), interrupted])
+      return await Promise.race([this.#model.complete(context, signal, observe), interrupted])
     } finally {
       signal.removeEventListener("abort", abort)
     }
   }
 
-  #settleRecordedOutput(): readonly ToolRequest[] | undefined {
-    const block = this.#block(this.#registers.head)
-    if (block.body.kind !== "output" || this.#halted()) return undefined
-    const context = this.#compile(this.#priorRegisters(block))
-    let decoded: Decoded | undefined
-    try {
-      decoded = this.#decode(block.body.completion, context)
-    } catch {
-      decoded = undefined
-    }
-    if (decoded?.calls.length === 1 && decoded.calls[0]?.tool === "call" && this.#registers.frame?.equals(block.address) === true) return undefined
-    return this.#dispatch(block, context)
-  }
-
-  #dispatch(output: Block, context: Context): readonly ToolRequest[] | undefined {
-    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "dispatch requires an output Block")
-    let decoded: Decoded
-    try {
-      decoded = this.#decode(output.body.completion, context)
-    } catch (error) {
-      const fault = error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", "the completion is not an instruction", { cause: error })
-      this.#appendFault(output, 0, fault)
-      return undefined
-    }
-
-    if (decoded.calls.length === 0) {
-      if (this.#registers.frame !== undefined) this.#returnFromFrame(output.address)
-      return undefined
-    }
-    if (decoded.calls.length === 1 && decoded.calls[0]?.tool === "call") {
-      try {
-        const rejected = decoded.faults.get(0)
-        if (rejected !== undefined) throw rejected
-        this.#enter(output, decoded.calls[0], decoded.addresses)
-      } catch (error) {
-        this.#appendFault(output, 0, this.#fault(error))
-      }
-      return undefined
-    }
-    const external = decoded.calls.flatMap((call, at) => (this.#builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at)
-      ? []
-      : [{ output: output.address, at, tool: call.tool, args: call.args, addresses: context.addresses }])
-    if (external.length > 0) return external
-    this.#completeCalls(output, decoded, new Map())
-    return undefined
-  }
-
-  /** All calls observe one pre-turn context. Outside answers may arrive in
-   * any order; Blocks are committed by call slot, so timing cannot change
-   * the lineage. */
-  #completeCalls(output: Block, decoded: Decoded, external: ReadonlyMap<number, Content>): Address {
-    let lead = output.address
-    let registers = this.#priorRegisters(output)
-    for (const [at, call] of decoded.calls.entries()) {
-      try {
-        const rejected = decoded.faults.get(at)
-        if (rejected !== undefined) throw rejected
-        if (call.tool === "call") {
-          const content = external.get(at)
-          if (content === undefined) throw new ProcessorFault("invalid_registers", `call slot ${at} has no returned value`)
-          lead = this.#appendResult(output, at, lead, content)
-        } else if (this.#builtin(call.tool)) {
-          const outcome = this.#execute(output, call, decoded.addresses)
-          lead = this.#appendResult(output, at, lead, outcome.content, outcome.references)
-          if (outcome.base !== undefined) registers = { ...registers, base: outcome.base }
-        } else {
-          const content = external.get(at)
-          if (content === undefined) throw new ProcessorFault("invalid_registers", `tool slot ${at} has no answer`)
-          lead = this.#appendResult(output, at, lead, content)
-        }
-      } catch (error) {
-        const fault = this.#fault(error)
-        lead = this.#appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }])
-      }
-      registers = { ...registers, head: lead }
-    }
-    this.#registers = registers
-    return lead
-  }
-
-  #decode(completion: Completion, context: Context): Decoded {
+  #decode(completion: Completion, context: Context): DispatchDecoded {
     if (completion.call !== undefined && completion.calls !== undefined) throw new ProcessorFault("parse_failure", "completion has two call notations")
     if (completion.stop !== "halt") throw new ProcessorFault("parse_failure", `model stop ${completion.stop} is not an instruction boundary`)
     const calls = new CompletionView(completion).calls
@@ -415,7 +478,7 @@ export class Processor {
     }
   }
 
-  #execute(output: Block, call: Call, addresses: Resolver): Readonly<{ content: Content; base?: Address; references?: readonly Address[] }> {
+  #execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome {
     if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction Block")
     const args = call.args
     switch (call.tool) {
@@ -459,24 +522,24 @@ export class Processor {
     }
   }
 
-  #enter(output: Block, call: Call, addresses: Resolver): void {
+  #enter(output: Block, call: Call, addresses: Resolver): Registers {
     if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid call Block")
     this.#operand(addresses, call.args["system"])
     let base: Address
     if (call.args["base"] === "head") base = output.address
     else if (call.args["base"] === "base") base = output.body.base
     else base = this.#project(output.address, this.#operand(addresses, call.args["base"]))
-    this.#registers = { head: output.address, base, tag: output.body.tag, frame: output.address }
+    return { head: output.address, base, tag: output.body.tag, frame: output.address }
   }
 
-  #returnFromFrame(value: Address): void {
-    const frameHash = this.#registers.frame
-    if (frameHash === undefined) return
+  #returnFromFrame(registers: Registers, value: Address): Registers {
+    const frameHash = registers.frame
+    if (frameHash === undefined) return registers
     const frame = this.#block(frameHash)
     if (frame.body.kind !== "output") throw new ProcessorFault("invalid_registers", "frame is not an output Block")
     const content: Content = [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }]
     const head = this.#memory.append(BlockDraft.result(frame.address, frame.body.tag, content))
-    this.#registers = {
+    return {
       head,
       base: frame.body.base,
       tag: frame.body.tag,
@@ -489,11 +552,10 @@ export class Processor {
     return this.#memory.append(BlockDraft.result(output.address, output.body.tag, content, { at, lead }, references))
   }
 
-  #appendFault(output: Block, at: number, fault: ProcessorFault, lead = output.address): Address {
+  #appendFault(output: Block, at: number, fault: ProcessorFault, registers: Registers, lead = output.address): Registers {
     const content: Content = [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }]
     const head = this.#appendResult(output, at, lead, content)
-    this.#registers = { ...this.#registers, head }
-    return head
+    return { ...registers, head }
   }
 
   #derive(head: Address): Registers {
@@ -596,11 +658,11 @@ export class Processor {
     }
   }
 
-  #halted(): boolean {
-    const block = this.#block(this.#registers.head)
+  #halted(registers: Registers): boolean {
+    const block = this.#block(registers.head)
     if (block.body.kind !== "output") return false
     if (block.body.completion.stop !== "halt") return true
-    return new CompletionView(block.body.completion).calls.length === 0 && this.#registers.frame === undefined
+    return new CompletionView(block.body.completion).calls.length === 0 && registers.frame === undefined
   }
 
   #lineage(head: Address): Lineage {

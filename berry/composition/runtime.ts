@@ -108,11 +108,12 @@ export class Composition {
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
     const machine = new Machine({
+      machineId: root.identity,
       memory,
       model,
       modelName: this.modelName,
       tools: new Tools(tools),
-      root,
+      head: root,
       log: this.logger.channel("machine"),
       // The advertised window contains prompt and completion. Reserving the
       // configured completion cap leaves the compiler its lawful input side.
@@ -128,7 +129,6 @@ export class Composition {
       machine.start()
     }
     this.world = new World(machine, {
-      identity: root.identity,
       maxSteps: this.integer("BERRY_BUDGET", 256),
       sessions,
       log: this.logger.channel("world"),

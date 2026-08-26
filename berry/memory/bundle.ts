@@ -66,6 +66,7 @@ export class Bundle {
   readonly closure: Closure
 
   constructor(closure: Closure) {
+    if (closure.roots.length === 0) throw new Error("bundle requires a non-empty rooted closure")
     this.closure = closure
   }
 

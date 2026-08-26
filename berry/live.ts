@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto"
 import { ModelAssembler } from "./adapters/assemble.ts"
 import { FileSystem } from "./adapters/file-system.ts"
 import { Environment } from "./infra/env.ts"
-import { Machine, VolatileRoot } from "./machine.ts"
+import { VolatileHead } from "./adapters/volatile-head.ts"
+import { Machine } from "./machine.ts"
 import type { Content } from "./memory/block.ts"
 import { Memory } from "./memory/memory.ts"
 import { ModelCatalog } from "./model/catalog.ts"
@@ -37,15 +38,16 @@ class LiveRun {
       retryDelayMs: this.#integer("BERRY_MODEL_RETRY_MS", 1_000),
     }).model(this.#model)
     const machine = new Machine({
+      machineId: randomUUID(),
       memory,
       model,
       tools: new Tools([]),
-      root: new VolatileRoot(),
+      head: new VolatileHead(),
       limits: { contextWindow: inputWindow, outputWindow: entry.maxOutput, zipper: Math.min(inputWindow, entry.maxOutput) },
     })
     const bundle = new Seed(new FileSystem()).bundle(join(import.meta.dirname, "seed"))
     machine.start(bundle)
-    const world = new World(machine, { identity: randomUUID() })
+    const world = new World(machine, {})
     world.input([{ kind: "text", text: this.#prompt }])
     await world.run()
     for (const block of world.lineage()) console.log(`${block.address.value} ${block.body.kind} ${this.#text(block.content)}`)

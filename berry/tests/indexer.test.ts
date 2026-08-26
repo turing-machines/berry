@@ -8,7 +8,8 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import type { Embedder } from "../indexer/embed.ts"
 import { EmbedderFault, TeiEmbedder, TrigramEmbedder } from "../indexer/embed.ts"
 import { startSemanticIndex } from "../indexer/semantic.ts"
-import { Machine, VolatileRoot } from "../machine.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { Machine } from "../machine.ts"
 import { Memory } from "../memory/memory.ts"
 import { BerryServer } from "../server/server.ts"
 import type { WireMemoryEntry } from "../server/wire.ts"
@@ -150,9 +151,9 @@ test("TEI derives and remembers a schedulable batch after an explicit capacity r
 test("a staged semantic prefix survives interruption without claiming block coverage", { timeout: 10_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-index-prefix-"))
   const memory = Memory.volatile()
-  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "indexer-prefix", limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   machine.start()
-  const world = new World(machine, { identity: "indexer-prefix" })
+  const world = new World(machine, {})
   const server = new BerryServer({ world })
   await server.listen(0)
   const address = server.address()
@@ -206,9 +207,9 @@ test("a staged semantic prefix survives interruption without claiming block cove
 test("semantic recall is a resumable address projection over graph closure", { timeout: 10_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-index-"))
   const memory = Memory.volatile()
-  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "indexer-e2e", limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   machine.start()
-  const world = new World(machine, { identity: "indexer-e2e" })
+  const world = new World(machine, {})
   const server = new BerryServer({ world })
   await server.listen(0)
   const address = server.address()
@@ -289,9 +290,9 @@ test("recall refuses a sidecar that names another machine", async () => {
 test("a failed projection retries under its lifetime and catches up without another memory write", { timeout: 10_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-index-retry-"))
   const memory = Memory.volatile()
-  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "indexer-retry", limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   machine.start()
-  const world = new World(machine, { identity: "indexer-retry" })
+  const world = new World(machine, {})
   const head = world.input([{ kind: "text", text: "the semantic projector must recover without another graph transition" }])
   const server = new BerryServer({ world })
   await server.listen(0)
@@ -320,9 +321,9 @@ test("a failed projection retries under its lifetime and catches up without anot
 test("memory notices cannot bypass a failed projector's retry patience", { timeout: 10_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-index-patience-"))
   const memory = Memory.volatile()
-  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "indexer-patience", limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   machine.start()
-  const world = new World(machine, { identity: "indexer-patience" })
+  const world = new World(machine, {})
   const embedder = new RecoveringEmbedder()
   let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
   try {
@@ -350,9 +351,9 @@ test("memory notices cannot bypass a failed projector's retry patience", { timeo
 test("a permanent embedding refusal is a terminal, not an unquenchable retry", { timeout: 10_000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-index-terminal-"))
   const memory = Memory.volatile()
-  const machine = new Machine({ limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "indexer-terminal", limits: LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   machine.start()
-  const world = new World(machine, { identity: "indexer-terminal" })
+  const world = new World(machine, {})
   world.input([{ kind: "text", text: "this record is long enough to require one semantic embedding request" }])
   const server = new BerryServer({ world })
   await server.listen(0)

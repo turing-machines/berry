@@ -5,7 +5,8 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { FileSystem } from "../adapters/file-system.ts"
-import { Machine, VolatileRoot } from "../machine.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { Machine } from "../machine.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
 import { Tools } from "../world/tool.ts"
@@ -44,7 +45,7 @@ test("a transferred namespace Tree exposes system.md by a typed address", (t) =>
   const sourceMemory = Memory.volatile()
   const root = new FileSystem().capture(source, sourceMemory)
   const memory = Memory.volatile()
-  const machine = new Machine({ limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), root: new VolatileRoot() })
+  const machine = new Machine({ machineId: "directory", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   machine.start(Bundle.capture(sourceMemory, [root]))
   assert.match(machine.context().system.text, /system words/)
   assert.equal(memory.get(root)?.parents.length, 2)

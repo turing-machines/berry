@@ -1,0 +1,128 @@
+import type { Address } from "../memory/address.ts"
+import type { Block, Call, Completion, Content } from "../memory/block.ts"
+import type { Context, Registers } from "./compile.ts"
+import { ProcessorFault } from "./fault.ts"
+import type { Resolver } from "./resolver.ts"
+import type { ToolRequest } from "./processor.ts"
+
+export type DispatchDecoded = Readonly<{
+  calls: readonly Call[]
+  addresses: Resolver
+  faults: ReadonlyMap<number, ProcessorFault>
+}>
+
+export type InstructionOutcome = Readonly<{
+  content: Content
+  base?: Address
+  references?: readonly Address[]
+}>
+
+export type DispatchResult = Readonly<{
+  registers: Registers
+  requests?: readonly ToolRequest[]
+}>
+
+export type DispatcherOptions = Readonly<{
+  semantics: Readonly<{
+    appendFault(output: Block, at: number, fault: ProcessorFault, registers: Registers, lead?: Address): Registers
+    appendResult(output: Block, at: number, lead: Address, content: Content, references?: readonly Address[]): Address
+    block(address: Address): Block
+    builtin(tool: string): boolean
+    compile(registers: Registers): Context
+    decode(completion: Completion, context: Context): DispatchDecoded
+    enter(output: Block, call: Call, addresses: Resolver): Registers
+    execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome
+    halted(registers: Registers): boolean
+    priorRegisters(output: Block): Registers
+    returnFromFrame(registers: Registers, value: Address): Registers
+  }>
+}>
+
+/** Dispatch semantics: reduce one recorded bundle to a deterministic result
+ * spine. It owns no head and performs no model pass. */
+export class Dispatcher {
+  readonly #semantics: DispatcherOptions["semantics"]
+
+  constructor(options: DispatcherOptions) {
+    this.#semantics = options.semantics
+  }
+
+  settleRecordedOutput(registers: Registers): DispatchResult | undefined {
+    const block = this.#semantics.block(registers.head)
+    if (block.body.kind !== "output" || this.#semantics.halted(registers)) return undefined
+    const context = this.#semantics.compile(this.#semantics.priorRegisters(block))
+    let decoded: DispatchDecoded | undefined
+    try {
+      decoded = this.#semantics.decode(block.body.completion, context)
+    } catch {
+      decoded = undefined
+    }
+    if (decoded?.calls.length === 1 && decoded.calls[0]?.tool === "call" && registers.frame?.equals(block.address) === true) return undefined
+    return this.dispatch(block, context, registers)
+  }
+
+  dispatch(output: Block, context: Context, registers: Registers): DispatchResult {
+    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "dispatch requires an output Block")
+    let decoded: DispatchDecoded
+    try {
+      decoded = this.#semantics.decode(output.body.completion, context)
+    } catch (error) {
+      const fault = error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", "the completion is not an instruction", { cause: error })
+      return { registers: this.#semantics.appendFault(output, 0, fault, registers) }
+    }
+
+    if (decoded.calls.length === 0) {
+      return { registers: registers.frame === undefined ? registers : this.#semantics.returnFromFrame(registers, output.address) }
+    }
+    if (decoded.calls.length === 1 && decoded.calls[0]?.tool === "call") {
+      try {
+        const rejected = decoded.faults.get(0)
+        if (rejected !== undefined) throw rejected
+        return { registers: this.#semantics.enter(output, decoded.calls[0], decoded.addresses) }
+      } catch (error) {
+        const fault = error instanceof ProcessorFault
+          ? error
+          : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
+        return { registers: this.#semantics.appendFault(output, 0, fault, registers) }
+      }
+    }
+    const external = decoded.calls.flatMap((call, at) => (this.#semantics.builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at)
+      ? []
+      : [{ output: output.address, at, tool: call.tool, args: call.args, addresses: context.addresses }])
+    if (external.length > 0) return { registers, requests: external }
+    return { registers: this.completeCalls(output, decoded, new Map()) }
+  }
+
+  /** All slots observe one pre-turn context. Completion timing is erased by
+   * the recorded slot order before the successor head is returned. */
+  completeCalls(output: Block, decoded: DispatchDecoded, external: ReadonlyMap<number, Content>): Registers {
+    let lead = output.address
+    let registers = this.#semantics.priorRegisters(output)
+    for (const [at, call] of decoded.calls.entries()) {
+      try {
+        const rejected = decoded.faults.get(at)
+        if (rejected !== undefined) throw rejected
+        if (call.tool === "call") {
+          const content = external.get(at)
+          if (content === undefined) throw new ProcessorFault("invalid_registers", `call slot ${at} has no returned value`)
+          lead = this.#semantics.appendResult(output, at, lead, content)
+        } else if (this.#semantics.builtin(call.tool)) {
+          const outcome = this.#semantics.execute(output, call, decoded.addresses)
+          lead = this.#semantics.appendResult(output, at, lead, outcome.content, outcome.references)
+          if (outcome.base !== undefined) registers = { ...registers, base: outcome.base }
+        } else {
+          const content = external.get(at)
+          if (content === undefined) throw new ProcessorFault("invalid_registers", `tool slot ${at} has no answer`)
+          lead = this.#semantics.appendResult(output, at, lead, content)
+        }
+      } catch (error) {
+        const fault = error instanceof ProcessorFault
+          ? error
+          : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
+        lead = this.#semantics.appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }])
+      }
+      registers = { ...registers, head: lead }
+    }
+    return registers
+  }
+}
