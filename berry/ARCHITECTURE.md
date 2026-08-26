@@ -286,8 +286,11 @@ The four language instructions are `load`, `store`, `set_base`, and
 Firmware projects one generative grammar for `store`: `blocks` is a non-empty
 draft vector and every draft's `content` is a Part vector. Processor's operand
 boundary is a merciful superset: it also accepts either singleton after a
-model collapses cardinality, then normalizes both to vectors before the output
-is committed. Only the projected vector spelling enters durable identity. The
+model collapses cardinality, or Parts flattened immediately after their owning
+draft, then normalizes both singletons to vectors and restores those Parts to
+the preceding content vector before the output is committed. Adjacency is the
+only recoverable ownership proof; a Part before the first draft is refused.
+Only the projected vector spelling enters durable identity. The
 tolerant parser grammar is never expanded into the model schema: projection
 has one nesting, while recovery remains possible. A block part contains either
 a visible address designation or the integer position of an earlier draft. A

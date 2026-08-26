@@ -752,11 +752,26 @@ export class Processor {
           const source = args["blocks"]
           const blocks = Array.isArray(source) ? source : this.#json.isRecord(source) ? [source] : undefined
           if (blocks === undefined) break
-          args["blocks"] = blocks.map((block, at): Json => {
-            if (!this.#json.isRecord(block)) return block
+          const drafts: Json[] = []
+          for (const block of blocks) {
+            const prior = drafts[drafts.length - 1]
+            if (this.#json.isRecord(block) && Object.hasOwn(block, "kind") && this.#json.isRecord(prior) && Array.isArray(prior["content"])) {
+              drafts[drafts.length - 1] = { ...prior, content: [...prior["content"], block] }
+              continue
+            }
+            if (!this.#json.isRecord(block)) {
+              drafts.push(block)
+              continue
+            }
             const sourceContent = block["content"]
             const content = Array.isArray(sourceContent) ? sourceContent : this.#json.isRecord(sourceContent) ? [sourceContent] : undefined
-            if (content === undefined) return block
+            drafts.push(content === undefined ? block : { ...block, content })
+          }
+          args["blocks"] = drafts.map((block, at): Json => {
+            if (!this.#json.isRecord(block)) return block
+            const sourceContent = block["content"]
+            if (!Array.isArray(sourceContent)) return block
+            const content = sourceContent
             const recorded = content.map((part): Json => {
               if (!this.#json.isRecord(part) || part["kind"] !== "block") return part
               const operand = part["block"]
@@ -815,7 +830,10 @@ export class Processor {
     if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "store blocks must be a non-empty array")
     return value.map((held, at): StoredBlock => {
       if (!this.#json.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
-        throw new ProcessorFault("parse_failure", "each store draft must be exactly { content: [...] }")
+        const message = at === 0 && this.#json.isRecord(held) && Object.hasOwn(held, "kind")
+          ? "store blocks[0] is a content part without a preceding draft; put it inside one draft's content"
+          : `store blocks[${at}] must be exactly { content: [...] }`
+        throw new ProcessorFault("parse_failure", message)
       }
       const content = held["content"].map((part): StoredPart => {
         if (!this.#json.isRecord(part) || typeof part["kind"] !== "string") {

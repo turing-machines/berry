@@ -447,12 +447,12 @@ test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing
   assert.match(JSON.stringify(itemFault), /content\/item wrappers are not parts/)
 })
 
-test("STORE refuses block parts flattened beside drafts instead of guessing their owner", async () => {
-  const { memory, input } = boot()
+test("STORE restores one trailing Part to its adjacent draft before committing the instruction", async () => {
+  const { memory, input, genesis } = boot()
   const model = new TableModel(() => instruction("store", {
     blocks: [
       { content: [{ kind: "text", text: "item" }] },
-      { kind: "block", block: "0" },
+      { kind: "block", block: "tag" },
     ],
   }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
@@ -460,8 +460,27 @@ test("STORE refuses block parts flattened beside drafts instead of guessing thei
   await processor.step()
 
   const result = memory.get(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
+  assert.ok(value?.kind === "block")
+  assert.deepEqual(memory.get(value.block)?.content, [{ kind: "text", text: "item" }, { kind: "block", block: genesis }])
+  const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
+  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  assert.deepEqual(args, { blocks: [{ content: [{ kind: "text", text: "item" }, { kind: "block", block: Resolver.from(model.seen[0]?.addresses ?? new Map()).addressOf(genesis) }] }] })
+})
+
+test("STORE identifies an ownerless leading Part before resolving its operand", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("store", {
+    blocks: [{ kind: "block", block: "#aaaaaaaaaaaa" }],
+  }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /exactly \{ content: \[\.\.\.\] \}/)
+  assert.match(JSON.stringify(fault), /blocks\[0\] is a content part without a preceding draft/)
 })
 
 test("STORE takes roots after content-addressed drafts collapse", async () => {
