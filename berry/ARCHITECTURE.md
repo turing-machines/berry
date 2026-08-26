@@ -429,20 +429,32 @@ without exit is `lost`, never fabricated success.
 
 The bounded `computer` Tool and the persistent `spawn`, `stdin`, `stop`, and
 `processes` Tools are projections of that one session algebra. A spawn does not
-publish output until its acknowledgement is committed. Afterwards each process
+publish output until its acknowledgement is committed. The caller may instead
+request an event class under a finite wall; the observed prefix through its
+first occurrence is consumed from the stream and carried by the spawn result,
+without assigning it a readiness meaning. Afterwards each remaining process
 event enters World as the ordinary `input` Block the compiler and glass already
-render, distinguished only by `process` provenance. Per-session order is
+render, distinguished only by `process` provenance. Thus one physical event has one computational
+receipt and cannot race its own spawn acknowledgement. Per-session order is
 observed order. Small frames are inline; a large or binary frame is one typed
 `process` Payload. Stopping reaches the whole external process group and has a
-finite TERM/KILL wall. Graceful machine shutdown records `suspended`; a later
-start may recreate only a session whose committed launch and suspension both
-stand. A bounded call closes stdin and waits for exit under a finite wall; it
-never claims persistence.
+finite TERM/KILL wall. One physical terminal has one computational receipt: a
+natural terminal enters as a process event, while a terminal caused by the
+`stop` Tool is consumed by its committed result. The Tool holds that terminal
+until settlement; abandonment releases the process event so an effect never
+loses its durable observation. Physical terminal state settles even if a
+downstream event observer refuses; observation failure cannot strand or revive
+the session. Graceful machine shutdown records `suspended`;
+a later start may recreate only a session whose committed launch and
+suspension both stand. A bounded call closes stdin and waits for exit under a
+finite wall; it never claims persistence.
 
 Framing is explicit at the bounded Tool boundary. With `framing: "files"`,
 only a strict newline object `{ path, mediaType, base64 }` becomes a typed
 Payload; every malformed or undeclared line remains ordinary stdout. The
-projection never sniffs a media type and never gives protocol syntax authority
+caller may alternatively declare all stdout bytes as one Payload media type;
+the two declarations are exclusive. The projection never sniffs a media type,
+never treats a text path as a file, and never gives protocol syntax authority
 without the caller's declaration.
 
 Composition attaches a `Computer`; its current `HostComputer` selection has a

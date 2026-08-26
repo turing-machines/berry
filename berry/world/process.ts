@@ -11,7 +11,13 @@ export type SessionLaunch =
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 export type SessionTerminal = "exit" | "lost" | "suspended"
+export type SessionWait = "event" | "stdout" | "stderr" | "exit"
 export type LiveSession = Readonly<{ process: string; launch: Json }>
+export type PreparedStop = Readonly<{
+  terminal: SessionTerminal | "gone"
+  commit(): void
+  abandon(): void
+}>
 
 export type ComputerSessionsOptions = Readonly<{
   computer: Computer
@@ -33,6 +39,7 @@ type SessionState = Readonly<{
   session: ProcessSession
   launch: SessionLaunch
   pending: Delivery[]
+  waiters: Set<() => void>
 }> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number }
 
 class ProcessSession {
@@ -43,6 +50,8 @@ class ProcessSession {
   #stdinClosed = false
   #terminalSeen = false
   #suspending = false
+  #deferTerminal = false
+  #deferredTerminal: Delivery | undefined
 
   constructor(process: ComputerProcess, deliver: (delivery: Delivery) => Promise<void>) {
     this.#process = process
@@ -55,26 +64,19 @@ class ProcessSession {
       for await (const event of this.#process.events()) {
         if (this.#terminalSeen) return
         if (event.kind === "exit") {
-          this.#terminalSeen = true
           if (this.#suspending) {
-            await this.#deliver({ kind: "suspended" })
-            this.#resolveTerminal?.("suspended")
+            await this.#finish({ kind: "suspended" }, "suspended")
           } else {
-            await this.#deliver(event)
-            this.#resolveTerminal?.("exit")
+            await this.#finish(event, "exit")
           }
           return
         }
         await this.#deliver(event)
       }
-      this.#terminalSeen = true
-      await this.#deliver({ kind: "lost" })
-      this.#resolveTerminal?.("lost")
+      await this.#finish({ kind: "lost" }, "lost")
     } catch {
       if (this.#terminalSeen) return
-      this.#terminalSeen = true
-      await this.#deliver({ kind: "lost" }).catch(() => undefined)
-      this.#resolveTerminal?.("lost")
+      await this.#finish({ kind: "lost" }, "lost").catch(() => undefined)
     }
   }
 
@@ -89,17 +91,16 @@ class ProcessSession {
     await this.#process.close().catch(() => undefined)
   }
 
-  async stop(graceMs: number, suspending = false): Promise<SessionTerminal> {
-    this.#suspending = suspending
+  async stop(graceMs: number, options: Readonly<{ suspending?: boolean; deferTerminal?: boolean }> = {}): Promise<SessionTerminal> {
+    this.#suspending = options.suspending ?? false
+    this.#deferTerminal = options.deferTerminal ?? false
     await this.close()
     if (!await this.terminalWithin(graceMs)) {
       await this.#process.stop()
       if (!await this.terminalWithin(graceMs)) {
         await this.#process.stop()
         if (!await this.terminalWithin(graceMs)) {
-          this.#terminalSeen = true
-          await this.#deliver({ kind: "lost" }).catch(() => undefined)
-          this.#resolveTerminal?.("lost")
+          await this.#finish({ kind: "lost" }, "lost").catch(() => undefined)
         }
       }
     }
@@ -110,6 +111,18 @@ class ProcessSession {
     return this.#terminal
   }
 
+  releaseTerminal(): void {
+    this.#deferTerminal = false
+    const delivery = this.#deferredTerminal
+    this.#deferredTerminal = undefined
+    if (delivery !== undefined) void this.#deliver(delivery).catch(() => undefined)
+  }
+
+  consumeTerminal(): void {
+    this.#deferTerminal = false
+    this.#deferredTerminal = undefined
+  }
+
   terminalWithin(ms: number): Promise<boolean> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(false), ms)
@@ -118,6 +131,17 @@ class ProcessSession {
         resolve(true)
       })
     })
+  }
+
+  async #finish(delivery: Delivery, terminal: SessionTerminal): Promise<void> {
+    if (this.#terminalSeen) return
+    this.#terminalSeen = true
+    try {
+      if (this.#deferTerminal) this.#deferredTerminal = delivery
+      else await this.#deliver(delivery)
+    } finally {
+      this.#resolveTerminal?.(terminal)
+    }
   }
 }
 
@@ -185,13 +209,14 @@ export class ComputerSessions {
     const pending: Delivery[] = []
     let state!: SessionState
     const session = new ProcessSession(external, async (delivery) => this.#receive(process, state, delivery))
-    state = { session, launch, pending, announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence }
+    state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence }
     this.#sessions.set(process, state)
     this.#known.add(process)
     if (restored) this.#enqueue(process, state, { kind: "revived" })
     void session.drive().finally(() => {
       state.ended = true
-      if (state.announced) void state.chain.finally(() => this.#sessions.delete(process))
+      this.#wake(state)
+      if (state.announced) this.#retire(process, state)
     })
     const exited = this.#launchWindow > 0 && await session.terminalWithin(this.#launchWindow)
     return exited ? "exited" : "running"
@@ -202,7 +227,7 @@ export class ComputerSessions {
     if (state.announced) return
     state.announced = true
     for (const delivery of state.pending.splice(0)) this.#enqueue(process, state, delivery)
-    if (state.ended) void state.chain.finally(() => this.#sessions.delete(process))
+    if (state.ended) this.#retire(process, state)
   }
 
   async abandon(process: string): Promise<void> {
@@ -213,6 +238,25 @@ export class ComputerSessions {
     this.#sessions.delete(process)
   }
 
+  /** An explicitly awaited observation is carried by the spawn receipt
+   * instead of racing that receipt as a second World input (§10). */
+  async waitForEvent(process: string, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<Content> {
+    const state = this.#required(process, false)
+    if (state.announced) throw new Error("only an uncommitted spawn can await its first event")
+    const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
+    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("spawn timeout must be a positive integer")
+    const accepts = (delivery: Delivery): boolean => waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
+    const verdict = await this.#waitForPending(state, accepts, timeout, signal)
+    if (verdict === "aborted") throw new DOMException("spawn interrupted", "AbortError")
+    const awaited = waitFor === "event" ? "event" : `${waitFor} event`
+    if (verdict === "timeout") throw new Error(`spawn produced no ${awaited} within ${timeout}ms`)
+    const through = state.pending.findIndex(accepts)
+    if (through < 0) throw new Error("process ended without the requested observable event")
+    const observed = state.pending[through]
+    if (waitFor !== "event" && observed?.kind !== waitFor) throw new Error(`process terminated before its first ${awaited}`)
+    return state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state.sequence++, delivery))
+  }
+
   async write(process: string, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
     return this.#required(process).session.write(bytes, signal)
   }
@@ -221,15 +265,28 @@ export class ComputerSessions {
     await this.#required(process).session.close()
   }
 
-  async stop(process: string): Promise<SessionTerminal | "gone"> {
+  async prepareStop(process: string): Promise<PreparedStop> {
     const state = this.#sessions.get(process)
     if (state === undefined || !state.announced) {
-      if (this.#known.has(process)) return "gone"
+      if (this.#known.has(process)) return { terminal: "gone", commit: () => undefined, abandon: () => undefined }
       throw new Error(`no process named ${process}; live processes: ${[...this.#sessions.keys()].join(", ") || "none"}`)
     }
-    const terminal = await state.session.stop(this.#grace)
+    const terminal = await state.session.stop(this.#grace, { deferTerminal: true })
     if (terminal === "lost") this.#sessions.delete(process)
-    return terminal
+    let settled = false
+    return {
+      terminal,
+      commit: () => {
+        if (settled) return
+        settled = true
+        state.session.consumeTerminal()
+      },
+      abandon: () => {
+        if (settled) return
+        settled = true
+        state.session.releaseTerminal()
+      },
+    }
   }
 
   live(): readonly LiveSession[] {
@@ -244,7 +301,7 @@ export class ComputerSessions {
   async shutdown(): Promise<void> {
     if (this.#closing) return
     this.#closing = true
-    await Promise.all([...this.#sessions.values()].map((state) => state.session.stop(this.#grace, true).catch(() => "lost")))
+    await Promise.all([...this.#sessions.values()].map((state) => state.session.stop(this.#grace, { suspending: true }).catch(() => "lost")))
     await Promise.all([...this.#sessions.values()].map((state) => state.chain.catch(() => undefined)))
     this.#lifetime.abort()
   }
@@ -329,6 +386,7 @@ export class ComputerSessions {
   async #receive(process: string, state: SessionState, delivery: Delivery): Promise<void> {
     if (!state.announced) {
       state.pending.push(delivery)
+      this.#wake(state)
       return
     }
     this.#enqueue(process, state, delivery)
@@ -339,6 +397,45 @@ export class ComputerSessions {
     state.chain = state.chain.then(() => {
       const notice = this.#notice(process, state.sequence++, delivery)
       this.#deliver?.({ content: notice, wake: !this.#closing && !state.quiet })
+    })
+  }
+
+  #retire(process: string, state: SessionState): void {
+    void state.chain.then(
+      () => this.#sessions.delete(process),
+      () => this.#sessions.delete(process),
+    )
+  }
+
+  #wake(state: SessionState): void {
+    const waiters = [...state.waiters]
+    state.waiters.clear()
+    for (const wake of waiters) wake()
+  }
+
+  #waitForPending(state: SessionState, accepts: (delivery: Delivery) => boolean, timeout: number, signal?: AbortSignal): Promise<"event" | "timeout" | "aborted"> {
+    if (state.pending.some(accepts)) return Promise.resolve("event")
+    if (signal?.aborted === true) return Promise.resolve("aborted")
+    return new Promise((resolve) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = (value: "event" | "timeout" | "aborted"): void => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        state.waiters.delete(changed)
+        signal?.removeEventListener("abort", abort)
+        resolve(value)
+      }
+      const changed = (): void => {
+        if (state.pending.some(accepts)) finish("event")
+        else state.waiters.add(changed)
+      }
+      const abort = (): void => finish("aborted")
+      timer = setTimeout(() => finish("timeout"), timeout)
+      state.waiters.add(changed)
+      signal?.addEventListener("abort", abort, { once: true })
+      if (state.pending.some(accepts)) changed()
     })
   }
 

@@ -9,7 +9,7 @@ import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
-import { ComputerTool } from "../world/computer.ts"
+import { ComputerTool, SpawnTool, StopTool } from "../world/computer.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 import { ComputerSessions } from "../world/process.ts"
 import type { SessionNotice } from "../world/process.ts"
@@ -104,8 +104,134 @@ test("a persistent session publishes nothing before its spawn acknowledgement an
   }), ["stdout", "stderr", "exit"])
   assert.equal(notices.every((notice) => notice.wake), true)
   await until(() => sessions.live().length === 0)
-  assert.equal(await sessions.stop(process), "gone")
-  await assert.rejects(sessions.stop("process:unknown:0"), /no process named/)
+  const gone = await sessions.prepareStop(process)
+  assert.equal(gone.terminal, "gone")
+  gone.commit()
+  await assert.rejects(sessions.prepareStop("process:unknown:0"), /no process named/)
+  await sessions.shutdown()
+})
+
+test("spawn carries the observed prefix through a selected event without competing process inputs", async () => {
+  const computer = new FakeComputer()
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const output = Address.parse(`sha256:${"d".repeat(64)}`)
+  const invocation = { output, at: 3, tool: "spawn", args: {}, addresses: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+
+  const pending = tool.invoke({ command: "fixture", waitFor: "stdout", timeoutMs: 100 }, undefined, invocation)
+  await until(() => computer.processes.length === 1)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode("boot\n") })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("ready\n") })
+  const content = await pending
+  assert.deepEqual(content[1], { kind: "json", value: { process: sessions.name(output, 3), sequence: 0, event: "stderr", bytes: 5 } })
+  assert.deepEqual(content[2], { kind: "text", text: "boot\n" })
+  assert.deepEqual(content[3], { kind: "json", value: { process: sessions.name(output, 3), sequence: 1, event: "stdout", bytes: 6 } })
+  assert.deepEqual(content[4], { kind: "text", text: "ready\n" })
+  assert.equal(notices.length, 0)
+
+  tool.committed(invocation)
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode("later\n") })
+  await until(() => notices.length === 1)
+  assert.deepEqual(notices[0]?.content[0], { kind: "json", value: { process: sessions.name(output, 3), sequence: 2, event: "stderr", bytes: 6 } })
+  await sessions.shutdown()
+})
+
+test("an awaited spawn event has a finite wall and abandons the uncommitted process", async () => {
+  const computer = new FakeComputer()
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
+  sessions.connect(() => undefined)
+  const output = Address.parse(`sha256:${"e".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, addresses: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+
+  await assert.rejects(tool.invoke({ command: "silent", waitFor: "event", timeoutMs: 2 }, undefined, invocation), /produced no event/)
+  assert.equal(sessions.live().length, 0)
+  await sessions.shutdown()
+})
+
+test("a process terminal before the selected spawn event is a bounded failure", async () => {
+  const computer = new FakeComputer()
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
+  sessions.connect(() => undefined)
+  const output = Address.parse(`sha256:${"f".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, addresses: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+
+  const pending = tool.invoke({ command: "finite", waitFor: "stdout", timeoutMs: 100 }, undefined, invocation)
+  await until(() => computer.processes.length === 1)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "exit", code: 1, signal: null })
+  await assert.rejects(pending, /terminated before its first stdout event/)
+  assert.equal(sessions.live().length, 0)
+  await sessions.shutdown()
+})
+
+test("a failed process-event observer cannot hide the physical terminal", async () => {
+  const computer = new FakeComputer()
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
+  sessions.connect(() => { throw new Error("observer failed") })
+  const output = Address.parse(`sha256:${"9".repeat(64)}`)
+  const processName = sessions.name(output, 0)
+  await sessions.open(processName, { kind: "command", command: "fixture" })
+  sessions.commit(processName)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "exit", code: 0, signal: null })
+
+  await Promise.race([
+    sessions.shutdown(),
+    wait(100).then(() => { throw new Error("shutdown did not observe the terminal") }),
+  ])
+})
+
+test("a committed stop result consumes its terminal process event", async () => {
+  const computer = new FakeComputer()
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const output = Address.parse(`sha256:${"b".repeat(64)}`)
+  const process = sessions.name(output, 0)
+  await sessions.open(process, { kind: "command", command: "fixture" })
+  sessions.commit(process)
+
+  const invocation = { output, at: 1, tool: "stop", args: { process }, addresses: new Map<string, Address>() }
+  const tool = new StopTool(sessions)
+  const content = await tool.invoke({ process }, undefined, invocation)
+  assert.deepEqual(content, [{ kind: "json", value: { ok: true, process, terminal: "exit" } }])
+  assert.equal(notices.length, 0)
+
+  tool.committed(invocation)
+  await wait(0)
+  assert.equal(notices.length, 0)
+  await sessions.shutdown()
+})
+
+test("an interrupted stop releases its prepared terminal event", async () => {
+  const computer = new FakeComputer()
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const output = Address.parse(`sha256:${"c".repeat(64)}`)
+  const process = sessions.name(output, 0)
+  await sessions.open(process, { kind: "command", command: "fixture" })
+  sessions.commit(process)
+  const invocation = { output, at: 1, tool: "stop", args: { process }, addresses: new Map<string, Address>() }
+  const tool = new StopTool(sessions)
+  const controller = new AbortController()
+
+  const stopping = tool.invoke({ process }, controller.signal, invocation)
+  controller.abort()
+  await assert.rejects(stopping, { name: "AbortError" })
+  await until(() => notices.length === 1)
+  assert.deepEqual(notices[0]?.content[0], { kind: "json", value: { process, sequence: 0, event: "exit", code: null, signal: "SIGTERM" } })
   await sessions.shutdown()
 })
 
@@ -189,5 +315,27 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
   assert.ok(fileIndex?.kind === "json")
   assert.ok(payloadPart?.kind === "block")
   assert.deepEqual(Payload.open(memory, payloadPart.block).bytes(), new Uint8Array([1, 2, 3]))
-  assert.equal(await sessions.stop(sessionName), "exit")
+  const stopped = await sessions.prepareStop(sessionName)
+  assert.equal(stopped.terminal, "exit")
+  stopped.commit()
+})
+
+test("bounded stdout becomes one caller-declared typed payload without media sniffing", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-media-"))
+  t.after(() => rmSync(workspace, { recursive: true, force: true }))
+  const memory = Memory.volatile()
+  const computer = new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 50 })
+  const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 50 })
+  t.after(() => sessions.shutdown())
+  sessions.connect(() => undefined)
+  const tool = new ComputerTool({ sessions, memory })
+  const command = `${JSON.stringify(process.execPath)} -e 'process.stdout.write(Buffer.from([1,2,3]))'`
+  const content = await tool.invoke({ command, stdoutMediaType: "image/png" })
+  const payloadPart = content.find((part) => part.kind === "block")
+
+  assert.ok(payloadPart?.kind === "block")
+  const payload = Payload.open(memory, payloadPart.block)
+  assert.equal(payload.mediaType, "image/png")
+  assert.deepEqual(payload.bytes(), new Uint8Array([1, 2, 3]))
+  await assert.rejects(tool.invoke({ command, framing: "files", stdoutMediaType: "image/png" }), /exclusive/)
 })

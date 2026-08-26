@@ -1,4 +1,4 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native"
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
@@ -8,6 +8,28 @@ import { Gallery, entriesOf } from "./attachments.tsx"
 import type { FeedItem } from "./feed.ts"
 import { shortName } from "./feed.ts"
 import { color, font } from "./theme.ts"
+
+/** Native Text wraps at its measured edge; the web also needs permission to
+ * break opaque protocol words that have no lexical boundary. The spelling is
+ * untouched — this is only the browser's line-breaking rule. */
+const breakableText: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "break-word" }> = Platform.OS === "web"
+  ? { overflowWrap: "anywhere", wordBreak: "break-word" }
+  : {}
+
+type FlowGroup = Readonly<{ kind: "flow"; parts: AddressPiece[] }> | Readonly<{ kind: "media"; refs: MediaRef[] }>
+
+const groupsOf = (segments: Extract<FeedItem, { kind: "bubble" | "process" }>["segments"]): FlowGroup[] => {
+  const groups: FlowGroup[] = []
+  for (const segment of segments) {
+    const last = groups[groups.length - 1]
+    if (segment.kind === "media") {
+      if (last !== undefined && last.kind === "media") last.refs.push(segment)
+      else groups.push({ kind: "media", refs: [segment] })
+    } else if (last !== undefined && last.kind === "flow") last.parts.push(segment)
+    else groups.push({ kind: "flow", parts: [segment] })
+  }
+  return groups
+}
 
 /** One row of the feed: a bubble (its media IN the flow, the markdown
  * law), a folded tool card, or a chip. The user bubble wears the
@@ -72,6 +94,25 @@ export const FeedRow = ({
       </View>
     )
   }
+  if (item.kind === "process") {
+    return (
+      <View style={[styles.stackProcess, item.pending === true && styles.pending]}>
+        {groupsOf(item.segments).map((group, at) => {
+          if (group.kind === "flow") {
+            return (
+              <View key={at} style={styles.processEvent}>
+                <Text style={[styles.processText, breakableText]}>
+                  <Pieces pieces={group.parts} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
+                </Text>
+              </View>
+            )
+          }
+          const entries = entriesOf(group.refs, descriptors, blob)
+          return <Gallery key={at} entries={entries} onOpen={(index) => onOpen(entries, index)} />
+        })}
+      </View>
+    )
+  }
   // THE DOCUMENT GRAMMAR, the legacy's: the assistant's words ARE the
   // document — flat on the feed's ground, the full column's width, no
   // bubble chrome (a bubble once framed every answer and the feed's
@@ -98,7 +139,7 @@ export const FeedRow = ({
         {entries.length > 0 && <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />}
         {words.map((part, at) => (
           <View key={at} style={styles.bubbleUser}>
-            <Text style={styles.bubbleUserText}>{part.text}</Text>
+            <Text style={[styles.bubbleUserText, breakableText]}>{part.text}</Text>
           </View>
         ))}
         {entries.length === 0 && words.length === 0 && (
@@ -115,22 +156,14 @@ export const FeedRow = ({
     )
   }
   // One flow group preserves the position of text and addresses.
-  const groups: (Readonly<{ kind: "flow"; parts: AddressPiece[] }> | Readonly<{ kind: "media"; refs: MediaRef[] }>)[] = []
-  for (const segment of item.segments) {
-    const last = groups[groups.length - 1]
-    if (segment.kind === "media") {
-      if (last !== undefined && last.kind === "media") last.refs.push(segment)
-      else groups.push({ kind: "media", refs: [segment] })
-    } else if (last !== undefined && last.kind === "flow") last.parts.push(segment)
-    else groups.push({ kind: "flow", parts: [segment] })
-  }
+  const groups = groupsOf(item.segments)
   return (
     <View style={[styles.stackAssistant, item.pending === true && styles.pending]}>
       {item.warn === undefined ? null : <Text style={styles.warn}>{item.warn}</Text>}
       {groups.map((group, at) => {
         if (group.kind === "flow") {
           return (
-            <Text key={at} style={styles.assistantText}>
+            <Text key={at} style={[styles.assistantText, breakableText]}>
               <Pieces pieces={group.parts} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
             </Text>
           )
@@ -144,22 +177,35 @@ export const FeedRow = ({
 
 const styles = StyleSheet.create({
   // the legacy's stacks, measure for measure
-  stackUser: { maxWidth: "86%", gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
+  stackUser: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
   fromCaption: { fontFamily: font.mono, fontSize: 11, color: color.inkMuted, marginRight: 4 },
   timeCaption: { fontSize: 10, color: color.inkMuted, marginRight: 6, marginTop: -2 },
   dividerRow: { alignItems: "center", marginVertical: 4 },
   divider: { fontSize: 14, letterSpacing: 2, color: color.inkMuted },
   stackAssistant: { alignSelf: "stretch", gap: 6 },
+  stackProcess: { maxWidth: "100%", minWidth: 0, alignSelf: "stretch", gap: 6 },
   pending: { opacity: 0.6 },
   bubbleUser: {
+    maxWidth: "100%",
+    minWidth: 0,
+    flexShrink: 1,
     borderRadius: 16,
     borderBottomRightRadius: 4,
     paddingHorizontal: 14,
     paddingVertical: 10,
     backgroundColor: color.accentGround,
   },
-  bubbleUserText: { color: color.accentGroundInk, fontSize: 15, lineHeight: 21 },
-  assistantText: { color: color.ink, fontSize: 15, lineHeight: 21 },
+  bubbleUserText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.accentGroundInk, fontSize: 15, lineHeight: 21 },
+  assistantText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.ink, fontSize: 15, lineHeight: 21 },
+  processEvent: {
+    maxWidth: "100%",
+    minWidth: 0,
+    borderLeftWidth: 2,
+    borderLeftColor: color.border,
+    paddingLeft: 10,
+    paddingVertical: 4,
+  },
+  processText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.inkMuted, fontFamily: font.mono, fontSize: 11, lineHeight: 16 },
   warn: { color: color.warn, fontSize: 11 },
   card: {
     borderWidth: 1,

@@ -12,12 +12,18 @@ gateway's workspace-local socket.
 
 1. Establish the exact server launch command and intended operation from the
    task or from files in the workspace. Do not invent a package, executable,
-   capability, or tool name.
+   capability, or tool name. Resolve a mutable package selector once, then use
+   that exact version for installation and every restorable launch; never make
+   a continuing session depend on a moving `latest` selector. If a runtime
+   component is missing, use the documented installer belonging to that exact
+   server package and version, not a similarly named sibling package.
 2. Start exactly one gateway with
    `spawn { program: "mcp-gateway", args: ["--socket",
-   ".mcp/<name>.sock", "--", "<server-command>", ...] }`. Read its later
-   `ready` stdout event before claiming protocol readiness. Keep the returned
-   process name; `stop` ends the gateway and its server child together.
+   ".mcp/<name>.sock", "--", "<server-command>", ...], waitFor: "stdout",
+   timeoutMs: <finite-bound> }`. Verify that the event carried in that result is
+   the gateway's `ready` stdout event before claiming protocol readiness. Keep
+   the returned process name; `stop` ends the gateway and its server child
+   together. Do not poll the socket for readiness.
 3. Call the gateway with
    `computer { program: "mcp-client", framing: "files", input: "<one JSON object>" }`.
    The input object is `{ "socket": ".mcp/<name>.sock" }` to list,
@@ -40,6 +46,11 @@ gateway's workspace-local socket.
    Image and audio content cross as typed payloads under the result's `files`
    map because the client emits strict file envelopes and the declared
    `framing: "files"` admits them; use the returned payload address directly.
+   When media itself is requested, leave an optional save-only filename unset
+   if it suppresses the media response. If a foreign tool nevertheless returns
+   only a verified workspace path, read that exact file in one bounded
+   `computer` call and declare `stdoutMediaType`; return its typed payload. A
+   text path is not a media deliverable and `load` does not read host paths.
 6. Return the requested MCP result and the evidence that identifies the server
    and tool used as the final words of this frame. Do not promote
    discovered MCP tools into Berry's own tool table: they remain capabilities

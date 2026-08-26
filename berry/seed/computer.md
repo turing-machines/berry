@@ -20,18 +20,32 @@ memory block merely because it exists.
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or
    missing exit code is not success even when useful text was printed. A large
    stream is returned as a payload address rather than inline text; load that
-   exact payload before claiming what it contains.
+   exact payload before claiming what it contains. Do not put the operation
+   whose status matters before a pipeline stage that can replace its exit
+   status; inspect or filter output only when the observed status still belongs
+   to that operation.
 4. A process that must outlive one call starts with `spawn`, not with shell
-   backgrounding. Keep its returned `process` name. Its stdout, stderr and exit
-   arrive later as ordinary user-shaped messages in this same feed, carrying
-   `process`, `sequence`, and `event`. Use `stdin` for later writes, with
-   `end: true` only on the last write; use `stop` to ensure termination; use
-   `processes` when the live name is no longer visible. Never use `&`, `nohup`,
-   or another orphaning mechanism as a substitute for a session.
+   backgrounding. Keep its returned `process` name. Its stdout and stderr
+   arrive on the process event surface, carrying `process`, `sequence`, and
+   `event`. When an observation is needed before the next operation, select
+   `waitFor: "event"`, `"stdout"`, `"stderr"`, or `"exit"` with a finite
+   `timeoutMs`; the observed prefix through that event is then part of the spawn
+   result and will not also arrive as later inputs. Inspect those events for
+   their actual meaning — the mechanism does not call arbitrary output ready. A
+   natural exit arrives on the same surface too; a committed `stop`
+   result is already its terminal receipt and therefore has no duplicate exit
+   event. Use `stdin` for later writes, with `end: true` only on the last write;
+   use `stop` to ensure termination; use `processes` when the live name is no
+   longer visible. Never use `&`, `nohup`, or another orphaning mechanism as a
+   substitute for a session.
 5. Keep artifacts as files and keep learned facts in memory. Read a file with
-   the computer when its contents are needed in the language trajectory; store
-   only durable conclusions or requested artifacts. Never print secrets or
-   host environment values into a result.
+   the computer when its contents are needed in the language trajectory. When
+   binary stdout is itself the requested artifact, declare its
+   `stdoutMediaType`; this creates one typed payload without guessing from bytes
+   or a filename. `framing: "files"` is the alternative for programs that emit
+   declared file envelopes, and the two forms are exclusive. Store only durable
+   conclusions or requested artifacts. Never print secrets or host environment
+   values into a result.
 6. Every bounded invocation is cancellable. Choose a larger `timeoutMs` only
    when the operation needs it. A persistent process has no bounded call
    lifetime, but its session is still owned, observable and stoppable.

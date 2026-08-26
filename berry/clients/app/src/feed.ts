@@ -42,6 +42,13 @@ export type FeedItem =
        * leading { at } (RFC 3339); a caption, never prose. */
       at?: string
     }>
+  | Readonly<{
+      kind: "process"
+      id: string
+      context: string
+      segments: readonly BubbleSegment[]
+      pending?: boolean
+    }>
   | {
       kind: "card"
       id: string
@@ -249,7 +256,11 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         ...(words.length === 0 ? [] : [{ kind: "text" as const, text: words.join("\n") }]),
         ...blocks.map((held) => ({ kind: "media" as const, block: held, ...(names[held] === undefined ? {} : { name: names[held] }) })),
       ]
-      out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
+      if (block.provenance === "process") {
+        out.push({ kind: "process", id: block.id, context, segments, pending: queued.has(block.id) })
+      } else {
+        out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
+      }
     } else if (body.kind === "output") {
       // A fork frame is Processor provenance for one parent bundle slot. Its
       // call is already represented by that slot's card; drawing it again

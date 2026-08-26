@@ -10,12 +10,12 @@ const read = (path: string): string => readFileSync(join(root, path), "utf8")
 
 test("the executable teachings preserve the one-address projection law", () => {
   const architecture = read("ARCHITECTURE.md")
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/long-work.md"].map(read).join("\n")
 
   assert.match(architecture, /There is one `Address` domain/)
   assert.match(architecture, /`pi_L\(x\) = min/)
   assert.match(read("seed/system.md"), /first lineage Block whose graph\s+closure contains it/)
-  assert.doesNotMatch(read("seed/compact.md") + read("seed/terminal-work.md") + read("seed/long-work.md"), /pi_L/)
+  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/long-work.md"), /pi_L/)
   assert.doesNotMatch(teachings, /stored value is (?:not|off)|cannot be a cursor|never the note itself|never the address after `stored`|visible lineage address with `set_base`/i)
 })
 
@@ -32,7 +32,7 @@ test("a decorative label sigil resolves once and never becomes identity", () => 
 test("a cut preserves only graph-closed state, never semantically privileged prose", () => {
   const architecture = read("ARCHITECTURE.md")
   const firmware = INSTRUCTIONS.find((instruction) => instruction.name === "set_base")?.description ?? ""
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md"].map(read).join("\n")
 
   assert.match(architecture, /State\s+survives exactly when a retained typed\s+edge reaches it/)
   assert.match(architecture, /checkpoint is an ordinary block whose closure contains\s+every value needed by the continuation/)
@@ -218,7 +218,7 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/terminal-work.md", "seed/long-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/long-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
 })
 
@@ -274,7 +274,14 @@ test("parallel closed calls are a replayable fork and ordered join", () => {
 
 test("the root system is the sole machine teaching", () => {
   assert.equal(existsSync(join(root, "seed", "machine.md")), false)
+  assert.equal(existsSync(join(root, "seed", "terminal-work.md")), false)
   assert.ok(read("seed/system.md").length < 8_000)
+})
+
+test("the architecture source set excludes the mutable computer workspace", () => {
+  const walls = read("scripts/arch-check.ts")
+
+  assert.match(walls, /SKIP_DIRS = new Set\(\[[^\]]*"workspace"/)
 })
 
 test("computer and MCP teachings preserve the external-device boundary", () => {
@@ -283,22 +290,38 @@ test("computer and MCP teachings preserve the external-device boundary", () => {
   const mcp = read("seed/mcp-stdio.md")
 
   assert.match(architecture, /`Computer` is the external port `spawn -> Process`/)
-  assert.match(architecture, /process\s+event enters World as the ordinary `input` Block/)
+  assert.match(architecture, /remaining process\s+event enters World as the ordinary `input` Block/)
   assert.match(architecture, /spawn does not\s+publish output until its acknowledgement is committed/)
+  assert.match(architecture, /event class under a finite wall/)
+  assert.match(architecture, /one physical event has one computational\s+receipt and cannot race its own spawn acknowledgement/)
+  assert.match(architecture, /One physical terminal has one computational receipt/)
+  assert.match(architecture, /terminal caused by the\s+`stop` Tool is consumed by its committed result/)
+  assert.match(architecture, /abandonment releases the process event/)
+  assert.match(architecture, /observation failure cannot strand or revive\s+the session/)
   assert.match(computer, /outside device reached only through the\s+`computer` tool/)
   assert.match(computer, /must outlive one call starts with `spawn`/)
-  assert.match(computer, /stdout, stderr and exit\s+arrive later as ordinary user-shaped messages/)
+  assert.match(computer, /observation is needed before the next operation, select\s+`waitFor: "event"`, `"stdout"`, `"stderr"`, or `"exit"`/)
+  assert.match(computer, /mechanism does not call arbitrary output\s+ready/)
+  assert.match(computer, /committed `stop`\s+result is already its terminal receipt/)
+  assert.match(computer, /declare its\s+`stdoutMediaType`; this creates one typed payload without guessing/)
   assert.match(mcp, /protocol implemented by programs over the attached computer/)
   assert.match(mcp, /`mcp-gateway`\s+program owns one server subprocess and its stdio/)
   assert.match(mcp, /Separate client calls are lawful because\s+the one gateway/)
   assert.match(mcp, /mcp_dispatch_unanswered.*indeterminate/)
+  assert.match(mcp, /never make\s+a continuing session depend on a moving `latest` selector/)
+  assert.match(mcp, /documented installer belonging to that exact\s+server package and version/)
+  assert.match(mcp, /event carried in that result is\s+the gateway's `ready` stdout event/)
+  assert.match(mcp, /`load` does not read host paths/)
+  assert.match(mcp, /A\s+text path is not a media deliverable/)
 })
 
 test("long-work states semantic completion without prescribing execution representation", () => {
   const longWork = read("seed/long-work.md")
 
   assert.match(longWork, /derive the required parts, their dependencies,\s+and the completion criteria from its meaning/)
-  assert.match(longWork, /Pursue independent parts concurrently/)
+  assert.match(longWork, /choose the most specific available capability/)
+  assert.match(longWork, /Start independent delegations together/)
+  assert.match(longWork, /Use returned work directly as evidence/)
   assert.match(longWork, /every required part has one\s+corresponding result/)
   assert.match(longWork, /final answer must\s+contain the deliverable itself/)
   assert.match(longWork, /Never substitute a plan, status report, shortened placeholder, or\s+pointer to work elsewhere/)
@@ -329,10 +352,12 @@ test("a child returns its deliverable as the final block without an address hand
   const architecture = read("ARCHITECTURE.md")
   const longWork = read("seed/long-work.md")
   const research = read("seed/research.md")
+  const system = read("seed/system.md")
 
   assert.match(architecture, /final child block is the return value itself/)
   assert.match(longWork, /final answer must\s+contain the deliverable itself/)
   assert.match(research, /Return the complete report as this child's final words/)
   assert.match(research, /do not ask the caller to\s+recover an address from prose/)
+  assert.match(system, /returned value already is the operator's complete requested\s+deliverable, do not reproduce it/)
   assert.doesNotMatch(research, /full report:|Deliver by reference/)
 })

@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import type { TracePage, WireBlock } from "../server/wire.ts"
 import { RefreshPump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
@@ -17,6 +18,39 @@ import { GlassRoute } from "../clients/app/src/route.ts"
  */
 
 const settle = (): Promise<void> => new Promise((wake) => setTimeout(wake, 0))
+
+test("message prose stays inside the glass column even when a protocol word has no break", () => {
+  const rows = readFileSync(new URL("../clients/app/src/rows.tsx", import.meta.url), "utf8")
+
+  assert.match(rows, /overflowWrap: "anywhere"/)
+  assert.match(rows, /wordBreak: "break-word"/)
+  assert.match(rows, /stackUser: \{ maxWidth: "86%", minWidth: 0/)
+  assert.match(rows, /bubbleUserText: \{ maxWidth: "100%", minWidth: 0, flexShrink: 1/)
+  assert.match(rows, /assistantText: \{ maxWidth: "100%", minWidth: 0, flexShrink: 1/)
+  assert.match(rows, /processText: \{ maxWidth: "100%", minWidth: 0, flexShrink: 1/)
+})
+
+test("process provenance projects as an event surface, never as a user bubble", () => {
+  const processInput: WireBlock = {
+    id: "process-event",
+    parents: [],
+    provenance: "process",
+    body: {
+      kind: "input",
+      content: [
+        { kind: "json", value: { process: "process:fixture:0", sequence: 0, event: "stdout", bytes: 4 } },
+        { kind: "text", text: "done" },
+      ],
+      tag: "g",
+    },
+  }
+
+  const feed = buildFeed(pageOf([processInput]))
+  assert.equal(feed.length, 1)
+  const event = feed[0]
+  assert.ok(event?.kind === "process")
+  assert.deepEqual(event.segments, [{ kind: "text", text: "{\n \"process\": \"process:fixture:0\",\n \"sequence\": 0,\n \"event\": \"stdout\",\n \"bytes\": 4\n}\ndone" }])
+})
 
 test("the pump is level-triggered — a burst coalesces into one trailing read, and no wake is lost", async () => {
   let reads = 0

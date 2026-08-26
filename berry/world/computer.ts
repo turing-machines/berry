@@ -5,7 +5,7 @@ import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/compile.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
-import type { ComputerSessions, SessionLaunch } from "./process.ts"
+import type { ComputerSessions, PreparedStop, SessionLaunch, SessionWait } from "./process.ts"
 
 export type ComputerLaunch =
   | Readonly<{ kind: "command"; command: string; cwd?: string }>
@@ -84,7 +84,8 @@ export class ComputerTool implements Tool {
         cwd: { type: "string" },
         input: { type: "string", description: "Complete stdin; EOF follows." },
         timeoutMs: { type: "integer", minimum: 1 },
-        framing: { type: "string", enum: ["files"], description: "Decode strict newline file envelopes into typed payloads." },
+        framing: { type: "string", enum: ["files"], description: "Decode strict newline file envelopes into typed payloads. Mutually exclusive with stdoutMediaType." },
+        stdoutMediaType: { type: "string", description: "Declare stdout bytes as one payload of this media type. Mutually exclusive with framing." },
       },
       additionalProperties: false,
     },
@@ -105,20 +106,27 @@ export class ComputerTool implements Tool {
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     if (!this.#json.isRecord(args)) throw new Error("computer input must be an object")
-    if (Object.keys(args).some((key) => !["command", "program", "args", "cwd", "input", "timeoutMs", "framing"].includes(key))) throw new Error("computer has an unknown argument")
+    if (Object.keys(args).some((key) => !["command", "program", "args", "cwd", "input", "timeoutMs", "framing", "stdoutMediaType"].includes(key))) throw new Error("computer has an unknown argument")
     const input = args["input"]
     const timeout = args["timeoutMs"]
     const framing = args["framing"]
+    const stdoutMediaType = args["stdoutMediaType"]
     if (input !== undefined && typeof input !== "string") throw new Error("computer.input must be a string")
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("computer.timeoutMs must be a positive integer")
     if (framing !== undefined && framing !== "files") throw new Error("computer.framing must be files")
+    if (stdoutMediaType !== undefined && (typeof stdoutMediaType !== "string" || stdoutMediaType === "")) throw new Error("computer.stdoutMediaType must be a non-empty string")
+    if (framing !== undefined && stdoutMediaType !== undefined) throw new Error("computer.framing and computer.stdoutMediaType are exclusive")
     const launch = this.#projection.read(args, invocation)
     const result = await this.#sessions.run(launch, {
       ...(input === undefined ? {} : { input }),
       ...(timeout === undefined ? {} : { timeoutMs: timeout as number }),
       ...(signal === undefined ? {} : { signal }),
     })
-    const stdout = framing === "files" ? this.#files(result.stdout) : this.#output("stdout", result.stdout)
+    const stdout = framing === "files"
+      ? this.#files(result.stdout)
+      : typeof stdoutMediaType === "string"
+        ? this.#payload("stdout", result.stdout, stdoutMediaType)
+        : this.#output("stdout", result.stdout)
     const stderr = this.#output("stderr", result.stderr)
     return [{
       kind: "json",
@@ -145,6 +153,15 @@ export class ComputerTool implements Tool {
     return {
       size: bytes.length,
       content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes)` }, { kind: "block", block: payload.descriptor }],
+    }
+  }
+
+  #payload(name: "stdout", bytes: Uint8Array, mediaType: string): Readonly<{ size: number; content: Content }> {
+    if (bytes.length === 0) return { size: 0, content: [] }
+    const payload = Payload.fromBytes(this.#memory, bytes, mediaType, "process")
+    return {
+      size: bytes.length,
+      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes, ${mediaType})` }, { kind: "block", block: payload.descriptor }],
     }
   }
 
@@ -198,7 +215,7 @@ export class ComputerTool implements Tool {
 export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
-    description: "Start one persistent command or visible program. Its output returns as ordinary process input messages; use stdin and stop with the returned process name.",
+    description: "Start one persistent command or visible program. Its output returns as ordinary process input messages unless the first event is explicitly awaited in this result; use stdin and stop with the returned process name.",
     parameters: {
       type: "object",
       properties: {
@@ -206,6 +223,8 @@ export class SpawnTool implements Tool {
         program: { type: "string" },
         args: { type: "array", items: { type: "string" } },
         cwd: { type: "string" },
+        waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
+        timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event." },
       },
       additionalProperties: false,
     },
@@ -221,9 +240,15 @@ export class SpawnTool implements Tool {
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     if (invocation === undefined) throw new Error("spawn needs a recorded tool invocation")
-    if (typeof args !== "object" || args === null || Array.isArray(args) || Object.keys(args).some((key) => !["command", "program", "args", "cwd"].includes(key))) {
+    if (typeof args !== "object" || args === null || Array.isArray(args) || Object.keys(args).some((key) => !["command", "program", "args", "cwd", "waitFor", "timeoutMs"].includes(key))) {
       throw new Error("spawn input is invalid")
     }
+    const input = args as Readonly<Record<string, Json>>
+    const waitFor = input["waitFor"]
+    const timeout = input["timeoutMs"]
+    if (waitFor !== undefined && !["event", "stdout", "stderr", "exit"].includes(waitFor as string)) throw new Error("spawn.waitFor is invalid")
+    if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("spawn.timeoutMs must be a positive integer")
+    if (timeout !== undefined && waitFor === undefined) throw new Error("spawn.timeoutMs requires waitFor")
     const launch = this.#projection.read(args, invocation)
     const process = this.#sessions.name(invocation.output, invocation.at)
     const state = await this.#sessions.open(process, launch)
@@ -231,14 +256,19 @@ export class SpawnTool implements Tool {
     const abort = signal === undefined ? undefined : () => void this.#sessions.abandon(process)
     if (abort !== undefined) signal?.addEventListener("abort", abort, { once: true })
     this.#pending.set(key, { process, ...(signal === undefined ? {} : { signal }), ...(abort === undefined ? {} : { abort }) })
-    if (signal?.aborted === true) {
-      abort?.()
-      throw new DOMException("spawn interrupted", "AbortError")
+    try {
+      if (signal?.aborted === true) throw new DOMException("spawn interrupted", "AbortError")
+      const observed = typeof waitFor === "string" ? await this.#sessions.waitForEvent(process, waitFor as SessionWait, timeout as number | undefined, signal) : []
+      return [{
+        kind: "json",
+        value: { ok: true, process, state, launch: this.#sessions.describe(launch) },
+      }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...observed]
+    } catch (error) {
+      this.#pending.delete(key)
+      if (abort !== undefined) signal?.removeEventListener("abort", abort)
+      await this.#sessions.abandon(process)
+      throw error
     }
-    return [{
-      kind: "json",
-      value: { ok: true, process, state, launch: this.#sessions.describe(launch) },
-    }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : [])]
   }
 
   committed(invocation: ToolInvocation): void {
@@ -315,18 +345,59 @@ export class StopTool implements Tool {
   }
   readonly #sessions: ComputerSessions
   readonly #json = new CanonicalCodec()
+  readonly #pending = new Map<string, Readonly<{ prepared: PreparedStop; signal?: AbortSignal; abort?: () => void }>>()
 
   constructor(sessions: ComputerSessions) {
     this.#sessions = sessions
   }
 
-  async invoke(args: Json): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
+    if (invocation === undefined) throw new Error("stop needs a recorded tool invocation")
     if (!this.#json.isRecord(args) || typeof args["process"] !== "string" || Object.keys(args).some((key) => key !== "process")) {
       throw new Error("stop needs one process")
     }
     const process = args["process"] as string
-    const terminal = await this.#sessions.stop(process)
+    const prepared = await this.#sessions.prepareStop(process)
+    const key = this.#key(invocation)
+    const abort = signal === undefined ? undefined : () => this.#abandonKey(key)
+    this.#pending.set(key, { prepared, ...(signal === undefined ? {} : { signal }), ...(abort === undefined ? {} : { abort }) })
+    if (abort !== undefined) signal?.addEventListener("abort", abort, { once: true })
+    if (signal?.aborted === true) {
+      this.#abandonKey(key)
+      throw new DOMException("stop interrupted", "AbortError")
+    }
+    const terminal = prepared.terminal
     return [{ kind: "json", value: { ok: terminal === "exit" || terminal === "gone", process, terminal } }]
+  }
+
+  committed(invocation: ToolInvocation): void {
+    this.#commitKey(this.#key(invocation))
+  }
+
+  abandoned(invocation: ToolInvocation): void {
+    this.#abandonKey(this.#key(invocation))
+  }
+
+  #commitKey(key: string): void {
+    const held = this.#take(key)
+    held?.prepared.commit()
+  }
+
+  #abandonKey(key: string): void {
+    const held = this.#take(key)
+    held?.prepared.abandon()
+  }
+
+  #take(key: string): Readonly<{ prepared: PreparedStop; signal?: AbortSignal; abort?: () => void }> | undefined {
+    const held = this.#pending.get(key)
+    if (held === undefined) return undefined
+    this.#pending.delete(key)
+    if (held.abort !== undefined) held.signal?.removeEventListener("abort", held.abort)
+    return held
+  }
+
+  #key(invocation: ToolInvocation): string {
+    return `${invocation.output.value}:${invocation.at}`
   }
 }
 

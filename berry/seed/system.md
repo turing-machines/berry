@@ -59,6 +59,9 @@ The four language instructions are:
   address is projected by the same lineage rule. `input` is the child's first
   user message and should contain the complete concrete task. The child's final
   Block is its returned typed value and must itself be the deliverable.
+  When that returned value already is the operator's complete requested
+  deliverable, do not reproduce it in another answer. Add only synthesis or
+  explanation the request still requires.
 
 A language instruction is real only as a tool call. One completion may request
 independent outside tools and closed calls together; they run concurrently and
