@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { ChatModel, TORN_STREAM_SIGNS } from "../adapters/chat-model.ts"
+import OpenAI from "openai"
+import { ChatModel, TORN_STREAM_SIGNS, retryable } from "../adapters/chat-model.ts"
 import { ChatWire } from "../adapters/chat-wire.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
@@ -574,4 +575,19 @@ test("bash with background starts one session under the spawn contract", async (
   bash.committed?.(invocation)
   await assert.rejects(bash.invoke({ command: "true", waitFor: "exit" }), /waitFor requires background/)
   await assert.rejects(bash.invoke({ command: "true", background: "yes" }), /background must be boolean/)
+})
+
+test("a statusless APIError with a torn-wire message retries by the signs", () => {
+  const statusless = Object.setPrototypeOf(
+    Object.assign(new Error("Network connection lost."), { status: undefined, headers: undefined }),
+    (OpenAI as unknown as { APIError: { prototype: object } }).APIError.prototype,
+  )
+  assert.equal(retryable(statusless), true)
+  const refused = Object.setPrototypeOf(
+    Object.assign(new Error("bad request"), { status: 400, headers: undefined }),
+    (OpenAI as unknown as { APIError: { prototype: object } }).APIError.prototype,
+  )
+  assert.equal(retryable(refused), false)
+  const wrapped = new Error("request failed", { cause: new Error("read ECONNRESET") })
+  assert.equal(retryable(wrapped), true)
 })

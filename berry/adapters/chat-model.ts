@@ -106,13 +106,32 @@ export type ChatModelOptions = Readonly<{
  * connect, and retried the same way. */
 export const TORN_STREAM_SIGNS = /\bterminated\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|premature close|other side closed|fetch failed|network (?:error|connection)|connection (?:lost|closed|reset|error)|socket (?:error|closed)/i
 
-const retryable = (error: unknown): boolean => {
+/** The error and its whole cause chain as one readable line: a wrapper's
+ * generic words must not hide the socket fault underneath. */
+const writtenCauseChain = (error: unknown): string => {
+  const parts: string[] = []
+  let held: unknown = error
+  for (let depth = 0; depth < 8 && held !== undefined && held !== null; depth += 1) {
+    parts.push(String(held))
+    held = (held as { cause?: unknown }).cause
+  }
+  return parts.join(" <- ")
+}
+
+export const retryable = (error: unknown): boolean => {
   if (error instanceof OpenAI.APIConnectionError) return true
-  if (!(error instanceof OpenAI.APIError)) return TORN_STREAM_SIGNS.test(String(error))
-  const directed = error.headers?.get("x-should-retry")
-  if (directed === "true") return true
-  if (directed === "false") return false
-  return error.status === 408 || error.status === 409 || error.status === 429 || (error.status !== undefined && error.status >= 500)
+  if (error instanceof OpenAI.APIError) {
+    const directed = error.headers?.get("x-should-retry")
+    if (directed === "true") return true
+    if (directed === "false") return false
+    if (error.status !== undefined) {
+      return error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500
+    }
+    // a statusless APIError carried no HTTP verdict: it is wire-shaped, and
+    // the torn-stream signs judge it like any raw termination error
+    return TORN_STREAM_SIGNS.test(writtenCauseChain(error))
+  }
+  return TORN_STREAM_SIGNS.test(writtenCauseChain(error))
 }
 
 const wait = (milliseconds: number, signal?: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
