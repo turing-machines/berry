@@ -55,6 +55,7 @@ export class World {
     if (!Number.isSafeInteger(this.#maxSteps) || this.#maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
     this.#sessions?.connect((notice) => this.#process(notice))
     this.#sessions?.restore(this.lineage())
+    machine.absorb(() => this.#absorb())
   }
 
   get identity(): string {
@@ -212,10 +213,11 @@ export class World {
     this.#machine.stop()
   }
 
-  /** The pass is the interrupt atom: a machine-side word (a process event, a
+  /** The cycle is the interrupt atom: a machine-side word (a process event, a
    * monitor alarm) observed while a pass is active is staged at the door and
-   * committed when that pass yields. Only an operator word supersedes a pass
-   * in flight. */
+   * absorbed at the running pass's next cycle boundary; whatever the final
+   * cycle leaves staged is committed at the pass's yield. Only an operator
+   * word supersedes a pass in flight. */
   notice(content: Content, provenance: Provenance = "process", wake = true): void {
     if (this.#busy || this.#direct > 0) {
       this.#staged.push({ content, wake, provenance })
@@ -227,6 +229,22 @@ export class World {
 
   #process(notice: SessionNotice): void {
     this.notice(notice.content, "process", notice.wake)
+  }
+
+  /** Instruction-boundary service: the loop drains the staged words into the
+   * running pass, so the next cycle compiles them instead of waiting for the
+   * pass to yield. */
+  #absorb(): void {
+    while (this.#staged.length > 0) {
+      const notice = this.#staged.shift()
+      if (notice === undefined) break
+      try {
+        this.input(notice.content, notice.provenance)
+      } catch (error) {
+        this.#log?.fault("absorb_failed", { hint: error instanceof Error ? error.message : String(error) })
+        this.#fault(error)
+      }
+    }
   }
 
   #flush(mayWake: boolean): void {

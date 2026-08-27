@@ -737,11 +737,15 @@ World projects Machine's nominal identity for transport and presentation. The
 identity does not enter Memory, the tag, Processor registers, or model context.
 
 Process output uses the same ingress and the same input-block body as operator
-input. The pass is the interrupt atom: a process event observed while a pass
-is active is staged at the door and committed, in arrival order, when that
-pass yields; a waking event then begins the next pass from the enriched
-record. Only an operator word supersedes a pass in flight — a process cannot
-withdraw a paid completion, so a chatty process can never starve the machine.
+input. The cycle is the interrupt atom (a clock line is serviced at the
+instruction boundary, never mid-instruction): a machine-side word — a process
+event, a monitor alarm — observed while a pass is active is staged at the
+door, and the loop absorbs the staged words before each top-level cycle's
+snapshot, so the next cycle compiles them; whatever the final cycle leaves
+staged is committed at the pass's yield, and a waking word on an idle machine
+begins a pass at once. Only an operator word supersedes a pass in flight — a
+machine-side word cannot withdraw a paid completion, so a chatty process can
+never starve the machine.
 A restored session is quiet during start: its observations may be
 recorded but do not begin a model pass until the operator next addresses the
 machine.

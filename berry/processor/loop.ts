@@ -20,6 +20,10 @@ export type LoopOptions = Readonly<{
   memory: Memory
   tools: ToolPort
   transition: Readonly<{
+    /** Service the door's staged words at the instruction boundary: called
+     * before each top-level cycle's snapshot so absorbed words compile into
+     * that cycle instead of superseding it. */
+    absorb?(): void
     commit(head: Address): void
     exhaustAt(head: Address, maxSteps: number): Address
     fork(request: ToolRequest): Address
@@ -93,6 +97,7 @@ export class Loop {
     this.#log?.info("run_started", this.#state({ maxSteps, ...(run === undefined ? {} : { run }) }))
     while (steps < maxSteps) {
       let result: StepResult
+      this.#transition.absorb?.()
       this.#log?.trace("cycle_started", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
       const cycle = this.#transition.snapshot()
       try {

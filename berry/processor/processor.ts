@@ -78,6 +78,7 @@ export class Processor {
   readonly #compiler: ContextCompiler
   readonly #dispatcher: Dispatcher
   readonly #loop: Loop
+  #absorb: (() => void) | undefined
   readonly #outputWindow: number
   readonly #loadWindow: number
   readonly #json = new CanonicalCodec()
@@ -113,6 +114,7 @@ export class Processor {
       tools: options.tools,
       ...(options.log === undefined ? {} : { log: options.log }),
       transition: {
+        absorb: () => this.#absorb?.(),
         commit: (head) => this.#commit(head),
         exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
         fork: (request) => this.#fork(request),
@@ -165,6 +167,14 @@ export class Processor {
   subscribe(listener: (head: Address) => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
+  }
+
+  /** The door's staged words are serviced at the instruction boundary: the
+   * loop calls this before each top-level cycle's snapshot. One handler —
+   * the one outside door. */
+  absorb(door: () => void): void {
+    if (this.#absorb !== undefined) throw new Error("the absorb door is already connected")
+    this.#absorb = door
   }
 
   projection(): ProcessorProjection {

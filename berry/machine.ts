@@ -122,6 +122,10 @@ export class Machine {
     return this.#runningProcessor().input(content, provenance)
   }
 
+  absorb(door: () => void): void {
+    this.#processor.absorb(door)
+  }
+
   run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
     return this.#runningProcessor().run(maxSteps, signal, run)
   }

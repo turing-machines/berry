@@ -856,6 +856,33 @@ test("a direct run superseded by a queued process word follows the queue instead
   assert.equal(typeof result.head, "string")
 })
 
+test("a staged word is absorbed at the running pass's next cycle boundary", async () => {
+  const memory = Memory.volatile()
+  const contexts: Context[] = []
+  let world: World | undefined
+  const model: Model = {
+    complete(context: Context): Promise<Completion> {
+      contexts.push(context)
+      if (contexts.length === 1) {
+        world?.notice([{ kind: "text", text: "the monitor speaks mid-pass" }], "monitor")
+        return Promise.resolve({ stop: "halt", content: [], call: { tool: "echo", args: { value: 1 } } })
+      }
+      return Promise.resolve({ stop: "halt", content: [{ kind: "text", text: "done" }] })
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([new Echo()]), head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  world = new World(machine, { maxSteps: 5 })
+  const result = await world.run()
+  assert.equal(result.halted, true)
+  const second = contexts[1]
+  assert.ok(second !== undefined)
+  assert.ok(
+    JSON.stringify(second.messages).includes("the monitor speaks mid-pass"),
+    "the staged monitor word must compile into the very next cycle, not wait for the pass to yield",
+  )
+})
+
 test("a process notice during an active pass is staged and lands when the pass yields", { timeout: 2_000 }, async () => {
   class GateModel implements Model {
     readonly #waiting: ((completion: Completion) => void)[] = []
