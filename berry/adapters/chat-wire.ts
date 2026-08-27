@@ -89,6 +89,10 @@ const addressed = (context: Context, address: Context["system"]["address"], cont
  */
 const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
   const out: WireMessage[] = []
+  // the model's own thinking rides back only on the window's LAST assistant
+  // message — the open tool bundle it must continue; older reasoning is the
+  // provider's to discard and the wire does not carry it twice
+  let lastAssistant: { at: number; reasoning: Json } | undefined
   if (context.system.text !== "") out.push({ role: "system", content: addressed(context, context.system.address, context.system.text) })
   // the open bundle: the last assistant message's calls not yet answered on the wire, by wire id
   let open: { at: number; calls: Map<string, { name: string; input: Json }> } | undefined
@@ -125,6 +129,7 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
       const uses = message.blocks.filter((held): held is Extract<MessageBlock, { type: "tool_use" }> => held.type === "tool_use")
       const tool_calls = uses.map((held): Json => ({ id: wireIdOf(held.id), type: "function", function: { name: held.name, arguments: JSON.stringify(held.input ?? {}) } }))
       out.push({ role: "assistant", content: addressed(context, message.address, text), ...(tool_calls.length === 0 ? {} : { tool_calls }) })
+      lastAssistant = message.reasoning === undefined ? undefined : { at: out.length - 1, reasoning: message.reasoning }
       open = uses.length === 0 ? undefined : { at: out.length - 1, calls: new Map(uses.map((held) => [wireIdOf(held.id), { name: held.name, input: held.input }])) }
     } else {
       for (const held of message.blocks) {
@@ -145,6 +150,7 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
     }
   }
   settle()
+  if (lastAssistant !== undefined) (out[lastAssistant.at] as WireMessage)["reasoning_details"] = lastAssistant.reasoning
   return out
 }
 
@@ -182,13 +188,17 @@ const COLUMNS_AT_START = new RegExp(`^(?:\\s+|\\[#${COLUMN_WORD}\\])+`, "i")
  * usage is the provider's final word. Every text delta reaches the model's
  * watch as it arrives (the transient; the record is what the fold
  * assembled — never what was watched). Reasoning is aliveness, never
- * content: its running size reaches the watch, and it never enters the
- * payload — whether the provider sends it as a `reasoning` field or LEAKS
- * it into the content inside a think wrapper (`<think>…</think>`,
+ * words: its running size reaches the watch, and it never enters the
+ * spoken content — whether the provider sends it as a `reasoning` field or
+ * LEAKS it into the content inside a think wrapper (`<think>…</think>`,
  * `<mm:think>…`, a dangling closing tag whose opening half the provider
  * stripped): the wrapper and what it holds are reasoning here too, so
- * neither the watch nor the record ever sees them, and the address
- * column is read at the start of the WORDS — after any wrapper. A delta
+ * the watch never sees them as words, and the address column is read at
+ * the start of the WORDS — after any wrapper. The provider's
+ * `reasoning_details` record is the ONE carried form: reassembled by slot
+ * index exactly as tool-call fragments are and kept verbatim on the
+ * completion, so the next request can hand the model its own thinking
+ * back instead of forcing it to think the whole task again. A delta
  * field nobody consumed is counted by name and handed back, so the
  * caller can warn at the end — a silently vanished channel is the same
  * lie as a silent empty success.
@@ -292,6 +302,9 @@ const foldStream = async (
     }
   }
   const calls = new Map<number, { id?: string; name: string; arguments: string }>()
+  // the provider's reasoning record, reassembled by slot index exactly as the
+  // tool-call fragments are: string fields concatenate, the rest is last-word
+  const details = new Map<number, { [field: string]: Json }>()
   let finish: Json = null
   let usage: Json | undefined
   const unconsumed: { [field: string]: number } = {}
@@ -320,7 +333,21 @@ const foldStream = async (
         }
       } else if (field === "reasoning" || field === "reasoning_content") {
         if (typeof value === "string") thought(value.length)
-      } else if (field !== "reasoning_details") {
+      } else if (field === "reasoning_details") {
+        for (const [at, held] of (Array.isArray(value) ? value : []).entries()) {
+          if (!isJsonRecord(held)) continue
+          const index = typeof held["index"] === "number" ? held["index"] : at
+          const slot = details.get(index) ?? {}
+          for (const [name, piece] of Object.entries(held)) {
+            if (piece === null) continue
+            const grown = typeof piece === "string" && (name === "text" || name === "data" || name === "summary")
+              ? `${typeof slot[name] === "string" ? slot[name] as string : ""}${piece}`
+              : piece
+            slot[name] = grown
+          }
+          details.set(index, slot)
+        }
+      } else {
         unconsumed[field] = (unconsumed[field] ?? 0) + 1
       }
     }
@@ -330,7 +357,13 @@ const foldStream = async (
   const tool_calls = [...calls.entries()]
     .sort(([a], [b]) => a - b)
     .map(([, held]): Json => ({ ...(held.id === undefined ? {} : { id: held.id }), type: "function", function: { name: held.name, arguments: held.arguments } }))
-  const message: Json = { role: "assistant", content: content === "" ? null : content, ...(tool_calls.length === 0 ? {} : { tool_calls }) }
+  const reasoning_details = [...details.entries()].sort(([a], [b]) => a - b).map(([, held]) => held as Json)
+  const message: Json = {
+    role: "assistant",
+    content: content === "" ? null : content,
+    ...(tool_calls.length === 0 ? {} : { tool_calls }),
+    ...(reasoning_details.length === 0 ? {} : { reasoning_details }),
+  }
   return { payload: { choices: [{ index: 0, message, finish_reason: finish }], ...(usage === undefined ? {} : { usage }) }, unconsumed }
 }
 
@@ -355,10 +388,12 @@ const readCompletion = (payload: Json): Completion => {
 
   const spoken = typeof message["content"] === "string" ? message["content"].replace(COLUMNS_AT_START, "") : ""
   const content: { kind: "text"; text: string }[] = spoken === "" ? [] : [{ kind: "text", text: spoken }]
+  const detailed = message["reasoning_details"]
+  const carried = Array.isArray(detailed) && detailed.length > 0 ? { reasoning: detailed as Json } : {}
 
   const reason = held["finish_reason"]
-  if (reason === "length") return { stop: "trap", content: [{ kind: "json", value: { fault: "max_tokens" } }, ...content] }
-  if (reason === "content_filter") return { stop: "policy", content }
+  if (reason === "length") return { stop: "trap", content: [{ kind: "json", value: { fault: "max_tokens" } }, ...content], ...carried }
+  if (reason === "content_filter") return { stop: "policy", content, ...carried }
 
   const wireCalls = message["tool_calls"]
   if (Array.isArray(wireCalls) && wireCalls.length > 0) {
@@ -382,9 +417,9 @@ const readCompletion = (payload: Json): Completion => {
       }
       return { tool, args }
     })
-    return completionOf("halt", content, bundle)
+    return { ...completionOf("halt", content, bundle), ...carried }
   }
-  return { stop: "halt", content }
+  return { stop: "halt", content, ...carried }
 }
 
 export class ChatWire {

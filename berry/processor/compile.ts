@@ -24,6 +24,9 @@ export type Message = Readonly<{
   address: Address
   role: "user" | "assistant" | "tool"
   blocks: readonly MessageBlock[]
+  /** An assistant message's verbatim provider reasoning record, when its
+   * completion carried one; the dialect replays it, never renders it. */
+  reasoning?: Json
 }>
 
 export type SystemMessage = Readonly<{
@@ -333,7 +336,7 @@ export class ContextCompiler {
         for (const [at, call] of new CompletionView(block.body.completion).calls.entries()) {
           blocks.push({ type: "tool_use", id: `${addresses.addressOf(block.address)}:${at}`, name: call.tool, input: this.#relocate(call.args, block.parents, addresses) })
         }
-        return { address: block.address, role: "assistant", blocks }
+        return { address: block.address, role: "assistant", blocks, ...(block.body.completion.reasoning === undefined ? {} : { reasoning: block.body.completion.reasoning }) }
       }
       case "result": {
         const status = block.body.content.find((part) => part.kind === "json")

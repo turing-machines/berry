@@ -84,6 +84,65 @@ test("ChatWire removes a model's placeholder imitation of the address column", a
   assert.deepEqual(ChatWire.completion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "actual words" }] })
 })
 
+test("ChatWire reassembles reasoning_details by slot and carries them on the completion", async () => {
+  async function* chunks() {
+    yield { choices: [{ delta: { reasoning: "th", reasoning_details: [{ index: 0, type: "reasoning.text", text: "think " }] } }] }
+    yield { choices: [{ delta: { reasoning_details: [{ index: 0, text: "hard", signature: "sig1" }] } }] }
+    yield { choices: [{ delta: { content: "done", tool_calls: [{ index: 0, function: { name: "echo", arguments: '{"value":1}' } }] } }] }
+    yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] }
+  }
+  const folded = await ChatWire.fold(chunks())
+  assert.deepEqual(folded.unconsumed, {})
+  assert.deepEqual(ChatWire.completion(folded.payload), {
+    stop: "halt",
+    content: [{ kind: "text", text: "done" }],
+    call: { tool: "echo", args: { value: 1 } },
+    reasoning: [{ index: 0, type: "reasoning.text", text: "think hard", signature: "sig1" }],
+  })
+})
+
+test("ChatWire replays reasoning on the window's last assistant message alone", () => {
+  const reasoning = [{ type: "reasoning.text", text: "prior thinking", signature: "sig" }]
+  const thinking: Context = {
+    ...context,
+    messages: [
+      { address: userAddress, role: "user", blocks: [{ type: "text", text: "hello" }], reasoning: [{ type: "reasoning.text", text: "not an assistant" }] },
+      { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", input: { value: 1 } }], reasoning },
+      { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "ok" }] },
+    ],
+  }
+  const messages = ChatWire.messages(thinking)
+  assert.deepEqual(messages.map((message) => message["role"]), ["system", "user", "assistant", "tool"])
+  assert.deepEqual(messages[2]?.["reasoning_details"], reasoning)
+  assert.equal(messages[1]?.["reasoning_details"], undefined)
+  assert.equal(ChatWire.messages(context).some((message) => message["reasoning_details"] !== undefined), false)
+})
+
+test("ChatModel marks the router dialect's cache breakpoints on system and last message", async () => {
+  const bodies: string[] = []
+  const fetcher = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    bodies.push(await request.clone().text())
+    return completionStream()
+  }
+  const model = new ChatModel({
+    protocol: "openrouter",
+    key: "test",
+    wire: "test",
+    fetch: fetcher as typeof globalThis.fetch,
+    maxAttempts: 1,
+    attemptTimeoutMs: 1_000,
+    idleTimeoutMs: 1_000,
+    retryDelayMs: 1,
+  })
+  await model.complete(context)
+  const sent = JSON.parse(bodies[0] as string) as { messages: { role: string; content: unknown }[] }
+  assert.deepEqual(sent.messages[0]?.content, [{ type: "text", text: "[#111111111111] system", cache_control: { type: "ephemeral" } }])
+  assert.equal(typeof sent.messages[1]?.content, "string")
+  assert.equal(typeof sent.messages[2]?.content, "string")
+  assert.deepEqual(sent.messages[3]?.content, [{ type: "text", text: "[#444444444444] ok", cache_control: { type: "ephemeral" } }])
+})
+
 test("ChatModel withdraws a transient wire attempt and accepts one whole retry", async () => {
   let calls = 0
   const bodies: string[] = []

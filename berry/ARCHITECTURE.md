@@ -168,6 +168,10 @@ An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `ChatWire` alone renders that field as the leading
 `[#local]` column required by a text model. A model completion contains words
 only; the machine assigns the output block and therefore owns its column.
+A completion may additionally hold the provider's verbatim `reasoning`
+record. It is never rendered as words: the dialect replays it to the wire on
+the window's last assistant message alone, so a reasoning model continues
+its own thinking instead of reconstructing it every step.
 
 The system projection includes `tag`, `frame` when present, `base`, the
 namespace and tool-table addresses, and the namespace Tree's stable label

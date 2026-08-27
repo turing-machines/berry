@@ -36,11 +36,33 @@ const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many toke
  * dies at the stream fold, the one reader of the raw text, for every row.
  * One row per catalog protocol; a second statement of any difference would
  * let the models drift. */
-const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; routing?: string }> }> = {
+const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; routing?: string; caches?: boolean }> }> = {
   // this endpoint caps output with max_completion_tokens; a baseUrl models
   // any OpenAI-compatible server (vLLM, ollama) on the same row
   openai: { cap: "max_completion_tokens" },
-  openrouter: { baseUrl: "https://openrouter.ai/api/v1", cap: "max_tokens", routing: "provider" },
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", cap: "max_tokens", routing: "provider", caches: true },
+}
+
+/** Prompt caching where the dialect honors the notation: a breakpoint on the
+ * system words and one on the window's last message make every byte before
+ * them a reusable prefix. The window only grows by appending, so each step
+ * re-reads the previous step's prefix from the provider's cache instead of
+ * repaying it. Two of the notation's four allowed breakpoints; providers
+ * that ignore the field see plain text parts. */
+const withCache = (messages: readonly { [key: string]: Json }[]): readonly { [key: string]: Json }[] => {
+  const mark = (content: Json): Json =>
+    typeof content === "string"
+      ? [{ type: "text", text: content, cache_control: { type: "ephemeral" } }]
+      : Array.isArray(content)
+        ? content.map((part, at) =>
+          at === content.length - 1 && typeof part === "object" && part !== null && !Array.isArray(part) && (part as { type?: Json }).type === "text"
+            ? { ...(part as { [key: string]: Json }), cache_control: { type: "ephemeral" } }
+            : part)
+        : content
+  return messages.map((message, at) => {
+    const boundary = (at === 0 && message["role"] === "system") || at === messages.length - 1
+    return boundary ? { ...message, content: mark(message["content"] as Json) } : message
+  })
 }
 
 export type ChatModelOptions = Readonly<{
@@ -153,9 +175,10 @@ export class ChatModel implements Model {
     const listener = observe ? options.listener : undefined
     const dialect = DIALECTS[options.protocol]
     const tools = ChatWire.tools(context.tools)
+    const rendered = ChatWire.messages(context, options.memory === undefined ? undefined : ChatWire.carrier(options.reads ?? ["text"], options.memory))
     const request: { [key: string]: unknown } = {
       model: options.wire,
-      messages: ChatWire.messages(context, options.memory === undefined ? undefined : ChatWire.carrier(options.reads ?? ["text"], options.memory)),
+      messages: dialect.caches === true ? withCache(rendered) : rendered,
       stream: true,
       stream_options: { include_usage: true }, // the provider's final word on usage rides the last chunk
       ...(tools.length === 0 ? {} : { tools }),

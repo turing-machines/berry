@@ -16,6 +16,10 @@ export type Completion = Readonly<{
   content: Content
   call?: Call
   calls?: readonly Call[]
+  /** The provider's verbatim reasoning record for this pass. Carried so the
+   * wire can hand the model its own thinking back on the next request; it is
+   * never rendered as words. */
+  reasoning?: Json
 }>
 
 export type Chunk = Readonly<{ leaf: Address; size: number }>
@@ -48,6 +52,7 @@ const frozenCompletion = (completion: Completion): Completion => Object.freeze({
   content: frozenContent(completion.content),
   ...(completion.call === undefined ? {} : { call: frozenCall(completion.call) }),
   ...(completion.calls === undefined ? {} : { calls: Object.freeze(completion.calls.map(frozenCall)) }),
+  ...(completion.reasoning === undefined ? {} : { reasoning: frozenJson(completion.reasoning) }),
 })
 
 const frozenBody = (body: Body): Body => {
@@ -264,6 +269,7 @@ export class BlockCodec {
           content: content(completion["content"]),
           ...(call === undefined ? {} : { call: readCall(call) }),
           ...(parsedCalls === undefined ? {} : { calls: parsedCalls }),
+          ...(completion["reasoning"] === undefined ? {} : { reasoning: completion["reasoning"] }),
         },
         tag: Address.parse(body["tag"]),
         base: Address.parse(body["base"]),
