@@ -150,8 +150,21 @@ export class World {
   }
 
   async run(maxSteps = this.#maxSteps, signal?: AbortSignal): Promise<Readonly<{ head: string; halted: boolean; steps: number }>> {
-    const result = await this.#machine.run(maxSteps, signal)
-    return { ...result, head: result.head.value }
+    try {
+      const result = await this.#machine.run(maxSteps, signal)
+      return { ...result, head: result.head.value }
+    } catch (error) {
+      if (signal?.aborted === true || !(error instanceof DOMException) || error.name !== "AbortError") throw error
+      // Superseded: a newer queued run (a process event, an operator word)
+      // owns the continuation. Supersession is cancellation, not a fault —
+      // this door follows the queue to quiet instead of failing the task.
+      this.#log?.info("run_superseded", { head: this.registers.head.value })
+      for (;;) {
+        await this.#tail.catch(() => undefined)
+        if (!this.#busy) break
+      }
+      return { head: this.registers.head.value, halted: this.halted, steps: 0 }
+    }
   }
 
   async interrupt(): Promise<boolean> {

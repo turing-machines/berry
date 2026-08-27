@@ -777,3 +777,34 @@ test("a completion's reasoning survives the record and replays on the last assis
   const assistant = wire.filter((message) => message["role"] === "assistant").at(-1)
   assert.deepEqual(assistant?.["reasoning_details"], reasoning)
 })
+
+test("a direct run superseded by a queued process word follows the queue instead of failing", { timeout: 2_000 }, async () => {
+  class GateModel implements Model {
+    readonly #waiting: ((completion: Completion) => void)[] = []
+    complete(): Promise<Completion> {
+      return new Promise((resolve) => this.#waiting.push(resolve))
+    }
+    release(text: string): void {
+      this.#waiting.shift()?.({ stop: "halt", content: [{ kind: "text", text }] })
+    }
+    get pending(): number {
+      return this.#waiting.length
+    }
+  }
+  const model = new GateModel()
+  const memory = Memory.volatile()
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  const world = new World(machine, { maxSteps: 5 })
+
+  const direct = world.run()
+  while (model.pending === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+  world.send([{ kind: "text", text: "a process word arrives" }], "process")
+  while (model.pending < 2) await new Promise<void>((resolve) => setImmediate(resolve))
+  model.release("first answer")
+  model.release("final answer")
+
+  const result = await direct
+  assert.equal(result.halted, true)
+  assert.equal(typeof result.head, "string")
+})
