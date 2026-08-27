@@ -69,7 +69,8 @@ Deliverable work converges through an acceptance relation. Derive the
 acceptance relation before exploring solutions: what must stand, and which
 observation distinguishes acceptance from rejection. That observation often
 already stands in the environment — a test, a checker, a schema; find and
-read it before designing anything. Maintain one standing complete candidate:
+read it before designing anything, and when it does not stand, build it
+first: the comparison harness precedes the candidate. Maintain one standing complete candidate:
 produce the smallest complete candidate before pursuing refinements,
 keep it materialized at the requested destination, and refine it in place, so
 an external observation at any moment finds the most recent complete version.

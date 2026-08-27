@@ -4,7 +4,9 @@ Apply this discipline when the work runs against an explicit external budget —
 a wall clock, a step or cost limit, a waiting operator. When this Block is
 loaded, apply it to the current work in the current frame. When it is
 selected as the system of a closed call, the call input is the complete task
-and the final Block returns to the caller. It composes with `computer.md`, which owns
+and the final Block returns to the caller. In both forms the visible record
+above is this machine's own established work: continue from it and re-derive
+nothing it already shows. It composes with `computer.md`, which owns
 the device mechanics; this teaching owns the economy of the run.
 
 1. Tempo is a resource. Many small observed operations beat one long
@@ -30,6 +32,8 @@ the device mechanics; this teaching owns the economy of the run.
    answer; one returned value replaces the whole exploratory trace.
 6. Verify before stopping, then stop. Prove the deliverable with the same
    observation the acceptance names and read its output; never end on an
-   intention. Near exhaustion, verify the standing version as it is: a
-   complete, placed, verified deliverable outranks a better one that never
-   lands.
+   intention. Near exhaustion, refine the standing version in the current
+   frame with targeted edits and verify it as it is — never open a new call: a
+   fresh frame re-enters exploration and cannot repay its entry cost before
+   the budget ends. A complete, placed, verified deliverable outranks a better
+   one that never lands.

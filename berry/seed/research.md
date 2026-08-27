@@ -3,7 +3,9 @@
 Apply this discipline to the complete research brief. When this Block is
 loaded, continue the work in the current frame. When it is selected as the
 system of a closed call, the call input is the brief and the final Block
-returns to the caller. Acquisition is finite: one search bundle, one fetch
+returns to the caller. In both forms the visible record above is this
+machine's own established work: continue from it and re-derive nothing it
+already shows. Acquisition is finite: one search bundle, one fetch
 bundle, and at most one repair bundle. A bundle may contain several independent
 tool calls. After the repair bundle, synthesize with named gaps; never announce
 "one more search" and reopen acquisition.

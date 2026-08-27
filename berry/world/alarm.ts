@@ -37,7 +37,7 @@ export class Alarm {
     this.#mark(this.#budgetMs / 2, (remainingS) =>
       `Half of the wall-clock budget is spent: about ${remainingS}s remain. Keep the remaining plan sized to that.`)
     this.#mark(this.#budgetMs - margin, (remainingS) =>
-      `About ${remainingS}s of wall-clock remain. Converge now: write the best available deliverables to their required paths before continuing any exploration.`)
+      `About ${remainingS}s of wall-clock remain. Converge now: write the best available deliverables to their required paths before continuing any exploration. Continue in the current frame with targeted edits — do not open new calls.`)
   }
 
   disarm(): void {

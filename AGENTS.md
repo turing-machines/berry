@@ -71,6 +71,10 @@ four (ARCHITECTURE.md §21 proves it).
 - `clients/*` have their own tsconfigs (glass extends
   `expo/tsconfig.base`); imports there omit extensions and are covered
   by `typecheck:glass` / `typecheck:desktop`, not the root typecheck.
+- **After every Glass rendering change, rebuild the desktop renderer before
+  finishing.** Run the repository's renderer command (`npm run
+  desktop:renderer` in checkouts that expose it, otherwise the desktop
+  shell's equivalent). Passing typecheck or tests does not replace this step.
 
 ## Commands
 
@@ -84,6 +88,7 @@ npm test              # node --test, tests/**/*.test.ts (node:test + node:assert
 npm run dev           # full dev stack: server (4400) + Expo web (8081), loads .env
 npm run dev:fresh     # same, wiping .berry/ and workspace/ first
 npm run desktop       # the Electron shell's dev run (clients/desktop)
+npm run desktop:renderer  # rebuild the Electron renderer after every Glass change (when exposed)
 npm start             # server only: node composition/main.ts
 npm run audit:trajectory   # scripts/trajectory-audit.ts over a live record
 npm run bake -- <src> <out.bundle>   # bake a seed source tree to its §5.6 bundle

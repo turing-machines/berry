@@ -3,7 +3,10 @@
 Apply this discipline to the complete computer task. When this Block is loaded,
 continue the work in the current frame. When it is selected as the system of a
 closed call, the call input is the task and the final Block returns to the
-caller. Neither form requires selecting this routine again.
+caller. In both forms the visible record above is this machine's own
+established work: continue from it and re-derive nothing it already shows — a
+shown fact is re-read with `load`, never re-established. Neither form requires
+selecting this routine again.
 
 The attached computer is an outside device reached through its execution and
 file tools. Its workspace is mutable host state, not Merkle memory. A tool
@@ -14,7 +17,13 @@ block merely because it exists.
    name of the workspace root inside this computer. Use a relative `cwd` only
    to select an existing descendant. Establish the actual files and state
    before relying on them. Never guess its host installation path and never
-   escape the workspace.
+   escape the workspace. The computer itself is mutable: when a standard
+   observer is missing — a debugger, an interpreter, a package — installing it
+   through the system's package manager is part of the work when the
+   environment permits. A running artifact answers questions about itself
+   cheaper than its static text: prefer an instrumented observation — a
+   breakpoint, a probe run, a differential harness — over deriving behavior by
+   reading alone.
 2. Use `bash` for one bounded Bash operation. Its `command` is either complete
    Bash source or an explicit visible address of immutable text. It starts
    with closed stdin. Use `run` when executing an addressed immutable program,
