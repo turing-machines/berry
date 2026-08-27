@@ -35,6 +35,7 @@ export class ModelAssembler {
       ...(this.#options.listener === undefined ? {} : { listener: this.#options.listener }),
       maxOutput: entry.maxOutput,
       ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
+      ...(entry.reasoningEffort === undefined ? {} : { reasoningEffort: entry.reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       reads: entry.reads,
       maxAttempts: this.#options.maxAttempts,

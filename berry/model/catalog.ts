@@ -17,6 +17,7 @@ const json = new CanonicalCodec()
  */
 
 export type Protocol = "openai" | "openrouter"
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
 
 export type Provider = Readonly<{
   name: string
@@ -37,6 +38,7 @@ export type ModelEntry = Readonly<{
   reads: readonly string[]
   emits: readonly string[]
   temperature?: number
+  reasoningEffort?: ReasoningEffort
   /** THE UPSTREAM IS NAMED: a router (the openrouter protocol) serves one wire id from several hosts whose serving
    * stacks differ — measured on minimax/minimax-m3: one host's tool-call parser dropped a third of the model's calls
    * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
@@ -118,6 +120,10 @@ const parseCatalog = (text: string): CatalogData => {
     if (typeof wire !== "string" || wire === "") refuse(`models.${name}.wire`, "the model id the wire understands")
     const maxOutput = positiveInteger(`models.${name}.max_output`, held["max_output"])
     const temperature = numberOr(`models.${name}.temperature`, held["temperature"])
+    const reasoningEffort = held["reasoning_effort"]
+    if (reasoningEffort !== undefined && !["none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(reasoningEffort as string)) {
+      refuse(`models.${name}.reasoning_effort`, "expected none, minimal, low, medium, high, xhigh, or max")
+    }
     const contextWindow = positiveInteger(`models.${name}.context_window`, held["context_window"])
     if (maxOutput >= contextWindow) refuse(`models.${name}.max_output`, "must be smaller than context_window")
     const upstream = wordsOr(`models.${name}.upstream`, held["upstream"], "a non-empty list of upstream host names, in order of preference")
@@ -134,6 +140,7 @@ const parseCatalog = (text: string): CatalogData => {
       reads,
       emits,
       ...(temperature === undefined ? {} : { temperature }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(upstream === undefined ? {} : { upstream }),
     })
   }

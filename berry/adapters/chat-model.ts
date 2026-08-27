@@ -5,7 +5,7 @@ import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/compile.ts"
 import { ProcessorFault } from "../processor/processor.ts"
 import type { Model, Listener } from "../model/model.ts"
-import type { Protocol } from "../model/catalog.ts"
+import type { Protocol, ReasoningEffort } from "../model/catalog.ts"
 import { Logger } from "../infra/log.ts"
 import { ChatWire } from "./chat-wire.ts"
 
@@ -51,6 +51,7 @@ export type ChatModelOptions = Readonly<{
   baseUrl?: string
   maxOutput?: number
   temperature?: number
+  reasoningEffort?: ReasoningEffort
   /** The hosts a router runs this model on, in order — none other (the
    * catalog's pin; model/catalog.ts says what it was bought with). */
   upstream?: readonly string[]
@@ -151,6 +152,7 @@ export class ChatModel implements Model {
       stream_options: { include_usage: true }, // the provider's final word on usage rides the last chunk
       ...(tools.length === 0 ? {} : { tools }),
       ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+      ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
       ...(options.maxOutput === undefined ? {} : { [dialect.cap]: options.maxOutput }),
       ...(options.upstream === undefined || dialect.routing === undefined ? {} : { [dialect.routing]: { order: [...options.upstream], allow_fallbacks: false } }),
     }

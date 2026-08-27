@@ -498,7 +498,8 @@ between a compiled context and provider chat notation. Stream events are
 withdrawable observations; the committed output remains the truth.
 
 Every model row has required `context_window` and `max_output` token facts in
-`catalog/models.yaml`. Composition reserves `max_output` from
+`catalog/models.yaml`; optional sampling and reasoning effort are facts of that
+same selected row, never ambient runtime policy. Composition reserves `max_output` from
 `context_window` and supplies the remaining input window plus the output cap
 to `Machine`. Its bounded page is the lesser of those two capacities, so it
 also contains no independent model-size guess. Processor has no model-size

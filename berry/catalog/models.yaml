@@ -53,6 +53,14 @@ models:
     max_output: 64000
     reads: [text, image]
     emits: [text]
+  claude-sonnet-5-high:
+    context_window: 1000000
+    provider: openrouter
+    wire: anthropic/claude-sonnet-5
+    max_output: 128000
+    reasoning_effort: high
+    reads: [text, image]
+    emits: [text]
   minimax-m3:
     context_window: 1048576
     provider: openrouter

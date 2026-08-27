@@ -86,13 +86,16 @@ models:
     wire: small-1
     context_window: 8192
     max_output: 1024
+    reasoning_effort: high
 `)
   const entry = catalog.entry("small")
   assert.equal(entry?.provider.baseUrl, "http://localhost:9000/v1")
   assert.equal(entry.contextWindow, 8192)
   assert.equal(entry.maxOutput, 1024)
+  assert.equal(entry.reasoningEffort, "high")
   assert.deepEqual(entry?.reads, ["text"])
   assert.throws(() => ModelCatalog.fromText("providers: {}\nmodels:\n  x:\n    provider: absent\n    wire: x\n"), /unknown provider/)
   assert.throws(() => ModelCatalog.fromText("providers:\n  p:\n    protocol: openai\n    auth_env: KEY\nmodels:\n  x:\n    provider: p\n    wire: x\n    max_output: 1\n"), /context_window.*positive integer/)
   assert.throws(() => ModelCatalog.fromText("providers:\n  p:\n    protocol: openai\n    auth_env: KEY\nmodels:\n  x:\n    provider: p\n    wire: x\n    context_window: 100\n    max_output: 100\n"), /max_output.*smaller than context_window/)
+  assert.throws(() => ModelCatalog.fromText("providers:\n  p:\n    protocol: openai\n    auth_env: KEY\nmodels:\n  x:\n    provider: p\n    wire: x\n    context_window: 100\n    max_output: 10\n    reasoning_effort: enormous\n"), /reasoning_effort.*expected/)
 })
