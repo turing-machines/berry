@@ -86,7 +86,7 @@ targets.
 - `BERRY_HTTP_MS` — `web_fetch` timeout; default `30000`
 - `BERRY_MODEL_ATTEMPTS` — finite model-wire attempts per generation; default `3`
 - `BERRY_MODEL_TIMEOUT_MS` — absolute deadline for one model-wire attempt,
-  including consumption of its streaming body; default `240000`
+  including consumption of its streaming body; default `60000`
 - `BERRY_MODEL_RETRY_MS` — abortable delay between transient wire attempts; default `1000`
 - `BERRY_INLINE_LIMIT` — maximum fetched bytes returned inline; default
   `65536`
