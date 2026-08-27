@@ -721,17 +721,20 @@ retains its `machineId`.
 
 `World` is the sole outside door into a started Machine. Operator input is
 committed as the same `input` block that the model sees and the client
-renders. A newer input aborts the older in-flight generation; only the
-newest requested run may continue. The committed graph, not a parallel
+renders. A newer operator word aborts the older in-flight generation; only
+the newest requested run may continue. The committed graph, not a parallel
 message queue, preserves all inputs.
 
 World projects Machine's nominal identity for transport and presentation. The
 identity does not enter Memory, the tag, Processor registers, or model context.
 
 Process output uses the same ingress and the same input-block body as operator
-input. A process event observed while a pass is active supersedes that pass in
-the same way any newer input does; all earlier committed inputs remain on the
-lineage. A restored session is quiet during start: its observations may be
+input. The pass is the interrupt atom: a process event observed while a pass
+is active is staged at the door and committed, in arrival order, when that
+pass yields; a waking event then begins the next pass from the enriched
+record. Only an operator word supersedes a pass in flight — a process cannot
+withdraw a paid completion, so a chatty process can never starve the machine.
+A restored session is quiet during start: its observations may be
 recorded but do not begin a model pass until the operator next addresses the
 machine.
 

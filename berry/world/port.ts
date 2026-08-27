@@ -6,13 +6,21 @@ import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Machine } from "../machine.ts"
 import type { LogPort } from "../processor/port.ts"
-import type { ComputerSessions, SessionNotice } from "./process.ts"
+import type { SessionNotice } from "./process.ts"
 import { FileGraph } from "./files.ts"
+
+/** The face of the process-session subsystem that the door depends on. */
+export type SessionsPort = Readonly<{
+  connect(deliver: (notice: SessionNotice) => void): void
+  restore(blocks: readonly Block[]): void
+  heard(): void
+  shutdown(): Promise<void>
+}>
 
 export type WorldOptions = Readonly<{
   maxSteps?: number
   fault?: (error: unknown) => void
-  sessions?: ComputerSessions
+  sessions?: SessionsPort
   files?: FileGraph
   log?: LogPort
 }>
@@ -28,11 +36,13 @@ export class World {
   readonly #fault: (error: unknown) => void
   readonly #log: LogPort | undefined
   readonly #activity = new Set<() => void>()
+  readonly #staged: SessionNotice[] = []
   #active: AbortController | undefined
   #tail: Promise<void> = Promise.resolve()
   #revision = 0
   #busy = false
-  readonly #sessions: ComputerSessions | undefined
+  #direct = 0
+  readonly #sessions: SessionsPort | undefined
   readonly #files: FileGraph
 
   constructor(machine: Machine, options: WorldOptions) {
@@ -143,6 +153,7 @@ export class World {
           this.#active = undefined
           this.#setBusy(false)
           this.#log?.info("run_drained", { run: revision, head: this.registers.head.value })
+          this.#flush(true)
         }
       }
     })
@@ -150,20 +161,29 @@ export class World {
   }
 
   async run(maxSteps = this.#maxSteps, signal?: AbortSignal): Promise<Readonly<{ head: string; halted: boolean; steps: number }>> {
+    this.#direct += 1
     try {
       const result = await this.#machine.run(maxSteps, signal)
-      return { ...result, head: result.head.value }
+      this.#direct -= 1
+      this.#flush(true)
+      if (this.#busy) await this.#quiet()
+      return { head: this.registers.head.value, halted: this.halted, steps: result.steps }
     } catch (error) {
+      this.#direct -= 1
       if (signal?.aborted === true || !(error instanceof DOMException) || error.name !== "AbortError") throw error
-      // Superseded: a newer queued run (a process event, an operator word)
-      // owns the continuation. Supersession is cancellation, not a fault —
-      // this door follows the queue to quiet instead of failing the task.
+      // Superseded: a newer queued run (an operator word) owns the
+      // continuation. Supersession is cancellation, not a fault — this door
+      // follows the queue to quiet instead of failing the task.
       this.#log?.info("run_superseded", { head: this.registers.head.value })
-      for (;;) {
-        await this.#tail.catch(() => undefined)
-        if (!this.#busy) break
-      }
+      await this.#quiet()
       return { head: this.registers.head.value, halted: this.halted, steps: 0 }
+    }
+  }
+
+  async #quiet(): Promise<void> {
+    for (;;) {
+      await this.#tail.catch(() => undefined)
+      if (!this.#busy) break
     }
   }
 
@@ -181,6 +201,7 @@ export class World {
     active?.abort()
     this.#log?.info("interrupt_signalled", { run, active: active !== undefined, head: this.registers.head.value })
     await this.#tail.catch(() => undefined)
+    this.#flush(false)
     this.#log?.info("interrupt_drained", { run, head: this.registers.head.value, busy: this.#busy })
     return true
   }
@@ -191,9 +212,30 @@ export class World {
     this.#machine.stop()
   }
 
+  /** The pass is the interrupt atom: a process event observed while a pass is
+   * active is staged at the door and committed when that pass yields. Only an
+   * operator word supersedes a pass in flight. */
   #process(notice: SessionNotice): void {
+    if (this.#busy || this.#direct > 0) {
+      this.#staged.push(notice)
+      return
+    }
     if (notice.wake) this.send(notice.content, "process")
     else this.input(notice.content, "process")
+  }
+
+  #flush(mayWake: boolean): void {
+    if (this.#staged.length === 0) return
+    const staged = this.#staged.splice(0)
+    const wake = mayWake && staged.some((notice) => notice.wake)
+    try {
+      for (const notice of staged.slice(0, wake ? -1 : staged.length)) this.input(notice.content, "process")
+      const last = staged[staged.length - 1]
+      if (wake && last !== undefined) this.send(last.content, "process")
+    } catch (error) {
+      this.#log?.fault("flush_failed", { staged: staged.length, hint: error instanceof Error ? error.message : String(error) })
+      this.#fault(error)
+    }
   }
 
   #setBusy(value: boolean, notify = true): void {

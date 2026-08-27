@@ -808,3 +808,51 @@ test("a direct run superseded by a queued process word follows the queue instead
   assert.equal(result.halted, true)
   assert.equal(typeof result.head, "string")
 })
+
+test("a process notice during an active pass is staged and lands when the pass yields", { timeout: 2_000 }, async () => {
+  class GateModel implements Model {
+    readonly #waiting: ((completion: Completion) => void)[] = []
+    complete(): Promise<Completion> {
+      return new Promise((resolve) => this.#waiting.push(resolve))
+    }
+    release(text: string): void {
+      this.#waiting.shift()?.({ stop: "halt", content: [{ kind: "text", text }] })
+    }
+    get pending(): number {
+      return this.#waiting.length
+    }
+  }
+  const tick = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve))
+  const model = new GateModel()
+  const memory = Memory.volatile()
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  let deliver: ((notice: { content: Content; wake: boolean }) => void) | undefined
+  const world = new World(machine, {
+    maxSteps: 5,
+    sessions: {
+      connect: (handed) => { deliver = handed },
+      restore: () => undefined,
+      heard: () => undefined,
+      shutdown: () => Promise.resolve(),
+    },
+  })
+
+  const settle = async (want: number): Promise<void> => {
+    while (model.pending < want) await tick()
+  }
+  const direct = world.run()
+  await settle(1)
+  deliver?.({ content: [{ kind: "text", text: "the process speaks mid-pass" }], wake: true })
+  await tick()
+  await tick()
+  assert.equal(model.pending, 1) // the pass in flight was not withdrawn
+  model.release("first answer")
+  await settle(1) // the staged word wakes the next pass
+  model.release("second answer")
+  const result = await direct
+  assert.equal(result.halted, true)
+  const lineage = world.lineage()
+  const staged = lineage.filter((block) => block.body.kind === "input" && block.provenance === "process")
+  assert.equal(staged.length, 1)
+})
