@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { ChatWire } from "../adapters/chat-wire.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { Machine } from "../machine.ts"
@@ -757,4 +758,22 @@ test("a typed Model fault keeps its code in the durable trap", async () => {
   const terminal = memory.get(machine.registers.head)
   assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "trap")
   assert.match(JSON.stringify(terminal?.content), /context_overflow/)
+})
+
+test("a completion's reasoning survives the record and replays on the last assistant message", async () => {
+  const reasoning: Json = [{ type: "reasoning.text", text: "prior thinking", signature: "sig", format: "anthropic-claude-v1" }]
+  const memory = Memory.volatile()
+  const model = new ScriptedModel([{ stop: "halt", content: [{ kind: "text", text: "done" }], reasoning }])
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+
+  const run = await machine.run(1)
+
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  const output = closure.find((block) => block.body.kind === "output")
+  assert.ok(output?.body.kind === "output")
+  assert.deepEqual(output.body.completion.reasoning, reasoning)
+  const wire = ChatWire.messages(machine.context())
+  const assistant = wire.filter((message) => message["role"] === "assistant").at(-1)
+  assert.deepEqual(assistant?.["reasoning_details"], reasoning)
 })

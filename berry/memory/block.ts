@@ -219,6 +219,7 @@ export class BlockCodec {
           content: content(body.completion.content),
           ...(body.completion.call === undefined ? {} : { call: body.completion.call as unknown as Json }),
           ...(body.completion.calls === undefined ? {} : { calls: body.completion.calls as unknown as Json }),
+          ...(body.completion.reasoning === undefined ? {} : { reasoning: body.completion.reasoning }),
         },
         tag: body.tag.value,
         base: body.base.value,

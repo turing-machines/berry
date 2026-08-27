@@ -793,6 +793,9 @@ export class Processor {
       content: completion.content,
       ...(completion.call === undefined ? {} : { call: relocate(completion.call) }),
       ...(completion.calls === undefined ? {} : { calls: completion.calls.map(relocate) }),
+      // the provider's reasoning record rides the completion untouched; it is
+      // not words, so #completionJson never counts it against the output window
+      ...(completion.reasoning === undefined ? {} : { reasoning: completion.reasoning }),
     }
   }
 
