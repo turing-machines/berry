@@ -346,6 +346,14 @@ supersedes the cycle while the model is running, the completion is
 discarded and cannot commit against the new head. Supersession is cancellation,
 not a Processor fault, and cannot append a trap to the newer head.
 
+The compiled window is a cache over the record, and CompactPolicy is its
+eviction: result pages older than the standing fold budget render as address
+stubs — a projection change, never a memory change — and `load` returns any
+folded page whole. Manual overlays lost to automatic paging (Atlas): the
+machine folds by threshold, the model never learns to trim itself; `set_base`
+remains the model's deliberate cut, not its bookkeeping. The model's own
+words and the world's words never fold, and the newest result stays whole.
+
 Before that commit, a valid designation in a language-instruction operand
 is recorded in its canonical visible address spelling and as a typed parent.
 Completion words are never rewritten. The durable instruction therefore

@@ -45,6 +45,10 @@ export type Context = Readonly<{
 export type CompilerLimits = Readonly<{
   contextWindow: number
   zipper: number
+  /** CompactPolicy: the standing budget of unfolded result-page characters,
+   * counted from the newest result backwards. Result pages past the budget
+   * render as address stubs; absent means no folding. */
+  fold?: number
 }>
 
 const STORE_PART: Json = {
@@ -169,7 +173,7 @@ export class CompileFault extends Error {
 export class ContextCompiler {
   readonly #memory: Memory
   readonly #graph: Graph
-  readonly #limits: Readonly<{ contextWindow: number; zipper: number }>
+  readonly #limits: CompilerLimits
   readonly #json = new CanonicalCodec()
 
   constructor(memory: Memory, graph: Graph, limits: CompilerLimits) {
@@ -178,6 +182,7 @@ export class ContextCompiler {
     this.#limits = limits
     if (!Number.isSafeInteger(this.#limits.contextWindow) || this.#limits.contextWindow <= 0) throw new Error("contextWindow must be a positive integer")
     if (!Number.isSafeInteger(this.#limits.zipper) || this.#limits.zipper <= 0) throw new Error("zipper must be a positive integer")
+    if (this.#limits.fold !== undefined && (!Number.isSafeInteger(this.#limits.fold) || this.#limits.fold <= 0)) throw new Error("fold must be a positive integer")
   }
 
   compile(registers: Registers): Context {
@@ -244,9 +249,37 @@ export class ContextCompiler {
       messages.push({ address: argument.owner, role: "user", blocks: [{ type: "text", text: this.#zip(text, argument.owner, addresses) }] })
     }
     for (const block of visible) messages.push(this.#message(block, addresses))
+    this.#fold(messages, addresses)
 
     const size = system.text.length + addresses.addressOf(system.address).length + 2 + this.#json.stringify(tools as unknown as Json).length + this.#json.stringify(messages as unknown as Json).length
     return { system, messages, tools, addresses: addresses.table, size }
+  }
+
+  /** CompactPolicy: the window is a cache over the record. Result pages older
+   * than the standing fold budget render as address stubs — a projection
+   * change, never a memory change; `load` returns any folded page whole. The
+   * model's own words and the world's words never fold, and the newest result
+   * message stays whole regardless of size. */
+  #fold(messages: Message[], addresses: Resolver): void {
+    const budget = this.#limits.fold
+    if (budget === undefined) return
+    const newest = messages.findLastIndex((message) => message.role === "tool")
+    let spent = 0
+    for (let at = messages.length - 1; at >= 0; at -= 1) {
+      const message = messages[at]
+      if (message === undefined || message.role !== "tool") continue
+      let touched = false
+      const blocks = message.blocks.map((block): MessageBlock => {
+        if (block.type !== "tool_result") return block
+        spent += block.content.length
+        if (at === newest || spent <= budget) return block
+        const stub = `[folded page · ${block.content.length} chars · load ${addresses.addressOf(message.address)} with offset 0 to reread]`
+        if (stub.length >= block.content.length) return block
+        touched = true
+        return { ...block, content: stub }
+      })
+      if (touched) messages[at] = { ...message, blocks }
+    }
   }
 
   #tools(registers: Registers): readonly ToolDefinition[] {

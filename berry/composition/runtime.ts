@@ -139,7 +139,14 @@ export class Composition {
       log: this.logger.channel("machine"),
       // The advertised window contains prompt and completion. Reserving the
       // configured completion cap leaves the compiler its lawful input side.
-      limits: { contextWindow: inputWindow, outputWindow: modelEntry.maxOutput, zipper: Math.min(inputWindow, modelEntry.maxOutput) },
+      // The fold budget is the economic window: past it, stale result pages
+      // render as address stubs (BERRY_COMPACT_CHARS, 0 turns folding off).
+      limits: {
+        contextWindow: inputWindow,
+        outputWindow: modelEntry.maxOutput,
+        zipper: Math.min(inputWindow, modelEntry.maxOutput),
+        ...(this.integer("BERRY_COMPACT_CHARS", 131_072) > 0 ? { fold: this.integer("BERRY_COMPACT_CHARS", 131_072) } : {}),
+      },
     })
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")

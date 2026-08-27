@@ -12,7 +12,7 @@ import { Graph } from "../memory/graph.ts"
 import type { Json } from "../memory/codec.ts"
 import { Memory } from "../memory/memory.ts"
 import { Tree } from "../memory/tree.ts"
-import type { Context } from "../processor/compile.ts"
+import type { Context, MessageBlock } from "../processor/compile.ts"
 import type { Model } from "../model/model.ts"
 import { ProcessorFault } from "../processor/processor.ts"
 import { World } from "../world/port.ts"
@@ -352,6 +352,53 @@ test("an external tool request consumes one model step", async () => {
   assert.equal(result.halted, true)
   assert.equal(memory.get(result.head)?.body.kind, "output")
   assert.equal(model.contexts.length, 2)
+})
+
+test("CompactPolicy folds stale result pages into loadable address stubs", async () => {
+  const loud = "x".repeat(3_000)
+  const memory = Memory.volatile()
+  const model = new ScriptedModel([
+    ScriptedModel.call("echo", { value: loud }),
+    ScriptedModel.call("echo", { value: loud }),
+    ScriptedModel.say("done"),
+  ])
+  const machine = new Machine({
+    machineId: "test",
+    limits: { ...MACHINE_LIMITS, fold: 4_000 },
+    memory,
+    model,
+    tools: new Tools([new Echo()]),
+    head: new VolatileHead(),
+  })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  const result = await machine.run(3)
+  assert.equal(result.halted, true)
+  const last = model.contexts[2]
+  assert.ok(last !== undefined)
+  const pages = last.messages
+    .filter((message) => message.role === "tool")
+    .flatMap((message) => message.blocks)
+    .filter((block): block is Extract<MessageBlock, { type: "tool_result" }> => block.type === "tool_result")
+  assert.equal(pages.length, 2)
+  const stale = pages[0]?.content ?? ""
+  assert.match(stale, /^\[folded page · \d+ chars · load #[0-9a-f]+ with offset 0 to reread\]$/)
+  const spelled = /load (#[0-9a-f]+)/.exec(stale)?.[1]
+  assert.ok(spelled !== undefined && last.addresses.has(spelled), "the stub's address must stay a loadable operand")
+  assert.ok((pages[1]?.content ?? "").includes(loud), "the newest result stays whole")
+
+  const control = new ScriptedModel([
+    ScriptedModel.call("echo", { value: loud }),
+    ScriptedModel.call("echo", { value: loud }),
+    ScriptedModel.say("done"),
+  ])
+  const unfolded = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory: Memory.volatile(), model: control, tools: new Tools([new Echo()]), head: new VolatileHead() })
+  unfolded.start(undefined, [{ kind: "text", text: "go" }])
+  await unfolded.run(3)
+  const both = control.contexts[2]?.messages
+    .filter((message) => message.role === "tool")
+    .flatMap((message) => message.blocks)
+    .filter((block) => block.type === "tool_result") ?? []
+  assert.ok(both.every((block) => block.type === "tool_result" && block.content.includes(loud)), "without a fold budget every page stays whole")
 })
 
 test("model terminal stops commit once and never dispatches another cycle", async () => {
