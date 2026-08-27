@@ -22,11 +22,6 @@ import { ChatWire } from "./chat-wire.ts"
  * library's opinion of it.
  */
 
-/** The model's timeout: a hung request becomes an error the loop's
- * carrier road owns — the SDK's own retries are disabled, one owner of
- * retry policy. */
-const TIMEOUT_MS = 240_000
-
 /** The overflow's vendor notations: each dialect words its window
  * refusal its own way; the signs map them all onto the ONE processor
  * exception whose terminal trap Processor commits. */
@@ -71,6 +66,7 @@ export type ChatModelOptions = Readonly<{
   /** One immutable context may cross the unreliable wire this many times.
    * A completed stream is still accepted exactly once. */
   maxAttempts: number
+  attemptTimeoutMs: number
   retryDelayMs: number
   log?: Logger
 }>
@@ -101,6 +97,22 @@ const wait = (milliseconds: number, signal?: AbortSignal): Promise<void> => new 
   signal?.addEventListener("abort", abort, { once: true })
 })
 
+/** A provider may return response headers and then leave its body open
+ * forever. SDK request timeouts commonly stop at those headers, so the
+ * carrier races the whole stream fold against the attempt's signal. */
+const interruptible = async <T>(operation: Promise<T>, signal: AbortSignal): Promise<T> => {
+  if (signal.aborted) throw signal.reason
+  let rejectAbort: ((reason: unknown) => void) | undefined
+  const interrupted = new Promise<never>((_resolve, reject) => { rejectAbort = reject })
+  const abort = (): void => rejectAbort?.(signal.reason)
+  signal.addEventListener("abort", abort, { once: true })
+  try {
+    return await Promise.race([operation, interrupted])
+  } finally {
+    signal.removeEventListener("abort", abort)
+  }
+}
+
 export class ChatModel implements Model {
   private readonly options: ChatModelOptions
   private readonly client: OpenAI
@@ -108,13 +120,14 @@ export class ChatModel implements Model {
 
   constructor(options: ChatModelOptions) {
     if (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts <= 0) throw new Error("maxAttempts must be a positive integer")
+    if (!Number.isSafeInteger(options.attemptTimeoutMs) || options.attemptTimeoutMs <= 0) throw new Error("attemptTimeoutMs must be a positive integer")
     if (!Number.isSafeInteger(options.retryDelayMs) || options.retryDelayMs <= 0) throw new Error("retryDelayMs must be a positive integer")
     this.options = options
     this.log = options.log ?? Logger.silent("wire")
     const baseUrl = options.baseUrl ?? DIALECTS[options.protocol].baseUrl
     this.client = new OpenAI({
       apiKey: options.key,
-      timeout: TIMEOUT_MS,
+      timeout: options.attemptTimeoutMs,
       maxRetries: 0,
       ...(baseUrl === undefined ? {} : { baseURL: baseUrl }),
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
@@ -143,10 +156,23 @@ export class ChatModel implements Model {
     }
     for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
       const started = Date.now()
+      let accepting = true
+      const attemptListener: Listener | undefined = listener === undefined
+        ? undefined
+        : (event) => { if (accepting) listener(event) }
+      const deadline = new AbortController()
+      const timer = setTimeout(
+        () => deadline.abort(new DOMException("model attempt timed out", "TimeoutError")),
+        options.attemptTimeoutMs,
+      )
+      const attemptSignal = signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal])
       listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
       try {
-        const chunks = (await this.client.chat.completions.create(request as never, signal === undefined ? undefined : { signal })) as unknown as AsyncIterable<Json>
-        const { payload, unconsumed } = await ChatWire.fold(chunks, listener)
+        const folded = (async () => {
+          const chunks = (await this.client.chat.completions.create(request as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
+          return ChatWire.fold(chunks, attemptListener)
+        })()
+        const { payload, unconsumed } = await interruptible(folded, attemptSignal)
         listener?.({ kind: "done" })
         if (Object.keys(unconsumed).length > 0) this.log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
         const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage
@@ -163,12 +189,13 @@ export class ChatModel implements Model {
           this.log.info("wire_interrupted", { vendor: options.protocol, model: options.wire, attempt, ms: Date.now() - started })
           throw error
         }
+        const timedOut = deadline.signal.aborted
         const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
         if (OVERFLOW_SIGNS.test(written)) {
           this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
           throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
         }
-        if (retryable(error) && attempt < options.maxAttempts) {
+        if ((timedOut || retryable(error)) && attempt < options.maxAttempts) {
           this.log.warn("wire_retry", {
             vendor: options.protocol,
             model: options.wire,
@@ -183,6 +210,9 @@ export class ChatModel implements Model {
         }
         this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
         throw new Error(written)
+      } finally {
+        accepting = false
+        clearTimeout(timer)
       }
     }
     throw new Error("unreachable model attempt boundary")

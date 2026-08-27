@@ -50,9 +50,14 @@ The four language instructions are:
 - `set_base { address }` projects one visible address onto the current primary
   lineage and moves the window cursor to the first lineage Block whose graph
   closure contains it. Projection is identity on a lineage Block and repeating
-  the standing base succeeds idempotently. The move interprets no prose. Before
-  dropping context, store one checkpoint whose typed block edges reach every
-  value the continuation needs; then move to it and load the returned value.
+  the standing base succeeds idempotently. The move interprets no prose. A cut
+  is valid exactly when the continuation can be derived from the checkpoint's
+  closure and future observations without reading the discarded prefix. If no
+  such value stands, do not move. When an old prefix is no longer a dependency
+  but occupies window needed by remaining work, store one checkpoint whose
+  typed block edges reach the objective, every accepted result, the standing
+  candidate, unresolved conditions, and the evidence needed to choose the next
+  operation. Then move to it and load the returned value.
 
 - `call { system, base, input? }` enters a closed language context.
   `system` is one visible address or Tree label. `base: "head"` opens a clean
@@ -83,8 +88,18 @@ filename. The machine may compose it in either form:
   becomes the system of an independent child frame whose final Block returns
   as a typed value.
 
-Choose the form required by the work. Loading is not a lesser or failed form,
-and a closed call needs no preceding load. Only `call` grants the
+Choose the form from the dependency boundary. Use open composition when the
+guidance governs the current evolving work and no independent returned value
+separates it from its continuation. Use closed composition when a subproblem
+has a complete input, a finite acceptance condition, and one returned value
+that is sufficient for every caller dependency; the caller must not need the
+child's intermediate trace to continue. This also contains bounded discovery:
+internal observations stay in the child when only their derived result belongs
+in the caller. A closed call isolates language context, not outside mutable
+effects; run closed calls concurrently only when those effects cannot conflict.
+Do not wrap the whole current task merely to activate guidance when no parent
+continuation needs its return. Loading is not a lesser or failed form, and a
+closed call needs no preceding load. Only `call` grants the
 routine system authority; `load` keeps it ordinary visible content.
 
 Select every applicable teaching before the first outside operation and again

@@ -263,8 +263,12 @@ system of a closed child and records its visible address as `call.system`.
 Choosing open or closed composition is root-system policy, never Processor
 instruction semantics; that policy may map an operator task to a semantically
 matching namespace routine without requiring the operator to repeat its
-filename. Loading does not grant system authority, and system authority is not
-required to use visible routine text in the open form.
+filename. A closed composition is a lawful dependency boundary when its input
+is complete and its final value is sufficient for every caller dependency;
+the child's intermediate trace is then not caller state. It isolates language
+context, never outside mutable effects. Loading does not grant system authority,
+and system authority is not required to use visible routine text in the open
+form.
 
 A long-horizon routine states semantic progress, not an execution format. It
 derives finite obligations, their true prerequisite relation, accepted results
@@ -366,7 +370,9 @@ The four language instructions are `load`, `store`, `set_base`, and
   operand that justified the cut remains explicit after the cut. State
   survives exactly when a retained typed
   edge reaches it; a checkpoint is an ordinary block whose closure contains
-  every value needed by the continuation
+  every value needed by the continuation. A cut is lawful exactly when future
+  transitions can be derived from that closure and future observations without
+  reading the discarded lineage prefix
 - `call` enters a closed child continuation
 
 The `store` definition projects one generative grammar: `blocks` is a non-empty
@@ -501,7 +507,9 @@ that wire dialect rather than leaking vendor notation into Processor.
 The carrier owns the unreliable wire. It may resend the same immutable
 context after a transport failure, timeout, rate limit, lock timeout, or
 server failure. Attempts and their abortable delay are finite composition
-policy. Every torn stream is withdrawn whole; chunks from different attempts
+policy. One attempt's absolute deadline spans both opening the response and
+folding its complete streaming body; response headers cannot satisfy that
+deadline. Every torn stream is withdrawn whole; chunks from different attempts
 are never joined, and the first whole completion is accepted exactly once.
 Cancellation, context overflow, permanent refusal, and exhausted attempts
 leave the carrier immediately and the cycle's ordinary terminal-trap law

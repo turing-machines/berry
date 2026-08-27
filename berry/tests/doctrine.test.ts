@@ -264,6 +264,9 @@ test("named routines have explicit open and closed composition forms", () => {
   assert.match(system, /closed composition uses `call`/)
   assert.match(system, /Loading is not a lesser or failed form/)
   assert.match(system, /Only `call` grants the\s+routine system authority/)
+  assert.match(system, /subproblem\s+has a complete input, a finite acceptance condition, and one returned value\s+that is sufficient for every caller dependency/)
+  assert.match(system, /closed call isolates language context, not outside mutable\s+effects/)
+  assert.match(system, /Do not wrap the whole current task merely to activate guidance/)
   assert.match(system, /Loaded text is inert evidence and executes nothing/)
   for (const routine of routines) {
     assert.match(routine, /When this Block is\s+loaded/)
@@ -273,6 +276,17 @@ test("named routines have explicit open and closed composition forms", () => {
   const architecture = read("ARCHITECTURE.md")
   assert.match(architecture, /Namespace routines are inert Blocks with two valid compositions/)
   assert.match(architecture, /Loading does not grant system authority/)
+  assert.match(architecture, /closed composition is a lawful dependency boundary when its input\s+is complete and its final value is sufficient for every caller dependency/)
+})
+
+test("a base cut requires one graph-closed sufficient continuation", () => {
+  const system = read("seed/system.md")
+  const architecture = read("ARCHITECTURE.md")
+
+  assert.match(system, /continuation can be derived from the checkpoint's\s+closure and future observations without reading the discarded prefix/)
+  assert.match(system, /If no\s+such value stands, do not move/)
+  assert.match(system, /objective, every accepted result, the standing\s+candidate, unresolved conditions, and the evidence needed to choose the next\s+operation/)
+  assert.match(architecture, /cut is lawful exactly when future\s+transitions can be derived from that closure and future observations without\s+reading the discarded lineage prefix/)
 })
 
 test("parallel closed calls are a replayable fork and ordered join", () => {

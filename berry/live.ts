@@ -36,6 +36,7 @@ class LiveRun {
       environment: this.#environment.snapshot(),
       memory,
       maxAttempts: this.#integer("BERRY_MODEL_ATTEMPTS", 3),
+      attemptTimeoutMs: this.#integer("BERRY_MODEL_TIMEOUT_MS", 240_000),
       retryDelayMs: this.#integer("BERRY_MODEL_RETRY_MS", 1_000),
     }).model(this.#model)
     const machine = new Machine({

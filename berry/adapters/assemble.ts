@@ -10,6 +10,7 @@ export type ModelAssemblerOptions = Readonly<{
   listener?: Listener
   memory?: Memory
   maxAttempts: number
+  attemptTimeoutMs: number
   retryDelayMs: number
   log?: Logger
 }>
@@ -37,6 +38,7 @@ export class ModelAssembler {
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       reads: entry.reads,
       maxAttempts: this.#options.maxAttempts,
+      attemptTimeoutMs: this.#options.attemptTimeoutMs,
       retryDelayMs: this.#options.retryDelayMs,
       ...(this.#options.memory === undefined ? {} : { memory: this.#options.memory }),
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),

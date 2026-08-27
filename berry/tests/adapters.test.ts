@@ -101,6 +101,7 @@ test("ChatModel withdraws a transient wire attempt and accepts one whole retry",
     wire: "test",
     fetch: fetcher as typeof globalThis.fetch,
     maxAttempts: 2,
+    attemptTimeoutMs: 1_000,
     retryDelayMs: 1,
     listener: (event) => events.push(event.kind),
   })
@@ -124,6 +125,7 @@ test("ChatModel never retries a permanent refusal or context overflow", async ()
       return new Response('{"error":{"message":"bad request"}}', { status: 400, headers: { "content-type": "application/json" } })
     }) as typeof globalThis.fetch,
     maxAttempts: 3,
+    attemptTimeoutMs: 1_000,
     retryDelayMs: 1,
   })
   await assert.rejects(refusal.complete(context), /bad request/)
@@ -139,6 +141,7 @@ test("ChatModel never retries a permanent refusal or context overflow", async ()
       return new Response('{"error":{"message":"maximum context length exceeded"}}', { status: 400, headers: { "content-type": "application/json" } })
     }) as typeof globalThis.fetch,
     maxAttempts: 3,
+    attemptTimeoutMs: 1_000,
     retryDelayMs: 1,
   })
   await assert.rejects(overflow.complete(context), (error: unknown) => error instanceof ProcessorFault && error.code === "context_overflow")
@@ -151,17 +154,45 @@ test("ChatModel bounds transient attempts and an interrupt cancels retry patienc
     calls += 1
     throw new TypeError("socket reset")
   }) as typeof globalThis.fetch
-  const exhausted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, retryDelayMs: 1 })
+  const exhausted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, retryDelayMs: 1 })
   await assert.rejects(exhausted.complete(context), /Connection error/)
   assert.equal(calls, 3)
 
   calls = 0
   const stop = new AbortController()
-  const interrupted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, retryDelayMs: 10_000 })
+  const interrupted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, retryDelayMs: 10_000 })
   const pending = interrupted.complete(context, stop.signal)
   setTimeout(() => stop.abort(), 10)
   await assert.rejects(pending)
   assert.equal(calls, 1)
+})
+
+test("ChatModel bounds an opened stream whose body never terminates", async () => {
+  let calls = 0
+  const events: string[] = []
+  const encoder = new TextEncoder()
+  const fetcher = (async () => {
+    calls += 1
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'))
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } })
+  }) as typeof globalThis.fetch
+  const model = new ChatModel({
+    protocol: "openrouter",
+    key: "test",
+    wire: "test",
+    fetch: fetcher,
+    maxAttempts: 2,
+    attemptTimeoutMs: 20,
+    retryDelayMs: 1,
+    listener: (event) => events.push(event.kind),
+  })
+
+  await assert.rejects(model.complete(context), /model attempt timed out/)
+  assert.equal(calls, 2)
+  assert.deepEqual(events, ["start", "delta", "abort", "start", "delta", "abort"])
 })
 
 test("Computer starts in its root, refuses a cwd escape, and bounds child lifetime", async (t) => {
