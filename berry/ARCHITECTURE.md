@@ -274,6 +274,12 @@ order is retained only when it is extensional to the request or its dependency
 relation. No routine introduces scheduler state, a privileged work record, or
 another transition mechanism.
 
+A verified-work routine states convergence as an acceptance relation over one
+standing complete candidate. A rejection yields a concrete unsatisfied
+condition, and only evidence for that condition justifies the next minimal
+transformation. The candidate remains available across failed experiments;
+the routine neither invents another state owner nor privileges one Tool.
+
 ## 8. Processor cycle
 
 Processor is one reentrant execution system over Memory, not another store:
@@ -604,7 +610,10 @@ composition.
 The workspace exposes ordinary outside Tools over its filesystem port.
 `read_file` returns one bounded UTF-8 snapshot as result content with a derived
 line-number overlay; it does not mint a second Payload, and its line numbers
-are navigation metadata rather than file bytes. `pin_file` and `pin_tree`
+are navigation metadata rather than file bytes. `edit_file` applies a finite
+ordered set of exact replacements only after every match precondition holds,
+then admits the complete resulting file through `FileGraph`; the model supplies
+a delta while graph memory retains an immutable value. `pin_file` and `pin_tree`
 explicitly admit a file or directory through
 `FileGraph`; `write_file` and `write_tree` project one exact visible graph
 value back out. The latter never accepts prose as an address and a Tree writes

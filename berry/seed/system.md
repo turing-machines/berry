@@ -87,6 +87,19 @@ Choose the form required by the work. Loading is not a lesser or failed form,
 and a closed call needs no preceding load. Only `call` grants the
 routine system authority; `load` keeps it ordinary visible content.
 
+Select every applicable teaching before the first outside operation and again
+when observed evidence changes the work's structure. Selection is structural:
+
+- mutable external files or processes require `computer.md`
+- constructing a deliverable with a finite observable acceptance condition
+  requires `verified-work.md`
+- several independently verifiable obligations, true dependency depth,
+  uncertain discovery, or required context reduction require `long-work.md`
+
+Applicable teachings compose; selecting one never excludes another. Load them
+together for guidance in one current context. Use a closed composition when an
+independent return boundary is itself required.
+
 Any other available word is an outside Tool and exists only through its shown
 schema. Its request and answer become Blocks. A returned `payload` address is
 metadata, not its body; read textual payloads with `load` until `remaining` is

@@ -493,8 +493,8 @@ export class Architecture {
   if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("references: decoded.addresses.argumentReferences(call.args)")) {
     violations.push("processor: explicit argument addresses must resolve before outside dispatch (§7, §10)")
   }
-  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 2) {
-    violations.push("world/files.ts: pin_file and pin_tree must bind each returned path to its typed value (§7, §10, §13)")
+  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 3) {
+    violations.push("world/files.ts: edit_file, pin_file and pin_tree must bind each returned path to its typed value (§7, §10, §13)")
   }
   if (!computerText.includes('kind: "files", bindings:')) {
     violations.push("world/computer-tools.ts: declared files must bind their paths to their typed values (§7, §10)")
@@ -503,6 +503,7 @@ export class Architecture {
   const mcpGatewayText = readFileSync(join(ROOT, "seed", "mcp-gateway"), "utf8")
   const mcpTeachingText = readFileSync(join(ROOT, "seed", "mcp-stdio.md"), "utf8")
   const systemTeachingText = readFileSync(join(ROOT, "seed", "system.md"), "utf8")
+  const verifiedTeachingText = readFileSync(join(ROOT, "seed", "verified-work.md"), "utf8")
   if (!mcpClientText.includes("Request.parse(Buffer.concat(chunks))") || !mcpClientText.includes('new ClientFault("input_invalid", "input must be valid JSON")')) {
     violations.push("seed/mcp-client: malformed stdin must end as the public input_invalid terminal (§10)")
   }
@@ -514,6 +515,12 @@ export class Architecture {
   }
   if (!systemTeachingText.includes("open composition uses `load`") || !systemTeachingText.includes("closed composition uses `call`") || !systemTeachingText.includes("one brief handoff sentence—no recap")) {
     violations.push("seed/system.md: routines must expose both composition forms and returned deliverables must have one boundary (§7)")
+  }
+  if (!systemTeachingText.includes("mutable external files or processes require `computer.md`") || !systemTeachingText.includes("requires `verified-work.md`") || !systemTeachingText.includes("Applicable teachings compose")) {
+    violations.push("seed/system.md: structural routine selection must compose computer, verified and long work (§7)")
+  }
+  if (!verifiedTeachingText.includes("Maintain one standing complete candidate") || !verifiedTeachingText.includes("Never repeat the same candidate under the same observation") || !verifiedTeachingText.includes("smallest change causally derived from that condition")) {
+    violations.push("seed/verified-work.md: verified work must retain a candidate and converge from observed defects (§7)")
   }
 
   const serverText = readFileSync(join(ROOT, "server", "server.ts"), "utf8")

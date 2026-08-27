@@ -64,11 +64,12 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
   const graph = new FileGraph(memory)
   const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
   const readFile = tools.find((tool) => tool.definition.name === "read_file")
+  const editFile = tools.find((tool) => tool.definition.name === "edit_file")
   const pinFile = tools.find((tool) => tool.definition.name === "pin_file")
   const writeFile = tools.find((tool) => tool.definition.name === "write_file")
   const pinTree = tools.find((tool) => tool.definition.name === "pin_tree")
   const writeTree = tools.find((tool) => tool.definition.name === "write_tree")
-  assert.ok(readFile !== undefined && pinFile !== undefined && writeFile !== undefined && pinTree !== undefined && writeTree !== undefined)
+  assert.ok(readFile !== undefined && editFile !== undefined && pinFile !== undefined && writeFile !== undefined && pinTree !== undefined && writeTree !== undefined)
 
   const read = await readFile.invoke({ path: "nested/code.ts", offset: 2, limit: 1 })
   assert.equal(read.some((part) => part.kind === "block"), false)
@@ -123,6 +124,52 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
     references: new Map([[treeWord, treePart.block]]),
   })
   assert.deepEqual(readFileSync(join(workspace, "exported", "source.bin")), Buffer.from(bytes))
+})
+
+test("edit_file applies an exact batch atomically and returns the complete graph value", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-edit-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  const path = join(workspace, "code.ts")
+  writeFileSync(path, "alpha\nrepeat\nrepeat\nomega\n")
+  const memory = Memory.volatile()
+  const graph = new FileGraph(memory)
+  const editFile = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+    .find((tool) => tool.definition.name === "edit_file")
+  assert.ok(editFile !== undefined)
+
+  const edited = await editFile.invoke({
+    path: "code.ts",
+    edits: [
+      { old: "alpha", new: "beta" },
+      { old: "repeat", new: "item", all: true, expect: 2 },
+    ],
+  })
+  assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
+  const state = edited.find((part) => part.kind === "json")
+  assert.deepEqual(state?.kind === "json" ? state.value : undefined, {
+    ok: true,
+    path: "code.ts",
+    mediaType: "text/typescript",
+    size: 21,
+    edits: [{ line: 1, replacements: 1 }, { line: 2, replacements: 2 }],
+    noop: false,
+    bindings: ["code.ts"],
+  })
+  const value = edited.find((part) => part.kind === "block")
+  assert.ok(value?.kind === "block")
+  const projected = graph.project(value.block)
+  assert.equal(projected.kind, "file")
+  assert.equal(projected.kind === "file" ? new TextDecoder().decode(Buffer.concat([...projected.chunks()].map((chunk) => Buffer.from(chunk)))) : "", "beta\nitem\nitem\nomega\n")
+  const snippet = edited.find((part) => part.kind === "text")
+  assert.match(snippet?.kind === "text" ? snippet.text : "", /^1\tbeta/m)
+
+  await assert.rejects(editFile.invoke({
+    path: "code.ts",
+    edits: [{ old: "beta", new: "gamma" }, { old: "missing", new: "value" }],
+  }), /edit 2: old text does not occur; file unchanged/)
+  assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
+  await assert.rejects(editFile.invoke({ path: "code.ts", edits: [{ old: "item", new: "one" }] }), /occurs 2 times/)
+  assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
 })
 
 test("file paths are derived into Tree edges and ambiguous paths are refused", () => {

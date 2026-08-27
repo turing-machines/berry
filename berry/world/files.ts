@@ -291,6 +291,166 @@ class ReadFile extends FileTool {
   }
 }
 
+type ExactEdit = Readonly<{
+  old: string
+  replacement: string
+  all: boolean
+  expect?: number
+}>
+
+type AppliedEdit = Readonly<{
+  line: number
+  replacements: number
+  anchor?: string
+}>
+
+/** A workspace edit is a finite exact transformation. The mutable file is
+ * changed only after every precondition holds; the resulting value crosses
+ * the same FileGraph seam as every other file ingress (§5, §10). */
+class EditFile extends FileTool {
+  readonly definition: ToolDefinition = {
+    name: "edit_file",
+    description: "Atomically edit one UTF-8 workspace file by one or more exact text replacements. Edits apply in order. Each old value must match exactly once unless all is true; expect asserts the exact match count. A failure leaves the file unchanged. Line numbers in read_file output are navigation metadata and must not be copied into old. The complete resulting file is returned as one immutable graph value.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Existing file path relative to the workspace." },
+        edits: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              old: { type: "string", description: "Exact non-empty text currently in the file." },
+              new: { type: "string", description: "Replacement text; an empty value deletes the match." },
+              all: { type: "boolean", description: "Replace every exact match instead of requiring one." },
+              expect: { type: "integer", minimum: 1, description: "Require exactly this many matches." },
+            },
+            required: ["old", "new"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["path", "edits"],
+      additionalProperties: false,
+    },
+  }
+
+  async invoke(args: Json): Promise<Content> {
+    const input = this.input(args, ["path", "edits"])
+    const path = this.path(input)
+    const edits = this.#edits(input["edits"])
+    const source = this.files.read(path)
+    if (source.kind !== "file") throw new Error(`${path} is not a file`)
+    if (source.size > READ_FILE_BYTES) throw new Error(`edit_file is bounded to ${READ_FILE_BYTES} bytes; use computer for a larger transformation`)
+
+    let text = this.#text(source)
+    const original = text
+    const applied: AppliedEdit[] = []
+    for (const [at, edit] of edits.entries()) {
+      const offsets = this.#offsets(text, edit.old)
+      const prefix = edits.length === 1 ? "" : `edit ${at + 1}: `
+      if (offsets.length === 0) throw new Error(`${prefix}old text does not occur; file unchanged`)
+      if (edit.expect !== undefined && offsets.length !== edit.expect) {
+        throw new Error(`${prefix}old text occurs ${offsets.length} times, expected ${edit.expect}; file unchanged`)
+      }
+      if (!edit.all && offsets.length !== 1) {
+        const lines = offsets.slice(0, 10).map((offset) => this.#lineAt(text, offset))
+        throw new Error(`${prefix}old text occurs ${offsets.length} times at lines ${lines.join(", ")}; add context or set all true; file unchanged`)
+      }
+      const selected = edit.all ? offsets : offsets.slice(0, 1)
+      const line = this.#lineAt(text, selected[0] as number)
+      text = this.#replace(text, edit.old, edit.replacement, selected)
+      applied.push({
+        line,
+        replacements: selected.length,
+        ...(edit.replacement === "" ? {} : { anchor: edit.replacement }),
+      })
+    }
+
+    const bytes = new TextEncoder().encode(text)
+    const result: FileNode = { kind: "file", mediaType: source.mediaType, size: bytes.length, chunks: () => [bytes] }
+    if (text !== original) this.files.write(path, result)
+    const root = this.graph.capture(result, "world")
+    const reports = applied.map((edit) => ({ line: this.#finalLine(text, edit), replacements: edit.replacements }))
+    return [
+      { kind: "text", text: this.#snippet(text, reports.map((report) => report.line)) },
+      { kind: "json", value: { ok: true, path, mediaType: result.mediaType, size: result.size, edits: reports, noop: text === original, bindings: [path] } },
+      { kind: "block", block: root },
+    ]
+  }
+
+  #edits(value: Json | undefined): readonly ExactEdit[] {
+    if (!Array.isArray(value) || value.length === 0) throw new Error("edit_file.edits must be a non-empty array")
+    return value.map((held, at): ExactEdit => {
+      if (typeof held !== "object" || held === null || Array.isArray(held)) throw new Error(`edit_file edit ${at + 1} must be an object`)
+      const edit = held as Readonly<Record<string, Json>>
+      if (Object.keys(edit).some((key) => !["old", "new", "all", "expect"].includes(key))) throw new Error(`edit_file edit ${at + 1} has an unknown argument`)
+      const old = edit["old"]
+      const replacement = edit["new"]
+      const all = edit["all"]
+      const expect = edit["expect"]
+      if (typeof old !== "string" || old === "") throw new Error(`edit_file edit ${at + 1}.old must be non-empty text`)
+      if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be text`)
+      if (all !== undefined && typeof all !== "boolean") throw new Error(`edit_file edit ${at + 1}.all must be boolean`)
+      if (expect !== undefined && (!Number.isSafeInteger(expect) || (expect as number) < 1)) throw new Error(`edit_file edit ${at + 1}.expect must be a positive integer`)
+      return { old, replacement, all: all === true, ...(expect === undefined ? {} : { expect: expect as number }) }
+    })
+  }
+
+  #text(node: Extract<FileNode, { kind: "file" }>): string {
+    const decoder = new TextDecoder("utf-8", { fatal: true })
+    let text = ""
+    let size = 0
+    try {
+      for (const chunk of node.chunks()) {
+        if (chunk.includes(0)) throw new Error("file contains NUL bytes")
+        size += chunk.length
+        text += decoder.decode(chunk, { stream: true })
+      }
+      text += decoder.decode()
+    } catch (error) {
+      throw new Error(`edit_file edits UTF-8 text; pin_file admits binary bytes (${error instanceof Error ? error.message : "decode failed"})`)
+    }
+    if (size !== node.size) throw new Error(`file changed while being edited: expected ${node.size} bytes, read ${size}`)
+    return text
+  }
+
+  #offsets(text: string, value: string): readonly number[] {
+    const offsets: number[] = []
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) offsets.push(at)
+    return offsets
+  }
+
+  #replace(text: string, old: string, replacement: string, offsets: readonly number[]): string {
+    let result = text
+    for (const offset of [...offsets].reverse()) result = result.slice(0, offset) + replacement + result.slice(offset + old.length)
+    return result
+  }
+
+  #lineAt(text: string, offset: number): number {
+    let line = 1
+    for (let at = text.indexOf("\n"); at >= 0 && at < offset; at = text.indexOf("\n", at + 1)) line += 1
+    return line
+  }
+
+  #finalLine(text: string, edit: AppliedEdit): number {
+    if (edit.anchor === undefined) return Math.min(edit.line, Math.max(1, text.split("\n").length))
+    const lines = this.#offsets(text, edit.anchor).map((offset) => this.#lineAt(text, offset))
+    return lines.reduce((nearest, line) => Math.abs(line - edit.line) < Math.abs(nearest - edit.line) ? line : nearest, lines[0] ?? edit.line)
+  }
+
+  #snippet(text: string, anchors: readonly number[]): string {
+    const lines = text.split("\n")
+    const selected = new Set<number>()
+    for (const anchor of anchors) {
+      for (let line = Math.max(1, anchor - 2); line <= Math.min(lines.length, anchor + 2); line += 1) selected.add(line)
+    }
+    const ordered = [...selected].sort((left, right) => left - right).slice(0, 80)
+    return ordered.map((line, at) => `${at > 0 && line > (ordered[at - 1] as number) + 1 ? "…\n" : ""}${line}\t${lines[line - 1] as string}`).join("\n")
+  }
+}
+
 class PinFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "pin_file",
@@ -399,6 +559,7 @@ export class FileTools {
   constructor(options: FileToolsOptions) {
     this.tools = Object.freeze([
       new ReadFile(options),
+      new EditFile(options),
       new PinFile(options),
       new PinTree(options),
       new WriteFile(options),

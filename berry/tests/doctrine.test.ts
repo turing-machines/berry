@@ -10,12 +10,12 @@ const read = (path: string): string => readFileSync(join(root, path), "utf8")
 
 test("the executable teachings preserve the one-address projection law", () => {
   const architecture = read("ARCHITECTURE.md")
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/long-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/long-work.md", "seed/verified-work.md"].map(read).join("\n")
 
   assert.match(architecture, /There is one `Address` domain/)
   assert.match(architecture, /`pi_L\(x\) = min/)
   assert.match(read("seed/system.md"), /first lineage Block whose graph\s+closure contains it/)
-  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/long-work.md"), /pi_L/)
+  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/long-work.md") + read("seed/verified-work.md"), /pi_L/)
   assert.doesNotMatch(teachings, /stored value is (?:not|off)|cannot be a cursor|never the note itself|never the address after `stored`|visible lineage address with `set_base`/i)
 })
 
@@ -252,7 +252,7 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/long-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/long-work.md", "seed/verified-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
 })
 
@@ -414,7 +414,7 @@ test("a returned path is a typed designation, never a mutable filename door", ()
   assert.match(resolver, /MARKDOWN_TARGET/)
   assert.match(resolver, /const relative = `\.\/\$\{designation\}`/)
   assert.match(files, /bindings: \[path\]/)
-  assert.equal((files.match(/bindings: \[path\]/g) ?? []).length, 2)
+  assert.equal((files.match(/bindings: \[path\]/g) ?? []).length, 3)
   assert.match(computer, /kind: "files", bindings:/)
   assert.match(glass, /named !== undefined && typedTargets\.includes\(named\)/)
   assert.match(glass, /resultBindings\(body\.content\)/)
@@ -478,6 +478,28 @@ test("long-work derives semantic progress without prescribing execution represen
   assert.match(architecture, /No routine introduces scheduler state, a privileged work record, or\s+another transition mechanism/)
   assert.doesNotMatch(longWork, /\b(?:Processor|Block|Tree|Sequence|store|load|set_base|address|frame|lineage|graph|closure|slot)\b/i)
   assert.doesNotMatch(longWork, /\b(?:QUEUE|RESULTS)\b/)
+})
+
+test("verified-work derives finite convergence without prescribing a capability", () => {
+  const verified = read("seed/verified-work.md")
+  const system = read("seed/system.md")
+  const architecture = read("ARCHITECTURE.md")
+
+  assert.match(verified, /derive the acceptance relation before exploring solutions/i)
+  assert.match(verified, /Maintain one standing complete candidate/)
+  assert.match(verified, /produce the smallest\s+complete candidate before pursuing refinements/)
+  assert.match(verified, /Preserve parts that still satisfy\s+their constraints rather than recreating them/)
+  assert.match(verified, /Convert a rejection\s+into a concrete unsatisfied condition/)
+  assert.match(verified, /smallest change causally derived from that condition/)
+  assert.match(verified, /Never repeat the same candidate under the same observation/)
+  assert.match(verified, /Additional information is relevant only when it can distinguish possible\s+repairs for a standing defect/)
+  assert.match(verified, /retain the\s+last complete candidate/)
+  assert.match(verified, /Finish only when the standing candidate satisfies the original acceptance\s+relation/)
+  assert.match(system, /mutable external files or processes require `computer\.md`/)
+  assert.match(system, /finite observable acceptance condition\s+requires `verified-work\.md`/)
+  assert.match(system, /Applicable teachings compose; selecting one never excludes another/)
+  assert.match(architecture, /verified-work routine states convergence as an acceptance relation over one\s+standing complete candidate/)
+  assert.doesNotMatch(verified, /\b(?:Processor|Block|Tree|Sequence|store|load|set_base|address|frame|lineage|graph|closure|slot|bash|computer|file)\b/i)
 })
 
 test("research acquisition has a terminal instead of an unquenchable one-more loop", () => {

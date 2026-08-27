@@ -47,7 +47,10 @@ block merely because it exists.
    substitute for a session.
 5. Keep artifacts as files and keep learned facts in memory. `read_file` pages
    UTF-8 workspace text with a 1-indexed line-number overlay; those numbers are
-   navigation metadata and never file content. `pin_file` admits
+   navigation metadata and never file content. `edit_file` applies exact
+   replacements atomically and returns the complete resulting value; use it
+   for targeted changes instead of recreating the whole file. Copy replacement
+   anchors without the line-number overlay. `pin_file` admits
    one completed workspace file as a typed payload; `pin_tree` admits a whole
    completed directory as one nested tree. Use those exact returned values when
    the file or directory is the deliverable. `write_file` and `write_tree`
