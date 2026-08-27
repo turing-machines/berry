@@ -231,6 +231,27 @@ test("ChatModel bounds transient attempts and an interrupt cancels retry patienc
   assert.equal(calls, 1)
 })
 
+test("ChatModel retries a stream torn mid-body as a transient wire fault", async () => {
+  let calls = 0
+  const encoder = new TextEncoder()
+  const fetcher = (async () => {
+    calls += 1
+    if (calls === 1) {
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'))
+          controller.error(new TypeError("terminated"))
+        },
+      }), { status: 200, headers: { "content-type": "text/event-stream" } })
+    }
+    return completionStream()
+  }) as typeof globalThis.fetch
+  const model = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 2, attemptTimeoutMs: 1_000, idleTimeoutMs: 1_000, retryDelayMs: 1 })
+
+  assert.deepEqual(await model.complete(context), { stop: "halt", content: [{ kind: "text", text: "done" }] })
+  assert.equal(calls, 2)
+})
+
 test("ChatModel ends a stream that goes silent at the silence wall", async () => {
   let calls = 0
   const events: string[] = []

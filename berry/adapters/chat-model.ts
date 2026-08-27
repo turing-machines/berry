@@ -101,9 +101,14 @@ export type ChatModelOptions = Readonly<{
   log?: Logger
 }>
 
+/** A body torn mid-stream surfaces as the platform's raw termination error,
+ * never wrapped by the SDK — the same transient wire fault as a failed
+ * connect, and retried the same way. */
+const TORN_STREAM_SIGNS = /\bterminated\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|premature close|other side closed|fetch failed|network error/i
+
 const retryable = (error: unknown): boolean => {
   if (error instanceof OpenAI.APIConnectionError) return true
-  if (!(error instanceof OpenAI.APIError)) return false
+  if (!(error instanceof OpenAI.APIError)) return TORN_STREAM_SIGNS.test(String(error))
   const directed = error.headers?.get("x-should-retry")
   if (directed === "true") return true
   if (directed === "false") return false
