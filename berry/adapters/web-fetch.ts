@@ -4,6 +4,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/port.ts"
+import type { FileNode, FilePort } from "../world/files.ts"
 import type { Tool } from "../world/tool.ts"
 import { convert } from "html-to-text"
 
@@ -13,15 +14,21 @@ export type WebFetchOptions = Readonly<{
   timeoutMs?: number
   inlineBytes?: number
   maxBytes?: number
+  /** The attached workspace, when one stands: `to` writes the fetched bytes there. */
+  files?: FilePort
 }>
 
 export class WebFetch implements Tool {
   readonly definition: ToolDefinition = {
     name: "web_fetch",
-    description: "Fetch an HTTP resource.",
+    description: "Fetch an HTTP resource. With to, the fetched bytes are written verbatim to that workspace file instead of entering memory — the download gesture for a checkpoint, dataset or archive; without to, an HTML page folds to text and the representation returns inline or as one typed payload.",
     parameters: {
       type: "object",
-      properties: { url: { type: "string" }, method: { enum: ["GET", "HEAD"] } },
+      properties: {
+        url: { type: "string" },
+        method: { enum: ["GET", "HEAD"] },
+        to: { type: "string", description: "Optional destination file path relative to the workspace; the raw response bytes are written there." },
+      },
       required: ["url"],
       additionalProperties: false,
     },
@@ -31,6 +38,7 @@ export class WebFetch implements Tool {
   readonly #timeout: number
   readonly #inline: number
   readonly #maximum: number
+  readonly #files: FilePort | undefined
   readonly #json = new CanonicalCodec()
 
   constructor(options: WebFetchOptions) {
@@ -39,6 +47,7 @@ export class WebFetch implements Tool {
     this.#timeout = options.timeoutMs ?? 30_000
     this.#inline = options.inlineBytes ?? 64_000
     this.#maximum = options.maxBytes ?? 16 * 1024 * 1024
+    this.#files = options.files
     if (!Number.isSafeInteger(this.#timeout) || this.#timeout <= 0) throw new Error("timeoutMs must be a positive integer")
     if (!Number.isSafeInteger(this.#inline) || this.#inline < 0) throw new Error("inlineBytes must be a non-negative integer")
     if (!Number.isSafeInteger(this.#maximum) || this.#maximum <= 0 || this.#inline > this.#maximum) throw new Error("maxBytes must be positive and no less than inlineBytes")
@@ -46,11 +55,15 @@ export class WebFetch implements Tool {
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
     if (!this.#json.isRecord(args) || typeof args["url"] !== "string") throw new Error("web_fetch.url must be a string")
-    if (Object.keys(args).some((key) => !["url", "method"].includes(key))) throw new Error("web_fetch has an unknown argument")
+    if (Object.keys(args).some((key) => !["url", "method", "to"].includes(key))) throw new Error("web_fetch has an unknown argument")
     const url = new URL(args["url"])
     if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("web_fetch only permits HTTP(S)")
     const method = args["method"] ?? "GET"
     if (method !== "GET" && method !== "HEAD") throw new Error("web_fetch.method must be GET or HEAD")
+    const to = args["to"]
+    if (to !== undefined && (typeof to !== "string" || to === "")) throw new Error("web_fetch.to must be a non-empty workspace path")
+    if (to !== undefined && this.#files === undefined) throw new Error("web_fetch.to needs an attached workspace")
+    if (to !== undefined && method === "HEAD") throw new Error("web_fetch.to needs a GET body")
     const timeout = AbortSignal.timeout(this.#timeout)
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
     const response = await this.#fetch(url, { method, signal: combined, redirect: "follow" })
@@ -84,6 +97,11 @@ export class WebFetch implements Tool {
         }
         pieces.push(result.value)
       }
+    }
+    if (typeof to === "string") {
+      const node: FileNode = { kind: "file", mediaType, size, chunks: () => pieces }
+      ;(this.#files as FilePort).write(to, node)
+      return [{ kind: "json", value: { ok: true, status: response.status, url: responseUrl, mediaType, size, path: to } }]
     }
     if (size === 0) return [{ kind: "json", value: { ok: true, status: response.status, url: responseUrl, mediaType, size } }]
 

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { ChatModel, TORN_STREAM_SIGNS } from "../adapters/chat-model.ts"
 import { ChatWire } from "../adapters/chat-wire.ts"
+import { FileSystem } from "../adapters/file-system.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { Address } from "../memory/address.ts"
@@ -13,7 +14,7 @@ import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
 import { ProcessorFault } from "../processor/processor.ts"
-import { BashTool, RunTool } from "../world/computer-tools.ts"
+import { BashTool, RunTool, SpawnTool } from "../world/computer-tools.ts"
 import { ComputerSessions } from "../world/process.ts"
 
 const systemAddress = Address.parse(`sha256:${"1".repeat(64)}`)
@@ -528,4 +529,49 @@ test("the torn-stream signs cover every observed platform spelling", () => {
   const refused = ["SyntaxError: Unexpected token", "RangeError: invalid length"]
   for (const written of observed) assert.equal(TORN_STREAM_SIGNS.test(written), true, written)
   for (const written of refused) assert.equal(TORN_STREAM_SIGNS.test(written), false, written)
+})
+
+test("web_fetch with to writes the fetched bytes to one workspace file", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "berry-fetch-to-"))
+  t.after(() => rmSync(root, { recursive: true }))
+  const bytes = Uint8Array.from([0, 1, 2, 250, 251])
+  const web = new WebFetch({
+    memory: Memory.volatile(),
+    files: new FileSystem({ root, mediaType: () => "application/octet-stream", create: true }),
+    fetch: (async () => new Response(bytes, { status: 200, headers: { "content-type": "application/octet-stream" } })) as typeof globalThis.fetch,
+  })
+  const content = await web.invoke({ url: "https://example.com/blob.bin", to: "blob.bin" })
+  assert.deepEqual(content, [{
+    kind: "json",
+    value: { ok: true, status: 200, url: "https://example.com/blob.bin", mediaType: "application/octet-stream", size: 5, path: "blob.bin" },
+  }])
+  assert.deepEqual(readFileSync(join(root, "blob.bin")), Buffer.from(bytes))
+  await assert.rejects(new WebFetch({ memory: Memory.volatile() }).invoke({ url: "https://example.com/x", to: "x" }), /needs an attached workspace/)
+})
+
+test("bash with background starts one session under the spawn contract", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "berry-bash-bg-"))
+  t.after(() => rmSync(root, { recursive: true }))
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 20 })
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 20 })
+  sessions.connect(() => undefined)
+  t.after(() => sessions.shutdown())
+  const spawn = new SpawnTool({ sessions, memory })
+  const bash = new BashTool({ sessions, memory }, spawn)
+  const invocation = {
+    output: systemAddress,
+    at: 0,
+    tool: "bash",
+    args: { command: "printf started", background: true },
+    references: new Map(),
+  }
+  const content = await bash.invoke({ command: "printf started", background: true, waitFor: "exit", timeoutMs: 5_000 }, undefined, invocation)
+  const state = content.find((part) => part.kind === "json")
+  assert.ok(state?.kind === "json")
+  const value = state.value as Readonly<{ ok?: unknown; process?: unknown }>
+  assert.equal(typeof value.process, "string")
+  bash.committed?.(invocation)
+  await assert.rejects(bash.invoke({ command: "true", waitFor: "exit" }), /waitFor requires background/)
+  await assert.rejects(bash.invoke({ command: "true", background: "yes" }), /background must be boolean/)
 })

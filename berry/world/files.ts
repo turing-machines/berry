@@ -504,26 +504,37 @@ class PinTree extends FileTool {
 class WriteFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "write_file",
-    description: "Write one visible Payload or text Block to a workspace file.",
+    description: "Write one workspace file in one gesture. text is the complete UTF-8 content of the file, written directly — no prior store; from instead names an exact visible Payload or text Block to project. Exactly one of text and from. Either way the written value is admitted through FileGraph and returned as one immutable graph value bound to its path.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "Destination path relative to the workspace." },
-        from: { type: "string", description: "Exact visible Payload or text Block address." },
+        text: { type: "string", description: "Complete UTF-8 file content; exclusive with from." },
+        from: { type: "string", description: "Exact visible Payload or text Block address; exclusive with text." },
       },
-      required: ["path", "from"],
+      required: ["path"],
       additionalProperties: false,
     },
   }
 
   async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    const input = this.input(args, ["path", "from"])
+    const input = this.input(args, ["path", "text", "from"])
     const path = this.path(input)
+    const text = input["text"]
+    if ((text === undefined) === (input["from"] === undefined)) throw new Error("write_file takes exactly one of text and from")
+    if (text !== undefined) {
+      if (typeof text !== "string") throw new Error("write_file.text must be a string")
+      const bytes = new TextEncoder().encode(text)
+      const node: FileNode = { kind: "file", mediaType: mediaTypeOf(path), size: bytes.length, chunks: () => [bytes] }
+      this.files.write(path, node)
+      const root = this.graph.capture(node, "world")
+      return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
+    }
     const root = this.address(input, invocation)
     const node = this.graph.project(root)
     if (node.kind !== "file") throw new Error("write_file.from must name one Payload or text Block")
     this.files.write(path, node)
-    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size } }, { kind: "block", block: root }]
+    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 

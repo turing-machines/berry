@@ -643,9 +643,16 @@ then admits the complete resulting file through `FileGraph`; the model supplies
 a delta while graph memory retains an immutable value. `pin_file` and `pin_tree`
 explicitly admit a file or directory through
 `FileGraph`; `write_file` and `write_tree` project one exact visible graph
-value back out. The latter never accepts prose as an address and a Tree writes
+value back out, and `write_file` alternatively takes complete text content
+directly — one gesture that writes the file and admits the same value through
+`FileGraph`, so the record still holds what the workspace holds. An address
+operand never accepts prose and a Tree writes
 only to an empty destination, so graph identity and host replacement policy
-cannot be confused. These are Tool arrangements, not Processor instructions.
+cannot be confused. `bash` with `background` starts the same command under the
+spawn contract instead of terminating it, and `web_fetch` with `to` writes the
+fetched bytes to one workspace file rather than into Memory — the shell
+backgrounding and download idioms as lawful gestures. These are Tool
+arrangements, not Processor instructions.
 
 MCP over stdio remains ordinary program composition, not a Processor
 instruction, a native Tool, or another capability table. The seeded

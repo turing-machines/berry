@@ -187,3 +187,34 @@ test("file paths are derived into Tree edges and ambiguous paths are refused", (
     { path: "same/child", mediaType: "text/plain", bytes: new Uint8Array([2]) },
   ]), /crosses a file/)
 })
+
+test("write_file text writes the file and returns its graph value in one gesture", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-write-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  const memory = Memory.volatile()
+  const graph = new FileGraph(memory)
+  const writeFile = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+    .find((tool) => tool.definition.name === "write_file")
+  assert.ok(writeFile !== undefined)
+
+  const written = await writeFile.invoke({ path: "notes.md", text: "hello\n" })
+  assert.equal(readFileSync(join(workspace, "notes.md"), "utf8"), "hello\n")
+  const state = written.find((part) => part.kind === "json")
+  assert.deepEqual(state?.kind === "json" ? state.value : undefined, {
+    ok: true,
+    path: "notes.md",
+    mediaType: "text/markdown",
+    size: 6,
+    bindings: ["notes.md"],
+  })
+  const value = written.find((part) => part.kind === "block")
+  assert.ok(value?.kind === "block")
+  const projected = graph.project(value.block)
+  assert.equal(projected.kind, "file")
+  assert.equal(
+    projected.kind === "file" ? new TextDecoder().decode(Buffer.concat([...projected.chunks()].map((chunk) => Buffer.from(chunk)))) : "",
+    "hello\n",
+  )
+  await assert.rejects(writeFile.invoke({ path: "x.md" }), /exactly one of text and from/)
+  await assert.rejects(writeFile.invoke({ path: "x.md", text: "a", from: "value" }), /exactly one of text and from/)
+})

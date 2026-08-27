@@ -263,13 +263,15 @@ export class RunTool implements Tool {
 export class BashTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "bash",
-    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself.",
+    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, later output arrives as process input messages, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
     parameters: {
       type: "object",
       properties: {
         command: { type: "string", description: "Bash command text or an explicit visible address of immutable command text." },
         cwd: { type: "string", description: "Existing workspace-relative directory." },
-        timeoutMs: { type: "integer", minimum: 1 },
+        timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
+        background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
+        waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },
       },
       required: ["command"],
       additionalProperties: false,
@@ -278,24 +280,47 @@ export class BashTool implements Tool {
   readonly #sessions: ComputerSessions
   readonly #launches: LaunchProjection
   readonly #output: OutputProjection
+  readonly #spawn: SpawnTool
   readonly #json = new CanonicalCodec()
 
-  constructor(options: ComputerToolsOptions) {
+  constructor(options: ComputerToolsOptions, spawn?: SpawnTool) {
     this.#sessions = options.sessions
     this.#launches = new LaunchProjection(options.memory)
     this.#output = new OutputProjection(options)
+    this.#spawn = spawn ?? new SpawnTool(options)
   }
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     if (!this.#json.isRecord(args)) throw new Error("bash input must be an object")
-    if (Object.keys(args).some((key) => !["command", "cwd", "timeoutMs"].includes(key))) throw new Error("bash has an unknown argument")
+    if (Object.keys(args).some((key) => !["command", "cwd", "timeoutMs", "background", "waitFor"].includes(key))) throw new Error("bash has an unknown argument")
     const timeout = args["timeoutMs"]
+    const background = args["background"]
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("bash.timeoutMs must be a positive integer")
+    if (background !== undefined && typeof background !== "boolean") throw new Error("bash.background must be boolean")
+    if (args["waitFor"] !== undefined && background !== true) throw new Error("bash.waitFor requires background true")
+    if (background === true) {
+      const forwarded: Record<string, Json> = { command: args["command"] as Json }
+      if (args["cwd"] !== undefined) forwarded["cwd"] = args["cwd"]
+      if (args["waitFor"] !== undefined) forwarded["waitFor"] = args["waitFor"]
+      if (timeout !== undefined) forwarded["timeoutMs"] = timeout
+      return this.#spawn.invoke(forwarded, signal, invocation)
+    }
     const result = await this.#sessions.run(this.#launches.bash(args, invocation), {
       ...(timeout === undefined ? {} : { timeoutMs: timeout as number }),
       ...(signal === undefined ? {} : { signal }),
     })
     return this.#output.content(result)
+  }
+
+  /** A background bash rides the spawn contract whole: the session pending
+   * under this invocation settles through the same hooks. A foreground bash
+   * leaves no pending session, so the forward is a no-op. */
+  committed(invocation: ToolInvocation): void {
+    this.#spawn.committed(invocation)
+  }
+
+  abandoned(invocation: ToolInvocation): void {
+    this.#spawn.abandoned(invocation)
   }
 }
 
@@ -515,10 +540,11 @@ export class ComputerTools {
   readonly tools: readonly Tool[]
 
   constructor(options: ComputerToolsOptions) {
+    const spawn = new SpawnTool(options)
     this.tools = Object.freeze([
       new RunTool(options),
-      new BashTool(options),
-      new SpawnTool(options),
+      new BashTool(options, spawn),
+      spawn,
       new StdinTool(options.sessions),
       new StopTool(options.sessions),
       new ProcessesTool(options.sessions),

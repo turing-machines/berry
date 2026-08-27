@@ -471,8 +471,8 @@ export class Architecture {
   }
   const hostComputerText = readFileSync(join(ROOT, "adapters", "host-computer.ts"), "utf8")
   const processText = readFileSync(join(ROOT, "world", "process.ts"), "utf8")
-  if (computerText.includes("BoundedComputerTool") || computerText.includes("#language") || !computerText.includes("class RunTool implements Tool") || !computerText.includes("class BashTool implements Tool") || !computerText.includes("new BashTool(options)")) {
-    violations.push("world/computer-tools.ts: run and bash must be independent Tool contracts composed over the one session mechanism (§10)")
+  if (computerText.includes("BoundedComputerTool") || computerText.includes("#language") || !computerText.includes("class RunTool implements Tool") || !computerText.includes("class BashTool implements Tool") || !computerText.includes("new BashTool(options, spawn)")) {
+    violations.push("world/computer-tools.ts: run and bash must be independent Tool contracts composed over the one session mechanism, with background bash riding the one spawn contract (§10)")
   }
   if (!computerText.includes("class OutputProjection") || !computerText.includes("this.#output.content(result)")) {
     violations.push("world/computer-tools.ts: bounded Tools must share only their completed-output projection (§10)")
@@ -491,8 +491,8 @@ export class Architecture {
   if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("references: decoded.addresses.argumentReferences(call.args)")) {
     violations.push("processor: explicit argument addresses must resolve before outside dispatch (§7, §10)")
   }
-  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 3) {
-    violations.push("world/files.ts: edit_file, pin_file and pin_tree must bind each returned path to its typed value (§7, §10, §13)")
+  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 5) {
+    violations.push("world/files.ts: edit_file, pin_file, pin_tree and both write_file forms must bind each returned path to its typed value (§7, §10, §13)")
   }
   if (!computerText.includes('kind: "files", bindings:')) {
     violations.push("world/computer-tools.ts: declared files must bind their paths to their typed values (§7, §10)")

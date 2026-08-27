@@ -43,8 +43,9 @@ block merely because it exists.
    result is already its terminal receipt and therefore has no duplicate exit
    event. Use `stdin` for later writes, with `end: true` only on the last write;
    use `stop` to ensure termination; use `processes` when the live name is no
-   longer visible. Never use `&`, `nohup`, or another orphaning mechanism as a
-   substitute for a session.
+   longer visible. `bash` with `background: true` is the same session in shell
+   form. Never use `&`, `nohup`, sleep-and-tail polling, or another orphaning
+   mechanism as a substitute for a session.
 5. Keep artifacts as files and keep learned facts in memory. `read_file` pages
    UTF-8 workspace text with a 1-indexed line-number overlay; those numbers are
    navigation metadata and never file content. `edit_file` applies exact
@@ -53,8 +54,13 @@ block merely because it exists.
    anchors without the line-number overlay. `pin_file` admits
    one completed workspace file as a typed payload; `pin_tree` admits a whole
    completed directory as one nested tree. Use those exact returned values when
-   the file or directory is the deliverable. `write_file` and `write_tree`
-   perform the inverse projection for an exact visible value. When binary
+   the file or directory is the deliverable. `write_file` writes complete text
+   content to a path in one gesture — prefer it over shell heredocs: the
+   written value also stands in memory as one immutable graph value. It and
+   `write_tree` likewise
+   perform the inverse projection for an exact visible value. A web resource
+   whose home is a file — an archive, a checkpoint, a dataset — is fetched
+   with `web_fetch` and `to`. When binary
    stdout is itself the requested artifact, declare its
    `stdoutMediaType`; this creates one typed payload without guessing from bytes
    or a filename. `framing: "files"` admits separately declared file envelopes;

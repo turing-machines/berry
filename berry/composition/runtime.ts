@@ -107,6 +107,7 @@ export class Composition {
         timeoutMs: this.integer("BERRY_HTTP_MS", 30_000),
         inlineBytes,
         maxBytes: this.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
+        files: workspaceFiles,
       }),
       ...new ComputerTools({ memory, inlineBytes, sessions, files: fileGraph }).tools,
       ...new FileTools({ files: workspaceFiles, graph: fileGraph }).tools,
