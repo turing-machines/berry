@@ -36,7 +36,7 @@ export class World {
   readonly #fault: (error: unknown) => void
   readonly #log: LogPort | undefined
   readonly #activity = new Set<() => void>()
-  readonly #staged: SessionNotice[] = []
+  readonly #staged: { content: Content; wake: boolean; provenance: Provenance }[] = []
   #active: AbortController | undefined
   #tail: Promise<void> = Promise.resolve()
   #revision = 0
@@ -212,16 +212,21 @@ export class World {
     this.#machine.stop()
   }
 
-  /** The pass is the interrupt atom: a process event observed while a pass is
-   * active is staged at the door and committed when that pass yields. Only an
-   * operator word supersedes a pass in flight. */
-  #process(notice: SessionNotice): void {
+  /** The pass is the interrupt atom: a machine-side word (a process event, a
+   * monitor alarm) observed while a pass is active is staged at the door and
+   * committed when that pass yields. Only an operator word supersedes a pass
+   * in flight. */
+  notice(content: Content, provenance: Provenance = "process", wake = true): void {
     if (this.#busy || this.#direct > 0) {
-      this.#staged.push(notice)
+      this.#staged.push({ content, wake, provenance })
       return
     }
-    if (notice.wake) this.send(notice.content, "process")
-    else this.input(notice.content, "process")
+    if (wake) this.send(content, provenance)
+    else this.input(content, provenance)
+  }
+
+  #process(notice: SessionNotice): void {
+    this.notice(notice.content, "process", notice.wake)
   }
 
   #flush(mayWake: boolean): void {
@@ -229,9 +234,9 @@ export class World {
     const staged = this.#staged.splice(0)
     const wake = mayWake && staged.some((notice) => notice.wake)
     try {
-      for (const notice of staged.slice(0, wake ? -1 : staged.length)) this.input(notice.content, "process")
+      for (const notice of staged.slice(0, wake ? -1 : staged.length)) this.input(notice.content, notice.provenance)
       const last = staged[staged.length - 1]
-      if (wake && last !== undefined) this.send(last.content, "process")
+      if (wake && last !== undefined) this.send(last.content, last.provenance)
     } catch (error) {
       this.#log?.fault("flush_failed", { staged: staged.length, hint: error instanceof Error ? error.message : String(error) })
       this.#fault(error)

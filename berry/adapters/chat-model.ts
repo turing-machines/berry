@@ -118,6 +118,25 @@ const writtenCauseChain = (error: unknown): string => {
   return parts.join(" <- ")
 }
 
+/** A chunk advances the stream when it carries any completion matter — a
+ * non-empty delta field, a finish reason, or the closing usage word. */
+export const advances = (chunk: Json): boolean => {
+  if (chunk === null || typeof chunk !== "object" || Array.isArray(chunk)) return false
+  const record = chunk as { [key: string]: unknown }
+  if (record["usage"] !== null && record["usage"] !== undefined) return true
+  const choices = record["choices"]
+  if (!Array.isArray(choices)) return false
+  return choices.some((choice) => {
+    if (choice === null || typeof choice !== "object") return false
+    const held = choice as { [key: string]: unknown }
+    if (held["finish_reason"] !== null && held["finish_reason"] !== undefined) return true
+    const delta = held["delta"]
+    if (delta === null || typeof delta !== "object") return false
+    return Object.values(delta as { [key: string]: unknown }).some((value) =>
+      value !== null && value !== undefined && value !== "")
+  })
+}
+
 export const retryable = (error: unknown): boolean => {
   if (error instanceof OpenAI.APIConnectionError) return true
   if (error instanceof OpenAI.APIError) {
@@ -231,8 +250,12 @@ export class ChatModel implements Model {
           const chunks = (await this.client.chat.completions.create(request as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
           const alive = (async function* (): AsyncIterable<Json> {
             for await (const chunk of chunks) {
-              clearTimeout(idleTimer)
-              idleTimer = setTimeout(idle, options.idleTimeoutMs)
+              // The idle watch measures progress, not traffic: a dead upstream
+              // dripping empty keep-alive chunks must not outlive the window.
+              if (advances(chunk)) {
+                clearTimeout(idleTimer)
+                idleTimer = setTimeout(idle, options.idleTimeoutMs)
+              }
               yield chunk
             }
           })()

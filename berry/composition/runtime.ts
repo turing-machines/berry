@@ -14,8 +14,11 @@ import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine } from "../machine.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { Memory } from "../memory/memory.ts"
-import { ModelCatalog } from "../model/catalog.ts"
+import { ModelCatalog, REASONING_EFFORTS } from "../model/catalog.ts"
+import type { ReasoningEffort } from "../model/catalog.ts"
+import { EffortGovernor } from "./governor.ts"
 import { ModelEvents } from "../model/model.ts"
+import { Alarm } from "../world/alarm.ts"
 import { Clock } from "../world/clock.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
@@ -49,7 +52,7 @@ export class Composition {
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     const modelEntry = catalog.entry(this.modelName)
     const inputWindow = modelEntry.contextWindow - modelEntry.maxOutput
-    const model = new ModelAssembler({
+    const assembler = new ModelAssembler({
       catalog,
       environment: this.environment.snapshot(),
       listener: (event) => this.events.emit(event),
@@ -59,7 +62,18 @@ export class Composition {
       idleTimeoutMs: this.integer("BERRY_MODEL_IDLE_MS", 60_000),
       retryDelayMs: this.integer("BERRY_MODEL_RETRY_MS", 1_000),
       log: this.logger.channel("model"),
-    }).model(this.modelName)
+    })
+    const calm = this.environment.get("BERRY_EFFORT_CALM")
+    if (calm !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(calm)) {
+      throw new Error(`BERRY_EFFORT_CALM: expected ${REASONING_EFFORTS.join(", ")}`)
+    }
+    const model = calm === undefined
+      ? assembler.model(this.modelName)
+      : new EffortGovernor({
+        calm: assembler.model(this.modelName, { reasoningEffort: calm as ReasoningEffort }),
+        sharp: assembler.model(this.modelName),
+        log: this.logger.channel("model"),
+      })
     const inlineBytes = this.integer("BERRY_INLINE_LIMIT", 65_536)
     const fileGraph = new FileGraph(memory)
     const workspaceFiles = new FileSystem({ root: workspace, mediaType: mediaTypeOf, create: true })
@@ -142,6 +156,13 @@ export class Composition {
       files: fileGraph,
       log: this.logger.channel("world"),
     })
+    const deadline = this.environment.get("BERRY_DEADLINE_S")
+    if (deadline !== undefined && deadline !== "") {
+      new Alarm({
+        budgetMs: this.integer("BERRY_DEADLINE_S", 0) * 1000,
+        deliver: (content) => this.world.notice(content, "monitor"),
+      }).arm()
+    }
   }
 
   integer(name: string, fallback: number): number {

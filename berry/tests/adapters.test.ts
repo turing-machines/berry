@@ -283,6 +283,37 @@ test("ChatModel ends a stream that goes silent at the silence wall", async () =>
   assert.deepEqual(events, ["start", "delta", "abort", "start", "delta", "abort"])
 })
 
+test("ChatModel's silence wall ignores empty keep-alive chunks", async () => {
+  let calls = 0
+  const encoder = new TextEncoder()
+  const fetcher = (async () => {
+    calls += 1
+    let drip: NodeJS.Timeout | undefined
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'))
+        drip = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{}}]}\n\n'))
+          } catch {
+            clearInterval(drip)
+          }
+        }, 5)
+        drip.unref?.()
+      },
+      cancel() {
+        clearInterval(drip)
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } })
+  }) as typeof globalThis.fetch
+  const model = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 2, attemptTimeoutMs: 5_000, idleTimeoutMs: 30, retryDelayMs: 1 })
+
+  const started = Date.now()
+  await assert.rejects(model.complete(context), /model stream went idle/)
+  assert.equal(calls, 2)
+  assert.ok(Date.now() - started < 4_000, "a dripping dead stream must die at the silence wall, not the absolute wall")
+})
+
 test("ChatModel lets an active stream outlive the silence wall until the absolute wall", async () => {
   const encoder = new TextEncoder()
   const timers: NodeJS.Timeout[] = []

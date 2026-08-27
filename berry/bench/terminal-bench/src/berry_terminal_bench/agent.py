@@ -90,6 +90,22 @@ class BerryAgent(BaseInstalledAgent):
         name = self.model_name or "minimax-m3"
         return name.split("/", 1)[1] if name.startswith("berry/") else name
 
+    def _task_deadline_s(self) -> int | None:
+        """The task's declared agent budget (task.toml, public task spec) —
+        the machine's mortality organ needs the wall-clock number."""
+        try:
+            import tomllib
+
+            config = json.loads((self.logs_dir.parent / "config.json").read_text())
+            task_path = Path(config["task"]["path"])
+            if not task_path.is_absolute():
+                task_path = Path.cwd() / task_path
+            data = tomllib.loads((task_path / "task.toml").read_text())
+            value = data.get("agent", {}).get("timeout_sec")
+            return int(value) if value else None
+        except Exception:
+            return None
+
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         env: dict[str, str] = dict(self.model_connection.env)
@@ -98,6 +114,9 @@ class BerryAgent(BaseInstalledAgent):
             if value:
                 env[key] = value
         await self.exec_as_agent(environment, command=f"mkdir -p {LOGS}")
+        deadline = self._task_deadline_s()
+        if deadline is not None:
+            instruction = f"{instruction}\n\nWall-clock budget for this whole task: {deadline} seconds."
         await self._upload_config_text(environment, content=instruction, remote_path=f"{LOGS}/instruction.md", filename="instruction.md")
         model = shlex.quote(self._catalog_model())
         await self.exec_as_agent(
@@ -106,7 +125,9 @@ class BerryAgent(BaseInstalledAgent):
                 f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && set -o pipefail; "
                 f"mkdir -p {LOGS}/.berry; "
                 f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
-                f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} LOG=info "
+                f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} BERRY_EFFORT_CALM=low "
+                + (f"BERRY_DEADLINE_S={deadline} " if deadline is not None else "")
+                + "LOG=info "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "
                 f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out"
             ),

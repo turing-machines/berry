@@ -17,7 +17,8 @@ const json = new CanonicalCodec()
  */
 
 export type Protocol = "openai" | "openrouter"
-export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 
 export type Provider = Readonly<{
   name: string
@@ -121,8 +122,8 @@ const parseCatalog = (text: string): CatalogData => {
     const maxOutput = positiveInteger(`models.${name}.max_output`, held["max_output"])
     const temperature = numberOr(`models.${name}.temperature`, held["temperature"])
     const reasoningEffort = held["reasoning_effort"]
-    if (reasoningEffort !== undefined && !["none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(reasoningEffort as string)) {
-      refuse(`models.${name}.reasoning_effort`, "expected none, minimal, low, medium, high, xhigh, or max")
+    if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningEffort)) {
+      refuse(`models.${name}.reasoning_effort`, `expected ${REASONING_EFFORTS.join(", ")}`)
     }
     const contextWindow = positiveInteger(`models.${name}.context_window`, held["context_window"])
     if (maxOutput >= contextWindow) refuse(`models.${name}.max_output`, "must be smaller than context_window")

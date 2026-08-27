@@ -1,6 +1,6 @@
 import type { Memory } from "../memory/memory.ts"
 import type { Model, Listener } from "../model/model.ts"
-import type { ModelCatalog } from "../model/catalog.ts"
+import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
 import type { Logger } from "../infra/log.ts"
 import { ChatModel } from "./chat-model.ts"
 
@@ -24,10 +24,11 @@ export class ModelAssembler {
     this.#options = options
   }
 
-  model(name: string): Model {
+  model(name: string, overrides?: Readonly<{ reasoningEffort?: ReasoningEffort }>): Model {
     const entry = this.#options.catalog.entry(name)
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
+    const reasoningEffort = overrides?.reasoningEffort ?? entry.reasoningEffort
     return new ChatModel({
       protocol: entry.provider.protocol,
       key,
@@ -36,7 +37,7 @@ export class ModelAssembler {
       ...(this.#options.listener === undefined ? {} : { listener: this.#options.listener }),
       maxOutput: entry.maxOutput,
       ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
-      ...(entry.reasoningEffort === undefined ? {} : { reasoningEffort: entry.reasoningEffort }),
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
       reads: entry.reads,
       maxAttempts: this.#options.maxAttempts,
