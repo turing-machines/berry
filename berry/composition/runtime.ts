@@ -55,7 +55,7 @@ export class Composition {
       listener: (event) => this.events.emit(event),
       memory,
       maxAttempts: this.integer("BERRY_MODEL_ATTEMPTS", 3),
-      attemptTimeoutMs: this.integer("BERRY_MODEL_TIMEOUT_MS", 240_000),
+      attemptTimeoutMs: this.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
       idleTimeoutMs: this.integer("BERRY_MODEL_IDLE_MS", 60_000),
       retryDelayMs: this.integer("BERRY_MODEL_RETRY_MS", 1_000),
       log: this.logger.channel("model"),

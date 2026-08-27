@@ -85,7 +85,7 @@ targets.
 - `BERRY_HTTP_MS` — `web_fetch` timeout; default `30000`
 - `BERRY_MODEL_ATTEMPTS` — finite model-wire attempts per generation; default `3`
 - `BERRY_MODEL_TIMEOUT_MS` — absolute deadline for one model-wire attempt,
-  including consumption of its streaming body; default `240000`
+  including consumption of its streaming body; default `600000`
 - `BERRY_MODEL_IDLE_MS` — silence deadline for one model-wire attempt: the
   attempt aborts when no stream event arrives for this long, and every
   arriving event resets it; default `60000`
