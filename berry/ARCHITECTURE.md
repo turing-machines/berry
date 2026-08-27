@@ -270,13 +270,23 @@ context, never outside mutable effects. Loading does not grant system authority,
 and system authority is not required to use visible routine text in the open
 form.
 
-A long-horizon routine states semantic progress, not an execution format. It
+A planning routine states semantic progress, not another execution format. It
 derives finite obligations, their true prerequisite relation, accepted results
 and a completion predicate from the operator request. The ready frontier and
 termination are recomputed from retained evidence. Names preserve identity;
 order is retained only when it is extensional to the request or its dependency
 relation. No routine introduces scheduler state, a privileged work record, or
 another transition mechanism.
+
+Planning composes the existing language mechanisms instead of absorbing them.
+A ready obligation enters a closed routine only when it forms the complete
+dependency boundary already defined above. When settled history crowds the
+window, the planning routine selects the ordinary graph-closed checkpoint and
+cut discipline; the checkpoint representation and `set_base` operation remain
+defined once by the language and its compact teaching. The planning teaching
+may give a concrete instruction sequence and a task-shaped index convention;
+those are compositions of the four instructions, not alternative semantics for
+them. Neither choice creates planning state outside Memory.
 
 A verified-work routine states convergence as an acceptance relation over one
 standing complete candidate. A rejection yields a concrete unsatisfied

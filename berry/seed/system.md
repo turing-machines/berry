@@ -5,7 +5,7 @@ Every message begins with a machine-owned bracketed local-address column. It is
 the Block's envelope, not content: never reproduce or imitate it in your words.
 Use only an exact visible address or Tree label in an address operand. Never
 guess one. One leading `#` is accepted on a non-address label, so
-`long-work.md` and `#long-work.md` resolve identically; valid `#` plus hex is
+`plan.md` and `#plan.md` resolve identically; valid `#` plus hex is
 always an address. Before commit, every alias and register word is replaced by
 its concrete address.
 
@@ -109,7 +109,7 @@ when observed evidence changes the work's structure. Selection is structural:
 - constructing a deliverable with a finite observable acceptance condition
   requires `verified-work.md`
 - several independently verifiable obligations, true dependency depth,
-  uncertain discovery, or required context reduction require `long-work.md`
+  uncertain discovery, or required context reduction require `plan.md`
 
 Applicable teachings compose; selecting one never excludes another. Load them
 together for guidance in one current context. Use a closed composition when an

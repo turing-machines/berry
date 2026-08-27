@@ -10,12 +10,12 @@ const read = (path: string): string => readFileSync(join(root, path), "utf8")
 
 test("the executable teachings preserve the one-address projection law", () => {
   const architecture = read("ARCHITECTURE.md")
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/long-work.md", "seed/verified-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/plan.md", "seed/verified-work.md"].map(read).join("\n")
 
   assert.match(architecture, /There is one `Address` domain/)
   assert.match(architecture, /`pi_L\(x\) = min/)
   assert.match(read("seed/system.md"), /first lineage Block whose graph\s+closure contains it/)
-  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/long-work.md") + read("seed/verified-work.md"), /pi_L/)
+  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/plan.md") + read("seed/verified-work.md"), /pi_L/)
   assert.doesNotMatch(teachings, /stored value is (?:not|off)|cannot be a cursor|never the note itself|never the address after `stored`|visible lineage address with `set_base`/i)
 })
 
@@ -26,7 +26,7 @@ test("a decorative label sigil resolves once and never becomes identity", () => 
   assert.match(architecture, /single leading `#` on a non-address label\s+is a merciful input alias/)
   assert.match(architecture, /Valid address grammar always denotes an\s+address and cannot be shadowed by a label/)
   assert.match(architecture, /aliases never enter durable identity/)
-  assert.match(system, /`long-work\.md` and\s+`#long-work\.md` resolve identically/)
+  assert.match(system, /`plan\.md` and\s+`#plan\.md` resolve identically/)
 })
 
 test("a cut preserves only graph-closed state, never semantically privileged prose", () => {
@@ -225,7 +225,7 @@ test("instruction definitions describe mechanism while the root system owns rout
   const definitions = INSTRUCTIONS.map((instruction) => instruction.description).join("\n")
   const system = read("seed/system.md")
 
-  assert.doesNotMatch(definitions, /task names|named routine|research\.md|long-work\.md/i)
+  assert.doesNotMatch(definitions, /task names|named routine|research\.md|plan\.md/i)
   assert.match(architecture, /Choosing open or closed composition is root-system policy, never Processor\s+instruction semantics/)
   assert.match(system, /Select a\s+matching routine by the task's semantics/)
   assert.match(system, /operator need not write its\s+filename/)
@@ -252,7 +252,7 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/long-work.md", "seed/verified-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/plan.md", "seed/verified-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
 })
 
@@ -474,24 +474,31 @@ test("World depends on Processor only through its inert port contract", () => {
   assert.doesNotMatch(port, /ContextCompiler|Resolver|Dispatcher|class /)
 })
 
-test("long-work derives semantic progress without prescribing execution representation", () => {
-  const longWork = read("seed/long-work.md")
+test("plan derives semantic progress and composes the existing execution forms", () => {
+  const plan = read("seed/plan.md")
   const architecture = read("ARCHITECTURE.md")
 
-  assert.match(longWork, /derive a finite obligation set from the request's meaning/i)
-  assert.match(longWork, /stable semantic identity, its own acceptance condition/)
-  assert.match(longWork, /Preserve order only when the request or a real\s+dependency makes order meaningful/)
-  assert.match(longWork, /derive the ready frontier from the standing obligations/)
-  assert.match(longWork, /Start independent ready work together/)
-  assert.match(longWork, /accepted result is a partial function from obligations to distinct evidence/)
-  assert.match(longWork, /Before any context reduction,\s+preserve a self-contained state/)
-  assert.match(longWork, /Every operation needs a stopping rule derived from an acceptance condition/)
-  assert.match(longWork, /accepted-result function has exactly the required\s+obligations as its domain/)
-  assert.match(longWork, /Return the complete requested deliverable as the final answer/)
-  assert.match(architecture, /A long-horizon routine states semantic progress, not an execution format/)
+  assert.match(plan, /derive a finite obligation set from the request's meaning/i)
+  assert.match(plan, /stable semantic identity, its own acceptance condition/)
+  assert.match(plan, /Preserve order only\s+when the request or a real dependency makes order meaningful/)
+  assert.match(plan, /derive the ready frontier from the standing obligations/i)
+  assert.match(plan, /Start independent ready obligations in the same\s+completion/)
+  assert.match(plan, /Use `call` for one ready obligation only when all of these are true/)
+  assert.match(plan, /domain\(obligation\.\*\) minus domain\(result\.\*\)/)
+  assert.match(plan, /The exact sequence is:/)
+  assert.match(plan, /`store` the new full INDEX Tree/)
+  assert.match(plan, /`load` its returned root and verify every binding/)
+  assert.match(plan, /set_base \{ "address": C \}/)
+  assert.match(plan, /restore the planning aperture/)
+  assert.match(plan, /Every operation needs a stopping rule derived from an acceptance condition/)
+  assert.match(plan, /domain\(result\.\*\) = domain\(obligation\.\*\)/)
+  assert.match(plan, /Return the complete requested\s+deliverable as the final answer/)
+  assert.match(architecture, /A planning routine states semantic progress, not another execution format/)
+  assert.match(architecture, /Planning composes the existing language mechanisms instead of absorbing them/)
+  assert.match(architecture, /planning teaching\s+may give a concrete instruction sequence and a task-shaped index convention/)
   assert.match(architecture, /No routine introduces scheduler state, a privileged work record, or\s+another transition mechanism/)
-  assert.doesNotMatch(longWork, /\b(?:Processor|Block|Tree|Sequence|store|load|set_base|address|frame|lineage|graph|closure|slot)\b/i)
-  assert.doesNotMatch(longWork, /\b(?:QUEUE|RESULTS)\b/)
+  assert.doesNotMatch(plan, /\b(?:Processor|Registers|Dispatcher|Scheduler)\b/i)
+  assert.doesNotMatch(plan, /\b(?:QUEUE|RESULTS)\b/)
 })
 
 test("verified-work derives finite convergence without prescribing a capability", () => {
@@ -538,14 +545,14 @@ test("derived indexes cannot enter the Merkle memory waist", () => {
 
 test("a child returns its deliverable as the final block without an address handshake", () => {
   const architecture = read("ARCHITECTURE.md")
-  const longWork = read("seed/long-work.md")
+  const plan = read("seed/plan.md")
   const research = read("seed/research.md")
   const system = read("seed/system.md")
 
   assert.match(architecture, /final child block is the return value itself/)
   assert.match(architecture, /collapsed Glass projection folds a child's intermediate stretch behind\s+the call handle but projects the exact final block carried by the caller's\s+result/)
   assert.match(architecture, /neither hides the returned value nor\s+chooses an artifact by interpreting prose/)
-  assert.match(longWork, /Return the complete requested deliverable as the final answer/)
+  assert.match(plan, /Return the complete requested\s+deliverable as the final answer/)
   assert.match(research, /Return the complete report as this work's final words/)
   assert.match(research, /In a closed call, this final Block is already the durable typed\s+value delivered to the caller/)
   assert.match(research, /do not ask\s+the caller to recover an address from prose/)
