@@ -6,4 +6,4 @@ cd "$(dirname "$0")"
 [ -f ../../../.env ] && set -a && . ../../../.env && set +a
 [ -d .venv ] || { uv venv --python 3.12 .venv && . .venv/bin/activate && uv pip install -e .; }
 . .venv/bin/activate
-harbor run -d terminal-bench@2.0 --agent-import-path berry_terminal_bench:BerryAgent -m "${BENCH_MODEL:-berry/minimax-m3}" --jobs-dir ./results "$@"
+harbor run -d "${BENCH_DATASET:-terminal-bench@2.0}" --agent-import-path berry_terminal_bench:BerryAgent -m "${BENCH_MODEL:-berry/minimax-m3}" --jobs-dir ./results "$@"
