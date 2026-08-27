@@ -274,7 +274,8 @@ context, never outside mutable effects. Loading does not grant system authority,
 and system authority is not required to use visible routine text in the open
 form.
 
-A planning routine states semantic progress, not another execution format. It
+Planning, wherever taught, states semantic progress, not another execution
+format. It
 derives finite obligations, their true prerequisite relation, accepted results
 and a completion predicate from the operator request. The ready frontier and
 termination are recomputed from retained evidence. Names preserve identity;
@@ -285,18 +286,20 @@ another transition mechanism.
 Planning composes the existing language mechanisms instead of absorbing them.
 A ready obligation enters a closed routine only when it forms the complete
 dependency boundary already defined above. When settled history crowds the
-window, the planning routine selects the ordinary graph-closed checkpoint and
+window, planning selects the ordinary graph-closed checkpoint and
 cut discipline; the checkpoint representation and `set_base` operation remain
-defined once by the language and its compact teaching. The planning teaching
+defined once by the language and its compact teaching. A planning teaching
 may give a concrete instruction sequence and a task-shaped index convention;
 those are compositions of the four instructions, not alternative semantics for
 them. Neither choice creates planning state outside Memory.
 
-A verified-work routine states convergence as an acceptance relation over one
+Verified work states convergence as an acceptance relation over one
 standing complete candidate. A rejection yields a concrete unsatisfied
 condition, and only evidence for that condition justifies the next minimal
 transformation. The candidate remains available across failed experiments;
-the routine neither invents another state owner nor privileges one Tool.
+this discipline neither invents another state owner nor privileges one Tool.
+Both disciplines live in the root system teaching; a dedicated routine may
+restate them for a narrower task shape but never with different semantics.
 
 ## 8. Processor cycle
 

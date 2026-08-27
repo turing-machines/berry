@@ -501,8 +501,6 @@ export class Architecture {
   const mcpGatewayText = readFileSync(join(ROOT, "seed", "mcp-gateway"), "utf8")
   const mcpTeachingText = readFileSync(join(ROOT, "seed", "mcp-stdio.md"), "utf8")
   const systemTeachingText = readFileSync(join(ROOT, "seed", "system.md"), "utf8")
-  const planTeachingText = readFileSync(join(ROOT, "seed", "plan.md"), "utf8")
-  const verifiedTeachingText = readFileSync(join(ROOT, "seed", "verified-work.md"), "utf8")
   if (!mcpClientText.includes("Request.parse(Buffer.concat(chunks))") || !mcpClientText.includes('new ClientFault("input_invalid", "input must be valid JSON")')) {
     violations.push("seed/mcp-client: malformed stdin must end as the public input_invalid terminal (§10)")
   }
@@ -515,14 +513,15 @@ export class Architecture {
   if (!systemTeachingText.includes("open composition uses `load`") || !systemTeachingText.includes("closed composition uses `call`") || !systemTeachingText.includes("one brief handoff sentence—no recap")) {
     violations.push("seed/system.md: routines must expose both composition forms and returned deliverables must have one boundary (§7)")
   }
-  if (!systemTeachingText.includes("mutable external files or processes require `computer.md`") || !systemTeachingText.includes("requires `verified-work.md`") || !systemTeachingText.includes("require `plan.md`") || !systemTeachingText.includes("Applicable teachings compose")) {
-    violations.push("seed/system.md: structural routine selection must compose computer, verified and planned work (§7)")
+  if (!systemTeachingText.includes("mutable external files or processes require `computer.md`") || !systemTeachingText.includes("Applicable teachings compose")) {
+    violations.push("seed/system.md: structural routine selection must compose the remaining teachings (§7)")
   }
-  if (!planTeachingText.includes("domain(obligation.*) minus domain(result.*)") || !planTeachingText.includes("The exact sequence is:") || !planTeachingText.includes("Use `call` for one ready obligation only when all of these are true") || !planTeachingText.includes("`set_base` interprets no summary and completes no")) {
-    violations.push("seed/plan.md: planning must derive progress and compose existing closed and cut mechanisms (§7)")
+  const systemTeachingProse = systemTeachingText.replace(/\s+/g, " ")
+  if (!systemTeachingProse.includes("Maintain one standing complete candidate") || !systemTeachingProse.includes("same candidate under the same observation") || !systemTeachingProse.includes("smallest change causally derived from that condition")) {
+    violations.push("seed/system.md: the root system must retain a candidate and converge from observed defects (§7)")
   }
-  if (!verifiedTeachingText.includes("Maintain one standing complete candidate") || !verifiedTeachingText.includes("Never repeat the same candidate under the same observation") || !verifiedTeachingText.includes("smallest change causally derived from that condition")) {
-    violations.push("seed/verified-work.md: verified work must retain a candidate and converge from observed defects (§7)")
+  if (!systemTeachingText.includes("a fork, not a deliberation") || !systemTeachingText.includes("finite obligation set")) {
+    violations.push("seed/system.md: the root system must derive finite obligations and fork measurable candidates (§7)")
   }
 
   const serverText = readFileSync(join(ROOT, "server", "server.ts"), "utf8")

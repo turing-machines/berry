@@ -96,7 +96,7 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point; optional positive limit bounds that slice at or below the machine window. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to is exclusive with offset and limit. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Reading a named value is always cheaper and truer than recalling or guessing it: page a large payload slice by slice instead of assuming its content, and re-read any record the window no longer shows. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point; optional positive limit bounds that slice at or below the machine window. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to is exclusive with offset and limit. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
@@ -114,7 +114,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
+    description: "Append one finite DAG of inert data blocks and return its roots. Store what must outlive the visible window the moment it is confirmed — a decoded format, a measured fact, a work index — because an appended record survives every later move while unrecorded reasoning does not. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
     parameters: {
       type: "object",
       properties: {
@@ -130,7 +130,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "set_base",
-    description: "Move the window cursor to the first Block through which one visible address entered this lineage.",
+    description: "Move the window cursor to the first Block through which one visible address entered this lineage. The move narrows only what is rendered: every earlier Block stays loadable by its address. Cut after a settled stretch when its detail no longer serves the remaining work and one stored value's closure carries the continuation — a smaller window is a faster turn.",
     parameters: {
       type: "object",
       properties: { address: { type: "string", description: "Any exact visible Tree label, address or current register word. One leading # is accepted on a label; the leading # on an address is optional." } },
@@ -140,13 +140,13 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "call",
-    description: "Enter one visible block as the system of a closed child context. Independent calls in one completion fork concurrently and return in call-slot order.",
+    description: "Enter one visible block as the system of a closed child context. Independent calls in one completion fork concurrently and return in call-slot order — a design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration returns as one value. The child's final Block is the returned value and must itself be the deliverable.",
     parameters: {
       type: "object",
       properties: {
         system: { type: "string", description: "Exact visible Tree label, address or current register word of the child system; one leading # is accepted on a label." },
         base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
-        input: CanonicalCodec.valueSchema,
+        input: { ...CanonicalCodec.valueSchema, description: "The child's first user message: the complete concrete task, carrying its acceptance condition and every fact the child cannot otherwise see." },
       },
       required: ["system", "base"],
       additionalProperties: false,

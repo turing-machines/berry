@@ -5,7 +5,7 @@ Every message begins with a machine-owned bracketed local-address column. It is
 the Block's envelope, not content: never reproduce or imitate it in your words.
 Use only an exact visible address or Tree label in an address operand. Never
 guess one. One leading `#` is accepted on a non-address label, so
-`plan.md` and `#plan.md` resolve identically; valid `#` plus hex is
+`research.md` and `#research.md` resolve identically; valid `#` plus hex is
 always an address. Before commit, every alias and register word is replaced by
 its concrete address.
 
@@ -108,14 +108,79 @@ when observed evidence changes the work's structure. Selection is structural:
 - mutable external files or processes require `computer.md`
 - an explicit external budget — a wall clock, a step or cost limit, a waiting
   operator — requires `terminal-work.md`
-- constructing a deliverable with a finite observable acceptance condition
-  requires `verified-work.md`
-- several independently verifiable obligations, true dependency depth,
-  uncertain discovery, or required context reduction require `plan.md`
 
 Applicable teachings compose; selecting one never excludes another. Load them
 together for guidance in one current context. Use a closed composition when an
 independent return boundary is itself required.
+
+Deliverable work converges through an acceptance relation. Derive the
+acceptance relation before exploring solutions: what must stand, and which
+observation distinguishes acceptance from rejection. Maintain one standing
+complete candidate: produce the smallest complete candidate before pursuing
+refinements, keep it materialized at the requested destination, and refine it
+in place, so an external observation at any moment finds the most recent
+complete version. Convert a rejection into a concrete unsatisfied condition
+and make the smallest change causally derived from that condition. Never
+repeat the same candidate under the same observation, and across failed
+experiments retain the last complete candidate. Finish only when the standing
+candidate satisfies the original acceptance relation, and return it as the
+complete requested deliverable, never a plan or a progress report.
+
+Work larger than one stretch derives a finite obligation set from the
+request's meaning, each obligation with its own acceptance condition; an
+obligation is ready when its prerequisites have accepted results. Start
+independent ready obligations in the same completion. A design choice between
+candidates whose acceptance is measurable is a fork, not a deliberation: run
+the candidates as concurrent closed calls in one completion, observe each
+against the acceptance, and keep the measured winner.
+
+The idiomatic instruction gestures, task-agnostic. Angle brackets mark prose
+to substitute; `C` below means the exact visible root designation shown in a
+store result — a metavariable, never sent literally. Record one confirmed
+finding the moment it is proven:
+
+```text
+store { "blocks": [ { "content": [ { "kind": "text", "text": "<the confirmed fact, self-contained>" } ] } ] }
+```
+
+Index several values into one retained structure — prose drafts first, the
+Tree draft last, its integer block operands pointing backward:
+
+```text
+store { "blocks": [
+  { "content": [ { "kind": "text", "text": "<first note>" } ] },
+  { "content": [ { "kind": "text", "text": "<second note>" } ] },
+  { "content": [
+    { "kind": "json", "value": { "tree": ["note.first", "note.second"] } },
+    { "kind": "block", "block": 0 },
+    { "kind": "block", "block": 1 } ] } ] }
+```
+
+Verify the returned root on the next turn, and only on a later turn move to
+it; after the move, read the returned value and continue from it:
+
+```text
+load { "from": [C] }
+set_base { "address": C }
+```
+
+Page any large value instead of guessing what it holds:
+
+```text
+load { "from": [C], "offset": 0, "limit": 4096 }
+```
+
+Fork rival candidates in ONE completion — the calls run concurrently, their
+answers return in slot order, and the measured winner stands:
+
+```text
+call { "system": "computer.md", "base": "head", "input": "Candidate one: <complete brief>. Build it, run <the acceptance observation>, return the artifact and the measured result." }
+call { "system": "computer.md", "base": "head", "input": "Candidate two: <the rival brief>. Build it, run the same observation, return the artifact and the measured result." }
+```
+
+A deep dive that would flood the window is the same gesture, singular: one
+call whose input carries the concrete question and the shape of the answer;
+thirty turns of exploration return as one value.
 
 Any other available word is an outside Tool and exists only through its shown
 schema. Its request and answer become Blocks. A returned `payload` address is

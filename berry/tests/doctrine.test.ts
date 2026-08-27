@@ -10,12 +10,12 @@ const read = (path: string): string => readFileSync(join(root, path), "utf8")
 
 test("the executable teachings preserve the one-address projection law", () => {
   const architecture = read("ARCHITECTURE.md")
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/plan.md", "seed/verified-work.md", "seed/terminal-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/terminal-work.md"].map(read).join("\n")
 
   assert.match(architecture, /There is one `Address` domain/)
   assert.match(architecture, /`pi_L\(x\) = min/)
   assert.match(read("seed/system.md"), /first lineage Block whose graph\s+closure contains it/)
-  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/plan.md") + read("seed/verified-work.md") + read("seed/terminal-work.md"), /pi_L/)
+  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/terminal-work.md"), /pi_L/)
   assert.doesNotMatch(teachings, /stored value is (?:not|off)|cannot be a cursor|never the note itself|never the address after `stored`|visible lineage address with `set_base`/i)
 })
 
@@ -26,7 +26,7 @@ test("a decorative label sigil resolves once and never becomes identity", () => 
   assert.match(architecture, /single leading `#` on a non-address label\s+is a merciful input alias/)
   assert.match(architecture, /Valid address grammar always denotes an\s+address and cannot be shadowed by a label/)
   assert.match(architecture, /aliases never enter durable identity/)
-  assert.match(system, /`plan\.md` and\s+`#plan\.md` resolve identically/)
+  assert.match(system, /`research\.md` and\s+`#research\.md` resolve identically/)
 })
 
 test("a cut preserves only graph-closed state, never semantically privileged prose", () => {
@@ -252,7 +252,7 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/plan.md", "seed/verified-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
 })
 
@@ -328,7 +328,7 @@ test("parallel closed calls are a replayable fork and ordered join", () => {
 
 test("the root system is the sole machine teaching", () => {
   assert.equal(existsSync(join(root, "seed", "machine.md")), false)
-  assert.ok(read("seed/system.md").length < 8_000)
+  assert.ok(read("seed/system.md").length < 14_000)
 })
 
 test("the architecture source set excludes the mutable computer workspace", () => {
@@ -473,53 +473,44 @@ test("World depends on Processor only through its inert port contract", () => {
   assert.doesNotMatch(port, /ContextCompiler|Resolver|Dispatcher|class /)
 })
 
-test("plan derives semantic progress and composes the existing execution forms", () => {
-  const plan = read("seed/plan.md")
-  const architecture = read("ARCHITECTURE.md")
-
-  assert.match(plan, /derive a finite obligation set from the request's meaning/i)
-  assert.match(plan, /stable semantic identity, its own acceptance condition/)
-  assert.match(plan, /Preserve order only\s+when the request or a real dependency makes order meaningful/)
-  assert.match(plan, /derive the ready frontier from the standing obligations/i)
-  assert.match(plan, /Start independent ready obligations in the same\s+completion/)
-  assert.match(plan, /Use `call` for one ready obligation only when all of these are true/)
-  assert.match(plan, /domain\(obligation\.\*\) minus domain\(result\.\*\)/)
-  assert.match(plan, /The exact sequence is:/)
-  assert.match(plan, /`store` the new full INDEX Tree/)
-  assert.match(plan, /`load` its returned root and verify every binding/)
-  assert.match(plan, /set_base \{ "address": C \}/)
-  assert.match(plan, /restore the planning aperture/)
-  assert.match(plan, /Every operation needs a stopping rule derived from an acceptance condition/)
-  assert.match(plan, /domain\(result\.\*\) = domain\(obligation\.\*\)/)
-  assert.match(plan, /Return the complete requested\s+deliverable as the final answer/)
-  assert.match(architecture, /A planning routine states semantic progress, not another execution format/)
-  assert.match(architecture, /Planning composes the existing language mechanisms instead of absorbing them/)
-  assert.match(architecture, /planning teaching\s+may give a concrete instruction sequence and a task-shaped index convention/)
-  assert.match(architecture, /No routine introduces scheduler state, a privileged work record, or\s+another transition mechanism/)
-  assert.doesNotMatch(plan, /\b(?:Processor|Registers|Dispatcher|Scheduler)\b/i)
-  assert.doesNotMatch(plan, /\b(?:QUEUE|RESULTS)\b/)
-})
-
-test("verified-work derives finite convergence without prescribing a capability", () => {
-  const verified = read("seed/verified-work.md")
+test("the root system derives semantic progress and forks measurable candidates", () => {
   const system = read("seed/system.md")
   const architecture = read("ARCHITECTURE.md")
 
-  assert.match(verified, /derive the acceptance relation before exploring solutions/i)
-  assert.match(verified, /Maintain one standing complete candidate/)
-  assert.match(verified, /produce the smallest\s+complete candidate before pursuing refinements/)
-  assert.match(verified, /Preserve parts that still satisfy\s+their constraints rather than recreating them/)
-  assert.match(verified, /Convert a rejection\s+into a concrete unsatisfied condition/)
-  assert.match(verified, /smallest change causally derived from that condition/)
-  assert.match(verified, /Never repeat the same candidate under the same observation/)
-  assert.match(verified, /Additional information is relevant only when it can distinguish possible\s+repairs for a standing defect/)
-  assert.match(verified, /retain the\s+last complete candidate/)
-  assert.match(verified, /Finish only when the standing candidate satisfies the original acceptance\s+relation/)
+  assert.match(system, /derives a finite obligation set from the\s+request's meaning/i)
+  assert.match(system, /each obligation with its own acceptance condition/)
+  assert.match(system, /Start\s+independent ready obligations in the same completion/)
+  assert.match(system, /a fork, not a deliberation/)
+  assert.match(system, /concurrent closed calls in one completion/)
+  assert.match(system, /keep the measured winner/)
+  assert.match(system, /idiomatic instruction gestures, task-agnostic/)
+  assert.match(system, /a\s+store result — a metavariable, never sent literally/)
+  assert.match(system, /set_base \{ "address": C \}/)
+  assert.match(system, /"tree": \["note\.first", "note\.second"\]/)
+  assert.match(system, /Candidate one: <complete brief>/)
+  assert.match(architecture, /Planning, wherever taught, states semantic progress, not another execution\s+format/)
+  assert.match(architecture, /Planning composes the existing language mechanisms instead of absorbing them/)
+  assert.match(architecture, /planning teaching\s+may give a concrete instruction sequence and a task-shaped index convention/)
+  assert.match(architecture, /No routine introduces scheduler state, a privileged work record, or\s+another transition mechanism/)
+})
+
+test("the root system derives finite convergence without prescribing a capability", () => {
+  const system = read("seed/system.md")
+  const architecture = read("ARCHITECTURE.md")
+
+  assert.match(system, /Derive the\s+acceptance relation before exploring solutions/i)
+  assert.match(system, /Maintain one standing\s+complete candidate/)
+  assert.match(system, /smallest complete candidate before pursuing\s+refinements/)
+  assert.match(system, /keep it materialized at the requested destination/)
+  assert.match(system, /Convert a rejection into a concrete unsatisfied condition/)
+  assert.match(system, /smallest change causally derived from that condition/)
+  assert.match(system, /Never\s+repeat the same candidate under the same observation/)
+  assert.match(system, /retain the last complete candidate/)
+  assert.match(system, /Finish only when the standing\s+candidate satisfies the original acceptance relation/)
   assert.match(system, /mutable external files or processes require `computer\.md`/)
-  assert.match(system, /finite observable acceptance condition\s+requires `verified-work\.md`/)
   assert.match(system, /Applicable teachings compose; selecting one never excludes another/)
-  assert.match(architecture, /verified-work routine states convergence as an acceptance relation over one\s+standing complete candidate/)
-  assert.doesNotMatch(verified, /\b(?:Processor|Block|Tree|Sequence|store|load|set_base|address|frame|lineage|graph|closure|slot|bash|computer|file)\b/i)
+  assert.match(architecture, /Verified work states convergence as an acceptance relation over one\s+standing complete candidate/)
+  assert.match(architecture, /Both disciplines live in the root system teaching/)
 })
 
 test("research acquisition has a terminal instead of an unquenchable one-more loop", () => {
@@ -544,14 +535,13 @@ test("derived indexes cannot enter the Merkle memory waist", () => {
 
 test("a child returns its deliverable as the final block without an address handshake", () => {
   const architecture = read("ARCHITECTURE.md")
-  const plan = read("seed/plan.md")
   const research = read("seed/research.md")
   const system = read("seed/system.md")
 
   assert.match(architecture, /final child block is the return value itself/)
   assert.match(architecture, /collapsed Glass projection folds a child's intermediate stretch behind\s+the call handle but projects the exact final block carried by the caller's\s+result/)
   assert.match(architecture, /neither hides the returned value nor\s+chooses an artifact by interpreting prose/)
-  assert.match(plan, /Return the complete requested\s+deliverable as the final answer/)
+  assert.match(system, /return it as the\s+complete requested deliverable, never a plan or a progress report/)
   assert.match(research, /Return the complete report as this work's final words/)
   assert.match(research, /In a closed call, this final Block is already the durable typed\s+value delivered to the caller/)
   assert.match(research, /do not ask\s+the caller to recover an address from prose/)
