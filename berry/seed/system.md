@@ -106,6 +106,8 @@ Select every applicable teaching before the first outside operation and again
 when observed evidence changes the work's structure. Selection is structural:
 
 - mutable external files or processes require `computer.md`
+- an explicit external budget — a wall clock, a step or cost limit, a waiting
+  operator — requires `terminal-work.md`
 - constructing a deliverable with a finite observable acceptance condition
   requires `verified-work.md`
 - several independently verifiable obligations, true dependency depth,

@@ -10,12 +10,12 @@ const read = (path: string): string => readFileSync(join(root, path), "utf8")
 
 test("the executable teachings preserve the one-address projection law", () => {
   const architecture = read("ARCHITECTURE.md")
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/plan.md", "seed/verified-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/computer.md", "seed/plan.md", "seed/verified-work.md", "seed/terminal-work.md"].map(read).join("\n")
 
   assert.match(architecture, /There is one `Address` domain/)
   assert.match(architecture, /`pi_L\(x\) = min/)
   assert.match(read("seed/system.md"), /first lineage Block whose graph\s+closure contains it/)
-  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/plan.md") + read("seed/verified-work.md"), /pi_L/)
+  assert.doesNotMatch(read("seed/compact.md") + read("seed/computer.md") + read("seed/plan.md") + read("seed/verified-work.md") + read("seed/terminal-work.md"), /pi_L/)
   assert.doesNotMatch(teachings, /stored value is (?:not|off)|cannot be a cursor|never the note itself|never the address after `stored`|visible lineage address with `set_base`/i)
 })
 
@@ -252,13 +252,13 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/plan.md", "seed/verified-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/plan.md", "seed/verified-work.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
 })
 
 test("named routines have explicit open and closed composition forms", () => {
   const system = read("seed/system.md")
-  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md")]
+  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md"), read("seed/terminal-work.md")]
 
   assert.match(system, /open composition uses `load`/)
   assert.match(system, /closed composition uses `call`/)
@@ -328,7 +328,6 @@ test("parallel closed calls are a replayable fork and ordered join", () => {
 
 test("the root system is the sole machine teaching", () => {
   assert.equal(existsSync(join(root, "seed", "machine.md")), false)
-  assert.equal(existsSync(join(root, "seed", "terminal-work.md")), false)
   assert.ok(read("seed/system.md").length < 8_000)
 })
 

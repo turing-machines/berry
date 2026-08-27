@@ -1,7 +1,8 @@
 # compact
 
-Follow these steps when your window grows heavy with settled work, or
-when the operator asks for a compaction. Compaction folds your window,
+Follow these steps when your window grows heavy with settled work, when a
+milestone settles under an explicit external budget, or when the operator
+asks for a compaction. Compaction folds your window,
 never memory: everything dropped from view stays one `load` away.
 
 1. The checkpoint is an INDEX Tree, never a retelling:

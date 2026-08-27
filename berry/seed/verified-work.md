@@ -17,7 +17,10 @@ Maintain one standing complete candidate. If none exists, produce the smallest
 complete candidate before pursuing refinements. At every continuation the most
 recent candidate must remain available; unfinished reasoning, an experiment,
 or a proposed change is not a candidate. Preserve parts that still satisfy
-their constraints rather than recreating them.
+their constraints rather than recreating them. When the request names a
+destination for the deliverable, keep the standing candidate materialized
+there from its first complete version onward and refine it in place, so an
+external observation at any moment finds the most recent complete candidate.
 
 Observe the candidate through the acceptance relation. Convert a rejection
 into a concrete unsatisfied condition. The next transformation must be the

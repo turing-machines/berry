@@ -165,7 +165,10 @@ share one result, and every prerequisite named by the obligation is accepted.
 
 Do not call `set_base` merely because the trajectory is long. Cut only when
 settled history occupies window needed by remaining work and the continuation
-is derivable from the checkpoint closure plus future observations.
+is derivable from the checkpoint closure plus future observations. Under an
+explicit external budget that balance shifts: cut at every settled milestone
+that meets this condition — smaller windows are faster turns, and cuts buy
+more of them.
 
 The exact sequence is:
 
