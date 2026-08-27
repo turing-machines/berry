@@ -102,6 +102,7 @@ test("ChatModel withdraws a transient wire attempt and accepts one whole retry",
     fetch: fetcher as typeof globalThis.fetch,
     maxAttempts: 2,
     attemptTimeoutMs: 1_000,
+    idleTimeoutMs: 1_000,
     retryDelayMs: 1,
     reasoningEffort: "high",
     listener: (event) => events.push(event.kind),
@@ -128,6 +129,7 @@ test("ChatModel never retries a permanent refusal or context overflow", async ()
     }) as typeof globalThis.fetch,
     maxAttempts: 3,
     attemptTimeoutMs: 1_000,
+    idleTimeoutMs: 1_000,
     retryDelayMs: 1,
   })
   await assert.rejects(refusal.complete(context), /bad request/)
@@ -144,6 +146,7 @@ test("ChatModel never retries a permanent refusal or context overflow", async ()
     }) as typeof globalThis.fetch,
     maxAttempts: 3,
     attemptTimeoutMs: 1_000,
+    idleTimeoutMs: 1_000,
     retryDelayMs: 1,
   })
   await assert.rejects(overflow.complete(context), (error: unknown) => error instanceof ProcessorFault && error.code === "context_overflow")
@@ -156,20 +159,20 @@ test("ChatModel bounds transient attempts and an interrupt cancels retry patienc
     calls += 1
     throw new TypeError("socket reset")
   }) as typeof globalThis.fetch
-  const exhausted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, retryDelayMs: 1 })
+  const exhausted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, idleTimeoutMs: 1_000, retryDelayMs: 1 })
   await assert.rejects(exhausted.complete(context), /Connection error/)
   assert.equal(calls, 3)
 
   calls = 0
   const stop = new AbortController()
-  const interrupted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, retryDelayMs: 10_000 })
+  const interrupted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, idleTimeoutMs: 1_000, retryDelayMs: 10_000 })
   const pending = interrupted.complete(context, stop.signal)
   setTimeout(() => stop.abort(), 10)
   await assert.rejects(pending)
   assert.equal(calls, 1)
 })
 
-test("ChatModel bounds an opened stream whose body never terminates", async () => {
+test("ChatModel ends a stream that goes silent at the silence wall", async () => {
   let calls = 0
   const events: string[] = []
   const encoder = new TextEncoder()
@@ -187,14 +190,42 @@ test("ChatModel bounds an opened stream whose body never terminates", async () =
     wire: "test",
     fetch: fetcher,
     maxAttempts: 2,
-    attemptTimeoutMs: 20,
+    attemptTimeoutMs: 1_000,
+    idleTimeoutMs: 20,
     retryDelayMs: 1,
     listener: (event) => events.push(event.kind),
   })
 
-  await assert.rejects(model.complete(context), /model attempt timed out/)
+  await assert.rejects(model.complete(context), /model stream went idle/)
   assert.equal(calls, 2)
   assert.deepEqual(events, ["start", "delta", "abort", "start", "delta", "abort"])
+})
+
+test("ChatModel lets an active stream outlive the silence wall until the absolute wall", async () => {
+  const encoder = new TextEncoder()
+  const timers: NodeJS.Timeout[] = []
+  const fetcher = (async () => {
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        timers.push(setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"w"}}]}\n\n'))
+          } catch {
+            // the sink is gone after abort; the interval is cleared below
+          }
+        }, 5))
+      },
+      cancel() {
+        for (const timer of timers) clearInterval(timer)
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } })
+  }) as typeof globalThis.fetch
+  const model = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 1, attemptTimeoutMs: 150, idleTimeoutMs: 40, retryDelayMs: 1 })
+
+  const started = Date.now()
+  await assert.rejects(model.complete(context), /model attempt timed out/)
+  assert.ok(Date.now() - started >= 100)
+  for (const timer of timers) clearInterval(timer)
 })
 
 test("Computer starts in its root, refuses a cwd escape, and bounds child lifetime", async (t) => {

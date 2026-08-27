@@ -608,14 +608,15 @@ never treats a text path as a file, and never gives protocol syntax authority
 without the caller's declaration.
 
 Composition attaches a `Computer`; its current `HostComputer` selection has
-one working filesystem root: the machine directory's `workspace` (normally
-`.berry/workspace`). Inside the isolated Computer that exact directory has the
+one working filesystem root: `BERRY_WORKSPACE` when set, otherwise the
+machine directory's `workspace` (normally `.berry/workspace`). Composition
+alone selects that root. Inside the isolated Computer that root has the
 stable name `/workspace`; the host installation path is not part of the
-Computer program. No environment value selects or renames either side of that
+Computer program, and no value renames the synthetic side of that
 one projection. Every process starts at `/workspace` unless its call selects
 an existing descendant, and canonical-path validation rejects every `cwd`
 escape. In the standard isolated composition the host and synthetic root are
-read-only outside the workspace; `/tmp` is a projection of `.berry/workspace/.tmp`,
+read-only outside the workspace; `/tmp` is a projection of the workspace's `.tmp`,
 so temporary
 writes do not create a second mutable region. The explicit unsafe test harness
 may delegate that outer boundary to its enclosing container, but it does not

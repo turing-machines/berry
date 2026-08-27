@@ -76,9 +76,8 @@ targets.
 
 - `BERRY_MODEL` — catalog name; default `gpt-4o-mini`
 - `BERRY_DIR` — durable Memory and head; default `.berry`
-- Computer always starts in the machine directory's `workspace` (default
-  `.berry/workspace`); it has no independent path
-  configuration
+- `BERRY_WORKSPACE` — the Computer's working filesystem root; default is the
+  machine directory's `workspace` (`.berry/workspace`)
 - `BERRY_PORT` — HTTP port; default `8787`
 - `BERRY_BIND` — listen address; default `127.0.0.1`
 - `BERRY_ORIGINS` — comma-separated additional browser origins
@@ -86,7 +85,10 @@ targets.
 - `BERRY_HTTP_MS` — `web_fetch` timeout; default `30000`
 - `BERRY_MODEL_ATTEMPTS` — finite model-wire attempts per generation; default `3`
 - `BERRY_MODEL_TIMEOUT_MS` — absolute deadline for one model-wire attempt,
-  including consumption of its streaming body; default `60000`
+  including consumption of its streaming body; default `240000`
+- `BERRY_MODEL_IDLE_MS` — silence deadline for one model-wire attempt: the
+  attempt aborts when no stream event arrives for this long, and every
+  arriving event resets it; default `60000`
 - `BERRY_MODEL_RETRY_MS` — abortable delay between transient wire attempts; default `1000`
 - `BERRY_INLINE_LIMIT` — maximum fetched bytes returned inline; default
   `65536`

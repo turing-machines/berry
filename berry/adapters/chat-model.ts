@@ -67,7 +67,14 @@ export type ChatModelOptions = Readonly<{
   /** One immutable context may cross the unreliable wire this many times.
    * A completed stream is still accepted exactly once. */
   maxAttempts: number
+  /** The absolute wall of one attempt: bounds the whole request and its
+   * streaming body, however actively it flows. */
   attemptTimeoutMs: number
+  /** The silence wall of one attempt: a stream that yields nothing for this
+   * long is presumed hung; every arriving chunk resets it. Silence, not
+   * duration, is the sign of a dead wire — a long legitimate generation is
+   * ended only by the absolute wall. */
+  idleTimeoutMs: number
   retryDelayMs: number
   log?: Logger
 }>
@@ -122,6 +129,7 @@ export class ChatModel implements Model {
   constructor(options: ChatModelOptions) {
     if (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts <= 0) throw new Error("maxAttempts must be a positive integer")
     if (!Number.isSafeInteger(options.attemptTimeoutMs) || options.attemptTimeoutMs <= 0) throw new Error("attemptTimeoutMs must be a positive integer")
+    if (!Number.isSafeInteger(options.idleTimeoutMs) || options.idleTimeoutMs <= 0) throw new Error("idleTimeoutMs must be a positive integer")
     if (!Number.isSafeInteger(options.retryDelayMs) || options.retryDelayMs <= 0) throw new Error("retryDelayMs must be a positive integer")
     this.options = options
     this.log = options.log ?? Logger.silent("wire")
@@ -167,12 +175,21 @@ export class ChatModel implements Model {
         () => deadline.abort(new DOMException("model attempt timed out", "TimeoutError")),
         options.attemptTimeoutMs,
       )
+      const idle = (): void => deadline.abort(new DOMException("model stream went idle", "TimeoutError"))
+      let idleTimer = setTimeout(idle, options.idleTimeoutMs)
       const attemptSignal = signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal])
       listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
       try {
         const folded = (async () => {
           const chunks = (await this.client.chat.completions.create(request as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
-          return ChatWire.fold(chunks, attemptListener)
+          const alive = (async function* (): AsyncIterable<Json> {
+            for await (const chunk of chunks) {
+              clearTimeout(idleTimer)
+              idleTimer = setTimeout(idle, options.idleTimeoutMs)
+              yield chunk
+            }
+          })()
+          return ChatWire.fold(alive, attemptListener)
         })()
         const { payload, unconsumed } = await interruptible(folded, attemptSignal)
         listener?.({ kind: "done" })
@@ -215,6 +232,7 @@ export class ChatModel implements Model {
       } finally {
         accepting = false
         clearTimeout(timer)
+        clearTimeout(idleTimer)
       }
     }
     throw new Error("unreachable model attempt boundary")

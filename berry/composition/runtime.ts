@@ -44,7 +44,7 @@ export class Composition {
     this.modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
-    const workspace = join(directory, "workspace")
+    const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
     const memory = new Memory(new FileStorage(join(directory, "memory")))
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     const modelEntry = catalog.entry(this.modelName)
@@ -55,7 +55,8 @@ export class Composition {
       listener: (event) => this.events.emit(event),
       memory,
       maxAttempts: this.integer("BERRY_MODEL_ATTEMPTS", 3),
-      attemptTimeoutMs: this.integer("BERRY_MODEL_TIMEOUT_MS", 60_000),
+      attemptTimeoutMs: this.integer("BERRY_MODEL_TIMEOUT_MS", 240_000),
+      idleTimeoutMs: this.integer("BERRY_MODEL_IDLE_MS", 60_000),
       retryDelayMs: this.integer("BERRY_MODEL_RETRY_MS", 1_000),
       log: this.logger.channel("model"),
     }).model(this.modelName)

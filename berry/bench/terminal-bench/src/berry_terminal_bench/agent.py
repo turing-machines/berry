@@ -5,10 +5,11 @@ The agent is INSTALLED in the task container (node via nvm, the repo at a
 pinned ref) and RUN once per task: the
 instruction is the machine's input, the machine runs to idle with the shell
 Computer attached (BERRY_COMPUTER_UNSAFE=1 — the container is the sandbox).
-The harness stages the task into Berry's fixed workspace and synchronizes the
-result back to the task directory. Memory under /logs/agent/berry is the whole
-record of the attempt: every step replayable, every command and its output a
-record.
+The task directory /app IS the machine workspace (BERRY_WORKSPACE=/app): one
+physical directory, nothing staged, nothing synchronized back, so the verifier
+reads exactly what the machine wrote. Memory under /logs/agent/berry is the
+whole record of the attempt: every step replayable, every command and its
+output a record.
 
     harbor run -d terminal-bench@2.0 \
       --agent-import-path berry_terminal_bench:BerryAgent \
@@ -103,15 +104,11 @@ class BerryAgent(BaseInstalledAgent):
             environment,
             command=(
                 f". ~/.nvm/nvm.sh; cd {AGENT_HOME} && set -o pipefail; "
-                f"mkdir -p {LOGS}/.berry/workspace; "
-                f"(cd /app && tar --exclude=./.tmp -cf - .) | (cd {LOGS}/.berry/workspace && tar -xf -); "
-                f"status=0; BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry "
+                f"mkdir -p {LOGS}/.berry; "
+                f"BERRY_COMPUTER_UNSAFE=1 BERRY_DIR={LOGS}/.berry BERRY_WORKSPACE=/app "
                 f"BERRY_MODEL={model} BERRY_BUDGET={shlex.quote(BUDGET)} LOG=info "
                 f"node scripts/task.ts --file {LOGS}/instruction.md "
-                f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out || status=$?; "
-                f"find /app -mindepth 1 -maxdepth 1 ! -name .tmp -exec rm -rf -- {{}} +; "
-                f"(cd {LOGS}/.berry/workspace && tar --exclude=./.tmp -cf - .) | (cd /app && tar -xf -); "
-                f"exit $status"
+                f"2>{LOGS}/berry.log </dev/null | tee {LOGS}/berry.out"
             ),
             env=env,
         )

@@ -380,23 +380,21 @@ export class Architecture {
     violations.push("world/port.ts: World.identity must project Machine.machineId")
   }
 
-  // COMPUTER ROOT (§10): configuration may select adapters and policy, but
-  // cannot redirect the standard Computer's mutable filesystem authority.
+  // COMPUTER ROOT (§10): composition alone selects the working root —
+  // BERRY_WORKSPACE when set, otherwise the machine directory's workspace;
+  // nothing else redirects the standard Computer's mutable filesystem authority.
   const runtimeFile = join(ROOT, "composition", "runtime.ts")
   const runtimeSource = sourceOf(runtimeFile)
   let fixedWorkspace = false
   visit(runtimeSource, (node) => {
-    if (ts.isStringLiteral(node) && node.text === "BERRY_WORKSPACE") {
-      violations.push("composition/runtime.ts: Computer root is fixed; BERRY_WORKSPACE is not an authority")
-    }
     if (
       ts.isVariableDeclaration(node)
       && ts.isIdentifier(node.name)
       && node.name.text === "workspace"
-      && node.initializer?.getText(runtimeSource) === 'join(directory, "workspace")'
+      && node.initializer?.getText(runtimeSource) === 'resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))'
     ) fixedWorkspace = true
   })
-  if (!fixedWorkspace) violations.push("composition/runtime.ts: Computer root must be join(directory, \"workspace\") (§10)")
+  if (!fixedWorkspace) violations.push("composition/runtime.ts: Computer root must be BERRY_WORKSPACE ?? join(directory, \"workspace\") (§10)")
   const hostComputerSource = sourceOf(join(ROOT, "adapters", "host-computer.ts"))
   const isolatedComputerText = hostComputerSource.getFullText()
   if (!/const SANDBOX_WORKSPACE = "\/workspace"/.test(isolatedComputerText)) {
