@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { ChatModel } from "../adapters/chat-model.ts"
+import { ChatModel, TORN_STREAM_SIGNS } from "../adapters/chat-model.ts"
 import { ChatWire } from "../adapters/chat-wire.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
@@ -513,4 +513,19 @@ test("WebFetch returns semantic text, stores binary, and never admits an HTTP fa
   assert.ok(reference?.kind === "block" && memory.get(reference.block)?.body.kind === "bytes")
   const fault = await web.invoke({ url: "https://example.test/fault" })
   assert.deepEqual(fault, [{ kind: "json", value: { ok: false, status: 403, url: "https://example.test/fault", mediaType: "text/html", size: 36 } }])
+})
+
+test("the torn-stream signs cover every observed platform spelling", () => {
+  const observed = [
+    "TypeError: terminated",
+    "Error: Network connection lost.",
+    "Error: read ECONNRESET",
+    "Error: Premature close",
+    "TypeError: fetch failed",
+    "Error: socket hang up",
+    "Error: other side closed",
+  ]
+  const refused = ["SyntaxError: Unexpected token", "RangeError: invalid length"]
+  for (const written of observed) assert.equal(TORN_STREAM_SIGNS.test(written), true, written)
+  for (const written of refused) assert.equal(TORN_STREAM_SIGNS.test(written), false, written)
 })

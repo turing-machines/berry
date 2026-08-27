@@ -104,7 +104,7 @@ export type ChatModelOptions = Readonly<{
 /** A body torn mid-stream surfaces as the platform's raw termination error,
  * never wrapped by the SDK — the same transient wire fault as a failed
  * connect, and retried the same way. */
-const TORN_STREAM_SIGNS = /\bterminated\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|premature close|other side closed|fetch failed|network error/i
+export const TORN_STREAM_SIGNS = /\bterminated\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|premature close|other side closed|fetch failed|network (?:error|connection)|connection (?:lost|closed|reset|error)|socket (?:error|closed)/i
 
 const retryable = (error: unknown): boolean => {
   if (error instanceof OpenAI.APIConnectionError) return true
