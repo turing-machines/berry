@@ -1,6 +1,7 @@
 import { Address } from "./address.ts"
 import { Blob } from "./blob.ts"
 import { Block, BlockCodec, type BlockDraft } from "./block.ts"
+import { sameBytes } from "./codec.ts"
 
 /** Physical persistence has no graph semantics. Memory verifies every byte
  * that crosses this boundary (§5). */
@@ -87,17 +88,11 @@ export class Memory {
   #commit(address: Address, bytes: Uint8Array): void {
     const standing = this.#storage.read(address)
     if (standing !== undefined) {
-      if (!Memory.#same(standing, bytes)) throw new MemoryFault("address_clash", `different bytes stand at ${address}`)
+      if (!sameBytes(standing, bytes)) throw new MemoryFault("address_clash", `different bytes stand at ${address}`)
       return
     }
     this.#storage.write(address, bytes.slice())
     const written = this.#storage.read(address)
-    if (written === undefined || !Memory.#same(written, bytes)) throw new MemoryFault("read_law", `storage did not preserve ${address}`)
-  }
-
-  static #same(left: Uint8Array, right: Uint8Array): boolean {
-    if (left.length !== right.length) return false
-    for (let at = 0; at < left.length; at += 1) if (left[at] !== right[at]) return false
-    return true
+    if (written === undefined || !sameBytes(written, bytes)) throw new MemoryFault("read_law", `storage did not preserve ${address}`)
   }
 }

@@ -57,7 +57,10 @@ export class Loop {
   }
 
   projection(): ProcessorProjection {
-    const heads: Address[] = [this.#transition.snapshot()]
+    const heads = Address.unique([
+      this.#transition.snapshot(),
+      ...[...this.#frames.values()].map((observation) => observation.value ?? observation.head),
+    ])
     const states = new Map<string, ProcessorFrameState["state"]>()
     const rank = (state: ProcessorFrameState["state"]): number => state === "current" ? 3 : state === "suspended" ? 2 : 1
     const admit = (frame: Address, state: ProcessorFrameState["state"]): void => {
@@ -65,8 +68,6 @@ export class Loop {
       if (prior === undefined || rank(state) > rank(prior)) states.set(frame.value, state)
     }
     for (const observation of this.#frames.values()) {
-      const head = observation.value ?? observation.head
-      if (!heads.some((held) => held.equals(head))) heads.push(head)
       if (observation.state === "returned") {
         admit(observation.frame, "returned")
         continue

@@ -1,6 +1,6 @@
 import { Address } from "./address.ts"
 import type { Json } from "./codec.ts"
-import { CanonicalCodec } from "./codec.ts"
+import { CanonicalCodec, sameBytes } from "./codec.ts"
 
 export type Provenance = "model" | "processor" | "monitor" | "world" | "process"
 
@@ -73,14 +73,7 @@ export class BlockDraft {
   constructor(body: Body, provenance: Provenance, leads: readonly Address[] = []) {
     this.body = frozenBody(body)
     this.provenance = provenance
-    const parents: Address[] = []
-    const push = (address: Address): void => {
-      if (!parents.some((held) => held.equals(address))) parents.push(address)
-    }
-    for (const address of leads) push(address)
-    for (const address of BlockDraft.references(this.body)) push(address)
-    this.parents = parents
-    Object.freeze(this.parents)
+    this.parents = Address.unique([...leads, ...BlockDraft.#references(this.body)])
     Object.freeze(this)
   }
 
@@ -112,38 +105,16 @@ export class BlockDraft {
     return new BlockDraft({ kind: "bytes", mediaType, size, chunks }, provenance)
   }
 
-  private static references(body: Body): readonly Address[] {
-    const out: Address[] = []
-    const push = (address: Address): void => {
-      if (!out.some((held) => held.equals(address))) out.push(address)
-    }
-    const content = (held: Content): void => {
-      for (const part of held) if (part.kind === "block") push(part.block)
-    }
+  /** Semantic references in body order; the constructor dedups the run. */
+  static #references(body: Body): readonly Address[] {
+    const content = (held: Content): readonly Address[] => held.flatMap((part) => part.kind === "block" ? [part.block] : [])
     switch (body.kind) {
-      case "input":
-        content(body.content)
-        push(body.tag)
-        break
-      case "data":
-        content(body.content)
-        break
-      case "output":
-        content(body.completion.content)
-        push(body.tag)
-        push(body.base)
-        if (body.frame !== undefined) push(body.frame)
-        break
-      case "result":
-        push(body.call)
-        content(body.content)
-        push(body.tag)
-        break
-      case "bytes":
-        for (const chunk of body.chunks) push(chunk.leaf)
-        break
+      case "input": return [...content(body.content), body.tag]
+      case "data": return content(body.content)
+      case "output": return [...content(body.completion.content), body.tag, body.base, ...(body.frame === undefined ? [] : [body.frame])]
+      case "result": return [body.call, ...content(body.content), body.tag]
+      case "bytes": return body.chunks.map((chunk) => chunk.leaf)
     }
-    return out
   }
 }
 
@@ -194,16 +165,16 @@ export class BlockCodec {
 
   decode(address: Address, bytes: Uint8Array): Block {
     const value = this.#json.decode(bytes)
-    if (!this.#json.isRecord(value)) throw new Error("block envelope is not an object")
+    if (!CanonicalCodec.isRecord(value)) throw new Error("block envelope is not an object")
     const parents = value["parents"]
     const provenance = value["provenance"]
     const body = value["body"]
     if (!Array.isArray(parents) || !parents.every((held) => typeof held === "string")) throw new Error("block parents are invalid")
     if (typeof provenance !== "string" || !PROVENANCE.has(provenance)) throw new Error("block provenance is invalid")
-    if (!this.#json.isRecord(body)) throw new Error("block body is invalid")
+    if (!CanonicalCodec.isRecord(body)) throw new Error("block body is invalid")
     const draft = new BlockDraft(this.#bodyFromJson(body), provenance as Provenance, parents.map((parent) => Address.parse(parent as string)))
     const canonical = this.encode(draft)
-    if (!Address.derive("block", canonical).equals(address) || !this.#same(canonical, bytes)) throw new Error("block bytes violate their address or canonical form")
+    if (!Address.derive("block", canonical).equals(address) || !sameBytes(canonical, bytes)) throw new Error("block bytes violate their address or canonical form")
     return new Block(address, draft, bytes.length)
   }
 
@@ -236,7 +207,7 @@ export class BlockCodec {
     const content = (value: Json | undefined): Content => {
       if (!Array.isArray(value)) throw new Error("block content is invalid")
       return value.map((held): Part => {
-        if (!this.#json.isRecord(held) || typeof held["kind"] !== "string") throw new Error("block part is invalid")
+        if (!CanonicalCodec.isRecord(held) || typeof held["kind"] !== "string") throw new Error("block part is invalid")
         if (held["kind"] === "text" && typeof held["text"] === "string") return { kind: "text", text: held["text"] }
         if (held["kind"] === "json" && held["value"] !== undefined) return { kind: "json", value: held["value"] }
         if (held["kind"] === "block" && typeof held["block"] === "string") return { kind: "block", block: Address.parse(held["block"]) }
@@ -252,11 +223,11 @@ export class BlockCodec {
     }
     if (kind === "output" && typeof body["tag"] === "string" && typeof body["base"] === "string") {
       const completion = body["completion"]
-      if (!this.#json.isRecord(completion) || typeof completion["stop"] !== "string" || !STOP.has(completion["stop"])) throw new Error("completion is invalid")
+      if (!CanonicalCodec.isRecord(completion) || typeof completion["stop"] !== "string" || !STOP.has(completion["stop"])) throw new Error("completion is invalid")
       const call = completion["call"]
       const calls = completion["calls"]
       const readCall = (held: Json): Call => {
-        if (!this.#json.isRecord(held) || typeof held["tool"] !== "string" || held["args"] === undefined) throw new Error("call is invalid")
+        if (!CanonicalCodec.isRecord(held) || typeof held["tool"] !== "string" || held["args"] === undefined) throw new Error("call is invalid")
         return { tool: held["tool"], args: held["args"] }
       }
       if (call !== undefined && calls !== undefined) throw new Error("completion has two call notations")
@@ -279,18 +250,12 @@ export class BlockCodec {
     }
     if (kind === "bytes" && typeof body["mediaType"] === "string" && Number.isSafeInteger(body["size"]) && (body["size"] as number) >= 0 && Array.isArray(body["chunks"])) {
       const chunks = body["chunks"].map((held): Chunk => {
-        if (!this.#json.isRecord(held) || typeof held["leaf"] !== "string" || !Number.isSafeInteger(held["size"]) || (held["size"] as number) < 0) throw new Error("chunk is invalid")
+        if (!CanonicalCodec.isRecord(held) || typeof held["leaf"] !== "string" || !Number.isSafeInteger(held["size"]) || (held["size"] as number) < 0) throw new Error("chunk is invalid")
         return { leaf: Address.parse(held["leaf"]), size: held["size"] as number }
       })
       if (chunks.reduce((sum, chunk) => sum + chunk.size, 0) !== body["size"]) throw new Error("chunk sizes do not equal payload size")
       return { kind, mediaType: body["mediaType"], size: body["size"] as number, chunks }
     }
     throw new Error(`unknown or malformed block kind: ${kind}`)
-  }
-
-  #same(left: Uint8Array, right: Uint8Array): boolean {
-    if (left.length !== right.length) return false
-    for (let at = 0; at < left.length; at += 1) if (left[at] !== right[at]) return false
-    return true
   }
 }

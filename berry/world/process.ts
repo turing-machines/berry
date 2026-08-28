@@ -1,6 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Block, Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
@@ -291,7 +292,7 @@ export class ComputerSessions {
     if (state.announced) throw new Error("only an uncommitted spawn can await its first event")
     const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
     if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("spawn timeout must be a positive integer")
-    const accepts = (delivery: Delivery): boolean => waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
+    const accepts = ComputerSessions.#accepts(waitFor)
     const verdict = await this.#waitForPending(state, accepts, timeout, signal)
     if (verdict === "aborted") throw new DOMException("spawn interrupted", "AbortError")
     const awaited = waitFor === "event" ? "event" : `${waitFor} event`
@@ -325,7 +326,7 @@ export class ComputerSessions {
     if (state.capture !== undefined) throw new Error("one awaited stdin at a time on a session")
     const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
     if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("stdin timeout must be a positive integer")
-    const accepts = (delivery: Delivery): boolean => waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
+    const accepts = ComputerSessions.#accepts(waitFor)
     let timer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
     let settled = false
@@ -491,7 +492,7 @@ export class ComputerSessions {
     for (const block of blocks) {
       if (block.body.kind === "result") {
         const part = block.content.find((held) => held.kind === "json")
-        const value = part?.kind === "json" && this.#record(part.value) ? part.value : undefined
+        const value = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value : undefined
         const process = value?.["process"]
         if (value?.["ok"] === true && typeof process === "string") {
           const launch = this.#restoreLaunch(value["launch"], block)
@@ -503,7 +504,7 @@ export class ComputerSessions {
       }
       if (block.body.kind === "input" && block.provenance === "process") {
         const part = block.content.find((held) => held.kind === "json")
-        const value = part?.kind === "json" && this.#record(part.value) ? part.value : undefined
+        const value = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value : undefined
         if (typeof value?.["process"] === "string" && typeof value["event"] === "string") {
           terminal.set(value["process"], value["event"])
           if (Number.isSafeInteger(value["sequence"]) && (value["sequence"] as number) >= 0) {
@@ -575,7 +576,7 @@ export class ComputerSessions {
       } catch {
         return line
       }
-      if (!this.#record(value)) return line
+      if (!CanonicalCodec.isRecord(value)) return line
       const keys = Object.keys(value)
       if (keys.length !== 1 || keys[0] !== "view") return line
       return this.#admitView(process, value["view"] as Json)
@@ -588,7 +589,7 @@ export class ComputerSessions {
       return "[live view withdrawn]"
     }
     const refuse = (code: string, expected: string): string => `[view declaration refused: ${code} — ${expected}]`
-    if (!this.#record(declared)) {
+    if (!CanonicalCodec.isRecord(declared)) {
       return refuse("view_invalid", 'one JSON object {"view":{"url":"http://127.0.0.1:<port>","title":"...","raise":true}} or {"view":null}')
     }
     const url = declared["url"]
@@ -685,7 +686,7 @@ export class ComputerSessions {
   }
 
   #restoreLaunch(value: Json | undefined, result: Block): SessionLaunch | undefined {
-    if (!this.#record(value) || typeof value["kind"] !== "string") return undefined
+    if (!CanonicalCodec.isRecord(value) || typeof value["kind"] !== "string") return undefined
     const cwd = typeof value["cwd"] === "string" ? value["cwd"] : undefined
     const spoken = value["notify"]
     const notify: { notify?: SessionNotify } = spoken === "every" || spoken === "terminal" || spoken === "never" ? { notify: spoken } : {}
@@ -707,8 +708,10 @@ export class ComputerSessions {
     return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify }
   }
 
-  #record(value: Json | undefined): value is Readonly<Record<string, Json>> {
-    return typeof value === "object" && value !== null && !Array.isArray(value)
+  /** The accepted-event class of one awaited observation: the selected
+   * stream kind, or any terminal — a terminal always settles the wait. */
+  static #accepts(waitFor: SessionWait): (delivery: Delivery) => boolean {
+    return (delivery) => waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
   }
 
   #join(chunks: readonly Uint8Array[]): Uint8Array {

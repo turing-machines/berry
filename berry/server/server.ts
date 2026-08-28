@@ -16,7 +16,7 @@ import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { BlobReceipt, BundleReceipt, FrameRow, Notification, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
-import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType } from "./wire.ts"
+import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
 export type ServerOptions = Readonly<{
@@ -36,7 +36,6 @@ export class BerryServer {
   readonly #logger: Logger | undefined
   readonly #origins: readonly string[]
   readonly #uploadLimit: number
-  readonly #json = new CanonicalCodec()
   readonly #sockets = new Set<WebSocket>()
   readonly #http: HttpServer
   readonly #webSockets: WebSocketServer
@@ -232,7 +231,7 @@ export class BerryServer {
       "x-content-type-options": "nosniff",
       ...(executableType(payload.mediaType) ? { "content-security-policy": EXECUTABLE_WALL } : {}),
     }
-    const bare = (payload.mediaType.split(";")[0] ?? "").trim().toLowerCase()
+    const bare = mediaEssence(payload.mediaType)
     if (bare === "text/html") {
       const bytes = new TextEncoder().encode(injectPrelude(payload.text()))
       response.writeHead(200, this.#headers({ ...headers, "content-type": payload.mediaType, "content-length": String(bytes.length) }))
@@ -272,23 +271,23 @@ export class BerryServer {
     const answered = new Set<string>()
     const returned = new Set(blocks.flatMap((block) => {
       if (block.body.kind !== "result") return []
-      const record = block.body.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value))
-      if (record?.kind !== "json" || !this.#json.isRecord(record.value) || record.value["ok"] !== true) return []
+      const record = block.body.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
+      if (record?.kind !== "json" || !CanonicalCodec.isRecord(record.value) || record.value["ok"] !== true) return []
       answered.add(`${block.body.call.value}#${block.body.at ?? 0}`)
       return [block.body.call.value]
     }))
     for (const block of blocks) {
       if (block.body.kind !== "output") continue
-      const marker = block.body.completion.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value) && this.#json.isRecord(part.value["fork"]))
-      const fork = marker?.kind === "json" && this.#json.isRecord(marker.value) ? marker.value["fork"] : undefined
-      if (!this.#json.isRecord(fork)) continue
+      const marker = block.body.completion.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && CanonicalCodec.isRecord(part.value["fork"]))
+      const fork = marker?.kind === "json" && CanonicalCodec.isRecord(marker.value) ? marker.value["fork"] : undefined
+      if (!CanonicalCodec.isRecord(fork)) continue
       const call = fork["call"]
       const at = fork["at"]
       if (typeof call === "string" && Number.isSafeInteger(at) && answered.has(`${call}#${at as number}`)) returned.add(block.address.value)
     }
     const tag = this.#world.read(registers.tag)
-    const systemPart = tag?.content.find((part) => part.kind === "json" && this.#json.isRecord(part.value))
-    const system = systemPart?.kind === "json" && this.#json.isRecord(systemPart.value) && typeof systemPart.value["system"] === "string"
+    const systemPart = tag?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
+    const system = systemPart?.kind === "json" && CanonicalCodec.isRecord(systemPart.value) && typeof systemPart.value["system"] === "string"
       ? systemPart.value["system"]
       : undefined
     const observed = new Map(projection.frames.map((held) => [held.frame.value, held.state] as const))
@@ -313,7 +312,7 @@ export class BerryServer {
             ? "returned"
             : undefined)
       if (state === undefined) continue
-      const system = this.#json.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
+      const system = CanonicalCodec.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
       frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })
     }
     let tools: readonly string[] = []
@@ -371,7 +370,7 @@ export class BerryServer {
 
   async #send(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const body = await this.#readJson(request, 1_000_000)
-    if (!this.#json.isRecord(body)) {
+    if (!CanonicalCodec.isRecord(body)) {
       this.#fault(response, 400, "send_invalid")
       return
     }
@@ -390,7 +389,7 @@ export class BerryServer {
       }
       try {
         for (const item of attached) {
-          if (!this.#json.isRecord(item) || typeof item["block"] !== "string") throw new Error("attachment has no address")
+          if (!CanonicalCodec.isRecord(item) || typeof item["block"] !== "string") throw new Error("attachment has no address")
           const address = Address.parse(item["block"])
           const block = this.#world.read(address)
           if (block?.body.kind !== "bytes" && Tree.of(block) === undefined) throw new Error("attachment does not name a Payload or Tree")
@@ -427,7 +426,7 @@ export class BerryServer {
   #act(response: ServerResponse, body: Readonly<{ [key: string]: WireJson }>): void {
     const expected = "{ view: { source: sha256:<hex>, slot: <int> }, event } | { view: { source, slot }, fault }"
     const view = body["view"]
-    if (!this.#json.isRecord(view) || typeof view["source"] !== "string" || !Number.isSafeInteger(view["slot"]) || (view["slot"] as number) < 0) {
+    if (!CanonicalCodec.isRecord(view) || typeof view["source"] !== "string" || !Number.isSafeInteger(view["slot"]) || (view["slot"] as number) < 0) {
       this.#fault(response, 400, "view_act_invalid", expected)
       return
     }

@@ -1,6 +1,7 @@
 import type { MediaRef } from "./api.ts"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { recordOf } from "./record.ts"
+import { isCanonicalAddress } from "./route.ts"
 
 /**
  * CLIENT-LOCAL UI STATE, the legacy's law: what the user arranged — the
@@ -180,7 +181,7 @@ const readPane = (raw: unknown): PaneJson | null => {
   const refs = value["refs"].flatMap((item) => {
     // A ref is the immutable descriptor address, never a host path.
     const held = recordOf(item)
-    if (held === undefined || typeof held["block"] !== "string" || !/^sha256:[0-9a-f]{64}$/.test(held["block"])) return []
+    if (held === undefined || typeof held["block"] !== "string" || !isCanonicalAddress(held["block"])) return []
     return [{ block: held["block"], ...(typeof held["name"] === "string" ? { name: held["name"] } : {}) }]
   })
   if (refs.length === 0) return null

@@ -28,7 +28,6 @@ export class RecallTool implements Tool {
   readonly #machineId: string
   readonly #memory: Memory
   readonly #fetch: typeof globalThis.fetch
-  readonly #json = new CanonicalCodec()
 
   constructor(options: Readonly<{ url: string; machineId: string; memory: Memory; fetch?: typeof globalThis.fetch }>) {
     const parsed = new URL(options.url)
@@ -41,14 +40,14 @@ export class RecallTool implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
-    if (!this.#json.isRecord(args) || typeof args["query"] !== "string" || args["query"].trim() === "") throw new Error("recall.query must be a non-empty string")
+    if (!CanonicalCodec.isRecord(args) || typeof args["query"] !== "string" || args["query"].trim() === "") throw new Error("recall.query must be a non-empty string")
     if (Object.keys(args).some((key) => !["query", "limit"].includes(key))) throw new Error("recall has an unknown argument")
     const limit = args["limit"] ?? 8
     if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 50) throw new Error("recall.limit must be between 1 and 50")
     const response = await this.#fetch(`${this.#url}/search?q=${encodeURIComponent(args["query"])}&k=${String(limit)}`, signal === undefined ? {} : { signal })
     if (!response.ok) throw new Error(`recall service failed with HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`)
     const body: unknown = await response.json()
-    if (!this.#json.isRecord(body) || body["machineId"] !== this.#machineId || !Array.isArray(body["hits"])) {
+    if (!CanonicalCodec.isRecord(body) || body["machineId"] !== this.#machineId || !Array.isArray(body["hits"])) {
       throw new Error("recall service belongs to another machine or returned an invalid result")
     }
     const sourceHead = body["sourceHead"]
@@ -58,7 +57,7 @@ export class RecallTool implements Tool {
     }
     const hits: Hit[] = []
     for (const held of body["hits"]) {
-      if (!this.#json.isRecord(held) || typeof held["address"] !== "string" || typeof held["kind"] !== "string" || typeof held["preview"] !== "string" || typeof held["score"] !== "number" || !Number.isFinite(held["score"])) {
+      if (!CanonicalCodec.isRecord(held) || typeof held["address"] !== "string" || typeof held["kind"] !== "string" || typeof held["preview"] !== "string" || typeof held["score"] !== "number" || !Number.isFinite(held["score"])) {
         throw new Error("recall service returned an invalid hit")
       }
       const address = Address.parse(held["address"])

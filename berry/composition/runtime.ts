@@ -58,10 +58,10 @@ export class Composition {
       environment: this.environment.snapshot(),
       listener: (event) => this.events.emit(event),
       memory,
-      maxAttempts: this.integer("BERRY_MODEL_ATTEMPTS", 3),
-      attemptTimeoutMs: this.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
-      idleTimeoutMs: this.integer("BERRY_MODEL_IDLE_MS", 60_000),
-      retryDelayMs: this.integer("BERRY_MODEL_RETRY_MS", 1_000),
+      maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 3),
+      attemptTimeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
+      idleTimeoutMs: this.environment.integer("BERRY_MODEL_IDLE_MS", 60_000),
+      retryDelayMs: this.environment.integer("BERRY_MODEL_RETRY_MS", 1_000),
       log: this.logger.channel("model"),
     })
     const calm = this.environment.get("BERRY_EFFORT_CALM")
@@ -75,7 +75,7 @@ export class Composition {
         sharp: assembler.model(this.modelName),
         log: this.logger.channel("model"),
       })
-    const inlineBytes = this.integer("BERRY_INLINE_LIMIT", 65_536)
+    const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", 65_536)
     const fileGraph = new FileGraph(memory)
     const workspaceFiles = new FileSystem({ root: workspace, mediaType: mediaTypeOf, create: true })
     const sessions = new ComputerSessions({
@@ -106,7 +106,7 @@ export class Composition {
     if (externalIndex !== undefined) {
       this.semanticIndex = { url: externalIndex, directory: join(directory, "indexes", "semantic") }
     } else if (indexPort !== undefined) {
-      const port = this.integer("BERRY_RECALL_PORT", 7787)
+      const port = this.environment.integer("BERRY_RECALL_PORT", 7787)
       if (port > 65_535) throw new Error("BERRY_RECALL_PORT must be at most 65535")
       const embedUrl = this.environment.get("BERRY_EMBED_URL")
       this.semanticIndex = {
@@ -120,9 +120,9 @@ export class Composition {
       new Clock(new HostClock()),
       new WebFetch({
         memory,
-        timeoutMs: this.integer("BERRY_HTTP_MS", 30_000),
+        timeoutMs: this.environment.integer("BERRY_HTTP_MS", 30_000),
         inlineBytes,
-        maxBytes: this.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
+        maxBytes: this.environment.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
         files: workspaceFiles,
       }),
       ...new ComputerTools({ memory, inlineBytes, sessions, files: fileGraph }).tools,
@@ -150,8 +150,8 @@ export class Composition {
         contextWindow: inputWindow,
         outputWindow: modelEntry.maxOutput,
         zipper: Math.min(inputWindow, modelEntry.maxOutput),
-        ...(this.integer("BERRY_COMPACT_CHARS", 131_072) > 0 ? { fold: this.integer("BERRY_COMPACT_CHARS", 131_072) } : {}),
-        ...(this.integer("BERRY_IMAGE_CHARS", 8_000_000) > 0 ? { imageFold: this.integer("BERRY_IMAGE_CHARS", 8_000_000) } : {}),
+        ...(this.environment.integer("BERRY_COMPACT_CHARS", 131_072) > 0 ? { fold: this.environment.integer("BERRY_COMPACT_CHARS", 131_072) } : {}),
+        ...(this.environment.integer("BERRY_IMAGE_CHARS", 8_000_000) > 0 ? { imageFold: this.environment.integer("BERRY_IMAGE_CHARS", 8_000_000) } : {}),
       },
     })
     if (root.read() === undefined) {
@@ -164,7 +164,7 @@ export class Composition {
       machine.start(undefined, argument)
     }
     this.world = new World(machine, {
-      maxSteps: this.integer("BERRY_BUDGET", 256),
+      maxSteps: this.environment.integer("BERRY_BUDGET", 256),
       sessions,
       files: fileGraph,
       log: this.logger.channel("world"),
@@ -172,17 +172,9 @@ export class Composition {
     const deadline = this.environment.get("BERRY_DEADLINE_S")
     if (deadline !== undefined && deadline !== "") {
       new Alarm({
-        budgetMs: this.integer("BERRY_DEADLINE_S", 0) * 1000,
+        budgetMs: this.environment.integer("BERRY_DEADLINE_S", 0) * 1000,
         deliver: (content) => this.world.notice(content, "monitor"),
       }).arm()
     }
-  }
-
-  integer(name: string, fallback: number): number {
-    const raw = this.environment.get(name)
-    if (raw === undefined || raw === "") return fallback
-    const value = Number(raw)
-    if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`)
-    return value
   }
 }

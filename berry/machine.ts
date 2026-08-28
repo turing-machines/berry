@@ -190,8 +190,8 @@ export class Machine {
     if (namespaceBlock === undefined) throw new Error("root namespace does not stand")
     Tree.from(namespaceBlock)
     const toolBlock = this.memory.get(toolAddress)
-    const stored = toolBlock?.content.find((part) => part.kind === "json" && codec.isRecord(part.value) && Array.isArray(part.value["tools"]))
-    if (stored?.kind !== "json" || !codec.isRecord(stored.value)) throw new Error("root tool table is malformed")
+    const stored = toolBlock?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && Array.isArray(part.value["tools"]))
+    if (stored?.kind !== "json" || !CanonicalCodec.isRecord(stored.value)) throw new Error("root tool table is malformed")
     const tools = this.#tools.definitions as unknown as Json
     if (configured["model"] !== this.#modelName) throw new Error(`root system requires model ${String(configured["model"])}, not ${this.#modelName}`)
     if (codec.stringify(stored.value["tools"] ?? null) !== codec.stringify(tools)) throw new Error("connected tools differ from the root system")

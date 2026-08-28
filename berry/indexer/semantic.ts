@@ -86,42 +86,97 @@ export type SemanticIndexOptions = Readonly<{
   retryMs?: number
 }>
 
-export type SemanticIndex = Readonly<{
-  url: string
-  port: number
-  caughtUp(): Promise<void>
-  close(): Promise<void>
-}>
-
 type WalkFrame = { address: string; entry?: WireMemoryEntry; expanded: boolean }
 
-/** Semantic recall is one disposable projection over graph closure (§16). */
-export const startSemanticIndex = async (options: SemanticIndexOptions): Promise<SemanticIndex> => {
-  const feed = new GraphFeed(options.door, options.fetch)
-  const embedder: Embedder = options.embedder ?? new TrigramEmbedder()
-  const log = options.log ?? SILENT
-  const lifetime = new AbortController()
-  let sidecar: SemanticSidecar | undefined
-  let machineId: string | undefined
-  let sourceHead: string | undefined
-  let error: string | undefined
-  let requested = 0
-  let completed = 0
-  let active: Promise<void> | undefined
-  let retry: ReturnType<typeof setTimeout> | undefined
-  let terminal = false
-  let failures = 0
-  let projecting: Readonly<{ address: string; total: number; completed: number }> | undefined
-  const retryMs = options.retryMs ?? 5_000
-  if (!Number.isSafeInteger(retryMs) || retryMs <= 0) throw new Error("index retry interval must be a positive integer")
+/** Semantic recall is one disposable projection over graph closure (§16).
+ * The class is the one owner of the projector's live state — coverage
+ * cursor, retry patience, the level-triggered pump; §14's ownership law. */
+export class SemanticIndex {
+  readonly #options: SemanticIndexOptions
+  readonly #feed: GraphFeed
+  readonly #embedder: Embedder
+  readonly #log: Log
+  readonly #retryMs: number
+  readonly #lifetime = new AbortController()
+  #server: Server | undefined
+  #watcher: Readonly<{ close(): void }> | undefined
+  #port = 0
+  #sidecar: SemanticSidecar | undefined
+  #machineId: string | undefined
+  #sourceHead: string | undefined
+  #error: string | undefined
+  #requested = 0
+  #completed = 0
+  #active: Promise<void> | undefined
+  #retry: ReturnType<typeof setTimeout> | undefined
+  #terminal = false
+  #failures = 0
+  #projecting: Readonly<{ address: string; total: number; completed: number }> | undefined
 
-  const semanticChunks = async (block: WireBlock, target: SemanticSidecar): Promise<readonly SemanticChunk[]> => {
-    const text = await blockText(block, feed, lifetime.signal)
+  private constructor(options: SemanticIndexOptions) {
+    this.#options = options
+    this.#feed = new GraphFeed(options.door, options.fetch)
+    this.#embedder = options.embedder ?? new TrigramEmbedder()
+    this.#log = options.log ?? SILENT
+    this.#retryMs = options.retryMs ?? 5_000
+    if (!Number.isSafeInteger(this.#retryMs) || this.#retryMs <= 0) throw new Error("index retry interval must be a positive integer")
+  }
+
+  /** Open the search door and start listening to the machine's
+   * invalidations; the returned instance is the running projector. */
+  static async start(options: SemanticIndexOptions): Promise<SemanticIndex> {
+    const index = new SemanticIndex(options)
+    await index.#listen()
+    return index
+  }
+
+  get url(): string {
+    return `http://127.0.0.1:${this.#port}`
+  }
+
+  get port(): number {
+    return this.#port
+  }
+
+  caughtUp(): Promise<void> {
+    return this.#pump()
+  }
+
+  async close(): Promise<void> {
+    this.#log.info("index_closing", {
+      ...(this.#sourceHead === undefined ? {} : { sourceHead: this.#sourceHead }),
+      ...(this.#sidecar?.indexedHead === undefined ? {} : { indexedHead: this.#sidecar.indexedHead }),
+      blocks: this.#sidecar?.blocks ?? 0,
+      chunks: this.#sidecar?.chunks ?? 0,
+      active: this.#active !== undefined,
+      ...(this.#projecting === undefined ? {} : { address: this.#projecting.address, completedChunks: this.#projecting.completed, totalChunks: this.#projecting.total }),
+    })
+    this.#lifetime.abort()
+    if (this.#retry !== undefined) clearTimeout(this.#retry)
+    this.#watcher?.close()
+    await this.#active?.catch(() => undefined)
+    const server = this.#server
+    if (server !== undefined) {
+      await new Promise<void>((resolve, reject) => {
+        server.close((caught) => caught === undefined ? resolve() : reject(caught))
+        server.closeAllConnections()
+      })
+    }
+    this.#log.info("index_closed", {
+      ...(this.#sourceHead === undefined ? {} : { sourceHead: this.#sourceHead }),
+      ...(this.#sidecar?.indexedHead === undefined ? {} : { indexedHead: this.#sidecar.indexedHead }),
+      blocks: this.#sidecar?.blocks ?? 0,
+      chunks: this.#sidecar?.chunks ?? 0,
+    })
+  }
+
+  async #semanticChunks(block: WireBlock, target: SemanticSidecar): Promise<readonly SemanticChunk[]> {
+    const text = await blockText(block, this.#feed, this.#lifetime.signal)
     if (text === undefined) return []
     const pieces = chunksOf(text)
     const staged = target.staged(block.id)
     if (staged > pieces.length) throw new Error(`semantic prefix exceeds block ${block.id}`)
-    projecting = { address: block.id, total: pieces.length, completed: staged }
+    this.#projecting = { address: block.id, total: pieces.length, completed: staged }
     const receive = (offset: number, vectors: readonly Float32Array[]): void => {
       const absolute = staged + offset
       if (vectors.length === 0 || absolute + vectors.length > pieces.length) throw new Error("embedder returned the wrong number of vectors")
@@ -136,26 +191,26 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
           vector,
         }
       }))
-      projecting = { address: block.id, total: pieces.length, completed: absolute + vectors.length }
+      this.#projecting = { address: block.id, total: pieces.length, completed: absolute + vectors.length }
     }
     try {
       const remaining = pieces.slice(staged)
       if (remaining.length !== 0) {
-        if (embedder.embedBatches === undefined) receive(0, await embedder.embed(remaining, lifetime.signal))
-        else await embedder.embedBatches(remaining, receive, lifetime.signal)
+        if (this.#embedder.embedBatches === undefined) receive(0, await this.#embedder.embed(remaining, this.#lifetime.signal))
+        else await this.#embedder.embedBatches(remaining, receive, this.#lifetime.signal)
       }
     } finally {
-      projecting = undefined
+      this.#projecting = undefined
     }
     if (target.staged(block.id) !== pieces.length) throw new Error("embedder left an incomplete semantic prefix")
     return []
   }
 
-  const walk = async (head: string, target: SemanticSidecar): Promise<void> => {
+  async #walk(head: string, target: SemanticSidecar): Promise<void> {
     const stack: WalkFrame[] = [{ address: head, expanded: false }]
     const visiting = new Set<string>()
     while (stack.length > 0) {
-      lifetime.signal.throwIfAborted()
+      this.#lifetime.signal.throwIfAborted()
       const frame = stack[stack.length - 1] as WalkFrame
       if (target.covers(frame.address)) {
         visiting.delete(frame.address)
@@ -163,7 +218,7 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
         continue
       }
       if (!frame.expanded) {
-        frame.entry = await feed.read(frame.address, lifetime.signal)
+        frame.entry = await this.#feed.read(frame.address, this.#lifetime.signal)
         frame.expanded = true
         visiting.add(frame.address)
         if (frame.entry.kind === "block") {
@@ -176,7 +231,7 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
         }
         continue
       }
-      const chunks = frame.entry?.kind === "block" ? await semanticChunks(frame.entry.block, target) : []
+      const chunks = frame.entry?.kind === "block" ? await this.#semanticChunks(frame.entry.block, target) : []
       target.cover(frame.address, chunks)
       visiting.delete(frame.address)
       stack.pop()
@@ -184,176 +239,154 @@ export const startSemanticIndex = async (options: SemanticIndexOptions): Promise
     target.finish(head)
   }
 
-  const synchronize = async (): Promise<void> => {
-    const snapshot = await feed.snapshot(lifetime.signal)
-    machineId = snapshot.machineId
-    sourceHead = snapshot.head
-    const scope = `${snapshot.machineId}|${PROJECTOR}|${embedder.id}`
-    if (sidecar === undefined || sidecar.scope !== scope) sidecar = SemanticSidecar.open(options.directory, scope)
+  async #synchronize(): Promise<void> {
+    const snapshot = await this.#feed.snapshot(this.#lifetime.signal)
+    this.#machineId = snapshot.machineId
+    this.#sourceHead = snapshot.head
+    const scope = `${snapshot.machineId}|${PROJECTOR}|${this.#embedder.id}`
+    if (this.#sidecar === undefined || this.#sidecar.scope !== scope) this.#sidecar = SemanticSidecar.open(this.#options.directory, scope)
+    const sidecar = this.#sidecar
     const beforeBlocks = sidecar.blocks
     const beforeChunks = sidecar.chunks
-    log.info("index_sync_started", { head: snapshot.head, blocks: beforeBlocks, chunks: beforeChunks })
-    const progress = setInterval(() => log.info("index_progress", {
+    this.#log.info("index_sync_started", { head: snapshot.head, blocks: beforeBlocks, chunks: beforeChunks })
+    const progress = setInterval(() => this.#log.info("index_progress", {
       head: snapshot.head,
-      phase: projecting === undefined ? "walk" : "embed",
-      blocks: sidecar?.blocks ?? beforeBlocks,
-      chunks: sidecar?.chunks ?? beforeChunks,
-      ...(projecting === undefined ? {} : { address: projecting.address, completedChunks: projecting.completed, totalChunks: projecting.total }),
+      phase: this.#projecting === undefined ? "walk" : "embed",
+      blocks: this.#sidecar?.blocks ?? beforeBlocks,
+      chunks: this.#sidecar?.chunks ?? beforeChunks,
+      ...(this.#projecting === undefined ? {} : { address: this.#projecting.address, completedChunks: this.#projecting.completed, totalChunks: this.#projecting.total }),
     }), 30_000)
     const progressTimer = progress as unknown as { unref?: () => void }
     progressTimer.unref?.()
     try {
-      await walk(snapshot.head, sidecar)
+      await this.#walk(snapshot.head, sidecar)
     } finally {
       clearInterval(progress)
     }
-    error = undefined
-    log.info("index_caught_up", {
+    this.#error = undefined
+    this.#log.info("index_caught_up", {
       head: snapshot.head,
       blocks: sidecar.blocks,
       chunks: sidecar.chunks,
       addedBlocks: sidecar.blocks - beforeBlocks,
       addedChunks: sidecar.chunks - beforeChunks,
-      ...(failures === 0 ? {} : { recoveredAfter: failures }),
+      ...(this.#failures === 0 ? {} : { recoveredAfter: this.#failures }),
     })
-    failures = 0
+    this.#failures = 0
   }
 
-  const pump = (): Promise<void> => {
-    requested += 1
-    if (terminal) return active ?? Promise.resolve()
-    if (retry !== undefined) return active ?? Promise.resolve()
-    if (active !== undefined) return active
-    active = (async () => {
-      while (completed < requested) {
-        const target = requested
+  #pump(): Promise<void> {
+    this.#requested += 1
+    if (this.#terminal) return this.#active ?? Promise.resolve()
+    if (this.#retry !== undefined) return this.#active ?? Promise.resolve()
+    if (this.#active !== undefined) return this.#active
+    this.#active = (async () => {
+      while (this.#completed < this.#requested) {
+        const target = this.#requested
         let failed = false
         try {
-          await synchronize()
-          if (retry !== undefined) clearTimeout(retry)
-          retry = undefined
+          await this.#synchronize()
+          if (this.#retry !== undefined) clearTimeout(this.#retry)
+          this.#retry = undefined
         } catch (caught) {
-          if (lifetime.signal.aborted) return
+          if (this.#lifetime.signal.aborted) return
           failed = true
-          failures += 1
-          error = caught instanceof Error ? caught.message : String(caught)
+          this.#failures += 1
+          this.#error = caught instanceof Error ? caught.message : String(caught)
           const retryable = !(caught instanceof EmbedderFault) || caught.retryable
-          const retryInMs = Math.min(retryMs * (2 ** Math.min(failures - 1, 6)), 5 * 60_000)
-          log.fault("index_failed", { hint: error, retryable, failures, ...(retryable ? { retryInMs } : {}) })
+          const retryInMs = Math.min(this.#retryMs * (2 ** Math.min(this.#failures - 1, 6)), 5 * 60_000)
+          this.#log.fault("index_failed", { hint: this.#error, retryable, failures: this.#failures, ...(retryable ? { retryInMs } : {}) })
           if (!retryable) {
-            terminal = true
-            if (retry !== undefined) clearTimeout(retry)
-            retry = undefined
+            this.#terminal = true
+            if (this.#retry !== undefined) clearTimeout(this.#retry)
+            this.#retry = undefined
           }
-          if (retryable && retry === undefined) {
-            retry = setTimeout(() => {
-              retry = undefined
-              void pump()
+          if (retryable && this.#retry === undefined) {
+            this.#retry = setTimeout(() => {
+              this.#retry = undefined
+              void this.#pump()
             }, retryInMs)
-            const timer = retry as unknown as { unref?: () => void }
+            const timer = this.#retry as unknown as { unref?: () => void }
             timer.unref?.()
           }
         }
-        completed = target
-        if (terminal) {
-          completed = requested
+        this.#completed = target
+        if (this.#terminal) {
+          this.#completed = this.#requested
           break
         }
         // Notifications accumulated during a refusal are state to sample
         // after patience, not permission to bypass it with an immediate loop.
         if (failed) break
       }
-    })().finally(() => { active = undefined })
-    return active
+    })().finally(() => { this.#active = undefined })
+    return this.#active
   }
 
-  const server: Server = createServer((request, response) => {
-    void (async () => {
-      const url = new URL(request.url ?? "/", "http://indexer")
-      response.setHeader("content-type", "application/json")
-      const state = {
-        projector: `${PROJECTOR}|${embedder.id}`,
-        ...(machineId === undefined ? {} : { machineId }),
-        ...(sourceHead === undefined ? {} : { sourceHead }),
-        ...(sidecar?.indexedHead === undefined ? {} : { indexedHead: sidecar.indexedHead }),
-        blocks: sidecar?.blocks ?? 0,
-        chunks: sidecar?.chunks ?? 0,
-        ...(error === undefined ? {} : { error }),
-      }
-      if (request.method === "GET" && url.pathname === "/health") {
-        response.end(JSON.stringify(state))
-        return
-      }
-      if (request.method === "GET" && url.pathname === "/search") {
-        const query = url.searchParams.get("q")?.trim() ?? ""
-        if (query === "") {
-          response.statusCode = 400
-          response.end(JSON.stringify({ error: "q is required" }))
+  #state(): Readonly<Record<string, unknown>> {
+    return {
+      projector: `${PROJECTOR}|${this.#embedder.id}`,
+      ...(this.#machineId === undefined ? {} : { machineId: this.#machineId }),
+      ...(this.#sourceHead === undefined ? {} : { sourceHead: this.#sourceHead }),
+      ...(this.#sidecar?.indexedHead === undefined ? {} : { indexedHead: this.#sidecar.indexedHead }),
+      blocks: this.#sidecar?.blocks ?? 0,
+      chunks: this.#sidecar?.chunks ?? 0,
+      ...(this.#error === undefined ? {} : { error: this.#error }),
+    }
+  }
+
+  async #listen(): Promise<void> {
+    const server: Server = createServer((request, response) => {
+      void (async () => {
+        const url = new URL(request.url ?? "/", "http://indexer")
+        response.setHeader("content-type", "application/json")
+        if (request.method === "GET" && url.pathname === "/health") {
+          response.end(JSON.stringify(this.#state()))
           return
         }
-        if (sidecar === undefined) {
-          response.statusCode = 503
-          response.end(JSON.stringify({ error: error ?? "index has not opened" }))
+        if (request.method === "GET" && url.pathname === "/search") {
+          const query = url.searchParams.get("q")?.trim() ?? ""
+          if (query === "") {
+            response.statusCode = 400
+            response.end(JSON.stringify({ error: "q is required" }))
+            return
+          }
+          const sidecar = this.#sidecar
+          if (sidecar === undefined) {
+            response.statusCode = 503
+            response.end(JSON.stringify({ error: this.#error ?? "index has not opened" }))
+            return
+          }
+          const limit = Math.min(Math.max(Number(url.searchParams.get("k") ?? 8) || 8, 1), 50)
+          try {
+            const [vector] = await this.#embedder.embed([query], this.#lifetime.signal)
+            if (vector === undefined) throw new Error("embedder returned no query vector")
+            response.end(JSON.stringify({ ...this.#state(), hits: sidecar.search(vector, limit) }))
+          } catch (caught) {
+            response.statusCode = 502
+            response.end(JSON.stringify({ error: caught instanceof Error ? caught.message : String(caught) }))
+          }
           return
         }
-        const limit = Math.min(Math.max(Number(url.searchParams.get("k") ?? 8) || 8, 1), 50)
-        try {
-          const [vector] = await embedder.embed([query], lifetime.signal)
-          if (vector === undefined) throw new Error("embedder returned no query vector")
-          response.end(JSON.stringify({ ...state, hits: sidecar.search(vector, limit) }))
-        } catch (caught) {
-          response.statusCode = 502
-          response.end(JSON.stringify({ error: caught instanceof Error ? caught.message : String(caught) }))
-        }
-        return
-      }
-      response.statusCode = 404
-      response.end(JSON.stringify({ error: "route_unknown" }))
-    })().catch((caught) => {
-      response.statusCode = 500
-      response.end(JSON.stringify({ error: caught instanceof Error ? caught.message : String(caught) }))
+        response.statusCode = 404
+        response.end(JSON.stringify({ error: "route_unknown" }))
+      })().catch((caught) => {
+        response.statusCode = 500
+        response.end(JSON.stringify({ error: caught instanceof Error ? caught.message : String(caught) }))
+      })
     })
-  })
+    this.#server = server
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(options.port ?? 0, "127.0.0.1", () => {
-      server.off("error", reject)
-      resolve()
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(this.#options.port ?? 0, "127.0.0.1", () => {
+        server.off("error", reject)
+        resolve()
+      })
     })
-  })
-  const address = server.address()
-  const port = typeof address === "object" && address !== null ? address.port : (options.port ?? 0)
-  const watcher = feed.listen(() => { void pump() }, (caught) => log.fault("index_notice_invalid", { hint: caught instanceof Error ? caught.message : String(caught) }))
-  log.info("index_listening", { port, door: options.door, projector: `${PROJECTOR}|${embedder.id}` })
-
-  return {
-    url: `http://127.0.0.1:${port}`,
-    port,
-    caughtUp: pump,
-    async close() {
-      log.info("index_closing", {
-        ...(sourceHead === undefined ? {} : { sourceHead }),
-        ...(sidecar?.indexedHead === undefined ? {} : { indexedHead: sidecar.indexedHead }),
-        blocks: sidecar?.blocks ?? 0,
-        chunks: sidecar?.chunks ?? 0,
-        active: active !== undefined,
-        ...(projecting === undefined ? {} : { address: projecting.address, completedChunks: projecting.completed, totalChunks: projecting.total }),
-      })
-      lifetime.abort()
-      if (retry !== undefined) clearTimeout(retry)
-      watcher.close()
-      await active?.catch(() => undefined)
-      await new Promise<void>((resolve, reject) => {
-        server.close((caught) => caught === undefined ? resolve() : reject(caught))
-        server.closeAllConnections()
-      })
-      log.info("index_closed", {
-        ...(sourceHead === undefined ? {} : { sourceHead }),
-        ...(sidecar?.indexedHead === undefined ? {} : { indexedHead: sidecar.indexedHead }),
-        blocks: sidecar?.blocks ?? 0,
-        chunks: sidecar?.chunks ?? 0,
-      })
-    },
+    const address = server.address()
+    this.#port = typeof address === "object" && address !== null ? address.port : (this.#options.port ?? 0)
+    this.#watcher = this.#feed.listen(() => { void this.#pump() }, (caught) => this.#log.fault("index_notice_invalid", { hint: caught instanceof Error ? caught.message : String(caught) }))
+    this.#log.info("index_listening", { port: this.#port, door: this.#options.door, projector: `${PROJECTOR}|${this.#embedder.id}` })
   }
 }

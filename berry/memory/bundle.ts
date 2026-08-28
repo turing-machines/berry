@@ -1,6 +1,7 @@
 import { Address } from "./address.ts"
 import { Blob } from "./blob.ts"
 import { BlockCodec, BlockDraft } from "./block.ts"
+import { sameBytes } from "./codec.ts"
 import type { Entry } from "./memory.ts"
 import { Memory, MemoryFault } from "./memory.ts"
 import { Closure, Graph } from "./graph.ts"
@@ -78,7 +79,7 @@ export class Bundle {
     const reader = new Reader(bytes)
     const blocks = new BlockCodec()
     const magic = reader.bytes(MAGIC.length)
-    if (!Bundle.same(magic, MAGIC)) throw new Error("not a Berry bundle")
+    if (!sameBytes(magic, MAGIC)) throw new Error("not a Berry bundle")
     const entries: Entry[] = []
     const count = reader.u32()
     for (let at = 0; at < count; at += 1) {
@@ -129,11 +130,5 @@ export class Bundle {
       }
     }
     return this.closure.roots
-  }
-
-  private static same(left: Uint8Array, right: Uint8Array): boolean {
-    if (left.length !== right.length) return false
-    for (let at = 0; at < left.length; at += 1) if (left[at] !== right[at]) return false
-    return true
   }
 }

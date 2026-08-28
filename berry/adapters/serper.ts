@@ -12,7 +12,6 @@ export class WebSearch implements Tool {
   }
   readonly #key: string
   readonly #fetch: typeof globalThis.fetch
-  readonly #json = new CanonicalCodec()
 
   constructor(key: string, fetcher: typeof globalThis.fetch = globalThis.fetch) {
     this.#key = key
@@ -20,7 +19,7 @@ export class WebSearch implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
-    if (!this.#json.isRecord(args) || typeof args["query"] !== "string") throw new Error("web_search.query must be a string")
+    if (!CanonicalCodec.isRecord(args) || typeof args["query"] !== "string") throw new Error("web_search.query must be a string")
     if (Object.keys(args).some((key) => !["query", "limit"].includes(key))) throw new Error("web_search has an unknown argument")
     const limit = args["limit"] ?? 10
     if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 20) throw new Error("web_search.limit must be between 1 and 20")

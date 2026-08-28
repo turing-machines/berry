@@ -118,9 +118,11 @@ export class Processor {
         commit: (head) => this.#commit(head),
         exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
         fork: (request) => this.#fork(request),
-        haltedAt: (head) => this.#haltedAt(head),
+        haltedAt: (head) => this.#halted(this.#derive(head)),
         joinAt: (head, requests, answers) => this.#joinAt(head, requests, answers),
-        registersAt: (head) => this.#registersAt(head),
+        // A head sufficiently names one computation space; registers are its
+        // pure graph fold.
+        registersAt: (head) => this.#derive(head),
         returnedAt: (head, frame) => this.#returnedAt(head, frame),
         snapshot: () => this.#selectedHead(),
         stepAt: (head, stepOptions) => this.#stepAt(head, stepOptions),
@@ -153,15 +155,15 @@ export class Processor {
   }
 
   get registers(): Registers {
-    return this.#registersAt(this.#selectedHead())
+    return this.#derive(this.#selectedHead())
   }
 
   get halted(): boolean {
-    return this.#haltedAt(this.#selectedHead())
+    return this.#halted(this.registers)
   }
 
   context(): Context {
-    return this.#contextAt(this.#selectedHead())
+    return this.#compile(this.registers)
   }
 
   subscribe(listener: (head: Address) => void): () => void {
@@ -250,20 +252,6 @@ export class Processor {
     return frame
   }
 
-  /** A head sufficiently names one computation space; registers are its
-   * pure graph fold. */
-  #registersAt(head: Address): Registers {
-    return this.#derive(head)
-  }
-
-  #contextAt(head: Address): Context {
-    return this.#compile(this.#derive(head))
-  }
-
-  #haltedAt(head: Address): boolean {
-    return this.#halted(this.#derive(head))
-  }
-
   /** JOIN reads the value returned through one fork frame. A terminal child
    * is itself a value; an ordinary return is the one typed value carried by
    * the frame's result pair. */
@@ -312,10 +300,10 @@ export class Processor {
       throw new ProcessorFault("output_overflow", "the model completion exceeds the output window")
     }
 
-    const references: Address[] = [...addresses.references(recorded.content)]
-    for (const call of calls) {
-      for (const hash of this.#callReferences(call, addresses)) if (!references.includes(hash)) references.push(hash)
-    }
+    const references = Address.unique([
+      ...addresses.references(recorded.content),
+      ...calls.flatMap((call) => this.#callReferences(call, addresses)),
+    ])
     const output = this.#memory.append(BlockDraft.output(recorded, cycle, "model", references))
     if (recorded.stop !== "halt") return { head: output, halted: true }
     const dispatched = this.#dispatcher.dispatch(this.#block(output), context, { ...cycle, head: output })
@@ -402,7 +390,7 @@ export class Processor {
     for (const [at, call] of calls.entries()) {
       try {
         if (!permitted.has(call.tool)) throw new ProcessorFault("unknown_tool", `tool ${call.tool} is not in the instruction set`)
-        if (!this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", `${call.tool} arguments must be an object`)
+        if (!CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("parse_failure", `${call.tool} arguments must be an object`)
         this.#validateCall(call, addresses)
       } catch (error) {
         faults.set(at, this.#fault(error))
@@ -449,7 +437,7 @@ export class Processor {
   }
 
   #execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome {
-    if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction Block")
+    if (output.body.kind !== "output" || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction Block")
     const args = call.args
     switch (call.tool) {
       case "store": {
@@ -567,7 +555,7 @@ export class Processor {
     for (const pair of results) {
       if (pair.body.kind !== "result" || !this.#successful(pair.body.content)) continue
       const instruction = calls[pair.body.at ?? 0]
-      if (instruction?.tool !== "set_base" || !this.#json.isRecord(instruction.args)) continue
+      if (instruction?.tool !== "set_base" || !CanonicalCodec.isRecord(instruction.args)) continue
       const target = Resolver.recorded(instruction.args["address"], this.#graph.parents(callBlock.address))
       if (target === undefined) throw new ProcessorFault("invalid_registers", "set_base target is not recorded as a typed parent")
       base = this.#project(this.#priorRegisters(callBlock).head, target)
@@ -585,7 +573,7 @@ export class Processor {
   }
 
   #recordedCallBase(block: Block, call: Call): Address {
-    if (block.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("invalid_registers", "invalid call frame")
+    if (block.body.kind !== "output" || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("invalid_registers", "invalid call frame")
     const operand = call.args["base"]
     if (operand === "head") return block.address
     if (operand === "base") return block.body.base
@@ -601,9 +589,9 @@ export class Processor {
     const completion = block.body.completion
     if (completion.stop !== "halt" || completion.call?.tool !== "call" || completion.calls !== undefined || completion.reasoning !== undefined || completion.content.length !== 1) return undefined
     const part = completion.content[0]
-    if (part?.kind !== "json" || !this.#json.isRecord(part.value)) return undefined
+    if (part?.kind !== "json" || !CanonicalCodec.isRecord(part.value)) return undefined
     const fork = part.value["fork"]
-    if (!this.#json.isRecord(fork) || typeof fork["call"] !== "string" || !Number.isSafeInteger(fork["at"]) || (fork["at"] as number) < 0) return undefined
+    if (!CanonicalCodec.isRecord(fork) || typeof fork["call"] !== "string" || !Number.isSafeInteger(fork["at"]) || (fork["at"] as number) < 0) return undefined
     let callerAddress: Address
     try {
       callerAddress = Address.parse(fork["call"])
@@ -622,17 +610,15 @@ export class Processor {
       const prior = this.#priorRegisters(caller)
       if (!block.body.tag.equals(prior.tag) || !block.body.base.equals(prior.base)) return undefined
       if ((block.body.frame === undefined) !== (prior.frame === undefined) || (block.body.frame !== undefined && !block.body.frame.equals(prior.frame as Address))) return undefined
-      const expected: Address[] = []
-      const push = (address: Address | undefined): void => {
-        if (address !== undefined && !expected.some((held) => held.equals(address))) expected.push(address)
-      }
-      push(prior.head)
-      push(caller.address)
-      for (const address of this.#callReferences(call, decoded.addresses)) push(address)
-      push(prior.tag)
-      push(prior.base)
-      push(prior.frame)
-      if (expected.length !== parents.length || expected.some((address, at) => !address.equals(parents[at] as Address))) return undefined
+      const expected = Address.unique([
+        prior.head,
+        caller.address,
+        ...this.#callReferences(call, decoded.addresses),
+        prior.tag,
+        prior.base,
+        ...(prior.frame === undefined ? [] : [prior.frame]),
+      ])
+      if (!Address.same(expected, parents)) return undefined
       return completion.call
     } catch {
       return undefined
@@ -641,7 +627,7 @@ export class Processor {
 
   #successful(content: Content): boolean {
     const part = content.find((held) => held.kind === "json")
-    return part?.kind === "json" && this.#json.isRecord(part.value) && part.value["ok"] === true
+    return part?.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value["ok"] === true
   }
 
   #priorRegisters(output: Block): Registers {
@@ -686,7 +672,7 @@ export class Processor {
       case "output":
         return this.#json.stringify(this.#completionJson(block.body.completion))
       case "bytes":
-        return this.#textual(block.body.mediaType)
+        return Payload.textual(block.body.mediaType)
           ? new TextDecoder("utf-8", { fatal: false }).decode(Payload.open(this.#memory, block.address).bytes())
           : this.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })
     }
@@ -707,7 +693,7 @@ export class Processor {
 
   #recordedCompletion(completion: Completion, resolver: Resolver, registers: Registers): Completion {
     const relocate = (call: Call): Call => {
-      if (!this.#json.isRecord(call.args)) return call
+      if (!CanonicalCodec.isRecord(call.args)) return call
       const args: Record<string, Json> = { ...call.args }
       const resolve = (value: string): Address | undefined => {
         if (value === "head") return registers.head
@@ -752,7 +738,7 @@ export class Processor {
             args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined || args["limit"] !== undefined)
               ? recorded[0] as Json
               : recorded
-          } else if (typeof from === "string" || this.#json.isRecord(from)) {
+          } else if (typeof from === "string" || CanonicalCodec.isRecord(from)) {
             const value = relocateFrom(from)
             const selection = this.#readSelectionObject(value)
             args["from"] = selection === undefined && args["to"] === undefined && args["offset"] === undefined && args["limit"] === undefined ? [value] : value
@@ -762,30 +748,30 @@ export class Processor {
         }
         case "store": {
           const source = args["blocks"]
-          const blocks = Array.isArray(source) ? source : this.#json.isRecord(source) ? [source] : undefined
+          const blocks = Array.isArray(source) ? source : CanonicalCodec.isRecord(source) ? [source] : undefined
           if (blocks === undefined) break
           const drafts: Json[] = []
           for (const block of blocks) {
             const prior = drafts[drafts.length - 1]
-            if (this.#json.isRecord(block) && Object.hasOwn(block, "kind") && this.#json.isRecord(prior) && Array.isArray(prior["content"])) {
+            if (CanonicalCodec.isRecord(block) && Object.hasOwn(block, "kind") && CanonicalCodec.isRecord(prior) && Array.isArray(prior["content"])) {
               drafts[drafts.length - 1] = { ...prior, content: [...prior["content"], block] }
               continue
             }
-            if (!this.#json.isRecord(block)) {
+            if (!CanonicalCodec.isRecord(block)) {
               drafts.push(block)
               continue
             }
             const sourceContent = block["content"]
-            const content = Array.isArray(sourceContent) ? sourceContent : this.#json.isRecord(sourceContent) ? [sourceContent] : undefined
+            const content = Array.isArray(sourceContent) ? sourceContent : CanonicalCodec.isRecord(sourceContent) ? [sourceContent] : undefined
             drafts.push(content === undefined ? block : { ...block, content })
           }
           args["blocks"] = drafts.map((block, at): Json => {
-            if (!this.#json.isRecord(block)) return block
+            if (!CanonicalCodec.isRecord(block)) return block
             const sourceContent = block["content"]
             if (!Array.isArray(sourceContent)) return block
             const content = sourceContent
             const recorded = content.map((part): Json => {
-              if (!this.#json.isRecord(part) || part["kind"] !== "block") return part
+              if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block") return part
               const operand = part["block"]
               if (typeof operand === "number") {
                 if (Number.isSafeInteger(operand) && operand >= 0 && operand < at) return part
@@ -834,7 +820,7 @@ export class Processor {
     }
     if (declaration === undefined || declaration.order.every((position, at) => position === at)) return content
     const manifest = content[0]
-    if (!this.#json.isRecord(manifest)) return content
+    if (!CanonicalCodec.isRecord(manifest)) return content
     return [
       { ...manifest, value: { tree: declaration.order.map((position) => declaration.labels[position] as string) } },
       ...declaration.order.map((position) => content[position + 1] as Json),
@@ -844,14 +830,14 @@ export class Processor {
   #storedBlocks(value: unknown, addresses: Resolver): readonly StoredBlock[] {
     if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "store blocks must be a non-empty array")
     return value.map((held, at): StoredBlock => {
-      if (!this.#json.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
-        const message = at === 0 && this.#json.isRecord(held) && Object.hasOwn(held, "kind")
+      if (!CanonicalCodec.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
+        const message = at === 0 && CanonicalCodec.isRecord(held) && Object.hasOwn(held, "kind")
           ? "store blocks[0] is a content part without a preceding draft; put it inside one draft's content"
           : `store blocks[${at}] must be exactly { content: [...] }`
         throw new ProcessorFault("parse_failure", message)
       }
       const content = held["content"].map((part): StoredPart => {
-        if (!this.#json.isRecord(part) || typeof part["kind"] !== "string") {
+        if (!CanonicalCodec.isRecord(part) || typeof part["kind"] !== "string") {
           throw new ProcessorFault("parse_failure", "each store content part must be text, json, or block directly inside the draft's content array; content/item wrappers are not parts")
         }
         const keys = Object.keys(part)
@@ -893,11 +879,11 @@ export class Processor {
   }
 
   #readSelectionObject(value: unknown): Readonly<{ [key: string]: Json }> | undefined {
-    if (this.#json.isRecord(value) && Object.hasOwn(value, "address")) return value
+    if (CanonicalCodec.isRecord(value) && Object.hasOwn(value, "address")) return value
     if (typeof value !== "string" || !value.trimStart().startsWith("{")) return undefined
     try {
       const decoded = JSON.parse(value) as Json
-      return this.#json.isRecord(decoded) && Object.hasOwn(decoded, "address") ? decoded : undefined
+      return CanonicalCodec.isRecord(decoded) && Object.hasOwn(decoded, "address") ? decoded : undefined
     } catch {
       return undefined
     }
@@ -1000,10 +986,10 @@ export class Processor {
     const { from, to } = selection
     if (from.equals(to)) {
       const block = this.#block(from)
-      if (block.body.kind === "bytes" && selection.offset !== undefined && !this.#textual(block.body.mediaType)) {
+      if (block.body.kind === "bytes" && selection.offset !== undefined && !Payload.textual(block.body.mediaType)) {
         throw new ProcessorFault("parse_failure", "load offset requires a text payload")
       }
-      if (selection.offset !== undefined || (block.body.kind === "bytes" && this.#textual(block.body.mediaType))) {
+      if (selection.offset !== undefined || (block.body.kind === "bytes" && Payload.textual(block.body.mediaType))) {
         const offset = selection.offset ?? 0
         const text = this.#readable(block)
         const window = Math.min(selection.limit ?? this.#loadWindow, this.#loadWindow)
@@ -1045,16 +1031,16 @@ export class Processor {
   /** §8: an offset-load result is a typed continuation of its source. The
    * source comes from immutable instruction bytes, not a continuation table. */
   #pageSource(address: Address): Address {
-    const seen: Address[] = []
+    const seen = new Set<string>()
     let current = address
-    while (!seen.some((held) => held.equals(current))) {
-      seen.push(current)
+    while (!seen.has(current.value)) {
+      seen.add(current.value)
       const result = this.#memory.get(current)
       if (result?.body.kind !== "result") return current
       const request = this.#memory.get(result.body.call)
       if (request?.body.kind !== "output") return current
       const call = new CompletionView(request.body.completion).calls[result.body.at ?? 0]
-      if (call?.tool !== "load" || !this.#json.isRecord(call.args)) return current
+      if (call?.tool !== "load" || !CanonicalCodec.isRecord(call.args)) return current
       const from = call.args["from"]
       const point = Array.isArray(from) && from.length === 1 ? from[0] : from
       const selection = this.#readSelectionObject(point)
@@ -1069,17 +1055,15 @@ export class Processor {
 
   #callReferences(call: Call, addresses: Resolver): readonly Address[] {
     if (!this.#builtin(call.tool)) return [...addresses.argumentReferences(call.args).values()]
-    if (call.tool !== "store" || !this.#json.isRecord(call.args) || !Array.isArray(call.args["blocks"])) return addresses.references(call.args)
-    const references: Address[] = []
-    for (const block of call.args["blocks"]) {
-      if (!this.#json.isRecord(block) || !Array.isArray(block["content"])) continue
-      for (const part of block["content"]) {
-        if (!this.#json.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") continue
+    if (call.tool !== "store" || !CanonicalCodec.isRecord(call.args) || !Array.isArray(call.args["blocks"])) return addresses.references(call.args)
+    return Address.unique(call.args["blocks"].flatMap((block) => {
+      if (!CanonicalCodec.isRecord(block) || !Array.isArray(block["content"])) return []
+      return block["content"].flatMap((part) => {
+        if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return []
         const address = addresses.resolve(part["block"])
-        if (address !== undefined && !references.some((held) => held.equals(address))) references.push(address)
-      }
-    }
-    return references
+        return address === undefined ? [] : [address]
+      })
+    }))
   }
 
   #operand(addresses: Resolver, value: unknown): Address {
@@ -1104,9 +1088,6 @@ export class Processor {
     return error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
   }
 
-  #textual(mediaType: string): boolean {
-    return Payload.textual(mediaType)
-  }
 
   #builtin(tool: string): boolean {
     return INSTRUCTIONS.some((held) => held.name === tool)

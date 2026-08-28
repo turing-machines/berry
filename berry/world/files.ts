@@ -6,6 +6,7 @@ import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
+import { toolArguments } from "./tool.ts"
 
 export type FileNode =
   | Readonly<{ kind: "file"; mediaType: string; size: number; chunks(): Iterable<Uint8Array> }>
@@ -197,11 +198,8 @@ abstract class FileTool implements Tool {
 
   abstract invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content>
 
-  arguments(args: Json, allowed: readonly string[]): Readonly<Record<string, Json>> {
-    if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error(`${this.definition.name} arguments must be an object`)
-    const fields = args as Readonly<Record<string, Json>>
-    if (Object.keys(fields).some((key) => !allowed.includes(key))) throw new Error(`${this.definition.name} has an unknown argument`)
-    return fields
+  arguments(args: Json): Readonly<Record<string, Json>> {
+    return toolArguments(this.definition, args)
   }
 
   path(fields: Readonly<Record<string, Json>>): string {
@@ -236,7 +234,7 @@ class ReadFile extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const fields = this.arguments(args, ["path", "offset", "limit"])
+    const fields = this.arguments(args)
     const path = this.path(fields)
     const offset = fields["offset"] ?? 1
     const limit = fields["limit"] ?? 200
@@ -347,7 +345,7 @@ class EditFile extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const fields = this.arguments(args, ["path", "edits"])
+    const fields = this.arguments(args)
     const path = this.path(fields)
     const edits = this.#edits(fields["edits"])
     const source = this.files.read(path)
@@ -474,7 +472,7 @@ class ReadDirectory extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const fields = this.arguments(args, ["path"])
+    const fields = this.arguments(args)
     const path = this.path(fields)
     const node = this.files.read(path)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
@@ -500,7 +498,7 @@ class WriteFile extends FileTool {
   }
 
   async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    const fields = this.arguments(args, ["path", "text", "from"])
+    const fields = this.arguments(args)
     const path = this.path(fields)
     const text = fields["text"]
     if ((text === undefined) === (fields["from"] === undefined)) throw new Error("write_file takes exactly one of text and from")
@@ -536,7 +534,7 @@ class WriteDirectory extends FileTool {
   }
 
   async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    const fields = this.arguments(args, ["path", "from"])
+    const fields = this.arguments(args)
     const path = this.path(fields)
     const root = this.address(fields, invocation)
     const node = this.graph.write(root)

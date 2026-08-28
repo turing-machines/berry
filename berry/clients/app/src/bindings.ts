@@ -1,4 +1,5 @@
-import type { WireContent, WireJson } from "../../../server/wire.ts"
+import type { WireContent } from "../../../server/wire.ts"
+import { recordOf } from "./record.ts"
 
 /** Resolver exposes both a label and its relative spelling so Markdown and
  * tool operands accept either. A presentation names the capability once; a
@@ -12,8 +13,8 @@ export const presentedBindings = (bindings: Readonly<Record<string, string>>): r
  * become attachments. */
 export const resultBindings = (content: WireContent): readonly Readonly<{ name: string; block: string }>[] => {
   for (const [at, part] of content.entries()) {
-    if (part.kind !== "json" || typeof part.value !== "object" || part.value === null || Array.isArray(part.value)) continue
-    const declared = (part.value as Readonly<Record<string, WireJson>>)["bindings"]
+    if (part.kind !== "json") continue
+    const declared = recordOf(part.value)?.["bindings"]
     if (!Array.isArray(declared) || declared.some((name) => typeof name !== "string" || name === "")) continue
     const names = declared as readonly string[]
     if (new Set(names).size !== names.length) continue

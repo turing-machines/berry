@@ -62,7 +62,8 @@ const canonicalNumber = (value: number): string => {
   return value < 0 ? `-${spelling}` : spelling
 }
 
-const sameBytes = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((held, at) => held === right[at])
+/** The one spelling of byte equality every memory law compares with. */
+export const sameBytes = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((held, at) => held === right[at])
 
 /** The only durable JSON spelling in memory. */
 export class CanonicalCodec {
@@ -93,7 +94,9 @@ export class CanonicalCodec {
     return `{${Object.keys(object).sort(compareCodePoints).map((key) => `${scalarString(key)}:${this.stringify(object[key] as Json)}`).join(",")}}`
   }
 
-  isRecord(value: unknown): value is { readonly [key: string]: Json } {
+  /** The one JSON-record predicate; hand-rolled copies are the same law
+   * mis-spelled. */
+  static isRecord(value: unknown): value is { readonly [key: string]: Json } {
     return typeof value === "object" && value !== null && !Array.isArray(value)
   }
 }

@@ -175,9 +175,13 @@ export const SANDBOX_GRANTS = "allow-scripts allow-forms allow-modals allow-popu
  * CSP. */
 export const EXECUTABLE_WALL = `sandbox ${SANDBOX_GRANTS}`
 
+/** A media type's bare essence — the one spelling of "drop the
+ * parameters, lowercase" every wire-side classifier reads through. */
+export const mediaEssence = (mediaType: string): string => (mediaType.split(";")[0] ?? "").trim().toLowerCase()
+
 /** The media types a browser executes as a document. */
 export const executableType = (mediaType: string): boolean => {
-  const bare = (mediaType.split(";")[0] ?? "").trim().toLowerCase()
+  const bare = mediaEssence(mediaType)
   return bare === "text/html" || bare === "application/xhtml+xml" || bare === "image/svg+xml"
 }
 

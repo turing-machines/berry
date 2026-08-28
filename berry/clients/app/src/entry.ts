@@ -1,4 +1,5 @@
 import type { WireBlock } from "../../../server/wire.ts"
+import { mediaEssence } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import { recordOf } from "./record.ts"
 
@@ -26,7 +27,7 @@ export type ArtifactRoads = Readonly<{
 }>
 
 export const attachmentKindOf = (mediaType: string): Exclude<AttachmentKind, "tree"> => {
-  const base = (mediaType.split(";")[0] ?? "").trim().toLowerCase()
+  const base = mediaEssence(mediaType)
   if (base.startsWith("image/")) return "image"
   if (base.startsWith("video/")) return "video"
   if (base.startsWith("audio/")) return "audio"

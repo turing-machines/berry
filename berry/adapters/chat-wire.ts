@@ -8,7 +8,6 @@ import type { ToolDefinition } from "../processor/port.ts"
 import type { Listener } from "../model/model.ts"
 
 const json = new CanonicalCodec()
-const isJsonRecord = (value: unknown): value is { readonly [key: string]: Json } => json.isRecord(value)
 const completionOf = (stop: Completion["stop"], content: Completion["content"], calls: readonly Call[]): Completion =>
   calls.length === 0 ? { stop, content } : calls.length === 1 ? { stop, content, call: calls[0] as Call } : { stop, content, calls }
 
@@ -319,23 +318,23 @@ const foldStream = async (
   let usage: Json | undefined
   const unconsumed: { [field: string]: number } = {}
   for await (const chunk of chunks) {
-    const root = isJsonRecord(chunk) ? chunk : {}
-    if (isJsonRecord(root["usage"])) usage = root["usage"]
+    const root = CanonicalCodec.isRecord(chunk) ? chunk : {}
+    if (CanonicalCodec.isRecord(root["usage"])) usage = root["usage"]
     const choices = root["choices"]
-    const choice = Array.isArray(choices) && isJsonRecord(choices[0]) ? choices[0] : undefined
+    const choice = Array.isArray(choices) && CanonicalCodec.isRecord(choices[0]) ? choices[0] : undefined
     if (choice === undefined) continue
-    const delta = isJsonRecord(choice["delta"]) ? choice["delta"] : {}
+    const delta = CanonicalCodec.isRecord(choice["delta"]) ? choice["delta"] : {}
     for (const [field, value] of Object.entries(delta)) {
       if (value === null || field === "role" || field === "refusal") continue // the dialect's chrome
       if (field === "content") {
         if (typeof value === "string" && value !== "") appendText(value)
       } else if (field === "tool_calls") {
         for (const [at, held] of (Array.isArray(value) ? value : []).entries()) {
-          if (!isJsonRecord(held)) continue
+          if (!CanonicalCodec.isRecord(held)) continue
           const index = typeof held["index"] === "number" ? held["index"] : at
           const slot = calls.get(index) ?? { name: "", arguments: "" }
           if (typeof held["id"] === "string") slot.id = held["id"]
-          const fn = isJsonRecord(held["function"]) ? held["function"] : {}
+          const fn = CanonicalCodec.isRecord(held["function"]) ? held["function"] : {}
           if (typeof fn["name"] === "string") slot.name += fn["name"]
           if (typeof fn["arguments"] === "string") slot.arguments += fn["arguments"]
           calls.set(index, slot)
@@ -345,7 +344,7 @@ const foldStream = async (
         if (typeof value === "string") thought(value.length)
       } else if (field === "reasoning_details") {
         for (const [at, held] of (Array.isArray(value) ? value : []).entries()) {
-          if (!isJsonRecord(held)) continue
+          if (!CanonicalCodec.isRecord(held)) continue
           const index = typeof held["index"] === "number" ? held["index"] : at
           const slot = details.get(index) ?? {}
           for (const [name, piece] of Object.entries(held)) {
@@ -390,11 +389,11 @@ const foldStream = async (
  * reader of the raw text, before this reader.
  */
 const readCompletion = (payload: Json): Completion => {
-  const root = isJsonRecord(payload) ? payload : {}
+  const root = CanonicalCodec.isRecord(payload) ? payload : {}
   const choices = root["choices"]
   const choice = Array.isArray(choices) && choices.length > 0 ? choices[0] : undefined
-  const held = isJsonRecord(choice) ? choice : {}
-  const message = isJsonRecord(held["message"]) ? held["message"] : {}
+  const held = CanonicalCodec.isRecord(choice) ? choice : {}
+  const message = CanonicalCodec.isRecord(held["message"]) ? held["message"] : {}
 
   const spoken = typeof message["content"] === "string" ? message["content"].replace(COLUMNS_AT_START, "") : ""
   const content: { kind: "text"; text: string }[] = spoken === "" ? [] : [{ kind: "text", text: spoken }]
@@ -410,8 +409,8 @@ const readCompletion = (payload: Json): Completion => {
     // THE BUNDLE: every tool call the model issued, in its own order —
     // one reads as the lone `call` grammar, several as `calls`
     const bundle = wireCalls.map((item): Call => {
-      const call = isJsonRecord(item) ? item : {}
-      const fn = isJsonRecord(call["function"]) ? call["function"] : {}
+      const call = CanonicalCodec.isRecord(item) ? item : {}
+      const fn = CanonicalCodec.isRecord(call["function"]) ? call["function"] : {}
       const written = typeof fn["name"] === "string" ? fn["name"] : ""
       const tool = written.replace(/^(functions?[./]|tools[./])/, "") // tools/<name> and <name> are the same tool
       let args: Json = null
@@ -432,24 +431,12 @@ const readCompletion = (payload: Json): Completion => {
   return { stop: "halt", content, ...carried }
 }
 
+/** The one mapping between a compiled context and provider chat notation
+ * (§9). Each member IS the module's one spelling — no delegating hop. */
 export class ChatWire {
-  static carrier(reads: readonly string[], memory: Memory): Carrier {
-    return carrierOf(reads, memory)
-  }
-
-  static messages(context: Context, carry?: Carrier): readonly WireMessage[] {
-    return wireMessages(context, carry)
-  }
-
-  static tools(tools: readonly ToolDefinition[]): readonly Json[] {
-    return wireTools(tools)
-  }
-
-  static fold(chunks: AsyncIterable<Json>, listener?: Listener): Promise<Readonly<{ payload: Json; unconsumed: Readonly<{ [field: string]: number }> }>> {
-    return foldStream(chunks, listener)
-  }
-
-  static completion(payload: Json): Completion {
-    return readCompletion(payload)
-  }
+  static readonly carrier = carrierOf
+  static readonly messages = wireMessages
+  static readonly tools = wireTools
+  static readonly fold = foldStream
+  static readonly completion = readCompletion
 }

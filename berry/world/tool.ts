@@ -1,8 +1,28 @@
 import type { Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import type { ToolDefinition, ToolRequest } from "../processor/port.ts"
 
 export type ToolInvocation = ToolRequest
+
+/** The one argument gate every outside Tool shares: the arguments are an
+ * object and the allowed keys ARE the tool's own schema properties — one
+ * source of truth, so a grown parameter can never be refused by a stale
+ * hand-kept list again (a live model lost eight passes to a bare "spawn
+ * arguments are invalid" because `notify` grew in the schema but not in a
+ * hand-kept list). The refusal names the foreign key and the whole lawful
+ * set. */
+export const toolArguments = (definition: ToolDefinition, args: Json): Readonly<Record<string, Json>> => {
+  if (!CanonicalCodec.isRecord(args)) throw new Error(`${definition.name} arguments must be an object`)
+  const parameters = definition.parameters as Readonly<{ properties?: Readonly<Record<string, Json>> }>
+  const allowed = Object.keys(parameters.properties ?? {})
+  const foreign = Object.keys(args).find((key) => !allowed.includes(key))
+  if (foreign !== undefined) throw new Error(`${definition.name} does not take "${foreign}" — its arguments are exactly ${allowed.join(", ")}`)
+  return args
+}
+
+/** A pending Tool settlement is keyed by its recorded call slot. */
+export const invocationKey = (invocation: ToolInvocation): string => `${invocation.output.value}:${invocation.at}`
 
 export interface Tool {
   readonly definition: ToolDefinition

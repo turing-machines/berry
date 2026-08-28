@@ -1,6 +1,15 @@
 import type { Content } from "../memory/block.ts"
 import { Address } from "../memory/address.ts"
 import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
+
+/** The one traversal every reference law shares: visit each string leaf of
+ * an argument tree or content value; only the leaf rule differs. */
+const eachString = (value: unknown, leaf: (held: string) => void): void => {
+  if (typeof value === "string") leaf(value)
+  else if (Array.isArray(value)) for (const item of value) eachString(item, leaf)
+  else if (typeof value === "object" && value !== null) for (const item of Object.values(value)) eachString(item, leaf)
+}
 
 const TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?|sha256:[0-9a-f]{64}/g
 
@@ -79,8 +88,8 @@ export class Resolver {
    * relation; malformed declarations grant no designation. */
   static bindings(content: Content): readonly Readonly<{ label: string; address: Address }>[] {
     for (const [at, part] of content.entries()) {
-      if (part.kind !== "json" || typeof part.value !== "object" || part.value === null || Array.isArray(part.value)) continue
-      const declared = (part.value as Readonly<{ [key: string]: Json }>)["bindings"]
+      if (part.kind !== "json" || !CanonicalCodec.isRecord(part.value)) continue
+      const declared = part.value["bindings"]
       if (!Array.isArray(declared) || declared.some((label) => typeof label !== "string" || label === "")) continue
       const labels = declared as readonly string[]
       if (new Set(labels).size !== labels.length) continue
@@ -114,66 +123,41 @@ export class Resolver {
    * local to one argument tree and exposes no unused window capability. */
   argumentReferences(value: Json): ReadonlyMap<string, Address> {
     const references = new Map<string, Address>()
-    const visit = (held: Json): void => {
-      if (typeof held === "string") {
-        if (localWord(held) === undefined) return
-        const address = this.resolve(held)
-        if (address === undefined) throw new Error(`address ${held} is not visible — ${RECOVERY}`)
-        references.set(held, address)
-      } else if (Array.isArray(held)) {
-        for (const item of held) visit(item)
-      } else if (typeof held === "object" && held !== null) {
-        for (const item of Object.values(held)) visit(item)
-      }
-    }
-    visit(value)
+    eachString(value, (held) => {
+      if (localWord(held) === undefined) return
+      const address = this.resolve(held)
+      if (address === undefined) throw new Error(`address ${held} is not visible — ${RECOVERY}`)
+      references.set(held, address)
+    })
     return references
   }
 
   references(value: Json | Content): readonly Address[] {
     const out: Address[] = []
-    const push = (address: Address): void => {
-      if (!out.some((held) => held.equals(address))) out.push(address)
-    }
-    const visit = (held: unknown): void => {
-      if (typeof held === "string") {
-        const exact = this.resolve(held)
-        if (exact !== undefined) push(exact)
-        for (const match of held.matchAll(MARKDOWN_TARGET)) {
-          const target = match[1]
-          if (target === undefined) continue
-          const address = this.resolve(target)
-          if (address !== undefined) push(address)
-        }
-        for (const match of held.matchAll(TOKEN)) {
-          const hash = this.resolve(match[0])
-          if (hash !== undefined) push(hash)
-        }
-      } else if (Array.isArray(held)) {
-        for (const item of held) visit(item)
-      } else if (typeof held === "object" && held !== null) {
-        for (const item of Object.values(held)) visit(item)
+    eachString(value, (held) => {
+      const exact = this.resolve(held)
+      if (exact !== undefined) out.push(exact)
+      for (const match of held.matchAll(MARKDOWN_TARGET)) {
+        const target = match[1]
+        if (target === undefined) continue
+        const address = this.resolve(target)
+        if (address !== undefined) out.push(address)
       }
-    }
-    visit(value)
-    return out
+      for (const match of held.matchAll(TOKEN)) {
+        const hash = this.resolve(match[0])
+        if (hash !== undefined) out.push(hash)
+      }
+    })
+    return Address.unique(out)
   }
 
   assertVisibleReferences(value: Json): void {
-    const visit = (held: Json): void => {
-      if (typeof held === "string") {
-        const exact = localWord(held)
-        if (exact !== undefined && this.resolve(held) === undefined) throw new Error(`address ${held} is not visible`)
-        for (const match of held.matchAll(TOKEN)) {
-          if (this.resolve(match[0]) === undefined) throw new Error(`address ${match[0]} is not visible`)
-        }
-      } else if (Array.isArray(held)) {
-        for (const item of held) visit(item)
-      } else if (typeof held === "object" && held !== null) {
-        for (const item of Object.values(held)) visit(item)
+    eachString(value, (held) => {
+      if (localWord(held) !== undefined && this.resolve(held) === undefined) throw new Error(`address ${held} is not visible`)
+      for (const match of held.matchAll(TOKEN)) {
+        if (this.resolve(match[0]) === undefined) throw new Error(`address ${match[0]} is not visible`)
       }
-    }
-    visit(value)
+    })
   }
 
   operand(value: unknown): Address {

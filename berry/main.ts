@@ -1,6 +1,5 @@
 import { Composition } from "./composition/runtime.ts"
-import type { SemanticIndex } from "./indexer/semantic.ts"
-import { startSemanticIndex } from "./indexer/semantic.ts"
+import { SemanticIndex } from "./indexer/semantic.ts"
 import { TeiEmbedder } from "./indexer/embed.ts"
 import { BerryServer } from "./server/server.ts"
 
@@ -19,16 +18,16 @@ class Application {
       events: this.#composition.events,
       logger: this.#composition.logger.channel("server"),
       origins: (this.#composition.environment.get("BERRY_ORIGINS") ?? "").split(",").map((origin) => origin.trim()).filter((origin) => origin !== ""),
-      uploadLimit: this.#composition.integer("BERRY_BLOB_MAX", 64 * 1024 * 1024),
+      uploadLimit: this.#composition.environment.integer("BERRY_BLOB_MAX", 64 * 1024 * 1024),
     })
-    const port = this.#composition.integer("BERRY_PORT", 8787)
+    const port = this.#composition.environment.integer("BERRY_PORT", 8787)
     const host = this.#composition.environment.get("BERRY_BIND") ?? "127.0.0.1"
     await this.#server.listen(port, host)
     const index = this.#composition.semanticIndex
     if (index?.port !== undefined) {
       const doorHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
       try {
-        this.#index = await startSemanticIndex({
+        this.#index = await SemanticIndex.start({
           door: `http://${doorHost}:${port}`,
           directory: index.directory,
           port: index.port,

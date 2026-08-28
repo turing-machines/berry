@@ -24,6 +24,23 @@ export class Address {
     return new Address(`sha256:${digest}`)
   }
 
+  /** First-occurrence unique run — the one dedup law for address lists. */
+  static unique(addresses: Iterable<Address>): readonly Address[] {
+    const seen = new Set<string>()
+    const out: Address[] = []
+    for (const address of addresses) {
+      if (seen.has(address.value)) continue
+      seen.add(address.value)
+      out.push(address)
+    }
+    return Object.freeze(out)
+  }
+
+  /** Pointwise equality of two ordered address runs. */
+  static same(left: readonly Address[], right: readonly Address[]): boolean {
+    return left.length === right.length && left.every((held, at) => held.equals(right[at] as Address))
+  }
+
   get digest(): string {
     return this.value.slice("sha256:".length)
   }

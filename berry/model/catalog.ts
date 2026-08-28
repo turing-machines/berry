@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs"
 import { parse } from "yaml"
 import { CanonicalCodec } from "../memory/codec.ts"
 
-const json = new CanonicalCodec()
 
 /**
  * The model catalog: the machine's parts list for its compute organ. A
@@ -76,14 +75,14 @@ const modalitiesOr = (path: string, value: unknown): readonly string[] | undefin
 
 const parseCatalog = (text: string): CatalogData => {
   const root: unknown = parse(text)
-  if (!json.isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
+  if (!CanonicalCodec.isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
   const doc = root as { [key: string]: unknown }
 
   const providers = new Map<string, Provider>()
   const rawProviders = doc["providers"]
-  if (!json.isRecord(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
+  if (!CanonicalCodec.isRecord(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
   for (const [name, raw] of Object.entries(rawProviders as { [key: string]: unknown })) {
-    if (!json.isRecord(raw)) refuse(`providers.${name}`, "a mapping")
+    if (!CanonicalCodec.isRecord(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
     if (protocol !== "openai" && protocol !== "openrouter") {
@@ -107,9 +106,9 @@ const parseCatalog = (text: string): CatalogData => {
 
   const models = new Map<string, ModelEntry>()
   const rawModels = doc["models"]
-  if (!json.isRecord(rawModels)) refuse("models", "a mapping of catalog name to model entry")
+  if (!CanonicalCodec.isRecord(rawModels)) refuse("models", "a mapping of catalog name to model entry")
   for (const [name, raw] of Object.entries(rawModels as { [key: string]: unknown })) {
-    if (!json.isRecord(raw)) refuse(`models.${name}`, "a mapping")
+    if (!CanonicalCodec.isRecord(raw)) refuse(`models.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const providerName = held["provider"]
     if (typeof providerName !== "string") refuse(`models.${name}.provider`, "the name of a listed provider")

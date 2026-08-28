@@ -47,32 +47,32 @@ export class Api {
 
   /** The envelope law, stated once: every non-2xx body is
    * { fault: { code, hint? } } — rethrown as a FaultError. */
-  private async unwrap(res: Response): Promise<unknown> {
+  async #unwrap(res: Response): Promise<unknown> {
     const held = (await res.json()) as unknown
     if (!res.ok) throw new FaultError((held as WireFault).fault ?? { code: `http_${res.status}` })
     return held
   }
 
-  private async call(path: string, body?: unknown): Promise<unknown> {
-    return this.unwrap(await fetch(`${this.base}${path}`, body === undefined
+  async #call(path: string, body?: unknown): Promise<unknown> {
+    return this.#unwrap(await fetch(`${this.base}${path}`, body === undefined
       ? { cache: "no-store" }
       : { method: "POST", body: JSON.stringify(body) }))
   }
 
   trace(): Promise<TracePage> {
-    return this.call("/trace") as Promise<TracePage>
+    return this.#call("/trace") as Promise<TracePage>
   }
 
   /** THE SIGHT: what a context sees when it next runs — the compiler's
    * own answer (§12.3). Bare for the current context, by process record
    * address for a saved process context. */
   sight(process?: string): Promise<SightPage> {
-    return this.call(process === undefined ? "/compile" : `/compile?process=${encodeURIComponent(process)}`) as Promise<SightPage>
+    return this.#call(process === undefined ? "/compile" : `/compile?process=${encodeURIComponent(process)}`) as Promise<SightPage>
   }
 
   /** One immutable memory entry by its canonical address. */
   memory(address: string): Promise<WireMemoryEntry> {
-    return this.call(`/memory?address=${encodeURIComponent(address)}`) as Promise<WireMemoryEntry>
+    return this.#call(`/memory?address=${encodeURIComponent(address)}`) as Promise<WireMemoryEntry>
   }
 
   /** The blob endpoint's write side: the browser streams the file's body —
@@ -80,11 +80,11 @@ export class Api {
    * media type is the sender's stated value (the composer names it). */
   async upload(payload: Blob | ArrayBuffer, mediaType: string): Promise<BlobReceipt> {
     const res = await fetch(`${this.base}/blob`, { method: "POST", headers: { "content-type": mediaType }, body: payload })
-    return (await this.unwrap(res)) as BlobReceipt
+    return (await this.#unwrap(res)) as BlobReceipt
   }
 
   async send(text: string, attachments?: readonly MediaRef[]): Promise<void> {
-    await this.call("/send", {
+    await this.#call("/send", {
       ...(text === "" ? {} : { text }),
       ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
     })
@@ -94,12 +94,12 @@ export class Api {
    * `view` names the control ({source output, fence slot}), and exactly
    * one of `event` and `fault` carries the content. */
   async act(view: Readonly<{ source: string; slot: number }>, report: Readonly<{ event: unknown }> | Readonly<{ fault: unknown }>): Promise<void> {
-    await this.call("/send", { view, ...report })
+    await this.#call("/send", { view, ...report })
   }
 
   /** The console interrupt returns the authoritative post-transition page.
    * Repeating it is a no-op with the same observable state. */
   interrupt(): Promise<TracePage> {
-    return this.call("/interrupt", {}) as Promise<TracePage>
+    return this.#call("/interrupt", {}) as Promise<TracePage>
   }
 }

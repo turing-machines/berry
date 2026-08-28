@@ -1,5 +1,6 @@
 import OpenAI from "openai"
 import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import type { Completion } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/compile.ts"
@@ -121,7 +122,7 @@ const writtenCauseChain = (error: unknown): string => {
 /** A chunk advances the stream when it carries any completion matter — a
  * non-empty delta field, a finish reason, or the closing usage word. */
 export const advances = (chunk: Json): boolean => {
-  if (chunk === null || typeof chunk !== "object" || Array.isArray(chunk)) return false
+  if (!CanonicalCodec.isRecord(chunk)) return false
   const record = chunk as { [key: string]: unknown }
   if (record["usage"] !== null && record["usage"] !== undefined) return true
   const choices = record["choices"]
@@ -187,19 +188,19 @@ const interruptible = async <T>(operation: Promise<T>, signal: AbortSignal): Pro
 }
 
 export class ChatModel implements Model {
-  private readonly options: ChatModelOptions
-  private readonly client: OpenAI
-  private readonly log: Logger
+  readonly #options: ChatModelOptions
+  readonly #client: OpenAI
+  readonly #log: Logger
 
   constructor(options: ChatModelOptions) {
     if (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts <= 0) throw new Error("maxAttempts must be a positive integer")
     if (!Number.isSafeInteger(options.attemptTimeoutMs) || options.attemptTimeoutMs <= 0) throw new Error("attemptTimeoutMs must be a positive integer")
     if (!Number.isSafeInteger(options.idleTimeoutMs) || options.idleTimeoutMs <= 0) throw new Error("idleTimeoutMs must be a positive integer")
     if (!Number.isSafeInteger(options.retryDelayMs) || options.retryDelayMs <= 0) throw new Error("retryDelayMs must be a positive integer")
-    this.options = options
-    this.log = options.log ?? Logger.silent("wire")
+    this.#options = options
+    this.#log = options.log ?? Logger.silent("wire")
     const baseUrl = options.baseUrl ?? DIALECTS[options.protocol].baseUrl
-    this.client = new OpenAI({
+    this.#client = new OpenAI({
       apiKey: options.key,
       timeout: options.attemptTimeoutMs,
       maxRetries: 0,
@@ -214,7 +215,7 @@ export class ChatModel implements Model {
    * may resend the same immutable context after a transient wire fault; it
    * never splices attempts and accepts the first whole stream exactly once. */
   async complete(context: Context, signal?: AbortSignal, observe = true): Promise<Completion> {
-    const options = this.options
+    const options = this.#options
     const listener = observe ? options.listener : undefined
     const dialect = DIALECTS[options.protocol]
     const tools = ChatWire.tools(context.tools)
@@ -247,7 +248,7 @@ export class ChatModel implements Model {
       listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
       try {
         const folded = (async () => {
-          const chunks = (await this.client.chat.completions.create(request as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
+          const chunks = (await this.#client.chat.completions.create(request as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
           const alive = (async function* (): AsyncIterable<Json> {
             for await (const chunk of chunks) {
               // The idle watch measures progress, not traffic: a dead upstream
@@ -263,9 +264,9 @@ export class ChatModel implements Model {
         })()
         const { payload, unconsumed } = await interruptible(folded, attemptSignal)
         listener?.({ kind: "done" })
-        if (Object.keys(unconsumed).length > 0) this.log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
+        if (Object.keys(unconsumed).length > 0) this.#log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
         const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage
-        this.log.info("complete", {
+        this.#log.info("complete", {
           vendor: options.protocol,
           model: options.wire,
           ms: Date.now() - started,
@@ -275,17 +276,17 @@ export class ChatModel implements Model {
       } catch (error) {
         listener?.({ kind: "abort" })
         if (signal?.aborted === true) {
-          this.log.info("wire_interrupted", { vendor: options.protocol, model: options.wire, attempt, ms: Date.now() - started })
+          this.#log.info("wire_interrupted", { vendor: options.protocol, model: options.wire, attempt, ms: Date.now() - started })
           throw error
         }
         const timedOut = deadline.signal.aborted
         const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
         if (OVERFLOW_SIGNS.test(written)) {
-          this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
+          this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
           throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
         }
         if ((timedOut || retryable(error)) && attempt < options.maxAttempts) {
-          this.log.warn("wire_retry", {
+          this.#log.warn("wire_retry", {
             vendor: options.protocol,
             model: options.wire,
             attempt,
@@ -297,7 +298,7 @@ export class ChatModel implements Model {
           await wait(options.retryDelayMs, signal)
           continue
         }
-        this.log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
+        this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
         throw new Error(written)
       } finally {
         accepting = false

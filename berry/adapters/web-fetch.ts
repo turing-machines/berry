@@ -39,7 +39,6 @@ export class WebFetch implements Tool {
   readonly #inline: number
   readonly #maximum: number
   readonly #files: FilePort | undefined
-  readonly #json = new CanonicalCodec()
 
   constructor(options: WebFetchOptions) {
     this.#memory = options.memory
@@ -54,7 +53,7 @@ export class WebFetch implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
-    if (!this.#json.isRecord(args) || typeof args["url"] !== "string") throw new Error("web_fetch.url must be a string")
+    if (!CanonicalCodec.isRecord(args) || typeof args["url"] !== "string") throw new Error("web_fetch.url must be a string")
     if (Object.keys(args).some((key) => !["url", "method", "to"].includes(key))) throw new Error("web_fetch has an unknown argument")
     const url = new URL(args["url"])
     if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("web_fetch only permits HTTP(S)")

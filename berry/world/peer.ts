@@ -3,6 +3,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool } from "./tool.ts"
+import { toolArguments } from "./tool.ts"
 
 /** A remote machine reached as an explicit tool, never as shared memory. */
 export class Peer implements Tool {
@@ -26,14 +27,14 @@ export class Peer implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
-    if (!this.#json.isRecord(args) || typeof args["peer"] !== "string" || args["message"] === undefined) throw new Error("peer and message are required")
-    if (Object.keys(args).some((key) => !["peer", "message"].includes(key))) throw new Error("peer has an unknown argument")
-    const endpoint = this.#peers.get(args["peer"])
-    if (endpoint === undefined) throw new Error(`unknown peer ${args["peer"]}`)
+    const fields = toolArguments(this.definition, args)
+    if (typeof fields["peer"] !== "string" || fields["message"] === undefined) throw new Error("peer and message are required")
+    const endpoint = this.#peers.get(fields["peer"])
+    if (endpoint === undefined) throw new Error(`unknown peer ${fields["peer"]}`)
     const response = await this.#fetch(new URL("/send", endpoint), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text: this.#json.stringify(args["message"] as Json) }),
+      body: JSON.stringify({ text: this.#json.stringify(fields["message"] as Json) }),
       ...(signal === undefined ? {} : { signal }),
     })
     if (!response.ok) throw new Error(`peer failed with HTTP ${response.status}`)

@@ -1,6 +1,6 @@
 import { resolve } from "node:path"
 import { TeiEmbedder } from "./embed.ts"
-import { startSemanticIndex } from "./semantic.ts"
+import { SemanticIndex } from "./semantic.ts"
 
 const positive = (name: string, fallback: number): number => {
   const raw = process.env[name]
@@ -12,7 +12,7 @@ const positive = (name: string, fallback: number): number => {
 const door = process.env["BERRY_DOOR"] ?? "http://127.0.0.1:8787"
 const directory = resolve(process.env["BERRY_INDEX_DIR"] ?? ".berry-index")
 const embedUrl = process.env["BERRY_EMBED_URL"]
-const index = await startSemanticIndex({
+const index = await SemanticIndex.start({
   door,
   directory,
   port: positive("BERRY_RECALL_PORT", 7787),

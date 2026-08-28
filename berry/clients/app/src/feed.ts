@@ -189,7 +189,7 @@ const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTa
  * handle), never as a row of chips after the text. */
 const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>, names: ReadonlyMap<string, string>, parents: readonly string[] = []): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
-  const typedTargets = [...new Set([...parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
+  const typedTargets = typedTargetsOf(content, parents)
   const drawn = new Set<string>()
   for (const part of content) {
     if (part.kind === "text") out.push(...textSegments(part.text, served, typedTargets, names))
@@ -221,7 +221,7 @@ const liftedSegments = (
   answersOf: (slot: number) => UiAnswers,
 ): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
-  const typedTargets = [...new Set([...parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
+  const typedTargets = typedTargetsOf(content, parents)
   const drawn = new Set<string>()
   let slot = 0
   for (const part of content) {
@@ -284,7 +284,7 @@ export const foldSurfaces = (page: TracePage): readonly SurfaceFace[] => {
   for (const block of page.trace) {
     if (block.body.kind !== "output" || forkOf(block) !== undefined) continue
     const content = block.body.completion.content
-    const typedTargets = [...new Set([...block.parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
+    const typedTargets = typedTargetsOf(content, block.parents)
     const frame = block.body.frame
     const context = frame === undefined ? "base" : contextByForkFrame.get(frame) ?? frame
     let slot = 0
@@ -354,6 +354,33 @@ export const transientSegments = (text: string): readonly BubbleSegment[] =>
     if (segment.kind === "control") return [{ kind: "ui", spec: segment.spec, answers: {} }]
     return []
   })
+
+/** The record's typed designation set: its parents plus its own block
+ * parts — the one relation every prose notation resolves against. */
+const typedTargetsOf = (content: WireContent, parents: readonly string[]): readonly string[] =>
+  [...new Set([...parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
+
+/** THE DINKUS LAW, stated once: an answer that follows an answer of the
+ * same frame with nothing between takes a divider; an existing divider
+ * resets its frame's run. */
+const separateAnswers = (items: readonly FeedItem[]): readonly FeedItem[] => {
+  const out: FeedItem[] = []
+  const last = new Map<string, FeedItem | undefined>()
+  for (const item of items) {
+    if (item.kind === "divider") {
+      last.set(item.context, undefined)
+      out.push(item)
+      continue
+    }
+    const prior = last.get(item.context)
+    if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
+      out.push({ kind: "divider", id: `${item.id}-before`, context: item.context })
+    }
+    out.push(item)
+    last.set(item.context, item)
+  }
+  return out
+}
 
 /** One result grammar: `ok: false` is the executable refusal bit. Its
  * nested code labels a current fault; old immutable records may carry a
@@ -709,19 +736,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       },
     }
   }
-  // the document's breaks: an answer that follows an answer of the same frame with nothing between (no word of the
-  // world, no card) takes a dinkus before it — read per frame, so a fold never inherits another frame's break
-  const separated: FeedItem[] = []
-  const last = new Map<string, FeedItem>()
-  for (const item of folded) {
-    const prior = last.get(item.context)
-    if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
-      separated.push({ kind: "divider", id: `${item.id}-before`, context: item.context })
-    }
-    separated.push(item)
-    last.set(item.context, item)
-  }
-  return separated
+  return separateAnswers(folded)
 }
 
 /**
@@ -760,14 +775,5 @@ export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: re
     if (returned === undefined || returned.kind !== "bubble") return [chip]
     return [chip, { ...returned, id: `${item.id}-returned`, context: item.context }]
   })
-  const separated: FeedItem[] = []
-  let prior: FeedItem | undefined
-  for (const item of folded) {
-    if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
-      separated.push({ kind: "divider", id: `${item.id}-before`, context: item.context })
-    }
-    separated.push(item)
-    prior = item.kind === "divider" ? undefined : item
-  }
-  return separated
+  return separateAnswers(folded)
 }

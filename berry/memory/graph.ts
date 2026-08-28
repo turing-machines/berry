@@ -4,12 +4,6 @@ import { Block, BlockCodec, BlockDraft } from "./block.ts"
 import type { Entry } from "./memory.ts"
 import { Memory, MemoryFault } from "./memory.ts"
 
-const unique = (addresses: Iterable<Address>): readonly Address[] => {
-  const out: Address[] = []
-  for (const address of addresses) if (!out.some((held) => held.equals(address))) out.push(address)
-  return Object.freeze(out)
-}
-
 /** One finite vertex selection in deterministic parent-before-child order. */
 export class GraphSet {
   readonly entries: readonly Entry[]
@@ -43,7 +37,7 @@ export class Closure extends GraphSet {
   constructor(roots: Iterable<Address>, entries: Iterable<Entry>) {
     super(entries)
     const supplied = [...roots]
-    this.roots = unique(supplied)
+    this.roots = Address.unique(supplied)
     if (this.roots.length !== supplied.length) throw new Error("closure root occurs twice")
     for (const root of this.roots) if (!this.contains(root)) throw new Error(`closure root is absent: ${root}`)
     const standing = new Set<string>()
@@ -90,7 +84,7 @@ export class Graph {
 
   /** ↓roots, ordered so every referenced entry precedes its referrer. */
   closure(roots: Iterable<Address>): Closure {
-    const named = unique(roots)
+    const named = Address.unique(roots)
     return new Closure(named, this.#walk(named, new Set()).entries)
   }
 
@@ -102,12 +96,12 @@ export class Graph {
   /** ↓heads \\ ↓bases. The result is a range, not generally a down-set. */
   difference(heads: Iterable<Address>, bases: Iterable<Address>): GraphSet {
     const excluded = new Set(this.closure(bases).addresses.map((address) => address.value))
-    return this.#walk(unique(heads), excluded)
+    return this.#walk(Address.unique(heads), excluded)
   }
 
   /** Maximal elements among the supplied addresses. */
   tips(addresses: Iterable<Address>): readonly Address[] {
-    const candidates = unique(addresses)
+    const candidates = Address.unique(addresses)
     if (candidates.length === 0) return []
     const namedAsParent = new Set<string>()
     for (const entry of this.closure(candidates).entries) {

@@ -28,18 +28,33 @@ export class Tree {
   }
 
   static from(block: Block): Tree {
-    return Tree.#from(block)
+    if (block.body.kind !== "data") throw new Error("tree must be a data block")
+    const declaration = Tree.declaration(block.body.content)
+    if (declaration === undefined) throw new Error("tree manifest is invalid")
+    Tree.#assertOrder(declaration)
+    const parts = block.body.content.slice(1)
+    const entries: TreeEntry[] = []
+    for (const [order, label] of declaration.labels.entries()) {
+      const part = parts[order]
+      if (part?.kind !== "block") throw new Error(`tree label ${label} does not name a block part`)
+      entries.push({ label, address: part.block })
+    }
+    // An arrangement's parents are exactly its derived references: the same
+    // law BlockDraft owns, so a decoded Tree cannot smuggle extra lead edges.
+    if (!Address.same(new BlockDraft(block.body, block.provenance).parents, block.parents)) {
+      throw new Error("tree parents differ from its entries")
+    }
+    return new Tree(entries)
   }
 
   /** Parse the extensional pairs separately from their derived canonical
    * order, so an operand boundary can normalize representation (§5, §8). */
   static declaration(content: readonly unknown[]): Readonly<{ labels: readonly string[]; order: readonly number[] }> | undefined {
-    const json = new CanonicalCodec()
-    const at = content.findIndex((part) => json.isRecord(part) && part["kind"] === "json" && json.isRecord(part["value"]) && Object.hasOwn(part["value"], "tree"))
+    const at = content.findIndex((part) => CanonicalCodec.isRecord(part) && part["kind"] === "json" && CanonicalCodec.isRecord(part["value"]) && Object.hasOwn(part["value"], "tree"))
     if (at < 0) return
     if (at !== 0) throw new Error("tree manifest must be the first content part")
     const [manifest, ...parts] = content
-    if (!json.isRecord(manifest) || manifest["kind"] !== "json" || !json.isRecord(manifest["value"]) || Object.keys(manifest["value"]).length !== 1) {
+    if (!CanonicalCodec.isRecord(manifest) || manifest["kind"] !== "json" || !CanonicalCodec.isRecord(manifest["value"]) || Object.keys(manifest["value"]).length !== 1) {
       throw new Error("tree manifest is invalid")
     }
     const table = manifest["value"]["tree"]
@@ -54,7 +69,7 @@ export class Tree {
       if (label === "") throw new Error("tree label must not be empty")
       if (ordered[order - 1]?.label === label) throw new Error(`tree label occurs twice: ${label}`)
       const part = parts[entry.position]
-      if (!json.isRecord(part) || part["kind"] !== "block") throw new Error(`tree label ${label} does not name a block part`)
+      if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block") throw new Error(`tree label ${label} does not name a block part`)
     }
     return { labels, order: ordered.map((entry) => entry.position) }
   }
@@ -73,38 +88,10 @@ export class Tree {
     throw new Error(`tree label ${declaration.labels[declaration.order[displaced] as number]} is not in canonical order`)
   }
 
-  static #labels(content: readonly unknown[]): readonly string[] {
-    const declaration = Tree.declaration(content)
-    if (declaration === undefined) throw new Error("tree manifest is invalid")
-    Tree.#assertOrder(declaration)
-    return declaration.labels
-  }
-
-  static #from(source: Pick<Block, "body" | "parents">): Tree {
-    if (source.body.kind !== "data") throw new Error("tree must be a data block")
-    const labels = Tree.#labels(source.body.content)
-    const parts = source.body.content.slice(1)
-    const entries: TreeEntry[] = []
-    for (const [order, label] of labels.entries()) {
-      const part = parts[order]
-      if (part?.kind !== "block") throw new Error(`tree label ${label} does not name a block part`)
-      entries.push({ label, address: part.block })
-    }
-    const expectedParents: Address[] = []
-    for (const entry of entries) {
-      if (!expectedParents.some((held) => held.equals(entry.address))) expectedParents.push(entry.address)
-    }
-    if (expectedParents.length !== source.parents.length || expectedParents.some((held, at) => !held.equals(source.parents[at] as Address))) {
-      throw new Error("tree parents differ from its entries")
-    }
-    return new Tree(entries)
-  }
-
   static of(block: Block | undefined): Tree | undefined {
     if (block?.body.kind !== "data") return undefined
     const manifest = block.body.content[0]
-    const json = new CanonicalCodec()
-    if (manifest?.kind !== "json" || !json.isRecord(manifest.value) || manifest.value["tree"] === undefined) return undefined
+    if (manifest?.kind !== "json" || !CanonicalCodec.isRecord(manifest.value) || manifest.value["tree"] === undefined) return undefined
     try {
       return Tree.from(block)
     } catch {

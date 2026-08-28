@@ -184,14 +184,13 @@ export const isViewAct = (content: Content): boolean => {
   const [lead, source] = content
   if (lead?.kind !== "json" || source?.kind !== "block") return false
   const record = lead.value
-  if (typeof record !== "object" || record === null || Array.isArray(record)) return false
+  if (!CanonicalCodec.isRecord(record)) return false
   const keys = Object.keys(record)
   if (keys.length !== 1 || keys[0] !== "view") return false
-  const view = (record as { readonly [key: string]: Json })["view"]
-  if (typeof view !== "object" || view === null || Array.isArray(view)) return false
-  const held = view as { readonly [key: string]: Json }
-  if (!Number.isSafeInteger(held["slot"]) || (held["slot"] as number) < 0) return false
-  return ("event" in held) !== ("fault" in held)
+  const view = record["view"]
+  if (!CanonicalCodec.isRecord(view)) return false
+  if (!Number.isSafeInteger(view["slot"]) || (view["slot"] as number) < 0) return false
+  return ("event" in view) !== ("fault" in view)
 }
 
 export class CompileFault extends Error {
@@ -384,12 +383,12 @@ export class ContextCompiler {
 
   #tools(registers: Registers): readonly ToolDefinition[] {
     const table = this.#block(this.#role(registers.tag, "tools"), "tools")
-    const part = table.content.find((held) => held.kind === "json" && this.#json.isRecord(held.value) && Array.isArray(held.value["tools"]))
-    if (part?.kind !== "json" || !this.#json.isRecord(part.value) || !Array.isArray(part.value["tools"])) return INSTRUCTIONS
+    const part = table.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value) && Array.isArray(held.value["tools"]))
+    if (part?.kind !== "json" || !CanonicalCodec.isRecord(part.value) || !Array.isArray(part.value["tools"])) return INSTRUCTIONS
     const names = new Set(INSTRUCTIONS.map((tool) => tool.name))
     const tools: ToolDefinition[] = [...INSTRUCTIONS]
     for (const held of part.value["tools"]) {
-      if (!this.#json.isRecord(held) || typeof held["name"] !== "string" || typeof held["description"] !== "string" || held["parameters"] === undefined) {
+      if (!CanonicalCodec.isRecord(held) || typeof held["name"] !== "string" || typeof held["description"] !== "string" || held["parameters"] === undefined) {
         throw new CompileFault("invalid_registers", "tag tool table is malformed")
       }
       if (names.has(held["name"])) throw new CompileFault("invalid_registers", `tool ${held["name"]} occurs twice`)
@@ -407,7 +406,7 @@ export class ContextCompiler {
     const frame = this.#block(registers.frame, "frame")
     if (frame.body.kind !== "output") throw new CompileFault("invalid_registers", "frame is not an output Block")
     const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
-    if (call === undefined || !this.#json.isRecord(call.args)) throw new CompileFault("invalid_registers", "frame has no system call")
+    if (call === undefined || !CanonicalCodec.isRecord(call.args)) throw new CompileFault("invalid_registers", "frame has no system call")
     const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new CompileFault("invalid_registers", "frame system is not a typed parent")
     return { owner: system, content: this.#systemContent(system) }
@@ -441,8 +440,8 @@ export class ContextCompiler {
 
   #tagRole(tag: Address, name: "system" | "namespace" | "tools" | "argument"): Address | undefined {
     const block = this.#block(tag, "tag")
-    const part = block.content.find((held) => held.kind === "json" && this.#json.isRecord(held.value))
-    const held = part?.kind === "json" && this.#json.isRecord(part.value) ? part.value[name] : undefined
+    const part = block.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value))
+    const held = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value[name] : undefined
     if (held === undefined) return undefined
     if (typeof held !== "string") throw new CompileFault("invalid_registers", `tag ${name} is not an address`)
     let address: Address
@@ -460,7 +459,7 @@ export class ContextCompiler {
       const frame = this.#block(registers.frame, "frame")
       if (frame.body.kind !== "output") return undefined
       const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
-      if (call !== undefined && this.#json.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, value: call.args["argument"] as Json }
+      if (call !== undefined && CanonicalCodec.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, value: call.args["argument"] as Json }
       return undefined
     }
     const argument = this.#tagRole(registers.tag, "argument")
@@ -487,12 +486,12 @@ export class ContextCompiler {
       }
       case "result": {
         const status = block.body.content.find((part) => part.kind === "json")
-        const failed = status?.kind === "json" && this.#json.isRecord(status.value) && status.value["ok"] === false
+        const failed = status?.kind === "json" && CanonicalCodec.isRecord(status.value) && status.value["ok"] === false
         const request = this.#block(block.body.call, "result call")
         const instruction = request.body.kind === "output" ? new CompletionView(request.body.completion).calls[block.body.at ?? 0] : undefined
         const page = instruction?.tool === "load"
           && status?.kind === "json"
-          && this.#json.isRecord(status.value)
+          && CanonicalCodec.isRecord(status.value)
           && Number.isSafeInteger(status.value["offset"])
         const content = instruction?.tool === "store"
           ? this.#storedText(block.body.content, block, addresses)
@@ -584,7 +583,7 @@ export class ContextCompiler {
   #pagedText(content: Content, owner: Block, addresses: Resolver): string {
     let source = false
     return content.map((part) => {
-      if (part.kind === "json" && this.#json.isRecord(part.value) && Number.isSafeInteger(part.value["offset"])) source = true
+      if (part.kind === "json" && CanonicalCodec.isRecord(part.value) && Number.isSafeInteger(part.value["offset"])) source = true
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
       const label = source ? "source" : "reference"
       source = false
@@ -652,13 +651,10 @@ export class ContextCompiler {
   }
 
   #recordedReferences(block: Block): readonly Address[] {
-    const out: Address[] = []
-    const push = (hash: Address | undefined): void => {
-      if (hash !== undefined && !out.some((held) => held.equals(hash))) out.push(hash)
-    }
+    const out: Array<Address | undefined> = []
     const visit = (held: unknown): void => {
       if (typeof held === "string") {
-        for (const match of held.matchAll(ADDRESS_TOKEN)) push(Resolver.recorded(match[0], block.parents))
+        for (const match of held.matchAll(ADDRESS_TOKEN)) out.push(Resolver.recorded(match[0], block.parents))
       } else if (Array.isArray(held)) {
         for (const item of held) visit(item)
       } else if (typeof held === "object" && held !== null) {
@@ -667,26 +663,21 @@ export class ContextCompiler {
     }
     const content = block.content
     visit(content)
-    for (const part of content) if (part.kind === "block") push(part.block)
+    for (const part of content) if (part.kind === "block") out.push(part.block)
     if (block.body.kind === "output") for (const call of new CompletionView(block.body.completion).calls) visit(call.args)
-    if (block.body.kind === "result") push(block.body.call)
-    return out
+    if (block.body.kind === "result") out.push(block.body.call)
+    return Address.unique(out.filter((held): held is Address => held !== undefined))
   }
 
   #messageReferences(block: Block): readonly Address[] {
-    const out: Address[] = []
-    const push = (address: Address): void => {
-      if (!out.some((held) => held.equals(address))) out.push(address)
-    }
-    for (const address of this.#recordedReferences(block)) push(address)
-    if (block.body.kind === "result") {
-      for (const part of block.body.content) {
-        if (part.kind !== "block") continue
-        const expanded = this.#memory.get(part.block)
-        if (expanded !== undefined) for (const address of this.#recordedReferences(expanded)) push(address)
-      }
-    }
-    return out
+    const expanded = block.body.kind !== "result"
+      ? []
+      : block.body.content.flatMap((part) => {
+        if (part.kind !== "block") return []
+        const held = this.#memory.get(part.block)
+        return held === undefined ? [] : this.#recordedReferences(held)
+      })
+    return Address.unique([...this.#recordedReferences(block), ...expanded])
   }
 
   #relocate(value: Json, parents: readonly Address[], addresses: Resolver): Json {

@@ -7,7 +7,7 @@ import { RecallTool } from "../adapters/recall.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import type { Embedder } from "../indexer/embed.ts"
 import { EmbedderFault, TeiEmbedder, TrigramEmbedder } from "../indexer/embed.ts"
-import { startSemanticIndex } from "../indexer/semantic.ts"
+import { SemanticIndex } from "../indexer/semantic.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
@@ -159,9 +159,9 @@ test("a staged semantic prefix survives interruption without claiming block cove
   const address = server.address()
   assert.ok(address !== undefined)
   const door = `http://127.0.0.1:${address.port}`
-  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  let index: SemanticIndex | undefined
   try {
-    index = await startSemanticIndex({ door, directory, embedder: new TrigramEmbedder() })
+    index = await SemanticIndex.start({ door, directory, embedder: new TrigramEmbedder() })
     await index.caughtUp()
     await index.close()
     index = undefined
@@ -170,7 +170,7 @@ test("a staged semantic prefix survives interruption without claiming block cove
     const embedder = new PartialEmbedder()
     const lifecycle: string[] = []
     const log = { info: (message: string) => { lifecycle.push(message) }, fault: () => undefined }
-    index = await startSemanticIndex({
+    index = await SemanticIndex.start({
       door,
       directory,
       embedder,
@@ -186,7 +186,7 @@ test("a staged semantic prefix survives interruption without claiming block cove
     await index.close()
     index = undefined
 
-    index = await startSemanticIndex({ door, directory, embedder, retryMs: 10_000, log })
+    index = await SemanticIndex.start({ door, directory, embedder, retryMs: 10_000, log })
     await index.caughtUp()
     health = await json<{ indexedHead?: string; chunks: number }>(await fetch(`${index.url}/health`))
     assert.equal(health.indexedHead, head.value)
@@ -216,10 +216,10 @@ test("semantic recall is a resumable address projection over graph closure", { t
   assert.ok(address !== undefined)
   const door = `http://127.0.0.1:${address.port}`
   const embedder = new CountingEmbedder()
-  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  let index: SemanticIndex | undefined
   try {
     const first = world.input([{ kind: "text", text: "the winter migration passes the northern lighthouse every september" }])
-    index = await startSemanticIndex({ door, directory, embedder })
+    index = await SemanticIndex.start({ door, directory, embedder })
     await index.caughtUp()
 
     const health = await json<{ machineId: string; sourceHead: string; indexedHead: string; blocks: number; chunks: number }>(await fetch(`${index.url}/health`))
@@ -264,7 +264,7 @@ test("semantic recall is a resumable address projection over graph closure", { t
     await index.close()
     index = undefined
     const beforeRestart = embedder.texts.length
-    const reopened = await startSemanticIndex({ door, directory, embedder })
+    const reopened = await SemanticIndex.start({ door, directory, embedder })
     index = reopened
     await reopened.caughtUp()
     assert.equal(embedder.texts.length, beforeRestart, "covered closure must not be embedded again")
@@ -299,9 +299,9 @@ test("a failed projection retries under its lifetime and catches up without anot
   const address = server.address()
   assert.ok(address !== undefined)
   const embedder = new RecoveringEmbedder()
-  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  let index: SemanticIndex | undefined
   try {
-    index = await startSemanticIndex({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 10 })
+    index = await SemanticIndex.start({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 10 })
     await index.caughtUp()
     const deadline = Date.now() + 2_000
     for (;;) {
@@ -325,7 +325,7 @@ test("memory notices cannot bypass a failed projector's retry patience", { timeo
   machine.start()
   const world = new World(machine, {})
   const embedder = new RecoveringEmbedder()
-  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  let index: SemanticIndex | undefined
   try {
     world.input([{ kind: "text", text: "the first projection attempt waits behind its declared patience wall" }])
     const server = new BerryServer({ world })
@@ -333,7 +333,7 @@ test("memory notices cannot bypass a failed projector's retry patience", { timeo
     const address = server.address()
     assert.ok(address !== undefined)
     try {
-      index = await startSemanticIndex({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 100 })
+      index = await SemanticIndex.start({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 100 })
       await index.caughtUp()
       assert.equal(embedder.calls, 1)
       world.input([{ kind: "text", text: "a new notice changes the target but cannot waive retry patience" }])
@@ -360,9 +360,9 @@ test("a permanent embedding refusal is a terminal, not an unquenchable retry", {
   const address = server.address()
   assert.ok(address !== undefined)
   const embedder = new RefusingEmbedder()
-  let index: Awaited<ReturnType<typeof startSemanticIndex>> | undefined
+  let index: SemanticIndex | undefined
   try {
-    index = await startSemanticIndex({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 10 })
+    index = await SemanticIndex.start({ door: `http://127.0.0.1:${address.port}`, directory, embedder, retryMs: 10 })
     await index.caughtUp()
     await new Promise((resolve) => setTimeout(resolve, 50))
     assert.equal(embedder.calls, 1)
