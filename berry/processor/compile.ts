@@ -36,6 +36,11 @@ export type SystemMessage = Readonly<{
 
 export type Context = Readonly<{
   system: SystemMessage
+  /** The argument as its own words: the system states it (the map's section)
+   * and the dialect opens the conversation with it — the one statement a
+   * chat model was trained to receive as a user turn. Absent when the
+   * record was born without one. */
+  argument?: SystemMessage
   messages: readonly Message[]
   tools: readonly ToolDefinition[]
   addresses: ReadonlyMap<string, Address>
@@ -249,13 +254,16 @@ export class ContextCompiler {
     ].join(" · ")
     const namespaceTable = this.#namespaceText(namespace.entries, addresses)
     let argumentSection = ""
+    let argumentMessage: SystemMessage | undefined
     if (argument !== undefined && argumentBlock !== undefined) {
       const argumentText = Array.isArray(argument.value)
         ? this.#contentText(argument.value as Content, argumentBlock, addresses)
         : typeof argument.value === "string"
           ? this.#relocateText(argument.value, argumentBlock.parents, addresses)
           : this.#json.stringify(this.#relocate(argument.value as Json, argumentBlock.parents, addresses))
-      argumentSection = `\n\n---\n\nargument ${addresses.addressOf(argument.owner)}\n${this.#zip(argumentText, argument.owner, addresses)}`
+      const zipped = this.#zip(argumentText, argument.owner, addresses)
+      argumentSection = `\n\n---\n\nargument ${addresses.addressOf(argument.owner)}\n${zipped}`
+      argumentMessage = { address: argument.owner, text: zipped }
     }
     const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}${argumentSection}` }
     const messages: Message[] = []
@@ -263,7 +271,8 @@ export class ContextCompiler {
     this.#fold(messages, addresses)
 
     const size = system.text.length + addresses.addressOf(system.address).length + 2 + this.#json.stringify(tools as unknown as Json).length + this.#json.stringify(messages as unknown as Json).length
-    return { system, messages, tools, addresses: addresses.table, size }
+      + (argumentMessage === undefined ? 0 : argumentMessage.text.length + addresses.addressOf(argumentMessage.address).length + 2)
+    return { system, ...(argumentMessage === undefined ? {} : { argument: argumentMessage }), messages, tools, addresses: addresses.table, size }
   }
 
   /** CompactPolicy: the window is a cache over the record. Result pages older

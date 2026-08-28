@@ -94,6 +94,10 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
   // provider's to discard and the wire does not carry it twice
   let lastAssistant: { at: number; reasoning: Json } | undefined
   if (context.system.text !== "") out.push({ role: "system", content: addressed(context, context.system.address, context.system.text) })
+  // THE ARGUMENT OPENS THE CONVERSATION: the task the record carries speaks
+  // as the first user turn — the shape a chat model was trained to receive —
+  // beside its standing statement in the system words.
+  if (context.argument !== undefined) out.push({ role: "user", content: addressed(context, context.argument.address, context.argument.text) })
   // the open bundle: the last assistant message's calls not yet answered on the wire, by wire id
   let open: { at: number; calls: Map<string, { name: string; args: Json }> } | undefined
   // payloads loaded by the open bundle's results: delivered as one user message once the bundle is answered, so the
@@ -151,6 +155,12 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
   }
   settle()
   if (lastAssistant !== undefined) (out[lastAssistant.at] as WireMessage)["reasoning_details"] = lastAssistant.reasoning
+  // THE DIALECT IS A CONVERSATION: a record with no argument and no words
+  // yet renders as a system message alone, and an endpoint may refuse the
+  // empty conversation (measured 2026-08-28: MiniMax, "chat content is
+  // empty"). The opening turn is the system's own column — the record
+  // stands there; no words are invented.
+  if (!out.some((held) => held["role"] !== "system")) out.push({ role: "user", content: addressed(context, context.system.address, "") })
   return out
 }
 
