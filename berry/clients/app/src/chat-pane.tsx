@@ -15,7 +15,7 @@ import { Viewer } from "./attachments.tsx"
 import { AddressLink } from "./address-link.tsx"
 import type { MediaRef } from "./api.ts"
 import { FaultError } from "./api.ts"
-import { buildFeed, collapsedFeed, transientSegments } from "./feed.ts"
+import { buildFeed, collapsedFeed, foldWork, transientSegments } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
@@ -62,7 +62,9 @@ export const ChatPane = ({
   // the truth
   const [flat, setFlat] = useState(false)
   const document = useMemo(() => (machine.page === undefined ? [] : collapsedFeed(feed, frame, machine.page.frames, machine.page.busy)), [feed, frame, machine.page])
-  const items = flat ? feed : document
+  // the disclosure fold is the eye's LAST pass over whichever list
+  // renders: work chrome becomes one collapsible line per run
+  const items = useMemo(() => foldWork(flat ? feed : document), [flat, feed, document])
   const folded = feed.length !== document.length
   // THE COMPOSER SPEAKS TO THE MACHINE: the world's words are appended to the chain wherever the head stands — under a
   // child's run the loop takes them into the child's window (the inbox); the document IS the top frame's thread, the

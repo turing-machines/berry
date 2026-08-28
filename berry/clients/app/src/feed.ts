@@ -110,6 +110,13 @@ export type FeedItem =
    * document, flat on the ground, so two answers in a row would read as
    * one; a dinkus keeps them two. */
   | Readonly<{ kind: "divider"; id: string; context: string }>
+  /** WORK CHROME AS ONE DISCLOSURE LINE: consecutive tool cards and
+   * process cards of one context fold into a single quiet row that
+   * opens and closes on a tap — whether one record arrived or many.
+   * Presentation only; every piece stays whole inside. */
+  | Readonly<{ kind: "work"; id: string; context: string; pieces: readonly WorkPiece[] }>
+
+export type WorkPiece = Extract<FeedItem, { kind: "card" | "process" }>
 
 /** A json part as prose, one statement: the value pretty-printed narrow. */
 const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
@@ -265,7 +272,7 @@ export type SurfaceFace = Readonly<{
   slot: number
 }>
 
-export const surfaceKey = (context: string, name: string): string => `${context} ${name}`
+export const surfaceKey = (context: string, name: string): string => `${context}\u0000${name}`
 
 export const foldSurfaces = (page: TracePage): readonly SurfaceFace[] => {
   const contextByForkFrame = new Map<string, string>()
@@ -311,6 +318,32 @@ export const viewEventsOf = (page: TracePage, view: ViewKey): readonly unknown[]
     const act = viewActOf(block.body.content)
     return act !== undefined && act.report === "event" && act.source === view.source && act.slot === view.slot ? [act.value] : []
   })
+
+/** THE DISCLOSURE FOLD (the eye's last pass): work chrome — a tool
+ * card, a process card — becomes one collapsible line per consecutive
+ * run in one context, single records included. A frame handle (a card
+ * or chip that ENTERS a context) keeps its own row: its tap is
+ * navigation, not disclosure. Words, galleries and dividers break a
+ * run. Pure presentation over the same items — the truth stays whole
+ * inside every piece. */
+export const foldWork = (items: readonly FeedItem[]): readonly FeedItem[] => {
+  const out: FeedItem[] = []
+  for (const item of items) {
+    const chrome = (item.kind === "card" && item.enter === undefined) || item.kind === "process"
+    if (!chrome) {
+      out.push(item)
+      continue
+    }
+    const piece = item as WorkPiece
+    const prior = out[out.length - 1]
+    if (prior?.kind === "work" && prior.context === piece.context) {
+      out[out.length - 1] = { ...prior, pieces: [...prior.pieces, piece] }
+    } else {
+      out.push({ kind: "work", id: `${piece.id}-work`, context: piece.context, pieces: [piece] })
+    }
+  }
+  return out
+}
 
 /** The transient's reading (chat-pane's ghost): the streaming law — an
  * open fence stays unseen, a closed control lifts inert (no block yet,

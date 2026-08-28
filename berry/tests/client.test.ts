@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import type { TracePage, WireBlock } from "../server/wire.ts"
 import { RefreshPump } from "../clients/app/src/notifications.ts"
-import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
+import { buildFeed, collapsedFeed, foldWork, type FeedItem } from "../clients/app/src/feed.ts"
 import { activityLabel, activityOf, transientOf } from "../clients/app/src/activity.ts"
 import { closeTab, DEFAULT_UI_STATE, foldDock, openTab, readUiState, stepTab, unfoldDock, writeUiState } from "../clients/app/src/ui-state.ts"
 import { piecesOf, spell } from "../clients/app/src/address.ts"
@@ -973,4 +973,48 @@ test("the dock is tabs: opening appends or activates, closing a tab removes exac
   assert.deepEqual(readUiState(JSON.stringify({ v: 1, tabs: [a, { kind: "record", address: "x" }, b], active: 9 })).tabs, [a, b])
   assert.equal(readUiState(JSON.stringify({ v: 1, tabs: [a, b], active: 9 })).active, 1)
   assert.deepEqual(readUiState(JSON.stringify({ v: 1, pane: a, history: { back: [b], forward: [] } })).tabs, [a])
+})
+
+test("work chrome is one disclosure line: consecutive tool and process cards fold into a single work row — singletons included — a frame handle keeps its own row, words break the run, and the one WorkRow draws it without a dot or a ground", () => {
+  const card = (id: string, context: string, title: string): FeedItem => ({ kind: "card", id, context, title, body: `${title} body`, tone: "ok" })
+  const enterCard: FeedItem = { kind: "card", id: "c-enter", context: "root", title: "call", body: "", tone: "ok", enter: { key: "child", target: "coder" } }
+  const processItem: FeedItem = {
+    kind: "process",
+    id: "p1",
+    context: "root",
+    segments: [{ kind: "text", text: "done" }],
+    meta: { process: "process:fixture:0", event: "stdout", bytes: 4 },
+  }
+  const words: FeedItem = { kind: "bubble", id: "b1", context: "root", side: "assistant", segments: [{ kind: "text", text: "hello" }] }
+
+  // a run of mixed chrome — tool cards and a process event — is ONE row
+  const run = foldWork([card("c1", "root", "read_file"), card("c2", "root", "write_file"), processItem, words])
+  assert.deepEqual(run.map((item) => item.kind), ["work", "bubble"])
+  const folded = run[0]
+  assert.ok(folded?.kind === "work")
+  assert.deepEqual(folded.pieces.map((piece) => piece.id), ["c1", "c2", "p1"])
+  assert.equal(folded.id, "c1-work")
+
+  // a lone card still becomes a work row — one grammar whatever the count
+  const lone = foldWork([card("c1", "root", "read_file")])
+  assert.ok(lone[0]?.kind === "work" && lone[0].pieces.length === 1)
+
+  // a frame handle is navigation, not disclosure: it stands alone and breaks the run
+  const withEnter = foldWork([card("c1", "root", "read_file"), enterCard, card("c2", "root", "store")])
+  assert.deepEqual(withEnter.map((item) => item.kind), ["work", "card", "work"])
+
+  // chrome of different contexts never merges
+  const contexts = foldWork([card("c1", "root", "read_file"), card("c2", "other", "read_file")])
+  assert.deepEqual(contexts.map((item) => (item.kind === "work" ? item.context : "")), ["root", "other"])
+
+  // the SSOT: rows.tsx delegates every non-enter card and enveloped
+  // process to WorkRow, and the line itself carries no dot, no ground
+  const rows = readFileSync(new URL("../clients/app/src/rows.tsx", import.meta.url), "utf8")
+  assert.match(rows, /item\.enter === undefined\) \{\s*\n\s*return <WorkRow/)
+  assert.match(rows, /item\.meta !== undefined\) \{\s*\n\s*return <WorkRow/)
+  assert.doesNotMatch(rows, /styles\.dot/)
+  const workRow = readFileSync(new URL("../clients/app/src/work-row.tsx", import.meta.url), "utf8")
+  assert.doesNotMatch(workRow, /backgroundColor|borderRadius|borderWidth/)
+  assert.match(workRow, /accessibilityState=\{\{ expanded: open \}\}/)
+  assert.match(workRow, /chevron-down" : "chevron-forward"/)
 })

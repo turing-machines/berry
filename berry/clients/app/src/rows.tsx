@@ -4,11 +4,12 @@ import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { Pieces } from "./address-link.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
-import { Gallery, entriesOf, sizeLabel } from "./attachments.tsx"
+import { Gallery, entriesOf } from "./attachments.tsx"
 import type { BubbleSegment, FeedItem } from "./feed.ts"
 import { shortName } from "./feed.ts"
 import type { ViewKey } from "./ui-spec.ts"
 import { UiControl } from "./ui-cards.tsx"
+import { WorkRow } from "./work-row.tsx"
 import { color, font } from "./theme.ts"
 
 /** Native Text wraps at its measured edge; the web also needs permission to
@@ -64,6 +65,10 @@ export const FeedRow = ({
   /** Send a control's act on the one door; without it every control draws inert. */
   onAct?: (view: ViewKey, event: unknown) => void
 }) => {
+  if (item.kind === "work") {
+    // the SSOT disclosure line: work chrome opens and closes in place
+    return <WorkRow id={item.id} pieces={item.pieces} blob={blob} bundle={bundle} descriptors={descriptors} onOpen={onOpen} />
+  }
   if (item.kind === "chip") {
     const enter = item.enter
     const open = enter !== undefined && onFrame !== undefined ? () => onFrame(enter.key, enter.target) : undefined
@@ -89,11 +94,14 @@ export const FeedRow = ({
     )
   }
   if (item.kind === "card") {
-    const tone = item.tone === "ok" ? color.okDot : item.tone === "bad" ? color.danger : color.inkMuted
+    // a frame handle keeps its card face (its tap is navigation); every
+    // other card is work chrome and draws as the one disclosure line
+    if (item.enter === undefined) {
+      return <WorkRow id={item.id} pieces={[item]} blob={blob} bundle={bundle} descriptors={descriptors} onOpen={onOpen} />
+    }
     return (
       <View style={styles.card}>
         <View style={styles.cardTitleRow}>
-          <View style={[styles.dot, { backgroundColor: tone }]} />
           <Text style={styles.cardTitle}>{item.title}</Text>
           {item.tone === "pending" ? <Text style={styles.cardPending}>…</Text> : null}
         </View>
@@ -110,41 +118,10 @@ export const FeedRow = ({
     return <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />
   }
   if (item.kind === "process") {
-    // THE COLLAPSED EVENT CARD, the tool card's grammar: the envelope is
-    // the title, the output a capped mono preview, the payloads a
-    // gallery — a repainting TUI reads as one quiet card, not a flood.
-    const meta = item.meta
-    if (meta !== undefined) {
-      const bare = meta.process.replace(/^process:/, "")
-      const [hex = "", slot] = bare.split(":")
-      const label = `#${hex.slice(0, 12)}${slot === undefined ? "" : `:${slot}`}`
-      const size = item.fold !== undefined ? sizeLabel(item.fold.bytes) : meta.bytes === undefined ? undefined : sizeLabel(meta.bytes)
-      const title = [
-        `process ${label}`,
-        meta.event,
-        ...(item.fold === undefined ? [] : [`${item.fold.events} events`]),
-        ...(size === undefined ? [] : [size]),
-      ].join(" · ")
-      const tone = meta.event === "stderr" ? color.danger : meta.event === "stdout" ? color.inkMuted : color.warn
-      const media = item.segments.filter((held): held is Extract<BubbleSegment, { kind: "media" }> => held.kind === "media")
-      const words = item.segments.filter((held): held is Extract<BubbleSegment, { kind: "text" }> => held.kind === "text")
-      const entries = entriesOf(media, descriptors, { payload: blob, bundle })
-      return (
-        <View style={[styles.card, item.pending === true && styles.pending]}>
-          <View style={styles.cardTitleRow}>
-            <View style={[styles.dot, { backgroundColor: tone }]} />
-            <Text style={styles.processTitle} numberOfLines={1}>
-              {title}
-            </Text>
-          </View>
-          {words.map((part, at) => (
-            <Text key={at} style={[styles.cardBody, breakableText]} numberOfLines={12}>
-              {part.text}
-            </Text>
-          ))}
-          {entries.length > 0 && <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />}
-        </View>
-      )
+    // an enveloped event is work chrome — the same disclosure line as a
+    // tool card; only the legacy envelope-less event keeps its flow face
+    if (item.meta !== undefined) {
+      return <WorkRow id={item.id} pieces={[item]} blob={blob} bundle={bundle} descriptors={descriptors} onOpen={onOpen} />
     }
     return (
       <View style={[styles.stackProcess, item.pending === true && styles.pending]}>
@@ -278,10 +255,8 @@ const styles = StyleSheet.create({
   },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   cardTitle: { fontWeight: "600", fontSize: 13, color: color.ink },
-  processTitle: { flexShrink: 1, fontFamily: font.mono, fontSize: 11, color: color.inkSecondary },
   cardPending: { color: color.inkMuted, fontSize: 12 },
   cardBody: { fontFamily: font.mono, fontSize: 12, marginTop: 5, lineHeight: 17, color: color.inkSecondary },
-  dot: { width: 7, height: 7, borderRadius: 4 },
   chipRow: { alignItems: "center", marginVertical: 2 },
   chipSpinner: { marginRight: 6 },
   chipText: { fontSize: 11, color: color.inkMuted },
