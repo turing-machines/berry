@@ -358,7 +358,12 @@ class EditFile extends FileTool {
     for (const [at, edit] of edits.entries()) {
       const offsets = this.#offsets(text, edit.old)
       const prefix = edits.length === 1 ? "" : `edit ${at + 1}: `
-      if (offsets.length === 0) throw new Error(`${prefix}old text does not occur; file unchanged`)
+      if (offsets.length === 0) {
+        // the navigation-metadata prior: a model copies read_file's
+        // "N<TAB>" gutter into old — the refusal names the exact repair
+        const gutter = /^\s*\d+\t/m.test(edit.old) ? ' — old carries read_file line-number metadata ("N<TAB>…"); the numbers are navigation, not file content: copy the text after the tab' : ""
+        throw new Error(`${prefix}old text does not occur${gutter}; file unchanged`)
+      }
       if (edit.expect !== undefined && offsets.length !== edit.expect) {
         throw new Error(`${prefix}old text occurs ${offsets.length} times, expected ${edit.expect}; file unchanged`)
       }

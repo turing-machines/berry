@@ -423,7 +423,7 @@ export class StdinTool implements Tool {
       properties: {
         process: { type: "string" },
         text: { type: "string" },
-        line: { type: "boolean" },
+        line: { type: "boolean", description: "Append one newline when the text lacks it — a shell acts on completed lines; leave unset when sending keys to a full-screen app." },
         end: { type: "boolean" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in this result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the awaited event; requires waitFor." },

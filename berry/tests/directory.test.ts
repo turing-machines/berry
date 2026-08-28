@@ -52,6 +52,23 @@ test("a transferred namespace Tree exposes system.md by a typed address", (t) =>
   assert.equal(memory.get(root)?.parents.length, 2)
 })
 
+test("the workspace file door reads the sandbox's own /workspace spelling", (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-alias-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  writeFileSync(join(workspace, "notes.md"), "inside")
+  const files = new FileSystem({ root: workspace, mediaType: mediaTypeOf, alias: "/workspace" })
+
+  // pwd inside isolation taught /workspace; the file door reads it back
+  const read = files.read("/workspace/notes.md")
+  assert.equal(read.kind, "file")
+  const bytes = new TextEncoder().encode("hello")
+  files.write("/workspace/out.txt", { kind: "file", mediaType: "text/plain", size: bytes.length, chunks: () => [bytes] })
+  assert.equal(readFileSync(join(workspace, "out.txt"), "utf8"), "hello")
+  assert.equal(files.read("/workspace").kind, "tree")
+  // the alias is one exact name, never a prefix guess
+  assert.throws(() => files.read("/workspaceX"), /escapes its root/)
+})
+
 test("workspace file tools use the same Payload and nested Tree normalization", async (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-workspace-"))
   t.after(() => rmSync(workspace, { recursive: true }))
@@ -186,6 +203,13 @@ test("edit_file applies an exact batch atomically and returns the complete graph
   }), /edit 2: old text does not occur; file unchanged/)
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
   await assert.rejects(editFile.invoke({ path: "code.ts", edits: [{ old: "item", new: "one" }] }), /occurs 2 times/)
+  assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
+  // the navigation-metadata prior: old copied with read_file's gutter is
+  // named at the point of failure, not left as a bare miss
+  await assert.rejects(editFile.invoke({
+    path: "code.ts",
+    edits: [{ old: "1\tbeta", new: "gamma" }],
+  }), /line-number metadata.*copy the text after the tab/)
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
 })
 

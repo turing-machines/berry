@@ -4,7 +4,7 @@ import { join, resolve } from "node:path"
 import { FileRoot, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostClock } from "../adapters/host-clock.ts"
-import { HostComputer } from "../adapters/host-computer.ts"
+import { HostComputer, SANDBOX_WORKSPACE } from "../adapters/host-computer.ts"
 import { RecallTool } from "../adapters/recall.ts"
 import { ModelAssembler } from "../adapters/assemble.ts"
 import { WebSearch } from "../adapters/serper.ts"
@@ -76,8 +76,11 @@ export class Composition {
         log: this.logger.channel("model"),
       })
     const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", 65_536)
+    const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
     const fileGraph = new FileGraph(memory)
-    const workspaceFiles = new FileSystem({ root: workspace, mediaType: mediaTypeOf, create: true })
+    // The workspace file door answers to the sandbox's own name too: pwd
+    // inside isolation teaches /workspace, and a door reads what it teaches.
+    const workspaceFiles = new FileSystem({ root: workspace, mediaType: mediaTypeOf, create: true, ...(isolated ? { alias: SANDBOX_WORKSPACE } : {}) })
     const sessions = new ComputerSessions({
       memory,
       inlineBytes,
@@ -87,7 +90,7 @@ export class Composition {
         programs: join(directory, "programs"),
         modules: join(ROOT, "node_modules"),
         hidden: [directory, join(ROOT, "..", ".env")],
-        isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
+        isolated,
         environment: {
           HOME: workspace,
           TMPDIR: join(workspace, ".tmp"),

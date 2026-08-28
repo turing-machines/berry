@@ -7,7 +7,7 @@ import { Address } from "../memory/address.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 
 const ISOLATOR = "bwrap"
-const SANDBOX_WORKSPACE = "/workspace"
+export const SANDBOX_WORKSPACE = "/workspace"
 const SANDBOX_PROGRAMS = "/.programs"
 const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
 

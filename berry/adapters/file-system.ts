@@ -7,6 +7,10 @@ export type FileSystemOptions = Readonly<{
   root: string
   mediaType(path: string): string
   create?: boolean
+  /** The root's other taught spelling (the sandbox's own /workspace): an
+   * absolute path under the alias names the same location under the root —
+   * the door reads every spelling it teaches. */
+  alias?: string
 }>
 
 /** Host filesystem mechanics behind one confined root. Graph normalization
@@ -14,6 +18,7 @@ export type FileSystemOptions = Readonly<{
 export class FileSystem implements FilePort {
   readonly #root: string
   readonly #mediaType: (path: string) => string
+  readonly #alias: string | undefined
 
   constructor(options: FileSystemOptions) {
     const root = resolve(options.root)
@@ -22,6 +27,7 @@ export class FileSystem implements FilePort {
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("filesystem root must be one standing directory")
     this.#root = realpathSync(root)
     this.#mediaType = options.mediaType
+    this.#alias = options.alias
   }
 
   read(path = "."): FileNode {
@@ -111,12 +117,16 @@ export class FileSystem implements FilePort {
   }
 
   /** The reader is total over every spelling that names a location inside
-   * the root: relative to the root, or absolute under it (the caller often
-   * knows the workspace by its host name). Refusal is reserved for
-   * locations outside the root. */
+   * the root: relative to the root, absolute under it (the caller often
+   * knows the workspace by its host name), or absolute under the declared
+   * alias — the sandbox's own name for the same root. Refusal is reserved
+   * for locations outside the root. */
   #target(path: string): string {
     if (path === "") throw new Error("filesystem path must name a location under its configured root")
-    const target = isAbsolute(path) ? resolve(path) : resolve(this.#root, path)
+    const spoken = this.#alias !== undefined && (path === this.#alias || path.startsWith(`${this.#alias}/`))
+      ? `.${path.slice(this.#alias.length)}`
+      : path
+    const target = isAbsolute(spoken) ? resolve(spoken) : resolve(this.#root, spoken)
     if (target !== this.#root && !target.startsWith(`${this.#root}${sep}`)) {
       throw new Error(`filesystem path escapes its root: ${path}; name a location under the workspace root, relative paths resolve there`)
     }

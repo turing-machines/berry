@@ -705,7 +705,8 @@ an existing descendant, and canonical-path validation rejects every `cwd`
 escape. The door reads every spelling it teaches: a `cwd` written as the
 sandbox's own absolute name (`/workspace`, or a path under it — the very
 spelling `pwd` prints inside isolation) names the same location under the
-root. In the standard isolated composition the host and synthetic root are
+root, and the workspace file tools read the same alias — a `path` under
+`/workspace` is the same workspace file. In the standard isolated composition the host and synthetic root are
 read-only outside the workspace; `/tmp` is a projection of the workspace's `.tmp`,
 so temporary
 writes do not create a second mutable region. The explicit unsafe test harness

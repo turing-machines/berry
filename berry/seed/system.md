@@ -170,6 +170,8 @@ when observed evidence changes the work's structure. Selection is structural:
   screenshots, video — requires `media.md`
 - an interactive presentation for the operator — a bounded ask answered by
   a control, a standing panel, a live page — requires `ui.md`
+- the operator asking for a live terminal to watch or drive beside the
+  chat — requires `shared-terminal.md`
 
 Applicable teachings compose; selecting one never excludes another.
 
