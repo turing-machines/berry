@@ -10,8 +10,8 @@ it already shows. It composes with `computer.md`, which owns the device
 mechanics, and `terminal-work.md`, which owns the budget.
 
 1. You have eyes — the window's capabilities section states exactly which
-   (`model.reads`). Reading an image file makes it visible, and looking is
-   an observation. Content a look reads directly — rendered text, a scene, a
+   (`model.inputModalities`). Reading an image file makes it visible, and
+   looking is an observation. Content a look reads directly — rendered text, a scene, a
    plot, a mask over a photo — is never re-derived through a blind pipeline
    first: an OCR pass over rendered text, a printed number dump over a
    frame, a symbolic predicate over a picture are each a worse instrument

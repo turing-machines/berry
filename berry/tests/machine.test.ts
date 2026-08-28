@@ -295,7 +295,7 @@ test("a new machine needs neither a Bundle nor system.md", () => {
 test("birth records the capabilities declaration and the window renders it; a differing assembly refuses the record", () => {
   const memory = volatileMemory()
   const head = new VolatileHead()
-  const capabilities = { model: { name: "m", reads: ["text", "image"] }, computer: { isolated: true } }
+  const capabilities = { model: { name: "m", inputModalities: ["text", "image"] }, computer: { isolated: true } }
   const machine = new Machine({ machineId: "capable", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head, capabilities })
   const registers = machine.start()
 
@@ -310,7 +310,7 @@ test("birth records the capabilities declaration and the window renders it; a di
   // the system region states what the machine can do
   const text = machine.context().system.text
   assert.match(text, /capabilities #/)
-  assert.match(text, /"reads":\["text","image"\]/)
+  assert.match(text, /"inputModalities":\["text","image"\]/)
   machine.stop()
 
   // a differing assembly cannot silently inhabit the record

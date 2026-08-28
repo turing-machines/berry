@@ -142,8 +142,8 @@ export class Composition {
     const capabilities = {
       model: {
         name: this.modelName,
-        reads: [...modelEntry.reads],
-        emits: [...modelEntry.emits],
+        inputModalities: [...modelEntry.inputModalities],
+        outputModalities: [...modelEntry.outputModalities],
         contextWindow: modelEntry.contextWindow,
         maxOutput: modelEntry.maxOutput,
       },

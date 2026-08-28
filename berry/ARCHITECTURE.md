@@ -605,8 +605,9 @@ system records the exact tool table at first start. The compiler
 reads permissions from that immutable block. Beside it stands THE
 CAPABILITIES DECLARATION — the era's own canon: a session opens by
 declaring what it can do. Composition derives it automatically from the
-catalog's facts and the wired computer (the model's name, `reads` and
-`emits` modalities, token windows; the computer's isolation and workspace
+catalog's facts and the wired computer (the model's name, its
+`input_modalities` and `output_modalities`, token windows; the computer's
+isolation and workspace
 projection), the machine records it at birth as a tag-linked block, the
 compiler renders it in the system region, and a differing assembly cannot
 silently inhabit the record. The machine therefore reads what it can do —

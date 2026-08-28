@@ -45,10 +45,10 @@ const wordsOfCall = (name: string, args: Json): string => `${name} ${json.string
  * arrives. */
 export type Carrier = (payload: Extract<MessageBlock, { type: "payload" }>) => Json | undefined
 
-/** The chat dialect's carrier over a memory: `image/*` rides as an `image_url` data URI when the model reads images;
- * every other kind, or a model that reads text alone, carries nothing. */
-const carrierOf = (reads: readonly string[], memory: Memory): Carrier => (payload) => {
-  if (!payload.mediaType.startsWith("image/") || !reads.includes("image")) return undefined
+/** The chat dialect's carrier over a memory: `image/*` rides as an `image_url` data URI when the model's input
+ * modalities include image; every other kind, or a text-only model, carries nothing. */
+const carrierOf = (inputModalities: readonly string[], memory: Memory): Carrier => (payload) => {
+  if (!payload.mediaType.startsWith("image/") || !inputModalities.includes("image")) return undefined
   let bytes: Uint8Array
   try {
     bytes = Payload.open(memory, payload.descriptor).bytes()

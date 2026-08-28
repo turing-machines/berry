@@ -9,10 +9,10 @@ import { CanonicalCodec } from "../memory/codec.ts"
  * configures one wire model behind a catalog name. The catalog never holds a
  * key — it names the environment variable that does.
  *
- * Modalities: `reads` and `emits` name what the model takes in and puts
- * out (text, image, …). Text is every model's floor and the default;
- * the words are open — an unknown modality parses fine and simply finds
- * no consumer yet.
+ * Modalities: `input_modalities` and `output_modalities` name what the
+ * model takes in and puts out (text, image, …). Text is every model's
+ * floor and the default; the words are open — an unknown modality parses
+ * fine and simply finds no consumer yet.
  */
 
 export type Protocol = "openai" | "openrouter"
@@ -34,9 +34,9 @@ export type ModelEntry = Readonly<{
   /** Provider-advertised token limits; required facts of every model row. */
   contextWindow: number
   maxOutput: number
-  /** The modalities the model reads (in) and emits (out); text is the floor. */
-  reads: readonly string[]
-  emits: readonly string[]
+  /** The modalities the model takes in and puts out; text is the floor. */
+  inputModalities: readonly string[]
+  outputModalities: readonly string[]
   temperature?: number
   reasoningEffort?: ReasoningEffort
   /** THE UPSTREAM IS NAMED: a router (the openrouter protocol) serves one wire id from several hosts whose serving
@@ -130,15 +130,15 @@ const parseCatalog = (text: string): CatalogData => {
     if (upstream !== undefined && (provider as Provider).protocol !== "openrouter") {
       refuse(`models.${name}.upstream`, "only a router (the openrouter protocol) picks an upstream host — an openai endpoint is its own host")
     }
-    const reads = modalitiesOr(`models.${name}.reads`, held["reads"]) ?? ["text"]
-    const emits = modalitiesOr(`models.${name}.emits`, held["emits"]) ?? ["text"]
+    const inputModalities = modalitiesOr(`models.${name}.input_modalities`, held["input_modalities"]) ?? ["text"]
+    const outputModalities = modalitiesOr(`models.${name}.output_modalities`, held["output_modalities"]) ?? ["text"]
     models.set(name, {
       provider: provider as Provider,
       wire: wire as string,
       contextWindow,
       maxOutput,
-      reads,
-      emits,
+      inputModalities,
+      outputModalities,
       ...(temperature === undefined ? {} : { temperature }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(upstream === undefined ? {} : { upstream }),

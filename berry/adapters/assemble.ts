@@ -39,7 +39,7 @@ export class ModelAssembler {
       ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
-      reads: entry.reads,
+      inputModalities: entry.inputModalities,
       maxAttempts: this.#options.maxAttempts,
       attemptTimeoutMs: this.#options.attemptTimeoutMs,
       idleTimeoutMs: this.#options.idleTimeoutMs,

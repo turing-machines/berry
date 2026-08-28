@@ -83,9 +83,9 @@ export type ChatModelOptions = Readonly<{
   listener?: Listener
   /** Tests inject their own fetch; production uses the platform's. */
   fetch?: typeof globalThis.fetch
-  /** The modalities the model reads (the catalog's `reads`; text is the floor) and the memory its adapter reads payloads
-   * off by name — the carrier of the window's payload blocks; without a memory nothing but words rides. */
-  reads?: readonly string[]
+  /** The model's input modalities (the catalog's `input_modalities`; text is the floor) and the memory its adapter reads
+   * payloads off by name — the carrier of the window's payload blocks; without a memory nothing but words rides. */
+  inputModalities?: readonly string[]
   memory?: Memory
   /** One immutable context may cross the unreliable wire this many times.
    * A completed stream is still accepted exactly once. */
@@ -219,7 +219,7 @@ export class ChatModel implements Model {
     const listener = observe ? options.listener : undefined
     const dialect = DIALECTS[options.protocol]
     const tools = ChatWire.tools(context.tools)
-    const rendered = ChatWire.messages(context, options.memory === undefined ? undefined : ChatWire.carrier(options.reads ?? ["text"], options.memory))
+    const rendered = ChatWire.messages(context, options.memory === undefined ? undefined : ChatWire.carrier(options.inputModalities ?? ["text"], options.memory))
     const request: { [key: string]: unknown } = {
       model: options.wire,
       messages: dialect.caches === true ? withCache(rendered) : rendered,
