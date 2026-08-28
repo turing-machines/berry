@@ -20,7 +20,11 @@ Geometry is the viewer's, latest wins — never drive it.
    sitting unexecuted at the prompt. To read the answer in the SAME
    result, add `waitFor: "stdout"` with a finite `timeoutMs` — the echo
    and output ride back with the write, and you never burn a pass on an
-   idle tick just to absorb your own command's answer.
+   idle tick just to absorb your own command's answer. A SLOW command
+   may return only its own echo (the answer still running): PULL the
+   rest with an empty-text write — `stdin { "text": "", "waitFor":
+   "stdout" }` — and NEVER resend the command: every resend queues at
+   the prompt and interleaves the echoes.
 
 2. KEY NOTATION (vim's canon) decodes on your road only: `<Esc>`,
    `<CR>`/`<Enter>`, `<Tab>`, `<BS>`, `<Del>`, `<Space>`, arrows,
@@ -56,6 +60,7 @@ Geometry is the viewer's, latest wins — never drive it.
    evidence.
 
 5. One `stop` ends shell, PTY and viewer together; the view dies with
-   the process. For a watch-only terminal you do not intend to drive,
-   spawn with `notify: "terminal"` so the operator's session does not
-   wake you per batch.
+   the process. Spawn a shared terminal with `notify: "terminal"`: the
+   operator's typing stays quiet, the process end wakes you, and output
+   that follows your own write wakes you once — you never sleep on your
+   own answer.

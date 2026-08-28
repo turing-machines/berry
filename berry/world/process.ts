@@ -9,10 +9,13 @@ import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
 /** The session's wake policy, chosen by the spawn's caller — the owner
  * of the process's meaning. `every` begins a pass per event on an idle
  * machine (the bounded default); `terminal` records stream output
- * quietly and wakes only when the process ends; `never` records
- * everything quietly for the next pass to absorb. The policy rides the
- * RECORDED launch, so revival restores it — and a chatty server can no
- * longer buy a model pass per access-log line. */
+ * quietly and wakes when the process ends — and once when output
+ * follows the machine's own stdin write: a written-to session owes one
+ * waking answer (a live model wrote to its quiet terminal, halted, and
+ * slept on the answer it awaited); `never` records everything quietly
+ * for the next pass to absorb. The policy rides the RECORDED launch, so
+ * revival restores it — and a chatty server can no longer buy a model
+ * pass per access-log line. */
 export type SessionNotify = "every" | "terminal" | "never"
 
 export type SessionLaunch =
@@ -82,7 +85,7 @@ type SessionState = Readonly<{
   launch: SessionLaunch
   pending: Delivery[]
   waiters: Set<() => void>
-}> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number; capture: CaptureState | undefined }
+}> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number; capture: CaptureState | undefined; owed: boolean }
 
 class ProcessSession {
   readonly #process: ComputerProcess
@@ -266,7 +269,7 @@ export class ComputerSessions {
     const pending: Delivery[] = []
     let state!: SessionState
     const session = new ProcessSession(external, async (delivery) => this.#receive(process, state, delivery))
-    state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence, capture: undefined }
+    state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence, capture: undefined, owed: false }
     this.#sessions.set(process, state)
     this.#known.add(process)
     if (restored) this.#enqueue(process, state, { kind: "revived" })
@@ -324,7 +327,10 @@ export class ComputerSessions {
   }
 
   async write(process: string, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
-    return this.#required(process).session.write(bytes, signal)
+    const state = this.#required(process)
+    const written = await state.session.write(bytes, signal)
+    state.owed = true
+    return written
   }
 
   /** The spawn contract's awaited event, completed to stdin: the write
@@ -381,6 +387,7 @@ export class ComputerSessions {
     let written: number
     try {
       written = await state.session.write(bytes, signal)
+      state.owed = true
     } catch (error) {
       state.chain = state.chain.then(() => capture.settle("aborted"))
       await outcome
@@ -565,9 +572,17 @@ export class ComputerSessions {
     // The caller's wake policy: stream output under `terminal` or
     // `never` is recorded without beginning a pass — the words absorb
     // at the next cycle boundary like any staged machine-side word.
+    // THE WRITE DEBT: a written-to session owes one waking answer —
+    // under `terminal` everyone else's traffic stays quiet, but the
+    // output that follows the machine's own stdin write wakes it once
+    // (an in-band capture may carry only the command's echo, so the
+    // debt survives it and rides the road).
     const policy = state.launch.notify ?? "every"
-    const wakes = policy === "every" || (policy === "terminal" && delivery.kind !== "stdout" && delivery.kind !== "stderr")
-    this.#deliver?.({ content: notice, wake: !this.#closing && !state.quiet && wakes })
+    const stream = delivery.kind === "stdout" || delivery.kind === "stderr"
+    const wakes = policy === "every" || (policy === "terminal" && (!stream || state.owed))
+    const wake = !this.#closing && !state.quiet && wakes
+    if (wake && stream) state.owed = false
+    this.#deliver?.({ content: notice, wake })
   }
 
   /** The live registry's one reader: every published view of a live

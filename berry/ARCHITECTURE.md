@@ -647,7 +647,10 @@ receipt and cannot race its own spawn acknowledgement. Per-session order is
 observed order. The spawn's caller — the owner of the process's meaning —
 selects the session's wake policy on the recorded launch: `every` (the
 default) wakes per event, `terminal` records stream output quietly and wakes
-only on the process end, `never` records everything quietly for the next pass
+on the process end — and once for the output that follows the machine's own
+stdin write, because a written-to session owes one waking answer and an
+in-band capture may have carried only the command's echo — `never` records
+everything quietly for the next pass
 to absorb. The policy rides the recorded launch and revival restores it, so a
 chatty server cannot buy a model pass per access-log line unless its caller
 asked for exactly that. Small frames are inline; a large or binary frame is one typed

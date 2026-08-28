@@ -9,7 +9,7 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
 import { Payload } from "../memory/payload.ts"
-import { RunTool, SpawnTool, StopTool } from "../world/computer-tools.ts"
+import { RunTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 import { FileGraph } from "../world/files.ts"
 import { ComputerSessions } from "../world/process.ts"
@@ -457,6 +457,61 @@ test("the caller's wake policy: terminal records stream output quietly and wakes
   assert.deepEqual(notices.map((notice) => notice.wake), [false, false, true])
   // the policy rides the recorded launch, so revival restores it
   assert.deepEqual(sessions.describe({ kind: "command", command: "server", notify: "terminal" }), { kind: "command", command: "server", notify: "terminal" })
+  await sessions.shutdown()
+})
+
+test("a written-to terminal-policy session owes one waking answer: the next output wakes once, later output stays quiet", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"c".repeat(63)}d`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "terminal", notify: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+
+  // everyone else's traffic stays quiet
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("operator typing\n") })
+  await until(() => notices.length === 1)
+  assert.equal(notices[0]?.wake, false)
+
+  // the machine wrote: the next output is its owed waking answer
+  await sessions.write(process, new TextEncoder().encode("date\n"))
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("$ date\nFri\n") })
+  await until(() => notices.length === 2)
+  assert.equal(notices[1]?.wake, true)
+
+  // the debt is one answer, not a subscription
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("more typing\n") })
+  await until(() => notices.length === 3)
+  assert.equal(notices[2]?.wake, false)
+  await sessions.shutdown()
+})
+
+test("an empty-text awaited stdin is the pull: nothing is written and the result carries the next selected event", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const origin = Address.parse(`sha256:${"c".repeat(63)}e`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  const tool = new StdinTool(sessions)
+
+  const pending = tool.invoke({ process, text: "", waitFor: "stdout", timeoutMs: 200 })
+  await wait(0)
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("the late answer\n") })
+  const content = await pending
+  assert.deepEqual(content[0], {
+    kind: "json",
+    value: { ok: true, process, written: 0, ended: false, awaited: "stdout", outcome: "event" },
+  })
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : [])
+  assert.deepEqual(spoken, ["the late answer\n"])
   await sessions.shutdown()
 })
 
