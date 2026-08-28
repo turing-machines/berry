@@ -49,6 +49,12 @@ export type CompilerLimits = Readonly<{
    * counted from the newest result backwards. Result pages past the budget
    * render as address stubs; absent means no folding. */
   fold?: number
+  /** CompactPolicy over pixels: the standing budget of carried image bytes
+   * at wire weight (base64 characters), counted from the newest image
+   * backwards. Images past the budget render as address stubs in their
+   * owning message; the newest image always rides whole; absent means no
+   * folding. */
+  imageFold?: number
 }>
 
 const STORE_PART: Json = {
@@ -183,6 +189,7 @@ export class ContextCompiler {
     if (!Number.isSafeInteger(this.#limits.contextWindow) || this.#limits.contextWindow <= 0) throw new Error("contextWindow must be a positive integer")
     if (!Number.isSafeInteger(this.#limits.zipper) || this.#limits.zipper <= 0) throw new Error("zipper must be a positive integer")
     if (this.#limits.fold !== undefined && (!Number.isSafeInteger(this.#limits.fold) || this.#limits.fold <= 0)) throw new Error("fold must be a positive integer")
+    if (this.#limits.imageFold !== undefined && (!Number.isSafeInteger(this.#limits.imageFold) || this.#limits.imageFold <= 0)) throw new Error("imageFold must be a positive integer")
   }
 
   compile(registers: Registers): Context {
@@ -265,6 +272,11 @@ export class ContextCompiler {
    * model's own words and the world's words never fold, and the newest result
    * message stays whole regardless of size. */
   #fold(messages: Message[], addresses: Resolver): void {
+    this.#foldPages(messages, addresses)
+    this.#foldImages(messages, addresses)
+  }
+
+  #foldPages(messages: Message[], addresses: Resolver): void {
     const budget = this.#limits.fold
     if (budget === undefined) return
     const newest = messages.findLastIndex((message) => message.role === "tool")
@@ -283,6 +295,42 @@ export class ContextCompiler {
         return { ...block, content: stub }
       })
       if (touched) messages[at] = { ...message, blocks }
+    }
+  }
+
+  /** The same cache law over pixels: an image payload is budgeted at its
+   * wire weight (base64 characters), newest backwards. Past the budget the
+   * payload part is dropped and its stub is spoken inside the message's own
+   * carried text, so the projection states what left the view; `load` (or a
+   * fresh pin) returns any folded image whole. The newest image always
+   * rides. */
+  #foldImages(messages: Message[], addresses: Resolver): void {
+    const budget = this.#limits.imageFold
+    if (budget === undefined) return
+    let spent = 0
+    let newest = true
+    for (let at = messages.length - 1; at >= 0; at -= 1) {
+      const message = messages[at]
+      if (message === undefined) continue
+      const stubs: string[] = []
+      const blocks = message.blocks.filter((block) => {
+        if (block.type !== "payload" || !block.mediaType.startsWith("image/")) return true
+        spent += Math.ceil((block.size * 4) / 3)
+        if (newest || spent <= budget) {
+          newest = false
+          return true
+        }
+        stubs.push(`[image folded from view · ${block.mediaType} · ${block.size} bytes · load ${addresses.addressOf(block.descriptor)} to view it again]`)
+        return false
+      })
+      if (stubs.length === 0) continue
+      const spoken = stubs.join("\n")
+      const carrier = blocks.findIndex((block) => block.type === "tool_result" || block.type === "text")
+      const held = blocks[carrier]
+      if (held?.type === "tool_result") blocks[carrier] = { ...held, content: `${held.content}\n${spoken}` }
+      else if (held?.type === "text") blocks[carrier] = { ...held, text: `${held.text}\n${spoken}` }
+      else blocks.push({ type: "text", text: spoken })
+      messages[at] = { ...message, blocks }
     }
   }
 

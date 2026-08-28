@@ -364,6 +364,14 @@ folded page whole. Manual overlays lost to automatic paging (Atlas): the
 machine folds by threshold, the model never learns to trim itself; `set_base`
 remains the model's deliberate cut, not its bookkeeping. The model's own
 words and the world's words never fold, and the newest result stays whole.
+The same eviction governs pixels: a carried image is budgeted at its wire
+weight (base64 characters), newest backwards, under its own standing budget;
+past it the payload part leaves the projection and its stub is spoken inside
+the owning message's carried text, so the projection states what left the
+view. The newest image always rides whole, and a fresh `load` or pin returns
+any folded image. A glance is therefore a bounded projection by law — the
+carried window cannot grow past provider byte caps, and perception decays
+from the view while the record keeps every pixel by its address.
 
 Before that commit, a valid designation in a language-instruction operand
 is recorded in its canonical visible address spelling and as a typed parent.

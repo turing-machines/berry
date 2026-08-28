@@ -404,3 +404,20 @@ test("declared file envelopes can enter as one nested Tree", async (t) => {
   assert.equal(node.kind, "tree")
   assert.deepEqual(node.kind === "tree" ? node.entries.map((entry) => entry.label) : [], ["images", "notes"])
 })
+
+test("a foreground bound teaches the background gesture and carries the output tail", async () => {
+  const computer = new FakeComputer()
+  const memory = Memory.volatile()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const pending = sessions.run({ kind: "bash", command: "apt-get install everything" }, { timeoutMs: 40 })
+  pending.catch(() => undefined)
+  await until(() => computer.processes.length === 1)
+  computer.processes[0]?.emit({ kind: "stdout", bytes: new TextEncoder().encode("Unpacking ffmpeg...") })
+  await assert.rejects(pending, (error: Error) => {
+    assert.match(error.message, /foreground bound/)
+    assert.match(error.message, /background true/)
+    assert.match(error.message, /stdout tail: Unpacking ffmpeg\.\.\./)
+    return true
+  })
+})

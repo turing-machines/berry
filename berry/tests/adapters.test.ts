@@ -622,3 +622,13 @@ test("a statusless APIError with a torn-wire message retries by the signs", () =
   const wrapped = new Error("request failed", { cause: new Error("read ECONNRESET") })
   assert.equal(retryable(wrapped), true)
 })
+
+test("the filesystem reader accepts an absolute path under its root and refuses an escape with the mending act", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "berry-fs-abs-")))
+  t.after(() => rmSync(root, { recursive: true }))
+  const files = new FileSystem({ root, mediaType: () => "text/plain", create: true })
+  files.write("inside.txt", { kind: "file", mediaType: "text/plain", size: 2, chunks: () => [new TextEncoder().encode("ok")][Symbol.iterator]() })
+  const node = files.read(join(root, "inside.txt"))
+  assert.equal(node.kind, "file")
+  assert.throws(() => files.read("/definitely/elsewhere/x.txt"), /escapes its root.*workspace root/s)
+})

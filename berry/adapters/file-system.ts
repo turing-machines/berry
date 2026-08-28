@@ -110,10 +110,16 @@ export class FileSystem implements FilePort {
     }
   }
 
+  /** The reader is total over every spelling that names a location inside
+   * the root: relative to the root, or absolute under it (the caller often
+   * knows the workspace by its host name). Refusal is reserved for
+   * locations outside the root. */
   #target(path: string): string {
-    if (path === "" || isAbsolute(path)) throw new Error("filesystem path must be relative to its configured root")
-    const target = resolve(this.#root, path)
-    if (target !== this.#root && !target.startsWith(`${this.#root}${sep}`)) throw new Error(`filesystem path escapes its root: ${path}`)
+    if (path === "") throw new Error("filesystem path must name a location under its configured root")
+    const target = isAbsolute(path) ? resolve(path) : resolve(this.#root, path)
+    if (target !== this.#root && !target.startsWith(`${this.#root}${sep}`)) {
+      throw new Error(`filesystem path escapes its root: ${path}; name a location under the workspace root, relative paths resolve there`)
+    }
     return target
   }
 

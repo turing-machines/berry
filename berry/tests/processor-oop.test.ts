@@ -1288,3 +1288,25 @@ test("an available tool request and its answer both become memory", async () => 
   const ended = await processor.step()
   assert.equal(ended.halted, true)
 })
+
+test("CompactPolicy folds stale images at wire weight and speaks their stubs; the newest image rides", () => {
+  const { memory, genesis, input } = boot()
+  const old = Payload.fromBytes(memory, new Uint8Array(3000), "image/png", "world").descriptor
+  const fresh = Payload.fromBytes(memory, new Uint8Array(2990).fill(1), "image/png", "world").descriptor
+  const first = memory.append(BlockDraft.output(instruction("load", load(`#${old.digest.slice(0, 12)}`)), { head: input, base: genesis, tag: genesis }, "model", [old]))
+  const firstResult = memory.append(BlockDraft.result(first, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: old }], { at: 0, lead: first }))
+  const second = memory.append(BlockDraft.output(instruction("load", load(`#${fresh.digest.slice(0, 12)}`)), { head: firstResult, base: genesis, tag: genesis }, "model", [fresh]))
+  const head = memory.append(BlockDraft.result(second, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: fresh }], { at: 0, lead: second }))
+
+  const bounded = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, imageFold: 4_100 }).compile({ head, base: input, tag: genesis })
+  const carried = bounded.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload"))
+  assert.equal(carried.length, 1)
+  assert.equal(carried[0]?.type === "payload" && carried[0].descriptor.equals(fresh), true)
+  const spoken = JSON.stringify(bounded.messages)
+  assert.match(spoken, /image folded from view · image\/png · 3000 bytes/)
+  assert.match(spoken, new RegExp(old.digest.slice(0, 12)))
+
+  const roomy = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, imageFold: 9_000 }).compile({ head, base: input, tag: genesis })
+  assert.equal(roomy.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload")).length, 2)
+  assert.doesNotMatch(JSON.stringify(roomy.messages), /image folded from view/)
+})

@@ -345,7 +345,23 @@ export class ComputerSessions {
       if (verdict !== "terminal") {
         await session.stop(this.#grace)
         if (verdict === "aborted") throw new DOMException("computer request aborted", "AbortError")
-        throw new Error(`computer timeout after ${timeout}ms`)
+        // The fault teaches at the point of failure: the bound is on
+        // foreground WAITING, and the lawful gesture for a command that
+        // outlives it already exists — the background session. The captured
+        // tail is evidence the process was alive, so the caller reasons
+        // from its output instead of retrying the same bound larger.
+        const tail = (chunks: readonly Uint8Array[]): string => {
+          const text = new TextDecoder().decode(Buffer.concat(chunks))
+          return text.length > 400 ? `…${text.slice(-400)}` : text
+        }
+        const out = tail(stdout)
+        const err = tail(stderr)
+        throw new Error(
+          `computer run stopped at its ${timeout}ms foreground bound and the process was terminated. `
+          + `A command that outlives the bound belongs in the background: re-run it with background true (bash) or spawn — `
+          + `it then keeps running as a named process and its output arrives as process words.`
+          + `${out === "" ? "" : `\nstdout tail: ${out}`}${err === "" ? "" : `\nstderr tail: ${err}`}`,
+        )
       }
       await driven
       if (failure !== undefined) throw failure
