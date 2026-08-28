@@ -13,6 +13,7 @@ import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine } from "../machine.ts"
 import { Bundle } from "../memory/bundle.ts"
+import type { Content } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog, REASONING_EFFORTS } from "../model/catalog.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
@@ -39,7 +40,7 @@ export class Composition {
   readonly semanticIndex: Readonly<{ url: string; directory: string; port?: number; embedUrl?: string }> | undefined
   readonly world: World
 
-  constructor(values: Readonly<Record<string, string | undefined>>) {
+  constructor(values: Readonly<Record<string, string | undefined>>, argument?: Content) {
     this.environment = new Environment(values)
     this.environment.load(join(ROOT, "..", ".env"))
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
@@ -153,9 +154,9 @@ export class Composition {
       const bundle = bundlePath === undefined || bundlePath === ""
         ? new Seed(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf })).bundle()
         : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
-      machine.start(bundle)
+      machine.start(bundle, argument)
     } else {
-      machine.start()
+      machine.start(undefined, argument)
     }
     this.world = new World(machine, {
       maxSteps: this.integer("BERRY_BUDGET", 256),

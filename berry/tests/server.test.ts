@@ -53,12 +53,12 @@ class LiveForkModel implements Model {
       this.#rootPasses += 1
       return Promise.resolve(this.#rootPasses === 1
         ? ScriptedModel.bundle(
-            { tool: "call", args: { system: "child.md", base: "head", input: "first branch" } },
-            { tool: "call", args: { system: "child.md", base: "head", input: "second branch" } },
+            { tool: "call", args: { system: "child.md", base: "head", argument: "first branch" } },
+            { tool: "call", args: { system: "child.md", base: "head", argument: "second branch" } },
           )
         : ScriptedModel.say("joined"))
     }
-    const rendered = JSON.stringify(context.messages)
+    const rendered = context.system.text
     const name = rendered.includes("first branch") ? "first" : rendered.includes("second branch") ? "second" : undefined
     assert.ok(name !== undefined)
     return new Promise((resolve) => {
@@ -307,7 +307,7 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
 
 test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {
   const memory = Memory.volatile()
-  const model = new ScriptedModel([ScriptedModel.call("call", { system: "#aaaaaaaaaaaa", base: "head", input: "work" })])
+  const model = new ScriptedModel([ScriptedModel.call("call", { system: "#aaaaaaaaaaaa", base: "head", argument: "work" })])
   const machine = new Machine({ machineId: "server-three", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
   await machine.run(1)

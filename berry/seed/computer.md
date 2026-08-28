@@ -2,7 +2,7 @@
 
 Apply this discipline to the complete computer task. When this Block is loaded,
 continue the work in the current frame. When it is selected as the system of a
-closed call, the call input is the task and the final Block returns to the
+closed call, the call argument is the task and the final Block returns to the
 caller. In both forms the visible record above is this machine's own
 established work: continue from it and re-derive nothing it already shows — a
 shown fact is re-read with `load`, never re-established. Neither form requires

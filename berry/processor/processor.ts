@@ -451,7 +451,7 @@ export class Processor {
         this.#operand(addresses, args["address"])
         break
       case "call":
-        exact(["system", "base", "input"])
+        exact(["system", "base", "argument"])
         this.#operand(addresses, args["system"])
         if (args["base"] !== "head" && args["base"] !== "base") this.#operand(addresses, args["base"])
         break

@@ -164,9 +164,9 @@ const pageOf = (
 const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
-test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its input is the child's first user message — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
+test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its argument is the child's system-framed entry value — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
-const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", input: "the task" } } }, tag: "g", base: "g" } }
+const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } }, tag: "g", base: "g" } }
   const childOut = { id: "c1", parents: ["call1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } }, tag: "g", base: "call1", frame: "call1" } }
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }], tag: "g" } }
   const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }], tag: "g" } }
@@ -184,7 +184,7 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
     ["card", "call1"],
     ["bubble", "call1"],
     ["bubble", "call1"],
-  ]) // the caller's words and its call card at the top; everything the child wrote — and the aside appended into its run — under the child's frame
+  ]) // the caller's words and call card at the top; the argument projection and everything the child wrote under the child's frame
   const card = feed[1]
   assert.ok(card?.kind === "card" && card.enter?.key === "call1" && card.enter.target === DECL && card.tone === "pending")
   const document = collapsedFeed(feed, "base", running.frames, running.busy)
@@ -193,7 +193,7 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
   assert.ok(handle?.kind === "chip" && handle.enter?.key === "call1" && handle.busy === true)
   assert.equal(handle.label, `call #${DECL.slice(7, 19)} · 4 records · current`)
   const child = collapsedFeed(feed, "call1", running.frames, running.busy)
-  assert.deepEqual(child.map((item) => item.kind), ["bubble", "bubble", "card", "bubble", "bubble"]) // the frame's own chat projection begins with the call input
+  assert.deepEqual(child.map((item) => item.kind), ["bubble", "bubble", "card", "bubble", "bubble"]) // the frame's projection begins with the call argument
   const argument = child[0]
   assert.ok(argument?.kind === "bubble" && argument.side === "user" && argument.seam === "argument")
   assert.deepEqual(argument.segments, [{ kind: "text", text: "the task" }])
@@ -225,7 +225,7 @@ test("a collapsed call projects its exact returned final block and renders a pre
     provenance: "model",
     body: {
       kind: "output",
-      completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", input: "take a screenshot" } } },
+      completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", argument: "take a screenshot" } } },
       tag: "g",
       base: "g",
     },
@@ -534,7 +534,7 @@ test("a recorded filename renders only through its exact typed payload edge", ()
   assert.deepEqual(plain.segments, [{ kind: "text", text: "Before ![YouTube](youtube.png) after" }])
 })
 
-test("fork slots keep distinct inputs and fold each recorded branch behind only its own handle", () => {
+test("fork slots keep distinct arguments and fold each recorded branch behind only its own handle", () => {
   const system = `sha256:${"c".repeat(64)}`
   const request: WireBlock = {
     id: "fork-request",
@@ -546,15 +546,15 @@ test("fork slots keep distinct inputs and fold each recorded branch behind only 
         stop: "halt",
         content: [],
         calls: [
-          { tool: "call", args: { system, base: "head", input: "first brief" } },
-          { tool: "call", args: { system, base: "head", input: "second brief" } },
+          { tool: "call", args: { system, base: "head", argument: "first brief" } },
+          { tool: "call", args: { system, base: "head", argument: "second brief" } },
         ],
       },
       tag: "g",
       base: "g",
     },
   }
-  const frame = (id: string, at: number, input: string): WireBlock => ({
+  const frame = (id: string, at: number, argument: string): WireBlock => ({
     id,
     parents: ["fork-request", system],
     provenance: "processor",
@@ -563,7 +563,7 @@ test("fork slots keep distinct inputs and fold each recorded branch behind only 
       completion: {
         stop: "halt",
         content: [{ kind: "json", value: { fork: { call: "fork-request", at } } }],
-        call: { tool: "call", args: { system, base: "head", input } },
+        call: { tool: "call", args: { system, base: "head", argument } },
       },
       tag: "g",
       base: "g",

@@ -150,7 +150,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
       properties: {
         system: { type: "string", description: "Exact visible Tree label, address or current register word of the child system; one leading # is accepted on a label." },
         base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
-        input: { ...CanonicalCodec.valueSchema, description: "The child's first user message: the complete concrete task, carrying its acceptance condition and every fact the child cannot otherwise see." },
+        argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition and every fact the child cannot otherwise see." },
       },
       required: ["system", "base"],
       additionalProperties: false,
@@ -199,10 +199,11 @@ export class ContextCompiler {
       throw new CompileFault("invalid_registers", "frame is not on the head lineage")
     }
 
-    const argument = this.#argument(registers, lineage.blocks)
+    const argument = this.#argument(registers)
     const tools = this.#tools(registers)
     let visible = visibleAfterBase
     if (registers.frame !== undefined) visible = visible.filter((block) => !block.address.equals(registers.frame as Address))
+    if (argument !== undefined) visible = visible.filter((block) => !block.address.equals(argument.owner))
 
     while (true) {
       const context = this.#render(registers, visible, argument, tools)
@@ -240,14 +241,17 @@ export class ContextCompiler {
       `tools ${addresses.addressOf(toolTable)}`,
     ].join(" · ")
     const namespaceTable = this.#namespaceText(namespace.entries, addresses)
-    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}` }
-    const messages: Message[] = []
-    if (argument !== undefined && !visible.some((block) => block.address.equals(argument.owner) && block.body.kind === "input")) {
-      const text = Array.isArray(argument.value)
-        ? this.#contentText(argument.value as Content, argumentBlock as Block, addresses)
-        : this.#json.stringify(this.#relocate(argument.value as Json, (argumentBlock as Block).parents, addresses))
-      messages.push({ address: argument.owner, role: "user", blocks: [{ type: "text", text: this.#zip(text, argument.owner, addresses) }] })
+    let argumentSection = ""
+    if (argument !== undefined && argumentBlock !== undefined) {
+      const argumentText = Array.isArray(argument.value)
+        ? this.#contentText(argument.value as Content, argumentBlock, addresses)
+        : typeof argument.value === "string"
+          ? this.#relocateText(argument.value, argumentBlock.parents, addresses)
+          : this.#json.stringify(this.#relocate(argument.value as Json, argumentBlock.parents, addresses))
+      argumentSection = `\n\n---\n\nargument ${addresses.addressOf(argument.owner)}\n${this.#zip(argumentText, argument.owner, addresses)}`
     }
+    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}${argumentSection}` }
+    const messages: Message[] = []
     for (const block of visible) messages.push(this.#message(block, addresses))
     this.#fold(messages, addresses)
 
@@ -334,10 +338,17 @@ export class ContextCompiler {
   }
 
   #role(tag: Address, name: "system" | "namespace" | "tools"): Address {
+    const address = this.#tagRole(tag, name)
+    if (address === undefined) throw new CompileFault("invalid_registers", `tag has no ${name}`)
+    return address
+  }
+
+  #tagRole(tag: Address, name: "system" | "namespace" | "tools" | "argument"): Address | undefined {
     const block = this.#block(tag, "tag")
     const part = block.content.find((held) => held.kind === "json" && this.#json.isRecord(held.value))
     const held = part?.kind === "json" && this.#json.isRecord(part.value) ? part.value[name] : undefined
-    if (typeof held !== "string") throw new CompileFault("invalid_registers", `tag has no ${name}`)
+    if (held === undefined) return undefined
+    if (typeof held !== "string") throw new CompileFault("invalid_registers", `tag ${name} is not an address`)
     let address: Address
     try {
       address = Address.parse(held)
@@ -348,16 +359,17 @@ export class ContextCompiler {
     return address
   }
 
-  #argument(registers: Registers, spine: readonly Block[]): Readonly<{ owner: Address; value: Json | Content }> | undefined {
+  #argument(registers: Registers): Readonly<{ owner: Address; value: Json | Content }> | undefined {
     if (registers.frame !== undefined) {
       const frame = this.#block(registers.frame, "frame")
       if (frame.body.kind !== "output") return undefined
       const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
-      if (call !== undefined && this.#json.isRecord(call.args) && call.args["input"] !== undefined) return { owner: frame.address, value: call.args["input"] as Json }
+      if (call !== undefined && this.#json.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, value: call.args["argument"] as Json }
       return undefined
     }
-    const input = spine.findLast((block) => block.body.kind === "input" && block.provenance === "world" && block.body.tag.equals(registers.tag))
-    return input?.body.kind === "input" ? { owner: input.address, value: input.body.content } : undefined
+    const argument = this.#tagRole(registers.tag, "argument")
+    if (argument === undefined) return undefined
+    return { owner: argument, value: this.#block(argument, "argument").content }
   }
 
   #message(block: Block, addresses: Resolver): Message {

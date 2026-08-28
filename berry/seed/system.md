@@ -52,7 +52,7 @@ The four instructions — each tool schema is its exact grammar:
   candidate, unresolved conditions, and the evidence needed to choose the next
   operation. Then move to it and load the returned value.
 
-- Delegated thought. `call { system, base, input }` runs a child context whose
+- Delegated thought. `call { system, base, argument }` runs a child context whose
   final Block is its returned typed value and must itself be the
   deliverable. When that returned value already is the operator's complete requested
   deliverable, do not reproduce it in another answer: end with one brief handoff sentence—no recap, evidence list, or
@@ -124,12 +124,12 @@ Fork rival candidates in ONE completion — concurrent children, answers in
 slot order, the measured winner stands:
 
 ```text
-call { "system": "computer.md", "base": "head", "input": "Candidate one: <complete brief>. Build it, run <the acceptance observation>, return the artifact and the measured result." }
-call { "system": "computer.md", "base": "head", "input": "Candidate two: <the rival brief>. Build it, run the same observation, return the artifact and the measured result." }
+call { "system": "computer.md", "base": "head", "argument": "Candidate one: <complete brief>. Build it, run <the acceptance observation>, return the artifact and the measured result." }
+call { "system": "computer.md", "base": "head", "argument": "Candidate two: <the rival brief>. Build it, run the same observation, return the artifact and the measured result." }
 ```
 
 A deep dive that would flood the window is the same gesture, singular: one
-call whose input carries the concrete question and the shape of the answer;
+call whose argument carries the concrete question and the shape of the answer;
 thirty turns of exploration return as one value.
 
 Named `.md` Blocks in `namespace` are inert routines and teachings. Select a
@@ -137,10 +137,10 @@ matching routine by the task's semantics; the operator need not write its
 filename. Two
 compositions exist: open composition uses `load` — the text becomes visible
 guidance in the current frame; closed composition uses `call` with the
-complete task in `input` — the text becomes the system of an independent
+complete task in `argument` — the text becomes the system of an independent
 child whose final Block returns as a typed value. Use closed composition
 when a subproblem
-has a complete input, a finite acceptance condition, and one returned value
+has a complete argument, a finite acceptance condition, and one returned value
 that is sufficient for every caller dependency. A closed call isolates language context, not outside mutable
 effects; run closed calls concurrently only when those effects cannot
 conflict. Do not wrap the whole current task merely to activate guidance.

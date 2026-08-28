@@ -31,8 +31,8 @@ export type FeedItem =
       context: string
       side: "user" | "assistant"
       segments: readonly BubbleSegment[]
-      /** A call's input is the user message at the child's entry seam.
-       * It is projected from the call record, not another memory record. */
+      /** A call's argument is projected at the child's entry seam. It is
+       * owned by the call record, never another memory record. */
       seam?: "argument"
       pending?: boolean
       warn?: string
@@ -344,14 +344,13 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           cards.set(card.id, card)
           out.push(card)
           // THE ENTRY SEAM: the closed call is both the caller's frame
-          // handle and the owner of the child's first user message. The
-          // model reads `input` as that message (§7), so every glass
-          // projection draws it through the same bubble grammar as any
-          // other user input — never as frame-header chrome.
+          // handle and the owner of the child's argument. The model reads
+          // `argument` in the system projection (§7); Glass draws that same
+          // value through the bubble grammar, never as another memory Block.
           if (held.tool === "call") {
-            const input = recordOf(held.args)?.["input"]
-            if (input !== undefined) {
-              const text = typeof input === "string" ? input : proseOfJson(input)
+            const argument = recordOf(held.args)?.["argument"]
+            if (argument !== undefined) {
+              const text = typeof argument === "string" ? argument : proseOfJson(argument)
               out.push({
                 kind: "bubble",
                 id: `${block.id}#${at}-argument`,
@@ -475,8 +474,8 @@ export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: re
     if (item.kind !== "card" || item.enter === undefined) return [item]
     const enter = item.enter
     const child = enter.key
-    // The entry argument is a message in the child's context, but its
-    // memory record is the call already represented by this handle.
+    // The entry argument is projected in the child's context, but its memory
+    // record is the call already represented by this handle.
     const count = feed.filter((held) => held.context === child && !(held.kind === "bubble" && held.seam === "argument")).length
     const row = frames.find((held) => held.frame === (enter.frame ?? child))
     const running = busy && (row?.state === "current" || (row === undefined && item.tone === "pending"))

@@ -53,7 +53,7 @@ export class Machine {
     if (this.#modelName === "") throw new Error("modelName must not be empty")
   }
 
-  start(bundle?: Bundle, input?: Content): Registers {
+  start(bundle?: Bundle, argument?: Content): Registers {
     let expectedNamespace: Address | undefined
     if (!this.#processor.started) {
       const namespace = bundle === undefined
@@ -66,17 +66,24 @@ export class Machine {
       const system = this.#systemOf(namespace) ?? origin
       const tools = this.#tools.definitions as unknown as Json
       const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
+      const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
       const tag = this.memory.append(BlockDraft.data([
-        { kind: "json", value: { system: system.value, namespace: namespace.value, tools: toolTable.value, model: this.#modelName } },
+        { kind: "json", value: {
+          system: system.value,
+          namespace: namespace.value,
+          tools: toolTable.value,
+          model: this.#modelName,
+          ...(argumentBlock === undefined ? {} : { argument: argumentBlock.value }),
+        } },
         { kind: "block", block: system },
         { kind: "block", block: namespace },
         { kind: "block", block: toolTable },
+        ...(argumentBlock === undefined ? [] : [{ kind: "block" as const, block: argumentBlock }]),
       ], "world", [origin]))
-      const head = input === undefined ? tag : this.memory.append(BlockDraft.input(input, tag, tag))
-      this.#processor.start(head)
+      this.#processor.start(tag)
     } else {
       if (bundle !== undefined) throw new Error("an existing machine restores from its committed root")
-      if (input !== undefined) throw new Error("restored start cannot carry new input")
+      if (argument !== undefined) throw new Error("restored start cannot carry a new argument")
       this.#processor.start(this.#processor.snapshot())
     }
     this.#verifySystem(this.#processor.registers.tag, expectedNamespace)
@@ -165,6 +172,18 @@ export class Machine {
     const systemAddress = role("system")
     const namespaceAddress = role("namespace")
     const toolAddress = role("tools")
+    const argumentValue = configured["argument"]
+    if (argumentValue !== undefined) {
+      if (typeof argumentValue !== "string") throw new Error("root argument is not an address")
+      let argumentAddress: Address
+      try {
+        argumentAddress = Address.parse(argumentValue)
+      } catch {
+        throw new Error("root argument is not an address")
+      }
+      if (!block?.parents.some((parent) => parent.equals(argumentAddress))) throw new Error("root argument is not a typed edge")
+      if (this.memory.get(argumentAddress)?.body.kind !== "data") throw new Error("root argument does not name data")
+    }
     if (!this.#textual(systemAddress)) throw new Error("root system does not name a textual value")
     if (expectedNamespace !== undefined && !namespaceAddress.equals(expectedNamespace)) throw new Error(`root system requires namespace ${namespaceAddress}, not ${expectedNamespace}`)
     const namespaceBlock = this.memory.get(namespaceAddress)

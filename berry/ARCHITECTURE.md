@@ -123,7 +123,7 @@ Registers = { head, base, tag, frame? }
 - `head` names the newest committed block
 - `base` is the context-window cursor on the primary-parent lineage of `head`
 - `tag` names the computation lineage and the block that links its system,
-  namespace, tool table, and model identity
+  namespace, tool table, model identity, and optional startup argument
 - `frame` names the closed call whose continuation is running
 - absent `frame` means the top level
 
@@ -164,6 +164,14 @@ and an absent `frame` resolves nothing. `call.base` retains its two control
 selectors: `"head"` opens the child at the committed call and `"base"` shares
 the caller aperture; those selectors are not address aliases.
 
+Every computation frame has its selected system and at most one invocation
+argument. Machine startup records the root argument as an immutable data Block
+named by the typed `tag.argument` edge; a child's argument is the value
+recorded as `call.argument`. The argument remains owned by that immutable data
+or call Block, enters the same finite Resolver, and renders exactly once in the
+system projection. It is never an `input` Block or a message. Operator inputs
+remain ordinary messages and have no part in argument derivation.
+
 An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `ChatWire` alone renders that field as the leading
 `[#local]` column required by a text model. A model completion contains words
@@ -176,10 +184,12 @@ its own thinking instead of reconstructing it every step.
 The system projection includes `tag`, `frame` when present, `base`, the
 namespace and tool-table addresses, and the namespace Tree's stable label
 bindings. The namespace projection states only each value's structural kind
-or declared media type and size. It never lists consumers such as an
+or declared media type and size. When present, the invocation argument follows
+the complete stable projection at the end, separated by one `---` line. The
+namespace projection never lists consumers such as an
 instruction or outside Tool: each consumer independently checks whether the
-resolved value inhabits its required domain. The projection therefore adds no
-role or authority and does not decide which system matches an operator's
+resolved value inhabits its required domain. The projection adds no
+capability. It does not decide which system matches an operator's
 meaning; that semantic selection remains the Model transition.
 The rendered bindings and resolvable bindings are the same table. It never
 repeats `head`: the newest visible Block already names
@@ -251,8 +261,8 @@ in the retained closure, so an operation that needs a lineage position uses
 this projection rather than imposing another address type.
 
 The window is bounded. Old visible Blocks may fall outside it, but remain
-reachable by a shown address. The latest top-level operator input is pinned
-as the argument across a cut. When a result expands a loaded block, that
+reachable by a shown address. The stable invocation argument is pinned in the
+system projection across a cut. When a result expands a loaded block, that
 block's direct typed references enter the same finite address table; visible
 words and usable capabilities therefore cannot disagree. Compilation is pure
 and executes nothing. When one Block's projection is zipped, the suffix names
@@ -267,8 +277,9 @@ system of a closed child and records its visible address as `call.system`.
 Choosing open or closed composition is root-system policy, never Processor
 instruction semantics; that policy may map an operator task to a semantically
 matching namespace routine without requiring the operator to repeat its
-filename. A closed composition is a lawful dependency boundary when its input
-is complete and its final value is sufficient for every caller dependency;
+filename. A closed composition is a lawful dependency boundary when its
+argument is complete and its final value is sufficient for every caller
+dependency;
 the child's intermediate trace is then not caller state. It isolates language
 context, never outside mutable effects. Loading does not grant system authority,
 and system authority is not required to use visible routine text in the open
@@ -700,8 +711,9 @@ On first start Machine may start without transferred state or from one graph
 closure. A naked start creates the empty Tree as its namespace. A transferred
 closure is admitted before its selected namespace root is resolved; `Bundle`
 is only that closure's deterministic byte representation. Machine commits a
-tag with typed edges named `system`, `namespace`, and `tools`; absent
-`system.md` resolves to one canonical empty data block.
+tag with typed edges named `system`, `namespace`, and `tools`, plus `argument`
+when startup receives one; absent `system.md` resolves to one canonical empty
+data block.
 That same empty data block is the tag's primary origin. Role values remain
 typed reference edges rather than accidentally selecting a Payload's Blob
 chunk as a computation predecessor.
@@ -718,8 +730,9 @@ the aperture collapses back to it. Tool lifecycle acknowledgements are
 withheld until that join stands and are abandoned together if the common
 cancellation lease is revoked.
 
-`tag` is extensional: equal system, namespace, tool table, and model produce
-the same address. The host installation has a separate nominal `machineId`,
+`tag` is extensional: equal system, namespace, tool table, model, and optional
+startup argument produce the same address. The host installation has a
+separate nominal `machineId`,
 minted by composition and persisted beside the root, never in Memory or a
 Processor register. Consequently two fresh installations may share a `tag`
 while retaining distinct stable `machineId` values; reopening one directory
@@ -727,11 +740,13 @@ retains its `machineId`.
 
 ## 12. World
 
-`World` is the sole outside door into a started Machine. Operator input is
-committed as the same `input` block that the model sees and the client
-renders. A newer operator word aborts the older in-flight generation; only
-the newest requested run may continue. The committed graph, not a parallel
-message queue, preserves all inputs.
+`World` is the sole outside door into a started Machine. Machine startup may
+commit the root invocation argument before the Machine becomes started; that
+argument is not input. Every operator input is committed as the same `input`
+block that the model sees as a message and the client renders. A newer operator
+word aborts the older in-flight generation; only the newest requested run may
+continue. The committed graph, not a parallel message queue, preserves all
+inputs.
 
 World projects Machine's nominal identity for transport and presentation. The
 identity does not enter Memory, the tag, Processor registers, or model context.

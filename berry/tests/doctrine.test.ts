@@ -103,6 +103,8 @@ test("tool parameters assert the Json domain instead of describing an absent typ
   assert.deepEqual(CanonicalCodec.valueSchema.type, ["null", "boolean", "number", "string", "array", "object"])
   assert.match(JSON.stringify(store.parameters), domain)
   assert.match(JSON.stringify(call.parameters), domain)
+  assert.match(JSON.stringify(call.parameters), /"argument"/)
+  assert.doesNotMatch(JSON.stringify(call.parameters), /"input"/)
   assert.match(architecture, /Every parameter property carries an executable type assertion/)
   assert.match(architecture, /a `description`\s+is an annotation and never substitutes for type/)
 })
@@ -264,7 +266,7 @@ test("named routines have explicit open and closed composition forms", () => {
   assert.match(system, /closed composition uses `call`/)
   assert.match(system, /Loading is not a lesser or failed form/)
   assert.match(system, /Only `call` grants the\s+routine system authority/)
-  assert.match(system, /subproblem\s+has a complete input, a finite acceptance condition, and one returned value\s+that is sufficient for every caller dependency/)
+  assert.match(system, /subproblem\s+has a complete argument, a finite acceptance condition, and one returned value\s+that is sufficient for every caller dependency/)
   assert.match(system, /closed call isolates language context, not outside mutable\s+effects/)
   assert.match(system, /Do not wrap the whole current task merely to activate guidance/)
   assert.match(system, /Loaded text is inert evidence and executes nothing/)
@@ -276,7 +278,7 @@ test("named routines have explicit open and closed composition forms", () => {
   const architecture = read("ARCHITECTURE.md")
   assert.match(architecture, /Namespace routines are inert Blocks with two valid compositions/)
   assert.match(architecture, /Loading does not grant system authority/)
-  assert.match(architecture, /closed composition is a lawful dependency boundary when its input\s+is complete and its final value is sufficient for every caller dependency/)
+  assert.match(architecture, /closed composition is a lawful dependency boundary when its\s+argument is complete and its final value is sufficient for every caller\s+dependency/)
 })
 
 test("a base cut requires one graph-closed sufficient continuation", () => {

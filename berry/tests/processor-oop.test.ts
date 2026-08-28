@@ -209,7 +209,7 @@ test("outside arguments keep values literal and expose only explicit address ref
 
 test("a namespace label is resolved once and the committed instruction keeps only its address", async () => {
   const { memory, childSystem, input } = boot()
-  const model = new TableModel(() => instruction("call", { system: "#child.md", base: "head", input: "work" }))
+  const model = new TableModel(() => instruction("call", { system: "#child.md", base: "head", argument: "work" }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
@@ -673,7 +673,7 @@ test("VIEW projects the root input and one model pass commits a terminal Block",
   assert.equal(output?.parents[0]?.equals(input), true)
 })
 
-test("a cut pins the latest operator input, never the first input of the lineage", () => {
+test("a cut never promotes or pins operator input as an invocation argument", () => {
   const { memory, genesis, input: first } = boot()
   const firstAnswer = memory.append(BlockDraft.output(halt("old answer"), { head: first, base: genesis, tag: genesis }))
   const current = memory.append(BlockDraft.input(text("actual task"), genesis, firstAnswer))
@@ -683,7 +683,8 @@ test("a cut pins the latest operator input, never the first input of the lineage
 
   const context = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS).compile({ head, base: cut, tag: genesis })
 
-  assert.match(JSON.stringify(context.messages), /actual task/)
+  assert.doesNotMatch(context.system.text, /actual task/)
+  assert.doesNotMatch(JSON.stringify(context.messages), /actual task/)
   assert.doesNotMatch(JSON.stringify(context.messages), /process noise/)
   assert.doesNotMatch(JSON.stringify(context.messages), /hello/)
 })
@@ -719,8 +720,9 @@ test("lineage projection returns the first Block whose closure admits an address
 })
 
 test("a graph-closed checkpoint restores its queue and artifact after a wordless cut", async () => {
-  const { memory, genesis } = boot()
-  const input = memory.append(BlockDraft.input(text("research task"), genesis, genesis))
+  const memory = Memory.volatile()
+  const namespace = NamespaceFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
+  const genesis = namespace.tag([], "model", text("research task"))
   let item: ReturnType<typeof memory.append> | undefined
   let queue: ReturnType<typeof memory.append> | undefined
   let artifact: ReturnType<typeof memory.append> | undefined
@@ -764,7 +766,8 @@ test("a graph-closed checkpoint restores its queue and artifact after a wordless
       return { stop: "halt", content: [], call: { tool: "set_base", args: { address: checkpointWord } } }
     }
     if (at === 5) {
-      assert.match(JSON.stringify(context.messages), /research task/)
+      assert.match(context.system.text, /---\n\nargument #[0-9a-f]+\nresearch task/)
+      assert.doesNotMatch(JSON.stringify(context.messages), /research task/)
       assert.ok(checkpoint)
       const checkpointWord = visibleWord(context, checkpoint)
       assert.ok(checkpointWord)
@@ -785,7 +788,7 @@ test("a graph-closed checkpoint restores its queue and artifact after a wordless
     assert.match(JSON.stringify(context.messages), /item-01 #[0-9a-f]+/)
     return halt("done")
   })
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: genesis })
 
   const result = await processor.run({ maxSteps: 8 })
 
@@ -806,7 +809,7 @@ test("CALL projects a visible value onto the caller lineage and restores the sam
     const base = [...context.addresses].find(([, address]) => address.equals(value))?.[0]
     assert.ok(system)
     assert.ok(base)
-    return instruction("call", { system, base, input: "child" })
+    return instruction("call", { system, base, argument: "child" })
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: landing })
 
@@ -825,7 +828,7 @@ test("restore preserves base and frame through an input appended inside a closed
     if (at === 0) {
       const system = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
       assert.ok(system)
-      return instruction("call", { system, base: "head", input: "child argument" })
+      return instruction("call", { system, base: "head", argument: "child argument" })
     }
     return halt(at === 1 ? "child value" : "root value")
   })
@@ -844,7 +847,8 @@ test("restore preserves base and frame through an input appended inside a closed
   assert.match(restored.context().system.text, /child doctrine/)
   assert.doesNotMatch(restored.context().system.text, /\bhead /)
   assert.match(restored.context().system.text, /tag #[0-9a-f]+ · frame #[0-9a-f]+ · base #[0-9a-f]+/)
-  assert.match(JSON.stringify(restored.context().messages), /child argument/)
+  assert.match(restored.context().system.text, /---\n\nargument #[0-9a-f]+\nchild argument$/)
+  assert.doesNotMatch(JSON.stringify(restored.context().messages), /child argument/)
   assert.match(JSON.stringify(restored.context().messages), /inside child/)
 
   const returned = await restored.step()

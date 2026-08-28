@@ -26,7 +26,7 @@ never memory: everything dropped from view stays one `load` away.
    processor projects it to the result through which it entered this lineage;
    it does not interpret the completion words and returns the checkpoint as a
    typed block value. After the move, `load` that returned value and derive the continuation from it. If the checkpoint omitted
-   a needed edge, recover through a retained record or the pinned input; never
+   a needed edge, recover through a retained record or the invocation argument; never
    reconstruct an address.
 4. A long trajectory is folded by a child instead: call this routine's exact
    visible label or address with `base: "base"` — the child sees your

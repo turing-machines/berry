@@ -4,6 +4,7 @@ import { ChatWire } from "../adapters/chat-wire.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { Machine } from "../machine.ts"
+import { Address } from "../memory/address.ts"
 import type { LogPort, ToolAnswerPort, ToolDefinition, ToolPort, ToolRequest } from "../processor/port.ts"
 import type { Completion, Content } from "../memory/block.ts"
 import { Block, BlockDraft } from "../memory/block.ts"
@@ -129,7 +130,7 @@ class NestedGateModel implements Model {
 
   complete(_context: Context, signal?: AbortSignal): Promise<Completion> {
     if (signal !== undefined) this.signals.push(signal)
-    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", input: `depth ${this.signals.length}` }))
+    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", argument: `depth ${this.signals.length}` }))
     this.#enter?.()
     return new Promise((resolve) => { this.#release = resolve })
   }
@@ -144,7 +145,7 @@ class NestedBundleModel implements Model {
 
   complete(_context: Context, signal?: AbortSignal): Promise<Completion> {
     if (signal !== undefined) this.signals.push(signal)
-    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", input: `depth ${this.signals.length}` }))
+    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", argument: `depth ${this.signals.length}` }))
     return Promise.resolve(ScriptedModel.bundle({ tool: "cooperative", args: {} }, { tool: "uncooperative", args: {} }))
   }
 }
@@ -161,7 +162,7 @@ class ParallelFramesModel implements Model {
 
   async complete(context: Context): Promise<Completion> {
     if (context.system.text.includes("child doctrine")) {
-      const rendered = JSON.stringify(context.messages)
+      const rendered = context.system.text
       const name = ["one", "two", "three"].find((held) => rendered.includes(held))
       assert.ok(name !== undefined)
       this.arrivals.push(name)
@@ -172,9 +173,9 @@ class ParallelFramesModel implements Model {
     this.#rootPasses += 1
     if (this.#rootPasses === 1) {
       return ScriptedModel.bundle(
-        { tool: "call", args: { system: "child.md", base: "head", input: "one" } },
-        { tool: "call", args: { system: "child.md", base: "head", input: "two" } },
-        { tool: "call", args: { system: "child.md", base: "head", input: "three" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "one" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "two" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "three" } },
       )
     }
     return ScriptedModel.say("joined")
@@ -192,8 +193,8 @@ class LoggedForkToolsModel implements Model {
     this.#rootPasses += 1
     if (this.#rootPasses === 1) {
       return Promise.resolve(ScriptedModel.bundle(
-        { tool: "call", args: { system: "child.md", base: "head", input: "one" } },
-        { tool: "call", args: { system: "child.md", base: "head", input: "two" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "one" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "two" } },
       ))
     }
     return Promise.resolve(ScriptedModel.say("joined"))
@@ -222,9 +223,9 @@ class ParallelFramesGate implements Model {
   complete(context: Context, signal?: AbortSignal): Promise<Completion> {
     if (!context.system.text.includes("child doctrine")) {
       return Promise.resolve(ScriptedModel.bundle(
-        { tool: "call", args: { system: "child.md", base: "head", input: "one" } },
-        { tool: "call", args: { system: "child.md", base: "head", input: "two" } },
-        { tool: "call", args: { system: "child.md", base: "head", input: "three" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "one" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "two" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "three" } },
       ))
     }
     if (signal !== undefined) this.signals.push(signal)
@@ -306,24 +307,33 @@ test("Machine lifecycle stops and restores the same Processor head", () => {
 test("tag is extensional while Machine identity is nominal", () => {
   const first = new Machine({ machineId: "installation-one", limits: MACHINE_LIMITS, memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   const second = new Machine({ machineId: "installation-two", limits: MACHINE_LIMITS, memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
+  const argued = new Machine({ machineId: "argued", limits: MACHINE_LIMITS, memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
+  const sameArgument = new Machine({ machineId: "same-argument", limits: MACHINE_LIMITS, memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
+  const otherArgument = new Machine({ machineId: "other-argument", limits: MACHINE_LIMITS, memory: Memory.volatile(), model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   first.start()
   second.start()
+  argued.start(undefined, [{ kind: "text", text: "task" }])
+  sameArgument.start(undefined, [{ kind: "text", text: "task" }])
+  otherArgument.start(undefined, [{ kind: "text", text: "other" }])
 
   assert.equal(first.registers.tag.value, second.registers.tag.value)
+  assert.equal(argued.registers.tag.value, sameArgument.registers.tag.value)
+  assert.notEqual(first.registers.tag.value, argued.registers.tag.value)
+  assert.notEqual(argued.registers.tag.value, otherArgument.registers.tag.value)
   assert.equal(first.machineId, "installation-one")
   assert.equal(second.machineId, "installation-two")
   assert.notEqual(new World(first, {}).identity, new World(second, {}).identity)
 })
 
-test("start installs one Bundle and records the first system and input in one lineage", async () => {
+test("start records its argument as tag data while World input remains a message", async () => {
   const memory = Memory.volatile()
   const model = new ScriptedModel([ScriptedModel.say("answer")])
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   const namespace = NamespaceFixture.create(Memory.volatile(), "first system")
   assert.equal(memory.contains(namespace.namespace), false)
   assert.equal(memory.contains(namespace.system), false)
-  const registers = machine.start(namespace.bundle())
-  const input = machine.input([{ kind: "text", text: "question" }])
+  const registers = machine.start(namespace.bundle(), [{ kind: "text", text: "root task" }])
+  const input = machine.input([{ kind: "text", text: "follow-up" }])
   assert.notEqual(registers.tag.value, namespace.system.value)
   assert.notEqual(registers.tag.value, namespace.namespace.value)
   assert.equal(memory.contains(namespace.namespace), true)
@@ -331,12 +341,21 @@ test("start installs one Bundle and records the first system and input in one li
   const tag = memory.get(registers.tag)
   const configuration = tag?.body.kind === "data" ? tag.body.content.find((part) => part.kind === "json") : undefined
   assert.ok(configuration?.kind === "json" && typeof configuration.value === "object" && configuration.value !== null && !Array.isArray(configuration.value))
-  assert.deepEqual(Object.keys(configuration.value).sort(), ["model", "namespace", "system", "tools"])
+  const configured = configuration.value as Readonly<Record<string, Json>>
+  assert.deepEqual(Object.keys(configured).sort(), ["argument", "model", "namespace", "system", "tools"])
+  const argument = configured["argument"]
+  assert.equal(typeof argument, "string")
+  const argumentBlock = typeof argument === "string" ? memory.get(Address.parse(argument)) : undefined
+  assert.equal(argumentBlock?.body.kind, "data")
+  assert.deepEqual(argumentBlock?.content, [{ kind: "text", text: "root task" }])
   assert.equal(memory.get(input)?.body.kind, "input")
   const result = await machine.run(1)
   assert.equal(result.halted, true)
   assert.equal(model.contexts[0]?.messages[0]?.role, "user")
+  assert.match(JSON.stringify(model.contexts[0]?.messages), /follow-up/)
+  assert.doesNotMatch(JSON.stringify(model.contexts[0]?.messages), /root task/)
   assert.match(model.contexts[0]?.system.text ?? "", /first system/)
+  assert.match(model.contexts[0]?.system.text ?? "", /namespace entries[\s\S]*\n\n---\n\nargument #[0-9a-f]+\nroot task$/)
   assert.match(model.contexts[0]?.system.text ?? "", /namespace #[0-9a-f]+/)
   assert.match(model.contexts[0]?.system.text ?? "", /system\.md #[0-9a-f]+/)
 })

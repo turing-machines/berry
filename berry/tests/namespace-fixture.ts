@@ -27,13 +27,15 @@ export class NamespaceFixture {
     return new NamespaceFixture(memory, namespace, entries["system.md"] as Address, entries)
   }
 
-  tag(tools: readonly ToolDefinition[] = [], model = "model"): Address {
+  tag(tools: readonly ToolDefinition[] = [], model = "model", argument?: Content): Address {
     const table = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools: tools as unknown as Json } }], "world"))
+    const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
     return this.memory.append(BlockDraft.data([
-      { kind: "json", value: { system: this.system.value, namespace: this.namespace.value, tools: table.value, model } },
+      { kind: "json", value: { system: this.system.value, namespace: this.namespace.value, tools: table.value, model, ...(argumentBlock === undefined ? {} : { argument: argumentBlock.value }) } },
       { kind: "block", block: this.system },
       { kind: "block", block: this.namespace },
       { kind: "block", block: table },
+      ...(argumentBlock === undefined ? [] : [{ kind: "block" as const, block: argumentBlock }]),
     ], "world"))
   }
 

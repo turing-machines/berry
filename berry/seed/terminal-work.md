@@ -3,7 +3,7 @@
 Apply this discipline when the work runs against an explicit external budget —
 a wall clock, a step or cost limit, a waiting operator. When this Block is
 loaded, apply it to the current work in the current frame. When it is
-selected as the system of a closed call, the call input is the complete task
+selected as the system of a closed call, the call argument is the complete task
 and the final Block returns to the caller. In both forms the visible record
 above is this machine's own established work: continue from it and re-derive
 nothing it already shows. It composes with `computer.md`, which owns
@@ -28,7 +28,7 @@ the device mechanics; this teaching owns the economy of the run.
    faster turns: under an external budget, cuts buy more of them.
 5. A deep dive is a closed call. An investigation that would flood the window
    — reverse-engineering a format, reading a long log, bisecting a failure —
-   is one `call` whose input names the concrete question and the shape of the
+   is one `call` whose argument names the concrete question and the shape of the
    answer; one returned value replaces the whole exploratory trace.
 6. Verify before stopping, then stop. Prove the deliverable with the same
    observation the acceptance names and read its output; never end on an

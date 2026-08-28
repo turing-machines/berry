@@ -3,7 +3,7 @@ Harbor agent adapter for Berry — the language machine as a Terminal-Bench agen
 
 The agent is INSTALLED in the task container (node via nvm, the repo at a
 pinned ref) and RUN once per task: the
-instruction is the machine's input, the machine runs to idle with the shell
+instruction is the machine's startup argument, the machine runs to idle with the shell
 Computer attached (BERRY_COMPUTER_UNSAFE=1 — the container is the sandbox).
 The task directory /app IS the machine workspace (BERRY_WORKSPACE=/app): one
 physical directory, nothing staged, nothing synchronized back, so the verifier
