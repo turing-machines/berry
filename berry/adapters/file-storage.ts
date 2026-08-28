@@ -5,6 +5,26 @@ import { Address } from "../memory/address.ts"
 import type { ByteStorage } from "../memory/memory.ts"
 import type { HeadPort } from "../processor/port.ts"
 
+/** The one durable-write law beside content-addressed memory: staged
+ * bytes, an atomic rename, and the directory entry fsynced. */
+const stagingPath = (directory: string): string => join(directory, `.staging-${process.pid}-${randomBytes(6).toString("hex")}`)
+
+const syncDirectory = (directory: string): void => {
+  const descriptor = openSync(directory, "r")
+  try {
+    fsyncSync(descriptor)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
+const replaceDurably = (directory: string, path: string, data: Uint8Array | string): void => {
+  const staging = stagingPath(directory)
+  writeFileSync(staging, data, { flush: true })
+  renameSync(staging, path)
+  syncDirectory(directory)
+}
+
 /** Durable physical bytes. Merkle laws remain owned by Memory. */
 export class FileStorage implements ByteStorage {
   readonly #directory: string
@@ -26,23 +46,11 @@ export class FileStorage implements ByteStorage {
   write(address: Address, bytes: Uint8Array): void {
     const path = this.#path(address)
     if (existsSync(path)) return
-    this.#replace(path, bytes)
+    replaceDurably(this.#directory, path, bytes)
   }
 
   #path(address: Address): string {
     return join(this.#directory, address.digest)
-  }
-
-  #replace(path: string, bytes: Uint8Array | string): void {
-    const staging = join(this.#directory, `.staging-${process.pid}-${randomBytes(6).toString("hex")}`)
-    writeFileSync(staging, bytes, { flush: true })
-    renameSync(staging, path)
-    const descriptor = openSync(this.#directory, "r")
-    try {
-      fsyncSync(descriptor)
-    } finally {
-      closeSync(descriptor)
-    }
   }
 }
 
@@ -66,10 +74,7 @@ export class FileRoot implements HeadPort {
   }
 
   write(address: Address): void {
-    const staging = join(this.#directory, `.head-${process.pid}-${randomBytes(6).toString("hex")}`)
-    writeFileSync(staging, `${address.value}\n`, { flush: true })
-    renameSync(staging, this.#path)
-    this.#syncDirectory()
+    replaceDurably(this.#directory, this.#path, `${address.value}\n`)
   }
 
   /** Nominal installation identity lives beside the mutable cursor, never
@@ -80,11 +85,11 @@ export class FileRoot implements HeadPort {
     if (!existsSync(path)) {
       const value = mint()
       if (value === "" || /[\r\n]/.test(value)) throw new Error("installation identity must be one non-empty line")
-      const staging = join(this.#directory, `.identity-${process.pid}-${randomBytes(6).toString("hex")}`)
+      const staging = stagingPath(this.#directory)
       writeFileSync(staging, `${value}\n`, { flush: true })
       try {
         linkSync(staging, path)
-        this.#syncDirectory()
+        syncDirectory(this.#directory)
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
       } finally {
@@ -94,14 +99,5 @@ export class FileRoot implements HeadPort {
     const value = readFileSync(path, "utf8").trim()
     if (value === "" || /[\r\n]/.test(value)) throw new Error("installation identity must be one non-empty line")
     return value
-  }
-
-  #syncDirectory(): void {
-    const descriptor = openSync(this.#directory, "r")
-    try {
-      fsyncSync(descriptor)
-    } finally {
-      closeSync(descriptor)
-    }
   }
 }

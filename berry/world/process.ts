@@ -187,6 +187,18 @@ class ProcessSession {
   }
 }
 
+/** The one reading of a program's immutable bytes: a Payload's whole
+ * bytes, or an all-text data block's encoded join — the same law at
+ * launch projection and at revival. */
+export const programBytes = (memory: Memory, address: Address): Uint8Array | undefined => {
+  const block = memory.get(address)
+  if (block?.body.kind === "bytes") return Payload.open(memory, address).bytes()
+  if (block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")) {
+    return new TextEncoder().encode(block.body.content.map((part) => part.kind === "text" ? part.text : "").join(""))
+  }
+  return undefined
+}
+
 /** The sole owner of live Computer processes and their ordered drains. */
 export class ComputerSessions {
   readonly #computer: Computer
@@ -699,12 +711,7 @@ export class ComputerSessions {
     if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
     const program = result.parents.find((parent) => parent.value === value["program"])
     if (program === undefined) return undefined
-    const block = this.#memory.get(program)
-    const bytes = block?.body.kind === "bytes"
-      ? Payload.open(this.#memory, program).bytes()
-      : block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")
-        ? new TextEncoder().encode(block.body.content.map((part) => part.kind === "text" ? part.text : "").join(""))
-        : undefined
+    const bytes = programBytes(this.#memory, program)
     return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify }
   }
 

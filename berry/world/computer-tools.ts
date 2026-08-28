@@ -9,6 +9,7 @@ import { FileGraph } from "./files.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
 import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionWait } from "./process.ts"
+import { programBytes } from "./process.ts"
 
 /** The two awaited-event arguments share one law across spawn, bash and
  * stdin: a known event class, a positive wall, and no wall without a class. */
@@ -82,15 +83,9 @@ class LaunchProjection {
     if (!CanonicalCodec.isRecord(args)) throw new Error("program arguments must be an object")
     const argv = args["args"] ?? []
     if (!Array.isArray(argv) || !argv.every((held) => typeof held === "string")) throw new Error("args must be an array of strings")
-    const block = this.#memory.get(address)
-    if (block?.body.kind === "bytes") {
-      return { kind: "program", program: address, bytes: Payload.open(this.#memory, address).bytes(), args: argv as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
-    }
-    if (block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")) {
-      const text = block.body.content.map((part) => part.kind === "text" ? part.text : "").join("")
-      return { kind: "program", program: address, bytes: new TextEncoder().encode(text), args: argv as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
-    }
-    throw new Error(`command ${command} does not address bytes or text`)
+    const bytes = programBytes(this.#memory, address)
+    if (bytes === undefined) throw new Error(`command ${command} does not address bytes or text`)
+    return { kind: "program", program: address, bytes, args: argv as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
   }
 
   #text(address: Address): string {
