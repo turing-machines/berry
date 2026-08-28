@@ -120,42 +120,28 @@ export const AuxDock = ({
           <Ionicons name="chevron-forward" size={16} color={color.inkSecondary} />
         </Pressable>
       </View>
-      <View style={styles.header}>
-        <View style={styles.titleBlock}>
-          <Text style={styles.title} numberOfLines={1}>
-            {content.kind === "sight" || content.kind === "frame"
-              ? content.label
-              : content.kind === "surface"
-                ? content.name
-                : content.kind === "view"
-                  ? content.title
-                  : entry === undefined
-                    ? "state"
-                    : entry.name}
-          </Text>
-          {content.kind === "view" ? (
+      {/* THE TAB IS THE NAME: the strip already captions this content, so
+          the pane never repeats it — the header survives only where it
+          states something the tab does not (the content's standing), and
+          a live view has no header at all: ViewFrame's own bar speaks. */}
+      {(() => {
+        const standing = content.kind === "sight"
+          ? "sight — what this context sees when it next runs"
+          : content.kind === "frame"
+            ? "frame — its stretch of the lineage"
+            : content.kind === "surface"
+              ? (face === undefined ? "surface — the record's present face" : `surface — ${metaLabel(face)}`)
+              : content.kind === "media" && entry !== undefined
+                ? metaLabel(entry)
+                : undefined
+        return standing === undefined ? null : (
+          <View style={styles.header}>
             <Text style={styles.meta} numberOfLines={1}>
-              {liveView === undefined ? "live view — the process ended" : "live view — direct input, off the record"}
+              {standing}
             </Text>
-          ) : content.kind === "sight" ? (
-            <Text style={styles.meta} numberOfLines={1}>
-              sight — what this context sees when it next runs
-            </Text>
-          ) : content.kind === "frame" ? (
-            <Text style={styles.meta} numberOfLines={1}>
-              frame — its stretch of the lineage
-            </Text>
-          ) : content.kind === "surface" ? (
-            <Text style={styles.meta} numberOfLines={1}>
-              {face === undefined ? "surface — the record's present face" : `surface — ${metaLabel(face)}`}
-            </Text>
-          ) : entry !== undefined ? (
-            <Text style={styles.meta} numberOfLines={1}>
-              {metaLabel(entry)}
-            </Text>
-          ) : null}
-        </View>
-      </View>
+          </View>
+        )
+      })()}
       {content.kind === "view" ? (
         liveView !== undefined ? (
           <ViewFrame url={liveView.url} title={content.title} />
@@ -259,12 +245,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderBottomWidth: 1,
     borderBottomColor: color.border,
   },
-  titleBlock: { flex: 1, gap: 1 },
-  title: { fontSize: 14, fontWeight: "600", color: color.ink },
   meta: { fontSize: 11, color: color.inkMuted },
   action: { padding: 6, borderRadius: 8 },
   // bounded like the viewer's body: the media's maxHeight needs a real
