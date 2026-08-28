@@ -9,10 +9,11 @@ export type AlarmOptions = Readonly<{
 }>
 
 /** The mortality organ (Atlas interrupt canon: the clock line is serviced at
- * the instruction boundary). Armed once with the task budget, it speaks two
- * monitor words: the half-time bearing and the convergence call near the end.
- * The processor stays timeless — each word reaches it as an ordinary input
- * with the world's stamp. */
+ * the instruction boundary). Armed once with the task budget, it speaks the
+ * monitor words of its schedule: the half-time bearing, the loop call at two
+ * thirds, and the convergence call near the end. The processor stays
+ * timeless — each word reaches it as an ordinary input with the world's
+ * stamp. */
 export class Alarm {
   readonly #budgetMs: number
   readonly #deliver: (content: Content) => void
@@ -30,14 +31,33 @@ export class Alarm {
     return Math.min(Math.max(60_000, budgetMs * 0.15), budgetMs / 2)
   }
 
+  /** The schedule: the half bearing; the loop call at two thirds, present
+   * only when it lands before the convergence call; the convergence call one
+   * margin before the wall. The final third belongs to the measure-refine
+   * loop on a standing candidate — the phase where a task is won. */
+  static schedule(budgetMs: number): readonly Readonly<{ at: number; call: "bearing" | "loop" | "convergence" }>[] {
+    const margin = Alarm.margin(budgetMs)
+    const loop = Math.round((budgetMs * 2) / 3)
+    const convergence = budgetMs - margin
+    return [
+      { at: budgetMs / 2, call: "bearing" },
+      ...(loop < convergence ? [{ at: loop, call: "loop" as const }] : []),
+      { at: convergence, call: "convergence" },
+    ]
+  }
+
   arm(): void {
     if (this.#armed) throw new Error("the alarm is already armed")
     this.#armed = true
-    const margin = Alarm.margin(this.#budgetMs)
-    this.#mark(this.#budgetMs / 2, (remainingS) =>
-      `Half of the wall-clock budget is spent: about ${remainingS}s remain. Keep the remaining plan sized to that.`)
-    this.#mark(this.#budgetMs - margin, (remainingS) =>
-      `About ${remainingS}s of wall-clock remain. Converge now: write the best available deliverables to their required paths before continuing any exploration. Continue in the current frame with targeted edits — do not open new calls.`)
+    const phrases: Record<"bearing" | "loop" | "convergence", (remainingS: number) => string> = {
+      bearing: (remainingS) =>
+        `Half of the wall-clock budget is spent: about ${remainingS}s remain. Keep the remaining plan sized to that.`,
+      loop: (remainingS) =>
+        `Two thirds of the wall-clock budget are spent: about ${remainingS}s remain, and they belong to the measure-refine loop. If no complete candidate stands at its required destination, materialize the smallest one now. Then loop on the standing candidate: run the acceptance observation, read its verdict, make the smallest causal change, run it again — many short cycles win this phase, and a cycle that skips the observation is a wasted cycle.`,
+      convergence: (remainingS) =>
+        `About ${remainingS}s of wall-clock remain. Converge now: write the best available deliverables to their required paths before continuing any exploration. Continue in the current frame with targeted edits — do not open new calls.`,
+    }
+    for (const mark of Alarm.schedule(this.#budgetMs)) this.#mark(mark.at, phrases[mark.call])
   }
 
   disarm(): void {

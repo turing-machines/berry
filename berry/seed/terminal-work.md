@@ -17,7 +17,12 @@ the device mechanics; this teaching owns the economy of the run.
    smallest complete version first and place it exactly where the request
    names it; refine it in place with targeted edits. At every moment the
    standing version is the one an external observation would find, so an
-   expiring budget bounds quality, never existence.
+   expiring budget bounds quality, never existence. By two thirds of the
+   budget the smallest complete candidate stands at its destination, and the
+   rest belongs to the measure-refine loop: run the acceptance observation,
+   read its verdict, make the smallest causal change, run it again — the
+   loop is where the task is won, and a late first draft has no cycles left
+   to be wrong in.
 3. Record a finding the moment it is confirmed. A decoded format, a working
    configuration, the cause of a failure — append it as an inert note when it
    is proven. Notes survive any window move; unrecorded words do not.

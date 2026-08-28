@@ -30,3 +30,11 @@ test("a disarmed alarm stays silent", async () => {
   await new Promise((resolve) => setTimeout(resolve, 300))
   assert.equal(words.length, 0)
 })
+
+test("the schedule adds the loop call at two thirds only when it lands before the convergence call", () => {
+  const wide = Alarm.schedule(900_000)
+  assert.deepEqual(wide.map((mark) => mark.call), ["bearing", "loop", "convergence"])
+  assert.deepEqual(wide.map((mark) => mark.at), [450_000, 600_000, 765_000])
+  const narrow = Alarm.schedule(300)
+  assert.deepEqual(narrow.map((mark) => mark.call), ["bearing", "convergence"])
+})
