@@ -6,7 +6,7 @@ import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Machine } from "../machine.ts"
 import type { LogPort } from "../processor/port.ts"
-import type { SessionNotice } from "./process.ts"
+import type { LiveView, SessionNotice } from "./process.ts"
 import { FileGraph } from "./files.ts"
 
 /** The face of the process-session subsystem that the door depends on. */
@@ -15,6 +15,8 @@ export type SessionsPort = Readonly<{
   restore(blocks: readonly Block[]): void
   heard(): void
   shutdown(): Promise<void>
+  /** the live registry's projection — capability addresses live here alone */
+  views(): readonly LiveView[]
 }>
 
 export type WorldOptions = Readonly<{
@@ -295,6 +297,13 @@ export class World {
 
   payload(descriptor: Address): Payload {
     return Payload.open(this.memory, descriptor)
+  }
+
+  /** The live views of running sessions — process authority projected,
+   * never memory: the record keeps declaration facts, the registry the
+   * addresses, and a dead process's view is already gone. */
+  views(): readonly LiveView[] {
+    return this.#sessions?.views() ?? []
   }
 
   upload(pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, mediaType: string, provenance: Provenance = "world"): Promise<Payload> {

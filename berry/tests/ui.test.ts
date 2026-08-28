@@ -137,6 +137,7 @@ test("the feed lifts the fence with its act identity, folds the landed answers, 
     frames: [{ state: "current" }],
     names: {},
     descriptors: [],
+    views: [],
   }
   const feed = buildFeed(page)
   const bubble = feed.find((held) => held.kind === "bubble" && held.side === "assistant")
@@ -179,6 +180,7 @@ test("the surface fold: the latest declaration per {context, name} decides the f
     frames: [{ state: "current" }],
     names: {},
     descriptors: [],
+    views: [],
   })
   const first = output("o1", FENCE(`{"surface":{"name":"dash","from":"${short(decl)}"}}`), [decl])
   const second = output("o2", FENCE(`{"surface":{"name":"dash","from":"${short(other)}"}}`), ["o1", other])
@@ -313,6 +315,7 @@ test("an unprovable surface declaration stays the code it is — the honest degr
     frames: [{ state: "current" }],
     names: {},
     descriptors: [],
+    views: [],
   }
   const feed = buildFeed(page)
   const bubble = feed.find((held) => held.kind === "bubble")

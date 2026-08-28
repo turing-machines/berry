@@ -202,6 +202,7 @@ const pageOf = (
   frames,
   names: {},
   descriptors,
+  views: [],
 })
 
 const DECL = `sha256:${"a".repeat(64)}`
@@ -962,6 +963,11 @@ test("the dock is tabs: opening appends or activates, closing a tab removes exac
   assert.equal(paged.tabs.length, gallery.tabs.length)
   const standing = paged.tabs[paged.active]
   assert.deepEqual(standing, { kind: "media", refs, index: 2 })
+  // a live-view tab persists as the process identity plus caption — the
+  // URL is never stored, it re-resolves from the live registry
+  const view = { kind: "view" as const, process: "process:abc:0", title: "terminal" }
+  assert.deepEqual(readUiState(writeUiState(openTab(state, view))).tabs.at(-1), view)
+  assert.deepEqual(readUiState(JSON.stringify({ v: 1, tabs: [{ kind: "view", process: "not-a-process", title: "x" }] })).tabs, [])
   // the tolerant reader: a foreign tab drops alone, active clamps, and
   // the pre-tab single-pane arrangement reads as one tab
   assert.deepEqual(readUiState(JSON.stringify({ v: 1, tabs: [a, { kind: "record", address: "x" }, b], active: 9 })).tabs, [a, b])

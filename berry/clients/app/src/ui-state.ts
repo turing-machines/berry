@@ -36,6 +36,11 @@ export type PaneJson =
    * face on every projection, a re-declaration swaps it in place, a
    * takedown states itself. */
   | Readonly<{ kind: "surface"; context: string; name: string }>
+  /** THE VIEW PANE: a live process view — the pane holds the PROCESS
+   * identity and a caption, never the address: the registry's page row
+   * re-resolves the URL every render, so a dead process's historical
+   * address never returns; the pane states the end instead. */
+  | Readonly<{ kind: "view"; process: string; title: string }>
 
 /** THE DOCK IS TABS: every content the eye opened stands as a tab in
  * opening order — opening content that already stands ACTIVATES its
@@ -98,6 +103,7 @@ const tabKey = (pane: PaneJson): string => {
   if (pane.kind === "sight") return `sight ${pane.process ?? ""}`
   if (pane.kind === "frame") return `frame ${pane.key}`
   if (pane.kind === "surface") return `surface ${pane.context} ${pane.name}`
+  if (pane.kind === "view") return `view ${pane.process}`
   return `media ${pane.refs.map((held) => held.block).join(" ")}`
 }
 const samePane = (a: PaneJson, b: PaneJson): boolean => tabKey(a) === tabKey(b)
@@ -163,6 +169,12 @@ const readPane = (raw: unknown): PaneJson | null => {
     const name = value["name"]
     if (typeof context !== "string" || context === "" || typeof name !== "string" || name === "") return null
     return { kind: "surface", context, name }
+  }
+  if (value["kind"] === "view") {
+    const process = value["process"]
+    const title = value["title"]
+    if (typeof process !== "string" || !process.startsWith("process:") || typeof title !== "string" || title === "") return null
+    return { kind: "view", process, title }
   }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((item) => {

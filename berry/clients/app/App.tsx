@@ -132,7 +132,13 @@ export default function App() {
   useEffect(() => {
     if (machine.page === undefined) return
     const line = machine.page.machineId
-    const now = new Map(surfaces.map((held) => [surfaceKey(held.context, held.name), `${held.output}#${held.slot}`] as const))
+    const now = new Map<string, string>([
+      ...surfaces.map((held) => [surfaceKey(held.context, held.name), `${held.output}#${held.slot}`] as const),
+      // a live view raises once per published address — `raise` is a
+      // request, not a command: the eye never fights a user who closed
+      // the tab until the process republishes a different address
+      ...machine.page.views.map((held) => [`view ${held.process}`, held.url] as const),
+    ])
     const prior = raised.current
     raised.current = { line, seen: now }
     if (prior === undefined || prior.line !== line) return
@@ -141,6 +147,10 @@ export default function App() {
       const key = surfaceKey(held.context, held.name)
       if (prior.seen.get(key) === now.get(key)) continue
       setUi((state) => openTab(state, { kind: "surface", context: held.context, name: held.name }))
+    }
+    for (const held of machine.page.views) {
+      if (!held.raise || prior.seen.get(`view ${held.process}`) === held.url) continue
+      setUi((state) => openTab(state, { kind: "view", process: held.process, title: held.title }))
     }
   }, [surfaces, machine.page])
 

@@ -1,0 +1,954 @@
+#!/usr/bin/env node
+// Shared terminal PROGRAM — one PTY, two operators, the tmux canon.
+// Spawn its address raw (spawn {command: "#<shared-terminal>", args: [...]});
+// ordinary seed content on the live-view road: this program serves its
+// own viewer (xterm.js) and declares {"view": {"url": ...}} on stdout —
+// the machine registers, never rasterizes (shared-terminal.md teaches).
+//
+// ONE PTY, TWO PROJECTIONS:
+//  - the human: raw bytes over WebSocket into xterm.js (full fidelity,
+//    binary frames, ttyd's wire protocol); input returns the same way
+//    and NEVER touches the record — the live-view law.
+//  - the model: writes through ITS stdin (the stdin tool — every
+//    keystroke a recorded act, the safety canon's approval trail by
+//    construction) and reads a CLEANED projection on stdout: ANSI
+//    stripped, lines coalesced, and full-screen applications
+//    (vim/top — the alternate screen) suppressed to one stated line
+//    instead of a stream of control garbage.
+//
+// Sharing semantics are tmux's: keystrokes from both operators
+// interleave into one PTY, nobody arbitrates bytes — arbitration is
+// who may write at all, and both operators lawfully may. "Agent is
+// typing" is signaled as viewer chrome, never as in-band bytes.
+// Geometry belongs to the viewer, latest wins; the model never drives
+// it. A late-joining viewer receives a bounded replay of recent raw
+// output (the VS Code pattern).
+//
+// PTY without native modules: a python3 pty.fork bridge (resize via a
+// dedicated fd-3 control pipe -> TIOCSWINSZ; the kernel signals the
+// foreground group itself). Fallback: util-linux `script -qefc` — a
+// real PTY through pipes, no resize.
+import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+
+const REPLAY_CAP = 256 * 1024
+const FLUSH_MS = 150
+const FLUSH_CAP = 4096
+// After the model types, its command's output must come back promptly
+// and whole; outside that window the terminal is the HUMAN's activity,
+// and a dripping command (ping, tail -f) must not summon the model
+// every second — a live line burned a pass per ping reply.
+const MODEL_ACTIVE_MS = 15_000
+const QUIET_FLUSH_MS = 2000
+const IDLE_FLUSH_MS = 60_000
+const IDLE_FLUSH_BYTES = 16 * 1024
+const BURST_HEAD = 5
+const BURST_TAIL = 2
+const AGENT_BADGE_MS = 2000
+
+// The python bridge: pty.fork, pump master<->stdio, resize lines on
+// fd 3 ("rows cols\n") applied with TIOCSWINSZ.
+const PY_BRIDGE = `
+import os,pty,select,sys,fcntl,termios,struct
+pid, master = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+def winsz(rows, cols):
+    try:
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+    except OSError:
+        pass
+winsz(24, 80)
+fds = [0, master, 3]
+buf3 = b''
+while True:
+    try:
+        ready, _, _ = select.select(fds, [], [])
+    except (InterruptedError, OSError):
+        continue
+    if master in ready:
+        try:
+            data = os.read(master, 65536)
+        except OSError:
+            data = b''
+        if not data:
+            break
+        os.write(1, data)
+    if 0 in ready:
+        try:
+            data = os.read(0, 65536)
+        except OSError:
+            data = b''
+        if not data:
+            fds.remove(0)
+        else:
+            os.write(master, data)
+    if 3 in ready:
+        try:
+            data = os.read(3, 4096)
+        except OSError:
+            data = b''
+        if not data:
+            fds.remove(3)
+        else:
+            buf3 += data
+            while b'\\n' in buf3:
+                line, buf3 = buf3.split(b'\\n', 1)
+                try:
+                    rows, cols = map(int, line.split())
+                    winsz(rows, cols)
+                except ValueError:
+                    pass
+os._exit(0)
+`
+
+// ANSI stripping — the ansi-regex canon (chalk). A sequence split
+// across reads is held back whole: the holdback point is the last
+// escape start whose sequence has not yet terminated, never a fixed
+// offset — a fixed hold once cut a long OSC title in half and leaked
+// the prompt text into the record twice.
+const ANSI_ST = '(?:\\u0007|\\u001B\\u005C|\\u009C)'
+const ANSI_BODY = `(?:\\u001B\\][^\\u0007\\u001B\\u009C]*${ANSI_ST})|[\\u001B\\u009B][[\\]()#;?]*(?:\\d{1,4}(?:[;:]\\d{0,4})*)?[\\dA-PR-TZcf-nq-uy=><~]`
+const ANSI_RE = new RegExp(ANSI_BODY, 'g')
+const ANSI_HEAD = new RegExp(`^(?:${ANSI_BODY})`)
+// An OSC start is complete ONLY at its terminator: the CSI pattern
+// happily swallows an unterminated OSC's prefix as a short false
+// match, which once let a title sequence leak minus its first letter.
+const OSC_HEAD = new RegExp(`^\\u001B\\][^\\u0007\\u001B\\u009C]*${ANSI_ST}`)
+const ALT_ENTER = /\x1b\[\?(?:1049|1047|47)h/
+const ALT_LEAVE = /\x1b\[\?(?:1049|1047|47)l/
+// A dangling escape start is held at most this long before it is
+// declared garbage and processed anyway (a stray lone ESC must not
+// hold the projection hostage).
+const DANGLE_CAP = 4096
+// A line rewritten forever without a newline (progress bars) flushes
+// once it grows past this, resolved.
+const LINE_CAP = 8192
+
+let options
+let bridge
+let resizeRoad
+let httpServer
+let closing = false
+const sockets = new Set()
+let replay = Buffer.alloc(0)
+let agentTimer
+let clean
+let grid
+let screenNoteTimer
+let viewerWss
+
+async function main() {
+  // Signals are claimed FIRST — before any await and before any line
+  // reaches stdout. On Linux a pipe write is SYNCHRONOUS: the parent
+  // can act on "ready" while this process still sits between the
+  // write syscall and its next statement, so a handler registered
+  // after the writes leaves a gap where SIGTERM hits the DEFAULT
+  // disposition and the tool dies without cleanup (caught live by the
+  // full witness suite). `on`, not `once`: a repeated signal re-enters
+  // the idempotent shutdown, never the default disposition.
+  process.on('SIGINT', () => void shutdown(0))
+  process.on('SIGTERM', () => void shutdown(0))
+  options = parseArgs(process.argv.slice(2))
+  const token = randomBytes(16).toString('hex')
+
+  bridge = await launchPty(options.shell)
+  bridge.child.once('exit', (code, signal) => {
+    if (!closing) {
+      process.stderr.write(`${JSON.stringify({ error: 'terminal shell exited', code, signal })}\n`)
+      void shutdown(code === 0 ? 0 : 1)
+    }
+  })
+
+  // --- the model's projection: cleaned lines on stdout, alternate
+  // screen suppressed to a stated fact, storms capped with a count.
+  clean = cleanProjector()
+  // --- the model's EYE on the full screen (the visibility law at the
+  // terminal scale): a headless VT emulator — the SAME engine the viewer runs
+  // (xterm) — executes every escape sequence over an in-memory grid,
+  // so a snapshot can state what is actually drawn. A live model
+  // twice typed ex-commands into vim's INSERT mode because it could
+  // not see "-- INSERT --" on the status line — keys alone were not
+  // the missing half. Absent the engine (a workspace outside the
+  // composition's node_modules walk), the terminal degrades to the
+  // stated-fact projection, never refuses.
+  grid = screenGrid()
+  // --- the viewer's WebSocket endpoint: the protocol is BOUGHT (the
+  // `ws` package) — an earlier rendering hand-rolled RFC 6455 here;
+  // only core stays dependency-free.
+  viewerWss = viewerServer()
+  bridge.child.stdout.on('data', (chunk) => {
+    // --- the human's projection: raw bytes to every viewer + replay.
+    replay = Buffer.concat([replay, chunk])
+    if (replay.byteLength > REPLAY_CAP) replay = replay.subarray(replay.byteLength - REPLAY_CAP)
+    for (const socket of sockets) wsSend(socket, Buffer.concat([Buffer.from('0'), chunk]), true)
+    const wasAlt = clean.inAlt()
+    clean.feed(chunk)
+    grid?.write(chunk)
+    // The app just took the screen: state what it drew once it
+    // settles — the first look, before any key is ever sent.
+    if (!wasAlt && clean.inAlt()) scheduleScreenNote()
+  })
+
+  // --- the model's road in: its stdin, every write a recorded act.
+  // A model write opens the fast-flush window: its command's answer
+  // must come back promptly and whole. The bytes pass through the KEY
+  // NOTATION decoder (vim's own canon, below): a model can spell
+  // <Esc> where it cannot emit \x1b — a live model drove nvim, tried
+  // three times to leave insert mode, physically failed to produce the
+  // escape byte, and mangled the user's buffer with bare newlines
+  // before surrendering.
+  const keyDecoder = keyNotationDecoder(() => grid?.applicationCursorKeys() ?? false)
+  process.stdin.on('data', (chunk) => {
+    const decoded = keyDecoder.feed(chunk.toString('utf8'))
+    if (decoded.bytes.length > 0) bridge.child.stdin.write(decoded.bytes)
+    // The visibility law at the terminal scale: while a full-screen app holds the
+    // PTY the model is blind — the projection STATES what its write
+    // decoded to, so "did my Esc arrive?" has an answer instead of a
+    // guess — and, once the app repaints, WHAT THE SCREEN NOW SHOWS.
+    clean.modelKeysDelivered(decoded.described)
+    scheduleScreenNote()
+    clean.markModelActive()
+    badgeAgent()
+  })
+  process.stdin.on('end', () => {
+    // A held '<Name' carry is text once no next write can finish it.
+    const rest = keyDecoder.flush()
+    if (rest.bytes.length > 0) {
+      bridge.child.stdin.write(rest.bytes)
+      clean.modelKeysDelivered(rest.described)
+    }
+  })
+  process.stdin.on('error', () => undefined)
+  // A record road whose reader died must not crash the terminal with
+  // a stack — EPIPE on stdout arrives async, past any try/catch.
+  process.stdout.on('error', () => undefined)
+
+  httpServer = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://terminal')
+    if (url.pathname !== `/${token}/` && url.pathname !== `/${token}`) {
+      response.writeHead(404, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: 'unknown path' }))
+      return
+    }
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    response.end(viewerPage())
+  })
+  httpServer.on('upgrade', (request, socket) => {
+    const url = new URL(request.url ?? '/', 'http://terminal')
+    if (url.pathname !== `/${token}/ws`) {
+      socket.destroy()
+      return
+    }
+    viewerWss.handleUpgrade(request, socket, Buffer.alloc(0), (client) => attachViewer(client))
+  })
+  await new Promise((resolveListen, reject) => {
+    httpServer.once('error', reject)
+    httpServer.listen(0, '127.0.0.1', () => resolveListen())
+  })
+  const { port } = httpServer.address()
+
+  process.stdout.write(`${JSON.stringify({ event: 'ready', scope: 'terminal', shell: options.shell, pty: bridge.kind, resize: bridge.kind === 'python' })}\n`)
+  // The live-view law: this program serves its own interface; the
+  // address is a capability the live registry alone will hold.
+  process.stdout.write(`${JSON.stringify({ view: { url: `http://127.0.0.1:${port}/${token}/`, title: options.title, raise: true } })}\n`)
+}
+
+// PTY road: python3 bridge first (full resize), `script` second (no
+// resize — stated); the failure teaches the performable repair.
+async function launchPty(shell) {
+  // The contract says --shell <command> — a COMMAND, not only a bare
+  // binary: `ssh user@host` and `docker exec -it app sh` are the whole
+  // point of a shared session. The python road execvp's argv directly,
+  // so a command line rides through sh -c (the `script` road already
+  // shells its -c string — the two roads must read one contract).
+  const argv = /\s/.test(shell.trim()) ? ['/bin/sh', '-c', shell] : [shell]
+  const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0
+  if (hasPython) {
+    const child = spawn('python3', ['-c', PY_BRIDGE, ...argv], { stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
+    await new Promise((resolveSpawn, reject) => {
+      child.once('spawn', resolveSpawn)
+      child.once('error', reject)
+    })
+    resizeRoad = (rows, cols) => {
+      const control = child.stdio[3]
+      if (control !== null && control.writable) control.write(`${rows} ${cols}\n`)
+    }
+    return { kind: 'python', child }
+  }
+  const hasScript = spawnSync('script', ['--version'], { stdio: 'ignore' }).status === 0
+  if (hasScript) {
+    const child = spawn('script', ['-qefc', shell, '/dev/null'], { stdio: ['pipe', 'pipe', 'inherit'] })
+    await new Promise((resolveSpawn, reject) => {
+      child.once('spawn', resolveSpawn)
+      child.once('error', reject)
+    })
+    resizeRoad = () => undefined
+    process.stderr.write(`${JSON.stringify({ warning: 'pty via util-linux script: viewer resize will not reach the shell (python3 gives the full road)' })}\n`)
+    return { kind: 'script', child }
+  }
+  throw new Error('no PTY road: neither python3 nor util-linux `script` found — install python3 and respawn')
+}
+
+// The cleaned projection for the record: what the model reads instead
+// of raw escape soup. Its laws, each bought with a live tape:
+//  - no escape sequence reaches the record, split reads included
+//    (holdback from the last dangling escape start);
+//  - backspace and carriage-return are RESOLVED like a terminal
+//    resolves them, not delivered as cursor art;
+//  - the alternate screen is a stated fact, not a stream;
+//  - the model's own commands answer fast and whole, but a dripping
+//    human-run command (ping, tail -f) must not summon the model per
+//    line — outside the model-active window output batches until a
+//    quiet gap, a size cap or a minute, and a batch that large is
+//    compressed to head + count + tail.
+// --- THE SCREEN GRID: the model's eye when the alternate screen
+// holds the PTY. The engine is BORROWED at the market's convergence
+// seam — @xterm/headless, the exact emulator the viewer itself runs —
+// never a hand-rolled VT subset whose fidelity bugs would teach lies.
+// Resolution walks up from the workspace into the composition's own
+// node_modules; a workspace without the package degrades to the
+// stated-fact projection (the terminal never refuses over its eye).
+// The eye reads what is DRAWN, attributes included: a live model
+// navigated mc BLIND — the selection bar is a background attribute,
+// the character-only snapshot could not show it, two healthy
+// terminals were killed and the model declared its own working
+// arrows broken. A run whose effective background (inverse video is
+// its own background) differs from the screen's dominant one wears
+// ⟦…⟧ marks, and a visible cursor is stated as [cursor row R col C]
+// — DECTCEM tracked in the raw stream, since the engine's public
+// face does not state visibility.
+const SCREEN_SETTLE_MS = 350
+const SCREEN_ROWS_CAP = 40
+// DECSET/DECRST with parameter 25 (DECTCEM): the cursor's one
+// visibility switch; a bounded tail carry survives a split sequence.
+const CURSOR_VIS_RE = /\x1b\[\?([0-9;]+)([hl])/g
+const SNIFF_TAIL_CHARS = 12
+/** A leave-then-reenter of the alternate screen inside this window is
+ * an app's startup flicker, never a close. */
+const ALT_FLICKER_MS = 400
+
+function screenGrid() {
+  let Terminal
+  try {
+    const req = createRequire(import.meta.url)
+    const loaded = req('@xterm/headless')
+    Terminal = loaded.Terminal ?? loaded.default?.Terminal
+  } catch {
+    return undefined
+  }
+  if (typeof Terminal !== 'function') return undefined
+  let term
+  try {
+    term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
+  } catch {
+    return undefined
+  }
+  // DECTCEM in the raw stream: hide/show is the app's own statement
+  // of whether "where the cursor stands" is a fact worth stating.
+  let cursorShown = true
+  let sniffTail = ''
+  const sniff = (text) => {
+    const joined = sniffTail + text
+    CURSOR_VIS_RE.lastIndex = 0
+    let match
+    while ((match = CURSOR_VIS_RE.exec(joined)) !== null) {
+      if (match[1].split(';').includes('25')) cursorShown = match[2] === 'h'
+    }
+    sniffTail = joined.slice(-SNIFF_TAIL_CHARS)
+  }
+  return {
+    write(chunk) {
+      try {
+        term.write(chunk)
+      } catch {}
+      sniff(typeof chunk === 'string' ? chunk : chunk.toString('utf8'))
+    },
+    resize(cols, rows) {
+      try {
+        term.resize(cols, rows)
+      } catch {}
+    },
+    /** DECCKM as the engine tracked it — the arrow dialect the app
+     * actually asked its terminal for. */
+    applicationCursorKeys() {
+      try {
+        return term.modes.applicationCursorKeysMode === true
+      } catch {
+        return false
+      }
+    },
+    snapshot() {
+      // Characters AND ground: a run drawn on a background other than
+      // the screen's dominant one — a selection bar, a highlight, a
+      // status stripe — wears ⟦…⟧ marks. Inverse video paints the fg
+      // as the cell's ground, so it counts as its own background;
+      // foreground color alone (syntax paint) never marks.
+      let lines
+      let cursor
+      try {
+        const buffer = term.buffer.active
+        const work = buffer.getNullCell()
+        const keyOf = (cell) =>
+          cell.isInverse()
+            ? cell.isFgDefault()
+              ? 'Id'
+              : `I${cell.isFgRGB() ? 'r' : 'p'}${cell.getFgColor()}`
+            : cell.isBgDefault()
+              ? 'd'
+              : `B${cell.isBgRGB() ? 'r' : 'p'}${cell.getBgColor()}`
+        const counts = new Map()
+        const rows = []
+        for (let y = 0; y < term.rows; y += 1) {
+          const line = buffer.getLine(y)
+          const cells = []
+          for (let x = 0; line !== undefined && x < line.length; x += 1) {
+            const cell = line.getCell(x, work)
+            if (cell === undefined || cell.getWidth() === 0) continue
+            const chars = cell.getChars()
+            const key = keyOf(cell)
+            cells.push({ chars: chars === '' ? ' ' : chars, key })
+            counts.set(key, (counts.get(key) ?? 0) + 1)
+          }
+          rows.push(cells)
+        }
+        let dominant = 'd'
+        let best = 0
+        for (const [key, count] of counts) {
+          if (count > best) {
+            best = count
+            dominant = key
+          }
+        }
+        lines = rows.map((cells) => {
+          let end = cells.length
+          while (end > 0 && cells[end - 1].chars === ' ' && cells[end - 1].key === dominant) end -= 1
+          let out = ''
+          let open = false
+          for (let x = 0; x < end; x += 1) {
+            const marked = cells[x].key !== dominant
+            if (marked !== open) {
+              out += marked ? '⟦' : '⟧'
+              open = marked
+            }
+            out += cells[x].chars
+          }
+          return open ? `${out}⟧` : out
+        })
+        cursor = cursorShown ? `[cursor row ${buffer.cursorY + 1} col ${buffer.cursorX + 1}]` : undefined
+      } catch {
+        return ''
+      }
+      while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+      if (lines.length === 0) return ''
+      if (lines.length > SCREEN_ROWS_CAP) lines = [...lines.slice(0, SCREEN_ROWS_CAP), `[…${lines.length - SCREEN_ROWS_CAP} more rows]`]
+      if (cursor !== undefined) lines.push(cursor)
+      return lines.join('\n')
+    },
+  }
+}
+
+/** One settled look per burst: the app repaints after keys land, so
+ * the snapshot waits a beat and coalesces — never a frame per write. */
+function scheduleScreenNote() {
+  if (grid === undefined) return
+  clearTimeout(screenNoteTimer)
+  screenNoteTimer = setTimeout(() => {
+    const shot = grid.snapshot()
+    if (shot !== '') clean?.screenNote(shot)
+  }, SCREEN_SETTLE_MS)
+  screenNoteTimer.unref?.()
+}
+
+// --- KEY NOTATION (the model's road only): vim's own canon, because
+// vim notation IS the model's prior — a stochastic emitter reliably
+// writes "<Esc>" and reliably fails to write \x1b (witnessed live:
+// three empty writes where escapes were meant, a user's buffer
+// mangled). The reader is TOTAL: a known <Name> decodes, <C-x>
+// decodes, <lt> spells a literal '<', and any unknown <...> — or a
+// dangling '<' past the name budget — passes through as the text it
+// is, so typing "<html>" into an editor survives. The user's own
+// keystrokes ride the WebSocket and never pass here — their bytes
+// are already keys.
+const KEY_BYTES = {
+  esc: '\x1b', cr: '\r', enter: '\r', return: '\r', nl: '\n', tab: '\t',
+  bs: '\x7f', del: '\x1b[3~', space: ' ',
+  up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D',
+  home: '\x1b[H', end: '\x1b[F', pageup: '\x1b[5~', pagedown: '\x1b[6~',
+  // F-keys — the whole keyboard of an mc/htop-class TUI (F3 view,
+  // F10 quit): a live model spelled a bare "F3" and typed two letters.
+  f1: '\x1bOP', f2: '\x1bOQ', f3: '\x1bOR', f4: '\x1bOS',
+  f5: '\x1b[15~', f6: '\x1b[17~', f7: '\x1b[18~', f8: '\x1b[19~',
+  f9: '\x1b[20~', f10: '\x1b[21~', f11: '\x1b[23~', f12: '\x1b[24~',
+  lt: '<',
+}
+/** DECCKM: a full-screen app that sets application cursor keys mode
+ * expects \x1bO-prefixed arrows — a real terminal switches with the
+ * mode, and so does this decoder (the grid engine tracks the mode). A
+ * CSI arrow into S-Lang's strict keymap once read as ESC+[+A and the
+ * cursor never moved while ESC poked the menu bar. */
+const KEY_BYTES_APP_CURSOR = { up: '\x1bOA', down: '\x1bOB', right: '\x1bOC', left: '\x1bOD', home: '\x1bOH', end: '\x1bOF' }
+const KEY_LABELS = {
+  '\x1b[A': '<Up>', '\x1b[B': '<Down>', '\x1b[C': '<Right>', '\x1b[D': '<Left>',
+  '\x1bOA': '<Up>', '\x1bOB': '<Down>', '\x1bOC': '<Right>', '\x1bOD': '<Left>',
+  '\x1b[H': '<Home>', '\x1b[F': '<End>', '\x1bOH': '<Home>', '\x1bOF': '<End>',
+  '\x1b[5~': '<PageUp>', '\x1b[6~': '<PageDown>', '\x1b[3~': '<Del>',
+  '\x1bOP': '<F1>', '\x1bOQ': '<F2>', '\x1bOR': '<F3>', '\x1bOS': '<F4>',
+  '\x1b[15~': '<F5>', '\x1b[17~': '<F6>', '\x1b[18~': '<F7>', '\x1b[19~': '<F8>',
+  '\x1b[20~': '<F9>', '\x1b[21~': '<F10>', '\x1b[23~': '<F11>', '\x1b[24~': '<F12>',
+}
+const KEY_NAME_CAP = 12
+const KEY_DESCRIBE_CAP = 160
+
+function keyNotationDecoder(appCursorMode = () => false) {
+  let carry = ''
+  const decodeToken = (name) => {
+    const low = name.toLowerCase()
+    if (Object.hasOwn(KEY_BYTES, low)) {
+      // Mode-aware, like a real keyboard: the grid engine says which
+      // dialect the app asked for.
+      if (Object.hasOwn(KEY_BYTES_APP_CURSOR, low) && appCursorMode()) return KEY_BYTES_APP_CURSOR[low]
+      return KEY_BYTES[low]
+    }
+    const ctrl = /^c-([a-z])$/.exec(low)
+    if (ctrl !== null) return String.fromCharCode(ctrl[1].charCodeAt(0) - 96)
+    return undefined
+  }
+  return {
+    feed(text) {
+      let input = carry + text
+      carry = ''
+      let bytes = ''
+      let at = 0
+      for (;;) {
+        const open = input.indexOf('<', at)
+        if (open < 0) {
+          bytes += input.slice(at)
+          break
+        }
+        bytes += input.slice(at, open)
+        const close = input.indexOf('>', open + 1)
+        if (close < 0) {
+          const rest = input.slice(open)
+          // Totality with a budget: only a PLAUSIBLE token prefix is
+          // held for the next write — '<Es', '<C-'. Anything else
+          // ('< file' of a shell redirect, '<<EOF' of a heredoc) is
+          // the text it is, at once: a broader carry once threatened
+          // to eat the tail of every redirecting command.
+          if (rest.length <= KEY_NAME_CAP + 1 && /^<[A-Za-z](?:[A-Za-z0-9]|-)*$/.test(rest)) carry = rest
+          else bytes += rest
+          break
+        }
+        const name = input.slice(open + 1, close)
+        const decoded = name.length <= KEY_NAME_CAP ? decodeToken(name) : undefined
+        if (decoded === undefined) {
+          bytes += input.slice(open, close + 1) // unknown stays the text it is
+        } else {
+          bytes += decoded
+        }
+        at = close + 1
+      }
+      return { bytes, described: describeKeys(bytes) }
+    },
+    flush() {
+      const rest = carry
+      carry = ''
+      return { bytes: rest, described: describeKeys(rest) }
+    },
+  }
+}
+
+// Bytes back into words — the delivery statement's one renderer:
+// known sequences wear their names, control bytes wear <C-x>/<Esc>,
+// printable text rides verbatim, the whole capped.
+function describeKeys(bytes) {
+  let out = ''
+  let at = 0
+  while (at < bytes.length && out.length < KEY_DESCRIBE_CAP) {
+    let matched = ''
+    for (const sequence of Object.keys(KEY_LABELS)) {
+      if (bytes.startsWith(sequence, at) && sequence.length > matched.length) matched = sequence
+    }
+    if (matched !== '') {
+      out += KEY_LABELS[matched]
+      at += matched.length
+      continue
+    }
+    const ch = bytes[at]
+    if (ch === '\x1b') out += '<Esc>'
+    else if (ch === '\r') out += '<CR>'
+    else if (ch === '\n') out += '<NL>'
+    else if (ch === '\t') out += '<Tab>'
+    else if (ch === '\x7f') out += '<BS>'
+    else if (ch < ' ') out += `<C-${String.fromCharCode(ch.charCodeAt(0) + 96)}>`
+    else out += ch
+    at += 1
+  }
+  if (at < bytes.length) out += `…[+${bytes.length - at} bytes]`
+  return out
+}
+
+function cleanProjector() {
+  let tail = ''
+  let lineBuf = ''
+  let pending = []
+  let pendingBytes = 0
+  let alt = false
+  let closeNoteTimer
+  let lastShot
+  let dropped = 0
+  let modelActiveUntil = 0
+  let lastAppend = 0
+  let batchStart = 0
+  const note = (text) => {
+    if (pending.length === 0) batchStart = Date.now()
+    pending.push(text)
+    pendingBytes += text.length
+    lastAppend = Date.now()
+  }
+  const flush = (compress) => {
+    if (pending.length === 0) return
+    let lines = pending
+    pending = []
+    pendingBytes = 0
+    if (compress && lines.length > BURST_HEAD + BURST_TAIL + 1) {
+      const omitted = lines.length - BURST_HEAD - BURST_TAIL
+      lines = [...lines.slice(0, BURST_HEAD), `[…${omitted} lines omitted — the view shows everything live]`, ...lines.slice(-BURST_TAIL)]
+    }
+    let out = lines.join('\n')
+    if (out.length > FLUSH_CAP) {
+      const omitted = out.length - FLUSH_CAP
+      out = `${out.slice(0, FLUSH_CAP)}\n[…${omitted} chars omitted]`
+    }
+    process.stdout.write(`${out}\n`)
+  }
+  const tick = () => {
+    if (pending.length === 0) return
+    const now = Date.now()
+    if (now < modelActiveUntil) {
+      flush(false)
+      return
+    }
+    if (now - lastAppend >= QUIET_FLUSH_MS || pendingBytes >= IDLE_FLUSH_BYTES || now - batchStart >= IDLE_FLUSH_MS) flush(true)
+  }
+  setInterval(tick, FLUSH_MS).unref()
+  // One finished line, rendered the way a terminal would show it:
+  // \r returns the cursor to column 0, \b steps it back one, writes
+  // overwrite — so "ab\bc" reads "ac", never cursor art.
+  const resolveLine = (line) => {
+    if (!line.includes('\r') && !line.includes('\b')) return line
+    const cells = []
+    let col = 0
+    for (const ch of line) {
+      if (ch === '\r') col = 0
+      else if (ch === '\b') col = col > 0 ? col - 1 : 0
+      else {
+        cells[col] = ch
+        col += 1
+      }
+    }
+    return cells.join('')
+  }
+  const pushLine = (line) => {
+    if (dropped > 0) {
+      note(`[…${dropped} lines omitted under load]`)
+      dropped = 0
+    }
+    if (pending.length > 200) dropped += 1
+    // After resolution, no control char but tab belongs in a record
+    // line — a stray BEL or a dangling sequence's leftovers drop.
+    else note(resolveLine(line).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ''))
+  }
+  const emitText = (text) => {
+    lineBuf += text.replace(ANSI_RE, '')
+    let newline
+    while ((newline = lineBuf.indexOf('\n')) >= 0) {
+      pushLine(lineBuf.slice(0, newline))
+      lineBuf = lineBuf.slice(newline + 1)
+    }
+    if (lineBuf.length > LINE_CAP) {
+      pushLine(lineBuf)
+      lineBuf = ''
+    }
+  }
+  // The safe boundary: everything before the last escape start whose
+  // sequence has not terminated yet. Cutting anywhere else feeds the
+  // strip half a sequence — the half leaks into the record as text.
+  const safeCut = () => {
+    const start = Math.max(tail.lastIndexOf('\x1b'), tail.lastIndexOf('\x9b'))
+    if (start < 0) return tail.length
+    const rest = tail.slice(start)
+    const complete = rest.startsWith('\x1b]') ? OSC_HEAD.test(rest) : ANSI_HEAD.test(rest)
+    if (complete) return tail.length
+    if (rest.length > DANGLE_CAP) return tail.length
+    return start
+  }
+  return {
+    feed(chunk) {
+      tail += chunk.toString('utf8')
+      // Positional scan: enter and leave may arrive in ONE read — the
+      // remainder after a boundary is processed, never discarded (a
+      // dropped leave sequence once stuck this gate shut for good).
+      for (;;) {
+        if (!alt) {
+          const entered = ALT_ENTER.exec(tail)
+          if (entered !== null) {
+            emitText(tail.slice(0, entered.index))
+            lineBuf = ''
+            tail = tail.slice(entered.index + entered[0].length)
+            alt = true
+            // FLICKER: an app that leaves and re-enters the alternate
+            // screen within a breath (mc's startup subshell dance) has
+            // not closed — the held close note dissolves and no fresh
+            // enter note rides: a live model read the mid-flicker
+            // "[closed]" and reported a running app dead to its user.
+            if (closeNoteTimer !== undefined) {
+              clearTimeout(closeNoteTimer)
+              closeNoteTimer = undefined
+              continue
+            }
+            // The entry note teaches the mode's input law AT THE POINT
+            // OF USE: the line-frame doctrine (a command runs when its
+            // newline arrives) is a LINE-mode law, and a model that
+            // carried it into the alternate screen "closed its frame"
+            // with an empty line:true — one extra Enter into the app,
+            // twice, un-doing its own navigation on a live tape.
+            lastShot = undefined
+            note('[interactive full-screen application on screen — its output shows live in the view, not here; keys act as they arrive: no line:true frames, <CR>/<NL> IS the Enter key]')
+            continue
+          }
+          const cut = safeCut()
+          emitText(tail.slice(0, cut))
+          tail = tail.slice(cut)
+          return
+        }
+        const left = ALT_LEAVE.exec(tail)
+        if (left === null) {
+          tail = tail.slice(-16)
+          return
+        }
+        tail = tail.slice(left.index + left[0].length)
+        alt = false
+        // The close NOTE debounces (state flips at once — parsing
+        // correctness is not the note's business): if the app
+        // re-enters within the window it was a flicker, not an end.
+        clearTimeout(closeNoteTimer)
+        closeNoteTimer = setTimeout(() => {
+          closeNoteTimer = undefined
+          lastShot = undefined
+          note('[interactive application closed]')
+        }, ALT_FLICKER_MS)
+        closeNoteTimer.unref?.()
+      }
+    },
+    markModelActive() {
+      modelActiveUntil = Date.now() + MODEL_ACTIVE_MS
+    },
+    // The visibility law at the terminal scale: while the alternate screen holds
+    // the PTY the model's projection is one stated line — its own
+    // writes would land BLIND. The delivery is stated instead: what
+    // the bytes decoded to, at the moment they entered the PTY (a
+    // live model could not tell whether its Esc ever arrived and
+    // kept guessing into the user's buffer). Outside the alternate
+    // screen the shell's own echo is the evidence, so no note rides.
+    modelKeysDelivered(description) {
+      if (!alt || description === '') return
+      note(`[agent keys → full-screen app: ${description}]`)
+    },
+    /** The one gate every screen look passes: only the alternate
+     * screen earns a snapshot — in line mode the shell's own echo is
+     * the evidence and a grid note would be a second voice. */
+    inAlt() {
+      return alt
+    },
+    screenNote(shot) {
+      if (!alt) return
+      // A repaint identical to the last look is a FACT, not a frame:
+      // re-delivering the verbatim duplicate once read as a glitch
+      // ("stuck? stale?") and taught a false "my keys never arrive" —
+      // the statement says: delivered, nothing visibly new.
+      if (shot === lastShot) {
+        note('[screen unchanged]')
+        return
+      }
+      lastShot = shot
+      note(`[screen]\n${shot}\n[/screen]`)
+    },
+    drain() {
+      if (lineBuf !== '') {
+        pushLine(lineBuf)
+        lineBuf = ''
+      }
+      flush(false)
+    },
+  }
+}
+
+function badgeAgent() {
+  for (const socket of sockets) wsSend(socket, Buffer.from('a1'), false)
+  clearTimeout(agentTimer)
+  agentTimer = setTimeout(() => {
+    for (const socket of sockets) wsSend(socket, Buffer.from('a0'), false)
+  }, AGENT_BADGE_MS)
+  agentTimer.unref?.()
+}
+
+// --- minimal WebSocket server: handshake done above; frames here.
+function attachViewer(socket) {
+  sockets.add(socket)
+  socket.on('error', () => undefined)
+  socket.once('close', () => sockets.delete(socket))
+  // Late join: bounded replay of recent raw output, then live.
+  if (replay.byteLength > 0) wsSend(socket, Buffer.concat([Buffer.from('0'), replay]), true)
+  socket.on('message', (payload) => {
+    const bytes = Buffer.isBuffer(payload) ? payload : Array.isArray(payload) ? Buffer.concat(payload) : Buffer.from(payload)
+    if (bytes.length > 0) receive(bytes)
+  })
+}
+
+// ttyd's wire: '0'+bytes = input, '1'+JSON = resize.
+function receive(payload) {
+  if (payload.length === 0) return
+  const kind = payload[0]
+  const body = payload.subarray(1)
+  if (kind === 0x30) {
+    bridge.child.stdin.write(body)
+    return
+  }
+  if (kind === 0x31) {
+    try {
+      const { columns, rows } = JSON.parse(body.toString('utf8'))
+      if (Number.isSafeInteger(columns) && Number.isSafeInteger(rows) && columns > 0 && rows > 0 && columns <= 500 && rows <= 200) {
+        resizeRoad(rows, columns)
+        grid?.resize(columns, rows) // the eye follows the one owned geometry
+      }
+    } catch {}
+  }
+}
+
+function wsSend(socket, payload, binary) {
+  if (socket.readyState !== socket.OPEN) return
+  // Latest-wins under backpressure: a stalled viewer skips frames.
+  if (socket.bufferedAmount > 1024 * 1024) return
+  try {
+    socket.send(payload, { binary })
+  } catch {}
+}
+
+/** The viewer's WebSocket server — the `ws` package resolved up from
+ * the workspace into the composition's node_modules (the same walk the
+ * screen grid takes). Absent, the tool refuses AT STARTUP teaching
+ * the hint: a terminal whose viewer cannot open is not a terminal. */
+function viewerServer() {
+  let WebSocketServer
+  try {
+    const req = createRequire(import.meta.url)
+    const loaded = req('ws')
+    WebSocketServer = loaded.WebSocketServer ?? loaded.Server
+  } catch {
+    fail('the `ws` package is unreachable from the workspace — the viewer wire needs it; run npm install at the composition root so node_modules stands on the walk-up path')
+  }
+  return new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 })
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+}
+
+function viewerPage() {
+  return `<!doctype html>
+<meta charset="utf-8">
+<title>${escapeHtml(options.title)}</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.min.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #101014; }
+  #term { height: 100%; }
+  #badge { position: fixed; top: 8px; right: 8px; padding: 4px 10px; border-radius: 4px; font: 12px system-ui, sans-serif; color: #fff; background: rgba(40, 40, 48, 0.85); display: none; z-index: 10; }
+</style>
+<div id="term"></div>
+<div id="badge"></div>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.min.js"></script>
+<script>
+  'use strict'
+  const badge = document.getElementById('badge')
+  const show = (text) => { badge.textContent = text; badge.style.display = text === '' ? 'none' : 'block' }
+  const term = new Terminal({ scrollback: 5000, fontSize: 13, theme: { background: '#101014' } })
+  const fit = new FitAddon.FitAddon()
+  term.loadAddon(fit)
+  term.open(document.getElementById('term'))
+  fit.fit()
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + location.pathname.replace(/\\/?$/, '/ws'))
+  ws.binaryType = 'arraybuffer'
+  const sendResize = () => ws.readyState === 1 && ws.send('1' + JSON.stringify({ columns: term.cols, rows: term.rows }))
+  ws.onopen = () => { sendResize(); term.focus() }
+  ws.onclose = () => show('ended')
+  ws.onerror = () => show('disconnected')
+  ws.onmessage = (event) => {
+    if (typeof event.data === 'string') {
+      if (event.data === 'a1') show('agent is typing')
+      else if (event.data === 'a0') show('')
+      return
+    }
+    const bytes = new Uint8Array(event.data)
+    if (bytes[0] === 0x30) term.write(bytes.subarray(1))
+  }
+  term.onData((data) => ws.readyState === 1 && ws.send('0' + data))
+  term.onResize(() => sendResize())
+  let resizeTimer
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => fit.fit(), 150) })
+</script>`
+}
+
+async function shutdown(code = 0) {
+  if (closing) return
+  closing = true
+  // No dying {"view": null}: the machine disconnects the view at the
+  // process's EXIT (death disconnects) — one mechanism for one question; dying
+  // words race death by nature. The drain keeps the last output honest.
+  try {
+    clean?.drain()
+  } catch {}
+  for (const socket of sockets) {
+    try {
+      socket.end()
+    } catch {}
+  }
+  await new Promise((resolveClose) => (httpServer === undefined ? resolveClose() : httpServer.close(resolveClose)))
+  if (bridge !== undefined) {
+    try {
+      bridge.child.kill('SIGTERM')
+      await new Promise((resolveExit) => {
+        const timer = setTimeout(() => resolveExit(undefined), 1000)
+        bridge.child.once('exit', () => {
+          clearTimeout(timer)
+          resolveExit(undefined)
+        })
+      })
+      if (bridge.child.exitCode === null && bridge.child.signalCode === null) bridge.child.kill('SIGKILL')
+    } catch {}
+  }
+  process.exit(code)
+}
+
+function parseArgs(argv) {
+  let shell = process.env.SHELL && process.env.SHELL !== '' ? process.env.SHELL : 'bash'
+  let title = 'Terminal'
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i]
+    const value = argv[++i]
+    if (flag === '--shell' && typeof value === 'string' && value !== '') shell = value
+    else if (flag === '--title' && typeof value === 'string' && value !== '') title = value.slice(0, 80)
+    else fail(`unknown or invalid shared-terminal option ${flag ?? '(missing)'}`)
+  }
+  return { shell, title }
+}
+
+function fail(message) {
+  process.stderr.write(`${JSON.stringify({ error: message })}\n`)
+  process.exit(2)
+}
+
+await main()

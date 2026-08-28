@@ -20,6 +20,22 @@ export type SessionLaunch =
   | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string; notify?: SessionNotify }>
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
+
+/** THE LIVE VIEW SEAM: a running program may publish its OWN interface
+ * for direct human viewing and operation — one stdout line that IS a
+ * single-key {"view": ...} JSON object. An object with a loopback
+ * http(s) `url` publishes; null withdraws; anything else is refused OUT
+ * LOUD in the recorded event, because a silent refusal is
+ * indistinguishable from agreement and teaches a false law. The
+ * registry alone holds the live address: the record keeps the
+ * declaration fact with the address replaced by a marker, so an
+ * exported closure never carries a live capability. Death disconnects —
+ * a session's end forgets its view, and a dead address never shows
+ * again. The machine never rasterizes: it registers, and the eye's
+ * frame renders the program's own site. Direct input on a live view
+ * goes straight to the program and BYPASSES the record by design. */
+export type LiveView = Readonly<{ process: string; url: string; title: string; raise: boolean }>
+export const VIEW_ADDRESS_MARKER = "[live view address — held only by the live registry]"
 export type SessionTerminal = "exit" | "lost" | "suspended"
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
 export type SessionObservation = Readonly<{ content: Content; selected: boolean }>
@@ -170,6 +186,7 @@ export class ComputerSessions {
   readonly #lifetime = new AbortController()
   readonly #sessions = new Map<string, SessionState>()
   readonly #known = new Set<string>()
+  readonly #views = new Map<string, LiveView>()
   #deliver: ((notice: SessionNotice) => void) | undefined
   #closing = false
   #heard = false
@@ -229,6 +246,8 @@ export class ComputerSessions {
     if (restored) this.#enqueue(process, state, { kind: "revived" })
     void session.drive().finally(() => {
       state.ended = true
+      // death disconnects: the registry forgets, a dead address never shows again
+      this.#views.delete(process)
       this.#wake(state)
       if (state.announced) this.#retire(process, state)
     })
@@ -318,6 +337,7 @@ export class ComputerSessions {
   async shutdown(): Promise<void> {
     if (this.#closing) return
     this.#closing = true
+    this.#views.clear()
     await Promise.all([...this.#sessions.values()].map((state) => state.session.stop(this.#grace, { suspending: true }).catch(() => "lost")))
     await Promise.all([...this.#sessions.values()].map((state) => state.chain.catch(() => undefined)))
     this.#lifetime.abort()
@@ -438,6 +458,62 @@ export class ComputerSessions {
     })
   }
 
+  /** The live registry's one reader: every published view of a live
+   * session, capability addresses included — never copied into records. */
+  views(): readonly LiveView[] {
+    return [...this.#views.values()]
+  }
+
+  /** The declaration scan over one stdout frame: a whole line that IS a
+   * single-key {"view": ...} object is consumed as the declaration and
+   * its recorded spelling replaced — accepted views land as a marker
+   * fact, refusals state their code and the expected shape. Any other
+   * line is ordinary output. */
+  #scanViews(process: string, text: string): string {
+    if (!text.includes('"view"')) return text
+    return text.split("\n").map((line) => {
+      const lead = line.trim()
+      if (!lead.startsWith("{") || !lead.endsWith("}")) return line
+      let value: Json
+      try {
+        value = JSON.parse(lead) as Json
+      } catch {
+        return line
+      }
+      if (!this.#record(value)) return line
+      const keys = Object.keys(value)
+      if (keys.length !== 1 || keys[0] !== "view") return line
+      return this.#admitView(process, value["view"] as Json)
+    }).join("\n")
+  }
+
+  #admitView(process: string, declared: Json): string {
+    if (declared === null) {
+      this.#views.delete(process)
+      return "[live view withdrawn]"
+    }
+    const refuse = (code: string, expected: string): string => `[view declaration refused: ${code} — ${expected}]`
+    if (!this.#record(declared)) {
+      return refuse("view_invalid", 'one JSON object {"view":{"url":"http://127.0.0.1:<port>","title":"...","raise":true}} or {"view":null}')
+    }
+    const url = declared["url"]
+    if (typeof url !== "string" || url === "") return refuse("view_invalid", "url must be a non-empty string")
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      return refuse("view_origin_invalid", "url must be a valid absolute URL")
+    }
+    const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1"
+    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !loopback || parsed.username !== "" || parsed.password !== "") {
+      return refuse("view_origin_invalid", "loopback http(s) with no userinfo — a live view is a local capability, never a remote address")
+    }
+    const title = typeof declared["title"] === "string" && declared["title"] !== "" ? declared["title"].slice(0, 64) : "view"
+    const raise = declared["raise"] !== false
+    this.#views.set(process, { process, url, title, raise })
+    return `[live view published: "${title}" — ${VIEW_ADDRESS_MARKER}]`
+  }
+
   #retire(process: string, state: SessionState): void {
     void state.chain.then(
       () => this.#sessions.delete(process),
@@ -487,6 +563,7 @@ export class ComputerSessions {
     } catch {
       text = undefined
     }
+    if (text !== undefined && delivery.kind === "stdout") text = this.#scanViews(process, text)
     if (text !== undefined && delivery.bytes.length <= this.#inline) {
       return [
         { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length } },

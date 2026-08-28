@@ -22,6 +22,7 @@
     "predesktop": "npm run arch"
   },
   "dependencies": {
+    "@xterm/headless": "^6.0.0",
     "html-to-text": "^10.0.1",
     "openai": "^7.5.0",
     "ws": "^8.18.0",

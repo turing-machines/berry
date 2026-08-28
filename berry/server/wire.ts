@@ -114,6 +114,9 @@ export type TracePage = Readonly<{
    * and Tree roots. Bytes stay behind GET /blob; descendants are read lazily
    * through GET /memory, so this remains an aperture rather than a mirror. */
   descriptors: readonly WireBlock[]
+  /** Every live process view standing at this read — the registry's
+   * projection, re-read whole on every page; never a state channel. */
+  views: readonly ViewRow[]
 }>
 
 /** THE SIGHT (GET /compile): what a context sees when it next runs —
@@ -177,6 +180,18 @@ export const executableType = (mediaType: string): boolean => {
   const bare = (mediaType.split(";")[0] ?? "").trim().toLowerCase()
   return bare === "text/html" || bare === "application/xhtml+xml" || bare === "image/svg+xml"
 }
+
+/** A LIVE PROCESS VIEW: a running program published its own interface
+ * (one stdout {"view": ...} declaration) and the registry projects it —
+ * process authority, never memory. The eye frames the program's OWN
+ * site; direct input there goes straight to the program and BYPASSES
+ * the record by design. A dead process's view is already gone. */
+export type ViewRow = Readonly<{ process: string; url: string; title: string; raise: boolean }>
+
+/** The live-view frame's grants: the page is the program's own site on
+ * its own loopback origin — same-origin to itself, which is how its
+ * backend serves it. Callers name a nature, never assemble grants. */
+export const LIVE_VIEW_GRANTS = `${SANDBOX_GRANTS} allow-same-origin`
 
 /** THE APPEARANCE HAND-IN: the glass posts its resolved appearance into
  * a presented page — a theme and gated `--host-*` custom properties on

@@ -931,6 +931,7 @@ test("a process notice during an active pass is staged and lands when the pass y
       restore: () => undefined,
       heard: () => undefined,
       shutdown: () => Promise.resolve(),
+      views: () => [],
     },
   })
 

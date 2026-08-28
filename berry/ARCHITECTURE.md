@@ -956,8 +956,24 @@ page-only fence exists. The view door injects one prelude projection — a
 storm-capped fault reporter and a gated appearance ear — and the glass hands
 in its resolved theme tokens, the view identity, and the fold of landed
 events, so a re-mounted page restores what its acts recorded while owning no
-state of its own. Live process views are a separate nature over
-`ComputerSessions` and are not this lane.
+state of its own.
+
+Live process views are the OTHER nature, and the two never mix: recorded
+content replays forever and answers through the record; a live view exists
+exactly as long as its process, and direct input there goes straight to the
+program, BYPASSING the record by design. A running program publishes its own
+interface with one stdout line that IS a single-key `{"view": ...}`
+declaration: a loopback http(s) `url` publishes, null withdraws, and anything
+else is refused out loud in the recorded event — a silent refusal teaches a
+false law. The live registry inside `ComputerSessions` is the sole holder of
+the address; the record keeps the declaration fact with the address replaced
+by a marker, so an exported closure never carries a live capability. The
+registry projects onto the trace page whole on every read and is never a
+state channel; the eye's frame carries `allow-same-origin` because the site
+is the program's own loopback origin, holds only the process identity, and
+re-resolves the address every render — death disconnects, and a dead address
+never shows again. The machine never rasterizes: it registers, and the eye or
+the program's own renderer draws.
 
 Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold

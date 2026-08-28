@@ -6,6 +6,7 @@ import type { AttachmentEntry } from "./attachments.tsx"
 import { ChatPane } from "./chat-pane.tsx"
 import { foldSurfaces, viewEventsOf } from "./feed.ts"
 import { PageFrame } from "./page-frame.tsx"
+import { ViewFrame } from "./view-frame.tsx"
 import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import type { MachineHandle } from "./use-machine.ts"
@@ -17,6 +18,7 @@ const tabLabel = (pane: PaneJson): string => {
   if (pane.kind === "state") return "state"
   if (pane.kind === "sight" || pane.kind === "frame") return pane.label
   if (pane.kind === "surface") return pane.name
+  if (pane.kind === "view") return pane.title
   const named = pane.refs[pane.index]?.name ?? pane.refs[0]?.name
   return named === undefined || named === "" ? "media" : named
 }
@@ -86,6 +88,10 @@ export const AuxDock = ({
       : entriesOf([{ block: surface.face, name: content.kind === "surface" ? content.name : "" }], machine.descriptors, { payload: machine.api.payloadUrl, bundle: machine.api.bundleUrl })[0]),
     [surface, content, machine.descriptors, machine.api.payloadUrl, machine.api.bundleUrl],
   )
+  // THE VIEW PANE holds the process identity only: the URL re-resolves
+  // from the live registry's page row on every render, so a dead
+  // process's historical address never returns.
+  const liveView = content.kind === "view" ? machine.page?.views.find((held) => held.process === content.process) : undefined
   const entry = content.kind === "media" ? entries[content.index] : undefined
   if (content.kind === "media" && entry === undefined) return null
   return (
@@ -121,11 +127,17 @@ export const AuxDock = ({
               ? content.label
               : content.kind === "surface"
                 ? content.name
-                : entry === undefined
-                  ? "state"
-                  : entry.name}
+                : content.kind === "view"
+                  ? content.title
+                  : entry === undefined
+                    ? "state"
+                    : entry.name}
           </Text>
-          {content.kind === "sight" ? (
+          {content.kind === "view" ? (
+            <Text style={styles.meta} numberOfLines={1}>
+              {liveView === undefined ? "live view — the process ended" : "live view — direct input, off the record"}
+            </Text>
+          ) : content.kind === "sight" ? (
             <Text style={styles.meta} numberOfLines={1}>
               sight — what this context sees when it next runs
             </Text>
@@ -144,7 +156,17 @@ export const AuxDock = ({
           ) : null}
         </View>
       </View>
-      {content.kind === "surface" ? (
+      {content.kind === "view" ? (
+        liveView !== undefined ? (
+          <ViewFrame url={liveView.url} title={content.title} />
+        ) : (
+          <View style={styles.body}>
+            <Text style={styles.meta}>
+              {machine.page === undefined ? "connecting" : "The process ended — its live view is gone; the record keeps what it delivered."}
+            </Text>
+          </View>
+        )
+      ) : content.kind === "surface" ? (
         face !== undefined && surface?.face !== undefined ? (
           // A PRESENTED page executes here — the model's deliberate naming,
           // never the feed's reading; every other face keeps its ordinary

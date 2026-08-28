@@ -356,6 +356,7 @@ export class BerryServer {
       frames,
       names,
       descriptors: [...descriptors.values()],
+      views: this.#world.views().map((held) => ({ process: held.process, url: held.url, title: held.title, raise: held.raise })),
     }
   }
 

@@ -81,7 +81,22 @@ declare.
    every relative reference dies as a `page_resource` fault. A single
    self-contained file needs no directory.
 
-6. A live interface is a page polling YOUR OWN program. Spawn a local
+6. A screen that must LIVE — a terminal, an app with its own backend —
+   is the other nature: your program publishes its own interface by
+   printing one line, alone, on stdout:
+
+   {"view":{"url":"http://127.0.0.1:<port>/","title":"..."}}
+
+   The machine registers it and the eye opens a live tab framing your
+   program's own site; the operator's input there goes straight to the
+   program, never into the record. `{"view":null}` withdraws; the view
+   dies with the process; only loopback http(s) is lawful. Spawn such a
+   program with `notify: "terminal"` and print the declaration only
+   after the server actually answers. A ready-made shared terminal
+   ships as the `shared-terminal` program — `shared-terminal.md`
+   teaches its roads.
+
+7. A live interface may also be a page polling YOUR OWN program. Spawn a local
    HTTP server and let the page fetch it — the sandbox walls off only
    this machine's doors, not the network. The page's requests carry
    `Origin: null`, so your server must consent: answer every response

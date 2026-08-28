@@ -443,3 +443,41 @@ test("the caller's wake policy: terminal records stream output quietly and wakes
   assert.deepEqual(sessions.describe({ kind: "command", command: "server", notify: "terminal" }), { kind: "command", command: "server", notify: "terminal" })
   await sessions.shutdown()
 })
+
+test("a stdout line that IS a view declaration publishes to the live registry: the record keeps a marker, a refusal states itself, withdrawal and death forget the view", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"d".repeat(64)}`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "viewer" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  const spoken = (): string => notices.flatMap((notice) => notice.content.flatMap((part) => part.kind === "text" ? [part.text] : [])).join("\n")
+
+  // a foreign origin is refused OUT LOUD; nothing registers
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"view":{"url":"https://example.com/x","title":"evil"}}\n') })
+  await until(() => notices.length === 1)
+  assert.equal(sessions.views().length, 0)
+  assert.match(spoken(), /view declaration refused: view_origin_invalid/)
+
+  // a loopback declaration publishes; the address lives in the registry alone
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('serving\n{"view":{"url":"http://127.0.0.1:7311/","title":"terminal"}}\n') })
+  await until(() => sessions.views().length === 1)
+  assert.deepEqual(sessions.views(), [{ process, url: "http://127.0.0.1:7311/", title: "terminal", raise: true }])
+  assert.match(spoken(), /live view published: "terminal"/)
+  assert.doesNotMatch(spoken(), /7311/)
+
+  // null withdraws; death would forget likewise
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"view":null}\n') })
+  await until(() => sessions.views().length === 0)
+  assert.match(spoken(), /live view withdrawn/)
+
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"view":{"url":"http://localhost:7311/"}}\n') })
+  await until(() => sessions.views().length === 1)
+  external.emit({ kind: "exit", code: 0, signal: null })
+  await until(() => sessions.views().length === 0)
+  await sessions.shutdown()
+})
