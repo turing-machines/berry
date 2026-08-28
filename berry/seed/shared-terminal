@@ -30,8 +30,10 @@
 // real PTY through pipes, no resize.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 
 const REPLAY_CAP = 256 * 1024
 const FLUSH_MS = 150
@@ -139,6 +141,7 @@ let clean
 let grid
 let screenNoteTimer
 let viewerWss
+let assets
 
 async function main() {
   // Signals are claimed FIRST — before any await and before any line
@@ -227,8 +230,21 @@ async function main() {
   // a stack — EPIPE on stdout arrives async, past any try/catch.
   process.stdout.on('error', () => undefined)
 
+  assets = viewerAssets()
   httpServer = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://terminal')
+    const asset = assets?.[url.pathname.startsWith(`/${token}/`) ? url.pathname.slice(token.length + 2) : '']
+    if (asset !== undefined) {
+      try {
+        const body = readFileSync(asset.path)
+        response.writeHead(200, { 'content-type': asset.type, 'cache-control': 'public, max-age=86400' })
+        response.end(body)
+      } catch {
+        response.writeHead(404, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: 'asset unreadable' }))
+      }
+      return
+    }
     if (url.pathname !== `/${token}/` && url.pathname !== `/${token}`) {
       response.writeHead(404, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: 'unknown path' }))
@@ -838,6 +854,25 @@ function wsSend(socket, payload, binary) {
   } catch {}
 }
 
+/** The viewer's own xterm bytes, resolved through the lent
+ * node_modules — the page pulls nothing from the network when the
+ * composition owns the library; the CDN spelling remains only as the
+ * honest fallback for a walk-up without the loan. */
+function viewerAssets() {
+  try {
+    const req = createRequire(import.meta.url)
+    const xtermDir = dirname(req.resolve('@xterm/xterm/package.json'))
+    const fitDir = dirname(req.resolve('@xterm/addon-fit/package.json'))
+    const files = {
+      'xterm.css': { path: join(xtermDir, 'css', 'xterm.css'), type: 'text/css; charset=utf-8' },
+      'xterm.js': { path: join(xtermDir, 'lib', 'xterm.js'), type: 'text/javascript; charset=utf-8' },
+      'addon-fit.js': { path: join(fitDir, 'lib', 'addon-fit.js'), type: 'text/javascript; charset=utf-8' },
+    }
+    if (Object.values(files).every((held) => existsSync(held.path))) return files
+  } catch {}
+  return undefined
+}
+
 /** The viewer's WebSocket server — the `ws` package resolved through
  * the programs area, which carries the composition's node_modules on
  * its walk-up (one lent symlink). Absent, the tool refuses AT STARTUP
@@ -863,7 +898,7 @@ function viewerPage() {
   return `<!doctype html>
 <meta charset="utf-8">
 <title>${escapeHtml(options.title)}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.min.css">
+<link rel="stylesheet" href="${assets !== undefined ? 'xterm.css' : 'https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/css/xterm.min.css'}">
 <style>
   html, body { margin: 0; height: 100%; background: #101014; }
   #term { height: 100%; }
@@ -871,8 +906,8 @@ function viewerPage() {
 </style>
 <div id="term"></div>
 <div id="badge"></div>
-<script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.min.js"></script>
+<script src="${assets !== undefined ? 'xterm.js' : 'https://cdn.jsdelivr.net/npm/@xterm/xterm@6.0.0/lib/xterm.min.js'}"></script>
+<script src="${assets !== undefined ? 'addon-fit.js' : 'https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.11.0/lib/addon-fit.min.js'}"></script>
 <script>
   'use strict'
   const badge = document.getElementById('badge')
