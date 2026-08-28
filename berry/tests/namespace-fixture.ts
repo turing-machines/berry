@@ -39,7 +39,7 @@ export class NamespaceFixture {
     ], "world"))
   }
 
-  bundle(): Bundle {
-    return Bundle.capture(this.memory, [this.namespace])
+  export(): Bundle {
+    return Bundle.export(this.memory, [this.namespace])
   }
 }

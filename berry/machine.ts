@@ -61,7 +61,7 @@ export class Machine {
         : bundle.closure.roots[0]
       if (namespace === undefined || (bundle !== undefined && bundle.closure.roots.length !== 1)) throw new Error("start bundle must have exactly one namespace root")
       expectedNamespace = namespace
-      bundle?.install(this.memory)
+      bundle?.import(this.memory)
       const origin = this.memory.append(BlockDraft.data([], "world"))
       const system = this.#systemOf(namespace) ?? origin
       const tools = this.#tools.definitions as unknown as Json

@@ -133,7 +133,7 @@ const TileBody = ({
         {entry.name}
       </Text>
       <Text style={styles.tileDocMeta} numberOfLines={1}>
-        {sizeLabel(entry.size)}
+        {entry.meta}
       </Text>
     </View>
   )
@@ -185,7 +185,7 @@ export const Gallery = ({ entries, onOpen }: { entries: readonly AttachmentEntry
           <Text style={styles.tileDocName} numberOfLines={1}>
             {lone.name}
           </Text>
-          <Text style={styles.tileDocMeta}>{sizeLabel(lone.size)}</Text>
+          <Text style={styles.tileDocMeta}>{metaLabel(lone)}</Text>
         </View>
       </Pressable>
     )

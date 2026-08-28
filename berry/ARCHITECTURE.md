@@ -71,9 +71,12 @@ Memory operation.
 
 `Bundle` is the deterministic byte form of one non-empty rooted graph closure
 and is the unit of closed-graph exchange between Machines. It is transport,
-not a runtime namespace and not a Block. Installing it admits its closure to
-Memory and yields its root addresses. The empty down-set remains a lawful
-internal graph query but has no exchange representation.
+not a runtime namespace and not a Block. `export(memory, roots)` derives its
+closure and `import(memory)` admits that closure parent-first and yields the
+same root addresses. `encode` and `decode` are only the canonical byte codec
+between those exchange operations, never alternate graph verbs. The empty
+down-set remains a lawful internal graph query but has no exchange
+representation.
 `Payload` chunks large byte values inside that same memory and commits its
 descriptor Block only after its Blobs stand.
 The frozen `bytes.chunks[].leaf` envelope field is an edge-role name whose
@@ -217,7 +220,7 @@ An outside result may likewise name its trailing typed values with one ordered
 `bindings` declaration. The declaration contains labels only; its following
 `block` parts contain the values in the same order. It is admitted only when
 the suffix has exact cardinality, every label is non-empty and unique, and
-every value is a typed edge. Thus a workspace path returned by `pin_file` or a
+every value is a typed edge. Thus a workspace path returned by `read_file` or a
 declared Computer file envelope becomes an ordinary finite Resolver
 designation without putting an Address in JSON or creating a global filename
 table. Competing bindings of one label are ambiguous and therefore resolve to
@@ -662,18 +665,24 @@ never change what a program Address executes. `Clock`, `WebFetch`,
 composition.
 
 The workspace exposes ordinary outside Tools over its filesystem port.
-`read_file` returns one bounded UTF-8 snapshot as result content with a derived
-line-number overlay; it does not mint a second Payload, and its line numbers
-are navigation metadata rather than file bytes. `edit_file` applies a finite
-ordered set of exact replacements only after every match precondition holds,
-then admits the complete resulting file through `FileGraph`; the model supplies
-a delta while graph memory retains an immutable value. `pin_file` and `pin_tree`
-explicitly admit a file or directory through
-`FileGraph`; `write_file` and `write_tree` project one exact visible graph
-value back out, and `write_file` alternatively takes complete text content
-directly — one gesture that writes the file and admits the same value through
-`FileGraph`, so the record still holds what the workspace holds. An address
-operand never accepts prose and a Tree writes
+`read_file` admits one complete file through `FileGraph` and returns its exact
+media-agnostic Payload as a typed result value. The same result immediately
+presents every representation the standing consumers support: textual media
+carries one bounded UTF-8 page with a derived line-number overlay, image media
+rides the standing payload carrier when the Model reads images, and every
+other Model modality remains an opaque typed value. Line numbers are
+navigation metadata rather than file bytes; a missing textual preview never
+withholds the exact Payload. A later
+`load` re-reads that value or selects another text page, but is never required
+for its first presentation. `edit_file` applies a finite ordered set of exact
+replacements only after every match precondition holds, then admits the
+complete resulting file through `FileGraph`; the model supplies a delta while
+graph memory retains an immutable value. `read_directory` similarly admits one
+complete directory as a nested Tree. `write_file` and `write_directory` project
+one exact visible graph value back out, and `write_file` alternatively takes
+complete text content directly — one gesture that writes the file and admits
+the same value through `FileGraph`, so the record still holds what the
+workspace holds. An address operand never accepts prose and a Tree writes
 only to an empty destination, so graph identity and host replacement policy
 cannot be confused. `bash` with `background` starts the same command under the
 spawn contract instead of terminating it, and `web_fetch` with `to` writes the
@@ -847,7 +856,12 @@ a filename server. Glass may render `![caption](path)` only when `path`
 uniquely names a descriptor, that descriptor is a direct typed target of the
 same output, and `/trace.descriptors` serves it. HTTP still reads bytes only by
 descriptor through `/blob`; it never reopens the mutable workspace by path.
-Replacing or deleting the host file after `pin_file` therefore cannot alter a
+The one Glass attachment projection classifies every Payload solely from its
+declared media type as image, video, audio, PDF or document; the feed gallery,
+inline audio player, viewer and side pane consume that same entry and never a
+Tool-specific file renderer. Thus `read_file` selects no presentation path of
+its own: its ordinary binding and typed edge are the entire seam.
+Replacing or deleting the host file after `read_file` therefore cannot alter a
 committed answer.
 A Markdown image is the sole in-prose media placement operator. A normal
 Markdown link, code-spelled address, or bare address remains an address link

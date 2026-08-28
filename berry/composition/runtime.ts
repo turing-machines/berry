@@ -156,7 +156,7 @@ export class Composition {
     if (root.read() === undefined) {
       const bundlePath = this.environment.get("BERRY_BUNDLE")
       const bundle = bundlePath === undefined || bundlePath === ""
-        ? new Seed(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf })).bundle()
+        ? new Seed(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf })).export()
         : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
       machine.start(bundle, argument)
     } else {

@@ -403,7 +403,7 @@ export class BerryServer {
   #bundle(response: ServerResponse, url: URL): void {
     try {
       const root = Address.parse(url.searchParams.get("root") ?? "")
-      const bytes = this.#world.bundle(root).encode()
+      const bytes = this.#world.export(root).encode()
       response.writeHead(200, this.#headers({ "content-type": BUNDLE_TYPE, "content-length": String(bytes.length) }))
       response.end(bytes)
     } catch {
@@ -414,7 +414,7 @@ export class BerryServer {
   async #installBundle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const bytes = await this.#readBytes(request, this.#uploadLimit)
     const bundle = Bundle.decode(bytes)
-    const roots = this.#world.install(bundle)
+    const roots = this.#world.import(bundle)
     this.#answer(response, 201, { committed: bundle.closure.entries.map((entry) => entry.address.value), roots: roots.map((root) => root.value) } satisfies BundleReceipt)
   }
 

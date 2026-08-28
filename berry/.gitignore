@@ -15,3 +15,7 @@ clients/desktop/release/
 # private research stays local
 research/
 __pycache__/
+
+# benchmark run artifacts are local; keep only the reproducible harness
+bench/terminal-bench/cc-trials/*
+!bench/terminal-bench/cc-trials/*.sh

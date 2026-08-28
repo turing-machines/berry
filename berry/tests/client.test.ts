@@ -82,6 +82,32 @@ test("attachment entries are one typed projection of Payload and Tree blocks", (
   ])
 })
 
+test("read_file payloads use one media-agnostic attachment projection", () => {
+  const media = [
+    ["image", "frame.png", "image/png"],
+    ["video", "clip.mp4", "video/mp4"],
+    ["audio", "voice.mp3", "audio/mpeg"],
+    ["pdf", "paper.pdf", "application/pdf"],
+    ["document", "notes.md", "text/markdown"],
+    ["document", "archive.zip", "application/zip"],
+  ] as const
+  const descriptors = new Map<string, WireBlock>(media.map(([, , mediaType], at) => {
+    const id = `payload-${at}`
+    return [id, { id, parents: [], provenance: "world", body: { kind: "bytes", mediaType, size: at + 1, chunks: [] } }]
+  }))
+  const entries = entriesOf(
+    media.map(([, name], at) => ({ block: `payload-${at}`, name })),
+    descriptors,
+    { payload: (block) => `/blob/${block}`, bundle: (root) => `/bundle/${root}` },
+  )
+  assert.deepEqual(entries.map((entry) => [entry.kind, entry.name, entry.mediaType]), media)
+
+  const attachments = readFileSync(new URL("../clients/app/src/attachments.tsx", import.meta.url), "utf8")
+  assert.match(attachments, /lone\.kind === "audio"/)
+  assert.match(attachments, /<DomMedia tag="audio" uri=\{lone\.uri\}/)
+  assert.match(attachments, /\{metaLabel\(lone\)\}/)
+})
+
 test("message prose stays inside the glass column even when a protocol word has no break", () => {
   const rows = readFileSync(new URL("../clients/app/src/rows.tsx", import.meta.url), "utf8")
 
@@ -424,7 +450,7 @@ test("declared result attachments render immediately, coalesce across call cards
     provenance: "model",
     body: {
       kind: "output",
-      completion: { stop: "halt", content: [], call: { tool: "pin_file", args: { path } } },
+      completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path } } },
       tag: "g",
       base: "g",
     },
@@ -466,7 +492,7 @@ test("explicit Markdown placement owns a declared result value without duplicati
     id: "pin-call",
     parents: [],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "pin_file", args: { path: "youtube.png" } } }, tag: "g", base: "g" },
+    body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path: "youtube.png" } } }, tag: "g", base: "g" },
   }
   const result: WireBlock = {
     id: "pin-result",

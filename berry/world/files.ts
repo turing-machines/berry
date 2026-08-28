@@ -225,7 +225,7 @@ abstract class FileTool implements Tool {
 class ReadFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_file",
-    description: "Read a bounded UTF-8 workspace file snapshot with a 1-indexed line-number overlay. Numbers are navigation metadata, not file content. Use offset and limit for paging; binary files are refused and should be pinned instead.",
+    description: "Read one workspace file into graph memory as an immutable media-agnostic typed Payload. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit for the initial text page; load the returned value for later pages.",
     parameters: {
       type: "object",
       properties: {
@@ -247,7 +247,20 @@ class ReadFile extends FileTool {
     if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 2000) throw new Error("read_file.limit must be an integer from 1 through 2000")
     const node = this.files.read(path)
     if (node.kind !== "file") throw new Error(`${path} is not a file`)
-    if (node.size > READ_FILE_BYTES) throw new Error(`read_file is bounded to ${READ_FILE_BYTES} bytes; use pin_file for the complete value or computer for a selected range`)
+    const root = this.graph.capture(node, "world")
+    const captured = this.graph.project(root)
+    if (captured.kind !== "file") throw new Error("read_file capture did not produce one file")
+    const binding = { kind: "block" as const, block: root }
+    const result = (state: Readonly<Record<string, Json>>, preview?: string): Content => [
+      ...(preview === undefined ? [] : [{ kind: "text" as const, text: preview }]),
+      { kind: "json", value: { ok: true, path, mediaType: captured.mediaType, size: captured.size, ...state, bindings: [path] } },
+      binding,
+    ]
+    if (!Payload.textual(captured.mediaType) || captured.size > READ_FILE_BYTES) {
+      return result(Payload.textual(captured.mediaType)
+        ? { preview: false, reason: `text preview is bounded to ${READ_FILE_BYTES} bytes; load the returned value by offset` }
+        : {})
+    }
 
     const selected: string[] = []
     const decoder = new TextDecoder("utf-8", { fatal: true })
@@ -265,7 +278,7 @@ class ReadFile extends FileTool {
       budget -= rendered.length + 1
     }
     try {
-      for (const chunk of node.chunks()) {
+      for (const chunk of captured.chunks()) {
         bytes += chunk.length
         if (chunk.includes(0)) throw new Error("file contains NUL bytes")
         pending += decoder.decode(chunk, { stream: true })
@@ -278,16 +291,16 @@ class ReadFile extends FileTool {
       }
       pending += decoder.decode()
     } catch (error) {
-      throw new Error(`read_file reads UTF-8 text; pin_file admits binary bytes (${error instanceof Error ? error.message : "decode failed"})`)
+      return result({
+        preview: false,
+        reason: `declared text is not valid UTF-8 (${error instanceof Error ? error.message : "decode failed"})`,
+      })
     }
-    if (bytes !== node.size) throw new Error(`file changed while being read: expected ${node.size} bytes, read ${bytes}`)
+    if (bytes !== captured.size) throw new Error(`captured file has the wrong size: expected ${captured.size} bytes, read ${bytes}`)
     if (pending !== "") line(pending)
     if (total > 0 && (offset as number) > total) throw new Error(`read_file.offset ${(offset as number)} is past the end of ${path} (${total} lines)`)
     const next = (offset as number) - 1 + selected.length < total ? (offset as number) + selected.length : null
-    return [
-      { kind: "text", text: total === 0 ? "(empty file)" : selected.join("\n") },
-      { kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, offset, lines: selected.length, total, next } },
-    ]
+    return result({ offset, lines: selected.length, total, next }, total === 0 ? "(empty file)" : selected.join("\n"))
   }
 }
 
@@ -410,7 +423,7 @@ class EditFile extends FileTool {
       }
       text += decoder.decode()
     } catch (error) {
-      throw new Error(`edit_file edits UTF-8 text; pin_file admits binary bytes (${error instanceof Error ? error.message : "decode failed"})`)
+      throw new Error(`edit_file edits UTF-8 text; read_file returns binary files as typed Payloads (${error instanceof Error ? error.message : "decode failed"})`)
     }
     if (size !== node.size) throw new Error(`file changed while being edited: expected ${node.size} bytes, read ${size}`)
     return text
@@ -451,38 +464,10 @@ class EditFile extends FileTool {
   }
 }
 
-class PinFile extends FileTool {
+class ReadDirectory extends FileTool {
   readonly definition: ToolDefinition = {
-    name: "pin_file",
-    description: "Read one workspace file into graph memory as a typed Payload.",
-    parameters: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "Path relative to the workspace." },
-        mediaType: { type: "string", description: "Optional explicit media type; otherwise the workspace boundary policy applies." },
-      },
-      required: ["path"],
-      additionalProperties: false,
-    },
-  }
-
-  async invoke(args: Json): Promise<Content> {
-    const input = this.input(args, ["path", "mediaType"])
-    const path = this.path(input)
-    const mediaType = input["mediaType"]
-    if (mediaType !== undefined && (typeof mediaType !== "string" || mediaType === "")) throw new Error("pin_file.mediaType must be a non-empty string")
-    const source = this.files.read(path)
-    if (source.kind !== "file") throw new Error(`${path} is not a file`)
-    const node: FileNode = mediaType === undefined ? source : { ...source, mediaType }
-    const root = this.graph.capture(node, "world")
-    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
-  }
-}
-
-class PinTree extends FileTool {
-  readonly definition: ToolDefinition = {
-    name: "pin_tree",
-    description: "Read one workspace directory into graph memory as a nested Tree of typed Payloads.",
+    name: "read_directory",
+    description: "Read one complete workspace directory into graph memory as a nested Tree of immutable typed Payloads.",
     parameters: {
       type: "object",
       properties: { path: { type: "string", description: "Directory path relative to the workspace." } },
@@ -538,9 +523,9 @@ class WriteFile extends FileTool {
   }
 }
 
-class WriteTree extends FileTool {
+class WriteDirectory extends FileTool {
   readonly definition: ToolDefinition = {
-    name: "write_tree",
+    name: "write_directory",
     description: "Write one visible nested Tree of Payloads to an empty workspace directory.",
     parameters: {
       type: "object",
@@ -558,9 +543,9 @@ class WriteTree extends FileTool {
     const path = this.path(input)
     const root = this.address(input, invocation)
     const node = this.graph.project(root)
-    if (node.kind !== "tree") throw new Error("write_tree.from must name one Tree")
+    if (node.kind !== "tree") throw new Error("write_directory.from must name one Tree")
     this.files.write(path, node)
-    return [{ kind: "json", value: { ok: true, path, kind: "tree" } }, { kind: "block", block: root }]
+    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 
@@ -570,11 +555,10 @@ export class FileTools {
   constructor(options: FileToolsOptions) {
     this.tools = Object.freeze([
       new ReadFile(options),
-      new EditFile(options),
-      new PinFile(options),
-      new PinTree(options),
       new WriteFile(options),
-      new WriteTree(options),
+      new EditFile(options),
+      new ReadDirectory(options),
+      new WriteDirectory(options),
     ])
   }
 }

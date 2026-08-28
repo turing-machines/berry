@@ -48,7 +48,7 @@ class LiveRun {
       head: new VolatileHead(),
       limits: { contextWindow: inputWindow, outputWindow: entry.maxOutput, zipper: Math.min(inputWindow, entry.maxOutput) },
     })
-    const bundle = new Seed(new FileSystem({ root: join(import.meta.dirname, "seed"), mediaType: mediaTypeOf })).bundle()
+    const bundle = new Seed(new FileSystem({ root: join(import.meta.dirname, "seed"), mediaType: mediaTypeOf })).export()
     machine.start(bundle)
     const world = new World(machine, {})
     world.input([{ kind: "text", text: this.#prompt }])

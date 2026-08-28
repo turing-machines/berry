@@ -122,16 +122,16 @@ test("Bundle is the deterministic byte form of a graph closure", () => {
   const blob = source.appendBlob(new Uint8Array([7, 8, 9]))
   const descriptor = source.append(BlockDraft.bytes("application/octet-stream", 3, [{ leaf: blob, size: 3 }], "world"))
   const root = source.append(BlockDraft.data([{ kind: "block", block: descriptor }], "world"))
-  const encoded = Bundle.capture(source, [root]).encode()
+  const encoded = Bundle.export(source, [root]).encode()
   const decoded = Bundle.decode(encoded)
   const target = Memory.volatile()
 
-  const roots = decoded.install(target)
+  const roots = decoded.import(target)
 
   assert.equal(roots[0]?.value, root.value)
   assert.equal(target.get(root)?.address.value, root.value)
   assert.deepEqual(target.getBlob(blob).bytes(), new Uint8Array([7, 8, 9]))
-  assert.deepEqual(Bundle.capture(target, roots).encode(), encoded)
+  assert.deepEqual(Bundle.export(target, roots).encode(), encoded)
   const damaged = encoded.slice()
   damaged[damaged.length - 1] = (damaged[damaged.length - 1] as number) ^ 1
   assert.throws(() => Bundle.decode(damaged))
@@ -139,7 +139,7 @@ test("Bundle is the deterministic byte form of a graph closure", () => {
 
 test("Bundle exchange requires at least one rooted value", () => {
   const memory = Memory.volatile()
-  assert.throws(() => Bundle.capture(memory, []), /non-empty rooted closure/)
+  assert.throws(() => Bundle.export(memory, []), /non-empty rooted closure/)
 })
 
 test("Payload chunks bytes inside the same closed Merkle memory", async () => {

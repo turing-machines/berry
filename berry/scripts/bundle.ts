@@ -22,14 +22,14 @@ class BundleCommand {
       const memory = Memory.volatile()
       const files = new FileSystem({ root: resolve(source), mediaType: mediaTypeOf })
       const root = new FileGraph(memory).capture(files.read("."), "world")
-      writeFileSync(resolve(output), Bundle.capture(memory, [root]).encode())
+      writeFileSync(resolve(output), Bundle.export(memory, [root]).encode())
       console.log(root.value)
       return
     }
     if (operation === "unfold" && source !== undefined && output !== undefined) {
       const memory = Memory.volatile()
       const bundle = Bundle.decode(new Uint8Array(readFileSync(resolve(source))))
-      const [root] = bundle.install(memory)
+      const [root] = bundle.import(memory)
       if (root === undefined || bundle.closure.roots.length !== 1) throw new Error("filesystem bundle must have exactly one root")
       const files = new FileSystem({ root: resolve(output), mediaType: mediaTypeOf, create: true })
       files.write(".", new FileGraph(memory).project(root))

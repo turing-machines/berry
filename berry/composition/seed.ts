@@ -10,9 +10,9 @@ export class Seed {
     this.#files = files
   }
 
-  bundle(): Bundle {
+  export(): Bundle {
     const memory = Memory.volatile()
     const root = new FileGraph(memory).capture(this.#files.read("."), "world")
-    return Bundle.capture(memory, [root])
+    return Bundle.export(memory, [root])
   }
 }

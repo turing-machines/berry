@@ -443,6 +443,10 @@ export class Architecture {
   if ((runtimeText.match(/files: fileGraph/g) ?? []).length !== 2 || !runtimeText.includes("graph: fileGraph")) {
     violations.push("composition/runtime.ts: standard file ingresses must share the one FileGraph for their Memory (§5, §10)")
   }
+  const bundleText = readFileSync(join(ROOT, "memory", "bundle.ts"), "utf8")
+  if (!bundleText.includes("static export(memory: Memory, roots: readonly Address[])") || !bundleText.includes("import(memory: Memory): readonly Address[]") || /static capture\(|install\(memory:/.test(bundleText)) {
+    violations.push("memory/bundle.ts: closed-graph exchange is exactly export/import; encode/decode remain its byte codec (§5)")
+  }
   const resolverText = readFileSync(join(ROOT, "processor", "resolver.ts"), "utf8")
   const fileWorldText = readFileSync(fileWorldFile, "utf8")
   const computerPortText = readFileSync(join(ROOT, "world", "computer.ts"), "utf8")
@@ -491,8 +495,11 @@ export class Architecture {
   if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("references: decoded.addresses.argumentReferences(call.args)")) {
     violations.push("processor: explicit argument addresses must resolve before outside dispatch (§7, §10)")
   }
-  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 5) {
-    violations.push("world/files.ts: edit_file, pin_file, pin_tree and both write_file forms must bind each returned path to its typed value (§7, §10, §13)")
+  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 6) {
+    violations.push("world/files.ts: read_file, edit_file, read_directory, write_directory and both write_file forms must bind each returned path to its typed value (§7, §10, §13)")
+  }
+  if (!fileWorldText.includes('name: "read_file"') || !fileWorldText.includes('name: "write_file"') || !fileWorldText.includes('name: "edit_file"') || !fileWorldText.includes('name: "read_directory"') || !fileWorldText.includes('name: "write_directory"') || /name: "pin_(?:file|tree)"|name: "write_tree"/.test(fileWorldText)) {
+    violations.push("world/files.ts: the filesystem ACI is exactly read_file, write_file, edit_file, read_directory and write_directory (§10)")
   }
   if (!computerText.includes('kind: "files", bindings:')) {
     violations.push("world/computer-tools.ts: declared files must bind their paths to their typed values (§7, §10)")
@@ -534,6 +541,9 @@ export class Architecture {
   const attachmentText = readFileSync(join(ROOT, "clients", "app", "src", "attachments.tsx"), "utf8")
   if (!attachmentText.includes('from "./entry.ts"') || /export type AttachmentEntry\s*=/.test(attachmentText)) {
     violations.push("clients/app/src/attachments.tsx: attachment identity must come from the pure entry projection (§13)")
+  }
+  if (!attachmentText.includes('lone.kind === "audio"') || !attachmentText.includes('<DomMedia tag="audio" uri={lone.uri}') || !attachmentText.includes("{metaLabel(lone)}")) {
+    violations.push("clients/app/src/attachments.tsx: the one attachment Gallery must render lone audio inline and document metadata from the shared entry (§13)")
   }
   const entryText = readFileSync(join(ROOT, "clients", "app", "src", "entry.ts"), "utf8")
   for (const required of ["entryOfBlock", "entriesOf", "treeChildren"]) {

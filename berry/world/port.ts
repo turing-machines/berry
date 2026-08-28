@@ -274,12 +274,12 @@ export class World {
     }
   }
 
-  bundle(root: Address = this.registers.head): Bundle {
-    return Bundle.capture(this.memory, [root])
+  export(root: Address = this.registers.head): Bundle {
+    return Bundle.export(this.memory, [root])
   }
 
-  install(bundle: Bundle): readonly Address[] {
-    return bundle.install(this.memory)
+  import(bundle: Bundle): readonly Address[] {
+    return bundle.import(this.memory)
   }
 
   closure(root: Address): readonly Block[] {

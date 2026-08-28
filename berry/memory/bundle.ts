@@ -70,7 +70,7 @@ export class Bundle {
     this.closure = closure
   }
 
-  static capture(memory: Memory, roots: readonly Address[]): Bundle {
+  static export(memory: Memory, roots: readonly Address[]): Bundle {
     return new Bundle(new Graph(memory).closure(roots))
   }
 
@@ -118,7 +118,7 @@ export class Bundle {
     return writer.finish()
   }
 
-  install(memory: Memory): readonly Address[] {
+  import(memory: Memory): readonly Address[] {
     for (const entry of this.closure.entries) {
       if (entry instanceof Blob) {
         const written = memory.appendBlob(entry.bytes())

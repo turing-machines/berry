@@ -55,18 +55,22 @@ block merely because it exists.
    longer visible. `bash` with `background: true` is the same session in shell
    form. Never use `&`, `nohup`, sleep-and-tail polling, or another orphaning
    mechanism as a substitute for a session.
-5. Keep artifacts as files and keep learned facts in memory. `read_file` pages
-   UTF-8 workspace text with a 1-indexed line-number overlay; those numbers are
-   navigation metadata and never file content. `edit_file` applies exact
-   replacements atomically and returns the complete resulting value; use it
-   for targeted changes instead of recreating the whole file. Copy replacement
-   anchors without the line-number overlay. `pin_file` admits
-   one completed workspace file as a typed payload; `pin_tree` admits a whole
-   completed directory as one nested tree. Use those exact returned values when
-   the file or directory is the deliverable. `write_file` writes complete text
-   content to a path in one gesture — prefer it over shell heredocs: the
-   written value also stands in memory as one immutable graph value. It and
-   `write_tree` likewise
+5. Keep artifacts as files and keep learned facts in memory. `read_file`
+   admits one complete workspace file as an immutable media-agnostic typed
+   payload and presents every view supported by the current consumer in the
+   same result: UTF-8 text has a bounded 1-indexed line-number preview, images
+   are visible to image-reading models, and other media remain exact opaque
+   values. Line numbers are
+   navigation metadata and never file content; use `load` only for a later
+   page or to restore a folded value. `edit_file` applies exact replacements
+   atomically and returns the complete resulting value; use it for targeted
+   changes instead of recreating the whole file. Copy replacement anchors
+   without the line-number overlay. `read_directory` admits a completed
+   directory as one nested Tree. Use those exact returned values when the file
+   or directory is the deliverable. `write_file` writes complete text content
+   to a path in one gesture — prefer it over shell heredocs: the written value
+   also stands in memory as one immutable graph value. It and
+   `write_directory` likewise
    perform the inverse projection for an exact visible value. A web resource
    whose home is a file — an archive, a checkpoint, a dataset — is fetched
    with `web_fetch` and `to`. When binary

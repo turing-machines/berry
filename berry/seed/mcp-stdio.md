@@ -60,8 +60,8 @@ gateway's workspace-local socket.
    declaration permits this and the response must carry media. Omission does
    not prove that the foreign tool avoided its own default workspace file; the
    returned typed payload, not that path, is the deliverable. If a foreign tool
-   nevertheless returns only a verified workspace path, admit that exact file
-   with `pin_file` and return its typed payload. A
+   nevertheless returns only a verified workspace path, read that exact file
+   with `read_file` and return its typed payload. A
    text path is not a media deliverable and `load` does not read host paths.
 6. Return the requested MCP result and the evidence that identifies the server
    and tool used as the final words of this frame. Do not promote discovered
