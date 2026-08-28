@@ -432,7 +432,7 @@ export class SpawnTool implements Tool {
 export class StdinTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "stdin",
-    description: "Write text to one live process; end true closes its stdin after the complete write.",
+    description: "Write text to one live process; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output arrives on the ordinary event road.",
     parameters: {
       type: "object",
       properties: {
@@ -440,6 +440,8 @@ export class StdinTool implements Tool {
         text: { type: "string" },
         line: { type: "boolean" },
         end: { type: "boolean" },
+        waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in this result." },
+        timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the awaited event; requires waitFor." },
       },
       required: ["process", "text"],
       additionalProperties: false,
@@ -459,11 +461,25 @@ export class StdinTool implements Tool {
     const text = fields["text"]
     if (typeof process !== "string" || typeof text !== "string") throw new Error("stdin needs process and text")
     refuseForeignKeys("stdin", fields, this.definition)
+    const waitFor = fields["waitFor"]
+    const timeout = fields["timeoutMs"]
+    if (waitFor !== undefined && !["event", "stdout", "stderr", "exit"].includes(waitFor as string)) throw new Error("stdin.waitFor is invalid")
+    if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("stdin.timeoutMs must be a positive integer")
+    if (timeout !== undefined && waitFor === undefined) throw new Error("stdin.timeoutMs requires waitFor")
     const bytes = new TextEncoder().encode(fields["line"] === true && !text.endsWith("\n") ? `${text}\n` : text)
-    const written = await this.#sessions.write(process, bytes, signal)
-    if (written !== bytes.length) throw new Error(`stdin accepted ${written} of ${bytes.length} bytes`)
+    if (waitFor === undefined) {
+      const written = await this.#sessions.write(process, bytes, signal)
+      if (written !== bytes.length) throw new Error(`stdin accepted ${written} of ${bytes.length} bytes`)
+      if (fields["end"] === true) await this.#sessions.close(process)
+      return [{ kind: "json", value: { ok: true, process, written, ended: fields["end"] === true } }]
+    }
+    const awaited = await this.#sessions.writeAwaiting(process, bytes, waitFor as SessionWait, timeout as number | undefined, signal)
+    if (awaited.written !== bytes.length) throw new Error(`stdin accepted ${awaited.written} of ${bytes.length} bytes`)
     if (fields["end"] === true) await this.#sessions.close(process)
-    return [{ kind: "json", value: { ok: true, process, written, ended: fields["end"] === true } }]
+    return [
+      { kind: "json", value: { ok: true, process, written: awaited.written, ended: fields["end"] === true, awaited: waitFor, outcome: awaited.outcome } },
+      ...awaited.content,
+    ]
   }
 }
 

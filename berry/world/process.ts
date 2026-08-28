@@ -63,12 +63,25 @@ type Delivery =
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
   | Readonly<{ kind: "lost" | "suspended" | "revived" }>
 
+/** One awaited stdin capture: while it stands, the session's deliveries
+ * hold here instead of entering the event road; the first accepted
+ * delivery settles it with the whole observed prefix as content, and a
+ * timeout or abort releases every held delivery back onto the road in
+ * order — nothing is lost, nothing arrives twice. */
+type CaptureState = {
+  accepts: (delivery: Delivery) => boolean
+  held: Delivery[]
+  content?: Content
+  observed?: Delivery
+  settle: (outcome: "event" | "timeout" | "aborted") => void
+}
+
 type SessionState = Readonly<{
   session: ProcessSession
   launch: SessionLaunch
   pending: Delivery[]
   waiters: Set<() => void>
-}> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number }
+}> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number; capture: CaptureState | undefined }
 
 class ProcessSession {
   readonly #process: ComputerProcess
@@ -240,7 +253,7 @@ export class ComputerSessions {
     const pending: Delivery[] = []
     let state!: SessionState
     const session = new ProcessSession(external, async (delivery) => this.#receive(process, state, delivery))
-    state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence }
+    state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence, capture: undefined }
     this.#sessions.set(process, state)
     this.#known.add(process)
     if (restored) this.#enqueue(process, state, { kind: "revived" })
@@ -295,6 +308,75 @@ export class ComputerSessions {
 
   async write(process: string, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
     return this.#required(process).session.write(bytes, signal)
+  }
+
+  /** The spawn contract's awaited event, completed to stdin: the write
+   * lands, then the observed prefix through the first accepted event is
+   * consumed from the stream and carried by this result — one physical
+   * event keeps one computational receipt, and the writer reads its
+   * answer without a second pass (a live model burned an empty
+   * `processes` tick per command just to absorb its own echo). The
+   * capture arms BEFORE the write so the answer cannot slip past; on
+   * timeout or abort every held delivery flows back onto the ordinary
+   * event road in order. */
+  async writeAwaiting(process: string, bytes: Uint8Array, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<Readonly<{ written: number; outcome: "event" | "timeout"; selected: boolean; content: Content }>> {
+    const state = this.#required(process)
+    if (!state.announced) throw new Error("await stdin only on a committed session; an uncommitted spawn awaits through its own result")
+    if (state.capture !== undefined) throw new Error("one awaited stdin at a time on a session")
+    const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
+    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("stdin timeout must be a positive integer")
+    const accepts = (delivery: Delivery): boolean => waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
+    let settled = false
+    let capture!: CaptureState
+    const outcome = new Promise<"event" | "timeout" | "aborted">((resolve) => {
+      capture = {
+        accepts,
+        held: [],
+        // settle runs INSIDE the session's serial chain, so numbering
+        // the consumed prefix here keeps sequence order exact
+        settle: (verdict) => {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort)
+          state.capture = undefined
+          if (verdict === "event") {
+            capture.content = capture.held.splice(0).flatMap((delivery) => this.#notice(process, state.sequence++, delivery))
+          } else {
+            for (const delivery of capture.held.splice(0)) this.#deliverNotice(process, state, delivery)
+          }
+          resolve(verdict)
+        },
+      }
+      state.capture = capture
+      // a late settle joins the chain, so deliveries already queued keep
+      // their place ahead of the release
+      const finishOnChain = (verdict: "timeout" | "aborted"): void => {
+        state.chain = state.chain.then(() => capture.settle(verdict))
+      }
+      timer = setTimeout(() => finishOnChain("timeout"), timeout)
+      onAbort = () => finishOnChain("aborted")
+      signal?.addEventListener("abort", onAbort, { once: true })
+      if (signal?.aborted === true) finishOnChain("aborted")
+    })
+    let written: number
+    try {
+      written = await state.session.write(bytes, signal)
+    } catch (error) {
+      state.chain = state.chain.then(() => capture.settle("aborted"))
+      await outcome
+      throw error
+    }
+    const verdict = await outcome
+    if (verdict === "aborted") throw new DOMException("stdin interrupted", "AbortError")
+    return {
+      written,
+      outcome: verdict,
+      selected: verdict === "event" && (waitFor === "event" || capture.observed?.kind === waitFor),
+      content: verdict === "event" ? capture.content ?? [] : [],
+    }
   }
 
   async close(process: string): Promise<void> {
@@ -448,14 +530,27 @@ export class ComputerSessions {
 
   #enqueue(process: string, state: SessionState, delivery: Delivery): void {
     state.chain = state.chain.then(() => {
-      const notice = this.#notice(process, state.sequence++, delivery)
-      // The caller's wake policy: stream output under `terminal` or
-      // `never` is recorded without beginning a pass — the words absorb
-      // at the next cycle boundary like any staged machine-side word.
-      const policy = state.launch.notify ?? "every"
-      const wakes = policy === "every" || (policy === "terminal" && delivery.kind !== "stdout" && delivery.kind !== "stderr")
-      this.#deliver?.({ content: notice, wake: !this.#closing && !state.quiet && wakes })
+      const capture = state.capture
+      if (capture !== undefined) {
+        capture.held.push(delivery)
+        if (capture.accepts(delivery)) {
+          capture.observed = delivery
+          capture.settle("event")
+        }
+        return
+      }
+      this.#deliverNotice(process, state, delivery)
     })
+  }
+
+  #deliverNotice(process: string, state: SessionState, delivery: Delivery): void {
+    const notice = this.#notice(process, state.sequence++, delivery)
+    // The caller's wake policy: stream output under `terminal` or
+    // `never` is recorded without beginning a pass — the words absorb
+    // at the next cycle boundary like any staged machine-side word.
+    const policy = state.launch.notify ?? "every"
+    const wakes = policy === "every" || (policy === "terminal" && delivery.kind !== "stdout" && delivery.kind !== "stderr")
+    this.#deliver?.({ content: notice, wake: !this.#closing && !state.quiet && wakes })
   }
 
   /** The live registry's one reader: every published view of a live

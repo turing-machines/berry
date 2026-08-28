@@ -17,7 +17,10 @@ Geometry is the viewer's, latest wins — never drive it.
 1. YOUR road in is `stdin`: every write is a recorded act, and a shell
    command only executes when its newline arrives — pass `line: true`
    (or end the value with \n); a write without it leaves the command
-   sitting unexecuted at the prompt.
+   sitting unexecuted at the prompt. To read the answer in the SAME
+   result, add `waitFor: "stdout"` with a finite `timeoutMs` — the echo
+   and output ride back with the write, and you never burn a pass on an
+   idle tick just to absorb your own command's answer.
 
 2. KEY NOTATION (vim's canon) decodes on your road only: `<Esc>`,
    `<CR>`/`<Enter>`, `<Tab>`, `<BS>`, `<Del>`, `<Space>`, arrows,

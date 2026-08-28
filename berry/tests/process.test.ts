@@ -518,3 +518,64 @@ test("the composition lends its node_modules to the programs area as one symlink
   assert.equal(readlinkSync(join(programs, "node_modules")), modules)
   rmSync(workspace, { recursive: true, force: true })
 })
+
+test("an awaited stdin carries the observed prefix through the first selected event in its own result, and nothing arrives twice", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"a".repeat(63)}b`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "shell", notify: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+
+  const pending = sessions.writeAwaiting(process, new TextEncoder().encode("date\n"), "stdout", 200)
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode("warn\n") })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("$ date\nFri\n") })
+  const awaited = await pending
+  assert.equal(awaited.outcome, "event")
+  assert.equal(awaited.selected, true)
+  // the prefix THROUGH the match: the stray stderr rides too, in order
+  const spoken = awaited.content.flatMap((part) => part.kind === "text" ? [part.text] : [])
+  assert.deepEqual(spoken, ["warn\n", "$ date\nFri\n"])
+  // consumed events never arrive again as process notices
+  await wait(10)
+  assert.equal(notices.length, 0)
+
+  // a later event flows on the ordinary road
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("later\n") })
+  await until(() => notices.length === 1)
+  await sessions.shutdown()
+})
+
+test("an awaited stdin timeout loses nothing: held events release onto the ordinary road in order", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"a".repeat(63)}c`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "shell" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+
+  const pending = sessions.writeAwaiting(process, new TextEncoder().encode("slow\n"), "exit", 30)
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("still working\n") })
+  const awaited = await pending
+  assert.equal(awaited.outcome, "timeout")
+  assert.deepEqual(awaited.content, [])
+  // the held stdout was released, in order, with its sequence number
+  await until(() => notices.length === 1)
+  const lead = notices[0]?.content[0]
+  assert.ok(lead?.kind === "json" && typeof lead.value === "object" && lead.value !== null && !Array.isArray(lead.value))
+  assert.equal((lead.value as Readonly<Record<string, unknown>>)["sequence"], 0)
+  // only one awaited write at a time
+  const both = sessions.writeAwaiting(process, new TextEncoder().encode("a\n"), "stdout", 100)
+  await assert.rejects(sessions.writeAwaiting(process, new TextEncoder().encode("b\n"), "stdout", 100), /one awaited stdin at a time/)
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("ok\n") })
+  await both
+  await sessions.shutdown()
+})

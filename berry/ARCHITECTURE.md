@@ -630,7 +630,14 @@ request an event class under a finite wall; the observed prefix through its
 first occurrence is consumed from the stream and carried by the spawn result,
 without assigning it a readiness meaning. If a physical terminal occurs first,
 that same prefix and terminal become an unsuccessful spawn result rather than
-being erased by a generic Tool fault. Afterwards each remaining process
+being erased by a generic Tool fault. The same awaited-event contract is
+completed to `stdin` on a live session: a write may select an event class
+under a finite wall, arming its capture before the bytes land so the answer
+cannot slip past, and the observed prefix through the first accepted event is
+consumed from the stream and carried by the stdin result — one physical event
+keeps one computational receipt, and a writer reads its answer without a
+second pass. A timeout or abort releases every held event back onto the
+ordinary road in order. Afterwards each remaining process
 event enters World as the ordinary `input` Block the compiler and glass already
 render, distinguished only by `process` provenance. Thus one physical event has one computational
 receipt and cannot race its own spawn acknowledgement. Per-session order is

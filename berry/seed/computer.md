@@ -50,7 +50,11 @@ block merely because it exists.
    its observed prefix and terminal; read them before changing the launch. A
    natural exit arrives on the same surface too; a committed `stop`
    result is already its terminal receipt and therefore has no duplicate exit
-   event. Use `stdin` for later writes, with `end: true` only on the last write;
+   event. Use `stdin` for later writes, with `end: true` only on the last
+   write — and with `waitFor` plus a finite `timeoutMs` when the write
+   expects an answer: the observed prefix through the first selected
+   event rides the same result, so a command and its output cost one
+   pass;
    use `stop` to ensure termination; use `processes` when the live name is no
    longer visible. `bash` with `background: true` is the same session in shell
    form. Never use `&`, `nohup`, sleep-and-tail polling, or another orphaning
