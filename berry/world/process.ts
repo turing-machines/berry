@@ -5,10 +5,19 @@ import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
 
+/** The session's wake policy, chosen by the spawn's caller — the owner
+ * of the process's meaning. `every` begins a pass per event on an idle
+ * machine (the bounded default); `terminal` records stream output
+ * quietly and wakes only when the process ends; `never` records
+ * everything quietly for the next pass to absorb. The policy rides the
+ * RECORDED launch, so revival restores it — and a chatty server can no
+ * longer buy a model pass per access-log line. */
+export type SessionNotify = "every" | "terminal" | "never"
+
 export type SessionLaunch =
-  | Readonly<{ kind: "command"; command: string; cwd?: string }>
-  | Readonly<{ kind: "bash"; command: string; cwd?: string }>
-  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string }>
+  | Readonly<{ kind: "command"; command: string; cwd?: string; notify?: SessionNotify }>
+  | Readonly<{ kind: "bash"; command: string; cwd?: string; notify?: SessionNotify }>
+  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string; notify?: SessionNotify }>
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 export type SessionTerminal = "exit" | "lost" | "suspended"
@@ -199,10 +208,11 @@ export class ComputerSessions {
   }
 
   describe(launch: SessionLaunch): Json {
+    const notify = launch.notify === undefined ? {} : { notify: launch.notify }
     if (launch.kind === "command" || launch.kind === "bash") {
-      return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+      return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify }
     }
-    return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
+    return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify }
   }
 
   async open(process: string, launch: SessionLaunch, restored = false, sequence = 0): Promise<"running" | "exited"> {
@@ -419,7 +429,12 @@ export class ComputerSessions {
   #enqueue(process: string, state: SessionState, delivery: Delivery): void {
     state.chain = state.chain.then(() => {
       const notice = this.#notice(process, state.sequence++, delivery)
-      this.#deliver?.({ content: notice, wake: !this.#closing && !state.quiet })
+      // The caller's wake policy: stream output under `terminal` or
+      // `never` is recorded without beginning a pass — the words absorb
+      // at the next cycle boundary like any staged machine-side word.
+      const policy = state.launch.notify ?? "every"
+      const wakes = policy === "every" || (policy === "terminal" && delivery.kind !== "stdout" && delivery.kind !== "stderr")
+      this.#deliver?.({ content: notice, wake: !this.#closing && !state.quiet && wakes })
     })
   }
 
@@ -500,8 +515,13 @@ export class ComputerSessions {
   #restoreLaunch(value: Json | undefined, result: Block): SessionLaunch | undefined {
     if (!this.#record(value) || typeof value["kind"] !== "string") return undefined
     const cwd = typeof value["cwd"] === "string" ? value["cwd"] : undefined
-    if ((value["kind"] === "command" || value["kind"] === "bash") && typeof value["command"] === "string") {
-      return { kind: value["kind"], command: value["command"], ...(cwd === undefined ? {} : { cwd }) }
+    const spoken = value["notify"]
+    const notify: { notify?: SessionNotify } = spoken === "every" || spoken === "terminal" || spoken === "never" ? { notify: spoken } : {}
+    if (value["kind"] === "command" && typeof value["command"] === "string") {
+      return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify }
+    }
+    if (value["kind"] === "bash" && typeof value["command"] === "string") {
+      return { kind: "bash", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify }
     }
     if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
     const program = result.parents.find((parent) => parent.value === value["program"])
@@ -512,7 +532,7 @@ export class ComputerSessions {
       : block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")
         ? new TextEncoder().encode(block.body.content.map((part) => part.kind === "text" ? part.text : "").join(""))
         : undefined
-    return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
+    return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify }
   }
 
   #record(value: Json | undefined): value is Readonly<Record<string, Json>> {

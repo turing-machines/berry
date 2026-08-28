@@ -54,7 +54,13 @@ block merely because it exists.
    use `stop` to ensure termination; use `processes` when the live name is no
    longer visible. `bash` with `background: true` is the same session in shell
    form. Never use `&`, `nohup`, sleep-and-tail polling, or another orphaning
-   mechanism as a substitute for a session.
+   mechanism as a substitute for a session. Choose the session's wake policy
+   with `notify`: a long-lived server or watcher whose stream is routine —
+   an access log, a heartbeat — belongs on `notify: "terminal"` (its output
+   is recorded quietly and only the process end wakes you); the default
+   `every` wakes a pass per event and suits short chatty work you are
+   actively steering. Also quiet what need not be spoken at all: a server
+   should not log every request to stdout when a file serves better.
 5. Keep artifacts as files and keep learned facts in memory. `read_file`
    admits one complete workspace file as an immutable media-agnostic typed
    payload and presents every view supported by the current consumer in the

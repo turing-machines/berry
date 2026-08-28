@@ -421,3 +421,25 @@ test("a foreground bound teaches the background gesture and carries the output t
     return true
   })
 })
+
+test("the caller's wake policy: terminal records stream output quietly and wakes only on the process end; the recorded launch carries it", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"c".repeat(64)}`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "server", notify: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("GET /api 200\n") })
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode("warn\n") })
+  external.emit({ kind: "exit", code: 0, signal: null })
+  await until(() => notices.length === 3)
+  // a chatty stream cannot buy a pass per line; the terminal still wakes
+  assert.deepEqual(notices.map((notice) => notice.wake), [false, false, true])
+  // the policy rides the recorded launch, so revival restores it
+  assert.deepEqual(sessions.describe({ kind: "command", command: "server", notify: "terminal" }), { kind: "command", command: "server", notify: "terminal" })
+  await sessions.shutdown()
+})

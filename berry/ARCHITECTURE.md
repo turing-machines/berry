@@ -634,7 +634,13 @@ being erased by a generic Tool fault. Afterwards each remaining process
 event enters World as the ordinary `input` Block the compiler and glass already
 render, distinguished only by `process` provenance. Thus one physical event has one computational
 receipt and cannot race its own spawn acknowledgement. Per-session order is
-observed order. Small frames are inline; a large or binary frame is one typed
+observed order. The spawn's caller — the owner of the process's meaning —
+selects the session's wake policy on the recorded launch: `every` (the
+default) wakes per event, `terminal` records stream output quietly and wakes
+only on the process end, `never` records everything quietly for the next pass
+to absorb. The policy rides the recorded launch and revival restores it, so a
+chatty server cannot buy a model pass per access-log line unless its caller
+asked for exactly that. Small frames are inline; a large or binary frame is one typed
 `process` Payload. Stopping reaches the whole external process group and has a
 finite TERM/KILL wall. One physical terminal has one computational receipt: a
 natural terminal enters as a process event, while a terminal caused by the

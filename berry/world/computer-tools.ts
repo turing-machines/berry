@@ -7,7 +7,7 @@ import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import { FileGraph } from "./files.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
-import type { ComputerSessions, PreparedStop, SessionLaunch, SessionResult, SessionWait } from "./process.ts"
+import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionWait } from "./process.ts"
 
 export type ComputerToolsOptions = Readonly<{
   sessions: ComputerSessions
@@ -45,20 +45,23 @@ class LaunchProjection {
   }
 
   spawn(args: Json, invocation?: ToolInvocation): SessionLaunch {
-    const { command, cwd } = this.#arguments(args, "spawn")
+    const { command, cwd, notify } = this.#arguments(args, "spawn")
     const address = invocation?.references.get(command)
-    if (address !== undefined) return this.#program(args, address, command, cwd)
+    const carried = notify === undefined ? {} : { notify }
+    if (address !== undefined) return { ...this.#program(args, address, command, cwd), ...carried }
     if (this.#json.isRecord(args) && args["args"] !== undefined) throw new Error("args requires an addressed command; put shell arguments inside a literal command")
-    return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }) }
+    return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }), ...carried }
   }
 
-  #arguments(args: Json, tool: "run" | "bash" | "spawn"): Readonly<{ command: string; cwd?: string }> {
+  #arguments(args: Json, tool: "run" | "bash" | "spawn"): Readonly<{ command: string; cwd?: string; notify?: SessionNotify }> {
     if (!this.#json.isRecord(args)) throw new Error(`${tool} arguments must be an object`)
     const command = args["command"]
     if (typeof command !== "string" || command === "") throw new Error("command must be a non-empty string")
     const cwd = args["cwd"]
     if (cwd !== undefined && typeof cwd !== "string") throw new Error("cwd must be a string")
-    return { command, ...(cwd === undefined ? {} : { cwd }) }
+    const notify = args["notify"]
+    if (notify !== undefined && notify !== "every" && notify !== "terminal" && notify !== "never") throw new Error("notify must be every, terminal or never")
+    return { command, ...(cwd === undefined ? {} : { cwd }), ...(notify === undefined ? {} : { notify }) }
   }
 
   #program(args: Json, address: Address, command: string, cwd?: string): SessionLaunch {
@@ -272,6 +275,7 @@ export class BashTool implements Tool {
         timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
         background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },
+        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Background only: the session's wake policy — every (default) wakes per event, terminal records stream output quietly and wakes on the process end, never records everything quietly. A long-lived server that logs per request belongs on terminal." },
       },
       required: ["command"],
       additionalProperties: false,
@@ -298,10 +302,12 @@ export class BashTool implements Tool {
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("bash.timeoutMs must be a positive integer")
     if (background !== undefined && typeof background !== "boolean") throw new Error("bash.background must be boolean")
     if (args["waitFor"] !== undefined && background !== true) throw new Error("bash.waitFor requires background true")
+    if (args["notify"] !== undefined && background !== true) throw new Error("bash.notify requires background true")
     if (background === true) {
       const forwarded: Record<string, Json> = { command: args["command"] as Json }
       if (args["cwd"] !== undefined) forwarded["cwd"] = args["cwd"]
       if (args["waitFor"] !== undefined) forwarded["waitFor"] = args["waitFor"]
+      if (args["notify"] !== undefined) forwarded["notify"] = args["notify"]
       if (timeout !== undefined) forwarded["timeoutMs"] = timeout
       return this.#spawn.invoke(forwarded, signal, invocation)
     }
@@ -336,6 +342,7 @@ export class SpawnTool implements Tool {
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event." },
+        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Wake policy for this session's events: every (default) begins a pass per event on an idle machine; terminal records stream output quietly and wakes only when the process ends; never records everything quietly for the next pass to absorb. A long-lived server that logs per request belongs on terminal." },
       },
       required: ["command"],
       additionalProperties: false,
