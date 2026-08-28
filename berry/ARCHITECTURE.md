@@ -700,7 +700,11 @@ may delegate that outer boundary to its enclosing container, but it does not
 redirect the working root. Visible program
 bytes materialize content-addressed in a composition-owned area outside the
 mutable workspace and are mounted read-only; workspace state can therefore
-never change what a program Address executes. `Clock`, `WebFetch`,
+never change what a program Address executes. That area carries the
+composition's `node_modules` on its resolution walk-up — one lent symlink —
+so a program buys a library the composition already owns instead of
+hand-rolling its protocol; the loan is composition authority, deliberately
+granted, never ambient. `Clock`, `WebFetch`,
 `WebSearch`, and `Peer` are other Tools. Their authority is supplied only by
 composition.
 

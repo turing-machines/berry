@@ -29,7 +29,7 @@
 // foreground group itself). Fallback: util-linux `script -qefc` — a
 // real PTY through pipes, no resize.
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 
@@ -138,6 +138,7 @@ let agentTimer
 let clean
 let grid
 let screenNoteTimer
+let viewerWss
 
 async function main() {
   // Signals are claimed FIRST — before any await and before any line
@@ -174,8 +175,11 @@ async function main() {
   // composition's node_modules walk), the terminal degrades to the
   // stated-fact projection, never refuses.
   grid = screenGrid()
-  // --- the viewer's WebSocket endpoint: hand-rolled RFC 6455 below —
-  // dependency-free by law of the isolated program area.
+  // --- the viewer's WebSocket endpoint: the protocol is BOUGHT (the
+  // `ws` package) — the programs area carries the composition's
+  // node_modules on its walk-up, so a program buys the library the
+  // composition already owns instead of hand-rolling the wire.
+  viewerWss = viewerServer()
   bridge.child.stdout.on('data', (chunk) => {
     // --- the human's projection: raw bytes to every viewer + replay.
     replay = Buffer.concat([replay, chunk])
@@ -239,7 +243,7 @@ async function main() {
       socket.destroy()
       return
     }
-    acceptViewerUpgrade(request, socket)
+    viewerWss.handleUpgrade(request, socket, Buffer.alloc(0), (client) => attachViewer(client))
   })
   await new Promise((resolveListen, reject) => {
     httpServer.once('error', reject)
@@ -834,132 +838,21 @@ function wsSend(socket, payload, binary) {
   } catch {}
 }
 
-// --- minimal WebSocket server: RFC 6455 hand-rolled, dependency-free.
-// A seed program executes from an isolated, content-addressed area with
-// no node_modules on any walk-up, so the wire it needs must live in its
-// own bytes (a live spawn died at startup teaching an npm install no
-// workspace could lawfully satisfy).
-const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-const WS_MAX_FRAME = 16 * 1024 * 1024
-
-function acceptViewerUpgrade(request, socket) {
-  const key = request.headers['sec-websocket-key']
-  if (typeof key !== 'string' || key === '') {
-    socket.destroy()
-    return
+/** The viewer's WebSocket server — the `ws` package resolved through
+ * the programs area, which carries the composition's node_modules on
+ * its walk-up (one lent symlink). Absent, the tool refuses AT STARTUP
+ * teaching the repair: a terminal whose viewer cannot open is not a
+ * terminal. */
+function viewerServer() {
+  let WebSocketServer
+  try {
+    const req = createRequire(import.meta.url)
+    const loaded = req('ws')
+    WebSocketServer = loaded.WebSocketServer ?? loaded.Server
+  } catch {
+    fail('the `ws` package is unreachable from the program area — the composition lends its node_modules beside the program; run npm install at the composition root and respawn')
   }
-  const accept = createHash('sha1').update(key + WS_GUID).digest('base64')
-  socket.write(
-    'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
-    `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
-  )
-  socket.setNoDelay(true)
-  attachViewer(wsWrap(socket))
-}
-
-// A wrapped raw socket speaking RFC 6455: client frames arrive masked
-// by law and unmask here; server frames leave unmasked. Fragments
-// reassemble, ping answers pong, close closes — the surface mirrors the
-// familiar ws socket (send/on/once/readyState/bufferedAmount/end).
-function wsWrap(socket) {
-  const handlers = { message: [], close: [], error: [] }
-  let buffer = Buffer.alloc(0)
-  let fragments = []
-  let open = true
-  const emit = (event, value) => {
-    for (const handler of [...handlers[event]]) handler(value)
-  }
-  const finish = () => {
-    if (!open) return
-    open = false
-    try { socket.destroy() } catch {}
-    emit('close')
-  }
-  const frame = (opcode, body) => {
-    if (body.length < 126) return Buffer.concat([Buffer.from([0x80 | opcode, body.length]), body])
-    if (body.length < 65536) {
-      const head = Buffer.alloc(4)
-      head[0] = 0x80 | opcode
-      head[1] = 126
-      head.writeUInt16BE(body.length, 2)
-      return Buffer.concat([head, body])
-    }
-    const head = Buffer.alloc(10)
-    head[0] = 0x80 | opcode
-    head[1] = 127
-    head.writeBigUInt64BE(BigInt(body.length), 2)
-    return Buffer.concat([head, body])
-  }
-  socket.on('data', (chunk) => {
-    buffer = Buffer.concat([buffer, chunk])
-    for (;;) {
-      if (buffer.length < 2) return
-      const fin = (buffer[0] & 0x80) !== 0
-      const opcode = buffer[0] & 0x0f
-      const masked = (buffer[1] & 0x80) !== 0
-      let length = buffer[1] & 0x7f
-      let at = 2
-      if (length === 126) {
-        if (buffer.length < 4) return
-        length = buffer.readUInt16BE(2)
-        at = 4
-      } else if (length === 127) {
-        if (buffer.length < 10) return
-        const wide = buffer.readBigUInt64BE(2)
-        if (wide > BigInt(WS_MAX_FRAME)) return finish()
-        length = Number(wide)
-        at = 10
-      }
-      if (length > WS_MAX_FRAME) return finish()
-      const maskAt = at
-      if (masked) at += 4
-      if (buffer.length < at + length) return
-      const body = Buffer.from(buffer.subarray(at, at + length))
-      if (masked) for (let i = 0; i < body.length; i += 1) body[i] ^= buffer[maskAt + (i & 3)]
-      buffer = buffer.subarray(at + length)
-      if (opcode === 0x8) {
-        try { socket.write(frame(0x8, Buffer.alloc(0))) } catch {}
-        return finish()
-      }
-      if (opcode === 0x9) {
-        try { socket.write(frame(0xa, body)) } catch {}
-        continue
-      }
-      if (opcode === 0xa) continue
-      if (opcode === 0x0 || opcode === 0x1 || opcode === 0x2) {
-        fragments.push(body)
-        if (!fin) continue
-        const whole = fragments.length === 1 ? fragments[0] : Buffer.concat(fragments)
-        fragments = []
-        emit('message', whole)
-      }
-    }
-  })
-  socket.on('error', (error) => emit('error', error))
-  socket.on('close', finish)
-  return {
-    OPEN: 1,
-    get readyState() { return open ? 1 : 3 },
-    get bufferedAmount() { return socket.writableLength },
-    send(payload, { binary } = {}) {
-      if (!open) return
-      const body = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload))
-      try { socket.write(frame(binary === true ? 0x2 : 0x1, body)) } catch {}
-    },
-    on(event, handler) { handlers[event]?.push(handler) },
-    once(event, handler) {
-      const wrapped = (value) => {
-        handlers[event] = handlers[event].filter((held) => held !== wrapped)
-        handler(value)
-      }
-      handlers[event]?.push(wrapped)
-    },
-    end() {
-      if (!open) return
-      try { socket.write(frame(0x8, Buffer.alloc(0))) } catch {}
-      finish()
-    },
-  }
+  return new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 })
 }
 
 function escapeHtml(text) {
@@ -1021,11 +914,18 @@ async function shutdown(code = 0) {
     clean?.drain()
   } catch {}
   for (const socket of sockets) {
+    // a ws socket terminates; it has no stream end() — the old spelling
+    // threw into its catch and left upgraded connections holding the
+    // http server's close open forever
     try {
-      socket.end()
+      if (typeof socket.terminate === 'function') socket.terminate()
+      else socket.close()
     } catch {}
   }
-  await new Promise((resolveClose) => (httpServer === undefined ? resolveClose() : httpServer.close(resolveClose)))
+  await Promise.race([
+    new Promise((resolveClose) => (httpServer === undefined ? resolveClose() : httpServer.close(resolveClose))),
+    new Promise((resolveClose) => setTimeout(resolveClose, 1000).unref?.()),
+  ])
   if (bridge !== undefined) {
     try {
       bridge.child.kill('SIGTERM')

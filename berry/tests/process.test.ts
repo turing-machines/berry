@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
@@ -504,4 +504,17 @@ test("the tool key gate is the schema itself: spawn admits every schema key (not
   )
   spawnTool.abandoned(invocation)
   await sessions.shutdown()
+})
+
+test("the composition lends its node_modules to the programs area as one symlink, so a program buys libraries instead of hand-rolling protocols", () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-lend-"))
+  const programs = join(workspace, "programs")
+  const modules = join(workspace, "modules")
+  mkdirSync(modules, { recursive: true })
+  new HostComputer({ root: workspace, programs, modules, environment: {}, isolated: false, terminationGraceMs: 50 })
+  assert.equal(readlinkSync(join(programs, "node_modules")), modules)
+  // idempotent: a second composition keeps the standing correct link
+  new HostComputer({ root: workspace, programs, modules, environment: {}, isolated: false, terminationGraceMs: 50 })
+  assert.equal(readlinkSync(join(programs, "node_modules")), modules)
+  rmSync(workspace, { recursive: true, force: true })
 })

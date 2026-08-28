@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcessByStdio } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { resolve, join, relative } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { Address } from "../memory/address.ts"
@@ -15,6 +15,11 @@ export type HostComputerOptions = Readonly<{
   root: string
   programs?: string
   temporary?: string
+  /** The composition's own `node_modules`, lent to the programs area as
+   * one symlink on its resolution walk-up: a program may buy a library
+   * the composition already owns instead of hand-rolling its protocol.
+   * The loan is composition authority, deliberately granted. */
+  modules?: string
   environment: Readonly<Record<string, string | undefined>>
   hidden?: readonly string[]
   isolated?: boolean
@@ -45,12 +50,33 @@ export class HostComputer implements ComputerPort {
     const programs = resolve(options.programs ?? join(this.#root, ".programs"))
     mkdirSync(programs, { recursive: true })
     this.#programs = realpathSync(programs)
+    if (options.modules !== undefined && existsSync(options.modules)) this.#lendModules(resolve(options.modules))
     this.#environment = { ...options.environment }
     this.#hidden = (options.hidden ?? []).map((path) => resolve(path)).filter(existsSync)
     this.#isolated = options.isolated ?? true
     this.#grace = options.terminationGraceMs ?? 2_000
     if (!Number.isSafeInteger(this.#grace) || this.#grace <= 0) throw new Error("terminationGraceMs must be a positive integer")
     if (this.#isolated && !HostComputer.isolationAvailable()) throw new Error("Computer isolation is unavailable; install bubblewrap or explicitly compose isolated: false")
+  }
+
+  /** One lent symlink: `<programs>/node_modules -> <composition modules>`.
+   * A program materializes beside it, so Node's ordinary walk-up finds
+   * the composition's libraries — inside the sandbox too, because the
+   * host tree stands read-only there. A standing correct link is kept;
+   * a real directory in its place also serves and is left alone. */
+  #lendModules(modules: string): void {
+    const link = join(this.#programs, "node_modules")
+    try {
+      if (readlinkSync(link) === modules) return
+      unlinkSync(link)
+    } catch {
+      /* absent, or a real directory that serves on its own */
+    }
+    try {
+      symlinkSync(modules, link)
+    } catch {
+      /* a concurrent composition already lent it */
+    }
   }
 
   static isolationAvailable(): boolean {

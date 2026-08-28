@@ -85,6 +85,7 @@ export class Composition {
         root: workspace,
         temporary: join(workspace, ".tmp"),
         programs: join(directory, "programs"),
+        modules: join(ROOT, "node_modules"),
         hidden: [directory, join(ROOT, "..", ".env")],
         isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
         environment: {
