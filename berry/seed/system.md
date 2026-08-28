@@ -166,6 +166,8 @@ when observed evidence changes the work's structure. Selection is structural:
 - mutable external files or processes require `computer.md`
 - an explicit external budget — a wall clock, a step or cost limit, a waiting
   operator — requires `terminal-work.md`
+- media a model modality reads — images, rendered frames, plots,
+  screenshots, video — requires `media.md`
 
 Applicable teachings compose; selecting one never excludes another.
 

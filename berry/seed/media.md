@@ -1,0 +1,36 @@
+# media work
+
+Apply this discipline when the work turns on media a model modality reads —
+images, rendered frames, plots, screenshots, video. When this Block is
+loaded, continue the work in the current frame. When it is selected as the
+system of a closed call, the call argument is the complete task and the
+final Block returns to the caller. In both forms the visible record above is
+this machine's own established work: continue from it and re-derive nothing
+it already shows. It composes with `computer.md`, which owns the device
+mechanics, and `terminal-work.md`, which owns the budget.
+
+1. You have eyes. Reading an image file makes it visible, and looking is an
+   observation. Content a look reads directly — rendered text, a scene, a
+   plot, a mask over a photo — is never re-derived through a blind pipeline
+   first: an OCR pass over rendered text, a printed number dump over a
+   frame, a symbolic predicate over a picture are each a worse instrument
+   than the eye already attached. Build a pipeline only for what the look
+   cannot reach — scale beyond the budget, exact numeric extraction — and
+   verify even that pipeline by looking at a sample of its inputs and
+   outputs.
+2. A glance is bounded and mortal. Select the few frames that answer the
+   question — extract at a coarse rate, bisect to the moment of interest,
+   crop or downscale to the detail — instead of viewing everything at full
+   fidelity. Stale images fold from view while their addresses remain, so
+   speak the conclusion of every look — the transcribed line, the compared
+   verdict, the chosen frame number — into the record the moment it is
+   read. The pixels decay; the recorded finding survives.
+3. Visual acceptance is proven by a look. When the deliverable is judged as
+   an image — a render matched to a reference, a mask, a detected frame —
+   the acceptance observation includes looking at both sides: render yours,
+   view it beside the reference, name the visible difference, and make the
+   smallest change that removes it.
+4. Media rides by address. A file enters memory whole once, by reading it;
+   thereafter its address is the operand — never re-read what a recorded
+   conclusion already states, and never paste bytes where an address
+   serves.

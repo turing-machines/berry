@@ -555,3 +555,12 @@ test("a child returns its deliverable as the final block without an address hand
   assert.match(system, /one brief handoff sentence—no recap, evidence list, or\s+regenerated copy/)
   assert.doesNotMatch(research, /full report:|Deliver by reference/)
 })
+
+test("the media teaching puts the model's own modality before blind pipelines", () => {
+  const media = read("seed/media.md")
+  assert.match(media, /Reading an image file makes it visible/)
+  assert.match(media, /never re-derived through a blind pipeline/)
+  assert.match(media, /conclusion of every look/)
+  assert.match(media, /Visual acceptance is proven by a look/)
+  assert.match(read("seed/system.md"), /media a model modality reads[\s\S]*requires `media\.md`/)
+})
