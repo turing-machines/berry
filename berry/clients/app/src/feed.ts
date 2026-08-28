@@ -50,12 +50,21 @@ export type FeedItem =
        * leading { at } (RFC 3339); a caption, never prose. */
       at?: string
     }>
+  /** A process event draws COLLAPSED, the way a tool card does: the
+   * envelope (process, event kind, bytes) is chrome in the title, the
+   * output is a capped mono preview, and consecutive events of one
+   * process coalesce into one card with a count — a full-screen TUI
+   * repainting every second cannot flood the document. */
   | Readonly<{
       kind: "process"
       id: string
       context: string
       segments: readonly BubbleSegment[]
       pending?: boolean
+      /** the event's envelope — the collapsed card's title facts */
+      meta?: Readonly<{ process: string; event: string; bytes?: number }>
+      /** the coalesced run: how many events this card stands for */
+      fold?: Readonly<{ events: number; bytes: number }>
     }>
   /** A successful result's declared presentable values. This is the
    * attachment default; an explicit placement in assistant prose owns the
@@ -104,6 +113,13 @@ export type FeedItem =
 
 /** A json part as prose, one statement: the value pretty-printed narrow. */
 const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
+
+/** Presentation-only control stripping for process output: ANSI CSI/OSC
+ * sequences, lone escapes and carriage returns leave the view (the
+ * record keeps every byte); blank runs collapse so a repainting TUI
+ * reads as text, not as cursor arithmetic. */
+const CONTROL = /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b[@-Z\\^_]|\r/g
+export const stripControl = (text: string): string => text.replace(CONTROL, "").replace(/\n{3,}/g, "\n\n").trim()
 
 /** A machine's name for the eye: the algorithm and the first hex of the
  * key — enough to tell two peers apart, never the whole 72 characters. */
@@ -435,6 +451,36 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         })
         continue
       }
+      // A PROCESS EVENT is work chrome, not conversation: its envelope
+      // becomes the collapsed card's title facts, its output a stripped
+      // mono preview, its payload a gallery ref — never raw JSON prose.
+      if (block.provenance === "process") {
+        let meta: Readonly<{ process: string; event: string; bytes?: number }> | undefined
+        const spoken: string[] = []
+        const eventRefs: MediaRef[] = []
+        for (const part of body.content) {
+          if (part.kind === "text") spoken.push(stripControl(part.text))
+          else if (part.kind === "json") {
+            const record = recordOf(part.value)
+            if (meta === undefined && record !== undefined && typeof record["process"] === "string" && typeof record["event"] === "string") {
+              meta = { process: record["process"], event: record["event"], ...(typeof record["bytes"] === "number" ? { bytes: record["bytes"] } : {}) }
+            } else spoken.push(proseOfJson(part.value))
+          } else eventRefs.push({ block: part.block })
+        }
+        const text = spoken.join("\n").trim()
+        out.push({
+          kind: "process",
+          id: block.id,
+          context,
+          segments: [
+            ...(text === "" ? [] : [{ kind: "text" as const, text }]),
+            ...eventRefs.map((held) => ({ kind: "media" as const, ...held })),
+          ],
+          ...(queued.has(block.id) ? { pending: true } : {}),
+          ...(meta === undefined ? {} : { meta }),
+        })
+        continue
+      }
       // words in the bubble, referenced blocks as its gallery; the json
       // part carrying { attachments } is the names' ride, not prose
       const words: string[] = []
@@ -465,11 +511,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         ...(words.length === 0 ? [] : [{ kind: "text" as const, text: words.join("\n") }]),
         ...blocks.map((held) => ({ kind: "media" as const, block: held, ...(names[held] === undefined ? {} : { name: names[held] }) })),
       ]
-      if (block.provenance === "process") {
-        out.push({ kind: "process", id: block.id, context, segments, pending: queued.has(block.id) })
-      } else {
-        out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
-      }
+      out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
     } else if (body.kind === "output") {
       // A fork frame is Processor provenance for one parent bundle slot. Its
       // call is already represented by that slot's card; drawing it again
@@ -602,11 +644,43 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     coalesced.push(end === at ? item : { ...item, refs })
     at = end
   }
+  // Consecutive events of ONE process are one collapsed card: the count
+  // and byte sum ride the fold, the newest text is the preview, and the
+  // distinct payloads keep one gallery slot each (identical frames share
+  // a content address and therefore one tile). Any other row breaks the run.
+  const folded: FeedItem[] = []
+  for (const item of coalesced) {
+    const prior = folded[folded.length - 1]
+    if (
+      item.kind !== "process" || item.meta === undefined
+      || prior === undefined || prior.kind !== "process" || prior.meta === undefined
+      || prior.context !== item.context || prior.meta.process !== item.meta.process
+    ) {
+      folded.push(item)
+      continue
+    }
+    const media = [...prior.segments, ...item.segments].filter((held): held is Extract<BubbleSegment, { kind: "media" }> => held.kind === "media")
+    const distinct = [...new Map(media.map((held) => [held.block, held])).values()].slice(-4)
+    const preview = [...item.segments].reverse().find((held) => held.kind === "text")
+      ?? [...prior.segments].reverse().find((held) => held.kind === "text")
+    folded[folded.length - 1] = {
+      kind: "process",
+      id: prior.id,
+      context: prior.context,
+      segments: [...(preview === undefined ? [] : [preview]), ...distinct],
+      ...(prior.pending === true || item.pending === true ? { pending: true } : {}),
+      meta: item.meta,
+      fold: {
+        events: (prior.fold?.events ?? 1) + 1,
+        bytes: (prior.fold?.bytes ?? prior.meta.bytes ?? 0) + (item.meta.bytes ?? 0),
+      },
+    }
+  }
   // the document's breaks: an answer that follows an answer of the same frame with nothing between (no word of the
   // world, no card) takes a dinkus before it — read per frame, so a fold never inherits another frame's break
   const separated: FeedItem[] = []
   const last = new Map<string, FeedItem>()
-  for (const item of coalesced) {
+  for (const item of folded) {
     const prior = last.get(item.context)
     if (item.kind === "bubble" && item.side === "assistant" && prior?.kind === "bubble" && prior.side === "assistant") {
       separated.push({ kind: "divider", id: `${item.id}-before`, context: item.context })

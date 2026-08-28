@@ -119,26 +119,43 @@ test("message prose stays inside the glass column even when a protocol word has 
   assert.match(rows, /processText: \{ maxWidth: "100%", minWidth: 0, flexShrink: 1/)
 })
 
-test("process provenance projects as an event surface, never as a user bubble", () => {
-  const processInput: WireBlock = {
-    id: "process-event",
+test("process provenance projects as a collapsed event card, never as a user bubble: the envelope is title chrome, consecutive events of one process coalesce, and control sequences leave the view", () => {
+  const event = (id: string, sequence: number, text: string, bytes = 4): WireBlock => ({
+    id,
     parents: [],
     provenance: "process",
     body: {
       kind: "input",
       content: [
-        { kind: "json", value: { process: "process:fixture:0", sequence: 0, event: "stdout", bytes: 4 } },
-        { kind: "text", text: "done" },
+        { kind: "json", value: { process: "process:fixture:0", sequence, event: "stdout", bytes } },
+        { kind: "text", text },
       ],
       tag: "g",
     },
-  }
+  })
 
-  const feed = buildFeed(pageOf([processInput]))
+  const feed = buildFeed(pageOf([event("e0", 0, "done")]))
   assert.equal(feed.length, 1)
-  const event = feed[0]
-  assert.ok(event?.kind === "process")
-  assert.deepEqual(event.segments, [{ kind: "text", text: "{\n \"process\": \"process:fixture:0\",\n \"sequence\": 0,\n \"event\": \"stdout\",\n \"bytes\": 4\n}\ndone" }])
+  const lone = feed[0]
+  assert.ok(lone?.kind === "process")
+  // the envelope is chrome, never prose; the words alone remain segments
+  assert.deepEqual(lone.meta, { process: "process:fixture:0", event: "stdout", bytes: 4 })
+  assert.deepEqual(lone.segments, [{ kind: "text", text: "done" }])
+  assert.equal(lone.fold, undefined)
+
+  // a repainting TUI: ANSI paint and cursor arithmetic leave the view,
+  // and the run of events collapses to ONE card counting them all
+  const run = buildFeed(pageOf([
+    event("e1", 1, "\u001b[35mframe one\u001b[0m\r", 10),
+    event("e2", 2, "\u001b[2K\u001b[1A\u001b[35mframe two\u001b[0m", 20),
+    event("e3", 3, "frame three", 30),
+  ]))
+  assert.equal(run.length, 1)
+  const card = run[0]
+  assert.ok(card?.kind === "process")
+  assert.deepEqual(card.fold, { events: 3, bytes: 60 })
+  assert.deepEqual(card.segments, [{ kind: "text", text: "frame three" }])
+  assert.equal(card.meta?.event, "stdout")
 })
 
 test("the pump is level-triggered — a burst coalesces into one trailing read, and no wake is lost", async () => {

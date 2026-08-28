@@ -4,7 +4,7 @@ import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { Pieces } from "./address-link.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
-import { Gallery, entriesOf } from "./attachments.tsx"
+import { Gallery, entriesOf, sizeLabel } from "./attachments.tsx"
 import type { BubbleSegment, FeedItem } from "./feed.ts"
 import { shortName } from "./feed.ts"
 import type { ViewKey } from "./ui-spec.ts"
@@ -110,6 +110,42 @@ export const FeedRow = ({
     return <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />
   }
   if (item.kind === "process") {
+    // THE COLLAPSED EVENT CARD, the tool card's grammar: the envelope is
+    // the title, the output a capped mono preview, the payloads a
+    // gallery — a repainting TUI reads as one quiet card, not a flood.
+    const meta = item.meta
+    if (meta !== undefined) {
+      const bare = meta.process.replace(/^process:/, "")
+      const [hex = "", slot] = bare.split(":")
+      const label = `#${hex.slice(0, 12)}${slot === undefined ? "" : `:${slot}`}`
+      const size = item.fold !== undefined ? sizeLabel(item.fold.bytes) : meta.bytes === undefined ? undefined : sizeLabel(meta.bytes)
+      const title = [
+        `process ${label}`,
+        meta.event,
+        ...(item.fold === undefined ? [] : [`${item.fold.events} events`]),
+        ...(size === undefined ? [] : [size]),
+      ].join(" · ")
+      const tone = meta.event === "stderr" ? color.danger : meta.event === "stdout" ? color.inkMuted : color.warn
+      const media = item.segments.filter((held): held is Extract<BubbleSegment, { kind: "media" }> => held.kind === "media")
+      const words = item.segments.filter((held): held is Extract<BubbleSegment, { kind: "text" }> => held.kind === "text")
+      const entries = entriesOf(media, descriptors, { payload: blob, bundle })
+      return (
+        <View style={[styles.card, item.pending === true && styles.pending]}>
+          <View style={styles.cardTitleRow}>
+            <View style={[styles.dot, { backgroundColor: tone }]} />
+            <Text style={styles.processTitle} numberOfLines={1}>
+              {title}
+            </Text>
+          </View>
+          {words.map((part, at) => (
+            <Text key={at} style={[styles.cardBody, breakableText]} numberOfLines={12}>
+              {part.text}
+            </Text>
+          ))}
+          {entries.length > 0 && <Gallery entries={entries} onOpen={(index) => onOpen(entries, index)} />}
+        </View>
+      )
+    }
     return (
       <View style={[styles.stackProcess, item.pending === true && styles.pending]}>
         {groupsOf(item.segments).map((group, at) => {
@@ -242,6 +278,7 @@ const styles = StyleSheet.create({
   },
   cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   cardTitle: { fontWeight: "600", fontSize: 13, color: color.ink },
+  processTitle: { flexShrink: 1, fontFamily: font.mono, fontSize: 11, color: color.inkSecondary },
   cardPending: { color: color.inkMuted, fontSize: 12 },
   cardBody: { fontFamily: font.mono, fontSize: 12, marginTop: 5, lineHeight: 17, color: color.inkSecondary },
   dot: { width: 7, height: 7, borderRadius: 4 },
