@@ -277,7 +277,7 @@ export class BashTool implements Tool {
       type: "object",
       properties: {
         command: { type: "string", description: "Bash command text or an explicit visible address of immutable command text." },
-        cwd: { type: "string", description: "Existing workspace-relative directory." },
+        cwd: { type: "string", description: "Existing directory inside the workspace: relative, or the sandbox's own /workspace spelling." },
         timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
         background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },
@@ -345,7 +345,7 @@ export class SpawnTool implements Tool {
         args: { type: "array", items: { type: "string" } },
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
-        timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event." },
+        timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout — later output arrives as process input messages." },
         notify: { type: "string", enum: ["every", "terminal", "never"], description: "Wake policy for this session's events: every (default) begins a pass per event on an idle machine; terminal records stream output quietly and wakes only when the process ends; never records everything quietly for the next pass to absorb. A long-lived server that logs per request belongs on terminal." },
       },
       required: ["command"],
@@ -375,13 +375,16 @@ export class SpawnTool implements Tool {
     try {
       if (signal?.aborted === true) throw new DOMException("spawn interrupted", "AbortError")
       const observation = waitFor === undefined ? undefined : await this.#sessions.waitForEvent(process, waitFor, timeoutMs, signal)
-      const selected = observation?.selected ?? true
+      // A wall that passed with nothing observed is an outcome on the
+      // receipt, never the session's death: the process keeps running and
+      // its later output arrives as ordinary process words.
+      const terminalBeforeEvent = observation?.outcome === "event" && !observation.selected
       const awaited = waitFor === "event" ? "event" : `${String(waitFor)} event`
       return [{
         kind: "json",
-        value: selected
-          ? { ok: true, process, state, launch: this.#sessions.describe(launch) }
-          : { ok: false, process, launch: this.#sessions.describe(launch), error: { code: "spawn_terminated", message: `process terminated before its first ${awaited}` } },
+        value: terminalBeforeEvent
+          ? { ok: false, process, launch: this.#sessions.describe(launch), error: { code: "spawn_terminated", message: `process terminated before its first ${awaited}` } }
+          : { ok: true, process, state, launch: this.#sessions.describe(launch), ...(observation?.outcome === "timeout" ? { awaited: waitFor as string, outcome: "timeout" } : {}) },
       }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? [])]
     } catch (error) {
       this.#pending.delete(key)

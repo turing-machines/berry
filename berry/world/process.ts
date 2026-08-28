@@ -39,7 +39,7 @@ export type LiveView = Readonly<{ process: string; url: string; title: string; r
 export const VIEW_ADDRESS_MARKER = "[live view address — held only by the live registry]"
 export type SessionTerminal = "exit" | "lost" | "suspended"
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
-export type SessionObservation = Readonly<{ content: Content; selected: boolean }>
+export type SessionObservation = Readonly<{ content: Content; selected: boolean; outcome: "event" | "timeout" }>
 export type SessionResult = Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array }>
 export type LiveSession = Readonly<{ process: string; launch: Json }>
 export type PreparedStop = Readonly<{
@@ -307,8 +307,11 @@ export class ComputerSessions {
     const accepts = ComputerSessions.#accepts(waitFor)
     const verdict = await this.#waitForPending(state, accepts, timeout, signal)
     if (verdict === "aborted") throw new DOMException("spawn interrupted", "AbortError")
-    const awaited = waitFor === "event" ? "event" : `${waitFor} event`
-    if (verdict === "timeout") throw new Error(`spawn produced no ${awaited} within ${timeout}ms`)
+    // A quiet wall is an outcome, never the session's death — the same law
+    // the awaited stdin settles by: the session stands and its later output
+    // arrives on the ordinary event road (a live model read the killed
+    // spawn as "shells are unavailable" and gave up the task).
+    if (verdict === "timeout") return { content: [], selected: false, outcome: "timeout" }
     const through = state.pending.findIndex(accepts)
     if (through < 0) throw new Error("process ended without the requested observable event")
     const observed = state.pending[through]
@@ -316,6 +319,7 @@ export class ComputerSessions {
     return {
       content: state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state.sequence++, delivery)),
       selected: waitFor === "event" || observed.kind === waitFor,
+      outcome: "event",
     }
   }
 

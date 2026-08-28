@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -485,6 +485,27 @@ test("isolated Computer writes its workspace but not the surrounding host", asyn
   assert.equal(readFileSync(join(root, ".tmp", "hardcoded"), "utf8"), "hardcoded")
   assert.equal(readFileSync(join(root, ".tmp", "configured"), "utf8"), "configured")
   assert.equal(existsSync(outside), false)
+})
+
+test("isolated Computer reads the sandbox's own /workspace spelling as its cwd", async (t) => {
+  if (!HostComputer.isolationAvailable()) {
+    t.skip("bubblewrap is unavailable")
+    return
+  }
+  const root = mkdtempSync(join(tmpdir(), "berry-cwd-workspace-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, "inner"))
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] } })
+  const sessions = new ComputerSessions({ computer, memory: volatileMemory() })
+  t.after(() => sessions.shutdown())
+
+  // pwd taught /workspace; the door must read that spelling back
+  const at = await sessions.run({ kind: "bash", command: "pwd", cwd: "/workspace" }, {})
+  assert.equal(at.exitCode, 0)
+  assert.equal(new TextDecoder().decode(at.stdout).trim(), "/workspace")
+  const inner = await sessions.run({ kind: "bash", command: "pwd", cwd: "/workspace/inner" }, {})
+  assert.equal(inner.exitCode, 0)
+  assert.equal(new TextDecoder().decode(inner.stdout).trim(), "/workspace/inner")
 })
 
 test("an isolated visible program executes immutable bytes from outside the workspace", async (t) => {

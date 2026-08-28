@@ -630,7 +630,10 @@ request an event class under a finite wall; the observed prefix through its
 first occurrence is consumed from the stream and carried by the spawn result,
 without assigning it a readiness meaning. If a physical terminal occurs first,
 that same prefix and terminal become an unsuccessful spawn result rather than
-being erased by a generic Tool fault. The same awaited-event contract is
+being erased by a generic Tool fault. A wall that passes with nothing observed
+is an outcome, never the session's death: the receipt states `outcome: timeout`
+and the session keeps running, its later output arriving on the ordinary
+road — an interactive shell that says nothing until fed is a lawful spawn. The same awaited-event contract is
 completed to `stdin` on a live session: a write may select an event class
 under a finite wall, arming its capture before the bytes land so the answer
 cannot slip past, and the observed prefix through the first accepted event is
@@ -699,7 +702,10 @@ stable name `/workspace`; the host installation path is not part of the
 Computer program, and no value renames the synthetic side of that
 one projection. Every process starts at `/workspace` unless its call selects
 an existing descendant, and canonical-path validation rejects every `cwd`
-escape. In the standard isolated composition the host and synthetic root are
+escape. The door reads every spelling it teaches: a `cwd` written as the
+sandbox's own absolute name (`/workspace`, or a path under it — the very
+spelling `pwd` prints inside isolation) names the same location under the
+root. In the standard isolated composition the host and synthetic root are
 read-only outside the workspace; `/tmp` is a projection of the workspace's `.tmp`,
 so temporary
 writes do not create a second mutable region. The explicit unsafe test harness

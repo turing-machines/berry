@@ -117,8 +117,16 @@ export class HostComputer implements ComputerPort {
     return process
   }
 
+  /** The door reads every spelling it teaches: inside isolation pwd
+   * prints /workspace, so an absolute path under the sandbox name is the
+   * same location under the root (a live model wrote back the cwd its
+   * own bash had printed and was refused). */
   #cwd(value?: string): string {
-    const requested = resolve(this.#root, value ?? ".")
+    const spoken = value ?? "."
+    const named = this.#isolated && (spoken === SANDBOX_WORKSPACE || spoken.startsWith(`${SANDBOX_WORKSPACE}/`))
+      ? `.${spoken.slice(SANDBOX_WORKSPACE.length)}`
+      : spoken
+    const requested = resolve(this.#root, named)
     if (!this.#inside(requested)) throw new Error("computer cwd escapes the workspace")
     let cwd: string
     try {

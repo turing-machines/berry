@@ -141,17 +141,33 @@ test("spawn carries the observed prefix through a selected event without competi
   await sessions.shutdown()
 })
 
-test("an awaited spawn event has a finite wall and abandons the uncommitted process", async () => {
+test("a quiet awaited spawn survives its wall: the receipt states outcome timeout and the session stays live", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
-  sessions.connect(() => undefined)
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
   const output = Address.parse(`sha256:${"e".repeat(64)}`)
   const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
   const tool = new SpawnTool({ sessions, memory })
 
-  await assert.rejects(tool.invoke({ command: "silent", waitFor: "event", timeoutMs: 2 }, undefined, invocation), /produced no event/)
-  assert.equal(sessions.live().length, 0)
+  const content = await tool.invoke({ command: "silent", waitFor: "event", timeoutMs: 2 }, undefined, invocation)
+  assert.deepEqual(content, [{
+    kind: "json",
+    value: {
+      ok: true,
+      process: sessions.name(output, 0),
+      state: "running",
+      launch: { kind: "command", command: "silent" },
+      awaited: "event",
+      outcome: "timeout",
+    },
+  }])
+  tool.committed(invocation)
+  assert.equal(sessions.live().length, 1)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("late\n") })
+  await until(() => notices.length === 1)
   await sessions.shutdown()
 })
 
