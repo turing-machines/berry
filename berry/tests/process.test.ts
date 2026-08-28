@@ -481,3 +481,27 @@ test("a stdout line that IS a view declaration publishes to the live registry: t
   await until(() => sessions.views().length === 0)
   await sessions.shutdown()
 })
+
+test("the tool key gate is the schema itself: spawn admits every schema key (notify included) and a refusal names the foreign key with the lawful set", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const spawnTool = new SpawnTool({ memory, sessions })
+  const invocation = { output: Address.parse(`sha256:${"e".repeat(64)}`), at: 0, tool: "spawn", args: null, references: new Map<string, Address>() }
+
+  const content = await spawnTool.invoke({ command: "fixture", notify: "terminal" }, undefined, invocation)
+  const receipt = content[0]
+  assert.ok(receipt?.kind === "json" && typeof receipt.value === "object" && receipt.value !== null && !Array.isArray(receipt.value))
+  const record = receipt.value as Readonly<{ ok: boolean; launch: Readonly<{ notify?: string }> }>
+  assert.equal(record.ok, true)
+  // the policy rides the recorded launch
+  assert.equal(record.launch.notify, "terminal")
+
+  await assert.rejects(
+    spawnTool.invoke({ command: "fixture", bogus: 1 }, undefined, { ...invocation, at: 1 }),
+    /spawn does not take "bogus" — its arguments are exactly .*notify/,
+  )
+  spawnTool.abandoned(invocation)
+  await sessions.shutdown()
+})

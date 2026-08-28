@@ -6,6 +6,19 @@ import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import { FileGraph } from "./files.ts"
+
+/** The one argument-key gate every Computer tool shares: the allowed
+ * keys ARE the tool's own schema properties — one source of truth, so a
+ * grown parameter can never be refused by a stale checker again (a live
+ * model lost eight passes to a bare "spawn arguments are invalid"
+ * because `notify` grew in the schema but not in a hand-kept list). The
+ * refusal names the foreign key and the whole lawful set. */
+const refuseForeignKeys = (tool: string, args: Readonly<Record<string, Json>>, definition: ToolDefinition): void => {
+  const parameters = definition.parameters as Readonly<{ properties?: Readonly<Record<string, Json>> }>
+  const allowed = Object.keys(parameters.properties ?? {})
+  const foreign = Object.keys(args).find((key) => !allowed.includes(key))
+  if (foreign !== undefined) throw new Error(`${tool} does not take "${foreign}" — its arguments are exactly ${allowed.join(", ")}`)
+}
 import type { Tool, ToolInvocation } from "./tool.ts"
 import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionWait } from "./process.ts"
 
@@ -244,7 +257,7 @@ export class RunTool implements Tool {
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     if (!this.#json.isRecord(args)) throw new Error("run arguments must be an object")
-    if (Object.keys(args).some((key) => !["command", "args", "cwd", "input", "timeoutMs", "framing", "stdoutMediaType"].includes(key))) throw new Error("run has an unknown argument")
+    refuseForeignKeys("run", args, this.definition)
     const input = args["input"]
     const timeout = args["timeoutMs"]
     const framing = args["framing"]
@@ -296,7 +309,7 @@ export class BashTool implements Tool {
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     if (!this.#json.isRecord(args)) throw new Error("bash arguments must be an object")
-    if (Object.keys(args).some((key) => !["command", "cwd", "timeoutMs", "background", "waitFor"].includes(key))) throw new Error("bash has an unknown argument")
+    refuseForeignKeys("bash", args, this.definition)
     const timeout = args["timeoutMs"]
     const background = args["background"]
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("bash.timeoutMs must be a positive integer")
@@ -359,10 +372,9 @@ export class SpawnTool implements Tool {
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     if (invocation === undefined) throw new Error("spawn needs a recorded tool invocation")
-    if (typeof args !== "object" || args === null || Array.isArray(args) || Object.keys(args).some((key) => !["command", "args", "cwd", "waitFor", "timeoutMs"].includes(key))) {
-      throw new Error("spawn arguments are invalid")
-    }
+    if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("spawn arguments must be an object")
     const fields = args as Readonly<Record<string, Json>>
+    refuseForeignKeys("spawn", fields, this.definition)
     const waitFor = fields["waitFor"]
     const timeout = fields["timeoutMs"]
     if (waitFor !== undefined && !["event", "stdout", "stderr", "exit"].includes(waitFor as string)) throw new Error("spawn.waitFor is invalid")
@@ -446,7 +458,7 @@ export class StdinTool implements Tool {
     const process = fields["process"]
     const text = fields["text"]
     if (typeof process !== "string" || typeof text !== "string") throw new Error("stdin needs process and text")
-    if (Object.keys(fields).some((key) => !["process", "text", "line", "end"].includes(key))) throw new Error("stdin has an unknown argument")
+    refuseForeignKeys("stdin", fields, this.definition)
     const bytes = new TextEncoder().encode(fields["line"] === true && !text.endsWith("\n") ? `${text}\n` : text)
     const written = await this.#sessions.write(process, bytes, signal)
     if (written !== bytes.length) throw new Error(`stdin accepted ${written} of ${bytes.length} bytes`)
