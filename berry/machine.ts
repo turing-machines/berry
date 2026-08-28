@@ -25,6 +25,13 @@ export type MachineOptions = Readonly<{
   head: HeadPort
   log?: LogPort
   limits: CompilerLimits & Readonly<{ outputWindow: number }>
+  /** THE CAPABILITIES DECLARATION (the canon of the era: a session opens
+   * by declaring what it can do): composition's auto-derived record of the
+   * assembly — the model's modalities and windows, the computer's
+   * projection. Recorded at birth beside the tool table and rendered in
+   * the window, so the machine reads what it can do from the record
+   * instead of guessing. */
+  capabilities?: Json
 }>
 
 /** One installation that composes Memory, Processor and connected ports. */
@@ -33,6 +40,7 @@ export class Machine {
   readonly memory: Memory
   readonly #modelName: string
   readonly #tools: ToolPort
+  readonly #capabilities: Json | undefined
   readonly #processor: Processor
   #running = false
 
@@ -42,6 +50,7 @@ export class Machine {
     this.memory = options.memory
     this.#modelName = options.modelName ?? "model"
     this.#tools = options.tools
+    this.#capabilities = options.capabilities
     this.#processor = new Processor({
       memory: options.memory,
       model: options.model,
@@ -66,6 +75,7 @@ export class Machine {
       const system = this.#systemOf(namespace) ?? origin
       const tools = this.#tools.definitions as unknown as Json
       const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
+      const capabilityBlock = this.#capabilities === undefined ? undefined : this.memory.append(BlockDraft.data([{ kind: "json", value: { capabilities: this.#capabilities } }], "world"))
       const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
       const tag = this.memory.append(BlockDraft.data([
         { kind: "json", value: {
@@ -73,11 +83,13 @@ export class Machine {
           namespace: namespace.value,
           tools: toolTable.value,
           model: this.#modelName,
+          ...(capabilityBlock === undefined ? {} : { capabilities: capabilityBlock.value }),
           ...(argumentBlock === undefined ? {} : { argument: argumentBlock.value }),
         } },
         { kind: "block", block: system },
         { kind: "block", block: namespace },
         { kind: "block", block: toolTable },
+        ...(capabilityBlock === undefined ? [] : [{ kind: "block" as const, block: capabilityBlock }]),
         ...(argumentBlock === undefined ? [] : [{ kind: "block" as const, block: argumentBlock }]),
       ], "world", [origin]))
       this.#processor.start(tag)
@@ -172,6 +184,24 @@ export class Machine {
     const systemAddress = role("system")
     const namespaceAddress = role("namespace")
     const toolAddress = role("tools")
+    // The recorded capabilities are the assembly's own claim: a differing
+    // assembly cannot silently inhabit the record. A stored past without
+    // the role restores under any assembly — the check reads only what
+    // the record states.
+    const capabilityValue = configured["capabilities"]
+    if (capabilityValue !== undefined) {
+      if (typeof capabilityValue !== "string") throw new Error("root capabilities are not an address")
+      let capabilityAddress: Address
+      try {
+        capabilityAddress = Address.parse(capabilityValue)
+      } catch {
+        throw new Error("root capabilities are not an address")
+      }
+      if (!block?.parents.some((parent) => parent.equals(capabilityAddress))) throw new Error("root capabilities are not a typed edge")
+      const held = this.memory.get(capabilityAddress)?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value["capabilities"] !== undefined)
+      if (held?.kind !== "json" || !CanonicalCodec.isRecord(held.value)) throw new Error("root capabilities are malformed")
+      if (codec.stringify(held.value["capabilities"] ?? null) !== codec.stringify(this.#capabilities ?? null)) throw new Error("assembled capabilities differ from the root system")
+    }
     const argumentValue = configured["argument"]
     if (argumentValue !== undefined) {
       if (typeof argumentValue !== "string") throw new Error("root argument is not an address")

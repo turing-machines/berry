@@ -258,9 +258,11 @@ export class ContextCompiler {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const namespace = this.#namespace(registers.tag)
+    const capabilities = this.#tagRole(registers.tag, "capabilities")
     const bindings = [...namespace.entries, ...this.#treeBindings(visible), ...this.#resultBindings(visible)]
     const hashes: Address[] = [registers.head, registers.base, registers.tag, systemSource.owner, toolTable, namespace.root, ...namespace.entries.map((entry) => entry.address)]
     if (registers.frame !== undefined) hashes.push(registers.frame)
+    if (capabilities !== undefined) hashes.push(capabilities)
     for (const block of visible) {
       hashes.push(block.address, ...this.#messageReferences(block))
     }
@@ -294,7 +296,14 @@ export class ContextCompiler {
       argumentSection = `\n\n---\n\nargument ${addresses.addressOf(argument.owner)}\n${zipped}`
       argumentMessage = { address: argument.owner, text: zipped }
     }
-    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}${argumentSection}` }
+    // THE CAPABILITIES SECTION: what this assembly can do, recorded at
+    // birth — the machine reads its model's modalities and its computer's
+    // projection from the record, never from guesswork.
+    const capabilityBlock = capabilities === undefined ? undefined : this.#block(capabilities, "capabilities")
+    const capabilitySection = capabilities === undefined || capabilityBlock === undefined
+      ? ""
+      : `\n\ncapabilities ${addresses.addressOf(capabilities)}\n${this.#contentText(capabilityBlock.content, capabilityBlock, addresses)}`
+    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}${capabilitySection}${argumentSection}` }
     const messages: Message[] = []
     for (const block of visible) messages.push(this.#message(block, addresses))
     // The cut statement rides the FIRST surviving message, not the system
@@ -438,7 +447,7 @@ export class ContextCompiler {
     return address
   }
 
-  #tagRole(tag: Address, name: "system" | "namespace" | "tools" | "argument"): Address | undefined {
+  #tagRole(tag: Address, name: "system" | "namespace" | "tools" | "argument" | "capabilities"): Address | undefined {
     const block = this.#block(tag, "tag")
     const part = block.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value))
     const held = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value[name] : undefined

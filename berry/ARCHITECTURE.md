@@ -136,7 +136,8 @@ Registers = { head, base, tag, frame? }
 - `head` names the newest committed block
 - `base` is the context-window cursor on the primary-parent lineage of `head`
 - `tag` names the computation lineage and the block that links its system,
-  namespace, tool table, model identity, and optional startup argument
+  namespace, tool table, model identity, optional capabilities declaration,
+  and optional startup argument
 - `frame` names the closed call whose continuation is running
 - absent `frame` means the top level
 
@@ -601,7 +602,17 @@ applies.
 
 A `Tool` has a definition and one asynchronous invocation. The root
 system records the exact tool table at first start. The compiler
-reads permissions from that immutable block. `Tools` concurrently routes the
+reads permissions from that immutable block. Beside it stands THE
+CAPABILITIES DECLARATION — the era's own canon: a session opens by
+declaring what it can do. Composition derives it automatically from the
+catalog's facts and the wired computer (the model's name, `reads` and
+`emits` modalities, token windows; the computer's isolation and workspace
+projection), the machine records it at birth as a tag-linked block, the
+compiler renders it in the system region, and a differing assembly cannot
+silently inhabit the record. The machine therefore reads what it can do —
+whether it has eyes, how large its window is — from the record, never from
+guesswork; what the WORLD contains (an installed converter, a reachable
+service) stays the model's to probe through its instruments. `Tools` concurrently routes the
 outside subset of a recorded call bundle, catches each outside failure into
 its result content, and returns all answers to `Processor` for ordered commit.
 `Processor` imports no concrete tool.
@@ -808,7 +819,8 @@ the aperture collapses back to it. Tool lifecycle acknowledgements are
 withheld until that join stands and are abandoned together if the common
 cancellation lease is revoked.
 
-`tag` is extensional: equal system, namespace, tool table, model, and optional
+`tag` is extensional: equal system, namespace, tool table, model, optional
+capabilities declaration, and optional
 startup argument produce the same address. The host installation has a
 separate nominal `machineId`,
 minted by composition and persisted beside the root, never in Memory or a

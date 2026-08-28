@@ -134,6 +134,27 @@ export class Composition {
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
+    // THE CAPABILITIES DECLARATION: composition derives what this assembly
+    // can do — from the catalog's own facts and the wired computer, never
+    // hand-written — and the machine records it at birth beside the tool
+    // table, so the model reads its modalities instead of guessing them
+    // (a live model refused to look at a scan, sure it had no eyes).
+    const capabilities = {
+      model: {
+        name: this.modelName,
+        reads: [...modelEntry.reads],
+        emits: [...modelEntry.emits],
+        contextWindow: modelEntry.contextWindow,
+        maxOutput: modelEntry.maxOutput,
+      },
+      computer: {
+        isolated,
+        workspace: isolated ? SANDBOX_WORKSPACE : workspace,
+        platform: process.platform,
+        arch: process.arch,
+        node: process.version,
+      },
+    }
     const machine = new Machine({
       machineId: root.identity,
       memory,
@@ -141,6 +162,7 @@ export class Composition {
       modelName: this.modelName,
       tools: new Tools(tools),
       head: root,
+      capabilities,
       log: this.logger.channel("machine"),
       // The advertised window contains prompt and completion. Reserving the
       // configured completion cap leaves the compiler its lawful input side.

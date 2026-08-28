@@ -292,6 +292,41 @@ test("a new machine needs neither a Bundle nor system.md", () => {
   assert.match(seededContext.system.text, /note\.md/)
 })
 
+test("birth records the capabilities declaration and the window renders it; a differing assembly refuses the record", () => {
+  const memory = volatileMemory()
+  const head = new VolatileHead()
+  const capabilities = { model: { name: "m", reads: ["text", "image"] }, computer: { isolated: true } }
+  const machine = new Machine({ machineId: "capable", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head, capabilities })
+  const registers = machine.start()
+
+  // the tag links the declaration as a typed edge
+  const tag = memory.get(registers.tag)
+  const config = tag?.content.find((part) => part.kind === "json")
+  assert.ok(config?.kind === "json" && typeof config.value === "object" && config.value !== null && !Array.isArray(config.value))
+  const declared = (config.value as Readonly<Record<string, unknown>>)["capabilities"]
+  assert.equal(typeof declared, "string")
+  assert.equal(tag?.parents.some((parent) => parent.value === declared), true)
+
+  // the system region states what the machine can do
+  const text = machine.context().system.text
+  assert.match(text, /capabilities #/)
+  assert.match(text, /"reads":\["text","image"\]/)
+  machine.stop()
+
+  // a differing assembly cannot silently inhabit the record
+  const changed = new Machine({ machineId: "capable", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head, capabilities: { model: { name: "other" } } })
+  assert.throws(() => changed.start(), /assembled capabilities differ from the root system/)
+
+  // a stored past without the role restores under any assembly
+  const plainMemory = volatileMemory()
+  const plainHead = new VolatileHead()
+  const plain = new Machine({ machineId: "plain", limits: MACHINE_LIMITS, memory: plainMemory, model: new ScriptedModel([]), tools: new Tools([]), head: plainHead })
+  plain.start()
+  plain.stop()
+  const upgraded = new Machine({ machineId: "plain", limits: MACHINE_LIMITS, memory: plainMemory, model: new ScriptedModel([]), tools: new Tools([]), head: plainHead, capabilities })
+  upgraded.start()
+})
+
 test("Machine lifecycle stops and restores the same Processor head", () => {
   const memory = volatileMemory()
   const machine = new Machine({ machineId: "lifecycle", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
