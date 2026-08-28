@@ -70,6 +70,19 @@ models:
     max_output: 262144
     reads: [text, image, video]
     emits: [text]
+  glm-5.3:
+    context_window: 1048576
+    provider: openrouter
+    wire: z-ai/glm-5.3
+    # 2026-08-28: one upstream host exists (Z.ai) — pin on the first multi-host sighting
+    max_output: 131072
+  glm-5.3-flash:
+    context_window: 1310720
+    provider: openrouter
+    wire: z-ai/glm-5.3-flash
+    max_output: 131072
+    reads: [text, image, video]
+    emits: [text]
   qwen3-coder:
     context_window: 262144
     provider: openrouter
