@@ -484,7 +484,10 @@ test("run is addressed execution while Bash remains one session projection", () 
   assert.match(port, /references: ReadonlyMap<string, Address>/)
   assert.doesNotMatch(port, /addresses: ReadonlyMap/)
   assert.match(resolver, /argumentReferences\(value: Json\)/)
-  assert.match(dispatch, /references: decoded\.addresses\.argumentReferences\(call\.args\)/)
+  assert.match(dispatch, /decoded\.addresses\.argumentReferences\(call\.args\)/)
+  // an outside operand asks for the transported value; the closed call
+  // keeps verbatim references for the frame to authenticate
+  assert.match(dispatch, /this\.#semantics\.transported\(address\)/)
 })
 
 test("World depends on Processor only through its inert port contract", () => {

@@ -34,6 +34,11 @@ export type MachineHandle = Readonly<{
    * the machine's own bind: the trace records the act. */
   pickModel: (name: string) => void
   send: (text: string, attachments?: readonly MediaRef[]) => Promise<boolean>
+  /** An act on the one door: an `{event}` husk is the human speaking
+   * through the presented control, a `{fault}` husk is the frame's
+   * report of a page's death — the trace records either, the fold
+   * answers events. */
+  act: (view: Readonly<{ source: string; slot: number }>, report: Readonly<{ event: unknown }> | Readonly<{ fault: unknown }>) => void
   interrupt: () => Promise<void>
 }>
 
@@ -160,6 +165,9 @@ export const useMachine = (serverUrl: string): MachineHandle => {
         diagnose(error)
         return false
       }
+    },
+    act: (view, report) => {
+      void api.act(view, report).catch((error: unknown) => diagnose(error))
     },
     interrupt: async () => {
       try {

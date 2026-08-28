@@ -44,6 +44,8 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze({
   ".ogv": "video/ogg",
   ".pdf": "application/pdf",
   ".png": "image/png",
+  ".py": "text/x-python",
+  ".sh": "text/x-shellscript",
   ".svg": "image/svg+xml",
   ".toml": "application/toml",
   ".ts": "text/typescript",

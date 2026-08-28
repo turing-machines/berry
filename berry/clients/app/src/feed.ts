@@ -5,6 +5,8 @@ import type { AddressPiece } from "./address.ts"
 import { notationsOf, piecesOf, spell, targetOf } from "./address.ts"
 import { resultBindings } from "./bindings.ts"
 import { recordOf } from "./record.ts"
+import type { ChoiceSpec, FormSpec, UiAnswers, ViewKey } from "./ui-spec.ts"
+import { foldAnswers, readUi, readUiLive, viewActOf } from "./ui-spec.ts"
 
 /**
  * The feed: a fold of the trace into rows. A calling output and its result
@@ -19,6 +21,11 @@ export type BubbleSegment =
   | (Readonly<{ kind: "media" }> & MediaRef)
   /** words, or an address notation with a canonical typed target (address.ts: the glass's one reader) */
   | AddressPiece
+  /** a ```ui fence lifted into a live control at its place (ui-spec.ts:
+   * the glass's one reading); `view` is its act identity — absent on the
+   * transient, whose control is inert by construction. `answers` is the
+   * fold of the acts landed for the control, never client state. */
+  | Readonly<{ kind: "ui"; view?: ViewKey; spec: ChoiceSpec | FormSpec; answers: UiAnswers }>
 
 /** Every item carries the context it ran under — the view filter's key.
  * A scalar call is its frame Block; one slot of a recorded bundle is the
@@ -175,6 +182,130 @@ const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>, n
   return out
 }
 
+/** An OUTPUT's segments with its ```ui fences lifted: the words around a
+ * fence keep the media and address laws, a readable control fence
+ * becomes a live control AT ITS PLACE carrying its act identity and the
+ * fold of its landed answers, and a surface fence becomes the naming
+ * fact stated in words — the address links exactly when the output's own
+ * typed edge proves it (the designation law). Slots count physical
+ * fences across the message's text parts, so identity never shifts. */
+const liftedSegments = (
+  content: WireContent,
+  served: ReadonlyMap<string, string>,
+  names: ReadonlyMap<string, string>,
+  parents: readonly string[],
+  source: string,
+  answersOf: (slot: number) => UiAnswers,
+): readonly BubbleSegment[] => {
+  const out: BubbleSegment[] = []
+  const typedTargets = [...new Set([...parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
+  const drawn = new Set<string>()
+  let slot = 0
+  for (const part of content) {
+    if (part.kind === "text") {
+      const reading = readUi(part.text, slot)
+      slot += reading.fences
+      for (const segment of reading.segments) {
+        if (segment.kind === "words") out.push(...textSegments(segment.text, served, typedTargets, names))
+        else if (segment.kind === "control") out.push({ kind: "ui", view: { source, slot: segment.slot }, spec: segment.spec, answers: answersOf(segment.slot) })
+        else if (segment.spec.from === null) out.push(...piecesOf(`surface ${segment.spec.name} · cleared`, typedTargets))
+        else {
+          // the designation law: a declaration only the record's own typed
+          // edges prove becomes the naming fact; an unprovable one stays
+          // the code it is — the honest degrade, never a silent no-op
+          const notation = [...notationsOf(segment.spec.from)][0]
+          const target = notation === undefined ? undefined : targetOf(notation.digest, typedTargets)
+          if (target === undefined) out.push({ kind: "text", text: segment.raw })
+          else out.push(...piecesOf(`surface ${segment.spec.name} · ${segment.spec.from}`, typedTargets))
+        }
+      }
+    } else if (part.kind === "json") out.push({ kind: "text", text: proseOfJson(part.value) })
+    else {
+      const media = served.get(part.block)
+      if (media !== undefined && !drawn.has(media)) {
+        drawn.add(media)
+        out.push({ kind: "media", block: media })
+      }
+    }
+  }
+  return out
+}
+
+/** THE SURFACE FOLD: presentation is naming — the latest ```ui surface
+ * declaration per {context, name} decides the name's present face, a
+ * re-declaration swaps it in place, null takes it down. The eye holds
+ * the key, never the block: every projection re-derives the face from
+ * the trace, so a reload shows the present face and a revision replaces
+ * it without client state. `from` resolves only through the declaring
+ * output's own typed edges — an unresolved designation grants nothing. */
+export type SurfaceFace = Readonly<{
+  context: string
+  name: string
+  /** the present face — the resolved canonical address; absent when the
+   * latest declaration took the name down */
+  face?: string
+  /** the declaring output and its fence slot — the raise identity */
+  output: string
+  slot: number
+}>
+
+export const surfaceKey = (context: string, name: string): string => `${context} ${name}`
+
+export const foldSurfaces = (page: TracePage): readonly SurfaceFace[] => {
+  const contextByForkFrame = new Map<string, string>()
+  for (const block of page.trace) {
+    const fork = forkOf(block)
+    if (fork !== undefined) contextByForkFrame.set(block.id, `${fork.call}#${fork.at}`)
+  }
+  const faces = new Map<string, SurfaceFace>()
+  for (const block of page.trace) {
+    if (block.body.kind !== "output" || forkOf(block) !== undefined) continue
+    const content = block.body.completion.content
+    const typedTargets = [...new Set([...block.parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
+    const frame = block.body.frame
+    const context = frame === undefined ? "base" : contextByForkFrame.get(frame) ?? frame
+    let slot = 0
+    for (const part of content) {
+      if (part.kind !== "text") continue
+      const reading = readUi(part.text, slot)
+      slot += reading.fences
+      for (const segment of reading.segments) {
+        if (segment.kind !== "surface") continue
+        const { name, from } = segment.spec
+        if (from === null) {
+          faces.set(surfaceKey(context, name), { context, name, output: block.id, slot: segment.slot })
+          continue
+        }
+        const notation = [...notationsOf(from)][0]
+        const target = notation === undefined ? undefined : targetOf(notation.digest, typedTargets)
+        if (target === undefined) continue
+        faces.set(surfaceKey(context, name), { context, name, face: target, output: block.id, slot: segment.slot })
+      }
+    }
+  }
+  return [...faces.values()]
+}
+
+/** The landed events of one control in trace order — the presented
+ * page's bootstrap ride: a re-mounted page restores what its acts
+ * recorded, without a byte of client state. */
+export const viewEventsOf = (page: TracePage, view: ViewKey): readonly unknown[] =>
+  page.trace.flatMap((block) => {
+    if (block.body.kind !== "input") return []
+    const act = viewActOf(block.body.content)
+    return act !== undefined && act.report === "event" && act.source === view.source && act.slot === view.slot ? [act.value] : []
+  })
+
+/** The transient's reading (chat-pane's ghost): the streaming law — an
+ * open fence stays unseen, a closed control lifts inert (no block yet,
+ * no act road), a streaming surface declaration states nothing yet. */
+export const transientSegments = (text: string): readonly BubbleSegment[] =>
+  readUiLive(text).segments.flatMap((segment): readonly BubbleSegment[] => {
+    if (segment.kind === "words") return [{ kind: "text", text: segment.text }]
+    if (segment.kind === "control") return [{ kind: "ui", spec: segment.spec, answers: {} }]
+    return []
+  })
+
 /** One result grammar: `ok: false` is the executable refusal bit. Its
  * nested code labels a current fault; old immutable records may carry a
  * leading string `error` or `fault` and remain readable. */
@@ -247,6 +378,19 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       if (segment.kind === "media") explicitlyPlaced.add(segment.block)
     }
   }
+  // THE ACT FOLD: a control's state is a fold of the acts landed for it
+  // (never client state) — events in trace order keyed by the control's
+  // {source, slot} identity; a fault reports, it does not answer.
+  const viewEvents = new Map<string, unknown[]>()
+  for (const block of page.trace) {
+    if (block.body.kind !== "input") continue
+    const act = viewActOf(block.body.content)
+    if (act === undefined || act.report !== "event") continue
+    const key = `${act.source}#${act.slot}`
+    const held = viewEvents.get(key) ?? []
+    held.push(act.value)
+    viewEvents.set(key, held)
+  }
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
   const attached = new Set<string>()
@@ -276,6 +420,21 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     const context = frameOf(block)
     current = context
     if (body.kind === "input") {
+      // A landed act is work chrome, not conversation: the control it
+      // answered already stands on its output, so the record draws as a
+      // compact card — the event's fact, or the fault the frame reported.
+      const act = viewActOf(body.content)
+      if (act !== undefined) {
+        out.push({
+          kind: "card",
+          id: block.id,
+          context,
+          title: act.report === "event" ? "view event" : "view fault",
+          body: proseOfJson(act.value),
+          tone: act.report === "event" ? "ok" : "bad",
+        })
+        continue
+      }
       // words in the bubble, referenced blocks as its gallery; the json
       // part carrying { attachments } is the names' ride, not prose
       const words: string[] = []
@@ -317,7 +476,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // gives one operation two handles and duplicates the entry argument.
       if (forkOf(block) !== undefined) continue
       const completion = body.completion
-      const segments = segmentsOf(completion.content, served, namedTargets, block.parents)
+      const segments = liftedSegments(completion.content, served, namedTargets, block.parents, block.id, (slot) =>
+        foldAnswers(viewEvents.get(`${block.id}#${slot}`) ?? []))
       const bundle = Wire.calls(completion)
       if (bundle.length > 0) {
         // a turn that asks: its words, then one card per SLOT of the bundle

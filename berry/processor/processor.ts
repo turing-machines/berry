@@ -106,6 +106,7 @@ export class Processor {
         halted: (registers) => this.#halted(registers),
         priorRegisters: (output) => this.#priorRegisters(output),
         returnFromFrame: (registers, value) => this.#returnFromFrame(registers, value),
+        transported: (address) => this.#transported(address),
       },
     })
     this.#loop = new Loop({
@@ -1030,6 +1031,15 @@ export class Processor {
     const carried = block.body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
     if (carried.length === 0) return [block.address]
     return carried.flatMap((address) => this.#valuesOf(this.#block(address)))
+  }
+
+  /** The scalar value projection over one outside reference — the same
+   * predicate the store block part and bare load answer: a receipt with
+   * exactly one carried typed value denotes that value; a plural or
+   * empty receipt denotes itself and meets the Tool's own domain check. */
+  #transported(address: Address): Address {
+    const values = this.#valuesOf(this.#block(address))
+    return values.length === 1 ? values[0] as Address : address
   }
 
   /** §8: an offset-load result is a typed continuation of its source. The

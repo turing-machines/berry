@@ -6,6 +6,7 @@ import { Address } from "../memory/address.ts"
 import type { Block, Completion, Content } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
+import type { Json } from "../memory/codec.ts"
 import { Tree } from "../memory/tree.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { ModelEvents } from "../model/model.ts"
@@ -15,7 +16,8 @@ import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { BlobReceipt, BundleReceipt, FrameRow, Notification, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
-import { BUNDLE_TYPE, HEARTBEAT_MS } from "./wire.ts"
+import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType } from "./wire.ts"
+import { injectPrelude } from "./view.ts"
 
 export type ServerOptions = Readonly<{
   world: World
@@ -156,7 +158,90 @@ export class BerryServer {
       this.#fault(response, 426, "upgrade_required")
       return
     }
+    if (request.method === "GET" && url.pathname.startsWith("/view/")) {
+      this.#view(response, url)
+      return
+    }
     this.#fault(response, 404, "route_unknown")
+  }
+
+  /** THE VIEW DOOR: the executable face of a standing graph value — a
+   * `text/html` Payload runs as a page (the prelude injected, the wall
+   * pinned), a Tree with an `index.html` is a site whose relative assets
+   * resolve along its own labels. A projection of immutable bytes: the
+   * door writes nothing, and a content address caches forever. History
+   * still does not execute — reaching this door is the eye's deliberate
+   * presentation, never the feed's reading. */
+  #view(response: ServerResponse, url: URL): void {
+    const [spelled = "", ...rawLabels] = url.pathname.slice("/view/".length).split("/")
+    const labels = rawLabels.map((label) => decodeURIComponent(label)).filter((label) => label !== "")
+    let address: Address
+    try {
+      address = Address.parse(decodeURIComponent(spelled))
+    } catch {
+      this.#fault(response, 404, "view_unknown", "the view door serves /view/<address>[/<path>]")
+      return
+    }
+    const block = this.#world.read(address)
+    if (block === undefined) {
+      this.#fault(response, 404, "view_unknown")
+      return
+    }
+    if (block.body.kind === "bytes") {
+      if (labels.length > 0) {
+        this.#fault(response, 404, "view_unknown", "a payload has no inner path")
+        return
+      }
+      this.#face(response, address)
+      return
+    }
+    if (Tree.of(block) !== undefined) {
+      if (labels.length === 0) {
+        response.writeHead(302, this.#headers({ location: `/view/${address.value}/index.html` }))
+        response.end()
+        return
+      }
+      let target: Address | undefined
+      try {
+        target = Tree.at(this.#world.memory, address, labels)
+      } catch {
+        target = undefined
+      }
+      const held = target === undefined ? undefined : this.#world.read(target)
+      if (held?.body.kind === "bytes") {
+        this.#face(response, held.address)
+        return
+      }
+      if (Tree.of(held) !== undefined) {
+        response.writeHead(302, this.#headers({ location: `${url.pathname}/index.html` }))
+        response.end()
+        return
+      }
+      this.#fault(response, 404, "view_unknown", "no such path in the tree")
+      return
+    }
+    this.#fault(response, 404, "view_unknown", "the view door serves a Payload or a Tree site")
+  }
+
+  /** One face of one immutable Payload: html carries the prelude, every
+   * executable type wears the one wall, and nothing is ever sniffed. */
+  #face(response: ServerResponse, descriptor: Address): void {
+    const payload = this.#world.payload(descriptor)
+    const headers = {
+      "cache-control": "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      ...(executableType(payload.mediaType) ? { "content-security-policy": EXECUTABLE_WALL } : {}),
+    }
+    const bare = (payload.mediaType.split(";")[0] ?? "").trim().toLowerCase()
+    if (bare === "text/html") {
+      const bytes = new TextEncoder().encode(injectPrelude(payload.text()))
+      response.writeHead(200, this.#headers({ ...headers, "content-type": payload.mediaType, "content-length": String(bytes.length) }))
+      response.end(bytes)
+      return
+    }
+    response.writeHead(200, this.#headers({ ...headers, "content-type": payload.mediaType, "content-length": String(payload.size) }))
+    for (const chunk of payload.chunks()) response.write(chunk)
+    response.end()
   }
 
   #trace(): TracePage {
@@ -289,6 +374,10 @@ export class BerryServer {
       this.#fault(response, 400, "send_invalid")
       return
     }
+    if (body["view"] !== undefined) {
+      this.#act(response, body)
+      return
+    }
     const spoken = body["text"]
     const text = typeof spoken === "string" && spoken !== "" ? spoken : undefined
     const attached = body["attachments"]
@@ -327,6 +416,61 @@ export class BerryServer {
     this.#answer(response, 202, { address: address.value })
   }
 
+  /** THE VIEW ACT: a human interaction on a presented control returns as
+   * one ordinary input Block. The whole request refuses rather than
+   * half-lands; the source block part makes the control's output a
+   * machine-authored typed parent the control cannot forge. The machine
+   * gains no vocabulary here: the slot is the eye's number, never parsed
+   * against the words. An event supersedes like any operator word; a
+   * fault is a machine-side word staged at the cycle boundary. */
+  #act(response: ServerResponse, body: Readonly<{ [key: string]: WireJson }>): void {
+    const expected = "{ view: { source: sha256:<hex>, slot: <int> }, event } | { view: { source, slot }, fault }"
+    const view = body["view"]
+    if (!this.#json.isRecord(view) || typeof view["source"] !== "string" || !Number.isSafeInteger(view["slot"]) || (view["slot"] as number) < 0) {
+      this.#fault(response, 400, "view_act_invalid", expected)
+      return
+    }
+    if (body["text"] !== undefined || body["attachments"] !== undefined) {
+      this.#fault(response, 400, "view_act_invalid", "an act carries no words or attachments — send them as their own input")
+      return
+    }
+    const event = body["event"]
+    const pageFault = body["fault"]
+    if ((event === undefined) === (pageFault === undefined)) {
+      this.#fault(response, 400, "view_act_invalid", expected)
+      return
+    }
+    let source: Address
+    try {
+      source = Address.parse(view["source"])
+    } catch {
+      this.#fault(response, 400, "view_act_invalid", expected)
+      return
+    }
+    const block = this.#world.read(source)
+    if (block?.body.kind !== "output") {
+      this.#fault(response, 400, "view_act_invalid", "view.source must name a committed output block")
+      return
+    }
+    const report = event !== undefined ? event : pageFault ?? null
+    if (JSON.stringify(report).length > VIEW_EVENT_CAP) {
+      this.#fault(response, 400, "view_act_invalid", `the report exceeds the door's cap of ${VIEW_EVENT_CAP} characters`)
+      return
+    }
+    const slot = view["slot"] as number
+    const content: Content = [
+      { kind: "json", value: { view: { slot, ...(event !== undefined ? { event: report as Json } : { fault: report as Json }) } } },
+      { kind: "block", block: source },
+    ]
+    if (event !== undefined) {
+      const address = this.#world.send(content)
+      this.#answer(response, 202, { address: address.value })
+      return
+    }
+    this.#world.notice(content, "world", true)
+    this.#answer(response, 202, {})
+  }
+
   async #upload(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const mediaType = request.headers["content-type"]
     if (typeof mediaType !== "string" || mediaType === "") {
@@ -363,11 +507,16 @@ export class BerryServer {
       return
     }
     const range = asked ?? { start: 0, end: payload.size }
+    // Executable bytes execute on an opaque origin at every door that
+    // serves them (EXECUTABLE_WALL); every payload answer refuses type
+    // sniffing, so a declared media type is the only authority.
     response.writeHead(asked === undefined ? 200 : 206, this.#headers({
       "content-type": payload.mediaType,
       "content-length": String(range.end - range.start),
       "accept-ranges": "bytes",
       "cache-control": "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      ...(executableType(payload.mediaType) ? { "content-security-policy": EXECUTABLE_WALL } : {}),
       ...(asked === undefined ? {} : { "content-range": `bytes ${range.start}-${range.end - 1}/${payload.size}` }),
     }))
     let offset = 0

@@ -34,6 +34,10 @@ export type DispatcherOptions = Readonly<{
     halted(registers: Registers): boolean
     priorRegisters(output: Block): Registers
     returnFromFrame(registers: Registers, value: Address): Registers
+    /** The scalar value projection over one resolved reference: a result
+     * receipt carrying exactly one typed value denotes that value
+     * recursively; anything else denotes itself. */
+    transported(address: Address): Address
   }>
 }>
 
@@ -70,9 +74,20 @@ export class Dispatcher {
     if (decoded.calls.length === 0) {
       return { registers: registers.frame === undefined ? registers : this.#semantics.returnFromFrame(registers, output.address) }
     }
-    const external = decoded.calls.flatMap((call, at) => (this.#semantics.builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at)
-      ? []
-      : [{ output: output.address, at, tool: call.tool, args: call.args, references: decoded.addresses.argumentReferences(call.args) }])
+    const external = decoded.calls.flatMap((call, at) => {
+      if ((this.#semantics.builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at)) return []
+      const spellings = decoded.addresses.argumentReferences(call.args)
+      // An outside operand asks for the transported value, exactly as a
+      // scalar store part does: a copied receipt spelling cannot bind the
+      // transport envelope (a live model handed write_directory the
+      // read_directory receipt and was refused twice). A plural receipt
+      // stays itself and meets the Tool's own domain check. The closed
+      // `call` keeps verbatim references — the frame authenticates them.
+      const references = call.tool === "call"
+        ? spellings
+        : new Map([...spellings].map(([word, address]) => [word, this.#semantics.transported(address)] as const))
+      return [{ output: output.address, at, tool: call.tool, args: call.args, references }]
+    })
     if (external.length > 0) return { registers, requests: external }
     return { registers: this.completeCalls(output, decoded, new Map()) }
   }

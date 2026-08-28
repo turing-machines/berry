@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar"
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useCallback, useEffect, useState } from "react"
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
 import type { AttachmentEntry } from "./src/attachments.tsx"
@@ -16,7 +16,8 @@ import { DARK, LIGHT } from "./src/palette.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
 import { draftStore } from "./src/composer.tsx"
 import { documentOf, useKeydown } from "./src/dom.ts"
-import { DEFAULT_UI_STATE, backPane, forwardPane, loadUiState, rebindMachine, saveUiState, withPane, withoutPane, type PaneJson, type UiState } from "./src/ui-state.ts"
+import { foldSurfaces, surfaceKey } from "./src/feed.ts"
+import { DEFAULT_UI_STATE, activateTab, closeTab, foldDock, loadUiState, openTab, rebindMachine, saveUiState, stepTab, unfoldDock, withActiveTab, type PaneJson, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
 /**
@@ -58,10 +59,15 @@ export default function App() {
   // The context opener — a call card in the document and a frame row
   // in the stack are the same act (the debugger's step into; the shell's
   // law holds: a frame's thread never takes the document away). Tapping
-  // the open frame's own key closes it.
+  // the standing frame's own key closes its tab.
   const openFrame = useCallback(
     (key: string, label: string) =>
-      setUi((prior) => (prior.pane?.kind === "frame" && prior.pane.key === key && prior.aux.open ? withoutPane(prior) : withPane(prior, { kind: "frame", key, label }))),
+      setUi((prior) => {
+        const standing = prior.tabs[prior.active]
+        return prior.aux.open && standing?.kind === "frame" && standing.key === key
+          ? closeTab(prior, prior.active)
+          : openTab(prior, { kind: "frame", key, label })
+      }),
     [],
   )
   const narrow = container > 0 && container < NARROW_BREAKPOINT
@@ -116,22 +122,43 @@ export default function App() {
     setUi((prior) => rebindMachine(prior, machineId))
   }, [machineId, ui.machineId])
 
-  // ⌘/Ctrl+J toggles the dock, ⌘/Ctrl+, the settings (web); Alt+←/→ walk
-  // the dock's pages — the browser's back and forward over the records.
+  // THE RAISE LAW (the legacy's): a naming raises the dock once per
+  // declaration — on boot the standing names do not storm the dock, and
+  // the eye never fights a user who closed the pane: only a CHANGED
+  // declaration raises again. A takedown never raises. The baseline is
+  // per record line, so a rebound machine starts fresh.
+  const surfaces = useMemo(() => (machine.page === undefined ? [] : foldSurfaces(machine.page)), [machine.page])
+  const raised = useRef<Readonly<{ line: string; seen: ReadonlyMap<string, string> }> | undefined>(undefined)
+  useEffect(() => {
+    if (machine.page === undefined) return
+    const line = machine.page.machineId
+    const now = new Map(surfaces.map((held) => [surfaceKey(held.context, held.name), `${held.output}#${held.slot}`] as const))
+    const prior = raised.current
+    raised.current = { line, seen: now }
+    if (prior === undefined || prior.line !== line) return
+    for (const held of surfaces) {
+      if (held.face === undefined) continue
+      const key = surfaceKey(held.context, held.name)
+      if (prior.seen.get(key) === now.get(key)) continue
+      setUi((state) => openTab(state, { kind: "surface", context: held.context, name: held.name }))
+    }
+  }, [surfaces, machine.page])
+
+  // ⌘/Ctrl+J toggles the dock (the tabs stand through a fold), ⌘/Ctrl+,
+  // the settings (web); Alt+←/→ step the dock's standing tab.
   useKeydown(
     useCallback((event: KeyboardEvent) => {
       if (navigation.route.kind === "memory") return
       if (event.altKey && !event.metaKey && !event.ctrlKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault()
-        setUi(event.key === "ArrowLeft" ? backPane : forwardPane)
+        setUi((prior) => stepTab(prior, event.key === "ArrowLeft" ? -1 : 1))
         return
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return
       const key = event.key.toLowerCase()
       if (key === "j") {
         event.preventDefault()
-        // the toggle mirrors the ✕: closing removes the content whole
-        setUi((prior) => (prior.aux.open && prior.pane !== null ? withoutPane(prior) : withPane(prior, { kind: "state" })))
+        setUi((prior) => (prior.aux.open && prior.tabs.length > 0 ? foldDock(prior) : prior.tabs.length > 0 ? unfoldDock(prior) : openTab(prior, { kind: "state" })))
       }
       if (key === ",") {
         event.preventDefault()
@@ -141,25 +168,22 @@ export default function App() {
   )
 
   const auxWidth = container > 0 ? settleWidth(ui.aux.width, container) : ui.aux.width
-  // the pane is the ARRANGEMENT (ui-state, the legacy's law): the slot's
-  // content survives a reload; the fold leaves it standing for the next
-  // raise
-  const pane = ui.pane
-  const auxOpen = ui.aux.open && pane !== null
+  // the tabs are the ARRANGEMENT (ui-state, the legacy's law): every
+  // opened content survives a reload and a fold; the standing tab is the
+  // one the dock shows
+  const pane = ui.tabs[ui.active]
+  const auxOpen = ui.aux.open && pane !== undefined
   const stateOpen = auxOpen && pane?.kind === "state"
 
-  const openDock = (content: PaneJson): void => setUi((prior) => withPane(prior, content))
-  // the browser's two moves over the dock's pages (ui-state: the history)
-  const goBack = (): void => setUi(backPane)
-  const goForward = (): void => setUi(forwardPane)
-  // a mouse's back/forward buttons walk the pages too (web)
+  const openDock = (content: PaneJson): void => setUi((prior) => openTab(prior, content))
+  // a mouse's back/forward buttons step the tabs too (web)
   useEffect(() => {
     if (navigation.route.kind === "memory") return
     const doc = documentOf()
     if (doc === undefined) return
     const onMouse = (event: MouseEvent): void => {
-      if (event.button === 3) setUi(backPane)
-      else if (event.button === 4) setUi(forwardPane)
+      if (event.button === 3) setUi((prior) => stepTab(prior, -1))
+      else if (event.button === 4) setUi((prior) => stepTab(prior, 1))
     }
     doc.addEventListener("mouseup", onMouse)
     return () => doc.removeEventListener("mouseup", onMouse)
@@ -175,40 +199,40 @@ export default function App() {
       navigation.openChat()
       return
     }
-    if (stateOpen) closeDock()
+    if (stateOpen) setUi((prior) => closeTab(prior, prior.active))
     else openDock({ kind: "state" })
   }
   const toggleDock = (): void => {
     if (navigation.route.kind === "memory") {
-      if (!auxOpen) openDock({ kind: "state" })
+      if (!auxOpen) setUi((prior) => (prior.tabs.length > 0 ? unfoldDock(prior) : openTab(prior, { kind: "state" })))
       navigation.openChat()
       return
     }
     if (auxOpen) closeDock()
-    else openDock({ kind: "state" })
+    else setUi((prior) => (prior.tabs.length > 0 ? unfoldDock(prior) : openTab(prior, { kind: "state" })))
   }
-  // closing REMOVES the content from the view, never hides it (ui-state
-  // states the law): the legacy's one-mount law served webview guests
-  // this client does not host, so here silence is the ✕'s own meaning
-  const closeDock = (): void => setUi(withoutPane)
+  // the dock's ✕ FOLDS the arrangement away — the content unmounts whole
+  // (nothing hidden stays alive), the tabs remain and reopening shows
+  // them; a tab's own ✕ removes exactly that content
+  const closeDock = (): void => setUi(foldDock)
 
   const auxPane =
-    pane === null ? null : (
+    pane === undefined ? null : (
       <AuxDock
         content={pane}
+        tabs={ui.tabs}
+        active={ui.active}
         machine={machine}
         onClose={closeDock}
-        onIndex={(index) => setUi((prior) => (prior.pane?.kind === "media" ? { ...prior, pane: { ...prior.pane, index } } : prior))}
-        {...(pane?.kind === "frame" ? { view: pane.key } : {})}
+        onTab={(at) => setUi((prior) => activateTab(prior, at))}
+        onCloseTab={(at) => setUi((prior) => closeTab(prior, at))}
+        onIndex={(index) => setUi((prior) => withActiveTab(prior, (held) => (held.kind === "media" ? { ...held, index } : held)))}
+        {...(pane.kind === "frame" ? { view: pane.key } : {})}
         onView={openFrame}
         onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
         onFrame={openFrame}
         onMedia={mediaDock}
         onOpenMemory={openMemory}
-        canBack={ui.history.back.length > 0}
-        canForward={ui.history.forward.length > 0}
-        onBack={goBack}
-        onForward={goForward}
       />
     )
 

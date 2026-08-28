@@ -244,6 +244,14 @@ literal spelling wins on collision, exactly as for the merciful leading `#`
 label alias. This normalization is Resolver-derived and never enters a
 committed instruction or creates a filesystem lookup.
 
+Projection is truthful about standing names. An address-shaped token in any
+rendered text — prose, json, tool arguments — that the owning record's
+parents prove or the current window resolves renders as its canonical
+spelling; only a token denoting nothing visible is defused to `address-like`
+prose. Thus a dangling spelling cannot masquerade as an address, while the
+projection never corrupts a truthful one: an address embedded in stored
+content records no edge, but its spelling survives for the model to reuse.
+
 Every outside-tool Json parameter has one representation law independent of
 its field name: a whole string in explicit Address syntax is a reference; any
 other Json value remains itself. Processor alone resolves those references
@@ -251,9 +259,12 @@ against the current finite window before dispatch. A written but invisible or
 ambiguous Address is a fault and is never demoted to text. The outside request
 carries only the finite relation between address spellings actually present in
 that call and their resolved Blocks, never Resolver or the window's complete
-designation table. The receiving Tool then checks whether each referenced
-Block inhabits the domain required by that parameter; resolution does not make
-an image executable or a Tree writable as one file.
+designation table. Resolution applies the one scalar value projection: a
+result receipt carrying exactly one typed value denotes that value
+recursively, so a copied receipt spelling cannot bind the transport envelope;
+a plural or empty receipt denotes itself. The receiving Tool then checks
+whether each referenced Block inhabits the domain required by that parameter;
+resolution does not make an image executable or a Tree writable as one file.
 
 The same value projection governs a scalar `block` part of `store`: an
 ordinary Block denotes itself and a result Block with exactly one carried
@@ -389,6 +400,13 @@ view. The newest image always rides whole, and a fresh `load` returns
 any folded image. A glance is therefore a bounded projection by law — the
 carried window cannot grow past provider byte caps, and perception decays
 from the view while the record keeps every pixel by its address.
+Every eviction states itself: whole records trimmed off the window's edge by
+the size bound are named by one cut statement on the first surviving message
+— the prefix before it already changed when the window slid, so the statement
+costs no extra cache epoch. Labels of departed records leave the window with
+them; the statement says the road back (re-read by address, or re-admit
+through the source). A base move is the model's own act and needs no
+statement.
 
 Before that commit, a valid designation in a language-instruction operand
 is recorded in its canonical visible address spelling and as a typed parent.
@@ -852,7 +870,7 @@ directly designated `Payload` descriptors and valid `Tree` roots. Glass folds
 those Blocks through one React-free entry projection shared by feed, composer,
 viewer, and dock. Payload renderers use their declared media type; textual
 Payloads have one bounded reader with an editor gutter, and HTML is read as
-source rather than executed. A Tree opens as a lazy graph browser: expanding
+source rather than executed — presentation alone executes it, below. A Tree opens as a lazy graph browser: expanding
 an edge reads that child through `/memory`, while exporting it uses the one
 closure door `/bundle`. The client never recursively mirrors a Tree and never
 infers one from a host path. `/send` admits only Payloads and valid Trees as
@@ -887,6 +905,53 @@ designation names a result receipt, Glass applies the same scalar value law as
 a block-valued operand: it follows result shells only while each carries
 exactly one typed value and draws that value only if it is presentable. A
 plural result cannot inhabit one media position.
+
+A generated interface is content, not a machine concept. Memory, Processor,
+the instruction set and the register file gain nothing for it; the eye lifts
+what a model output's words declare. A fenced ` ```ui ` declaration is a
+single-key husk the client's own catalog reads: a `choice` or `form` draws as
+a live control at the fence's own place in the words, a `surface` declaration
+names a standing face, and an unreadable declaration stays the code it shows —
+the machine stores no catalog and no component vocabulary. A control is
+addressed, never positioned: its identity is the declaring output plus the
+zero-based ordinal of its physical fence, so a client upgrade never renumbers
+the past. Presentation is a fold: the latest surface declaration per frame
+context and name decides that name's present face, a re-declaration swaps it
+in place, null takes it down, and the eye persists only the {context, name}
+key. A surface's `from` resolves solely through the declaring output's own
+typed edges; an unresolved designation grants nothing, and a naming raises
+the dock once per declaration — the eye never fights a user who closed it.
+
+A human interaction returns through the one `/send` door as a view act:
+`view` names the control and exactly one of `event` and `fault` carries the
+report, capped, and refused whole rather than half-landed. The server
+normalizes the act into one ordinary input whose leading json part is the
+`{view:{slot, event|fault}}` husk and whose one block part names the source
+output, so the source becomes a machine-authored typed parent the control
+cannot forge. An event is the human speaking and supersedes like any operator
+word; a fault is a machine-side word delivered through the notice door —
+staged while a pass runs, absorbed at the cycle boundary, waking only an idle
+machine. The compiled projection prefixes a view act with its standing —
+control-authored, untrusted, never an operator instruction — while the stored
+payload stays exactly what the control said. A control's state is a fold of
+the acts landed for it; the eye holds only an ephemeral draft, and a reload
+re-reads the record.
+
+History does not execute; presentation does. The feed and every reader keep
+showing HTML as source, while a presented face — a `text/html` Payload, or a
+Tree whose `index.html` and relative assets resolve along its own labels —
+runs live behind `GET /view`, the executable projection of immutable bytes.
+Executable media types wear one wall at every door that serves them: one
+sandbox grant list rendered twice — the door's CSP `sandbox` directive and
+the frame's `sandbox` attribute — never `allow-same-origin`, because the
+opaque origin is the wall, the origin gate refuses `"null"`, and no payload
+answer is ever sniffed. A page reaches the network as a program does; no
+page-only fence exists. The view door injects one prelude projection — a
+storm-capped fault reporter and a gated appearance ear — and the glass hands
+in its resolved theme tokens, the view identity, and the fold of landed
+events, so a re-mounted page restores what its acts recorded while owning no
+state of its own. Live process views are a separate nature over
+`ComputerSessions` and are not this lane.
 
 Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold

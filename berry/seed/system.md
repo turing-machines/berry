@@ -168,6 +168,8 @@ when observed evidence changes the work's structure. Selection is structural:
   operator — requires `terminal-work.md`
 - media a model modality reads — images, rendered frames, plots,
   screenshots, video — requires `media.md`
+- an interactive presentation for the operator — a bounded ask answered by
+  a control, a standing panel, a live page — requires `ui.md`
 
 Applicable teachings compose; selecting one never excludes another.
 

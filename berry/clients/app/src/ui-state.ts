@@ -4,20 +4,20 @@ import { recordOf } from "./record.ts"
 
 /**
  * CLIENT-LOCAL UI STATE, the legacy's law: what the user arranged — the
- * aux dock's visibility and width, the pinned color scheme, the machine's
- * address. Strictly presentation memory: the machine records none of
- * it, and losing it loses an arrangement, never a fact. The reader is
- * tolerant: garbage, a stale version or a foreign shape falls back
- * to defaults field by field — the reader hints, the writer stays
- * plain.
+ * aux dock's visibility and width, its open tabs, the pinned color
+ * scheme, the machine's address. Strictly presentation memory: the
+ * machine records none of it, and losing it loses an arrangement, never
+ * a fact. The reader is tolerant: garbage, a stale version or a foreign
+ * shape falls back to defaults field by field — the reader hints, the
+ * writer stays plain.
  */
 export type DockUiState = Readonly<{ open: boolean; width: number }>
 
-/** The aux dock's pane as plain JSON, the legacy's law: the SLOT's
- * content survives a reload with the arrangement — a media pane holds
- * refs (block + the name the sender gave), never derived entries, so
- * the render rebuilds against the live page. A foreign shape drops
- * alone; the fold leaves the content standing for the next raise. */
+/** One dock tab's content as plain JSON, the legacy's law: the content
+ * survives a reload with the arrangement — a media tab holds refs
+ * (block + the name the sender gave), never derived entries, so the
+ * render rebuilds against the live page. A foreign shape drops alone;
+ * the fold leaves the rest standing. */
 export type PaneJson =
   | Readonly<{ kind: "state" }>
   | Readonly<{ kind: "media"; refs: readonly MediaRef[]; index: number }>
@@ -31,21 +31,26 @@ export type PaneJson =
    * address, or "base" for the top; `label` the eye's caption. A dead key
    * renders an empty thread; the arrangement stands. */
   | Readonly<{ kind: "frame"; key: string; label: string }>
+  /** THE SURFACE PANE: a named face beside the chat — the pane holds the
+   * {context, name} key, never the block: the fold decides the present
+   * face on every projection, a re-declaration swaps it in place, a
+   * takedown states itself. */
+  | Readonly<{ kind: "surface"; context: string; name: string }>
 
-/** THE DOCK'S HISTORY, the browser's law: every content that takes the
- * slot is a page; opening pushes the standing page behind, back and
- * forward walk the stack — a reader follows addresses as links through
- * the records and returns the way it came. Bounded; the fold (✕) and a
- * rebound line drop it with the pane. */
-export type PaneHistory = Readonly<{ back: readonly PaneJson[]; forward: readonly PaneJson[] }>
-
+/** THE DOCK IS TABS: every content the eye opened stands as a tab in
+ * opening order — opening content that already stands ACTIVATES its
+ * tab, new content appends and activates, closing a tab removes exactly
+ * it and the neighbor takes the slot. Folding the dock hides the
+ * arrangement without losing it: the content unmounts whole (nothing
+ * hidden stays alive), the tabs remain plain JSON, and reopening shows
+ * them again. */
 export type UiState = Readonly<{
   /** The aux dock (trailing side). */
   aux: DockUiState
-  /** The dock's standing pane; null means the slot is empty. */
-  pane: PaneJson | null
-  /** The pages behind and ahead of the standing pane. */
-  history: PaneHistory
+  /** The dock's open tabs; empty means the dock has nothing to show. */
+  tabs: readonly PaneJson[]
+  /** The standing tab's index; clamped into the tabs on every read. */
+  active: number
   /** The appearance: follow the system, or pin one color scheme. */
   theme: "system" | "light" | "dark"
   /** The machine's endpoint this client speaks to; "" means the default. */
@@ -63,15 +68,13 @@ export type UiState = Readonly<{
 export const DOCK_MIN_WIDTH = 280
 export const DOCK_MAX_WIDTH = 3840
 
-/** How many pages the dock remembers behind the standing one. */
-export const HISTORY_CAP = 64
-
-const NO_HISTORY: PaneHistory = { back: [], forward: [] }
+/** How many tabs the strip holds; opening past the cap drops the oldest. */
+export const TAB_CAP = 12
 
 export const DEFAULT_UI_STATE: UiState = {
   aux: { open: false, width: 400 },
-  pane: null,
-  history: NO_HISTORY,
+  tabs: [],
+  active: 0,
   theme: "system",
   server: "",
   machineId: "",
@@ -79,48 +82,64 @@ export const DEFAULT_UI_STATE: UiState = {
 
 /** §5.13: the machine is the SSOT of what is shown — the page BINDS the
  * arrangement to its record line, and a DIFFERENT line means the
- * machine was reset: everything that references the dead line (the
- * pane, its visibility) drops; the eye's own preferences (theme, the
- * width) are nobody's record and stand. */
-export const rebindMachine = (state: UiState, machineId: string): UiState => (machineId === "" || state.machineId === machineId ? state : withoutPane({ ...state, machineId }))
+ * machine was reset: every tab references the dead line and drops; the
+ * eye's own preferences (theme, the width) are nobody's record and
+ * stand. */
+export const rebindMachine = (state: UiState, machineId: string): UiState =>
+  machineId === "" || state.machineId === machineId ? state : { ...state, machineId, tabs: [], active: 0, aux: { ...state.aux, open: false } }
 
-/** The slot's two moves, stated once: content TAKES the slot and the
- * dock opens on it; the slot EMPTIES and the dock folds — closing removes
- * the content whole, never hides it (a zero-sized living element keeps
- * its video playing). The ✕, ⌘J, the header buttons and a rebound line
- * all move the slot through here. */
-export const withPane = (state: UiState, pane: PaneJson): UiState => {
-  const standing = state.aux.open ? state.pane : null
-  if (standing !== null && samePane(standing, pane)) return { ...state, pane, aux: { ...state.aux, open: true } } // the same page again is no move
-  const back = standing === null ? state.history.back : [...state.history.back, standing].slice(-HISTORY_CAP)
-  return { ...state, pane, aux: { ...state.aux, open: true }, history: { back, forward: [] } }
+/** Tab identity is the content's KEY, never its caption: the same frame
+ * under two labels is one tab, the same sight likewise, and one gallery
+ * is one tab whatever page or naming it arrived with. Opening a
+ * standing identity replaces the tab with the fresh spelling and
+ * activates it — focus moves, nothing duplicates. */
+const tabKey = (pane: PaneJson): string => {
+  if (pane.kind === "state") return "state"
+  if (pane.kind === "sight") return `sight ${pane.process ?? ""}`
+  if (pane.kind === "frame") return `frame ${pane.key}`
+  if (pane.kind === "surface") return `surface ${pane.context} ${pane.name}`
+  return `media ${pane.refs.map((held) => held.block).join(" ")}`
 }
-export const withoutPane = (state: UiState): UiState => ({ ...state, pane: null, aux: { ...state.aux, open: false }, history: NO_HISTORY })
+const samePane = (a: PaneJson, b: PaneJson): boolean => tabKey(a) === tabKey(b)
 
-/** Back and forward — the browser's two moves over the dock's pages: the standing page steps onto the other stack, the
- * nearest page of the walked stack takes the slot; nothing to walk to is no move. */
-export const backPane = (state: UiState): UiState => {
-  const target = state.history.back.at(-1)
-  if (target === undefined) return state
-  return {
-    ...state,
-    pane: target,
-    aux: { ...state.aux, open: true },
-    history: { back: state.history.back.slice(0, -1), forward: state.pane === null ? state.history.forward : [state.pane, ...state.history.forward].slice(0, HISTORY_CAP) },
-  }
-}
-export const forwardPane = (state: UiState): UiState => {
-  const target = state.history.forward[0]
-  if (target === undefined) return state
-  return {
-    ...state,
-    pane: target,
-    aux: { ...state.aux, open: true },
-    history: { back: state.pane === null ? state.history.back : [...state.history.back, state.pane].slice(-HISTORY_CAP), forward: state.history.forward.slice(1) },
-  }
+const clampActive = (tabs: readonly PaneJson[], active: number): number => Math.max(0, Math.min(Math.round(active), tabs.length - 1))
+
+/** Content TAKES the dock: an equal standing tab activates, new content
+ * appends and activates; either way the dock opens on it. */
+export const openTab = (state: UiState, pane: PaneJson): UiState => {
+  const standing = state.tabs.findIndex((held) => samePane(held, pane))
+  if (standing >= 0) return { ...state, tabs: state.tabs.map((held, at) => (at === standing ? pane : held)), active: standing, aux: { ...state.aux, open: true } }
+  const tabs = [...state.tabs, pane].slice(-TAB_CAP)
+  return { ...state, tabs, active: tabs.length - 1, aux: { ...state.aux, open: true } }
 }
 
-const samePane = (a: PaneJson, b: PaneJson): boolean => JSON.stringify(a) === JSON.stringify(b)
+/** The ✕ on one tab: exactly that content leaves the arrangement; the
+ * nearest remaining tab takes the slot; the last close folds the dock. */
+export const closeTab = (state: UiState, at: number): UiState => {
+  if (at < 0 || at >= state.tabs.length) return state
+  const tabs = state.tabs.filter((_, held) => held !== at)
+  if (tabs.length === 0) return { ...state, tabs, active: 0, aux: { ...state.aux, open: false } }
+  const active = at < state.active ? state.active - 1 : state.active === at ? Math.min(at, tabs.length - 1) : state.active
+  return { ...state, tabs, active: clampActive(tabs, active) }
+}
+
+export const activateTab = (state: UiState, at: number): UiState =>
+  state.tabs.length === 0 ? state : { ...state, active: clampActive(state.tabs, at), aux: { ...state.aux, open: true } }
+
+/** Alt+←/→ and the mouse's back/forward: step the standing tab. */
+export const stepTab = (state: UiState, delta: number): UiState => activateTab(state, state.active + delta)
+
+/** Folding hides the arrangement without losing it; reopening shows the
+ * same tabs. A reopen with nothing to show stays folded. */
+export const foldDock = (state: UiState): UiState => ({ ...state, aux: { ...state.aux, open: false } })
+export const unfoldDock = (state: UiState): UiState => (state.tabs.length === 0 ? state : { ...state, aux: { ...state.aux, open: true } })
+
+/** Replace the standing tab's content in place (a media pager's index). */
+export const withActiveTab = (state: UiState, revise: (pane: PaneJson) => PaneJson): UiState => {
+  const standing = state.tabs[state.active]
+  if (standing === undefined) return state
+  return { ...state, tabs: state.tabs.map((held, at) => (at === state.active ? revise(held) : held)) }
+}
 
 const readPane = (raw: unknown): PaneJson | null => {
   const value = recordOf(raw)
@@ -139,6 +158,12 @@ const readPane = (raw: unknown): PaneJson | null => {
     if (typeof key !== "string" || key === "" || typeof label !== "string" || label === "") return null
     return { kind: "frame", key, label }
   }
+  if (value["kind"] === "surface") {
+    const context = value["context"]
+    const name = value["name"]
+    if (typeof context !== "string" || context === "" || typeof name !== "string" || name === "") return null
+    return { kind: "surface", context, name }
+  }
   if (value["kind"] !== "media" || !Array.isArray(value["refs"])) return null
   const refs = value["refs"].flatMap((item) => {
     // A ref is the immutable descriptor address, never a host path.
@@ -151,11 +176,17 @@ const readPane = (raw: unknown): PaneJson | null => {
   return { kind: "media", refs, index: typeof index === "number" ? Math.min(Math.max(0, Math.round(index)), refs.length - 1) : 0 }
 }
 
-const readHistory = (raw: unknown): PaneHistory => {
-  const value = recordOf(raw)
-  if (value === undefined) return NO_HISTORY
-  const pages = (held: unknown): readonly PaneJson[] => (Array.isArray(held) ? held.flatMap((item) => readPane(item) ?? []) : [])
-  return { back: pages(value["back"]).slice(-HISTORY_CAP), forward: pages(value["forward"]).slice(0, HISTORY_CAP) }
+/** The tolerant tab reader: a foreign tab drops alone, a duplicate
+ * collapses to its first standing, and the pre-tab single-pane
+ * arrangement reads as one tab — mercy for the stored past. */
+const readTabs = (parsed: Readonly<{ [key: string]: unknown }>): readonly PaneJson[] => {
+  const raw = Array.isArray(parsed["tabs"]) ? parsed["tabs"] : [parsed["pane"]]
+  const tabs: PaneJson[] = []
+  for (const item of raw) {
+    const pane = readPane(item)
+    if (pane !== null && !tabs.some((held) => samePane(held, pane))) tabs.push(pane)
+  }
+  return tabs.slice(-TAB_CAP)
 }
 
 const readDock = (raw: unknown, fallback: DockUiState): DockUiState => {
@@ -178,10 +209,12 @@ export const readUiState = (text: string | null): UiState => {
     return DEFAULT_UI_STATE
   }
   if (parsed === undefined || parsed["v"] !== 1) return DEFAULT_UI_STATE
+  const tabs = readTabs(parsed)
+  const aux = readDock(parsed["aux"], DEFAULT_UI_STATE.aux)
   return {
-    aux: readDock(parsed["aux"], DEFAULT_UI_STATE.aux),
-    pane: readPane(parsed["pane"]),
-    history: readHistory(parsed["history"]),
+    aux: tabs.length === 0 ? { ...aux, open: false } : aux,
+    tabs,
+    active: tabs.length === 0 ? 0 : clampActive(tabs, typeof parsed["active"] === "number" ? parsed["active"] : tabs.length - 1),
     theme: parsed["theme"] === "light" || parsed["theme"] === "dark" ? parsed["theme"] : DEFAULT_UI_STATE.theme,
     server: typeof parsed["server"] === "string" ? parsed["server"] : DEFAULT_UI_STATE.server,
     machineId: typeof parsed["machineId"] === "string" ? parsed["machineId"] : DEFAULT_UI_STATE.machineId,

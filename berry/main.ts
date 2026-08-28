@@ -63,3 +63,13 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     void application.stop().finally(() => process.exit(0))
   })
 }
+// CRASH-ONLY: the record is the state and restart restores it, so an
+// uncaught host fault is answered by a stated exit — the supervisor
+// relaunches, the head stands, and no half-broken process lingers to
+// corrupt what a clean restore would read.
+for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+  process.on(event, (error: unknown) => {
+    console.error(`host_${event}`, error instanceof Error ? error.stack ?? error.message : String(error))
+    process.exit(1)
+  })
+}

@@ -125,7 +125,22 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM HUP
 
-BERRY_DIR="$DIR" node main.ts &
+# CRASH-ONLY SUPERVISION: the record is durable and restart restores the
+# head, so an abnormal death of the host process (a V8 segfault, an OOM
+# kill, an uncaught host fault) is answered by relaunch, never by a dead
+# terminal. A graceful exit (status 0) ends the loop; abnormal exits
+# relaunch with capped backoff, each restart named out loud.
+supervise() {
+  local delay=1 status
+  while :; do
+    BERRY_DIR="$DIR" node main.ts && break
+    status=$?
+    echo "machine exited abnormally (status ${status}) — restarting in ${delay}s; the record stands at ${DIR}" >&2
+    sleep "$delay" || break
+    if ((delay < 30)); then delay=$((delay * 2)); fi
+  done
+}
+supervise &
 if [[ "$WEB" != off ]]; then
   # Expo's stdin is DETACHED: with a TTY it flips the terminal into raw
   # mode and a killed child never restores it. The app is driven from the

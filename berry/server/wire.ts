@@ -139,6 +139,62 @@ export type SightPage = Readonly<{
   tools?: readonly string[]
 }>
 
+/** THE VIEW ACT (POST /send): a human interaction on a presented control
+ * returning through ordinary ingress as one input Block. `view` names the
+ * control — the output Block that spoke its ```ui fence and the fence's
+ * zero-based ordinal (physical fences, readable or not, so a client
+ * upgrade never renumbers the past). Exactly one of `event` (the
+ * control's own report) and `fault` (the frame's report of a page's
+ * death) carries the content. The server normalizes the act into
+ * [{kind:"json",value:{view:{slot,event|fault}}},{kind:"block",block:source}],
+ * so the source becomes a machine-authored typed parent the control
+ * cannot forge. An event is the human speaking and supersedes like any
+ * operator word; a fault is a machine-side word — staged while a pass
+ * runs, absorbed at the cycle boundary, waking only an idle machine. */
+export type ViewAct = Readonly<{ view: Readonly<{ source: string; slot: number }>; event: WireJson }> | Readonly<{ view: Readonly<{ source: string; slot: number }>; fault: WireJson }>
+
+/** The door's cap on one act's report, in JSON characters. */
+export const VIEW_EVENT_CAP = 64 * 1024
+
+/** §13: the grants inside a model-authored page's sandbox — ONE list,
+ * rendered twice: the door's CSP `sandbox` directive and the glass
+ * frame's `sandbox` attribute are the same wall, and a wall with two
+ * spellings is two walls. `allow-same-origin` is NEVER here: the opaque
+ * origin IS the wall — a model-authored page never calls the machine's
+ * doors as the trusted glass (the origin gate refuses "null"). */
+export const SANDBOX_GRANTS = "allow-scripts allow-forms allow-modals allow-popups allow-downloads"
+
+/** The door-side rendering of the same wall: executable bytes execute on
+ * an OPAQUE origin at every door that serves them, whatever tab or frame
+ * hosts them. No connect-src fence: a page reaches the network as a
+ * program does — containment is one law at the outer boundary, and the
+ * machine's own doors are defended by the origin gate, not by the page's
+ * CSP. */
+export const EXECUTABLE_WALL = `sandbox ${SANDBOX_GRANTS}`
+
+/** The media types a browser executes as a document. */
+export const executableType = (mediaType: string): boolean => {
+  const bare = (mediaType.split(";")[0] ?? "").trim().toLowerCase()
+  return bare === "text/html" || bare === "application/xhtml+xml" || bare === "image/svg+xml"
+}
+
+/** THE APPEARANCE HAND-IN: the glass posts its resolved appearance into
+ * a presented page — a theme and gated `--host-*` custom properties on
+ * the page root — plus the page's own view identity and the fold of its
+ * landed events, so a re-mounted page can restore what its acts
+ * recorded. The page's prelude applies theme and tokens; the rest is
+ * the page's to read. A page with its own committed art direction
+ * simply leaves `--host-*` out. */
+export const HOST_TOKEN_PREFIX = "--host-"
+export type HostAppearance = Readonly<{
+  host: Readonly<{
+    theme: "light" | "dark"
+    tokens: Readonly<{ [name: string]: string }>
+    view?: Readonly<{ source: string; slot: number }>
+    events?: readonly WireJson[]
+  }>
+}>
+
 /** The byte form of a closed memory graph. */
 export const BUNDLE_TYPE = "application/x-berry-bundle"
 

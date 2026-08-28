@@ -3,6 +3,12 @@ import { Address } from "../memory/address.ts"
 import type { Json } from "../memory/codec.ts"
 
 const TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?|sha256:[0-9a-f]{64}/g
+
+/** The road back, stated in the refusal itself: a designation that left
+ * the bounded window is not gone, and the fault must not read as loss
+ * (a live model met "is not visible" for a label it had used and turned
+ * to guessing instead of re-establishing). */
+const RECOVERY = "only the current window's exact labels and written # addresses resolve; a departed value must be re-read by a standing address or re-admitted through its source"
 const MARKDOWN_TARGET = /!?\[[^\]\r\n]*\]\((?:payload\s+)?([^()\s]+)\)/g
 const LOCAL = /^#?([0-9a-f]{12}|[0-9a-f]{64})$/
 const CANONICAL = /^sha256:([0-9a-f]{64})$/
@@ -112,7 +118,7 @@ export class Resolver {
       if (typeof held === "string") {
         if (localWord(held) === undefined) return
         const address = this.resolve(held)
-        if (address === undefined) throw new Error(`address ${held} is not visible`)
+        if (address === undefined) throw new Error(`address ${held} is not visible — ${RECOVERY}`)
         references.set(held, address)
       } else if (Array.isArray(held)) {
         for (const item of held) visit(item)
@@ -177,7 +183,7 @@ export class Resolver {
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
         throw new Error(`designation ${value} is a URL, not a memory address — an operand is a visible label or a written # address`)
       }
-      throw new Error(`designation ${value} is not visible`)
+      throw new Error(`designation ${value} is not visible — ${RECOVERY}`)
     }
     return address
   }

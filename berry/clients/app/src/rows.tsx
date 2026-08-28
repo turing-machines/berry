@@ -5,8 +5,10 @@ import type { AddressPiece } from "./address.ts"
 import { Pieces } from "./address-link.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Gallery, entriesOf } from "./attachments.tsx"
-import type { FeedItem } from "./feed.ts"
+import type { BubbleSegment, FeedItem } from "./feed.ts"
 import { shortName } from "./feed.ts"
+import type { ViewKey } from "./ui-spec.ts"
+import { UiControl } from "./ui-cards.tsx"
 import { color, font } from "./theme.ts"
 
 /** Native Text wraps at its measured edge; the web also needs permission to
@@ -16,7 +18,10 @@ const breakableText: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak
   ? { overflowWrap: "anywhere", wordBreak: "break-word" }
   : {}
 
-type FlowGroup = Readonly<{ kind: "flow"; parts: AddressPiece[] }> | Readonly<{ kind: "media"; refs: MediaRef[] }>
+type FlowGroup =
+  | Readonly<{ kind: "flow"; parts: AddressPiece[] }>
+  | Readonly<{ kind: "media"; refs: MediaRef[] }>
+  | Readonly<{ kind: "ui"; segment: Extract<BubbleSegment, { kind: "ui" }> }>
 
 const groupsOf = (segments: Extract<FeedItem, { kind: "bubble" | "process" }>["segments"]): FlowGroup[] => {
   const groups: FlowGroup[] = []
@@ -25,7 +30,8 @@ const groupsOf = (segments: Extract<FeedItem, { kind: "bubble" | "process" }>["s
     if (segment.kind === "media") {
       if (last !== undefined && last.kind === "media") last.refs.push(segment)
       else groups.push({ kind: "media", refs: [segment] })
-    } else if (last !== undefined && last.kind === "flow") last.parts.push(segment)
+    } else if (segment.kind === "ui") groups.push({ kind: "ui", segment })
+    else if (last !== undefined && last.kind === "flow") last.parts.push(segment)
     else groups.push({ kind: "flow", parts: [segment] })
   }
   return groups
@@ -44,6 +50,7 @@ export const FeedRow = ({
   onOpen,
   onFrame,
   onOpenMemory,
+  onAct,
 }: {
   item: FeedItem
   blob: (descriptor: string) => string
@@ -54,6 +61,8 @@ export const FeedRow = ({
   onFrame?: (key: string, label: string) => void
   /** Open the block named by an inline address on `/memory`. */
   onOpenMemory?: (address: string) => void
+  /** Send a control's act on the one door; without it every control draws inert. */
+  onAct?: (view: ViewKey, event: unknown) => void
 }) => {
   if (item.kind === "chip") {
     const enter = item.enter
@@ -112,6 +121,10 @@ export const FeedRow = ({
                 </Text>
               </View>
             )
+          }
+          if (group.kind === "ui") {
+            const control = group.segment
+            return <UiControl key={at} spec={control.spec} answers={control.answers} {...(control.view === undefined ? {} : { view: control.view })} {...(onAct === undefined ? {} : { onAct })} />
           }
           const entries = entriesOf(group.refs, descriptors, { payload: blob, bundle })
           return <Gallery key={at} entries={entries} onOpen={(index) => onOpen(entries, index)} />
@@ -173,6 +186,10 @@ export const FeedRow = ({
               <Pieces pieces={group.parts} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
             </Text>
           )
+        }
+        if (group.kind === "ui") {
+          const control = group.segment
+          return <UiControl key={at} spec={control.spec} answers={control.answers} {...(control.view === undefined ? {} : { view: control.view })} {...(onAct === undefined ? {} : { onAct })} />
         }
         const entries = entriesOf(group.refs, descriptors, { payload: blob, bundle })
         return <Gallery key={at} entries={entries} onOpen={(index) => onOpen(entries, index)} />

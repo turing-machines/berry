@@ -503,8 +503,8 @@ export class Architecture {
   if (!processorPortText.includes("references: ReadonlyMap<string, Address>") || processorPortText.includes("addresses: ReadonlyMap")) {
     violations.push("processor/port.ts: ToolRequest must expose only this call's resolved references (§7, §10)")
   }
-  if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("references: decoded.addresses.argumentReferences(call.args)")) {
-    violations.push("processor: explicit argument addresses must resolve before outside dispatch (§7, §10)")
+  if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("decoded.addresses.argumentReferences(call.args)") || !dispatcherText.includes("transported(address)")) {
+    violations.push("processor: explicit argument addresses must resolve — and receipts project to their transported value — before outside dispatch (§7, §10)")
   }
   if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 6) {
     violations.push("world/files.ts: read_file, edit_file, read_directory, write_directory and both write_file forms must bind each returned path to its typed value (§7, §10, §13)")

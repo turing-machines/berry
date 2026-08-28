@@ -1,27 +1,42 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useMemo } from "react"
-import { Pressable, StyleSheet, Text, View } from "react-native"
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { ChatPane } from "./chat-pane.tsx"
+import { foldSurfaces, viewEventsOf } from "./feed.ts"
+import { PageFrame } from "./page-frame.tsx"
 import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import type { PaneJson } from "./ui-state.ts"
 import { color } from "./theme.ts"
 
+/** One tab's caption, derived from its plain JSON — never stored. */
+const tabLabel = (pane: PaneJson): string => {
+  if (pane.kind === "state") return "state"
+  if (pane.kind === "sight" || pane.kind === "frame") return pane.label
+  if (pane.kind === "surface") return pane.name
+  const named = pane.refs[pane.index]?.name ?? pane.refs[0]?.name
+  return named === undefined || named === "" ? "media" : named
+}
+
 /**
- * THE AUX DOCK (trailing side), the legacy's law: ONE pane beside the
- * conversation and different content takes the slot — a file, the
- * register panel; whatever opens next replaces what stood. Content is
- * the PERSISTED pane (ui-state's plain JSON): refs in, entries derived
- * against the live page here — a reload restores the slot. The ✕
- * gives the room back to the center.
+ * THE AUX DOCK (trailing side): TABS beside the conversation — every
+ * opened content stands as a tab, the strip switches and closes them,
+ * and the fold (✕ at the strip's end) hides the arrangement without
+ * losing it. Content is the PERSISTED tab (ui-state's plain JSON):
+ * refs in, entries derived against the live page here — a reload
+ * restores the tabs whole.
  */
 export const AuxDock = ({
   content,
+  tabs,
+  active,
   machine,
   onClose,
+  onTab,
+  onCloseTab,
   onIndex,
   view,
   onView,
@@ -29,14 +44,16 @@ export const AuxDock = ({
   onFrame,
   onMedia,
   onOpenMemory,
-  canBack,
-  canForward,
-  onBack,
-  onForward,
 }: {
+  /** the standing tab's content — tabs[active], handed resolved */
   content: PaneJson
+  tabs: readonly PaneJson[]
+  active: number
   machine: MachineHandle
+  /** fold the dock: the tabs stand, the content unmounts */
   onClose: () => void
+  onTab: (at: number) => void
+  onCloseTab: (at: number) => void
   onIndex: (index: number) => void
   /** the feed's context lens, handed through to the state panel's rows */
   view?: string
@@ -49,36 +66,64 @@ export const AuxDock = ({
   onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
   /** Open an address target on the routed memory screen. */
   onOpenMemory?: (address: string) => void
-  /** the browser's two moves over the dock's pages (ui-state: the history) */
-  canBack?: boolean
-  canForward?: boolean
-  onBack?: () => void
-  onForward?: () => void
 }) => {
   const entries = useMemo(
     () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, { payload: machine.api.payloadUrl, bundle: machine.api.bundleUrl }) : []),
     [content, machine.descriptors, machine.api.payloadUrl, machine.api.bundleUrl],
   )
+  // THE SURFACE PANE holds the key, never the block: the present face is
+  // re-derived from the trace on every projection, so a re-declaration
+  // swaps the content and a reload shows the present face.
+  const surface = useMemo(
+    () => (content.kind === "surface" && machine.page !== undefined
+      ? foldSurfaces(machine.page).find((held) => held.context === content.context && held.name === content.name)
+      : undefined),
+    [content, machine.page],
+  )
+  const face = useMemo(
+    () => (surface?.face === undefined
+      ? undefined
+      : entriesOf([{ block: surface.face, name: content.kind === "surface" ? content.name : "" }], machine.descriptors, { payload: machine.api.payloadUrl, bundle: machine.api.bundleUrl })[0]),
+    [surface, content, machine.descriptors, machine.api.payloadUrl, machine.api.bundleUrl],
+  )
   const entry = content.kind === "media" ? entries[content.index] : undefined
   if (content.kind === "media" && entry === undefined) return null
   return (
     <View style={styles.pane}>
+      <View style={styles.tabRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabStrip}>
+          {tabs.map((held, at) => (
+            <Pressable
+              key={at}
+              role="tab"
+              accessibilityLabel={`show the ${tabLabel(held)} tab`}
+              accessibilityState={{ selected: at === active }}
+              style={[styles.tab, at === active && styles.tabActive]}
+              onPress={() => onTab(at)}
+            >
+              <Text style={[styles.tabText, at === active && styles.tabTextActive]} numberOfLines={1}>
+                {tabLabel(held)}
+              </Text>
+              <Pressable role="button" accessibilityLabel={`close the ${tabLabel(held)} tab`} onPress={() => onCloseTab(at)} hitSlop={6}>
+                <Ionicons name="close" size={12} color={at === active ? color.ink : color.inkMuted} />
+              </Pressable>
+            </Pressable>
+          ))}
+        </ScrollView>
+        <Pressable role="button" accessibilityLabel="fold the dock — the tabs stand" style={styles.action} onPress={onClose} hitSlop={6}>
+          <Ionicons name="chevron-forward" size={16} color={color.inkSecondary} />
+        </Pressable>
+      </View>
       <View style={styles.header}>
-        <View style={styles.nav}>
-          <Pressable role="button" accessibilityLabel="back" disabled={canBack !== true} style={styles.action} onPress={onBack} hitSlop={6}>
-            <Ionicons name="chevron-back" size={16} color={canBack === true ? color.inkSecondary : color.border} />
-          </Pressable>
-          <Pressable role="button" accessibilityLabel="forward" disabled={canForward !== true} style={styles.action} onPress={onForward} hitSlop={6}>
-            <Ionicons name="chevron-forward" size={16} color={canForward === true ? color.inkSecondary : color.border} />
-          </Pressable>
-        </View>
         <View style={styles.titleBlock}>
           <Text style={styles.title} numberOfLines={1}>
             {content.kind === "sight" || content.kind === "frame"
               ? content.label
-              : entry === undefined
-                ? "state"
-                : entry.name}
+              : content.kind === "surface"
+                ? content.name
+                : entry === undefined
+                  ? "state"
+                  : entry.name}
           </Text>
           {content.kind === "sight" ? (
             <Text style={styles.meta} numberOfLines={1}>
@@ -88,17 +133,55 @@ export const AuxDock = ({
             <Text style={styles.meta} numberOfLines={1}>
               frame — its stretch of the lineage
             </Text>
+          ) : content.kind === "surface" ? (
+            <Text style={styles.meta} numberOfLines={1}>
+              {face === undefined ? "surface — the record's present face" : `surface — ${metaLabel(face)}`}
+            </Text>
           ) : entry !== undefined ? (
             <Text style={styles.meta} numberOfLines={1}>
               {metaLabel(entry)}
             </Text>
           ) : null}
         </View>
-        <Pressable role="button" accessibilityLabel="close pane" style={styles.action} onPress={onClose} hitSlop={6}>
-          <Ionicons name="close" size={16} color={color.inkSecondary} />
-        </Pressable>
       </View>
-      {content.kind === "sight" ? (
+      {content.kind === "surface" ? (
+        face !== undefined && surface?.face !== undefined ? (
+          // A PRESENTED page executes here — the model's deliberate naming,
+          // never the feed's reading; every other face keeps its ordinary
+          // reader, and history still does not execute.
+          face.mediaType?.toLowerCase().startsWith("text/html") === true ? (
+            <PageFrame
+              uri={machine.api.viewUrl(surface.face)}
+              title={content.name}
+              view={{ source: surface.output, slot: surface.slot }}
+              events={machine.page === undefined ? [] : viewEventsOf(machine.page, { source: surface.output, slot: surface.slot })}
+              onReport={(report) => machine.act({ source: surface.output, slot: surface.slot }, report)}
+            />
+          ) : face.kind === "tree" && face.children?.some((child) => child.name === "index.html") === true ? (
+            <PageFrame
+              uri={machine.api.viewUrl(surface.face, "index.html")}
+              title={content.name}
+              view={{ source: surface.output, slot: surface.slot }}
+              events={machine.page === undefined ? [] : viewEventsOf(machine.page, { source: surface.output, slot: surface.slot })}
+              onReport={(report) => machine.act({ source: surface.output, slot: surface.slot }, report)}
+            />
+          ) : (
+            <View style={styles.body} pointerEvents="box-none">
+              <MediaSurface entry={face} tone="panel" api={machine.api} />
+            </View>
+          )
+        ) : (
+          <View style={styles.body}>
+            <Text style={styles.meta}>
+              {machine.page === undefined
+                ? "connecting"
+                : surface === undefined
+                  ? "no declaration of this name stands in the visible trace"
+                  : "the name stands cleared — the record keeps every former face"}
+            </Text>
+          </View>
+        )
+      ) : content.kind === "sight" ? (
         <SightPanel machine={machine} {...(content.process === undefined ? {} : { process: content.process })} />
       ) : content.kind === "frame" ? (
         <ChatPane
@@ -122,6 +205,33 @@ export const AuxDock = ({
 
 const styles = StyleSheet.create({
   pane: { flex: 1, backgroundColor: color.panel },
+  tabRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingLeft: 8,
+    paddingRight: 6,
+    paddingTop: 6,
+    backgroundColor: color.panel,
+  },
+  tabStrip: { flexDirection: "row", alignItems: "center", gap: 4, paddingRight: 6 },
+  tab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    maxWidth: 180,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: color.border,
+    backgroundColor: color.fill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  tabActive: { backgroundColor: color.surface },
+  tabText: { flexShrink: 1, fontSize: 11, color: color.inkMuted },
+  tabTextActive: { color: color.ink, fontWeight: "600" },
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -131,7 +241,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: color.border,
   },
-  nav: { flexDirection: "row", alignItems: "center", marginLeft: -6 },
   titleBlock: { flex: 1, gap: 1 },
   title: { fontSize: 14, fontWeight: "600", color: color.ink },
   meta: { fontSize: 11, color: color.inkMuted },

@@ -235,3 +235,10 @@ test("write_file text writes the file and returns its graph value in one gesture
   await assert.rejects(writeFile.invoke({ path: "x.md" }), /exactly one of text and from/)
   await assert.rejects(writeFile.invoke({ path: "x.md", text: "a", from: "value" }), /exactly one of text and from/)
 })
+
+test("program sources carry textual media types, never opaque bytes", () => {
+  // a live model wrote dash/server.py and its own program became an
+  // unreadable octet-stream: no preview, no text load, a binary tile
+  assert.equal(mediaTypeOf("dash/server.py"), "text/x-python")
+  assert.equal(mediaTypeOf("run.sh"), "text/x-shellscript")
+})

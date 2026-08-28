@@ -42,6 +42,9 @@ export class Api {
   /** One Tree root exports its complete graph closure, not a host directory. */
   bundleUrl = (root: string): string => `${this.base}/bundle?root=${encodeURIComponent(root)}`
 
+  /** The view door: the executable face of a Payload page or a Tree site. */
+  viewUrl = (address: string, path?: string): string => `${this.base}/view/${encodeURIComponent(address)}${path === undefined ? "" : `/${path.split("/").map(encodeURIComponent).join("/")}`}`
+
   /** The envelope law, stated once: every non-2xx body is
    * { fault: { code, hint? } } — rethrown as a FaultError. */
   private async unwrap(res: Response): Promise<unknown> {
@@ -85,6 +88,13 @@ export class Api {
       ...(text === "" ? {} : { text }),
       ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
     })
+  }
+
+  /** THE VIEW ACT: a control's report returning through the one door —
+   * `view` names the control ({source output, fence slot}), and exactly
+   * one of `event` and `fault` carries the content. */
+  async act(view: Readonly<{ source: string; slot: number }>, report: Readonly<{ event: unknown }> | Readonly<{ fault: unknown }>): Promise<void> {
+    await this.call("/send", { view, ...report })
   }
 
   /** The console interrupt returns the authoritative post-transition page.

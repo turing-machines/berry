@@ -5,7 +5,7 @@ import type { TracePage, WireBlock } from "../server/wire.ts"
 import { RefreshPump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed } from "../clients/app/src/feed.ts"
 import { activityLabel, activityOf, transientOf } from "../clients/app/src/activity.ts"
-import { backPane, DEFAULT_UI_STATE, forwardPane, readUiState, withPane, withoutPane, writeUiState } from "../clients/app/src/ui-state.ts"
+import { closeTab, DEFAULT_UI_STATE, foldDock, openTab, readUiState, stepTab, unfoldDock, writeUiState } from "../clients/app/src/ui-state.ts"
 import { piecesOf, spell } from "../clients/app/src/address.ts"
 import { MemorySelection } from "../clients/app/src/memory-entry.ts"
 import { GlassRoute } from "../clients/app/src/route.ts"
@@ -695,7 +695,7 @@ test("/memory is a first-class route and stale record-pane state has no represen
   assert.equal(memory.canonicalAddress, address)
   assert.equal(GlassRoute.parse("/memory", "?address=short").canonicalAddress, undefined)
   assert.equal(GlassRoute.parse("/").kind, "chat")
-  assert.equal(readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address } })).pane, null)
+  assert.deepEqual(readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address } })).tabs, [])
 })
 
 test("the memory view verifies one addressed entry, resolves only visible unique prefixes, and derives typed edges", () => {
@@ -898,26 +898,56 @@ test("the glass's one address reader: every notation the model writes — the ha
   assert.deepEqual(piecesOf("[commit](https://example.com/commit/e535508932d6)", [target]), [{ kind: "text", text: "[commit](https://example.com/commit/e535508932d6)" }])
 })
 
-test("the dock walks its pages like a browser: opening pushes the standing page behind, back and forward step through them, the same page again is no move, a new page after a step back drops the pages ahead, the fold drops the history, and the arrangement round-trips through the store", () => {
+test("the dock is tabs: opening appends or activates, closing a tab removes exactly it, folding keeps the tabs, the last close folds, and the arrangement round-trips through the store", () => {
   const a = { kind: "sight" as const, process: `sha256:${"1".repeat(64)}`, label: "first sight" }
   const b = { kind: "sight" as const, process: `sha256:${"2".repeat(64)}`, label: "second sight" }
   const c = { kind: "frame" as const, key: `sha256:${"3".repeat(64)}`, label: "a frame" }
-  let state = withPane(DEFAULT_UI_STATE, { kind: "state" })
-  assert.deepEqual(state.history, { back: [], forward: [] }) // the slot was empty: nothing behind
-  state = withPane(state, a)
-  state = withPane(state, b)
-  assert.deepEqual(state.history.back, [{ kind: "state" }, a])
-  assert.deepEqual(withPane(state, b), state) // the same page again is no move
-  state = backPane(state)
-  assert.deepEqual([state.pane, state.history.back, state.history.forward], [a, [{ kind: "state" }], [b]])
-  state = backPane(state)
-  assert.deepEqual([state.pane, state.history.back, state.history.forward], [{ kind: "state" }, [], [a, b]])
-  assert.deepEqual(backPane(state), state) // nothing behind: no move
-  state = forwardPane(state)
-  assert.deepEqual([state.pane, state.history.forward], [a, [b]])
-  state = withPane(state, c) // a new page after a step back: the pages ahead drop
-  assert.deepEqual([state.pane, state.history.back, state.history.forward], [c, [{ kind: "state" }, a], []])
-  assert.deepEqual(readUiState(writeUiState(state)).history, state.history) // the arrangement round-trips
-  assert.deepEqual(withoutPane(state).history, { back: [], forward: [] }) // the fold drops it
-  assert.deepEqual(readUiState(JSON.stringify({ v: 1, pane: a, history: { back: [{ kind: "record", address: "short" }, b], forward: "garbage" } })).history, { back: [b], forward: [] }) // the tolerant reader
+  let state = openTab(DEFAULT_UI_STATE, { kind: "state" })
+  state = openTab(state, a)
+  state = openTab(state, b)
+  assert.deepEqual([state.tabs, state.active, state.aux.open], [[{ kind: "state" }, a, b], 2, true])
+  // an equal standing tab activates instead of duplicating
+  state = openTab(state, a)
+  assert.deepEqual([state.tabs.length, state.active], [3, 1])
+  // tab identity is the content's key, never its caption: the same
+  // frame under another label focuses the standing tab and refreshes
+  // its spelling
+  const framed = openTab(state, c)
+  const relabeled = openTab(framed, { ...c, label: "another caption" })
+  assert.equal(relabeled.tabs.length, framed.tabs.length)
+  assert.deepEqual(relabeled.tabs[relabeled.active], { ...c, label: "another caption" })
+  const resight = openTab(framed, { kind: "sight" as const, process: a.process, label: "renamed sight" })
+  assert.equal(resight.tabs.length, framed.tabs.length)
+  // stepping walks the strip and clamps at its ends
+  assert.equal(stepTab(state, 1).active, 2)
+  assert.equal(stepTab(stepTab(state, -1), -1).active, 0)
+  assert.equal(stepTab(state, 9).active, 2)
+  // folding keeps the tabs; reopening shows them again; the store
+  // round-trips the whole arrangement
+  const folded = foldDock(state)
+  assert.deepEqual([folded.aux.open, folded.tabs], [false, state.tabs])
+  assert.equal(unfoldDock(folded).aux.open, true)
+  assert.deepEqual(readUiState(writeUiState(folded)).tabs, state.tabs)
+  assert.equal(readUiState(writeUiState(folded)).aux.open, false)
+  // closing a tab removes exactly it; the neighbor takes the slot
+  state = openTab(state, c) // tabs: state, a, b, c — active 3
+  assert.deepEqual([closeTab(state, 1).tabs, closeTab(state, 1).active], [[{ kind: "state" }, b, c], 2])
+  assert.deepEqual([closeTab(state, 3).tabs, closeTab(state, 3).active], [[{ kind: "state" }, a, b], 2])
+  // the last close folds the dock
+  let drained = state
+  while (drained.tabs.length > 0) drained = closeTab(drained, 0)
+  assert.deepEqual([drained.tabs, drained.aux.open], [[], false])
+  // one gallery is one tab whatever page of it stands: re-opening at
+  // another index revises the standing tab instead of duplicating
+  const refs = [{ block: `sha256:${"4".repeat(64)}`, name: "shot.png" }]
+  const gallery = openTab(state, { kind: "media" as const, refs, index: 0 })
+  const paged = openTab(gallery, { kind: "media" as const, refs, index: 2 })
+  assert.equal(paged.tabs.length, gallery.tabs.length)
+  const standing = paged.tabs[paged.active]
+  assert.deepEqual(standing, { kind: "media", refs, index: 2 })
+  // the tolerant reader: a foreign tab drops alone, active clamps, and
+  // the pre-tab single-pane arrangement reads as one tab
+  assert.deepEqual(readUiState(JSON.stringify({ v: 1, tabs: [a, { kind: "record", address: "x" }, b], active: 9 })).tabs, [a, b])
+  assert.equal(readUiState(JSON.stringify({ v: 1, tabs: [a, b], active: 9 })).active, 1)
+  assert.deepEqual(readUiState(JSON.stringify({ v: 1, pane: a, history: { back: [b], forward: [] } })).tabs, [a])
 })

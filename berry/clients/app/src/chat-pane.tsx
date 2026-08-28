@@ -15,7 +15,7 @@ import { Viewer } from "./attachments.tsx"
 import { AddressLink } from "./address-link.tsx"
 import type { MediaRef } from "./api.ts"
 import { FaultError } from "./api.ts"
-import { buildFeed, collapsedFeed } from "./feed.ts"
+import { buildFeed, collapsedFeed, transientSegments } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
@@ -200,6 +200,7 @@ export const ChatPane = ({
                 onOpen={open}
                 {...(onFrame === undefined ? {} : { onFrame })}
                 {...(onOpenMemory === undefined ? {} : { onOpenMemory })}
+                onAct={(view, event) => machine.act(view, { event })}
               />
             ))
           )}
@@ -213,7 +214,7 @@ export const ChatPane = ({
               fault and its retry */}
           {liveTail && paneActivity.kind === "answer" ? (
             <FeedRow
-              item={{ kind: "bubble", id: "activity", context: frame, side: "assistant", segments: [{ kind: "text", text: paneActivity.text }], pending: true }}
+              item={{ kind: "bubble", id: "activity", context: frame, side: "assistant", segments: transientSegments(paneActivity.text), pending: true }}
               blob={machine.api.payloadUrl}
               bundle={machine.api.bundleUrl}
               descriptors={machine.descriptors}
