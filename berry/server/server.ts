@@ -488,7 +488,7 @@ export class BerryServer {
       role: message.role,
       content: message.blocks.map((block): WirePart => {
         if (block.type === "text") return { kind: "text", text: block.text }
-        if (block.type === "tool_use") return { kind: "json", value: { tool_use: { id: block.id, name: block.name, input: block.input as WireJson } } }
+        if (block.type === "tool_use") return { kind: "json", value: { tool_use: { id: block.id, name: block.name, args: block.args as WireJson } } }
         if (block.type === "payload") return { kind: "json", value: { payload: { descriptor: block.descriptor.value, mediaType: block.mediaType, size: block.size } } }
         return { kind: "json", value: { tool_result: { id: block.tool_use_id, content: block.content, error: block.is_error === true } } }
       }),

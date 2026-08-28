@@ -5,9 +5,9 @@ import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
 import { test } from "node:test"
 import { HostComputer } from "../adapters/host-computer.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
-import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { RunTool, SpawnTool, StopTool } from "../world/computer-tools.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
@@ -79,7 +79,7 @@ const until = async (predicate: () => boolean): Promise<void> => {
 
 test("a persistent session publishes nothing before its spawn acknowledgement and preserves observed order", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
@@ -114,7 +114,7 @@ test("a persistent session publishes nothing before its spawn acknowledgement an
 
 test("spawn carries the observed prefix through a selected event without competing process inputs", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
@@ -143,7 +143,7 @@ test("spawn carries the observed prefix through a selected event without competi
 
 test("an awaited spawn event has a finite wall and abandons the uncommitted process", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
   sessions.connect(() => undefined)
   const output = Address.parse(`sha256:${"e".repeat(64)}`)
@@ -157,7 +157,7 @@ test("an awaited spawn event has a finite wall and abandons the uncommitted proc
 
 test("a process terminal before the selected spawn event is the unsuccessful spawn receipt with its observed prefix", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
   sessions.connect(() => undefined)
   const output = Address.parse(`sha256:${"f".repeat(64)}`)
@@ -191,7 +191,7 @@ test("a process terminal before the selected spawn event is the unsuccessful spa
 
 test("a failed process-event observer cannot hide the physical terminal", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
   sessions.connect(() => { throw new Error("observer failed") })
   const output = Address.parse(`sha256:${"9".repeat(64)}`)
@@ -209,7 +209,7 @@ test("a failed process-event observer cannot hide the physical terminal", async 
 
 test("a committed stop result consumes its terminal process event", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
@@ -232,7 +232,7 @@ test("a committed stop result consumes its terminal process event", async () => 
 
 test("an interrupted stop releases its prepared terminal event", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
@@ -254,7 +254,7 @@ test("an interrupted stop releases its prepared terminal event", async () => {
 
 test("only a durably suspended session revives, stays quiet, and continues its event sequence", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const tag = memory.append(BlockDraft.data([], "world"))
   const output = memory.append(BlockDraft.output({ stop: "halt", content: [], call: { tool: "spawn", args: { command: "fixture" } } }, { head: tag, base: tag, tag }))
   const process = `process:${output.digest}:0`
@@ -277,7 +277,7 @@ test("only a durably suspended session revives, stays quiet, and continues its e
 test("the seeded MCP gateway owns one persistent stdio server and bounded clients share it", { timeout: 10_000 }, async (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-mcp-"))
   t.after(() => rmSync(workspace, { recursive: true, force: true }))
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const computer = new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 50 })
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 20, stopGraceMs: 50 })
   t.after(() => sessions.shutdown())
@@ -351,7 +351,7 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
 test("bounded stdout becomes one caller-declared typed payload without media sniffing", async (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-media-"))
   t.after(() => rmSync(workspace, { recursive: true, force: true }))
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const computer = new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 50 })
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 50 })
   t.after(() => sessions.shutdown())
@@ -376,7 +376,7 @@ test("bounded stdout becomes one caller-declared typed payload without media sni
 test("declared file envelopes can enter as one nested Tree", async (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-file-tree-"))
   t.after(() => rmSync(workspace, { recursive: true, force: true }))
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const computer = new HostComputer({ root: workspace, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 50 })
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 50 })
   t.after(() => sessions.shutdown())
@@ -400,14 +400,14 @@ test("declared file envelopes can enter as one nested Tree", async (t) => {
   assert.ok(root?.kind === "block")
   assert.deepEqual(declaration?.kind === "json" ? declaration.value : undefined, { files: ["images/a.png", "notes/a.txt"], kind: "tree", bindings: ["files"] })
   assert.equal(content.at(-1)?.kind, "block", "stderr stands before the exact binding suffix")
-  const node = new FileGraph(memory).project(root.block)
+  const node = new FileGraph(memory).write(root.block)
   assert.equal(node.kind, "tree")
   assert.deepEqual(node.kind === "tree" ? node.entries.map((entry) => entry.label) : [], ["images", "notes"])
 })
 
 test("a foreground bound teaches the background gesture and carries the output tail", async () => {
   const computer = new FakeComputer()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
   sessions.connect(() => undefined)
   const pending = sessions.run({ kind: "bash", command: "apt-get install everything" }, { timeoutMs: 40 })

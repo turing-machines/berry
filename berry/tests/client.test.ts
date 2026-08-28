@@ -489,25 +489,25 @@ test("declared result attachments render immediately, coalesce across call cards
 test("explicit Markdown placement owns a declared result value without duplicating its default gallery", () => {
   const shot = `sha256:${"3".repeat(64)}`
   const call: WireBlock = {
-    id: "pin-call",
+    id: "read-call",
     parents: [],
     provenance: "model",
     body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path: "youtube.png" } } }, tag: "g", base: "g" },
   }
   const result: WireBlock = {
-    id: "pin-result",
-    parents: ["pin-call", shot],
+    id: "read-result",
+    parents: ["read-call", shot],
     provenance: "processor",
     body: {
       kind: "result",
-      call: "pin-call",
+      call: "read-call",
       content: [{ kind: "json", value: { ok: true, bindings: ["youtube.png"] } }, { kind: "block", block: shot }],
       tag: "g",
     },
   }
   const answer: WireBlock = {
-    id: "pin-answer",
-    parents: ["pin-result", shot],
+    id: "read-answer",
+    parents: ["read-result", shot],
     provenance: "model",
     body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "Screenshot: ![YouTube](youtube.png)" }] }, tag: "g", base: "g" },
   }
@@ -515,7 +515,7 @@ test("explicit Markdown placement owns a declared result value without duplicati
   const page = pageOf([call, result, answer], [], [{ state: "current" }], false, [descriptor])
   const named = { ...page, state: { ...page.state, bindings: { "youtube.png": shot, "./youtube.png": shot } } }
   const feed = buildFeed(named)
-  const bubble = feed.find((item) => item.kind === "bubble" && item.id === "pin-answer")
+  const bubble = feed.find((item) => item.kind === "bubble" && item.id === "read-answer")
 
   assert.equal(feed.some((item) => item.kind === "attachments"), false)
   assert.ok(bubble?.kind === "bubble")

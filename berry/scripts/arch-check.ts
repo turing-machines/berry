@@ -427,8 +427,11 @@ export class Architecture {
       const name = memberName(member, fileWorldSource)
       return name === undefined ? [] : [name]
     }))
-    for (const required of ["capture", "captureStream", "project"]) {
+    for (const required of ["read", "readStream", "write"]) {
       if (!names.has(required)) violations.push(`world/files.ts: FileGraph must own ${required} (§5, §10)`)
+    }
+    for (const legacy of ["capture", "captureStream", "capturePaths", "project"]) {
+      if (names.has(legacy)) violations.push(`world/files.ts: FileGraph legacy verb ${legacy} duplicates read/write (§5, §10)`)
     }
   }
   const fileSeamConsumers: Readonly<Record<string, string>> = {
@@ -446,6 +449,14 @@ export class Architecture {
   const bundleText = readFileSync(join(ROOT, "memory", "bundle.ts"), "utf8")
   if (!bundleText.includes("static export(memory: Memory, roots: readonly Address[])") || !bundleText.includes("import(memory: Memory): readonly Address[]") || /static capture\(|install\(memory:/.test(bundleText)) {
     violations.push("memory/bundle.ts: closed-graph exchange is exactly export/import; encode/decode remain its byte codec (§5)")
+  }
+  const memoryText = readFileSync(join(ROOT, "memory", "memory.ts"), "utf8")
+  if (/VolatileStorage|static volatile\(/.test(memoryText)) {
+    violations.push("memory/memory.ts: physical storage implementations and factories belong to adapters (§5)")
+  }
+  const callDispatcherText = readFileSync(join(ROOT, "processor", "dispatch.ts"), "utf8")
+  if (/\benter\(output|semantics\.enter/.test(callDispatcherText)) {
+    violations.push("processor/dispatch.ts: scalar call must use the same request/fork/join path as every call bundle (§8)")
   }
   const resolverText = readFileSync(join(ROOT, "processor", "resolver.ts"), "utf8")
   const fileWorldText = readFileSync(fileWorldFile, "utf8")

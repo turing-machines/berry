@@ -20,20 +20,6 @@ export class MemoryFault extends Error {
   }
 }
 
-/** In-process implementation of the byte port. Copies preserve the same
- * distrust boundary as a durable or remote implementation. */
-export class VolatileStorage implements ByteStorage {
-  readonly #bytes = new Map<string, Uint8Array>()
-
-  read(address: Address): Uint8Array | undefined {
-    return this.#bytes.get(address.value)?.slice()
-  }
-
-  write(address: Address, bytes: Uint8Array): void {
-    if (!this.#bytes.has(address.value)) this.#bytes.set(address.value, bytes.slice())
-  }
-}
-
 /** The verified partial function sigma : Address ⇀ (Block | Blob) (§5). */
 export class Memory {
   readonly #storage: ByteStorage
@@ -41,10 +27,6 @@ export class Memory {
 
   constructor(storage: ByteStorage) {
     this.#storage = storage
-  }
-
-  static volatile(): Memory {
-    return new Memory(new VolatileStorage())
   }
 
   /** APPEND for Blocks. Identity and every edge are derived from the

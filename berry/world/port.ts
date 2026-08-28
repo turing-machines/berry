@@ -298,6 +298,6 @@ export class World {
   }
 
   upload(pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, mediaType: string, provenance: Provenance = "world"): Promise<Payload> {
-    return this.#files.captureStream(pieces, mediaType, provenance)
+    return this.#files.readStream(pieces, mediaType, provenance)
   }
 }

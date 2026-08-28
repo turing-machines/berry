@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { FileSystem } from "../adapters/file-system.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { CommandLine } from "../infra/cli.ts"
 import { Bundle } from "../memory/bundle.ts"
-import { Memory } from "../memory/memory.ts"
 import { FileGraph, mediaTypeOf } from "../world/files.ts"
 
 class BundleCommand {
@@ -19,20 +19,20 @@ class BundleCommand {
     const source = this.#args[1]
     const output = this.#line.value("--out")
     if (operation === "fold" && source !== undefined && output !== undefined) {
-      const memory = Memory.volatile()
+      const memory = volatileMemory()
       const files = new FileSystem({ root: resolve(source), mediaType: mediaTypeOf })
-      const root = new FileGraph(memory).capture(files.read("."), "world")
+      const root = new FileGraph(memory).read(files.read("."), "world")
       writeFileSync(resolve(output), Bundle.export(memory, [root]).encode())
       console.log(root.value)
       return
     }
     if (operation === "unfold" && source !== undefined && output !== undefined) {
-      const memory = Memory.volatile()
+      const memory = volatileMemory()
       const bundle = Bundle.decode(new Uint8Array(readFileSync(resolve(source))))
       const [root] = bundle.import(memory)
       if (root === undefined || bundle.closure.roots.length !== 1) throw new Error("filesystem bundle must have exactly one root")
       const files = new FileSystem({ root: resolve(output), mediaType: mediaTypeOf, create: true })
-      files.write(".", new FileGraph(memory).project(root))
+      files.write(".", new FileGraph(memory).write(root))
       return
     }
     if (operation === "inspect" && source !== undefined) {

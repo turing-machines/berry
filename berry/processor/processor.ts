@@ -102,7 +102,6 @@ export class Processor {
         builtin: (tool) => this.#builtin(tool),
         compile: (registers) => this.#compile(registers),
         decode: (completion, context) => this.#decode(completion, context),
-        enter: (output, call, addresses) => this.#enter(output, call, addresses),
         execute: (output, call, addresses) => this.#execute(output, call, addresses),
         halted: (registers) => this.#halted(registers),
         priorRegisters: (output) => this.#priorRegisters(output),
@@ -202,18 +201,6 @@ export class Processor {
     if (!this.#selectedHead().equals(cycle)) throw new DOMException("cycle superseded", "AbortError")
     this.#commit(result.head)
     return result
-  }
-
-  join(requests: readonly ToolRequest[], answers: readonly Content[]): Address {
-    const head = this.#joinAt(this.#selectedHead(), requests, answers)
-    this.#commit(head)
-    return head
-  }
-
-  exhaust(maxSteps: number): Address {
-    const head = this.#exhaustAt(this.#selectedHead(), maxSteps)
-    this.#commit(head)
-    return head
   }
 
   async run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
@@ -504,16 +491,6 @@ export class Processor {
     }
   }
 
-  #enter(output: Block, call: Call, addresses: Resolver): Registers {
-    if (output.body.kind !== "output" || !this.#json.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid call Block")
-    this.#operand(addresses, call.args["system"])
-    let base: Address
-    if (call.args["base"] === "head") base = output.address
-    else if (call.args["base"] === "base") base = output.body.base
-    else base = this.#project(output.address, this.#operand(addresses, call.args["base"]))
-    return { head: output.address, base, tag: output.body.tag, frame: output.address }
-  }
-
   #returnFromFrame(registers: Registers, value: Address): Registers {
     const frameHash = registers.frame
     if (frameHash === undefined) return registers
@@ -549,14 +526,7 @@ export class Processor {
     let registers: Registers
     if (block.body.kind === "output") {
       const prior = this.#priorRegisters(block)
-      let call: Call | undefined
-      try {
-        const context = this.#compile(prior)
-        const decoded = this.#decode(block.body.completion, context)
-        if (decoded.calls.length === 1 && decoded.calls[0]?.tool === "call" && !decoded.faults.has(0)) call = decoded.calls[0]
-      } catch {
-        call = undefined
-      }
+      const call = this.#forkedCall(block)
       if (call === undefined) registers = { ...prior, head: block.address }
       else {
         const base = this.#recordedCallBase(block, call)
@@ -597,7 +567,7 @@ export class Processor {
       if (pair.body.kind !== "result" || !this.#successful(pair.body.content)) continue
       const instruction = calls[pair.body.at ?? 0]
       if (instruction?.tool !== "set_base" || !this.#json.isRecord(instruction.args)) continue
-      const target = Resolver.recorded(instruction.args["address"], callBlock.parents)
+      const target = Resolver.recorded(instruction.args["address"], this.#graph.parents(callBlock.address))
       if (target === undefined) throw new ProcessorFault("invalid_registers", "set_base target is not recorded as a typed parent")
       base = this.#project(this.#priorRegisters(callBlock).head, target)
     }
@@ -618,9 +588,54 @@ export class Processor {
     const operand = call.args["base"]
     if (operand === "head") return block.address
     if (operand === "base") return block.body.base
-    const target = Resolver.recorded(operand, block.parents)
+    const target = Resolver.recorded(operand, this.#graph.parents(block.address))
     if (target === undefined) throw new ProcessorFault("invalid_registers", "call base is not recorded as a typed parent")
     return this.#project(block.address, target)
+  }
+
+  /** Only a processor-minted FORK marker opens a frame. A model's scalar
+   * call is an ordinary bundle and remains on the caller lineage until JOIN. */
+  #forkedCall(block: Block): Call | undefined {
+    if (block.provenance !== "processor" || block.body.kind !== "output") return undefined
+    const completion = block.body.completion
+    if (completion.stop !== "halt" || completion.call?.tool !== "call" || completion.calls !== undefined || completion.reasoning !== undefined || completion.content.length !== 1) return undefined
+    const part = completion.content[0]
+    if (part?.kind !== "json" || !this.#json.isRecord(part.value)) return undefined
+    const fork = part.value["fork"]
+    if (!this.#json.isRecord(fork) || typeof fork["call"] !== "string" || !Number.isSafeInteger(fork["at"]) || (fork["at"] as number) < 0) return undefined
+    let callerAddress: Address
+    try {
+      callerAddress = Address.parse(fork["call"])
+    } catch {
+      return undefined
+    }
+    const parents = this.#graph.parents(block.address)
+    if (!parents.some((parent) => parent.equals(callerAddress))) return undefined
+    const caller = this.#memory.get(callerAddress)
+    if (caller?.body.kind !== "output") return undefined
+    try {
+      const decoded = this.#decode(caller.body.completion, this.#compile(this.#priorRegisters(caller)))
+      const call = decoded.calls[fork["at"] as number]
+      if (call?.tool !== "call" || decoded.faults.has(fork["at"] as number)) return undefined
+      if (this.#json.stringify(call.args) !== this.#json.stringify(completion.call.args)) return undefined
+      const prior = this.#priorRegisters(caller)
+      if (!block.body.tag.equals(prior.tag) || !block.body.base.equals(prior.base)) return undefined
+      if ((block.body.frame === undefined) !== (prior.frame === undefined) || (block.body.frame !== undefined && !block.body.frame.equals(prior.frame as Address))) return undefined
+      const expected: Address[] = []
+      const push = (address: Address | undefined): void => {
+        if (address !== undefined && !expected.some((held) => held.equals(address))) expected.push(address)
+      }
+      push(prior.head)
+      push(caller.address)
+      for (const address of this.#callReferences(call, decoded.addresses)) push(address)
+      push(prior.tag)
+      push(prior.base)
+      push(prior.frame)
+      if (expected.length !== parents.length || expected.some((address, at) => !address.equals(parents[at] as Address))) return undefined
+      return completion.call
+    } catch {
+      return undefined
+    }
   }
 
   #successful(content: Content): boolean {
@@ -880,7 +895,7 @@ export class Processor {
     if (this.#json.isRecord(value) && Object.hasOwn(value, "address")) return value
     if (typeof value !== "string" || !value.trimStart().startsWith("{")) return undefined
     try {
-      const decoded = this.#json.decode(new TextEncoder().encode(value))
+      const decoded = JSON.parse(value) as Json
       return this.#json.isRecord(decoded) && Object.hasOwn(decoded, "address") ? decoded : undefined
     } catch {
       return undefined
@@ -1035,7 +1050,7 @@ export class Processor {
       const selection = this.#readSelectionObject(point)
       const paged = call.args["offset"] !== undefined || call.args["limit"] !== undefined || selection?.["offset"] !== undefined || selection?.["limit"] !== undefined
       if (!paged) return current
-      const source = Resolver.recorded(selection?.["address"] ?? point, request.parents)
+      const source = Resolver.recorded(selection?.["address"] ?? point, this.#graph.parents(request.address))
       if (source === undefined) return current
       current = source
     }

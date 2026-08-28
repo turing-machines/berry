@@ -7,11 +7,11 @@ import OpenAI from "openai"
 import { ChatModel, TORN_STREAM_SIGNS, retryable } from "../adapters/chat-model.ts"
 import { ChatWire } from "../adapters/chat-wire.ts"
 import { FileSystem } from "../adapters/file-system.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { Address } from "../memory/address.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
-import { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
 import { ProcessorFault } from "../processor/processor.ts"
@@ -26,7 +26,7 @@ const context: Context = {
   system: { address: systemAddress, text: "system" },
   messages: [
     { address: userAddress, role: "user", blocks: [{ type: "text", text: "hello" }] },
-    { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", input: { value: 1 } }] },
+    { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", args: { value: 1 } }] },
     { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "ok" }] },
   ],
   tools: [{
@@ -109,7 +109,7 @@ test("ChatWire replays reasoning on the window's last assistant message alone", 
     ...context,
     messages: [
       { address: userAddress, role: "user", blocks: [{ type: "text", text: "hello" }], reasoning: [{ type: "reasoning.text", text: "not an assistant" }] },
-      { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", input: { value: 1 } }], reasoning },
+      { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", args: { value: 1 } }], reasoning },
       { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "ok" }] },
     ],
   }
@@ -345,7 +345,7 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   const root = mkdtempSync(join(tmpdir(), "berry-computer-"))
   t.after(() => rmSync(root, { recursive: true }))
   const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 20 })
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 20 })
   t.after(() => sessions.shutdown())
   const tool = new RunTool({ sessions, memory })
@@ -402,7 +402,7 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
 test("Bash is one bounded projection of ComputerSessions and returns shell status as data", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "berry-bash-"))
   t.after(() => rmSync(root, { recursive: true }))
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({
     computer: new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false }),
     memory,
@@ -474,7 +474,7 @@ test("isolated Computer writes its workspace but not the surrounding host", asyn
     hidden: [directory],
     environment: { PATH: process.env["PATH"], TMPDIR: join(root, ".tmp") },
   })
-  const sessions = new ComputerSessions({ computer, memory: Memory.volatile() })
+  const sessions = new ComputerSessions({ computer, memory: volatileMemory() })
   t.after(() => sessions.shutdown())
 
   const result = await sessions.run({ kind: "command", command: `test "$PWD" = /workspace; test "$HOME" = /workspace; mkdir -p /workspace/.mcp; printf stable > /workspace/.mcp/kept; printf inside > kept; printf hardcoded > /tmp/hardcoded; printf configured > "$TMPDIR/configured"; printf outside > ../${outsideName}` }, {})
@@ -498,7 +498,7 @@ test("an isolated visible program executes immutable bytes from outside the work
     rmSync(root, { recursive: true, force: true })
     rmSync(state, { recursive: true, force: true })
   })
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const computer = new HostComputer({ root, programs: join(state, "programs"), hidden: [state], environment: { PATH: process.env["PATH"] } })
   const sessions = new ComputerSessions({ computer, memory })
   t.after(() => sessions.shutdown())
@@ -512,7 +512,7 @@ test("an isolated visible program executes immutable bytes from outside the work
 })
 
 test("WebFetch returns semantic text, stores binary, and never admits an HTTP fault body", async () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const fetcher = async (input: string | URL | Request): Promise<Response> => {
     const url = String(input)
     return url.endsWith("text")
@@ -568,7 +568,7 @@ test("web_fetch with to writes the fetched bytes to one workspace file", async (
   t.after(() => rmSync(root, { recursive: true }))
   const bytes = Uint8Array.from([0, 1, 2, 250, 251])
   const web = new WebFetch({
-    memory: Memory.volatile(),
+    memory: volatileMemory(),
     files: new FileSystem({ root, mediaType: () => "application/octet-stream", create: true }),
     fetch: (async () => new Response(bytes, { status: 200, headers: { "content-type": "application/octet-stream" } })) as typeof globalThis.fetch,
   })
@@ -578,14 +578,14 @@ test("web_fetch with to writes the fetched bytes to one workspace file", async (
     value: { ok: true, status: 200, url: "https://example.com/blob.bin", mediaType: "application/octet-stream", size: 5, path: "blob.bin" },
   }])
   assert.deepEqual(readFileSync(join(root, "blob.bin")), Buffer.from(bytes))
-  await assert.rejects(new WebFetch({ memory: Memory.volatile() }).invoke({ url: "https://example.com/x", to: "x" }), /needs an attached workspace/)
+  await assert.rejects(new WebFetch({ memory: volatileMemory() }).invoke({ url: "https://example.com/x", to: "x" }), /needs an attached workspace/)
 })
 
 test("bash with background starts one session under the spawn contract", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "berry-bash-bg-"))
   t.after(() => rmSync(root, { recursive: true }))
   const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 20 })
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 20 })
   sessions.connect(() => undefined)
   t.after(() => sessions.shutdown())

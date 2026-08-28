@@ -5,9 +5,10 @@ import { Blob } from "../memory/blob.ts"
 import { BlockCodec, BlockDraft } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
+import { VolatileStorage, volatileMemory } from "../adapters/volatile-storage.ts"
 import { Closure, Graph } from "../memory/graph.ts"
 import type { ByteStorage } from "../memory/memory.ts"
-import { Memory, MemoryFault, VolatileStorage } from "../memory/memory.ts"
+import { Memory, MemoryFault } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 
 const words = (text: string) => [{ kind: "text" as const, text }]
@@ -24,8 +25,19 @@ test("Address and CanonicalCodec have one stable spelling", () => {
   assert.deepEqual(CanonicalCodec.valueSchema, { type: ["null", "boolean", "number", "string", "array", "object"] })
 })
 
+test("CanonicalCodec identity is independent of host ordering and number printers", () => {
+  const codec = new CanonicalCodec()
+  assert.equal(codec.stringify({ "😀": 2, "": 1 }), '{"":1,"😀":2}')
+  assert.equal(codec.stringify([0.5, -0, 1e20]), '[0.5,0,100000000000000000000]')
+  assert.equal(codec.stringify(0.1), "0.1000000000000000055511151231257827021181583404541015625")
+  assert.throws(() => codec.decode(new TextEncoder().encode('{"a": 1}')), /not canonical/)
+  assert.throws(() => codec.decode(new TextEncoder().encode("-0")), /not canonical/)
+  assert.throws(() => codec.decode(new TextEncoder().encode("1e0")), /not canonical/)
+  assert.throws(() => codec.stringify("\ud800"), /unpaired surrogate/)
+})
+
 test("Memory derives identity, is idempotent, and refuses a missing parent", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const draft = BlockDraft.data(words("value"), "world")
   const first = memory.append(draft)
   const second = memory.append(draft)
@@ -37,7 +49,7 @@ test("Memory derives identity, is idempotent, and refuses a missing parent", () 
 })
 
 test("Block and Blob share one address space without sharing identity", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const bytes = new TextEncoder().encode("raw bytes")
   const blob = memory.appendBlob(bytes)
   const block = memory.append(BlockDraft.data(words("raw bytes"), "world"))
@@ -49,7 +61,7 @@ test("Block and Blob share one address space without sharing identity", () => {
 })
 
 test("Graph derives closure, reachability, difference and tips from local parent edges", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const root = memory.append(BlockDraft.data(words("root"), "world"))
   const middle = memory.append(BlockDraft.input(words("middle"), root, root))
   const head = memory.append(BlockDraft.output({ stop: "halt", content: words("head") }, { head: middle, base: root, tag: root }))
@@ -65,7 +77,7 @@ test("Graph derives closure, reachability, difference and tips from local parent
 })
 
 test("fork and merge are append compositions while meet is a graph query", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const graph = new Graph(memory)
   const ancestor = memory.append(BlockDraft.data(words("A"), "world"))
   const branch = (value: string) => memory.append(BlockDraft.data([
@@ -89,7 +101,7 @@ test("fork and merge are append compositions while meet is a graph query", () =>
 })
 
 test("Closure proves parent order, root reachability and the absence of unrelated entries", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const ancestor = memory.append(BlockDraft.data(words("A"), "world"))
   const child = memory.append(BlockDraft.data([{ kind: "block", block: ancestor }], "world"))
   const unrelated = memory.append(BlockDraft.data(words("X"), "world"))
@@ -101,7 +113,7 @@ test("Closure proves parent order, root reachability and the absence of unrelate
 })
 
 test("Blob and graph projections cannot expose mutable memory bytes", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const address = memory.appendBlob(new TextEncoder().encode("A"))
   const graph = new Graph(memory)
   const entry = graph.closure([address]).entries[0]
@@ -118,13 +130,13 @@ test("Blob and graph projections cannot expose mutable memory bytes", () => {
 })
 
 test("Bundle is the deterministic byte form of a graph closure", () => {
-  const source = Memory.volatile()
+  const source = volatileMemory()
   const blob = source.appendBlob(new Uint8Array([7, 8, 9]))
   const descriptor = source.append(BlockDraft.bytes("application/octet-stream", 3, [{ leaf: blob, size: 3 }], "world"))
   const root = source.append(BlockDraft.data([{ kind: "block", block: descriptor }], "world"))
   const encoded = Bundle.export(source, [root]).encode()
   const decoded = Bundle.decode(encoded)
-  const target = Memory.volatile()
+  const target = volatileMemory()
 
   const roots = decoded.import(target)
 
@@ -138,12 +150,12 @@ test("Bundle is the deterministic byte form of a graph closure", () => {
 })
 
 test("Bundle exchange requires at least one rooted value", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   assert.throws(() => Bundle.export(memory, []), /non-empty rooted closure/)
 })
 
 test("Payload chunks bytes inside the same closed Merkle memory", async () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const first = new Uint8Array(200_000).fill(1)
   const second = new Uint8Array(100_000).fill(2)
   const payload = await Payload.write(memory, [first, second], "application/octet-stream", "world")

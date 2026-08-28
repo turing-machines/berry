@@ -16,7 +16,7 @@ export type Registers = Readonly<{ head: Address; base: Address; tag: Address; f
 
 export type MessageBlock =
   | Readonly<{ type: "text"; text: string }>
-  | Readonly<{ type: "tool_use"; id: string; name: string; input: Json }>
+  | Readonly<{ type: "tool_use"; id: string; name: string; args: Json }>
   | Readonly<{ type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }>
   | Readonly<{ type: "payload"; descriptor: Address; mediaType: string; size: number }>
 
@@ -301,8 +301,8 @@ export class ContextCompiler {
   /** The same cache law over pixels: an image payload is budgeted at its
    * wire weight (base64 characters), newest backwards. Past the budget the
    * payload part is dropped and its stub is spoken inside the message's own
-   * carried text, so the projection states what left the view; `load` (or a
-   * fresh pin) returns any folded image whole. The newest image always
+   * carried text, so the projection states what left the view; a fresh `load`
+   * returns any folded image whole. The newest image always
    * rides. */
   #foldImages(messages: Message[], addresses: Resolver): void {
     const budget = this.#limits.imageFold
@@ -427,7 +427,7 @@ export class ContextCompiler {
       case "output": {
         const blocks: MessageBlock[] = this.#contentBlocks(block.body.completion.content, block, addresses)
         for (const [at, call] of new CompletionView(block.body.completion).calls.entries()) {
-          blocks.push({ type: "tool_use", id: `${addresses.addressOf(block.address)}:${at}`, name: call.tool, input: this.#relocate(call.args, block.parents, addresses) })
+          blocks.push({ type: "tool_use", id: `${addresses.addressOf(block.address)}:${at}`, name: call.tool, args: this.#relocate(call.args, block.parents, addresses) })
         }
         return { address: block.address, role: "assistant", blocks, ...(block.body.completion.reasoning === undefined ? {} : { reasoning: block.body.completion.reasoning }) }
       }

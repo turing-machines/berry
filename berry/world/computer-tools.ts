@@ -31,29 +31,29 @@ class LaunchProjection {
   }
 
   run(args: Json, invocation?: ToolInvocation): SessionLaunch {
-    const { command, cwd } = this.#input(args, "run")
+    const { command, cwd } = this.#arguments(args, "run")
     const address = invocation?.references.get(command)
     if (address === undefined) throw new Error("run.command must be one explicit visible Block address")
     return this.#program(args, address, command, cwd)
   }
 
   bash(args: Json, invocation?: ToolInvocation): SessionLaunch {
-    const { command, cwd } = this.#input(args, "bash")
+    const { command, cwd } = this.#arguments(args, "bash")
     const address = invocation?.references.get(command)
     const text = address === undefined ? command : this.#text(address)
     return { kind: "bash", command: text, ...(cwd === undefined ? {} : { cwd }) }
   }
 
   spawn(args: Json, invocation?: ToolInvocation): SessionLaunch {
-    const { command, cwd } = this.#input(args, "spawn")
+    const { command, cwd } = this.#arguments(args, "spawn")
     const address = invocation?.references.get(command)
     if (address !== undefined) return this.#program(args, address, command, cwd)
     if (this.#json.isRecord(args) && args["args"] !== undefined) throw new Error("args requires an addressed command; put shell arguments inside a literal command")
     return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }) }
   }
 
-  #input(args: Json, tool: "run" | "bash" | "spawn"): Readonly<{ command: string; cwd?: string }> {
-    if (!this.#json.isRecord(args)) throw new Error(`${tool} input must be an object`)
+  #arguments(args: Json, tool: "run" | "bash" | "spawn"): Readonly<{ command: string; cwd?: string }> {
+    if (!this.#json.isRecord(args)) throw new Error(`${tool} arguments must be an object`)
     const command = args["command"]
     if (typeof command !== "string" || command === "") throw new Error("command must be a non-empty string")
     const cwd = args["cwd"]
@@ -62,7 +62,7 @@ class LaunchProjection {
   }
 
   #program(args: Json, address: Address, command: string, cwd?: string): SessionLaunch {
-    if (!this.#json.isRecord(args)) throw new Error("program input must be an object")
+    if (!this.#json.isRecord(args)) throw new Error("program arguments must be an object")
     const argv = args["args"] ?? []
     if (!Array.isArray(argv) || !argv.every((held) => typeof held === "string")) throw new Error("args must be an array of strings")
     const block = this.#memory.get(address)
@@ -129,7 +129,7 @@ class OutputProjection {
       text = undefined
     }
     if (text !== undefined && bytes.length <= this.#inline) return { size: bytes.length, content: [{ kind: "text", text: `${name}\n${text}` }] }
-    const descriptor = this.#fileGraph.capture({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType: text === undefined ? "application/octet-stream" : "text/plain" }, "process")
+    const descriptor = this.#fileGraph.read({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType: text === undefined ? "application/octet-stream" : "text/plain" }, "process")
     return {
       size: bytes.length,
       content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes)` }, { kind: "block", block: descriptor }],
@@ -138,7 +138,7 @@ class OutputProjection {
 
   #payload(name: "stdout", bytes: Uint8Array, mediaType: string): ProjectedOutput {
     if (bytes.length === 0) return { size: 0, content: [] }
-    const descriptor = this.#fileGraph.capture({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType }, "process")
+    const descriptor = this.#fileGraph.read({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType }, "process")
     return {
       size: bytes.length,
       content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes, ${mediaType})` }],
@@ -167,7 +167,7 @@ class OutputProjection {
     const plain = this.#output("stdout", new TextEncoder().encode(ordinary.join("\n").replace(/\n$/, "")))
     if (files.size === 0) return { size: bytes.length, content: plain.content }
     if (framing === "tree") {
-      const root = this.#fileGraph.capturePaths([...files].map(([path, file]) => ({ path, mediaType: file.mediaType, bytes: file.bytes })), "process")
+      const root = this.#fileGraph.readPaths([...files].map(([path, file]) => ({ path, mediaType: file.mediaType, bytes: file.bytes })), "process")
       return {
         size: bytes.length,
         content: plain.content,
@@ -176,7 +176,7 @@ class OutputProjection {
     }
     const payloads = [...files].map(([path, file]) => ({
       path,
-      descriptor: this.#fileGraph.capture({ kind: "file", size: file.bytes.length, chunks: () => [file.bytes], mediaType: file.mediaType }, "process"),
+      descriptor: this.#fileGraph.read({ kind: "file", size: file.bytes.length, chunks: () => [file.bytes], mediaType: file.mediaType }, "process"),
     }))
     return {
       size: bytes.length,
@@ -240,7 +240,7 @@ export class RunTool implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    if (!this.#json.isRecord(args)) throw new Error("run input must be an object")
+    if (!this.#json.isRecord(args)) throw new Error("run arguments must be an object")
     if (Object.keys(args).some((key) => !["command", "args", "cwd", "input", "timeoutMs", "framing", "stdoutMediaType"].includes(key))) throw new Error("run has an unknown argument")
     const input = args["input"]
     const timeout = args["timeoutMs"]
@@ -291,7 +291,7 @@ export class BashTool implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    if (!this.#json.isRecord(args)) throw new Error("bash input must be an object")
+    if (!this.#json.isRecord(args)) throw new Error("bash arguments must be an object")
     if (Object.keys(args).some((key) => !["command", "cwd", "timeoutMs", "background", "waitFor"].includes(key))) throw new Error("bash has an unknown argument")
     const timeout = args["timeoutMs"]
     const background = args["background"]
@@ -353,11 +353,11 @@ export class SpawnTool implements Tool {
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     if (invocation === undefined) throw new Error("spawn needs a recorded tool invocation")
     if (typeof args !== "object" || args === null || Array.isArray(args) || Object.keys(args).some((key) => !["command", "args", "cwd", "waitFor", "timeoutMs"].includes(key))) {
-      throw new Error("spawn input is invalid")
+      throw new Error("spawn arguments are invalid")
     }
-    const input = args as Readonly<Record<string, Json>>
-    const waitFor = input["waitFor"]
-    const timeout = input["timeoutMs"]
+    const fields = args as Readonly<Record<string, Json>>
+    const waitFor = fields["waitFor"]
+    const timeout = fields["timeoutMs"]
     if (waitFor !== undefined && !["event", "stdout", "stderr", "exit"].includes(waitFor as string)) throw new Error("spawn.waitFor is invalid")
     if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("spawn.timeoutMs must be a positive integer")
     if (timeout !== undefined && waitFor === undefined) throw new Error("spawn.timeoutMs requires waitFor")
@@ -434,17 +434,17 @@ export class StdinTool implements Tool {
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
-    if (!this.#json.isRecord(args)) throw new Error("stdin input must be an object")
-    const input = args
-    const process = input["process"]
-    const text = input["text"]
+    if (!this.#json.isRecord(args)) throw new Error("stdin arguments must be an object")
+    const fields = args
+    const process = fields["process"]
+    const text = fields["text"]
     if (typeof process !== "string" || typeof text !== "string") throw new Error("stdin needs process and text")
-    if (Object.keys(input).some((key) => !["process", "text", "line", "end"].includes(key))) throw new Error("stdin has an unknown argument")
-    const bytes = new TextEncoder().encode(input["line"] === true && !text.endsWith("\n") ? `${text}\n` : text)
+    if (Object.keys(fields).some((key) => !["process", "text", "line", "end"].includes(key))) throw new Error("stdin has an unknown argument")
+    const bytes = new TextEncoder().encode(fields["line"] === true && !text.endsWith("\n") ? `${text}\n` : text)
     const written = await this.#sessions.write(process, bytes, signal)
     if (written !== bytes.length) throw new Error(`stdin accepted ${written} of ${bytes.length} bytes`)
-    if (input["end"] === true) await this.#sessions.close(process)
-    return [{ kind: "json", value: { ok: true, process, written, ended: input["end"] === true } }]
+    if (fields["end"] === true) await this.#sessions.close(process)
+    return [{ kind: "json", value: { ok: true, process, written, ended: fields["end"] === true } }]
   }
 }
 

@@ -226,6 +226,21 @@ test("processor derives every structural fact through one graph algebra", () => 
   assert.doesNotMatch(processor, /\.parents\[[^\]]+\]/)
 })
 
+test("loop solely owns settlement while dispatcher consumes derived frame state", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const processor = read("processor/processor.ts")
+  const dispatcher = read("processor/dispatch.ts")
+
+  assert.match(architecture, /`Loop` schedules primary and forked spaces through that transition/)
+  assert.match(architecture, /Only Loop invokes fork,\s+ordered settlement, and watchdog transitions/)
+  assert.match(architecture, /never public `join` or `exhaust` operations/)
+  assert.doesNotMatch(processor, /^  (?:join|exhaust)\(/m)
+  assert.match(processor, /#joinAt\(/)
+  assert.match(processor, /#exhaustAt\(/)
+  assert.match(dispatcher, /registers\.frame\?\.equals\(registers\.head\)/)
+  assert.doesNotMatch(dispatcher, /decoded\?\.calls\.length === 1/)
+})
+
 test("instruction definitions describe mechanism while the root system owns routine policy", () => {
   const architecture = read("ARCHITECTURE.md")
   const definitions = INSTRUCTIONS.map((instruction) => instruction.description).join("\n")
@@ -322,6 +337,8 @@ test("parallel closed calls are a replayable fork and ordered join", () => {
   assert.match(processor, /#joinAt\(head, requests/)
   assert.match(dispatch, /class Dispatcher/)
   assert.match(dispatch, /completeCalls\(output: Block, decoded: DispatchDecoded/)
+  assert.doesNotMatch(dispatch, /enter\(output|semantics\.enter/)
+  assert.match(processor, /Only a processor-minted FORK marker opens a frame/)
   assert.doesNotMatch(machine, /#(?:settle|frame|commit|frames|runningHead)|Promise\.all\(requests/)
   assert.equal(machine.match(/new Processor\s*\(/g)?.length, 1)
   assert.match(walls, /EXECUTION OWNERSHIP/)

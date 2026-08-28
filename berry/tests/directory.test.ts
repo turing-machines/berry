@@ -6,10 +6,10 @@ import { test } from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
 import { Bundle } from "../memory/bundle.ts"
 import type { Content } from "../memory/block.ts"
-import { Memory } from "../memory/memory.ts"
 import { Tools } from "../world/tool.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
 
@@ -26,13 +26,13 @@ test("FileSystem round-trips a nested directory through one closed graph", (t) =
   mkdirSync(join(source, "empty"))
   writeFileSync(join(source, "a.txt"), "alpha")
   writeFileSync(join(source, "nested", "b.bin"), new Uint8Array([0, 1, 2, 255]))
-  const sourceMemory = Memory.volatile()
-  const root = new FileGraph(sourceMemory).capture(new FileSystem({ root: source, mediaType: mediaTypeOf }).read("."))
+  const sourceMemory = volatileMemory()
+  const root = new FileGraph(sourceMemory).read(new FileSystem({ root: source, mediaType: mediaTypeOf }).read("."))
   const bundle = Bundle.decode(Bundle.export(sourceMemory, [root]).encode())
-  const targetMemory = Memory.volatile()
+  const targetMemory = volatileMemory()
   const [imported] = bundle.import(targetMemory)
   assert.equal(imported?.value, root.value)
-  new FileSystem({ root: target, mediaType: mediaTypeOf }).write(".", new FileGraph(targetMemory).project(root))
+  new FileSystem({ root: target, mediaType: mediaTypeOf }).write(".", new FileGraph(targetMemory).write(root))
   assert.equal(readFileSync(join(target, "a.txt"), "utf8"), "alpha")
   assert.deepEqual([...readFileSync(join(target, "nested", "b.bin"))], [0, 1, 2, 255])
   assert.equal(statSync(join(target, "empty")).isDirectory(), true)
@@ -43,9 +43,9 @@ test("a transferred namespace Tree exposes system.md by a typed address", (t) =>
   t.after(() => rmSync(source, { recursive: true }))
   writeFileSync(join(source, "system.md"), "system words")
   writeFileSync(join(source, "routine.md"), "routine words")
-  const sourceMemory = Memory.volatile()
-  const root = new FileGraph(sourceMemory).capture(new FileSystem({ root: source, mediaType: mediaTypeOf }).read("."))
-  const memory = Memory.volatile()
+  const sourceMemory = volatileMemory()
+  const root = new FileGraph(sourceMemory).read(new FileSystem({ root: source, mediaType: mediaTypeOf }).read("."))
+  const memory = volatileMemory()
   const machine = new Machine({ machineId: "directory", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
   machine.start(Bundle.export(sourceMemory, [root]))
   assert.match(machine.context().system.text, /system words/)
@@ -65,7 +65,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
   writeFileSync(join(workspace, "nested", "voice.mp3"), new Uint8Array([3]))
   writeFileSync(join(workspace, "nested", "paper.pdf"), new Uint8Array([4]))
 
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const graph = new FileGraph(memory)
   const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
   const readFile = tools.find((tool) => tool.definition.name === "read_file")
@@ -91,7 +91,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
     next: 3,
     bindings: ["nested/code.ts"],
   })
-  assert.equal(graph.project(readValue.block).kind, "file")
+  assert.equal(graph.write(readValue.block).kind, "file")
 
   const binary = await readFile.invoke({ path: "nested/source.bin" })
   assert.equal(binary.some((part) => part.kind === "text"), false)
@@ -148,7 +148,7 @@ test("edit_file applies an exact batch atomically and returns the complete graph
   t.after(() => rmSync(workspace, { recursive: true }))
   const path = join(workspace, "code.ts")
   writeFileSync(path, "alpha\nrepeat\nrepeat\nomega\n")
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const graph = new FileGraph(memory)
   const editFile = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
     .find((tool) => tool.definition.name === "edit_file")
@@ -174,7 +174,7 @@ test("edit_file applies an exact batch atomically and returns the complete graph
   })
   const value = edited.find((part) => part.kind === "block")
   assert.ok(value?.kind === "block")
-  const projected = graph.project(value.block)
+  const projected = graph.write(value.block)
   assert.equal(projected.kind, "file")
   assert.equal(projected.kind === "file" ? new TextDecoder().decode(Buffer.concat([...projected.chunks()].map((chunk) => Buffer.from(chunk)))) : "", "beta\nitem\nitem\nomega\n")
   const snippet = edited.find((part) => part.kind === "text")
@@ -190,16 +190,16 @@ test("edit_file applies an exact batch atomically and returns the complete graph
 })
 
 test("file paths are derived into Tree edges and ambiguous paths are refused", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const graph = new FileGraph(memory)
-  const root = graph.capturePaths([
+  const root = graph.readPaths([
     { path: "images/a.png", mediaType: "image/png", bytes: new Uint8Array([1, 2]) },
     { path: "notes/readme.md", mediaType: "text/markdown", bytes: new TextEncoder().encode("hello") },
   ])
-  const node = graph.project(root)
+  const node = graph.write(root)
   assert.equal(node.kind, "tree")
   assert.deepEqual(node.kind === "tree" ? node.entries.map((entry) => entry.label) : [], ["images", "notes"])
-  assert.throws(() => graph.capturePaths([
+  assert.throws(() => graph.readPaths([
     { path: "same", mediaType: "text/plain", bytes: new Uint8Array([1]) },
     { path: "same/child", mediaType: "text/plain", bytes: new Uint8Array([2]) },
   ]), /crosses a file/)
@@ -208,7 +208,7 @@ test("file paths are derived into Tree edges and ambiguous paths are refused", (
 test("write_file text writes the file and returns its graph value in one gesture", async (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-write-"))
   t.after(() => rmSync(workspace, { recursive: true }))
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const graph = new FileGraph(memory)
   const writeFile = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
     .find((tool) => tool.definition.name === "write_file")
@@ -226,7 +226,7 @@ test("write_file text writes the file and returns its graph value in one gesture
   })
   const value = written.find((part) => part.kind === "block")
   assert.ok(value?.kind === "block")
-  const projected = graph.project(value.block)
+  const projected = graph.write(value.block)
   assert.equal(projected.kind, "file")
   assert.equal(
     projected.kind === "file" ? new TextDecoder().decode(Buffer.concat([...projected.chunks()].map((chunk) => Buffer.from(chunk)))) : "",

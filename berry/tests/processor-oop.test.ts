@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import type { Model } from "../model/model.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import type { Context, Registers } from "../processor/compile.ts"
 import { ContextCompiler } from "../processor/compile.ts"
 import { Lineage } from "../processor/lineage.ts"
@@ -58,8 +59,8 @@ class TestHead {
 class Processor {
   readonly #processor: CoreProcessor
 
-  constructor(options: Readonly<{ limits: typeof PROCESSOR_LIMITS; memory: Memory; model: Model; head: Address }>) {
-    this.#processor = new CoreProcessor({ limits: options.limits, memory: options.memory, model: options.model, tools: new Tools([]), head: new TestHead() })
+  constructor(options: Readonly<{ limits: typeof PROCESSOR_LIMITS; memory: Memory; model: Model; head: Address; tools?: Tools }>) {
+    this.#processor = new CoreProcessor({ limits: options.limits, memory: options.memory, model: options.model, tools: options.tools ?? new Tools([]), head: new TestHead() })
     this.#processor.start(options.head)
   }
 
@@ -83,33 +84,38 @@ class Processor {
     return this.#processor.step(signal)
   }
 
-  join(requests: readonly ToolRequest[], answers: readonly Content[]): Address {
-    return this.#processor.join(requests, answers)
-  }
-
-  exhaust(maxSteps: number): Address {
-    return this.#processor.exhaust(maxSteps)
-  }
-
-  async run(options: Readonly<{ maxSteps: number; signal?: AbortSignal }>): Promise<Readonly<{ head: Address; halted: boolean; steps: number; requests?: readonly ToolRequest[] }>> {
-    let steps = 0
-    while (!this.halted && steps < options.maxSteps) {
-      const result = await this.step(options.signal)
-      steps += 1
-      if (result.requests !== undefined) return { head: result.head, halted: false, steps, requests: result.requests }
-    }
-    if (!this.halted) this.exhaust(options.maxSteps)
-    return { head: this.snapshot(), halted: this.halted, steps }
+  async run(options: Readonly<{ maxSteps: number; signal?: AbortSignal }>): Promise<Readonly<{ head: Address; halted: boolean; steps: number }>> {
+    return this.#processor.run(options.maxSteps, options.signal)
   }
 }
 
 const boot = (tools: readonly Context["tools"][number][] = []) => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
   const childSystem = namespace.entries["child.md"] as NonNullable<(typeof namespace.entries)[string]>
   const genesis = namespace.tag(tools)
   const input = memory.append(BlockDraft.input(text("hello"), genesis, genesis))
   return { memory, childSystem, genesis, input }
+}
+
+const forkRequest = (memory: Memory, request: ToolRequest): Address => {
+  const output = memory.get(request.output)
+  assert.ok(output?.body.kind === "output")
+  const call = output.body.completion.call
+  assert.equal(call?.tool, "call")
+  assert.ok(call)
+  const head = output.parents[0]
+  assert.ok(head)
+  return memory.append(BlockDraft.output({
+    stop: "halt",
+    content: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }],
+    call,
+  }, {
+    head,
+    base: output.body.base,
+    tag: output.body.tag,
+    ...(output.body.frame === undefined ? {} : { frame: output.body.frame }),
+  }, "processor", [output.address, ...request.references.values()]))
 }
 
 test("Processor owns its selected head", async () => {
@@ -165,21 +171,23 @@ test("a tool result names immutable values and a later markdown target records t
   const definition = { name: "outside", description: "returns a named value", parameters: { type: "object" } }
   const { memory, input } = boot([definition])
   const payload = Payload.fromBytes(memory, new Uint8Array([1, 2, 3]), "image/png", "world").descriptor
+  const tool: Tool = {
+    definition,
+    invoke: () => Promise.resolve([
+      { kind: "json", value: { ok: true, bindings: ["youtube.png"] } },
+      { kind: "block", block: payload },
+    ]),
+  }
   const model = new TableModel((_context, at) => at === 0
     ? instruction("outside", {})
     : halt("![YouTube](./youtube.png)"))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
 
-  const waiting = await processor.run({ maxSteps: 2 })
-  assert.equal(waiting.requests?.length, 1)
-  processor.join(waiting.requests ?? [], [[
-    { kind: "json", value: { ok: true, bindings: ["youtube.png"] } },
-    { kind: "block", block: payload },
-  ]])
+  const result = await processor.run({ maxSteps: 2 })
+  assert.equal(result.halted, true)
   assert.equal(processor.context().addresses.get("youtube.png")?.equals(payload), true)
   assert.equal(processor.context().addresses.get("./youtube.png")?.equals(payload), true)
 
-  await processor.step()
   const final = memory.get(processor.snapshot())
   assert.equal(final?.parents.some((parent) => parent.equals(payload)), true)
 })
@@ -196,7 +204,7 @@ test("outside arguments keep values literal and expose only explicit address ref
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
-  const waiting = await processor.run({ maxSteps: 1 })
+  const waiting = await processor.step()
   const request = waiting.requests?.[0]
   assert.ok(request !== undefined)
   assert.deepEqual(request.args, { literal: "child.md", direct: written, canonical: childSystem.value })
@@ -207,16 +215,18 @@ test("outside arguments keep values literal and expose only explicit address ref
   assert.equal(output?.parents.filter((parent) => parent.equals(childSystem)).length, 1)
 })
 
-test("a namespace label is resolved once and the committed instruction keeps only its address", async () => {
+test("a scalar CALL is one external slot and its recorded argument keeps only the resolved address", async () => {
   const { memory, childSystem, input } = boot()
   const model = new TableModel(() => instruction("call", { system: "#child.md", base: "head", argument: "work" }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
-  await processor.step()
-
-  const frame = processor.registers.frame
-  assert.ok(frame)
-  const block = memory.get(frame)
+  const waiting = await processor.step()
+  assert.equal(processor.registers.frame, undefined)
+  assert.equal(waiting.requests?.length, 1)
+  const request = waiting.requests?.[0]
+  assert.equal(request?.tool, "call")
+  assert.ok(request)
+  const block = memory.get(request.output)
   assert.equal(block?.body.kind, "output")
   const call = block?.body.kind === "output" ? block.body.completion.call : undefined
   assert.ok(call !== undefined && typeof call.args === "object" && call.args !== null && !Array.isArray(call.args))
@@ -224,6 +234,7 @@ test("a namespace label is resolved once and the committed instruction keeps onl
   assert.match(String(args["system"]), /^#[0-9a-f]{12,64}$/)
   assert.equal(block?.parents.some((parent) => parent.equals(childSystem)), true)
 
+  const frame = forkRequest(memory, request)
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: frame })
   assert.equal(restored.registers.frame?.equals(frame), true)
   assert.match(restored.context().system.text, /child doctrine/)
@@ -348,7 +359,7 @@ test("STORE canonicalizes unordered Tree pairs without asking the model to sort 
 })
 
 test("STORE resolves a visible numeric label before considering a quoted local index", async () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "0": text("visible zero") })
   const zero = namespace.entries["0"] as NonNullable<(typeof namespace.entries)[string]>
   const genesis = namespace.tag()
@@ -454,7 +465,7 @@ test("STORE recovers an unambiguous numeric short address collapsed to a JSON nu
 
 test("STORE validates the whole topological literal before appending any draft", async () => {
   const { memory, input } = boot()
-  const orphan = Memory.volatile().append(BlockDraft.data(text("must not stand")))
+  const orphan = volatileMemory().append(BlockDraft.data(text("must not stand")))
   const model = new TableModel(() => instruction("store", {
     blocks: [
       { content: [{ kind: "block", block: 1 }] },
@@ -562,13 +573,13 @@ test("STORE takes roots after content-addressed drafts collapse", async () => {
   assert.equal(roots.length, 1)
   const root = roots[0]?.kind === "block" ? memory.get(roots[0].block) : undefined
   assert.equal(root?.parents.length, 1)
-  assert.equal(root?.parents[0]?.equals(Memory.volatile().append(BlockDraft.data(text("same")))), true)
+  assert.equal(root?.parents[0]?.equals(volatileMemory().append(BlockDraft.data(text("same")))), true)
 })
 
 test("a declared Tree is canonical or the whole STORE literal is refused before append", async () => {
   const { memory, input } = boot()
   const brief = "brief that must not become an unreachable partial write"
-  const briefAddress = Memory.volatile().append(BlockDraft.data(text(brief)))
+  const briefAddress = volatileMemory().append(BlockDraft.data(text(brief)))
   const model = new TableModel(() => instruction("store", {
     blocks: [
       { content: [{ kind: "text", text: brief }] },
@@ -592,7 +603,7 @@ test("a declared Tree is canonical or the whole STORE literal is refused before 
 test("a declared Sequence is ordered or the whole STORE literal is refused before append", async () => {
   const { memory, input } = boot()
   const value = "value that must not become an unreachable partial write"
-  const valueAddress = Memory.volatile().append(BlockDraft.data(text(value)))
+  const valueAddress = volatileMemory().append(BlockDraft.data(text(value)))
   const model = new TableModel(() => instruction("store", {
     blocks: [
       { content: [{ kind: "text", text: value }] },
@@ -720,7 +731,7 @@ test("lineage projection returns the first Block whose closure admits an address
 })
 
 test("a graph-closed checkpoint restores its queue and artifact after a wordless cut", async () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
   const genesis = namespace.tag([], "model", text("research task"))
   let item: ReturnType<typeof memory.append> | undefined
@@ -813,13 +824,13 @@ test("CALL projects a visible value onto the caller lineage and restores the sam
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: landing })
 
-  await processor.step()
-
-  const frame = processor.registers.frame
-  assert.ok(frame)
-  assert.equal(processor.registers.base.equals(landing), true)
+  const waiting = await processor.step()
+  assert.equal(processor.registers.frame, undefined)
+  const request = waiting.requests?.[0]
+  assert.ok(request)
+  const frame = forkRequest(memory, request)
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: frame })
-  assert.equal(restored.registers.base.equals(landing), true)
+  assert.equal(restored.registers.base.value, landing.value)
 })
 
 test("restore preserves base and frame through an input appended inside a closed call", async () => {
@@ -834,10 +845,11 @@ test("restore preserves base and frame through an input appended inside a closed
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
-  await processor.step()
-  const frame = processor.registers.frame
-  assert.ok(frame)
-  assert.equal(processor.registers.base.equals(frame), true)
+  const waiting = await processor.step()
+  assert.equal(processor.registers.frame, undefined)
+  const request = waiting.requests?.[0]
+  assert.ok(request)
+  const frame = forkRequest(memory, request)
 
   const delivered = memory.append(BlockDraft.input(text("inside child"), genesis, frame))
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: delivered })
@@ -1271,22 +1283,21 @@ test("an available tool request and its answer both become memory", async () => 
   const definition = { name: "echo", description: "echo one value", parameters: { type: "object" } } as const
   const { memory, input } = boot([definition])
   const model = new TableModel((_context, at) => at === 0 ? instruction("echo", { value: "outside" }) : halt("after I/O"))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
   const tool: Tool = {
     definition,
     invoke: (args) => Promise.resolve([{ kind: "json", value: { ok: true, echoed: args } }]),
   }
   const tools = new Tools([tool])
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools })
 
-  const waiting = await processor.step()
-  assert.equal(waiting.requests?.[0]?.tool, "echo")
-  const requests = waiting.requests as NonNullable<typeof waiting.requests>
-  const answers = await Promise.all(requests.map((request) => tools.answer(request)))
-  processor.join(requests, answers.map((answer) => answer.content))
-  for (const answer of answers) answer.commit()
-  assert.equal(memory.get(processor.snapshot())?.body.kind, "result")
-  const ended = await processor.step()
+  const ended = await processor.run({ maxSteps: 2 })
+
   assert.equal(ended.halted, true)
+  const lineage = new Lineage(memory, new Graph(memory), ended.head).blocks
+  const request = lineage.find((block) => block.body.kind === "output" && block.body.completion.call?.tool === "echo")
+  assert.ok(request)
+  const answer = lineage.find((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  assert.ok(answer)
 })
 
 test("CompactPolicy folds stale images at wire weight and speaks their stubs; the newest image rides", () => {

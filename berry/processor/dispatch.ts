@@ -30,7 +30,6 @@ export type DispatcherOptions = Readonly<{
     builtin(tool: string): boolean
     compile(registers: Registers): Context
     decode(completion: Completion, context: Context): DispatchDecoded
-    enter(output: Block, call: Call, addresses: Resolver): Registers
     execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome
     halted(registers: Registers): boolean
     priorRegisters(output: Block): Registers
@@ -50,14 +49,11 @@ export class Dispatcher {
   settleRecordedOutput(registers: Registers): DispatchResult | undefined {
     const block = this.#semantics.block(registers.head)
     if (block.body.kind !== "output" || this.#semantics.halted(registers)) return undefined
+    // Register derivation has already authenticated the processor-minted fork
+    // marker. Dispatcher consumes that one state fact instead of reconstructing
+    // frame identity from the marker's scalar call syntax.
+    if (registers.frame?.equals(registers.head) === true) return undefined
     const context = this.#semantics.compile(this.#semantics.priorRegisters(block))
-    let decoded: DispatchDecoded | undefined
-    try {
-      decoded = this.#semantics.decode(block.body.completion, context)
-    } catch {
-      decoded = undefined
-    }
-    if (decoded?.calls.length === 1 && decoded.calls[0]?.tool === "call" && registers.frame?.equals(block.address) === true) return undefined
     return this.dispatch(block, context, registers)
   }
 
@@ -73,18 +69,6 @@ export class Dispatcher {
 
     if (decoded.calls.length === 0) {
       return { registers: registers.frame === undefined ? registers : this.#semantics.returnFromFrame(registers, output.address) }
-    }
-    if (decoded.calls.length === 1 && decoded.calls[0]?.tool === "call") {
-      try {
-        const rejected = decoded.faults.get(0)
-        if (rejected !== undefined) throw rejected
-        return { registers: this.#semantics.enter(output, decoded.calls[0], decoded.addresses) }
-      } catch (error) {
-        const fault = error instanceof ProcessorFault
-          ? error
-          : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
-        return { registers: this.#semantics.appendFault(output, 0, fault, registers) }
-      }
     }
     const external = decoded.calls.flatMap((call, at) => (this.#semantics.builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at)
       ? []

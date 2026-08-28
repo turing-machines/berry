@@ -54,8 +54,8 @@ export OPENROUTER_API_KEY=...
 npm start
 ```
 
-The standard first start captures `seed/` as one optional Bundle and installs
-its namespace Tree. Machine can also start without a Bundle. It composes a
+The standard first start reads `seed/` through `FileGraph` as one optional
+Bundle and imports its namespace Tree. Machine can also start without a Bundle. It composes a
 Processor that commits a tag
 that links the namespace root, current tool table, and either the namespace's
 `system.md` or one canonical empty system block.

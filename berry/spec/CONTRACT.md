@@ -9,16 +9,18 @@ contract covers only values that cross an implementation boundary.
 An address is the lowercase string `sha256:` followed by 64 hexadecimal
 digits. Identity is SHA-256 over a one-byte domain followed by payload:
 
-- record domain: `0x01`
-- leaf domain: `0x00`
+- Block domain: `0x01`
+- Blob domain: `0x00`
 
 ## Canonical JSON
 
-Record bytes are UTF-8 JSON with object keys sorted by Unicode code point,
-no insignificant whitespace, finite numbers only, and no alternate input
-spelling. Decoders re-encode and require byte equality.
+Block bytes are UTF-8 JSON with object keys sorted by Unicode code point,
+no insignificant whitespace, Unicode scalar strings, and no alternate input
+spelling. The numeric domain is finite IEEE-754 binary64; a number is written
+as its exact decimal value without an exponent, trailing fractional zeroes,
+or negative zero. Decoders re-encode and require byte equality.
 
-## Record envelope
+## Block envelope
 
 ```json
 {

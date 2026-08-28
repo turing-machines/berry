@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { BlockDraft } from "../memory/block.ts"
-import { Memory } from "../memory/memory.ts"
 import { Tree } from "../memory/tree.ts"
 
 test("Tree has one canonical address for one finite labelled map", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const alpha = memory.append(BlockDraft.data([{ kind: "text", text: "alpha" }], "world"))
   const beta = memory.append(BlockDraft.data([{ kind: "text", text: "beta" }], "world"))
   const left = new Tree([{ label: "beta", address: beta }, { label: "alpha", address: alpha }]).write(memory)
@@ -23,7 +23,7 @@ test("Tree has one canonical address for one finite labelled map", () => {
 })
 
 test("Tree permits aliases, pins each target once, and resolves paths one hop at a time", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "value" }], "world"))
   const child = new Tree([{ label: "first", address: value }, { label: "second", address: value }]).write(memory)
   const root = new Tree([{ label: "child", address: child }]).write(memory)
@@ -34,7 +34,7 @@ test("Tree permits aliases, pins each target once, and resolves paths one hop at
 })
 
 test("Tree refuses manifests whose labels and typed edges disagree", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "value" }], "world"))
   const duplicate = memory.append(BlockDraft.data([
     { kind: "json", value: { tree: ["a", "a"] } },

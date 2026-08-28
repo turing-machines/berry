@@ -19,8 +19,11 @@ domain prefixes, so equal bytes in the two domains cannot share identity.
 ## 3. Canonical value
 
 `CanonicalCodec` is the only JSON codec that participates in identity.
-Object keys sort by Unicode code point. Non-finite numbers, unsupported
-values, alternate spellings, and non-canonical input are refused.
+Object keys sort by Unicode code point and strings contain Unicode scalar
+values. The numeric domain is finite IEEE-754 binary64, spelled as its exact
+decimal value without exponent, trailing fractional zeroes, or negative zero.
+Unsupported values, alternate spellings, and non-canonical input are refused;
+decode re-encodes and requires byte equality.
 
 ## 4. Block
 
@@ -69,6 +72,11 @@ backwards-addressed store cannot discover descendants without an external
 index. Waiting for an unfinished computation is execution scheduling, not a
 Memory operation.
 
+The irreducible operational vocabulary is one word per boundary: Memory
+`append/get`; Graph `closure`; closed-graph exchange `export/import`; external
+I/O `read/write`; model view `load/compile`. Typed variants and finite folds
+may implement those atoms but do not introduce synonyms for them.
+
 `Bundle` is the deterministic byte form of one non-empty rooted graph closure
 and is the unit of closed-graph exchange between Machines. It is transport,
 not a runtime namespace and not a Block. `export(memory, roots)` derives its
@@ -87,10 +95,12 @@ only a finite tree of labelled byte streams with declared media types.
 `FileGraph` is the one normalization seam: a file becomes one `Payload`, a
 directory becomes one nested `Tree`, and each path segment becomes exactly one
 Tree label. Empty files and empty directories therefore have canonical graph
-forms without path strings or addresses hidden in JSON. The inverse projection
-writes those same bytes and labels through the port and changes no graph fact.
+forms without path strings or addresses hidden in JSON. `FileGraph.read`
+normalizes the external value into Memory and `FileGraph.write` derives the
+external value from a standing `Payload | Tree`; writing those bytes through
+the port changes no graph fact.
 The host `FileSystem` adapter is graph-blind: it cannot append a Block or Blob.
-Fresh seed capture, browser upload, declared Computer file output, and the
+Fresh seed read, browser upload, declared Computer file output, and the
 workspace file Tools all use this same seam. A restored installation never
 rescans seed or workspace; external state enters Memory only through an
 explicit ingress, so reopening one head cannot change its closure.
@@ -330,7 +340,11 @@ primitives:
 `Loop` schedules primary and forked spaces through that transition, and
 `Dispatcher` reduces one recorded call bundle to its deterministic successor.
 Loop has no head port; Dispatcher has neither a head nor a Model port. The
-public execution boundary remains `Processor`.
+public execution boundary remains `Processor`. Only Loop invokes fork,
+ordered settlement, and watchdog transitions; they are internal facets of the
+one execution path, never public `join` or `exhaust` operations. A public
+one-cycle step may leave a recorded request standing, but cannot settle it;
+resuming execution services that request through Loop.
 
 Each selected head names graph addresses, `ContextCompiler` projects the
 derived registers' bounded view, Model supplies the non-deterministic
@@ -371,7 +385,7 @@ The same eviction governs pixels: a carried image is budgeted at its wire
 weight (base64 characters), newest backwards, under its own standing budget;
 past it the payload part leaves the projection and its stub is spoken inside
 the owning message's carried text, so the projection states what left the
-view. The newest image always rides whole, and a fresh `load` or pin returns
+view. The newest image always rides whole, and a fresh `load` returns
 any folded image. A glance is therefore a bounded projection by law — the
 carried window cannot grow past provider byte caps, and perception decays
 from the view while the record keeps every pixel by its address.
@@ -420,7 +434,7 @@ The four language instructions are `load`, `store`, `set_base`, and
   every value needed by the continuation. A cut is lawful exactly when future
   transitions can be derived from that closure and future observations without
   reading the discarded lineage prefix
-- `call` enters a closed child continuation
+- `call` forks a closed child continuation
 
 The `store` definition projects one generative grammar: `blocks` is a non-empty
 draft vector and every draft's `content` is a Part vector. Processor's operand
@@ -466,8 +480,10 @@ A replay after a partial storage failure is idempotent; blocks not yet reached
 by a committed root are merely unreachable immutable values, not a partial
 transaction.
 
-Every request, result, fault, return, and watchdog is a block. Independent
-outside calls and closed `call` instructions from one completion start concurrently. Their answers commit
+Every request, result, fault, return, and watchdog is a block. Dispatcher has
+one bundle path: a scalar `call` is the one-slot case of the same request
+vector, never a direct frame transition. Independent outside calls and closed
+`call` instructions from one completion start concurrently. Their answers commit
 in call-slot order, so completion timing cannot change the lineage or its
 addresses. A serviced bundle fixes its arity: every slot is validated
 independently and receives exactly one terminal result in slot order, so one
@@ -678,11 +694,11 @@ for its first presentation. `edit_file` applies a finite ordered set of exact
 replacements only after every match precondition holds, then admits the
 complete resulting file through `FileGraph`; the model supplies a delta while
 graph memory retains an immutable value. `read_directory` similarly admits one
-complete directory as a nested Tree. `write_file` and `write_directory` project
-one exact visible graph value back out, and `write_file` alternatively takes
-complete text content directly — one gesture that writes the file and admits
-the same value through `FileGraph`, so the record still holds what the
-workspace holds. An address operand never accepts prose and a Tree writes
+complete directory as a nested Tree. `write_file` and `write_directory` write
+one exact visible graph value back out. `write_file` alternatively takes
+complete text content directly; that complete Payload stands in Memory before
+the external write begins. Its `from` operand accepts a Payload only, never a
+second implicit text-Block conversion. An address operand never accepts prose and a Tree writes
 only to an empty destination, so graph identity and host replacement policy
 cannot be confused. `bash` with `background` starts the same command under the
 spawn contract instead of terminating it, and `web_fetch` with `to` writes the

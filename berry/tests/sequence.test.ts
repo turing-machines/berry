@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { BlockDraft } from "../memory/block.ts"
-import { Memory } from "../memory/memory.ts"
 import { Sequence } from "../memory/sequence.ts"
 
 test("Sequence has one canonical address for one finite function", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const alpha = memory.append(BlockDraft.data([{ kind: "text", text: "alpha" }], "world"))
   const beta = memory.append(BlockDraft.data([{ kind: "text", text: "beta" }], "world"))
   const first = new Sequence([alpha, beta, alpha]).write(memory)
@@ -27,7 +27,7 @@ test("Sequence has one canonical address for one finite function", () => {
 })
 
 test("Sequence derives positions, permits repetition, and has one empty form", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "value" }], "world"))
   const sequence = new Sequence([value, value])
   const empty = new Sequence().write(memory)
@@ -42,7 +42,7 @@ test("Sequence derives positions, permits repetition, and has one empty form", (
 })
 
 test("Sequence refuses malformed manifests and non-extensional parents", () => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "value" }], "world"))
   const malformed = memory.append(BlockDraft.data([
     { kind: "json", value: { sequence: 1 } },

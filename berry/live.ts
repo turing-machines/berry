@@ -4,9 +4,9 @@ import { ModelAssembler } from "./adapters/assemble.ts"
 import { FileSystem } from "./adapters/file-system.ts"
 import { Environment } from "./infra/env.ts"
 import { VolatileHead } from "./adapters/volatile-head.ts"
+import { volatileMemory } from "./adapters/volatile-storage.ts"
 import { Machine } from "./machine.ts"
 import type { Content } from "./memory/block.ts"
-import { Memory } from "./memory/memory.ts"
 import { ModelCatalog } from "./model/catalog.ts"
 import { World } from "./world/port.ts"
 import { mediaTypeOf } from "./world/files.ts"
@@ -27,7 +27,7 @@ class LiveRun {
   }
 
   async run(): Promise<void> {
-    const memory = Memory.volatile()
+    const memory = volatileMemory()
     const catalog = ModelCatalog.fromFile(join(import.meta.dirname, "catalog", "models.yaml"))
     const entry = catalog.entry(this.#model)
     const inputWindow = entry.contextWindow - entry.maxOutput

@@ -3,10 +3,10 @@ import { test } from "node:test"
 import WebSocket from "ws"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
 import type { Completion } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
-import { Memory } from "../memory/memory.ts"
 import { Tree } from "../memory/tree.ts"
 import { LogConfig, Logger, type LogSink } from "../infra/log.ts"
 import type { Model } from "../model/model.ts"
@@ -85,9 +85,9 @@ const json = async (response: Response): Promise<unknown> => {
 
 test("Server renders the committed input and output from the same lineage", async (t) => {
   const model = new GatedModel()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const machine = new Machine({ machineId: "server-one", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
-  const fixture = NamespaceFixture.create(Memory.volatile(), "system")
+  const fixture = NamespaceFixture.create(volatileMemory(), "system")
   machine.start(fixture.export())
   const world = new World(machine, {})
   const server = new BerryServer({ world })
@@ -188,8 +188,8 @@ test("Server renders the committed input and output from the same lineage", asyn
 
 test("trace projects every live fork head before the common join", { timeout: 2_000 }, async (t) => {
   const model = new LiveForkModel()
-  const memory = Memory.volatile()
-  const fixture = NamespaceFixture.create(Memory.volatile(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
   const machine = new Machine({ machineId: "server-fork", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   machine.start(fixture.export())
   const world = new World(machine, {})
@@ -256,7 +256,7 @@ test("trace projects every live fork head before the common join", { timeout: 2_
 
 test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1_000 }, async (t) => {
   const model = new GatedModel()
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const lines = new Lines()
   const log = new Logger("berry", new LogConfig("info"), lines)
   const machine = new Machine({ machineId: "server-two", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead(), log: log.channel("machine") })
@@ -306,7 +306,7 @@ test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1
 })
 
 test("the frame stack excludes a refused call because syntax alone is not a closed context", async (t) => {
-  const memory = Memory.volatile()
+  const memory = volatileMemory()
   const model = new ScriptedModel([ScriptedModel.call("call", { system: "#aaaaaaaaaaaa", base: "head", argument: "work" })])
   const machine = new Machine({ machineId: "server-three", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   machine.start(undefined, [{ kind: "text", text: "go" }])

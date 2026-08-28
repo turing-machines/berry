@@ -81,29 +81,29 @@ export class FileGraph {
     this.#memory = memory
   }
 
-  capture(node: FileNode, provenance: Provenance = "world"): Address {
+  read(node: FileNode, provenance: Provenance = "world"): Address {
     this.#validate(node)
-    return this.#capture(node, provenance)
+    return this.#read(node, provenance)
   }
 
-  #capture(node: FileNode, provenance: Provenance): Address {
+  #read(node: FileNode, provenance: Provenance): Address {
     if (node.kind === "file") {
       const payload = Payload.fromPieces(this.#memory, node.chunks(), node.mediaType, provenance)
       if (payload.size !== node.size) throw new Error(`file changed while entering graph memory: expected ${node.size} bytes, read ${payload.size}`)
       return payload.descriptor
     }
     const entries = node.entries.map((entry) => {
-      return { label: entry.label, address: this.#capture(entry.node, provenance) }
+      return { label: entry.label, address: this.#read(entry.node, provenance) }
     })
     return new Tree(entries).write(this.#memory, provenance)
   }
 
-  async captureStream(pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, mediaType: string, provenance: Provenance = "world"): Promise<Payload> {
+  async readStream(pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, mediaType: string, provenance: Provenance = "world"): Promise<Payload> {
     if (mediaType === "") throw new Error("file mediaType must not be empty")
     return Payload.write(this.#memory, pieces, mediaType, provenance)
   }
 
-  capturePaths(files: readonly PathFile[], provenance: Provenance = "process"): Address {
+  readPaths(files: readonly PathFile[], provenance: Provenance = "process"): Address {
     if (files.length === 0) throw new Error("a file tree must contain at least one file")
     const root: MutableTree = { children: new Map() }
     for (const file of files) {
@@ -121,27 +121,22 @@ export class FileGraph {
         }
       }
     }
-    return this.capture(this.#node(root), provenance)
+    return this.read(this.#node(root), provenance)
   }
 
-  project(root: Address): FileNode {
+  write(root: Address): FileNode {
     const block = this.#memory.get(root)
     if (block === undefined) throw new Error(`file graph does not stand: ${root}`)
     const tree = Tree.of(block)
     if (tree !== undefined) {
       return {
         kind: "tree",
-        entries: tree.entries.map((entry) => ({ label: entry.label, node: this.project(entry.address) })),
+        entries: tree.entries.map((entry) => ({ label: entry.label, node: this.write(entry.address) })),
       }
     }
     if (block.body.kind === "bytes") {
       const payload = Payload.open(this.#memory, root)
       return { kind: "file", mediaType: payload.mediaType, size: payload.size, chunks: () => payload.chunks() }
-    }
-    if (block.body.kind === "data" && block.body.content.every((part) => part.kind === "text")) {
-      const text = block.body.content.map((part) => part.kind === "text" ? part.text : "").join("")
-      const bytes = new TextEncoder().encode(text)
-      return { kind: "file", mediaType: "text/plain", size: bytes.length, chunks: () => [bytes] }
     }
     throw new Error(`${root} is neither a Payload nor a Tree of file values`)
   }
@@ -200,21 +195,21 @@ abstract class FileTool implements Tool {
 
   abstract invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content>
 
-  input(args: Json, allowed: readonly string[]): Readonly<Record<string, Json>> {
-    if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error(`${this.definition.name} input must be an object`)
-    const input = args as Readonly<Record<string, Json>>
-    if (Object.keys(input).some((key) => !allowed.includes(key))) throw new Error(`${this.definition.name} has an unknown argument`)
-    return input
+  arguments(args: Json, allowed: readonly string[]): Readonly<Record<string, Json>> {
+    if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error(`${this.definition.name} arguments must be an object`)
+    const fields = args as Readonly<Record<string, Json>>
+    if (Object.keys(fields).some((key) => !allowed.includes(key))) throw new Error(`${this.definition.name} has an unknown argument`)
+    return fields
   }
 
-  path(input: Readonly<Record<string, Json>>): string {
-    const path = input["path"]
+  path(fields: Readonly<Record<string, Json>>): string {
+    const path = fields["path"]
     if (typeof path !== "string" || path === "") throw new Error(`${this.definition.name}.path must be a non-empty string`)
     return path
   }
 
-  address(input: Readonly<Record<string, Json>>, invocation?: ToolInvocation): Address {
-    const from = input["from"]
+  address(fields: Readonly<Record<string, Json>>, invocation?: ToolInvocation): Address {
+    const from = fields["from"]
     if (typeof from !== "string" || from === "") throw new Error(`${this.definition.name}.from must be one visible address`)
     const address = invocation?.references.get(from)
     if (address === undefined) throw new Error(`${this.definition.name}.from is not one visible address`)
@@ -239,25 +234,25 @@ class ReadFile extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const input = this.input(args, ["path", "offset", "limit"])
-    const path = this.path(input)
-    const offset = input["offset"] ?? 1
-    const limit = input["limit"] ?? 200
+    const fields = this.arguments(args, ["path", "offset", "limit"])
+    const path = this.path(fields)
+    const offset = fields["offset"] ?? 1
+    const limit = fields["limit"] ?? 200
     if (!Number.isSafeInteger(offset) || (offset as number) < 1) throw new Error("read_file.offset must be a positive integer")
     if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 2000) throw new Error("read_file.limit must be an integer from 1 through 2000")
     const node = this.files.read(path)
     if (node.kind !== "file") throw new Error(`${path} is not a file`)
-    const root = this.graph.capture(node, "world")
-    const captured = this.graph.project(root)
-    if (captured.kind !== "file") throw new Error("read_file capture did not produce one file")
+    const root = this.graph.read(node, "world")
+    const loaded = this.graph.write(root)
+    if (loaded.kind !== "file") throw new Error("read_file did not produce one file")
     const binding = { kind: "block" as const, block: root }
     const result = (state: Readonly<Record<string, Json>>, preview?: string): Content => [
       ...(preview === undefined ? [] : [{ kind: "text" as const, text: preview }]),
-      { kind: "json", value: { ok: true, path, mediaType: captured.mediaType, size: captured.size, ...state, bindings: [path] } },
+      { kind: "json", value: { ok: true, path, mediaType: loaded.mediaType, size: loaded.size, ...state, bindings: [path] } },
       binding,
     ]
-    if (!Payload.textual(captured.mediaType) || captured.size > READ_FILE_BYTES) {
-      return result(Payload.textual(captured.mediaType)
+    if (!Payload.textual(loaded.mediaType) || loaded.size > READ_FILE_BYTES) {
+      return result(Payload.textual(loaded.mediaType)
         ? { preview: false, reason: `text preview is bounded to ${READ_FILE_BYTES} bytes; load the returned value by offset` }
         : {})
     }
@@ -278,7 +273,7 @@ class ReadFile extends FileTool {
       budget -= rendered.length + 1
     }
     try {
-      for (const chunk of captured.chunks()) {
+      for (const chunk of loaded.chunks()) {
         bytes += chunk.length
         if (chunk.includes(0)) throw new Error("file contains NUL bytes")
         pending += decoder.decode(chunk, { stream: true })
@@ -296,7 +291,7 @@ class ReadFile extends FileTool {
         reason: `declared text is not valid UTF-8 (${error instanceof Error ? error.message : "decode failed"})`,
       })
     }
-    if (bytes !== captured.size) throw new Error(`captured file has the wrong size: expected ${captured.size} bytes, read ${bytes}`)
+    if (bytes !== loaded.size) throw new Error(`read file has the wrong size: expected ${loaded.size} bytes, read ${bytes}`)
     if (pending !== "") line(pending)
     if (total > 0 && (offset as number) > total) throw new Error(`read_file.offset ${(offset as number)} is past the end of ${path} (${total} lines)`)
     const next = (offset as number) - 1 + selected.length < total ? (offset as number) + selected.length : null
@@ -350,9 +345,9 @@ class EditFile extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const input = this.input(args, ["path", "edits"])
-    const path = this.path(input)
-    const edits = this.#edits(input["edits"])
+    const fields = this.arguments(args, ["path", "edits"])
+    const path = this.path(fields)
+    const edits = this.#edits(fields["edits"])
     const source = this.files.read(path)
     if (source.kind !== "file") throw new Error(`${path} is not a file`)
     if (source.size > READ_FILE_BYTES) throw new Error(`edit_file is bounded to ${READ_FILE_BYTES} bytes; use computer for a larger transformation`)
@@ -383,8 +378,8 @@ class EditFile extends FileTool {
 
     const bytes = new TextEncoder().encode(text)
     const result: FileNode = { kind: "file", mediaType: source.mediaType, size: bytes.length, chunks: () => [bytes] }
-    if (text !== original) this.files.write(path, result)
-    const root = this.graph.capture(result, "world")
+    const root = this.graph.read(result, "world")
+    if (text !== original) this.files.write(path, this.graph.write(root))
     const reports = applied.map((edit) => ({ line: this.#finalLine(text, edit), replacements: edit.replacements }))
     return [
       { kind: "text", text: this.#snippet(text, reports.map((report) => report.line)) },
@@ -477,11 +472,11 @@ class ReadDirectory extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const input = this.input(args, ["path"])
-    const path = this.path(input)
+    const fields = this.arguments(args, ["path"])
+    const path = this.path(fields)
     const node = this.files.read(path)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
-    const root = this.graph.capture(node, "world")
+    const root = this.graph.read(node, "world")
     return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }]
   }
 }
@@ -489,13 +484,13 @@ class ReadDirectory extends FileTool {
 class WriteFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "write_file",
-    description: "Write one workspace file in one gesture. text is the complete UTF-8 content of the file, written directly — no prior store; from instead names an exact visible Payload or text Block to project. Exactly one of text and from. Either way the written value is admitted through FileGraph and returned as one immutable graph value bound to its path.",
+    description: "Write one workspace file in one gesture. text is the complete UTF-8 content of the file, admitted to memory before the external write; from instead names an exact visible Payload. Exactly one of text and from. The written value is returned as one immutable graph value bound to its path.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "Destination path relative to the workspace." },
         text: { type: "string", description: "Complete UTF-8 file content; exclusive with from." },
-        from: { type: "string", description: "Exact visible Payload or text Block address; exclusive with text." },
+        from: { type: "string", description: "Exact visible Payload address; exclusive with text." },
       },
       required: ["path"],
       additionalProperties: false,
@@ -503,21 +498,21 @@ class WriteFile extends FileTool {
   }
 
   async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    const input = this.input(args, ["path", "text", "from"])
-    const path = this.path(input)
-    const text = input["text"]
-    if ((text === undefined) === (input["from"] === undefined)) throw new Error("write_file takes exactly one of text and from")
+    const fields = this.arguments(args, ["path", "text", "from"])
+    const path = this.path(fields)
+    const text = fields["text"]
+    if ((text === undefined) === (fields["from"] === undefined)) throw new Error("write_file takes exactly one of text and from")
     if (text !== undefined) {
       if (typeof text !== "string") throw new Error("write_file.text must be a string")
       const bytes = new TextEncoder().encode(text)
       const node: FileNode = { kind: "file", mediaType: mediaTypeOf(path), size: bytes.length, chunks: () => [bytes] }
-      this.files.write(path, node)
-      const root = this.graph.capture(node, "world")
+      const root = this.graph.read(node, "world")
+      this.files.write(path, this.graph.write(root))
       return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
     }
-    const root = this.address(input, invocation)
-    const node = this.graph.project(root)
-    if (node.kind !== "file") throw new Error("write_file.from must name one Payload or text Block")
+    const root = this.address(fields, invocation)
+    const node = this.graph.write(root)
+    if (node.kind !== "file") throw new Error("write_file.from must name one Payload")
     this.files.write(path, node)
     return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
   }
@@ -539,10 +534,10 @@ class WriteDirectory extends FileTool {
   }
 
   async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    const input = this.input(args, ["path", "from"])
-    const path = this.path(input)
-    const root = this.address(input, invocation)
-    const node = this.graph.project(root)
+    const fields = this.arguments(args, ["path", "from"])
+    const path = this.path(fields)
+    const root = this.address(fields, invocation)
+    const node = this.graph.write(root)
     if (node.kind !== "tree") throw new Error("write_directory.from must name one Tree")
     this.files.write(path, node)
     return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }]

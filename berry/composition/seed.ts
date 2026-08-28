@@ -1,5 +1,5 @@
 import { Bundle } from "../memory/bundle.ts"
-import { Memory } from "../memory/memory.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { FileGraph, type FilePort } from "../world/files.ts"
 
 /** Composition captures the seed namespace as the Bundle supplied to Machine.start. */
@@ -11,8 +11,8 @@ export class Seed {
   }
 
   export(): Bundle {
-    const memory = Memory.volatile()
-    const root = new FileGraph(memory).capture(this.#files.read("."), "world")
+    const memory = volatileMemory()
+    const root = new FileGraph(memory).read(this.#files.read("."), "world")
     return Bundle.export(memory, [root])
   }
 }

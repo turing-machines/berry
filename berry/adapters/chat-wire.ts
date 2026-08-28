@@ -36,7 +36,7 @@ const textOfBlocks = (blocks: readonly MessageBlock[]): string =>
     .join("\n")
 
 /** One call as words — the notation an unpaired call writes itself in. */
-const wordsOfCall = (name: string, input: Json): string => `${name} ${JSON.stringify(input)}`
+const wordsOfCall = (name: string, args: Json): string => `${name} ${json.stringify(args)}`
 
 /** THE CARRIER — how a payload the window names reaches a provider: the adapter reads the bytes from memory
  * by the descriptor's name and renders them as the dialect's part for that media type under the model's modalities —
@@ -95,7 +95,7 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
   let lastAssistant: { at: number; reasoning: Json } | undefined
   if (context.system.text !== "") out.push({ role: "system", content: addressed(context, context.system.address, context.system.text) })
   // the open bundle: the last assistant message's calls not yet answered on the wire, by wire id
-  let open: { at: number; calls: Map<string, { name: string; input: Json }> } | undefined
+  let open: { at: number; calls: Map<string, { name: string; args: Json }> } | undefined
   // payloads loaded by the open bundle's results: delivered as one user message once the bundle is answered, so the
   // dialect's adjacency (assistant tool_calls, then its tool messages, unbroken) holds
   let pending: Json[] = []
@@ -112,7 +112,7 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
     if (open !== undefined && open.calls.size > 0) {
       const assistant = out[open.at] as WireMessage
       const answered = (assistant["tool_calls"] as Json[]).filter((held) => !open!.calls.has((held as { id: string }).id))
-      const words = [...open.calls.values()].map((held) => wordsOfCall(held.name, held.input))
+      const words = [...open.calls.values()].map((held) => wordsOfCall(held.name, held.args))
       assistant["content"] = [assistant["content"], ...words].filter((held) => typeof held === "string" && held !== "").join("\n")
       if (answered.length === 0) delete assistant["tool_calls"]
       else assistant["tool_calls"] = answered
@@ -127,10 +127,10 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
       settle()
       const text = textOfBlocks(message.blocks)
       const uses = message.blocks.filter((held): held is Extract<MessageBlock, { type: "tool_use" }> => held.type === "tool_use")
-      const tool_calls = uses.map((held): Json => ({ id: wireIdOf(held.id), type: "function", function: { name: held.name, arguments: JSON.stringify(held.input ?? {}) } }))
+      const tool_calls = uses.map((held): Json => ({ id: wireIdOf(held.id), type: "function", function: { name: held.name, arguments: json.stringify(held.args ?? {}) } }))
       out.push({ role: "assistant", content: addressed(context, message.address, text), ...(tool_calls.length === 0 ? {} : { tool_calls }) })
       lastAssistant = message.reasoning === undefined ? undefined : { at: out.length - 1, reasoning: message.reasoning }
-      open = uses.length === 0 ? undefined : { at: out.length - 1, calls: new Map(uses.map((held) => [wireIdOf(held.id), { name: held.name, input: held.input }])) }
+      open = uses.length === 0 ? undefined : { at: out.length - 1, calls: new Map(uses.map((held) => [wireIdOf(held.id), { name: held.name, args: held.args }])) }
     } else {
       for (const held of message.blocks) {
         if (held.type !== "tool_result") continue
