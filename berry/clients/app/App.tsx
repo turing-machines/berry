@@ -13,6 +13,7 @@ import { SettingsSheet } from "./src/settings-sheet.tsx"
 import { Splitter } from "./src/splitter-view.tsx"
 import { settleWidth } from "./src/splitter.ts"
 import { DARK, LIGHT } from "./src/palette.ts"
+import { PROSE_CSS } from "./src/prose.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
 import { draftStore } from "./src/composer.tsx"
 import { documentOf, useKeydown } from "./src/dom.ts"
@@ -249,7 +250,7 @@ export default function App() {
     <SafeAreaView style={styles.screen}>
       {/* The one root stylesheet: tokens resolve by the system
           appearance — light and dark are the same components. */}
-      {Platform.OS === "web" && createElement("style", null, `${THEME_CSS}\n${SHELL_CHROME_CSS}`)}
+      {Platform.OS === "web" && createElement("style", null, `${THEME_CSS}\n${SHELL_CHROME_CSS}\n${PROSE_CSS}`)}
       <StatusBar style="auto" />
       <View id="berry-titlebar" style={styles.header}>
         <View style={styles.headerInner}>

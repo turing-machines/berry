@@ -1,8 +1,11 @@
+import { createElement } from "react"
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { Pieces } from "./address-link.tsx"
+import { weaveFlow, wovenHtml } from "./markdown.ts"
+import { renderMarkdown } from "./prose.ts"
 import type { AttachmentEntry } from "./attachments.tsx"
 import { Gallery, entriesOf } from "./attachments.tsx"
 import type { BubbleSegment, FeedItem } from "./feed.ts"
@@ -36,6 +39,27 @@ const groupsOf = (segments: Extract<FeedItem, { kind: "bubble" | "process" }>["s
     else groups.push({ kind: "flow", parts: [segment] })
   }
   return groups
+}
+
+/** The assistant's words read as MARKDOWN on the web glass — the one
+ * pipeline the document reader draws through (markdown.ts: raw HTML
+ * escapes, links open beside, fences highlight; App injects the one
+ * stylesheet). Addresses stay the glass's one address face: the weave
+ * carries them through the pipeline as sentinels and this surface
+ * delegates their taps to the same opener AddressLink uses. A user's
+ * words stay the words they typed, and a platform without a DOM keeps
+ * plain text. */
+const MarkdownFlow = ({ pieces, onOpen }: { pieces: readonly AddressPiece[]; onOpen?: (address: string) => void }) => {
+  const { text, links } = weaveFlow(pieces)
+  const onClick = (event: { target: unknown; preventDefault: () => void }): void => {
+    const held = event.target as { closest?: (selector: string) => { getAttribute: (name: string) => string | null } | null }
+    const anchor = held.closest?.("[data-address]")
+    if (anchor === null || anchor === undefined) return
+    event.preventDefault()
+    const address = anchor.getAttribute("data-address")
+    if (address !== null && onOpen !== undefined) onOpen(address)
+  }
+  return createElement("div", { className: "doc chat", dangerouslySetInnerHTML: { __html: wovenHtml(renderMarkdown(text), links) }, onClick })
 }
 
 /** One row of the feed: a bubble (its media IN the flow, the markdown
@@ -194,6 +218,9 @@ export const FeedRow = ({
       {item.warn === undefined ? null : <Text style={styles.warn}>{item.warn}</Text>}
       {groups.map((group, at) => {
         if (group.kind === "flow") {
+          if (Platform.OS === "web") {
+            return <MarkdownFlow key={at} pieces={group.parts} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
+          }
           return (
             <Text key={at} style={[styles.assistantText, breakableText]}>
               <Pieces pieces={group.parts} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
