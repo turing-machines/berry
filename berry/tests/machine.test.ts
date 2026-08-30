@@ -793,6 +793,7 @@ test("an explicit interrupt revokes a queued run before its first cycle", async 
   const world = new World(machine, {})
 
   const input = world.send([{ kind: "text", text: "queued" }])
+  assert.ok(input !== undefined)
   assert.equal(world.busy, true)
   assert.equal(await world.interrupt(), true)
 
@@ -800,6 +801,81 @@ test("an explicit interrupt revokes a queued run before its first cycle", async 
   assert.equal(world.registers.head.equals(input), true)
   assert.equal(calls, 0)
   assert.equal(world.lineage().some((block) => block.body.kind === "output"), false)
+})
+
+test("an interrupt that tears a settling bundle answers every slot in order — the record never shows an open bundle nobody serves", { timeout: 1_000 }, async () => {
+  const memory = volatileMemory()
+  let entered: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { entered = resolve })
+  const hang: Tool = {
+    definition: { name: "hang", description: "waits for the abort", parameters: { type: "object", properties: {}, additionalProperties: false } },
+    invoke: (_args, signal) => new Promise((_resolve, reject) => {
+      entered?.()
+      entered = undefined
+      signal?.addEventListener("abort", () => reject(new DOMException("torn", "AbortError")), { once: true })
+    }),
+  }
+  const model: Model = { complete: () => Promise.resolve(ScriptedModel.bundle({ tool: "hang", args: {} }, { tool: "hang", args: {} })) }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([hang]), head: new VolatileHead() })
+  machine.start()
+  const world = new World(machine, {})
+
+  world.send([{ kind: "text", text: "go" }])
+  await gate
+  const request = world.registers.head
+  assert.equal(await world.interrupt(), true)
+
+  const receipts = world.lineage().filter((block) => block.body.kind === "result" && block.body.call.equals(request))
+  assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1])
+  for (const receipt of receipts) {
+    const verdict = receipt.body.kind === "result" ? receipt.body.content.find((part) => part.kind === "json") : undefined
+    assert.deepEqual(verdict?.kind === "json" ? verdict.value : undefined, {
+      ok: false,
+      error: { code: "interrupted", message: "the operator interrupted the machine before this slot completed; nothing of this slot committed — re-issue the call if the work is still wanted" },
+    })
+  }
+  assert.equal(world.registers.head.equals((receipts[1] as Block).address), true)
+})
+
+test("a word during a settle stages instead of superseding: the tool completes, its receipt lands, and the word absorbs at the join boundary", { timeout: 1_000 }, async () => {
+  const memory = volatileMemory()
+  let entered: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { entered = resolve })
+  let release: (() => void) | undefined
+  const slow: Tool = {
+    definition: { name: "slow", description: "answers when released", parameters: { type: "object", properties: {}, additionalProperties: false } },
+    invoke: () => new Promise((resolve) => {
+      entered?.()
+      entered = undefined
+      release = () => resolve([{ kind: "json", value: { ok: true, answered: true } }])
+    }),
+  }
+  let passes = 0
+  const model: Model = {
+    complete: () => {
+      passes += 1
+      return Promise.resolve(passes === 1 ? ScriptedModel.call("slow", {}) : ScriptedModel.say("done"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([slow]), head: new VolatileHead() })
+  machine.start()
+  const world = new World(machine, {})
+
+  world.send([{ kind: "text", text: "go" }])
+  await gate
+  const staged = world.send([{ kind: "text", text: "and also save it" }])
+  assert.equal(staged, undefined) // no model pass stands — nothing to supersede; the word waits at the door
+  release?.()
+  for (let at = 0; at < 100 && world.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(world.busy, false)
+  assert.equal(passes, 2)
+
+  const line = world.lineage()
+  const receipt = line.findIndex((block) => block.body.kind === "result")
+  const addendum = line.findIndex((block) => block.body.kind === "input" && JSON.stringify(block.content).includes("and also save it"))
+  assert.ok(receipt >= 0 && addendum > receipt) // the settling work lived: its answer stands, the word follows the join
+  assert.match(JSON.stringify(line[receipt]?.body.kind === "result" ? line[receipt]?.content : []), /answered/)
+  assert.doesNotMatch(JSON.stringify(line.map((block) => block.content)), /"interrupted"/)
 })
 
 test("an explicit interrupt reaches a model through nested frames and fences its late completion", { timeout: 1_000 }, async () => {
@@ -825,9 +901,15 @@ test("an explicit interrupt reaches a model through nested frames and fences its
   assert.equal(model.signals.length, 3)
   assert.ok(model.signals.every((signal) => signal === model.signals[0] && signal.aborted))
 
+  // the eviction speaks: the torn call slot is answered by a receipt, and
+  // the released late completion is fenced behind it
+  const receipted = world.registers.head
+  const receipt = memory.get(receipted)
+  assert.ok(receipt?.body.kind === "result" && receipt.body.call.equals(tip))
+  assert.match(JSON.stringify(receipt.body.content), /"interrupted"/)
   model.release()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(world.registers.head.equals(tip), true)
+  assert.equal(world.registers.head.equals(receipted), true)
 })
 
 test("an explicit interrupt fans out to every tool and an uncooperative leaf cannot hold the run", { timeout: 1_000 }, async () => {
@@ -849,10 +931,15 @@ test("an explicit interrupt fans out to every tool and an uncooperative leaf can
   assert.ok(cooperative.signal !== undefined && cooperative.signal === uncooperative.signal)
   assert.ok(model.signals.every((signal) => signal === cooperative.signal && signal.aborted))
 
+  // the top slot wears its interrupted receipt; the released leaf cannot
+  // land a late join past it
+  const receipted = world.registers.head
+  const receipt = memory.get(receipted)
+  assert.ok(receipt?.body.kind === "result" && receipt.body.call.equals(tip))
+  assert.match(JSON.stringify(receipt.body.content), /"interrupted"/)
   uncooperative.release()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(world.registers.head.equals(tip), true)
-  assert.equal(world.lineage().some((block) => block.body.kind === "result" && block.body.call.equals(tip)), false)
+  assert.equal(world.registers.head.equals(receipted), true)
 })
 
 test("an explicit interrupt revokes every parallel call branch and no late join can stand", { timeout: 1_000 }, async () => {
@@ -871,8 +958,11 @@ test("an explicit interrupt revokes every parallel call branch and no late join 
   assert.equal(world.busy, false)
   assert.equal(model.signals.length, 3)
   assert.ok(model.signals.every((signal) => signal === model.signals[0] && signal.aborted))
-  assert.equal(world.registers.head.equals(tip), true)
-  assert.equal(world.lineage().some((block) => block.body.kind === "result" && block.body.call.equals(tip)), false)
+  // every parallel branch's slot is answered by a receipt, in slot order
+  const receipts = world.lineage().filter((block) => block.body.kind === "result" && block.body.call.equals(tip))
+  assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
+  assert.ok(receipts.every((block) => JSON.stringify(block.content).includes('"interrupted"')))
+  assert.equal(world.registers.head.equals((receipts[2] as Block).address), true)
   assert.equal(machine.projection().heads.length, 1)
   assert.deepEqual(machine.projection().frames, [])
 })

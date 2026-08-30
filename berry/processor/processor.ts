@@ -183,6 +183,41 @@ export class Processor {
     return this.#loop.projection()
   }
 
+  /** The scheduler's phase: inside a fork-join settle no model completion
+   * is in flight — the door's supersession has no lawful target there. */
+  get settling(): boolean {
+    return this.#loop.settling
+  }
+
+  /** THE EVICTION SPEAKS: an explicit interrupt that tears a settling
+   * bundle answers EVERY slot with an interrupted receipt, so the record
+   * never shows an open bundle nobody serves (a machine once waited on
+   * three ghost researchers whose deaths went unrecorded). Answers false
+   * when the selected head names no open bundle. */
+  abandonBundle(): boolean {
+    const head = this.#head.read()
+    if (head === undefined) return false
+    const block = this.#memory.get(head)
+    if (block === undefined || block.body.kind !== "output") return false
+    if (this.#halted(this.#derive(head))) return false
+    let calls: readonly Call[]
+    try {
+      calls = this.#decode(block.body.completion, this.#compile(this.#priorRegisters(block))).calls
+    } catch {
+      return false
+    }
+    if (calls.length === 0) return false
+    let lead = block.address
+    for (let at = 0; at < calls.length; at += 1) {
+      lead = this.#appendResult(block, at, lead, [{
+        kind: "json",
+        value: { ok: false, error: { code: "interrupted", message: "the operator interrupted the machine before this slot completed; nothing of this slot committed — re-issue the call if the work is still wanted" } },
+      }])
+    }
+    this.#commit(lead)
+    return true
+  }
+
   subscribeProjection(listener: () => void): () => void {
     return this.#loop.subscribe(listener)
   }

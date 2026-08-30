@@ -48,6 +48,7 @@ export class Loop {
   readonly #log: LogPort | undefined
   readonly #listeners = new Set<() => void>()
   readonly #frames = new Map<string, FrameObservation>()
+  #settling = false
 
   constructor(options: LoopOptions) {
     this.#memory = options.memory
@@ -92,6 +93,13 @@ export class Loop {
     return () => this.#listeners.delete(listener)
   }
 
+  /** True while the top-level run stands inside a fork-join settle: no
+   * model completion is in flight, so there is nothing to supersede —
+   * the door stages a word instead of tearing the settling work. */
+  get settling(): boolean {
+    return this.#settling
+  }
+
   async run(maxSteps: number, signal?: AbortSignal, run?: number): Promise<RunResult> {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
     let steps = 0
@@ -113,6 +121,7 @@ export class Loop {
       this.#transition.commit(result.head)
       this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
       if (result.requests !== undefined) {
+        this.#settling = true
         try {
           const settlement = await this.#settle(result.head, result.requests, maxSteps, signal, run, steps)
           signal?.throwIfAborted()
@@ -124,6 +133,8 @@ export class Loop {
           settlement.commit()
         } catch (error) {
           this.#trap(error, signal, run)
+        } finally {
+          this.#settling = false
         }
       }
       if (result.halted) {

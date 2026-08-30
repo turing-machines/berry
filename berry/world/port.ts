@@ -126,9 +126,19 @@ export class World {
     return this.#machine.input(content, provenance)
   }
 
-  /** Commit input immediately, then settle exactly the newest requested run. */
-  send(content: Content, provenance: Provenance = "world"): Address {
+  /** Commit input immediately, then settle exactly the newest requested run.
+   * THE SETTLE IS NOT A COMPLETION: a word arriving while the run stands
+   * inside a fork-join settle has no model pass to supersede — it stages
+   * at the door and absorbs at the join boundary, and the settling work
+   * lives (an operator addendum once killed three mid-flight researchers,
+   * and the record showed nothing). Only the explicit interrupt tears a
+   * settle; a staged word answers no address yet. */
+  send(content: Content, provenance: Provenance = "world"): Address | undefined {
     if (provenance === "world") this.#sessions?.heard()
+    if (this.#busy && this.#machine.settling) {
+      this.notice(content, provenance, true)
+      return undefined
+    }
     const superseded = this.#active !== undefined
     this.#active?.abort()
     const revision = ++this.#revision
@@ -209,6 +219,10 @@ export class World {
     active?.abort()
     this.#log?.info("interrupt_signalled", { run, active: active !== undefined, head: this.registers.head.value })
     await this.#tail.catch(() => undefined)
+    // THE EVICTION SPEAKS: a settle torn by this interrupt answers every
+    // abandoned slot with a receipt BEFORE any staged word lands — the
+    // record never shows an open bundle nobody serves.
+    if (this.#machine.abandonBundle()) this.#log?.info("interrupt_receipted", { run, head: this.registers.head.value })
     this.#flush(false)
     this.#log?.info("interrupt_drained", { run, head: this.registers.head.value, busy: this.#busy })
     return true

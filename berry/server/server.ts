@@ -451,7 +451,9 @@ export class BerryServer {
       ...attachments.map((held) => ({ kind: "block" as const, block: held.address })),
     ]
     const address = this.#world.send(content)
-    this.#answer(response, 202, { address: address.value })
+    // a word staged behind a settling run has no address yet — it lands
+    // at the join boundary and the memory notification announces it
+    this.#answer(response, 202, address === undefined ? { staged: true } : { address: address.value })
   }
 
   /** THE VIEW ACT: a human interaction on a presented control returns as
@@ -502,7 +504,7 @@ export class BerryServer {
     ]
     if (event !== undefined) {
       const address = this.#world.send(content)
-      this.#answer(response, 202, { address: address.value })
+      this.#answer(response, 202, address === undefined ? { staged: true } : { address: address.value })
       return
     }
     this.#world.notice(content, "world", true)

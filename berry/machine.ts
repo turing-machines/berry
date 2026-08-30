@@ -186,6 +186,14 @@ export class Machine {
     return this.#runningProcessor().projection()
   }
 
+  get settling(): boolean {
+    return this.#running && this.#processor.settling
+  }
+
+  abandonBundle(): boolean {
+    return this.#runningProcessor().abandonBundle()
+  }
+
   subscribeProjection(listener: () => void): () => void {
     return this.#processor.subscribeProjection(listener)
   }
