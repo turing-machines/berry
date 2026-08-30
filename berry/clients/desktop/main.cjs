@@ -36,13 +36,17 @@ const BOOT_CHROME = {
 const overlayColors = (appearance) => ({ color: appearance.background, symbolColor: appearance.ink, height: OVERLAY_HEIGHT })
 
 /** The tolerant ipc reader: a real color scheme and two plausible color strings
- * cross — junk has no representation. */
+ * cross — junk has no representation. `mode` is the user's CHOICE
+ * (Electron's own three-state canon: system | light | dark); an absent
+ * or foreign mode falls back to the resolved scheme. */
 const chromeAppearanceOf = (raw) => {
   if (typeof raw !== "object" || raw === null) return undefined
   const held = raw
   if (held.scheme !== "light" && held.scheme !== "dark") return undefined
   const color = (value) => typeof value === "string" && value.length > 0 && value.length <= 64
-  return color(held.background) && color(held.ink) ? { scheme: held.scheme, background: held.background, ink: held.ink } : undefined
+  if (!color(held.background) || !color(held.ink)) return undefined
+  const mode = held.mode === "system" || held.mode === "light" || held.mode === "dark" ? held.mode : held.scheme
+  return { scheme: held.scheme, background: held.background, ink: held.ink, mode }
 }
 
 // WINDOW STATE: where the window stood — an eye preference, tolerant
@@ -217,7 +221,12 @@ app.whenReady().then(() => {
   ipcMain.handle("chrome:theme", (_event, raw) => {
     const appearance = chromeAppearanceOf(raw)
     if (appearance === undefined) return
-    nativeTheme.themeSource = appearance.scheme
+    // The MODE pins Chromium's theme, never the resolved scheme:
+    // themeSource drives prefers-color-scheme in EVERY renderer — the
+    // glass page and the browser guests alike — so "system" must stay
+    // "system" or the glass's own matchMedia reads the pin back and the
+    // OS is never heard again (Electron's dark-mode canon).
+    nativeTheme.themeSource = appearance.mode
     win.setBackgroundColor(appearance.background)
     try {
       win.setTitleBarOverlay(overlayColors(appearance))

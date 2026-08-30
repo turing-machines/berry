@@ -91,7 +91,10 @@ export default function App() {
     const report = (): void => {
       const scheme = ui.theme === "system" ? (media?.matches === true ? "dark" : "light") : ui.theme
       const tokens = scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
-      held.theme?.({ scheme, background: tokens.surface, ink: tokens.inkSecondary })
+      // mode rides beside the resolved colors: the shell pins Chromium's
+      // themeSource to the CHOICE, so under "system" the OS stays the
+      // authority and every browser guest's prefers-color-scheme follows
+      held.theme?.({ scheme, background: tokens.surface, ink: tokens.inkSecondary, mode: ui.theme })
     }
     report()
     if (ui.theme !== "system" || media === undefined) return

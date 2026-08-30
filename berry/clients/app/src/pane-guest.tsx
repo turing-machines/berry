@@ -26,11 +26,20 @@ import { color } from "./theme.ts"
  * nothing to break. */
 const START_PAGE = `<!doctype html><meta charset="utf-8"><title>Berry pane</title>
 <style>
+  /* the guest's prefers-color-scheme follows the shell's pinned
+     themeSource (Electron's dark-mode canon) — the start page answers
+     both faces; boot literals, never the glass's design system */
+  :root { color-scheme: light dark; }
   body { margin: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font: 14px system-ui, sans-serif; background: #ffffff; color: #3a4150; }
   form { display: flex; gap: 8px; width: min(480px, 84vw); }
-  input { flex: 1; font: inherit; padding: 9px 12px; border: 1px solid #c9cedb; border-radius: 6px; outline-color: #1d6ef2; }
+  input { flex: 1; font: inherit; padding: 9px 12px; border: 1px solid #c9cedb; border-radius: 6px; outline-color: #1d6ef2; background: #ffffff; color: inherit; }
   button { font: inherit; padding: 9px 16px; border: 0; border-radius: 6px; background: #1d6ef2; color: #fff; cursor: pointer; }
   p { max-width: min(480px, 84vw); text-align: center; color: #8790a0; font-size: 12.5px; margin: 0; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #1b2029; color: #aab3c0; }
+    input { background: #232936; border-color: #3a4150; }
+    p { color: #7d8698; }
+  }
 </style>
 <form id="go"><input id="q" placeholder="Search or enter address" autofocus><button>Go</button></form>
 <p>The agent can drive this pane, and so can you — everything you do here is native and never lands on the record.</p>
@@ -159,7 +168,9 @@ export const PaneGuest = ({ process, wireUrl, title }: { process: string; wireUr
           // whatever the page asked; stating it here is the same law
           partition: "persist:attach",
           webpreferences: "sandbox=yes",
-          style: { width: "100%", height: "100%", background: "#ffffff" },
+          // the slot's ground between paints follows the theme; a
+          // hardcoded white once flashed on every dark-theme mount
+          style: { width: "100%", height: "100%", background: color.surface },
         })}
       </View>
     </View>
