@@ -5,12 +5,12 @@ import type { ProcessorFrameState, ProcessorProjection, RunResult, StepResult } 
 import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
 
 /** One live frame: its recorded identity, the tip of its line, and the
- * landing that hands its returned value to the slot it answers. */
+ * landing that hands its returned value to the slot it answers. A frame
+ * leaves this map the moment it returns — returned-ness lives in the
+ * record, never here. */
 type FrameObservation = {
   frame: Address
   head: Address
-  state: ProcessorFrameState["state"]
-  value?: Address
   outstanding: number
   budget: number
   land: (value: Address) => void
@@ -93,9 +93,9 @@ export class Loop {
     return {
       heads: Object.freeze(Address.unique([
         this.#transition.snapshot(),
-        ...[...this.#frames.values()].map((observation) => observation.value ?? observation.head),
+        ...[...this.#frames.values()].map((observation) => observation.head),
       ])),
-      frames: Object.freeze([...this.#frames.values()].map((observation) => ({ frame: observation.frame, state: observation.state }))),
+      frames: Object.freeze([...this.#frames.values()].map((observation): ProcessorFrameState => ({ frame: observation.frame, state: "current" }))),
     }
   }
 
@@ -224,7 +224,7 @@ export class Loop {
   #spawnFrame(request: ToolRequest, land: (value: Address) => void, maxSteps: number, run?: number): void {
     const frame = this.#transition.fork(request)
     if (this.#frames.has(frame.value)) return
-    const observation: FrameObservation = { frame, head: this.#transition.resumeAt(frame), state: "current", outstanding: 0, budget: maxSteps, land }
+    const observation: FrameObservation = { frame, head: this.#transition.resumeAt(frame), outstanding: 0, budget: maxSteps, land }
     this.#frames.set(frame.value, observation)
     this.#publish()
     this.#log?.info("frame_started", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
@@ -304,9 +304,6 @@ export class Loop {
   }
 
   #finish(observation: FrameObservation, value: Address, run?: number): void {
-    observation.state = "returned"
-    observation.value = value
-    this.#publish()
     this.#frames.delete(observation.frame.value)
     this.#log?.info("frame_completed", { frame: observation.frame.value, value: value.value, ...(run === undefined ? {} : { run }) })
     observation.land(value)
