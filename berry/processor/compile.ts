@@ -376,7 +376,11 @@ export class ContextCompiler {
           newest = false
           return true
         }
-        stubs.push(`[${block.mediaType.split("/")[0]} folded from view · ${block.mediaType} · ${block.size} bytes · load ${addresses.addressOf(block.descriptor)} to view it again]`)
+        // the stub states the truth plainly: this media did NOT reach
+        // the model's eyes in this window — "folded from view … again"
+        // once read as seen-before, and a model described a video it
+        // never saw instead of loading the named address
+        stubs.push(`[${block.mediaType.split("/")[0]} did not ride this window · ${block.mediaType} · ${block.size} bytes · load ${addresses.addressOf(block.descriptor)} to put it before your eyes]`)
         return false
       })
       if (stubs.length === 0) continue

@@ -19,19 +19,25 @@ mechanics, and `terminal-work.md`, which owns the budget.
    cannot reach — scale beyond the budget, exact numeric extraction — and
    verify even that pipeline by looking at a sample of its inputs and
    outputs.
-2. A glance is bounded and mortal. Select the few frames that answer the
+2. Speak only of media the window actually carried. Several attachments
+   in one message may exceed the carried-media budget: the ones that did
+   not ride say so in place — such a stub is not evidence, and describing
+   unseen media invents it. Load each named address and look before
+   speaking about it, one at a time when they are large.
+
+3. A glance is bounded and mortal. Select the few frames that answer the
    question — extract at a coarse rate, bisect to the moment of interest,
    crop or downscale to the detail — instead of viewing everything at full
    fidelity. Stale images fold from view while their addresses remain, so
    speak the conclusion of every look — the transcribed line, the compared
    verdict, the chosen frame number — into the record the moment it is
    read. The pixels decay; the recorded finding survives.
-3. Visual acceptance is proven by a look. When the deliverable is judged as
+4. Visual acceptance is proven by a look. When the deliverable is judged as
    an image — a render matched to a reference, a mask, a detected frame —
    the acceptance observation includes looking at both sides: render yours,
    view it beside the reference, name the visible difference, and make the
    smallest change that removes it.
-4. Media rides by address. A file enters memory whole once, by reading it;
+5. Media rides by address. A file enters memory whole once, by reading it;
    thereafter its address is the operand — never re-read what a recorded
    conclusion already states, and never paste bytes where an address
    serves. The road runs both ways: an operator attachment is already such

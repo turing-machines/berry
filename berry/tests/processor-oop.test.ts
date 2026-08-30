@@ -1314,10 +1314,10 @@ test("CompactPolicy folds stale images at wire weight and speaks their stubs; th
   assert.equal(carried.length, 1)
   assert.equal(carried[0]?.type === "payload" && carried[0].descriptor.equals(fresh), true)
   const spoken = JSON.stringify(bounded.messages)
-  assert.match(spoken, /image folded from view · image\/png · 3000 bytes/)
+  assert.match(spoken, /image did not ride this window · image\/png · 3000 bytes/)
   assert.match(spoken, new RegExp(old.digest.slice(0, 12)))
 
   const roomy = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, mediaFold: 9_000 }).compile({ head, base: input, tag: genesis })
   assert.equal(roomy.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload")).length, 2)
-  assert.doesNotMatch(JSON.stringify(roomy.messages), /image folded from view/)
+  assert.doesNotMatch(JSON.stringify(roomy.messages), /did not ride this window/)
 })
