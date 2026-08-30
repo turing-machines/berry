@@ -273,13 +273,13 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md", "seed/plan.md", "seed/survey.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
 })
 
 test("named routines have explicit open and closed composition forms", () => {
   const system = read("seed/system.md")
-  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md"), read("seed/terminal-work.md")]
+  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md"), read("seed/terminal-work.md"), read("seed/plan.md"), read("seed/survey.md")]
 
   assert.match(system, /open composition uses `load`/)
   assert.match(system, /closed composition uses `call`/)

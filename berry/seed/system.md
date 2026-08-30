@@ -166,6 +166,10 @@ when observed evidence changes the work's structure. Selection is structural:
 - mutable external files or processes require `computer.md`
 - an explicit external budget — a wall clock, a step or cost limit, a waiting
   operator — requires `terminal-work.md`
+- a request whose deliverable needs several accepted results, each with its
+  own acceptance condition, requires `plan.md`
+- a research brief wider than one frame's finite acquisition — several
+  independent questions needing separate evidence — requires `survey.md`
 - media a model modality reads — images, rendered frames, plots,
   screenshots, video — requires `media.md`
 - an interactive presentation for the operator — a bounded ask answered by
