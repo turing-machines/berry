@@ -1309,7 +1309,7 @@ test("CompactPolicy folds stale images at wire weight and speaks their stubs; th
   const second = memory.append(BlockDraft.output(instruction("load", load(`#${fresh.digest.slice(0, 12)}`)), { head: firstResult, base: genesis, tag: genesis }, "model", [fresh]))
   const head = memory.append(BlockDraft.result(second, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: fresh }], { at: 0, lead: second }))
 
-  const bounded = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, imageFold: 4_100 }).compile({ head, base: input, tag: genesis })
+  const bounded = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, mediaFold: 4_100 }).compile({ head, base: input, tag: genesis })
   const carried = bounded.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload"))
   assert.equal(carried.length, 1)
   assert.equal(carried[0]?.type === "payload" && carried[0].descriptor.equals(fresh), true)
@@ -1317,7 +1317,7 @@ test("CompactPolicy folds stale images at wire weight and speaks their stubs; th
   assert.match(spoken, /image folded from view · image\/png · 3000 bytes/)
   assert.match(spoken, new RegExp(old.digest.slice(0, 12)))
 
-  const roomy = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, imageFold: 9_000 }).compile({ head, base: input, tag: genesis })
+  const roomy = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, mediaFold: 9_000 }).compile({ head, base: input, tag: genesis })
   assert.equal(roomy.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload")).length, 2)
   assert.doesNotMatch(JSON.stringify(roomy.messages), /image folded from view/)
 })

@@ -45,17 +45,20 @@ const wordsOfCall = (name: string, args: Json): string => `${name} ${json.string
  * arrives. */
 export type Carrier = (payload: Extract<MessageBlock, { type: "payload" }>) => Json | undefined
 
-/** The chat dialect's carrier over a memory: `image/*` rides as an `image_url` data URI when the model's input
- * modalities include image; every other kind, or a text-only model, carries nothing. */
+/** The chat dialect's carrier over a memory: `image/*` rides as an `image_url` data URI and `video/*` as a
+ * `video_url` data URI (the router dialect's stated video shape) when the model's input modalities include that
+ * kind; every other kind, or a model that does not read it, carries nothing. */
 const carrierOf = (inputModalities: readonly string[], memory: Memory): Carrier => (payload) => {
-  if (!payload.mediaType.startsWith("image/") || !inputModalities.includes("image")) return undefined
+  const kind = payload.mediaType.startsWith("image/") ? "image" : payload.mediaType.startsWith("video/") ? "video" : undefined
+  if (kind === undefined || !inputModalities.includes(kind)) return undefined
   let bytes: Uint8Array
   try {
     bytes = Payload.open(memory, payload.descriptor).bytes()
   } catch {
     return undefined
   }
-  return { type: "image_url", image_url: { url: `data:${payload.mediaType};base64,${Buffer.from(bytes).toString("base64")}` } }
+  const url = `data:${payload.mediaType};base64,${Buffer.from(bytes).toString("base64")}`
+  return kind === "image" ? { type: "image_url", image_url: { url } } : { type: "video_url", video_url: { url } }
 }
 
 const partsOf = (blocks: readonly MessageBlock[], carry: Carrier): Json[] =>

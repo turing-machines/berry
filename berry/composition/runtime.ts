@@ -174,15 +174,16 @@ export class Composition {
       // configured completion cap leaves the compiler its lawful input side.
       // The fold budget is the economic window: past it, stale result pages
       // render as address stubs (BERRY_COMPACT_CHARS, 0 turns folding off).
-      // Images are budgeted at wire weight the same way (BERRY_IMAGE_CHARS,
-      // base64 characters): past the budget a stale image folds to its stub,
-      // so the carried window stays under provider byte caps by law.
+      // Carried media (image and video) are budgeted at wire weight the
+      // same way (BERRY_MEDIA_CHARS, base64 characters): past the budget a
+      // stale one folds to its stub, so the carried window stays under
+      // provider byte caps by law.
       limits: {
         contextWindow: inputWindow,
         outputWindow: modelEntry.maxOutput,
         zipper: Math.min(inputWindow, modelEntry.maxOutput),
         ...(this.environment.integer("BERRY_COMPACT_CHARS", 131_072) > 0 ? { fold: this.environment.integer("BERRY_COMPACT_CHARS", 131_072) } : {}),
-        ...(this.environment.integer("BERRY_IMAGE_CHARS", 8_000_000) > 0 ? { imageFold: this.environment.integer("BERRY_IMAGE_CHARS", 8_000_000) } : {}),
+        ...(this.environment.integer("BERRY_MEDIA_CHARS", 8_000_000) > 0 ? { mediaFold: this.environment.integer("BERRY_MEDIA_CHARS", 8_000_000) } : {}),
       },
     })
     if (root.read() === undefined) {

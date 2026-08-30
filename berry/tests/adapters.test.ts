@@ -145,6 +145,23 @@ test("ChatModel marks the router dialect's cache breakpoints on system and last 
   assert.deepEqual(sent.messages[3]?.content, [{ type: "text", text: "[#444444444444] ok", cache_control: { type: "ephemeral" } }])
 })
 
+test("the carrier rides each media kind under its stated modality: image as image_url, video as video_url, nothing else", () => {
+  const memory = volatileMemory()
+  const image = Payload.fromBytes(memory, new Uint8Array([1, 2, 3]), "image/png", "world")
+  const video = Payload.fromBytes(memory, new Uint8Array([4, 5, 6]), "video/mp4", "world")
+  const seeing = ChatWire.carrier(["text", "image", "video"], memory)
+  const imagePart = seeing({ type: "payload", descriptor: image.descriptor, mediaType: "image/png", size: 3 }) as { type: string; image_url: { url: string } }
+  assert.equal(imagePart.type, "image_url")
+  assert.match(imagePart.image_url.url, /^data:image\/png;base64,/)
+  const videoPart = seeing({ type: "payload", descriptor: video.descriptor, mediaType: "video/mp4", size: 3 }) as { type: string; video_url: { url: string } }
+  assert.equal(videoPart.type, "video_url")
+  assert.match(videoPart.video_url.url, /^data:video\/mp4;base64,/)
+  // a model that does not read the kind carries nothing — its stated line in the words stands
+  const blind = ChatWire.carrier(["text", "image"], memory)
+  assert.equal(blind({ type: "payload", descriptor: video.descriptor, mediaType: "video/mp4", size: 3 }), undefined)
+  assert.equal(seeing({ type: "payload", descriptor: video.descriptor, mediaType: "application/pdf", size: 3 }), undefined)
+})
+
 test("the retry delay doubles per attempt from the base and never passes the cap", () => {
   assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((attempt) => retryDelay(1_000, attempt)), [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000])
   assert.equal(retryDelay(50_000, 1), RETRY_DELAY_CAP_MS)

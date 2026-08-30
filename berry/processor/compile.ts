@@ -54,12 +54,12 @@ export type CompilerLimits = Readonly<{
    * counted from the newest result backwards. Result pages past the budget
    * render as address stubs; absent means no folding. */
   fold?: number
-  /** CompactPolicy over pixels: the standing budget of carried image bytes
-   * at wire weight (base64 characters), counted from the newest image
-   * backwards. Images past the budget render as address stubs in their
-   * owning message; the newest image always rides whole; absent means no
-   * folding. */
-  imageFold?: number
+  /** CompactPolicy over pixels: the standing budget of carried media bytes
+   * (image and video alike) at wire weight (base64 characters), counted
+   * from the newest backwards. Media past the budget render as address
+   * stubs in their owning message; the newest always rides whole; absent
+   * means no folding. */
+  mediaFold?: number
 }>
 
 const STORE_PART: Json = {
@@ -216,7 +216,7 @@ export class ContextCompiler {
     if (!Number.isSafeInteger(this.#limits.contextWindow) || this.#limits.contextWindow <= 0) throw new Error("contextWindow must be a positive integer")
     if (!Number.isSafeInteger(this.#limits.zipper) || this.#limits.zipper <= 0) throw new Error("zipper must be a positive integer")
     if (this.#limits.fold !== undefined && (!Number.isSafeInteger(this.#limits.fold) || this.#limits.fold <= 0)) throw new Error("fold must be a positive integer")
-    if (this.#limits.imageFold !== undefined && (!Number.isSafeInteger(this.#limits.imageFold) || this.#limits.imageFold <= 0)) throw new Error("imageFold must be a positive integer")
+    if (this.#limits.mediaFold !== undefined && (!Number.isSafeInteger(this.#limits.mediaFold) || this.#limits.mediaFold <= 0)) throw new Error("mediaFold must be a positive integer")
   }
 
   compile(registers: Registers): Context {
@@ -329,7 +329,7 @@ export class ContextCompiler {
    * message stays whole regardless of size. */
   #fold(messages: Message[], addresses: Resolver): void {
     this.#foldPages(messages, addresses)
-    this.#foldImages(messages, addresses)
+    this.#foldMedia(messages, addresses)
   }
 
   #foldPages(messages: Message[], addresses: Resolver): void {
@@ -354,14 +354,14 @@ export class ContextCompiler {
     }
   }
 
-  /** The same cache law over pixels: an image payload is budgeted at its
-   * wire weight (base64 characters), newest backwards. Past the budget the
-   * payload part is dropped and its stub is spoken inside the message's own
-   * carried text, so the projection states what left the view; a fresh `load`
-   * returns any folded image whole. The newest image always
-   * rides. */
-  #foldImages(messages: Message[], addresses: Resolver): void {
-    const budget = this.#limits.imageFold
+  /** The same cache law over pixels: a carried media payload (image or
+   * video) is budgeted at its wire weight (base64 characters), newest
+   * backwards. Past the budget the payload part is dropped and its stub is
+   * spoken inside the message's own carried text, so the projection states
+   * what left the view; a fresh `load` returns any folded media whole. The
+   * newest always rides. */
+  #foldMedia(messages: Message[], addresses: Resolver): void {
+    const budget = this.#limits.mediaFold
     if (budget === undefined) return
     let spent = 0
     let newest = true
@@ -370,13 +370,13 @@ export class ContextCompiler {
       if (message === undefined) continue
       const stubs: string[] = []
       const blocks = message.blocks.filter((block) => {
-        if (block.type !== "payload" || !block.mediaType.startsWith("image/")) return true
+        if (block.type !== "payload" || !(block.mediaType.startsWith("image/") || block.mediaType.startsWith("video/"))) return true
         spent += Math.ceil((block.size * 4) / 3)
         if (newest || spent <= budget) {
           newest = false
           return true
         }
-        stubs.push(`[image folded from view · ${block.mediaType} · ${block.size} bytes · load ${addresses.addressOf(block.descriptor)} to view it again]`)
+        stubs.push(`[${block.mediaType.split("/")[0]} folded from view · ${block.mediaType} · ${block.size} bytes · load ${addresses.addressOf(block.descriptor)} to view it again]`)
         return false
       })
       if (stubs.length === 0) continue
@@ -555,8 +555,14 @@ export class ContextCompiler {
       }
       if (block.body.kind === "bytes") {
         const target = addresses.addressOf(part.block)
-        const unread = block.body.mediaType.startsWith("text/") || block.body.mediaType === "application/json" ? "; body unread — load this address with offset to read it" : ""
-        return `payload ${target} (${block.body.mediaType}, ${block.body.size} bytes${unread})`
+        // every payload stub states its road: text is read in place with
+        // load; any other kind becomes a workspace file through write_file
+        // — an attachment once read as "not delivered" for want of these
+        // words, and the model taught the operator a re-upload ritual.
+        const road = block.body.mediaType.startsWith("text/") || block.body.mediaType === "application/json"
+          ? "; body unread — load this address with offset to read it"
+          : `; write_file {"path", "from": this address} places it into the workspace`
+        return `payload ${target} (${block.body.mediaType}, ${block.body.size} bytes${road})`
       }
       const value = this.#contentText(block.content, block, addresses)
       return `[${addresses.addressOf(part.block)}]${value === "" ? "" : ` ${value}`}`
