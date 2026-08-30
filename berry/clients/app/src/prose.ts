@@ -1,6 +1,6 @@
 import hljs from "highlight.js/lib/common"
 
-import { buildMarkdown } from "./markdown.ts"
+import { buildMarkdown, escapeHtml } from "./markdown.ts"
 import { MONO_STACK, varTokens } from "./palette.ts"
 import { languageOf } from "./reading.ts"
 
@@ -42,7 +42,7 @@ export const highlightCode = (source: string, name: string): string => {
       // fall through to escaped monochrome
     }
   }
-  return source.replace(/[&<>]/g, (char) => `&#${char.charCodeAt(0)};`)
+  return escapeHtml(source)
 }
 
 const color = varTokens()

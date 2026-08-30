@@ -67,7 +67,9 @@ export const weaveFlow = (pieces: readonly AddressPiece[]): Readonly<{ text: str
   return { text, links }
 }
 
-const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+/** The one HTML escape: characters that could script the glass die,
+ * in text and attribute positions alike. */
+export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
 
 /** Replace every sentinel with the one anchor face of its address. */
 export const wovenHtml = (rendered: string, links: readonly FlowLink[]): string =>

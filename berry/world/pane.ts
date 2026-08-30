@@ -44,6 +44,9 @@ export const PANE_REPLACED = 4408
 export const PANE_HOST_DEPARTED = 4410
 export const PANE_ENDED = 4499
 
+/** The one teaching a dead pane closes every wire with. */
+const ENDED_REASON = "the pane ended with its process"
+
 const RENDEZVOUS_MS = 15_000
 const RENDEZVOUS_BUFFER_BYTES = 4 * 1024 * 1024
 
@@ -67,7 +70,7 @@ export class PaneSession {
    * host yet, so the barrier holds it and the new host flushes it. */
   attachHost(sink: PaneSink): (() => void) | undefined {
     if (this.#closed) {
-      sink.close(PANE_ENDED, "the pane ended with its process")
+      sink.close(PANE_ENDED, ENDED_REASON)
       return undefined
     }
     if (this.#host !== undefined) {
@@ -91,7 +94,7 @@ export class PaneSession {
    * pane, and a correct driver must not lose to normal client startup. */
   attachDriver(sink: PaneSink): (() => void) | undefined {
     if (this.#closed) {
-      sink.close(PANE_ENDED, "the pane ended with its process")
+      sink.close(PANE_ENDED, ENDED_REASON)
       return undefined
     }
     this.#driver?.close(PANE_REPLACED, "pane driver replaced")
@@ -155,9 +158,9 @@ export class PaneSession {
   end(): void {
     if (this.#closed) return
     this.#closed = true
-    this.#host?.close(PANE_ENDED, "the pane ended with its process")
+    this.#host?.close(PANE_ENDED, ENDED_REASON)
     this.#host = undefined
-    this.#severDriver(PANE_ENDED, "the pane ended with its process")
+    this.#severDriver(PANE_ENDED, ENDED_REASON)
   }
 
   #flushPending(): void {

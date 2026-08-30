@@ -506,8 +506,8 @@ export class Architecture {
   if (!resolverText.includes("argumentReferences(value: Json)") || !dispatcherText.includes("decoded.addresses.argumentReferences(call.args)") || !dispatcherText.includes("transported(address)")) {
     violations.push("processor: explicit argument addresses must resolve — and receipts project to their transported value — before outside dispatch (§7, §10)")
   }
-  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 6) {
-    violations.push("world/files.ts: read_file, edit_file, read_directory, write_directory and both write_file forms must bind each returned path to its typed value (§7, §10, §13)")
+  if ((fileWorldText.match(/bindings: \[path\]/g) ?? []).length !== 5) {
+    violations.push("world/files.ts: read_file, edit_file, read_directory, write_directory and write_file (both forms share its one return) must bind each returned path to its typed value (§7, §10, §13)")
   }
   if (!fileWorldText.includes('name: "read_file"') || !fileWorldText.includes('name: "write_file"') || !fileWorldText.includes('name: "edit_file"') || !fileWorldText.includes('name: "read_directory"') || !fileWorldText.includes('name: "write_directory"') || /name: "pin_(?:file|tree)"|name: "write_tree"/.test(fileWorldText)) {
     violations.push("world/files.ts: the filesystem ACI is exactly read_file, write_file, edit_file, read_directory and write_directory (§10)")

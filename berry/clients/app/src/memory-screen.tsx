@@ -3,7 +3,7 @@ import { createElement, useCallback, useEffect, useState } from "react"
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native"
 import type { LineageRow, WireBlock, WirePart } from "../../../server/wire.ts"
 import { AddressLink, Pieces } from "./address-link.tsx"
-import { piecesOf, spell } from "./address.ts"
+import { labelOf, piecesOf, spell } from "./address.ts"
 import { FaultError } from "./api.ts"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { DocumentView } from "./document-view.tsx"
@@ -181,7 +181,7 @@ export const MemoryScreen = ({ machine, address, onOpen }: { machine: MachineHan
     setFault(resolved?.fault ?? "address_invalid")
   }
   const content = block === undefined ? [] : MemorySelection.content(block)
-  const nameOf = (held: string): string => machine.page?.names[held] ?? spell(held)
+  const nameOf = (held: string): string => labelOf(machine.page?.names, held)
   const structure = block === undefined ? undefined : structureOf(block)
 
   // the cut: rows at and past base stand OUTSIDE the window (the

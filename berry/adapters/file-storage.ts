@@ -81,10 +81,14 @@ export class FileRoot implements HeadPort {
    * inside content-addressed memory (§11). Exclusive creation makes two
    * concurrent openers observe the same atom. */
   #identity(mint: () => string): string {
+    // one law over both sources — the minted value and the standing file
+    const oneLine = (value: string): string => {
+      if (value === "" || /[\r\n]/.test(value)) throw new Error("installation identity must be one non-empty line")
+      return value
+    }
     const path = join(this.#directory, "identity")
     if (!existsSync(path)) {
-      const value = mint()
-      if (value === "" || /[\r\n]/.test(value)) throw new Error("installation identity must be one non-empty line")
+      const value = oneLine(mint())
       const staging = stagingPath(this.#directory)
       writeFileSync(staging, `${value}\n`, { flush: true })
       try {
@@ -96,8 +100,6 @@ export class FileRoot implements HeadPort {
         unlinkSync(staging)
       }
     }
-    const value = readFileSync(path, "utf8").trim()
-    if (value === "" || /[\r\n]/.test(value)) throw new Error("installation identity must be one non-empty line")
-    return value
+    return oneLine(readFileSync(path, "utf8").trim())
   }
 }

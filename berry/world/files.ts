@@ -267,8 +267,9 @@ class ReadFile extends FileTool {
       binding,
       ...presentationRoad(loaded),
     ]
-    if (!Payload.textual(loaded.mediaType) || loaded.size > READ_FILE_BYTES) {
-      return result(Payload.textual(loaded.mediaType)
+    const textual = Payload.textual(loaded.mediaType)
+    if (!textual || loaded.size > READ_FILE_BYTES) {
+      return result(textual
         ? { preview: false, reason: `text preview is bounded to ${READ_FILE_BYTES} bytes; load the returned value by offset` }
         : {})
     }
@@ -277,7 +278,6 @@ class ReadFile extends FileTool {
     const decoder = new TextDecoder("utf-8", { fatal: true })
     let pending = ""
     let total = 0
-    let bytes = 0
     let budget = 64 * 1024
     const line = (text: string): void => {
       total += 1
@@ -290,7 +290,6 @@ class ReadFile extends FileTool {
     }
     try {
       for (const chunk of loaded.chunks()) {
-        bytes += chunk.length
         if (chunk.includes(0)) throw new Error("file contains NUL bytes")
         pending += decoder.decode(chunk, { stream: true })
         let at = pending.indexOf("\n")
@@ -307,7 +306,6 @@ class ReadFile extends FileTool {
         reason: `declared text is not valid UTF-8 (${error instanceof Error ? error.message : "decode failed"})`,
       })
     }
-    if (bytes !== loaded.size) throw new Error(`read file has the wrong size: expected ${loaded.size} bytes, read ${bytes}`)
     if (pending !== "") line(pending)
     if (total > 0 && (offset as number) > total) throw new Error(`read_file.offset ${(offset as number)} is past the end of ${path} (${total} lines)`)
     const next = (offset as number) - 1 + selected.length < total ? (offset as number) + selected.length : null
@@ -524,15 +522,14 @@ class WriteFile extends FileTool {
     const path = this.path(fields)
     const text = fields["text"]
     if ((text === undefined) === (fields["from"] === undefined)) throw new Error("write_file takes exactly one of text and from")
+    let root: Address
     if (text !== undefined) {
       if (typeof text !== "string") throw new Error("write_file.text must be a string")
       const bytes = new TextEncoder().encode(text)
-      const node: FileNode = { kind: "file", mediaType: mediaTypeOf(path), size: bytes.length, chunks: () => [bytes] }
-      const root = this.graph.read(node, "world")
-      this.files.write(path, this.graph.write(root))
-      return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node)]
+      root = this.graph.read({ kind: "file", mediaType: mediaTypeOf(path), size: bytes.length, chunks: () => [bytes] }, "world")
+    } else {
+      root = this.address(fields, invocation)
     }
-    const root = this.address(fields, invocation)
     const node = this.graph.write(root)
     if (node.kind !== "file") throw new Error("write_file.from must name one Payload")
     this.files.write(path, node)

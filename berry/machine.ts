@@ -226,9 +226,12 @@ export class Machine {
     if (value?.kind !== "json" || typeof value.value !== "object" || value.value === null || Array.isArray(value.value)) throw new Error("root system has no configuration")
     const configured = value.value as Readonly<Record<string, Json>>
     const codec = new CanonicalCodec()
-    const role = (name: "system" | "namespace" | "tools"): Address => {
+    // One law for every root field: it names an address recorded as a
+    // typed edge of the declaration.
+    const role = (name: "system" | "namespace" | "tools" | "capabilities" | "argument"): Address => {
       const held = configured[name]
-      if (typeof held !== "string") throw new Error(`root has no ${name} address`)
+      if (held === undefined) throw new Error(`root has no ${name} address`)
+      if (typeof held !== "string") throw new Error(`root ${name} is not an address`)
       let address: Address
       try {
         address = Address.parse(held)
@@ -238,6 +241,7 @@ export class Machine {
       if (!block?.parents.some((parent) => parent.equals(address))) throw new Error(`root ${name} is not a typed edge`)
       return address
     }
+    const optional = (name: "capabilities" | "argument"): Address | undefined => configured[name] === undefined ? undefined : role(name)
     const systemAddress = role("system")
     const namespaceAddress = role("namespace")
     const toolAddress = role("tools")
@@ -245,32 +249,14 @@ export class Machine {
     // assembly cannot silently inhabit the record. A stored past without
     // the role restores under any assembly — the check reads only what
     // the record states.
-    const capabilityValue = configured["capabilities"]
-    if (capabilityValue !== undefined) {
-      if (typeof capabilityValue !== "string") throw new Error("root capabilities are not an address")
-      let capabilityAddress: Address
-      try {
-        capabilityAddress = Address.parse(capabilityValue)
-      } catch {
-        throw new Error("root capabilities are not an address")
-      }
-      if (!block?.parents.some((parent) => parent.equals(capabilityAddress))) throw new Error("root capabilities are not a typed edge")
+    const capabilityAddress = optional("capabilities")
+    if (capabilityAddress !== undefined) {
       const held = this.memory.get(capabilityAddress)?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value["capabilities"] !== undefined)
       if (held?.kind !== "json" || !CanonicalCodec.isRecord(held.value)) throw new Error("root capabilities are malformed")
       if (codec.stringify(held.value["capabilities"] ?? null) !== codec.stringify(this.#capabilities ?? null)) throw new Error("assembled capabilities differ from the root system")
     }
-    const argumentValue = configured["argument"]
-    if (argumentValue !== undefined) {
-      if (typeof argumentValue !== "string") throw new Error("root argument is not an address")
-      let argumentAddress: Address
-      try {
-        argumentAddress = Address.parse(argumentValue)
-      } catch {
-        throw new Error("root argument is not an address")
-      }
-      if (!block?.parents.some((parent) => parent.equals(argumentAddress))) throw new Error("root argument is not a typed edge")
-      if (this.memory.get(argumentAddress)?.body.kind !== "data") throw new Error("root argument does not name data")
-    }
+    const argumentAddress = optional("argument")
+    if (argumentAddress !== undefined && this.memory.get(argumentAddress)?.body.kind !== "data") throw new Error("root argument does not name data")
     if (!this.#textual(systemAddress)) throw new Error("root system does not name a textual value")
     if (expectedNamespace !== undefined && !namespaceAddress.equals(expectedNamespace)) throw new Error(`root system requires namespace ${namespaceAddress}, not ${expectedNamespace}`)
     const namespaceBlock = this.memory.get(namespaceAddress)

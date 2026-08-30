@@ -289,11 +289,6 @@ export class World {
     return bundle.import(this.memory)
   }
 
-  closure(root: Address): readonly Block[] {
-    return new Graph(this.memory).closure([root]).entries
-      .filter((entry): entry is Block => entry instanceof Block)
-  }
-
   lineage(roots: readonly Address[] = [this.registers.head]): readonly Block[] {
     return new Graph(this.memory).closure(roots).entries
       .filter((entry): entry is Block => entry instanceof Block)

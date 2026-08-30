@@ -96,6 +96,26 @@ type CaptureState = {
   settle: (outcome: "event" | "timeout" | "aborted") => void
 }
 
+/** One bounded wait: the promise settles, the wall passes, or the wait is
+ * aborted — the one spelling every process-termination watch races by. */
+const settledWithin = (settled: Promise<unknown>, ms: number, signal?: AbortSignal): Promise<"settled" | "timeout" | "aborted"> => {
+  if (signal?.aborted === true) return Promise.resolve("aborted")
+  return new Promise((resolve) => {
+    let done = false
+    const finish = (value: "settled" | "timeout" | "aborted"): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", abort)
+      resolve(value)
+    }
+    const abort = (): void => finish("aborted")
+    const timer = setTimeout(() => finish("timeout"), ms)
+    signal?.addEventListener("abort", abort, { once: true })
+    void settled.then(() => finish("settled"))
+  })
+}
+
 type SessionState = Readonly<{
   session: ProcessSession
   launch: SessionLaunch
@@ -184,14 +204,8 @@ class ProcessSession {
     this.#deferredTerminal = undefined
   }
 
-  terminalWithin(ms: number): Promise<boolean> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), ms)
-      void this.#terminal.then(() => {
-        clearTimeout(timer)
-        resolve(true)
-      })
-    })
+  async terminalWithin(ms: number): Promise<boolean> {
+    return await settledWithin(this.#terminal, ms) === "settled"
   }
 
   async #finish(delivery: Delivery, terminal: SessionTerminal): Promise<void> {
@@ -203,6 +217,16 @@ class ProcessSession {
     } finally {
       this.#resolveTerminal?.(terminal)
     }
+  }
+}
+
+/** The one reading of maybe-text bytes: strict UTF-8 or nothing — the
+ * classifier every output projection shares (inline text vs payload). */
+export const utf8Text = (bytes: Uint8Array): string | undefined => {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
   }
 }
 
@@ -514,8 +538,8 @@ export class ComputerSessions {
     try {
       await session.write(bytes, options.signal)
       await session.close()
-      const verdict = await this.#wait(session.terminal(), timeout, options.signal)
-      if (verdict !== "terminal") {
+      const verdict = await settledWithin(session.terminal(), timeout, options.signal)
+      if (verdict !== "settled") {
         await session.stop(this.#grace)
         if (verdict === "aborted") throw new DOMException("computer request aborted", "AbortError")
         // The fault teaches at the point of failure: the bound is on
@@ -731,12 +755,7 @@ export class ComputerSessions {
     if (delivery.kind === "exit") return [{ kind: "json", value: { process, sequence, event: "exit", code: delivery.code, signal: delivery.signal } }]
     if (delivery.kind === "lost" || delivery.kind === "suspended" || delivery.kind === "revived") return [{ kind: "json", value: { process, sequence, event: delivery.kind } }]
     if (!("bytes" in delivery)) throw new Error("unknown process delivery")
-    let text: string | undefined
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(delivery.bytes)
-    } catch {
-      text = undefined
-    }
+    let text = utf8Text(delivery.bytes)
     if (text !== undefined && delivery.kind === "stdout") text = this.#scanViews(process, text)
     if (text !== undefined && delivery.bytes.length <= this.#inline) {
       return [
@@ -840,22 +859,4 @@ export class ComputerSessions {
     return out
   }
 
-  #wait(terminal: Promise<SessionTerminal>, timeout: number, signal?: AbortSignal): Promise<"terminal" | "timeout" | "aborted"> {
-    if (signal?.aborted === true) return Promise.resolve("aborted")
-    return new Promise((resolve) => {
-      let settled = false
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const finish = (value: "terminal" | "timeout" | "aborted"): void => {
-        if (settled) return
-        settled = true
-        if (timer !== undefined) clearTimeout(timer)
-        signal?.removeEventListener("abort", abort)
-        resolve(value)
-      }
-      const abort = (): void => finish("aborted")
-      timer = setTimeout(() => finish("timeout"), timeout)
-      signal?.addEventListener("abort", abort, { once: true })
-      void terminal.then(() => finish("terminal"))
-    })
-  }
 }

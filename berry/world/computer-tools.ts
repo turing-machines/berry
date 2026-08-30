@@ -9,19 +9,24 @@ import { FileGraph } from "./files.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
 import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionView, SessionWait } from "./process.ts"
-import { programBytes } from "./process.ts"
+import { programBytes, utf8Text } from "./process.ts"
+
+/** The one spelling of a tool's finite wall: absent, or a positive integer. */
+const positiveTimeout = (tool: string, timeout: Json | undefined): number | undefined => {
+  if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error(`${tool}.timeoutMs must be a positive integer`)
+  return timeout as number | undefined
+}
 
 /** The two awaited-event arguments share one law across spawn, bash and
  * stdin: a known event class, a positive wall, and no wall without a class. */
 const awaitedEvent = (tool: string, fields: Readonly<Record<string, Json>>): Readonly<{ waitFor?: SessionWait; timeoutMs?: number }> => {
   const waitFor = fields["waitFor"]
-  const timeout = fields["timeoutMs"]
+  const timeout = positiveTimeout(tool, fields["timeoutMs"])
   if (waitFor !== undefined && !["event", "stdout", "stderr", "exit"].includes(waitFor as string)) throw new Error(`${tool}.waitFor is invalid`)
-  if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error(`${tool}.timeoutMs must be a positive integer`)
   if (timeout !== undefined && waitFor === undefined) throw new Error(`${tool}.timeoutMs requires waitFor`)
   return {
     ...(waitFor === undefined ? {} : { waitFor: waitFor as SessionWait }),
-    ...(timeout === undefined ? {} : { timeoutMs: timeout as number }),
+    ...(timeout === undefined ? {} : { timeoutMs: timeout }),
   }
 }
 
@@ -144,12 +149,7 @@ class OutputProjection {
 
   #output(name: "stdout" | "stderr", bytes: Uint8Array): ProjectedOutput {
     if (bytes.length === 0) return { size: 0, content: [] }
-    let text: string | undefined
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-    } catch {
-      text = undefined
-    }
+    const text = utf8Text(bytes)
     if (text !== undefined && bytes.length <= this.#inline) return { size: bytes.length, content: [{ kind: "text", text: `${name}\n${text}` }] }
     const descriptor = this.#fileGraph.read({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType: text === undefined ? "application/octet-stream" : "text/plain" }, "process")
     return {
@@ -169,12 +169,8 @@ class OutputProjection {
   }
 
   #files(bytes: Uint8Array, framing: "files" | "tree"): ProjectedOutput {
-    let text: string
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
-    } catch {
-      return this.#output("stdout", bytes)
-    }
+    const text = utf8Text(bytes)
+    if (text === undefined) return this.#output("stdout", bytes)
     const ordinary: string[] = []
     const files = new Map<string, Readonly<{ mediaType: string; bytes: Uint8Array }>>()
     for (const line of text.split("\n")) {
@@ -263,17 +259,16 @@ export class RunTool implements Tool {
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const input = fields["input"]
-    const timeout = fields["timeoutMs"]
+    const timeout = positiveTimeout("run", fields["timeoutMs"])
     const framing = fields["framing"]
     const stdoutMediaType = fields["stdoutMediaType"]
     if (input !== undefined && typeof input !== "string") throw new Error("run.input must be a string")
-    if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("run.timeoutMs must be a positive integer")
     if (framing !== undefined && framing !== "files" && framing !== "tree") throw new Error("run.framing must be files or tree")
     if (stdoutMediaType !== undefined && (typeof stdoutMediaType !== "string" || stdoutMediaType === "")) throw new Error("run.stdoutMediaType must be a non-empty string")
     if (framing !== undefined && stdoutMediaType !== undefined) throw new Error("run.framing and run.stdoutMediaType are exclusive")
     const result = await this.#sessions.run(this.#launches.run(args, invocation), {
       ...(input === undefined ? {} : { input }),
-      ...(timeout === undefined ? {} : { timeoutMs: timeout as number }),
+      ...(timeout === undefined ? {} : { timeoutMs: timeout }),
       ...(signal === undefined ? {} : { signal }),
     })
     return this.#output.content(result, framing as "files" | "tree" | undefined, stdoutMediaType as string | undefined)
@@ -312,9 +307,8 @@ export class BashTool implements Tool {
 
   async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     const fields = toolArguments(this.definition, args)
-    const timeout = fields["timeoutMs"]
+    const timeout = positiveTimeout("bash", fields["timeoutMs"])
     const background = fields["background"]
-    if (timeout !== undefined && (!Number.isSafeInteger(timeout) || (timeout as number) <= 0)) throw new Error("bash.timeoutMs must be a positive integer")
     if (background !== undefined && typeof background !== "boolean") throw new Error("bash.background must be boolean")
     if (fields["waitFor"] !== undefined && background !== true) throw new Error("bash.waitFor requires background true")
     if (fields["notify"] !== undefined && background !== true) throw new Error("bash.notify requires background true")
@@ -327,7 +321,7 @@ export class BashTool implements Tool {
       return this.#spawn.invoke(forwarded, signal, invocation)
     }
     const result = await this.#sessions.run(this.#launches.bash(args, invocation), {
-      ...(timeout === undefined ? {} : { timeoutMs: timeout as number }),
+      ...(timeout === undefined ? {} : { timeoutMs: timeout }),
       ...(signal === undefined ? {} : { signal }),
     })
     return this.#output.content(result)
@@ -404,31 +398,29 @@ export class SpawnTool implements Tool {
           : { ok: true, process, state, launch: this.#sessions.describe(launch), ...(observation?.outcome === "timeout" ? { awaited: waitFor as string, outcome: "timeout" } : {}) },
       }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? [])]
     } catch (error) {
-      this.#pending.delete(key)
-      if (abort !== undefined) signal?.removeEventListener("abort", abort)
+      this.#take(key)
       await this.#sessions.abandon(process)
       throw error
     }
   }
 
   committed(invocation: ToolInvocation): void {
-    const key = invocationKey(invocation)
-    const held = this.#pending.get(key)
-    if (held === undefined) return
-    this.#pending.delete(key)
-    if (held.abort !== undefined) held.signal?.removeEventListener("abort", held.abort)
-    this.#sessions.commit(held.process)
+    const held = this.#take(invocationKey(invocation))
+    if (held !== undefined) this.#sessions.commit(held.process)
   }
 
   abandoned(invocation: ToolInvocation): void {
-    const key = invocationKey(invocation)
-    const held = this.#pending.get(key)
-    if (held === undefined) return
-    this.#pending.delete(key)
-    if (held.abort !== undefined) held.signal?.removeEventListener("abort", held.abort)
-    void this.#sessions.abandon(held.process)
+    const held = this.#take(invocationKey(invocation))
+    if (held !== undefined) void this.#sessions.abandon(held.process)
   }
 
+  #take(key: string): Readonly<{ process: string; signal?: AbortSignal; abort?: () => void }> | undefined {
+    const held = this.#pending.get(key)
+    if (held === undefined) return undefined
+    this.#pending.delete(key)
+    if (held.abort !== undefined) held.signal?.removeEventListener("abort", held.abort)
+    return held
+  }
 }
 
 export class StdinTool implements Tool {

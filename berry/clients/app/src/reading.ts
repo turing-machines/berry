@@ -2,14 +2,10 @@ import { mediaEssence } from "../../../server/wire.ts"
 
 export type Reading = "code" | "markdown" | "text"
 
-const CODE_EXTENSIONS = new Set([
-  "bash", "c", "cc", "cpp", "cs", "css", "diff", "go", "h", "hpp", "html", "ini", "java", "js", "json", "jsx", "kt", "lua", "mjs", "mts", "patch", "php", "pl", "py", "r", "rb", "rs", "scss", "sh", "sql", "svg", "swift", "toml", "ts", "tsx", "xml", "yaml", "yml", "zsh",
-])
-
-/** Extension → highlight.js language name (the legacy's table). The
- * table serves the highlighter a definite answer where the name carries
- * one; an unknown extension still READS — auto-detection downstream —
- * it just is not named here. */
+/** Extension → highlight.js language name (the legacy's table), and the
+ * ONE list of names that read as code: readingOf consults membership,
+ * the highlighter the value. An unknown extension still READS —
+ * auto-detection downstream — it just is not named here. */
 const LANGUAGE_BY_EXTENSION: Readonly<{ [extension: string]: string }> = {
   ts: "typescript",
   tsx: "typescript",
@@ -76,7 +72,7 @@ export const readingOf = (name: string, mediaType: string): Reading | undefined 
   const type = mediaEssence(mediaType)
   const extension = extensionOf(name)
   if (type === "text/markdown" || extension === "md" || extension === "markdown") return "markdown"
-  if (type === "application/json" || type === "application/xml" || type === "text/html" || CODE_EXTENSIONS.has(extension)) return "code"
+  if (type === "application/json" || type === "application/xml" || type === "text/html" || extension in LANGUAGE_BY_EXTENSION) return "code"
   if (type.startsWith("text/")) return "text"
   return undefined
 }

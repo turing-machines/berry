@@ -11,6 +11,10 @@
  */
 export const spell = (address: string): string => `#${address.replace(/^sha256:/, "").slice(0, 12)}`
 
+/** The page's translation table read backwards, or the short hash — the
+ * one label every pane draws an address under (wire.ts `names`). */
+export const labelOf = (names: Readonly<{ [address: string]: string }> | undefined, address: string): string => names?.[address] ?? spell(address)
+
 export type AddressNotation = Readonly<{
   /** where the notation stands in the text, and how long it is */
   index: number

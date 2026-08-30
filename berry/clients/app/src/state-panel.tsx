@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
-import { spell } from "./address.ts"
+import { labelOf, spell } from "./address.ts"
 import { presentedBindings } from "./bindings.ts"
 import { color, font } from "./theme.ts"
 
@@ -34,9 +34,8 @@ export const StatePanel = ({
   const page = machine.page
   const state = page?.state
   const bindings = presentedBindings(state?.bindings ?? {})
-  // addr2line for the eye: the page's names label what the panel draws,
-  // the short hash stands where no name does
-  const nameOf = (address: string): string => page?.names[address] ?? spell(address)
+  // addr2line for the eye: the one label spelling (address.ts)
+  const nameOf = (address: string): string => labelOf(page?.names, address)
   const register = (name: string, address: string | undefined) => address === undefined
     ? null
     : <StateRow name={name} value={nameOf(address)} {...(onOpenMemory === undefined ? {} : { onPress: () => onOpenMemory(address) })} />

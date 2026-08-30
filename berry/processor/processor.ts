@@ -938,14 +938,7 @@ export class Processor {
       throw new ProcessorFault("parse_failure", "a load selection has an unknown argument")
     }
     const from = this.#operand(addresses, selection["address"])
-    const offset = selection["offset"]
-    const limit = selection["limit"]
-    if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
-      throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
-    }
-    if (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) <= 0)) {
-      throw new ProcessorFault("parse_failure", "load limit must be a positive integer")
-    }
+    const { offset, limit } = Processor.#pageBounds(selection["offset"], selection["limit"])
     const preferred: Json = {
       from: offset === undefined && limit === undefined ? [addresses.addressOf(from)] : addresses.addressOf(from),
       ...(offset === undefined ? {} : { offset }),
@@ -953,32 +946,34 @@ export class Processor {
     }
     return {
       from,
-      ...(offset === undefined ? {} : { offset: offset as number }),
-      ...(limit === undefined ? {} : { limit: limit as number }),
+      ...(offset === undefined ? {} : { offset }),
+      ...(limit === undefined ? {} : { limit }),
       warning: `load selection normalized; use ${this.#json.stringify(preferred)}`,
     }
   }
 
-  #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
-    const source = args["from"]
-    const to = args["to"] === "" ? undefined : args["to"]
-    const offset = args["offset"]
-    const limit = args["limit"]
-    if (to !== undefined && (offset !== undefined || limit !== undefined)) throw new ProcessorFault("parse_failure", "load to is exclusive with offset and limit")
+  /** The one spelling of load's page bounds: offset non-negative, limit positive. */
+  static #pageBounds(offset: Json | undefined, limit: Json | undefined): Readonly<{ offset?: number; limit?: number }> {
     if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
       throw new ProcessorFault("parse_failure", "load offset must be a non-negative integer")
     }
     if (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) <= 0)) {
       throw new ProcessorFault("parse_failure", "load limit must be a positive integer")
     }
-    const topOffset = offset as number | undefined
-    const topLimit = limit as number | undefined
+    return { ...(offset === undefined ? {} : { offset: offset as number }), ...(limit === undefined ? {} : { limit: limit as number }) }
+  }
+
+  #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
+    const source = args["from"]
+    const to = args["to"] === "" ? undefined : args["to"]
+    if (to !== undefined && (args["offset"] !== undefined || args["limit"] !== undefined)) throw new ProcessorFault("parse_failure", "load to is exclusive with offset and limit")
+    const { offset: topOffset, limit: topLimit } = Processor.#pageBounds(args["offset"], args["limit"])
     if (Array.isArray(source)) {
       if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
       const points: Array<Readonly<{ from: Address; offset?: number; limit?: number; warning?: string }>> = []
       for (const held of source) {
         const parsed = this.#readPoint(held, addresses)
-        if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || offset !== undefined || limit !== undefined)) {
+        if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || topOffset !== undefined || topLimit !== undefined)) {
           throw new ProcessorFault("parse_failure", "a structured load selection cannot be combined with top-level to, offset, or limit")
         }
         const selectedLimit = parsed.limit ?? topLimit
@@ -1000,10 +995,10 @@ export class Processor {
       return points.map((point): ReadSelection => ({ ...point, to: point.from }))
     }
     const parsed = this.#readPoint(source, addresses)
-    if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || offset !== undefined || limit !== undefined)) {
+    if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || topOffset !== undefined || topLimit !== undefined)) {
       throw new ProcessorFault("parse_failure", "a structured load selection cannot be combined with top-level to, offset, or limit")
     }
-    if (to === undefined && offset === undefined && limit === undefined && parsed.offset === undefined && parsed.limit === undefined && parsed.warning === undefined) {
+    if (to === undefined && topOffset === undefined && topLimit === undefined && parsed.offset === undefined && parsed.limit === undefined && parsed.warning === undefined) {
       throw new ProcessorFault("parse_failure", "point load must record from as a vector")
     }
     const selectedLimit = parsed.limit ?? topLimit
