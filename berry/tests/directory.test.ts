@@ -266,3 +266,27 @@ test("program sources carry textual media types, never opaque bytes", () => {
   assert.equal(mediaTypeOf("dash/server.py"), "text/x-python")
   assert.equal(mediaTypeOf("run.sh"), "text/x-shellscript")
 })
+
+test("a presentable value's ack names the presentation road; plain files stay quiet", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-present-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  const graph = new FileGraph(volatileMemory())
+  const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+  const writeFile = tools.find((held) => held.definition.name === "write_file")
+  const readDirectory = tools.find((held) => held.definition.name === "read_directory")
+  assert.ok(writeFile !== undefined && readDirectory !== undefined)
+
+  const spoken = (content: Content): string => content.filter((part) => part.kind === "text").map((part) => (part.kind === "text" ? part.text : "")).join("\n")
+  const page = await writeFile.invoke({ path: "site/index.html", text: "<!doctype html><h1>hi</h1>" })
+  assert.match(spoken(page), /presents: speak/)
+  assert.match(spoken(page), /no local HTTP server/)
+  const plain = await writeFile.invoke({ path: "site/data.txt", text: "plain words" })
+  assert.doesNotMatch(spoken(plain), /presents:/)
+  // the tree with index.html presents as a site; a plain tree stays quiet
+  const site = await readDirectory.invoke({ path: "site" })
+  assert.match(spoken(site), /index\.html and its relative assets/)
+  mkdirSync(join(workspace, "bare"))
+  writeFileSync(join(workspace, "bare", "notes.txt"), "quiet")
+  const bare = await readDirectory.invoke({ path: "bare" })
+  assert.doesNotMatch(spoken(bare), /presents:/)
+})

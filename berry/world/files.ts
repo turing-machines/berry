@@ -217,6 +217,21 @@ abstract class FileTool implements Tool {
   }
 }
 
+/** THE PRESENTATION ROAD, named at the moment it matters: a page the
+ * operator should SEE presents through the machine's own door — the
+ * model declares the value's address under a surface in its chat words
+ * and the eye lifts it (ui.md teaches the grammar). A model without
+ * these words once built a local HTTP server, hunted a headless Chrome
+ * and installed playwright to show one written page. */
+const presentationRoad = (node: FileNode): Content => {
+  const presents = node.kind === "file"
+    ? node.mediaType === "text/html"
+    : node.entries.some((entry) => entry.label === "index.html")
+  if (!presents) return []
+  const face = node.kind === "tree" ? "index.html and its relative assets" : "the page live in a sandbox"
+  return [{ kind: "text", text: `presents: speak \`\`\`ui {"surface":{"name":"<name>","from":"<this result's # address>"}}\`\`\` in your chat words — the operator's eye lifts it and the machine's own door serves ${face}; record content needs no local HTTP server, and every rewrite mints a NEW address to re-declare under the same name.` }]
+}
+
 class ReadFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_file",
@@ -250,6 +265,7 @@ class ReadFile extends FileTool {
       ...(preview === undefined ? [] : [{ kind: "text" as const, text: preview }]),
       { kind: "json", value: { ok: true, path, mediaType: loaded.mediaType, size: loaded.size, ...state, bindings: [path] } },
       binding,
+      ...presentationRoad(loaded),
     ]
     if (!Payload.textual(loaded.mediaType) || loaded.size > READ_FILE_BYTES) {
       return result(Payload.textual(loaded.mediaType)
@@ -390,6 +406,7 @@ class EditFile extends FileTool {
       { kind: "text", text: this.#snippet(text, reports.map((report) => report.line)) },
       { kind: "json", value: { ok: true, path, mediaType: result.mediaType, size: result.size, edits: reports, noop: text === original, bindings: [path] } },
       { kind: "block", block: root },
+      ...presentationRoad(result),
     ]
   }
 
@@ -482,7 +499,7 @@ class ReadDirectory extends FileTool {
     const node = this.files.read(path)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
     const root = this.graph.read(node, "world")
-    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }]
+    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node)]
   }
 }
 
@@ -513,13 +530,13 @@ class WriteFile extends FileTool {
       const node: FileNode = { kind: "file", mediaType: mediaTypeOf(path), size: bytes.length, chunks: () => [bytes] }
       const root = this.graph.read(node, "world")
       this.files.write(path, this.graph.write(root))
-      return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
+      return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node)]
     }
     const root = this.address(fields, invocation)
     const node = this.graph.write(root)
     if (node.kind !== "file") throw new Error("write_file.from must name one Payload")
     this.files.write(path, node)
-    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
+    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node)]
   }
 }
 
@@ -545,7 +562,7 @@ class WriteDirectory extends FileTool {
     const node = this.graph.write(root)
     if (node.kind !== "tree") throw new Error("write_directory.from must name one Tree")
     this.files.write(path, node)
-    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }]
+    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node)]
   }
 }
 
