@@ -508,36 +508,41 @@ export class ComputerSessions {
     }
   }
 
+  /** Power-on restores the record's live set: a session with a recorded
+   * launch and no recorded death was alive when the record last spoke,
+   * so it launches again — how the last power ended (a graceful sleep,
+   * a hard crash) is the host's biography, never the session's death.
+   * Death has exactly its recorded spellings: an exit or lost event on
+   * the event road or consumed into a spawn/stdin receipt, or a stop's
+   * committed terminal. Names never reuse, so death needs no order. */
   restore(blocks: readonly Block[]): void {
     const launches = new Map<string, SessionLaunch>()
-    const terminal = new Map<string, string>()
+    const dead = new Set<string>()
     const sequences = new Map<string, number>()
     for (const block of blocks) {
-      if (block.body.kind === "result") {
-        const part = block.content.find((held) => held.kind === "json")
-        const value = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value : undefined
-        const process = value?.["process"]
-        if (value?.["ok"] === true && typeof process === "string") {
+      const result = block.body.kind === "result"
+      if (!result && !(block.body.kind === "input" && block.provenance === "process")) continue
+      for (const part of block.content) {
+        if (part.kind !== "json" || !CanonicalCodec.isRecord(part.value)) continue
+        const value = part.value
+        const process = value["process"]
+        if (typeof process !== "string") continue
+        if (result && value["ok"] === true) {
           const launch = this.#restoreLaunch(value["launch"], block)
           if (launch !== undefined) {
             launches.set(process, launch)
             this.#known.add(process)
           }
         }
-      }
-      if (block.body.kind === "input" && block.provenance === "process") {
-        const part = block.content.find((held) => held.kind === "json")
-        const value = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value : undefined
-        if (typeof value?.["process"] === "string" && typeof value["event"] === "string") {
-          terminal.set(value["process"], value["event"])
-          if (Number.isSafeInteger(value["sequence"]) && (value["sequence"] as number) >= 0) {
-            sequences.set(value["process"], Math.max(sequences.get(value["process"]) ?? 0, (value["sequence"] as number) + 1))
-          }
+        const spoken = value["event"] ?? value["terminal"]
+        if (spoken === "exit" || spoken === "lost" || spoken === "gone") dead.add(process)
+        if (Number.isSafeInteger(value["sequence"]) && (value["sequence"] as number) >= 0) {
+          sequences.set(process, Math.max(sequences.get(process) ?? 0, (value["sequence"] as number) + 1))
         }
       }
     }
     for (const [process, launch] of launches) {
-      if (terminal.get(process) !== "suspended") continue
+      if (dead.has(process)) continue
       void this.open(process, launch, true, sequences.get(process) ?? 0).catch(() => undefined)
     }
   }
