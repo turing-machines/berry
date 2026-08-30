@@ -185,12 +185,16 @@ export const executableType = (mediaType: string): boolean => {
   return bare === "text/html" || bare === "application/xhtml+xml" || bare === "image/svg+xml"
 }
 
-/** A LIVE PROCESS VIEW: a running program published its own interface
- * (one stdout {"view": ...} declaration) and the registry projects it —
- * process authority, never memory. The eye frames the program's OWN
- * site; direct input there goes straight to the program and BYPASSES
- * the record by design. A dead process's view is already gone. */
-export type ViewRow = Readonly<{ process: string; url: string; title: string; raise: boolean }>
+/** A LIVE PROCESS VIEW: process authority projected, never memory, and
+ * a dead process's view is already gone. Two faces, told apart by
+ * `kind`: a `url` face is a program's own site (one stdout {"view":...}
+ * declaration) the eye frames; a `pane` face is a real browser guest
+ * the desktop shell renders natively, provisioned at the spawn and
+ * driven through the machine's opaque byte relay (`/attach`). Direct
+ * input on either face goes straight to the application and BYPASSES
+ * the record by design. */
+export type ViewRow = Readonly<{ process: string; title: string; raise: boolean }> &
+  (Readonly<{ kind: "url"; url: string }> | Readonly<{ kind: "pane" }>)
 
 /** The live-view frame's grants: the page is the program's own site on
  * its own loopback origin — same-origin to itself, which is how its

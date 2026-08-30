@@ -17,6 +17,7 @@ import { color, THEME_CSS } from "./src/theme.ts"
 import { draftStore } from "./src/composer.tsx"
 import { documentOf, useKeydown } from "./src/dom.ts"
 import { foldSurfaces, surfaceKey } from "./src/feed.ts"
+import { shellOf } from "./src/shell.ts"
 import { DEFAULT_UI_STATE, activateTab, closeTab, foldDock, loadUiState, openTab, rebindMachine, saveUiState, stepTab, unfoldDock, withActiveTab, type PaneJson, type UiState } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
@@ -44,12 +45,6 @@ const SHELL_CHROME_CSS = [
 ].join("\n")
 
 const DEFAULT_URL = "http://localhost:8787" // native clients edit this to the server's LAN address
-
-type BerryShellApi = Readonly<{ shell: string; theme?: (appearance: Readonly<{ scheme: "light" | "dark"; background: string; ink: string }>) => void }>
-const shellOf = (): BerryShellApi | undefined => {
-  const held = (globalThis as { berryShell?: BerryShellApi }).berryShell
-  return held !== undefined && held.shell === "berry-desktop" ? held : undefined
-}
 
 export default function App() {
   const [ui, setUi] = useState<UiState>(loadUiState)
@@ -136,8 +131,9 @@ export default function App() {
       ...surfaces.map((held) => [surfaceKey(held.context, held.name), `${held.output}#${held.slot}`] as const),
       // a live view raises once per published address — `raise` is a
       // request, not a command: the eye never fights a user who closed
-      // the tab until the process republishes a different address
-      ...machine.page.views.map((held) => [`view ${held.process}`, held.url] as const),
+      // the tab until the process republishes a different address (a
+      // pane view has no address to republish: one raise at the spawn)
+      ...machine.page.views.map((held) => [`view ${held.process}`, held.kind === "url" ? held.url : "pane"] as const),
     ])
     const prior = raised.current
     raised.current = { line, seen: now }
@@ -149,7 +145,7 @@ export default function App() {
       setUi((state) => openTab(state, { kind: "surface", context: held.context, name: held.name }))
     }
     for (const held of machine.page.views) {
-      if (!held.raise || prior.seen.get(`view ${held.process}`) === held.url) continue
+      if (!held.raise || prior.seen.get(`view ${held.process}`) === (held.kind === "url" ? held.url : "pane")) continue
       setUi((state) => openTab(state, { kind: "view", process: held.process, title: held.title }))
     }
   }, [surfaces, machine.page])

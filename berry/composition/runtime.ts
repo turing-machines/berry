@@ -84,6 +84,9 @@ export class Composition {
     const sessions = new ComputerSessions({
       memory,
       inlineBytes,
+      // The pane drive wire absolutizes against the machine's own
+      // loopback door — the same configured port the server binds.
+      door: `http://127.0.0.1:${this.environment.integer("BERRY_PORT", 8787)}`,
       computer: new HostComputer({
         root: workspace,
         temporary: join(workspace, ".tmp"),

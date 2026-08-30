@@ -550,7 +550,7 @@ test("a stdout line that IS a view declaration publishes to the live registry: t
   // a loopback declaration publishes; the address lives in the registry alone
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('serving\n{"view":{"url":"http://127.0.0.1:7311/","title":"terminal"}}\n') })
   await until(() => sessions.views().length === 1)
-  assert.deepEqual(sessions.views(), [{ process, url: "http://127.0.0.1:7311/", title: "terminal", raise: true }])
+  assert.deepEqual(sessions.views(), [{ kind: "url", process, url: "http://127.0.0.1:7311/", title: "terminal", raise: true }])
   assert.match(spoken(), /live view published: "terminal"/)
   assert.doesNotMatch(spoken(), /7311/)
 

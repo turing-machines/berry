@@ -13,4 +13,8 @@ contextBridge.exposeInMainWorld("berryShell", {
   theme: (appearance) => {
     void ipcRenderer.invoke("chrome:theme", appearance)
   },
+  // Bind the machine's pane HOST wire to a <webview> guest by its
+  // webContents id — the shell attaches the guest's debugger and
+  // bridges the driving protocol; the page never touches either.
+  paneHost: (guestId, wireUrl) => ipcRenderer.invoke("pane:host", guestId, wireUrl),
 })

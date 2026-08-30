@@ -6,6 +6,7 @@ import type { AttachmentEntry } from "./attachments.tsx"
 import { ChatPane } from "./chat-pane.tsx"
 import { foldSurfaces, viewEventsOf } from "./feed.ts"
 import { PageFrame } from "./page-frame.tsx"
+import { PaneGuest } from "./pane-guest.tsx"
 import { ViewFrame } from "./view-frame.tsx"
 import { SightPanel } from "./sight-panel.tsx"
 import { StatePanel } from "./state-panel.tsx"
@@ -92,6 +93,16 @@ export const AuxDock = ({
   // from the live registry's page row on every render, so a dead
   // process's historical address never returns.
   const liveView = content.kind === "view" ? machine.page?.views.find((held) => held.process === content.process) : undefined
+  // THE PERSISTENT SLOTS (the legacy's webview canon): every live pane
+  // view whose TAB stands holds a slot — the browser guest must never
+  // remount on a tab SWITCH (a switch once killed it mid-song), while
+  // CLOSING the tab extinguishes it like a real browser tab. The active
+  // slot fills the content area; the others stand zero-sized, content
+  // and audio intact.
+  const slots = useMemo(
+    () => (machine.page === undefined ? [] : machine.page.views.filter((held) => held.kind === "pane" && tabs.some((tab) => tab.kind === "view" && tab.process === held.process))),
+    [machine.page, tabs],
+  )
   const entry = content.kind === "media" ? entries[content.index] : undefined
   if (content.kind === "media" && entry === undefined) return null
   return (
@@ -142,9 +153,12 @@ export const AuxDock = ({
           </View>
         )
       })()}
+      <View style={styles.content}>
       {content.kind === "view" ? (
         liveView !== undefined ? (
-          <ViewFrame url={liveView.url} title={content.title} />
+          liveView.kind === "url" ? (
+            <ViewFrame url={liveView.url} title={content.title} />
+          ) : null /* a pane view presents through its persistent slot below */
         ) : (
           <View style={styles.body}>
             <Text style={styles.meta}>
@@ -206,6 +220,15 @@ export const AuxDock = ({
           <MediaSurface entry={entry} tone="panel" api={machine.api} />
         </View>
       )}
+      {slots.map((slot) => {
+        const shown = content.kind === "view" && content.process === slot.process
+        return (
+          <View key={slot.process} style={shown ? styles.slotShown : styles.slotHidden} pointerEvents={shown ? "auto" : "none"}>
+            <PaneGuest wireUrl={machine.api.paneHostUrl(slot.process)} title={slot.title} />
+          </View>
+        )
+      })}
+      </View>
       {content.kind === "media" && <Pager index={content.index} count={entries.length} onIndex={onIndex} tone="panel" />}
     </View>
   )
@@ -254,4 +277,10 @@ const styles = StyleSheet.create({
   // bounded like the viewer's body: the media's maxHeight needs a real
   // ceiling or a portrait video renders past the pane
   body: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  content: { flex: 1, minHeight: 0 },
+  // the active slot fills the content area over the pane switch; a
+  // resting slot is a zero-sized LIVING element (the webview canon:
+  // hide by zero size, never unmount — content and audio stay)
+  slotShown: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: color.panel },
+  slotHidden: { position: "absolute", width: 0, height: 0, overflow: "hidden" },
 })

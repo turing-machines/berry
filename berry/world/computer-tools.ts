@@ -8,7 +8,7 @@ import type { ToolDefinition } from "../processor/port.ts"
 import { FileGraph } from "./files.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
-import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionWait } from "./process.ts"
+import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionView, SessionWait } from "./process.ts"
 import { programBytes } from "./process.ts"
 
 /** The two awaited-event arguments share one law across spawn, bash and
@@ -62,10 +62,21 @@ class LaunchProjection {
   spawn(args: Json, invocation?: ToolInvocation): SessionLaunch {
     const { command, cwd, notify } = this.#arguments(args, "spawn")
     const address = invocation?.references.get(command)
-    const carried = notify === undefined ? {} : { notify }
+    const carried = { ...(notify === undefined ? {} : { notify }), ...this.#view(args) }
     if (address !== undefined) return { ...this.#program(args, address, command, cwd), ...carried }
-    if (CanonicalCodec.isRecord(args) && args["args"] !== undefined) throw new Error("args requires an addressed command; put shell arguments inside a literal command")
+    if (CanonicalCodec.isRecord(args) && args["args"] !== undefined) {
+      throw new Error('args requires an addressed command — one explicit visible address spelling, such as a namespace label with a leading # ("#shared-browser"); shell arguments belong inside a literal command string')
+    }
     return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }), ...carried }
+  }
+
+  #view(args: Json): Readonly<{ view?: SessionView }> {
+    if (!CanonicalCodec.isRecord(args) || args["view"] === undefined) return {}
+    const asked = args["view"]
+    if (!CanonicalCodec.isRecord(asked)) throw new Error('view must be an object: {"title": "<pane caption>"}')
+    const title = asked["title"]
+    if (title !== undefined && (typeof title !== "string" || title === "")) throw new Error("view.title must be a non-empty string")
+    return { view: { title: (title ?? "pane").slice(0, 64) } }
   }
 
   #arguments(args: Json, tool: "run" | "bash" | "spawn"): Readonly<{ command: string; cwd?: string; notify?: SessionNotify }> {
@@ -347,6 +358,12 @@ export class SpawnTool implements Tool {
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout — later output arrives as process input messages." },
         notify: { type: "string", enum: ["every", "terminal", "never"], description: "Wake policy for this session's events: every (default) begins a pass per event on an idle machine; terminal records stream output quietly and wakes when the process ends — or once when output follows your own stdin write; never records everything quietly for the next pass to absorb. A long-lived server that logs per request belongs on terminal." },
+        view: {
+          type: "object",
+          properties: { title: { type: "string" } },
+          additionalProperties: false,
+          description: "Present this process as a real browser pane on the glass: the client renders it natively, the operator drives it directly off the record, and the machine hands this process its drive wire as the BERRY_VIEW_WIRE environment variable (Chrome DevTools Protocol over WebSocket).",
+        },
       },
       required: ["command"],
       additionalProperties: false,

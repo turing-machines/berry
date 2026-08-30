@@ -7,6 +7,7 @@ import { Payload } from "../memory/payload.ts"
 import type { Machine } from "../machine.ts"
 import type { LogPort } from "../processor/port.ts"
 import type { LiveView, SessionNotice } from "./process.ts"
+import type { PaneSession } from "./pane.ts"
 import { FileGraph } from "./files.ts"
 
 /** The face of the process-session subsystem that the door depends on. */
@@ -17,6 +18,10 @@ export type SessionsPort = Readonly<{
   shutdown(): Promise<void>
   /** the live registry's projection — capability addresses live here alone */
   views(): readonly LiveView[]
+  /** the pane relay: the drive side opens by minted token, the host
+   * side by process behind the door's origin gate */
+  paneByToken(token: string): PaneSession | undefined
+  paneByProcess(process: string): PaneSession | undefined
 }>
 
 export type WorldOptions = Readonly<{
@@ -304,6 +309,15 @@ export class World {
    * addresses, and a dead process's view is already gone. */
   views(): readonly LiveView[] {
     return this.#sessions?.views() ?? []
+  }
+
+  /** The pane relay's two lookups — transport asks, the registry owns. */
+  paneByToken(token: string): PaneSession | undefined {
+    return this.#sessions?.paneByToken(token)
+  }
+
+  paneByProcess(process: string): PaneSession | undefined {
+    return this.#sessions?.paneByProcess(process)
   }
 
   upload(pieces: Iterable<Uint8Array> | AsyncIterable<Uint8Array>, mediaType: string, provenance: Provenance = "world"): Promise<Payload> {

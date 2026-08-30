@@ -36,6 +36,12 @@ export class Api {
     return `${this.base}/stream`
   }
 
+  /** the pane relay's HOST side — the desktop shell binds its browser
+   * guest to this wire; same origin gate as /events */
+  paneHostUrl(process: string): string {
+    return `${this.base.replace(/^http/, "ws")}/attach/host/${encodeURIComponent(process)}`
+  }
+
   /** A descriptor address names pinned bytes, so the browser may cache them forever. */
   payloadUrl = (ref: string): string => `${this.base}/blob?descriptor=${encodeURIComponent(ref)}`
 

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import type { Address } from "../memory/address.ts"
 import type { Block, Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
@@ -5,6 +6,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
+import { PaneSession } from "./pane.ts"
 
 /** The session's wake policy, chosen by the spawn's caller — the owner
  * of the process's meaning. `every` begins a pass per event on an idle
@@ -18,10 +20,15 @@ import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
  * pass per access-log line. */
 export type SessionNotify = "every" | "terminal" | "never"
 
+/** A pane ask on the recorded launch: this process presents as a real
+ * browser pane on the glass, and the machine mints the drive capability
+ * into its environment. Riding the launch, revival re-provisions it. */
+export type SessionView = Readonly<{ title: string }>
+
 export type SessionLaunch =
-  | Readonly<{ kind: "command"; command: string; cwd?: string; notify?: SessionNotify }>
-  | Readonly<{ kind: "bash"; command: string; cwd?: string; notify?: SessionNotify }>
-  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string; notify?: SessionNotify }>
+  | Readonly<{ kind: "command"; command: string; cwd?: string; notify?: SessionNotify; view?: SessionView }>
+  | Readonly<{ kind: "bash"; command: string; cwd?: string; notify?: SessionNotify; view?: SessionView }>
+  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string; notify?: SessionNotify; view?: SessionView }>
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 
@@ -37,8 +44,14 @@ export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
  * a session's end forgets its view, and a dead address never shows
  * again. The machine never rasterizes: it registers, and the eye's
  * frame renders the program's own site. Direct input on a live view
- * goes straight to the program and BYPASSES the record by design. */
-export type LiveView = Readonly<{ process: string; url: string; title: string; raise: boolean }>
+ * goes straight to the program and BYPASSES the record by design.
+ *
+ * A live view has two faces, told apart by `kind`: a program-rasterized
+ * `url` face (the program serves its own site on loopback) and a
+ * client-rasterized `pane` face (a real browser guest the glass shell
+ * renders; the machine only relays opaque driving bytes — see pane.ts). */
+export type LiveView = Readonly<{ process: string; title: string; raise: boolean }> &
+  (Readonly<{ kind: "url"; url: string }> | Readonly<{ kind: "pane" }>)
 export const VIEW_ADDRESS_MARKER = "[live view address — held only by the live registry]"
 export type SessionTerminal = "exit" | "lost" | "suspended"
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
@@ -60,6 +73,9 @@ export type ComputerSessionsOptions = Readonly<{
   stopGraceMs?: number
   launchWindowMs?: number
   maxOutputBytes?: number
+  /** The machine door's own loopback base (http://127.0.0.1:<port>) —
+   * composition-stated; the pane drive wire absolutizes against it. */
+  door?: string
 }>
 
 type Delivery =
@@ -212,10 +228,13 @@ export class ComputerSessions {
   readonly #grace: number
   readonly #launchWindow: number
   readonly #maxOutput: number
+  readonly #door: string | undefined
   readonly #lifetime = new AbortController()
   readonly #sessions = new Map<string, SessionState>()
   readonly #known = new Set<string>()
   readonly #views = new Map<string, LiveView>()
+  readonly #panes = new Map<string, PaneSession>()
+  readonly #paneTokens = new Map<string, PaneSession>()
   #deliver: ((notice: SessionNotice) => void) | undefined
   #closing = false
   #heard = false
@@ -229,6 +248,7 @@ export class ComputerSessions {
     this.#grace = options.stopGraceMs ?? 2_000
     this.#launchWindow = options.launchWindowMs ?? 50
     this.#maxOutput = options.maxOutputBytes ?? 16 * 1024 * 1024
+    this.#door = options.door
     const optionsToCheck = {
       inlineBytes: this.#inline,
       defaultTimeoutMs: this.#defaultTimeout,
@@ -255,17 +275,29 @@ export class ComputerSessions {
 
   describe(launch: SessionLaunch): Json {
     const notify = launch.notify === undefined ? {} : { notify: launch.notify }
+    const view = launch.view === undefined ? {} : { view: { title: launch.view.title } }
     if (launch.kind === "command" || launch.kind === "bash") {
-      return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify }
+      return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...view }
     }
-    return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify }
+    return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...view }
   }
 
   async open(process: string, launch: SessionLaunch, restored = false, sequence = 0): Promise<"running" | "exited"> {
     if (this.#sessions.has(process)) throw new Error(`process ${process} is already live`)
     if (this.#closing) throw new Error("computer sessions are closing")
     if (this.#deliver === undefined) throw new Error("ComputerSessions is not connected")
-    const external = await this.#computer.spawn(this.#external(launch), this.#lifetime.signal)
+    // THE ONE ENTRANCE of a pane: provisioned before exec, the drive
+    // capability minted into the program's environment alone — never a
+    // block, never stdout — so the record cannot carry it. Revival
+    // passes here again and re-provisions with a fresh capability.
+    const wire = launch.view === undefined ? undefined : this.#provisionPane(process, launch.view)
+    let external: ComputerProcess
+    try {
+      external = await this.#computer.spawn(this.#external(launch, wire), this.#lifetime.signal)
+    } catch (error) {
+      this.#endPane(process)
+      throw error
+    }
     const pending: Delivery[] = []
     let state!: SessionState
     const session = new ProcessSession(external, async (delivery) => this.#receive(process, state, delivery))
@@ -275,8 +307,10 @@ export class ComputerSessions {
     if (restored) this.#enqueue(process, state, { kind: "revived" })
     void session.drive().finally(() => {
       state.ended = true
-      // death disconnects: the registry forgets, a dead address never shows again
+      // death disconnects: the registry forgets, a dead address never
+      // shows again, and a pane's relay severs both wires
       this.#views.delete(process)
+      this.#endPane(process)
       this.#wake(state)
       if (state.announced) this.#retire(process, state)
     })
@@ -296,6 +330,8 @@ export class ComputerSessions {
     const state = this.#sessions.get(process)
     if (state === undefined) return
     state.pending.splice(0)
+    this.#views.delete(process)
+    this.#endPane(process)
     await state.session.stop(this.#grace).catch(() => "lost")
     this.#sessions.delete(process)
   }
@@ -444,6 +480,7 @@ export class ComputerSessions {
     if (this.#closing) return
     this.#closing = true
     this.#views.clear()
+    for (const process of [...this.#panes.keys()]) this.#endPane(process)
     await Promise.all([...this.#sessions.values()].map((state) => state.session.stop(this.#grace, { suspending: true }).catch(() => "lost")))
     await Promise.all([...this.#sessions.values()].map((state) => state.chain.catch(() => undefined)))
     this.#lifetime.abort()
@@ -622,9 +659,13 @@ export class ComputerSessions {
   #admitView(process: string, declared: Json): string {
     if (declared === null) {
       this.#views.delete(process)
+      this.#endPane(process)
       return "[live view withdrawn]"
     }
     const refuse = (code: string, expected: string): string => `[view declaration refused: ${code} — ${expected}]`
+    if (this.#panes.has(process)) {
+      return refuse("view_pane_standing", "this process already presents the pane view provisioned at its spawn; withdraw with {\"view\":null} before declaring a url view")
+    }
     if (!CanonicalCodec.isRecord(declared)) {
       return refuse("view_invalid", 'one JSON object {"view":{"url":"http://127.0.0.1:<port>","title":"...","raise":true}} or {"view":null}')
     }
@@ -642,7 +683,7 @@ export class ComputerSessions {
     }
     const title = typeof declared["title"] === "string" && declared["title"] !== "" ? declared["title"].slice(0, 64) : "view"
     const raise = declared["raise"] !== false
-    this.#views.set(process, { process, url, title, raise })
+    this.#views.set(process, { kind: "url", process, url, title, raise })
     return `[live view published: "${title}" — ${VIEW_ADDRESS_MARKER}]`
   }
 
@@ -709,10 +750,49 @@ export class ComputerSessions {
     ]
   }
 
-  #external(launch: SessionLaunch): ComputerLaunch {
-    return launch.kind === "program"
-      ? { kind: "program", bytes: launch.bytes, args: launch.args, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) }
-      : launch
+  #external(launch: SessionLaunch, wire?: string): ComputerLaunch {
+    const environment = wire === undefined ? {} : { environment: { BERRY_VIEW_WIRE: wire } }
+    if (launch.kind === "program") {
+      return { kind: "program", bytes: launch.bytes, args: launch.args, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
+    }
+    return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
+  }
+
+  /** Provision the pane relay for one process: mint the drive token,
+   * register the session, and answer the absolute drive wire. The token
+   * lives in the register and the program's environment alone. */
+  #provisionPane(process: string, view: SessionView): string {
+    if (this.#door === undefined) throw new Error("a pane view needs the machine door — this composition stated none")
+    this.#endPane(process)
+    let token = randomBytes(24).toString("hex")
+    while (this.#paneTokens.has(token)) token = randomBytes(24).toString("hex")
+    const session = new PaneSession(process)
+    this.#panes.set(process, session)
+    this.#paneTokens.set(token, session)
+    this.#views.set(process, { kind: "pane", process, title: view.title.slice(0, 64), raise: true })
+    return `${this.#door.replace(/^http/, "ws")}/attach/${token}`
+  }
+
+  /** One lifecycle, both ends: provision set the relay AND the registry
+   * row, so ending the pane forgets both — a spawn that failed after
+   * provisioning must not leave a dead pane view standing. */
+  #endPane(process: string): void {
+    const session = this.#panes.get(process)
+    if (session === undefined) return
+    this.#panes.delete(process)
+    if (this.#views.get(process)?.kind === "pane") this.#views.delete(process)
+    for (const [token, held] of this.#paneTokens) {
+      if (held === session) this.#paneTokens.delete(token)
+    }
+    session.end()
+  }
+
+  paneByToken(token: string): PaneSession | undefined {
+    return this.#paneTokens.get(token)
+  }
+
+  paneByProcess(process: string): PaneSession | undefined {
+    return this.#panes.get(process)
   }
 
   #required(process: string, announced = true): SessionState {
@@ -726,17 +806,21 @@ export class ComputerSessions {
     const cwd = typeof value["cwd"] === "string" ? value["cwd"] : undefined
     const spoken = value["notify"]
     const notify: { notify?: SessionNotify } = spoken === "every" || spoken === "terminal" || spoken === "never" ? { notify: spoken } : {}
+    // The recorded pane ask revives with the launch; provision then
+    // mints a FRESH capability — the reservation is never weakened.
+    const asked = value["view"]
+    const view: { view?: SessionView } = CanonicalCodec.isRecord(asked) && typeof asked["title"] === "string" ? { view: { title: asked["title"] } } : {}
     if (value["kind"] === "command" && typeof value["command"] === "string") {
-      return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify }
+      return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...view }
     }
     if (value["kind"] === "bash" && typeof value["command"] === "string") {
-      return { kind: "bash", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify }
+      return { kind: "bash", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...view }
     }
     if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
     const program = result.parents.find((parent) => parent.value === value["program"])
     if (program === undefined) return undefined
     const bytes = programBytes(this.#memory, program)
-    return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify }
+    return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify, ...view }
   }
 
   /** The accepted-event class of one awaited observation: the selected

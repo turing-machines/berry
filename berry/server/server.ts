@@ -15,7 +15,8 @@ import { CompletionView } from "../processor/completion.ts"
 import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
-import type { BlobReceipt, BundleReceipt, FrameRow, Notification, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
+import type { PaneMessage, PaneSink } from "../world/pane.ts"
+import type { BlobReceipt, BundleReceipt, FrameRow, Notification, SightMessage, SightPage, TracePage, ViewRow, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
 import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
@@ -60,11 +61,31 @@ export class BerryServer {
     this.#webSockets = new WebSocketServer({ noServer: true })
     this.#http.on("upgrade", (request, socket, head) => {
       const url = new URL(request.url ?? "/", "http://berry")
-      if (url.pathname !== "/events" || !this.#originAllowed(request.headers.origin)) {
-        socket.destroy()
+      if (url.pathname === "/events" && this.#originAllowed(request.headers.origin)) {
+        this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#connected(webSocket))
         return
       }
-      this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#connected(webSocket))
+      // THE PANE RELAY, pure transport over the world's registry: the
+      // host side is the glass shell behind the same origin gate as
+      // /events; the drive side opens by its machine-minted token (the
+      // capability handed only through the program's environment) and
+      // states no origin — a foreign driving tool sends none. Bytes
+      // cross verbatim; nothing here is parsed and nothing commits.
+      const host = url.pathname.startsWith("/attach/host/")
+        ? this.#world.paneByProcess(decodeURIComponent(url.pathname.slice("/attach/host/".length)))
+        : undefined
+      if (host !== undefined && this.#originAllowed(request.headers.origin)) {
+        this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#paneWire(webSocket, (sink) => host.attachHost(sink), (message) => host.fromHost(message)))
+        return
+      }
+      const drive = url.pathname.startsWith("/attach/") && !url.pathname.startsWith("/attach/host/")
+        ? this.#world.paneByToken(url.pathname.slice("/attach/".length))
+        : undefined
+      if (drive !== undefined) {
+        this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#paneWire(webSocket, (sink) => drive.attachDriver(sink), (message) => drive.fromDriver(message)))
+        return
+      }
+      socket.destroy()
     })
     this.#unsubscribeMemory = this.#world.subscribe((head) => this.#broadcast({ kind: "memory", head: head.value }))
     this.#unsubscribeActivity = this.#world.subscribeActivity(() => this.#broadcast({ kind: "activity" }))
@@ -355,7 +376,9 @@ export class BerryServer {
       frames,
       names,
       descriptors: [...descriptors.values()],
-      views: this.#world.views().map((held) => ({ process: held.process, url: held.url, title: held.title, raise: held.raise })),
+      views: this.#world.views().map((held): ViewRow => held.kind === "url"
+        ? { kind: "url", process: held.process, url: held.url, title: held.title, raise: held.raise }
+        : { kind: "pane", process: held.process, title: held.title, raise: held.raise }),
     }
   }
 
@@ -591,6 +614,31 @@ export class BerryServer {
       clearInterval(heartbeat)
       this.#sockets.delete(socket)
     })
+  }
+
+  /** One pane wire, either side: the WebSocket becomes a PaneSink and
+   * every frame crosses the registry's relay verbatim — text and binary
+   * preserved, closes stated with their law's code. */
+  #paneWire(socket: WebSocket, attach: (sink: PaneSink) => (() => void) | undefined, receive: (message: PaneMessage) => void): void {
+    const detach = attach({
+      relay: (message) => {
+        if (socket.readyState === socket.OPEN) socket.send(message.data, { binary: message.binary })
+      },
+      close: (code, reason) => {
+        try {
+          socket.close(code, reason)
+        } catch {
+          socket.terminate()
+        }
+      },
+    })
+    if (detach === undefined) return
+    socket.on("message", (data, isBinary) => {
+      const bytes = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data)
+      receive({ binary: isBinary, data: new Uint8Array(bytes) })
+    })
+    socket.once("close", detach)
+    socket.on("error", () => undefined)
   }
 
   #broadcast(notification: Notification): void {

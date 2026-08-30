@@ -9,7 +9,7 @@
 // know: the client hands its resolved appearance (scheme + chrome colors
 // from the one palette) and the shell paints verbatim — until the first
 // report it wears its two BOOT literals, guessed by the system.
-const { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, screen, shell } = require("electron")
+const { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents } = require("electron")
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
@@ -77,6 +77,11 @@ const saveWindowState = (window) => {
 }
 
 app.whenReady().then(() => {
+  // The pane guests' persistent partition hosts FOREIGN content — the
+  // full permission deny stands, checks included.
+  session.fromPartition("persist:attach").setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  session.fromPartition("persist:attach").setPermissionCheckHandler(() => false)
+
   protocol.handle("berry", (request) => {
     const url = new URL(request.url)
     const file = url.pathname === "/" || url.pathname === "" || url.pathname === "/memory" ? "/index.html" : decodeURIComponent(url.pathname)
@@ -101,9 +106,108 @@ app.whenReady().then(() => {
     autoHideMenuBar: true,
     titleBarStyle: "hidden",
     ...(process.platform === "darwin" ? {} : { titleBarOverlay: overlayColors(boot) }),
-    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, "preload.cjs") },
+    webPreferences: {
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      // THE GUEST LIVES IN THE DOM (the legacy's canon): pane views are
+      // <webview> elements the glass renders — OOPIF content that
+      // composites INSIDE the page, under the page's own dialogs. The
+      // will-attach-webview hook below forces every guest's shape.
+      webviewTag: true,
+      preload: path.join(__dirname, "preload.cjs"),
+    },
   })
   if (stored.maximized) win.maximize()
+
+  // Security canon at the guest door: whatever attributes the page
+  // wrote on a <webview>, every guest attaches sandboxed, isolated,
+  // preload-free, on the persistent attach partition — remote content
+  // never inherits an inch of the shell.
+  win.webContents.on("will-attach-webview", (_event, webPreferences, params) => {
+    delete webPreferences.preload
+    webPreferences.sandbox = true
+    webPreferences.contextIsolation = true
+    webPreferences.nodeIntegration = false
+    params.partition = "persist:attach"
+  })
+
+  // THE PANE BRIDGE: for each pane view the glass hosts, bind the
+  // machine's HOST wire to one guest webContents and bridge the driving
+  // protocol through the guest's own debugger (Chrome DevTools
+  // Protocol) — the driver gets exactly one pane, never the glass. The
+  // wire carries flat JSON: {id, method, params} down becomes one
+  // debugger command answered {id, result}/{id, error}; debugger events
+  // go up as {method, params}. Death disconnects both ways.
+  const paneBindings = new Map()
+  const hostPane = (guest, wireUrl) =>
+    new Promise((resolve) => {
+      paneBindings.get(wireUrl)?.()
+      // a pane never spawns windows: a popup would live outside the
+      // dock; target=_blank and window.open navigate the pane itself
+      guest.setWindowOpenHandler(({ url }) => {
+        if (/^https?:/.test(url)) void guest.loadURL(url)
+        return { action: "deny" }
+      })
+      try {
+        if (!guest.debugger.isAttached()) guest.debugger.attach("1.3")
+      } catch (error) {
+        resolve({ ok: false, error: `debugger attach failed: ${error instanceof Error ? error.message : String(error)}` })
+        return
+      }
+      const wire = new WebSocket(wireUrl)
+      const send = (value) => {
+        if (wire.readyState === WebSocket.OPEN) wire.send(JSON.stringify(value))
+      }
+      const dispose = () => {
+        if (paneBindings.get(wireUrl) === dispose) paneBindings.delete(wireUrl)
+        try {
+          if (guest.isDestroyed() === false && guest.debugger.isAttached()) guest.debugger.detach()
+        } catch {}
+        try {
+          wire.close()
+        } catch {}
+      }
+      guest.debugger.on("message", (_event, method, params) => send({ method, params }))
+      guest.debugger.on("detach", dispose)
+      guest.once("destroyed", dispose)
+      wire.addEventListener("open", () => {
+        paneBindings.set(wireUrl, dispose)
+        resolve({ ok: true })
+      })
+      wire.addEventListener("error", () => {
+        dispose()
+        resolve({ ok: false, error: "the machine's pane wire refused the connection" })
+      })
+      wire.addEventListener("close", dispose)
+      wire.addEventListener("message", (event) => {
+        if (typeof event.data !== "string") return
+        let command
+        try {
+          command = JSON.parse(event.data)
+        } catch {
+          return
+        }
+        if (typeof command !== "object" || command === null || typeof command.method !== "string") return
+        const id = command.id
+        guest.debugger
+          .sendCommand(command.method, command.params ?? {})
+          .then((result) => send({ id, result }))
+          .catch((error) => send({ id, error: { message: error instanceof Error ? error.message : String(error) } }))
+      })
+    })
+  ipcMain.handle("pane:host", (event, guestId, wireUrl) => {
+    if (event.sender !== win.webContents || typeof guestId !== "number" || typeof wireUrl !== "string" || !/^wss?:\/\//.test(wireUrl)) {
+      return { ok: false, error: "refused" }
+    }
+    // the guest must be a <webview> of the app window itself — an id
+    // naming anything else (the app page, a devtools target) never binds
+    const guest = webContents.fromId(guestId)
+    if (guest === undefined || guest.isDestroyed() || guest.hostWebContents !== win.webContents) {
+      return { ok: false, error: "the guest is not a pane of this window" }
+    }
+    return hostPane(guest, wireUrl)
+  })
 
   // The client reports its RESOLVED appearance (the pinned theme, or the
   // system's under "system") and the caption strip is painted verbatim —

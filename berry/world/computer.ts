@@ -1,7 +1,7 @@
 export type ComputerLaunch =
-  | Readonly<{ kind: "command"; command: string; cwd?: string }>
-  | Readonly<{ kind: "bash"; command: string; cwd?: string }>
-  | Readonly<{ kind: "program"; bytes: Uint8Array; args: readonly string[]; cwd?: string }>
+  | Readonly<{ kind: "command"; command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
+  | Readonly<{ kind: "bash"; command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
+  | Readonly<{ kind: "program"; bytes: Uint8Array; args: readonly string[]; cwd?: string; environment?: Readonly<Record<string, string>> }>
 
 export type ComputerEvent =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>

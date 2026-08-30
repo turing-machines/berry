@@ -1,0 +1,469 @@
+#!/usr/bin/env node
+// Shared browser PROGRAM — one page, two operators, on the pane road.
+// The application is a REAL browser guest the desktop glass renders
+// natively: the human drives it directly there, off the record. This
+// program is the OTHER operator — the driver: it connects to the drive
+// wire the machine minted at its spawn (the BERRY_VIEW_WIRE environment
+// variable, Chrome DevTools Protocol as flat JSON over one WebSocket)
+// and turns stdin commands into driving acts on the same page. Spawn it
+// with a view ask:
+//
+//   spawn { "command": "#<shared-browser>", "view": {"title": "<name>"} }
+//
+// The machine never parses the driving protocol and never rasterizes a
+// frame; the glass shell rasterizes natively and bridges its guest's
+// debugger to the host side of the same relay.
+//
+// THE MODEL'S ROAD: JSON commands through stdin (every act recorded)
+// answered line-for-line on stdout — navigate, back, forward, reload,
+// text, eval, click, type, key, screenshot. Sharing semantics are the
+// shared terminal's: both operators drive the SAME page; nobody
+// arbitrates, and the record carries only the model's road. The page's
+// readable text and pixels reach the record only when the model asks
+// (text / screenshot).
+import { createRequire } from 'node:module'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname, relative, resolve } from 'node:path'
+
+const COMMANDS = ['navigate', 'back', 'forward', 'reload', 'text', 'eval', 'click', 'type', 'key', 'screenshot']
+const NAV_WALL_MS = 15_000
+const TEXT_CAP = 200_000
+const EVAL_CAP = 16_384
+// One command outlives the machine's 15s rendezvous barrier: a command
+// sent while no glass hosts the pane is answered by the wire's own
+// closing law (which names the repair), never by a mute timeout.
+const COMMAND_WALL_MS = 20_000
+const RECONNECT_MS = 2_000
+// keyDown text is what inserts; Enter carries \r like a real keyboard.
+const KEY_EVENTS = {
+  enter: { key: 'Enter', code: 'Enter', text: '\r' },
+  tab: { key: 'Tab', code: 'Tab' },
+  escape: { key: 'Escape', code: 'Escape' },
+  backspace: { key: 'Backspace', code: 'Backspace' },
+  delete: { key: 'Delete', code: 'Delete' },
+  arrowup: { key: 'ArrowUp', code: 'ArrowUp' },
+  arrowdown: { key: 'ArrowDown', code: 'ArrowDown' },
+  arrowleft: { key: 'ArrowLeft', code: 'ArrowLeft' },
+  arrowright: { key: 'ArrowRight', code: 'ArrowRight' },
+  pageup: { key: 'PageUp', code: 'PageUp' },
+  pagedown: { key: 'PageDown', code: 'PageDown' },
+  home: { key: 'Home', code: 'Home' },
+  end: { key: 'End', code: 'End' },
+}
+
+let options
+let wire
+let closing = false
+let announced = false
+let screenshots = 0
+
+async function main() {
+  // Signals are claimed FIRST — before any await and before any line
+  // reaches stdout (the shared-terminal lesson).
+  process.on('SIGINT', () => shutdown(0))
+  process.on('SIGTERM', () => shutdown(0))
+  process.stdin.on('error', () => undefined)
+  process.stdout.on('error', () => undefined)
+  options = parseArgs(process.argv.slice(2))
+  const address = process.env.BERRY_VIEW_WIRE
+  if (typeof address !== 'string' || address === '') {
+    fail('no drive wire in the environment — spawn this program with a view ask: spawn { "command": "#<shared-browser>", "view": {"title": "<pane caption>"} }; the machine mints BERRY_VIEW_WIRE at the spawn')
+  }
+  wire = new PaneWire(address)
+  wire.onOpen = async () => {
+    // Page events (loadEventFired) need the domain on; idempotent, and
+    // a pending rendezvous simply buffers it until a glass hosts.
+    await wire.send('Page.enable').catch(() => undefined)
+    if (!announced) {
+      announced = true
+      process.stdout.write(`${JSON.stringify({ event: 'ready', scope: 'browser', commands: COMMANDS })}\n`)
+      if (options.url !== undefined) await handleCommand({ navigate: options.url }, true).catch(() => undefined)
+    }
+  }
+  wire.connect()
+  readCommands()
+}
+
+// --- THE MODEL'S ROAD: one JSON object per stdin line, exactly one
+// command key, answered line-for-line on stdout. Commands run in
+// arrival order — one page, ordered acts.
+function readCommands() {
+  let buffer = ''
+  let chain = Promise.resolve()
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('data', (chunk) => {
+    buffer += chunk
+    let newline
+    while ((newline = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, newline).trim()
+      buffer = buffer.slice(newline + 1)
+      if (line === '') continue
+      chain = chain.then(() => dispatchLine(line))
+    }
+  })
+}
+
+async function dispatchLine(line) {
+  let command
+  try {
+    command = JSON.parse(line)
+  } catch {
+    answer({ error: 'input_invalid', message: 'input must be one JSON object per line' })
+    return
+  }
+  try {
+    await handleCommand(command, false)
+  } catch (error) {
+    answer({ error: 'command_failed', message: error?.message ?? String(error) })
+  }
+}
+
+async function handleCommand(command, quiet) {
+  const teach = `one JSON object per line with exactly one of: ${COMMANDS.join(', ')}`
+  if (command === null || typeof command !== 'object' || Array.isArray(command)) {
+    answer({ error: 'unknown_command', expected: teach })
+    return
+  }
+  const keys = Object.keys(command)
+  if (keys.length !== 1 || !COMMANDS.includes(keys[0])) {
+    answer({ error: 'unknown_command', expected: teach })
+    return
+  }
+  const op = keys[0]
+  const value = command[op]
+  const reply = quiet ? () => undefined : answer
+
+  if (op === 'navigate') {
+    if (typeof value !== 'string' || value.trim() === '') {
+      reply({ error: 'bad_url', message: 'navigate takes a URL string' })
+      return
+    }
+    // Charitable scheme: a model reliably writes "example.com" where a
+    // URL is meant; prepending https is the reading, never a guess
+    // about a different site.
+    const spoken = /^[a-z][a-z0-9+.-]*:/i.test(value.trim()) ? value.trim() : `https://${value.trim()}`
+    let parsed
+    try {
+      parsed = new URL(spoken)
+    } catch {
+      reply({ error: 'bad_url', message: `not a URL: ${value}` })
+      return
+    }
+    const loading = wire.awaitLoad(NAV_WALL_MS)
+    const outcome = await wire.send('Page.navigate', { url: parsed.href })
+    if (outcome.errorText !== undefined && outcome.errorText !== '') {
+      reply({ error: 'navigation_failed', message: outcome.errorText, url: parsed.href })
+      return
+    }
+    const loaded = await loading
+    reply({ ok: 'navigate', ...(await location()), ...(loaded ? {} : { loading: true }) })
+    return
+  }
+  if (op === 'back' || op === 'forward') {
+    const { currentIndex, entries } = await wire.send('Page.getNavigationHistory')
+    const target = entries?.[currentIndex + (op === 'back' ? -1 : 1)]
+    if (target === undefined) {
+      reply({ error: 'history_end', message: `no ${op} entry` })
+      return
+    }
+    const loading = wire.awaitLoad(NAV_WALL_MS)
+    await wire.send('Page.navigateToHistoryEntry', { entryId: target.id })
+    await loading
+    reply({ ok: op, ...(await location()) })
+    return
+  }
+  if (op === 'reload') {
+    const loading = wire.awaitLoad(NAV_WALL_MS)
+    await wire.send('Page.reload')
+    await loading
+    reply({ ok: 'reload', ...(await location()) })
+    return
+  }
+  if (op === 'text') {
+    const html = await evaluate('document.documentElement.outerHTML')
+    if (html.exception !== undefined) {
+      reply({ error: 'text_failed', message: html.exception })
+      return
+    }
+    const text = htmlToText(String(html.value ?? ''))
+    const clipped = text.length > TEXT_CAP
+    reply({ ok: 'text', ...(await location()), ...(clipped ? { truncated: true } : {}), text: clipped ? text.slice(0, TEXT_CAP) : text })
+    return
+  }
+  if (op === 'eval') {
+    if (typeof value !== 'string' || value === '') {
+      reply({ error: 'bad_expression', message: 'eval takes a JavaScript expression string' })
+      return
+    }
+    const outcome = await evaluate(value)
+    if (outcome.exception !== undefined) {
+      reply({ error: 'eval_exception', message: outcome.exception })
+      return
+    }
+    let rendered
+    try {
+      rendered = JSON.stringify(outcome.value)
+    } catch {
+      rendered = undefined
+    }
+    if (rendered !== undefined && rendered.length > EVAL_CAP) {
+      reply({ ok: 'eval', truncated: true, value: rendered.slice(0, EVAL_CAP) })
+      return
+    }
+    reply({ ok: 'eval', value: outcome.value ?? null })
+    return
+  }
+  if (op === 'click') {
+    let point
+    if (value !== null && typeof value === 'object' && typeof value.selector === 'string') {
+      const found = await evaluate(
+        `(() => { const el = document.querySelector(${JSON.stringify(value.selector)}); if (el === null) return null;` +
+          ` el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect();` +
+          ` return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
+      )
+      if (found.exception !== undefined || found.value === null || typeof found.value !== 'object') {
+        reply({ error: 'not_found', message: `no element matches selector ${value.selector}` })
+        return
+      }
+      point = found.value
+    } else if (value !== null && typeof value === 'object' && Number.isFinite(value.x) && Number.isFinite(value.y)) {
+      point = { x: Math.floor(value.x), y: Math.floor(value.y) }
+    } else {
+      reply({ error: 'bad_click', message: 'click takes {"selector": "css"} or {"x": n, "y": n}' })
+      return
+    }
+    const base = { x: point.x, y: point.y, button: 'left', buttons: 1, clickCount: 1, modifiers: 0 }
+    await wire.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...base, buttons: 0 })
+    await wire.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...base })
+    await wire.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base, buttons: 0 })
+    reply({ ok: 'click', x: point.x, y: point.y })
+    return
+  }
+  if (op === 'type') {
+    if (typeof value !== 'string' || value === '') {
+      reply({ error: 'bad_text', message: 'type takes a non-empty string for the focused element' })
+      return
+    }
+    await wire.send('Input.insertText', { text: value })
+    reply({ ok: 'type', characters: value.length })
+    return
+  }
+  if (op === 'key') {
+    const named = typeof value === 'string' ? KEY_EVENTS[value.toLowerCase()] : undefined
+    if (named === undefined) {
+      reply({ error: 'unknown_key', expected: Object.values(KEY_EVENTS).map((held) => held.key).join(', ') })
+      return
+    }
+    const event = { key: named.key, code: named.code, modifiers: 0 }
+    await wire.send('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(named.text === undefined ? {} : { text: named.text }) })
+    await wire.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+    reply({ ok: 'key', key: named.key })
+    return
+  }
+  if (op === 'screenshot') {
+    const spokenPath = typeof value === 'string' && value !== '' ? value : `.browser/shot-${++screenshots}.png`
+    let absolute
+    try {
+      absolute = insideWorkspace(spokenPath)
+    } catch (error) {
+      reply({ error: 'path_outside_workspace', message: error?.message ?? String(error) })
+      return
+    }
+    const { data } = await wire.send('Page.captureScreenshot', { format: 'png' })
+    await mkdir(dirname(absolute), { recursive: true })
+    await writeFile(absolute, Buffer.from(data, 'base64'))
+    reply({ ok: 'screenshot', path: spokenPath, bytes: Buffer.byteLength(data, 'base64') })
+    return
+  }
+}
+
+function answer(value) {
+  process.stdout.write(`${JSON.stringify(value)}\n`)
+}
+
+async function evaluate(expression) {
+  const outcome = await wire.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true })
+  if (outcome.exceptionDetails !== undefined) {
+    const detail = outcome.exceptionDetails
+    return { exception: detail.exception?.description ?? detail.text ?? 'evaluation failed' }
+  }
+  if (outcome.result?.type === 'undefined') return { value: undefined }
+  return { value: outcome.result?.value !== undefined ? outcome.result.value : outcome.result?.description }
+}
+
+async function location() {
+  const where = await evaluate('({ url: location.href, title: document.title })')
+  return where.value !== null && typeof where.value === 'object' ? where.value : {}
+}
+
+// The one HTML-to-text law, spelled exactly as web_fetch normalizes a
+// page — two readers of one representation must not disagree.
+function htmlToText(markup) {
+  let convert
+  try {
+    const req = createRequire(import.meta.url)
+    convert = req('html-to-text').convert
+  } catch {
+    fail('the `html-to-text` package is unreachable from the program area — the composition lends its node_modules beside the program; run npm install at the composition root and respawn')
+  }
+  return convert(markup, {
+    wordwrap: false,
+    selectors: [
+      { selector: 'script', format: 'skip' },
+      { selector: 'style', format: 'skip' },
+      { selector: 'noscript', format: 'skip' },
+      { selector: 'svg', format: 'skip' },
+      { selector: 'nav', format: 'skip' },
+    ],
+  })
+}
+
+// --- THE DRIVE WIRE: flat CDP over one WebSocket — {id, method,
+// params} down, {id, result}/{id, error} and events {method, params}
+// up; the machine relays these bytes opaquely and the glass shell
+// executes them on its guest's debugger. The wire outlives any one
+// glass arrangement: a fold severs it, this side reconnects and the
+// machine's rendezvous barrier holds the next commands for the glass's
+// return — every close states its law, and a command caught mid-close
+// is answered with that law.
+class PaneWire {
+  constructor(address) {
+    this.address = address
+    this.nextId = 1
+    this.pending = new Map()
+    this.loadWaiters = new Set()
+    this.socket = undefined
+    this.onOpen = undefined
+  }
+
+  connect() {
+    if (closing) return
+    const socket = new WebSocket(this.address)
+    this.socket = socket
+    socket.addEventListener('open', () => void this.onOpen?.())
+    socket.addEventListener('message', (event) => {
+      if (typeof event.data !== 'string') return
+      this.receive(event.data)
+    })
+    socket.addEventListener('close', (event) => {
+      if (this.socket !== socket) return
+      this.socket = undefined
+      const law = event.reason !== '' ? event.reason : `the pane wire closed (${event.code})`
+      this.rejectAll(new Error(law))
+      if (!closing) setTimeout(() => this.connect(), RECONNECT_MS).unref?.()
+    })
+    socket.addEventListener('error', () => undefined)
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++
+    return new Promise((resolveSend, reject) => {
+      const socket = this.socket
+      if (socket === undefined || socket.readyState !== WebSocket.OPEN) {
+        reject(new Error('no glass hosts this pane right now — open the desktop shell and its pane tab; the wire reconnects by itself'))
+        return
+      }
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`the pane answered nothing to ${method} within ${COMMAND_WALL_MS}ms`))
+      }, COMMAND_WALL_MS)
+      this.pending.set(id, { resolve: resolveSend, reject, timer })
+      try {
+        socket.send(JSON.stringify({ id, method, params }))
+      } catch (error) {
+        this.pending.delete(id)
+        clearTimeout(timer)
+        reject(error)
+      }
+    })
+  }
+
+  receive(text) {
+    let message
+    try {
+      message = JSON.parse(text)
+    } catch {
+      return
+    }
+    if (message.id !== undefined) {
+      const held = this.pending.get(message.id)
+      if (held === undefined) return
+      this.pending.delete(message.id)
+      clearTimeout(held.timer)
+      if (message.error !== undefined) held.reject(new Error(`CDP: ${message.error?.message ?? 'command failed'}`))
+      else held.resolve(message.result ?? {})
+      return
+    }
+    if (message.method === 'Page.loadEventFired') {
+      for (const waiter of this.loadWaiters) waiter()
+      this.loadWaiters.clear()
+    }
+  }
+
+  awaitLoad(wallMs) {
+    return new Promise((resolveLoad) => {
+      const timer = setTimeout(() => {
+        this.loadWaiters.delete(waiter)
+        resolveLoad(false)
+      }, wallMs)
+      const waiter = () => {
+        clearTimeout(timer)
+        resolveLoad(true)
+      }
+      this.loadWaiters.add(waiter)
+    })
+  }
+
+  rejectAll(error) {
+    for (const held of this.pending.values()) {
+      clearTimeout(held.timer)
+      held.reject(error)
+    }
+    this.pending.clear()
+  }
+
+  close() {
+    const socket = this.socket
+    this.socket = undefined
+    try {
+      socket?.close()
+    } catch {}
+    this.rejectAll(new Error('the pane wire closed'))
+  }
+}
+
+function insideWorkspace(path) {
+  const root = resolve(process.cwd())
+  const absolute = resolve(root, path)
+  const rel = relative(root, absolute)
+  if (rel === '..' || rel.startsWith('../')) throw new Error('screenshot path must stay inside the workspace')
+  return absolute
+}
+
+function shutdown(code = 0) {
+  if (closing) return
+  closing = true
+  try {
+    wire?.close()
+  } catch {}
+  process.exit(code)
+}
+
+function parseArgs(argv) {
+  let url
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i]
+    const value = argv[++i]
+    if (flag === '--url' && typeof value === 'string' && value !== '') url = value
+    else if (flag === '--title') fail('the pane\'s caption is the spawn\'s own view ask — spawn { ..., "view": {"title": "<caption>"} }; this program takes no --title')
+    else fail(`unknown or invalid shared-browser option ${flag ?? '(missing)'}`)
+  }
+  return { url }
+}
+
+function fail(message) {
+  process.stderr.write(`${JSON.stringify({ error: message })}\n`)
+  process.exit(2)
+}
+
+await main()

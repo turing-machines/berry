@@ -1,0 +1,61 @@
+# shared browser
+
+One page, two operators — the shared-terminal canon in a browser. The
+page is a REAL browser guest the desktop glass renders natively: the
+operator drives it there directly, off the record, with full fidelity —
+video, audio, logins that survive restarts. The `shared-browser` program
+is the other operator: your driver on the machine's own road. Do not
+call it as a bounded tool: spawn its address raw, with a view ask —
+
+    spawn { "command": "#<shared-browser>", "view": {"title": "<name>"} }
+
+The machine registers the pane at the spawn and hands the program its
+drive wire; the glass raises the pane as a dock tab. Optional
+`--url <address>` in `args` opens a first page. Spawn with
+`notify: "terminal"`: output that follows your own write wakes you
+once — you never sleep on your own answer.
+
+1. YOUR road in is `stdin`: one JSON object per line, exactly one
+   command, answered line-for-line on stdout. Pass `line: true`, and
+   read the answer in the SAME result with `waitFor: "stdout"` and a
+   finite `timeoutMs`. The dialect: `{"navigate": "<url>"}` (a bare
+   domain gets https), `{"back": true}`, `{"forward": true}`,
+   `{"reload": true}`, `{"text": true}`, `{"eval": "<expression>"}`,
+   `{"click": {"selector": "<css>"}}` or `{"click": {"x": n, "y": n}}`,
+   `{"type": "<text for the focused element>"}`, `{"key": "Enter"}`
+   (Tab, Escape, Backspace, Delete, arrows, PageUp, PageDown, Home,
+   End), `{"screenshot": true}` or `{"screenshot": "<workspace path>"}`.
+
+2. READ before you act and re-read after: `{"text": true}` returns the
+   page's readable text — the same projection `web_fetch` folds a page
+   to — with its url and title; the page changes under the operator's
+   hand too. `{"screenshot": true}` writes a PNG into the workspace and
+   answers its path — `read_file` that path to see the page when your
+   modality reads images; the text projection is cheaper, so screenshot
+   only what text cannot answer (layout, an image, a canvas).
+
+3. ACT through the page's own structure first: `click` by CSS selector
+   scrolls the element into view and presses its center with real mouse
+   events; `type` inserts into the focused element (click the field
+   first); `key` presses one named key — `{"key": "Enter"}` submits.
+   `eval` runs one JavaScript expression and returns its JSON value —
+   the road for reading state or finding the right selector, not a
+   substitute for real clicks (a synthetic `.click()` skips the events
+   a user would fire). Coordinate `{"x", "y"}` clicks are the last
+   resort, taken from a screenshot you actually read, never guessed.
+
+4. A failed answer teaches its repair: `unknown_command` lists the
+   dialect, `not_found` names the selector that missed,
+   `navigation_failed` carries the network error text, and a closed
+   wire names its law — "no glass hosts this pane" means the operator's
+   desktop shell is not showing the pane tab; the wire reconnects by
+   itself, so correct the operand and continue — never respawn the
+   browser over one refusal.
+
+5. The operator shares the SAME page: their clicks and keys land off
+   the record, by the live-view law. Never assume the page still stands
+   where you left it — re-read (`text`, `eval`) before acting — and
+   drive it against the operator's own hand only on their ask.
+
+6. One `stop` ends the pane with the process; the guest tab closes on
+   the glass. The pane's size is the glass's own — never drive it.

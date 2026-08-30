@@ -97,9 +97,12 @@ export class HostComputer implements ComputerPort {
     const command = this.#isolated ? this.#isolatedCommand(cwd, argv) : argv
     const child = spawn(command[0] as string, command.slice(1), {
       cwd,
+      // The launch's own environment lands last: a capability the
+      // machine minted for exactly this process (the pane drive wire)
+      // outranks the composition's ambient values.
       env: this.#isolated
-        ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }) }
-        : this.#environment,
+        ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment }
+        : { ...this.#environment, ...launch.environment },
       detached: true,
       stdio: ["pipe", "pipe", "pipe"],
     })
