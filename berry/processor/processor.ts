@@ -114,12 +114,14 @@ export class Processor {
     this.#loop = new Loop({
       memory: options.memory,
       tools: options.tools,
+      lifetime: () => this.#lifetime.signal,
       ...(options.log === undefined ? {} : { log: options.log }),
       transition: {
         absorb: () => this.#absorb?.(),
         commit: (head) => this.#commit(head),
         exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
         fork: (request) => this.#fork(request),
+        futureOf: (request) => Processor.#futureOf(request),
         haltedAt: (head) => this.#halted(this.#derive(head)),
         joinAt: (head, requests, answers) => this.#joinAt(head, requests, answers),
         // A head sufficiently names one computation space; registers are its
@@ -196,6 +198,54 @@ export class Processor {
    * is in flight — the door's supersession has no lawful target there. */
   get settling(): boolean {
     return this.#loop.settling
+  }
+
+  /** THE RETURN DOOR: a detached future's return leaves as one machine-side
+   * word for the world door to record at a cycle boundary. */
+  returns(door: (content: Content) => void): void {
+    this.#loop.returns(door)
+  }
+
+  /** The one reading of "this call is a future": the recorded arguments
+   * said so — the marker carries them verbatim, so revival reads the same
+   * fact the dispatch did. */
+  static #futureOf(request: Readonly<{ tool: string; args: Json }>): boolean {
+    return request.tool === "call" && CanonicalCodec.isRecord(request.args) && request.args["future"] === true
+  }
+
+  /** STAGE-3 REVIVAL: the record owns a future's life. One fold over the
+   * whole record finds every future marker; a marker without a recorded
+   * frame-return resumes its drive, and a returned future whose word never
+   * landed delivers it exactly once — the fold reads the record, never a
+   * cursor. */
+  reviveFutures(): void {
+    const markers = new Map<string, Block>()
+    const returns = new Map<string, Address>()
+    const delivered = new Set<string>()
+    for (const address of this.#memory.addresses()) {
+      const block = this.#memory.get(address)
+      if (block === undefined) continue
+      if (block.body.kind === "output" && block.provenance === "processor" && Processor.#futureOf({ tool: block.body.completion.call?.tool ?? "", args: block.body.completion.call?.args ?? null })) {
+        const marker = block.body.completion.content[0]
+        if (marker?.kind === "json" && CanonicalCodec.isRecord(marker.value) && CanonicalCodec.isRecord(marker.value["fork"])) markers.set(block.address.value, block)
+      }
+      if (block.body.kind === "result") returns.set(block.body.call.value, block.address)
+      if (block.body.kind === "input") {
+        const part = block.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value) && typeof held.value["frame"] === "string" && typeof held.value["returned"] === "string")
+        if (part?.kind === "json" && CanonicalCodec.isRecord(part.value)) delivered.add(part.value["frame"] as string)
+      }
+    }
+    for (const [value, marker] of markers) {
+      const standing = returns.get(value)
+      if (standing === undefined) {
+        this.#revive = true
+        this.#loop.revive(marker.address, 256)
+        continue
+      }
+      if (delivered.has(value)) continue
+      const returned = this.#returnedAt(standing, marker.address)
+      if (returned !== undefined) this.#loop.deliverReturn(marker.address, returned)
+    }
   }
 
   /** THE EVICTION SPEAKS: an explicit interrupt that tears a settling
@@ -534,7 +584,8 @@ export class Processor {
         this.#operand(addresses, args["address"])
         break
       case "call":
-        exact(["system", "base", "argument"])
+        exact(["system", "base", "argument", "future"])
+        if (args["future"] !== undefined && typeof args["future"] !== "boolean") throw new ProcessorFault("parse_failure", "call future must be boolean")
         this.#operand(addresses, args["system"])
         if (args["base"] !== "head" && args["base"] !== "base") this.#operand(addresses, args["base"])
         break

@@ -210,6 +210,14 @@ export class Machine {
     this.#processor.absorb(door)
   }
 
+  returns(door: (content: Content) => void): void {
+    this.#processor.returns(door)
+  }
+
+  reviveFutures(): void {
+    this.#runningProcessor().reviveFutures()
+  }
+
   run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
     return this.#runningProcessor().run(maxSteps, signal, run)
   }

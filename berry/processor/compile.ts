@@ -162,6 +162,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
         system: { type: "string", description: "Exact visible Tree label, address or current register word of the child system; one leading # is accepted on a label." },
         base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition. Name every needed value by its exact visible address — a named address is recorded as a typed edge of the child's frame and the child reads it with load; copying a visible value's content into the argument is strictly worse than naming it." },
+        future: { type: "boolean", description: "Run the child as a FUTURE: this slot answers at once with the frame's name, the child computes detached under its own budget, and its returned value arrives later as one machine-side word naming that frame. Your continuation is not held — keep working, or halt and the return wakes the machine." },
       },
       required: ["system", "base"],
       additionalProperties: false,

@@ -63,7 +63,10 @@ The four instructions — each tool schema is its exact grammar:
   the spoken address rides your final Block as a typed edge the caller
   follows, and a stored value is never re-typed — not into your words, not
   into a `text` argument: `write_file`/`stdin` take it by address with
-  `from`. When that returned value already is the operator's complete requested
+  `from`. A `call` with `future: true` answers at once with the frame's
+  name and the returned value arrives later as one machine-side word —
+  delegate work that outlives the conversation without holding your
+  continuation. When that returned value already is the operator's complete requested
   deliverable, do not reproduce it in another answer: end with one brief handoff sentence—no recap, evidence list, or
   regenerated copy.
 

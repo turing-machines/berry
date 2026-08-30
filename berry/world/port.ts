@@ -63,6 +63,11 @@ export class World {
     this.#sessions?.connect((notice) => this.#process(notice))
     this.#sessions?.restore(this.lineage())
     machine.absorb(() => this.#absorb())
+    // THE RETURN DOOR: a detached future's return is a machine-side word —
+    // staged while a pass runs, absorbed at the cycle boundary, waking an
+    // idle machine; then the record decides which futures still live.
+    machine.returns((content) => this.notice(content, "processor", true))
+    machine.reviveFutures()
     // STAGE-2 REVIVAL KICK: a head that names an open bundle was cut
     // mid-settle by a power loss — the record owns the work, so power-on
     // resumes the settle without waiting for a word.

@@ -27,6 +27,9 @@ export type LoopOptions = Readonly<{
     commit(head: Address): void
     exhaustAt(head: Address, maxSteps: number): Address
     fork(request: ToolRequest): Address
+    /** True for a call whose recorded arguments said future: the slot is
+     * answered at once with the frame's name and the child runs detached. */
+    futureOf(request: ToolRequest): boolean
     haltedAt(head: Address): boolean
     joinAt(head: Address, requests: readonly ToolRequest[], answers: readonly Content[]): Address
     registersAt(head: Address): Registers
@@ -39,6 +42,9 @@ export type LoopOptions = Readonly<{
     stepAt(head: Address, options?: Readonly<{ signal?: AbortSignal; observe?: boolean; isCurrent?: () => boolean }>): Promise<StepResult>
     trapAt(head: Address, fault: ProcessorFault): Address
   }>
+  /** The processor's lifetime signal: a detached future drive lives on it,
+   * never on one run — an interrupt tears the foreground alone. */
+  lifetime?: () => AbortSignal
   log?: LogPort
 }>
 
@@ -52,13 +58,26 @@ export class Loop {
   readonly #log: LogPort | undefined
   readonly #listeners = new Set<() => void>()
   readonly #frames = new Map<string, FrameObservation>()
+  readonly #lifetime: (() => AbortSignal) | undefined
   #settling = false
+  #deliver: ((content: Content) => void) | undefined
+  readonly #undelivered: Content[] = []
 
   constructor(options: LoopOptions) {
     this.#memory = options.memory
     this.#tools = options.tools
     this.#transition = options.transition
+    this.#lifetime = options.lifetime
     this.#log = options.log
+  }
+
+  /** THE RETURN DOOR: a detached frame's return leaves the loop as one
+   * machine-side word; the connected door records it at a cycle boundary.
+   * Words spoken before the door stands are held, never lost. */
+  returns(door: (content: Content) => void): void {
+    if (this.#deliver !== undefined) throw new Error("the return door is already connected")
+    this.#deliver = door
+    for (const content of this.#undelivered.splice(0)) door(content)
   }
 
   projection(): ProcessorProjection {
@@ -167,7 +186,9 @@ export class Loop {
     try {
       const answers = await Promise.all(requests.map(async (request): Promise<Answer> => {
         const answer = request.tool === "call"
-          ? await this.#frame(request, maxSteps, signal, run)
+          ? this.#transition.futureOf(request)
+            ? this.#future(request, maxSteps, run)
+            : await this.#frame(request, maxSteps, signal, run)
           : await this.#tools.answer(request, signal)
         if (accepting) completed.push(answer)
         else answer.abandon()
@@ -289,6 +310,115 @@ export class Loop {
       else this.#log?.fault("frame_failed", { output: request.output.value, at: request.at, frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
       throw error
     }
+  }
+
+  /** THE FUTURE (Baker–Hewitt 1977): the slot is answered at once with the
+   * frame's name — the future — while the child runs detached on the
+   * processor lifetime, never the run: an interrupt tears the foreground
+   * alone, and the child's budget is its one bound. The drive starts only
+   * when the settle COMMITS: an abandoned settle leaves the recorded
+   * marker for the re-settle to resume (stage-2 law). */
+  #future(request: ToolRequest, maxSteps: number, run?: number): Answer {
+    const frame = this.#transition.fork(request)
+    let settled = false
+    return {
+      content: [
+        { kind: "json", value: { ok: true, frame: frame.value } },
+        { kind: "block", block: frame },
+      ],
+      commit: () => {
+        if (settled) return
+        settled = true
+        this.revive(frame, maxSteps, run)
+      },
+      abandon: () => { settled = true },
+    }
+  }
+
+  /** Start (or resume) one detached frame drive — power-on revival and a
+   * committed future share this one entrance; a frame already driving is
+   * never doubled. */
+  revive(frame: Address, maxSteps: number, run?: number): void {
+    if (this.#frames.has(frame.value)) return
+    void this.#drive(frame, maxSteps, this.#lifetime?.(), run)
+  }
+
+  /** One detached drive: the frame steps to its return on its own, nested
+   * settles commit as they land (the frame owns its sub-work — no caller
+   * will commit them later), and the return leaves as one machine-side
+   * word through the return door. Every end is a return: a trap or an
+   * exhausted budget returns its terminal Block (a terminal child is
+   * itself a value). */
+  async #drive(frame: Address, maxSteps: number, signal?: AbortSignal, run?: number): Promise<void> {
+    let head = this.#transition.resumeAt(frame)
+    const observation: FrameObservation = { frame, head, state: "current" }
+    this.#frames.set(frame.value, observation)
+    this.#publish()
+    const finish = (value: Address): void => {
+      this.#frames.delete(frame.value)
+      this.#publish()
+      this.#log?.info("future_returned", { frame: frame.value, value: value.value, ...(run === undefined ? {} : { run }) })
+      this.deliverReturn(frame, value)
+    }
+    try {
+      for (let steps = 0; steps < maxSteps; steps += 1) {
+        const standing = this.#transition.returnedAt(head, frame)
+        if (standing !== undefined) {
+          finish(standing)
+          return
+        }
+        let result: StepResult
+        try {
+          result = await this.#transition.stepAt(head, { ...(signal === undefined ? {} : { signal }), observe: false })
+          head = result.head
+          observation.head = head
+          this.#publish()
+        } catch (error) {
+          if (signal?.aborted === true) throw error
+          const terminal = this.#transition.trapAt(head, error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
+          this.#log?.fault("future_trapped", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
+          finish(terminal)
+          return
+        }
+        if (result.requests !== undefined) {
+          observation.state = result.requests.some((held) => held.tool === "call") ? "suspended" : "current"
+          this.#publish()
+          const settlement = await this.#settle(head, result.requests, maxSteps, signal, run, steps + 1)
+          settlement.commit()
+          head = settlement.head
+          observation.head = head
+          observation.state = "current"
+          this.#publish()
+        }
+        const delivered = this.#transition.returnedAt(head, frame)
+        if (delivered !== undefined) {
+          finish(delivered)
+          return
+        }
+      }
+      const terminal = this.#transition.exhaustAt(head, maxSteps)
+      this.#log?.warn("future_exhausted", { frame: frame.value, value: terminal.value, maxSteps, ...(run === undefined ? {} : { run }) })
+      finish(terminal)
+    } catch (error) {
+      // a torn lifetime ends the drive without a word: the record still
+      // holds the frame alive and the next power-on resumes it
+      this.#frames.delete(frame.value)
+      this.#publish()
+      if (signal?.aborted === true) this.#log?.info("future_interrupted", { frame: frame.value, ...(run === undefined ? {} : { run }) })
+      else this.#log?.fault("future_failed", { frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
+    }
+  }
+
+  /** ONE SPELLING of the return word: the frame, its returned value, and
+   * both as typed edges — recorded at a cycle boundary by the door. */
+  deliverReturn(frame: Address, value: Address): void {
+    const content: Content = [
+      { kind: "json", value: { frame: frame.value, returned: value.value } },
+      { kind: "block", block: value },
+      { kind: "block", block: frame },
+    ]
+    if (this.#deliver === undefined) this.#undelivered.push(content)
+    else this.#deliver(content)
   }
 
   #trap(error: unknown, signal?: AbortSignal, run?: number): never {

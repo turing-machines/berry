@@ -1039,6 +1039,120 @@ test("the record owns a frame's life: a power cut mid-settle revives children fr
   machineB.stop()
 })
 
+test("a future call answers its slot with the frame's name, the machine goes idle while the child computes, and the return arrives as one waking word", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const head = new VolatileHead()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  let releaseChild: (() => void) | undefined
+  let topPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument.includes("side")) {
+        return new Promise((resolve) => { releaseChild = () => resolve(ScriptedModel.say("side quest done")) })
+      }
+      topPasses += 1
+      if (topPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "side task", future: true }))
+      return Promise.resolve(ScriptedModel.say(topPasses === 2 ? "continuing" : "absorbed the return"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head })
+  machine.start(fixture.export())
+  const world = new World(machine, {})
+  world.send([{ kind: "text", text: "go" }])
+  for (let at = 0; at < 200 && (world.busy || releaseChild === undefined); at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+
+  // THE NON-BLOCKING PROOF: the machine is idle, the receipt stands, and
+  // the detached child still computes
+  assert.equal(world.busy, false)
+  assert.equal(topPasses, 2)
+  const receipt = world.lineage().find((block) => block.body.kind === "result" && JSON.stringify(block.content).includes('"frame"'))
+  assert.ok(receipt)
+  assert.ok(machine.projection().frames.some((frame) => frame.state === "current"))
+
+  releaseChild?.()
+  for (let at = 0; at < 200 && topPasses < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  for (let at = 0; at < 200 && world.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(topPasses, 3)
+  const word = world.lineage().find((block) => block.body.kind === "input" && block.provenance === "processor" && JSON.stringify(block.content).includes('"returned"'))
+  assert.ok(word) // the return word rides the line with its typed edges
+  assert.ok(word.content.filter((part) => part.kind === "block").length >= 2)
+  machine.stop()
+})
+
+test("the record owns a future's life: a power cut revives the detached child, its return delivers exactly once, and a later boot delivers nothing twice", { timeout: 3_000 }, async () => {
+  const memory = volatileMemory()
+  const head = new VolatileHead()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+
+  // BOOT A: the future is forked, the child records one step and hangs,
+  // the machine answers the operator and goes idle; the host dies.
+  let childEntered: (() => void) | undefined
+  const childGate = new Promise<void>((resolve) => { childEntered = resolve })
+  let childPasses = 0
+  const modelA: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument.includes("side")) {
+        childPasses += 1
+        if (childPasses === 1) return Promise.resolve(ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "child step one" }] }] }))
+        childEntered?.()
+        childEntered = undefined
+        return new Promise(() => undefined) // the power cut lands here
+      }
+      return Promise.resolve(childPasses === 0 && context.messages.length < 4
+        ? ScriptedModel.call("call", { system: "child.md", base: "head", argument: "side task", future: true })
+        : ScriptedModel.say("noted"))
+    },
+  }
+  const machineA = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelA, tools: new Tools([]), head })
+  machineA.start(fixture.export())
+  const worldA = new World(machineA, {})
+  worldA.send([{ kind: "text", text: "go" }])
+  await childGate
+  machineA.stop()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  // BOOT B: the revival fold finds the living future, resumes it ON its
+  // recorded step, and the return word lands and wakes the machine.
+  let betaWindow: Context | undefined
+  let bTopPasses = 0
+  const modelB: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument.includes("side")) {
+        betaWindow = context
+        return Promise.resolve(ScriptedModel.say("revived and done"))
+      }
+      bTopPasses += 1
+      return Promise.resolve(ScriptedModel.say("noted the return"))
+    },
+  }
+  const machineB = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelB, tools: new Tools([]), head })
+  machineB.start()
+  const worldB = new World(machineB, {})
+  for (let at = 0; at < 300 && (bTopPasses < 1 || worldB.busy); at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(worldB.busy, false)
+  assert.match(JSON.stringify(betaWindow?.messages ?? []), /child step one/) // resumed on its record, not from zero
+  const words = worldB.lineage().filter((block) => block.body.kind === "input" && block.provenance === "processor" && JSON.stringify(block.content).includes('"returned"'))
+  assert.equal(words.length, 1)
+  machineB.stop()
+
+  // BOOT C: everything returned and delivered — the fold delivers nothing
+  // twice and asks the model nothing.
+  let cPasses = 0
+  const modelC: Model = { complete: () => { cPasses += 1; return Promise.resolve(ScriptedModel.say("must not run")) } }
+  const machineC = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelC, tools: new Tools([]), head })
+  machineC.start()
+  const worldC = new World(machineC, {})
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(cPasses, 0)
+  assert.equal(worldC.busy, false)
+  const again = worldC.lineage().filter((block) => block.body.kind === "input" && block.provenance === "processor" && JSON.stringify(block.content).includes('"returned"'))
+  assert.equal(again.length, 1)
+  machineC.stop()
+})
+
 test("a model refusal becomes one durable trap before World goes idle", async () => {
   const memory = volatileMemory()
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new FailingModel(new Error("private wire cause")), tools: new Tools([]), head: new VolatileHead() })
