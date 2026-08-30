@@ -76,7 +76,10 @@ async function main() {
     await wire.send('Page.enable').catch(() => undefined)
     if (!announced) {
       announced = true
-      process.stdout.write(`${JSON.stringify({ event: 'ready', scope: 'browser', commands: COMMANDS })}\n`)
+      // stdout carries ANSWERS ALONE — the line-for-line law a caller's
+      // waitFor relies on; the program's own events speak on stderr (a
+      // ready line on stdout once answered a navigate command).
+      process.stderr.write(`${JSON.stringify({ event: 'ready', scope: 'browser', commands: COMMANDS })}\n`)
       if (options.url !== undefined) await handleCommand({ navigate: options.url }, true).catch(() => undefined)
     }
   }

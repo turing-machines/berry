@@ -16,9 +16,10 @@ drive wire; the glass raises the pane as a dock tab. Optional
 once — you never sleep on your own answer.
 
 1. YOUR road in is `stdin`: one JSON object per line, exactly one
-   command, answered line-for-line on stdout. Pass `line: true`, and
-   read the answer in the SAME result with `waitFor: "stdout"` and a
-   finite `timeoutMs`. The dialect: `{"navigate": "<url>"}` (a bare
+   command, answered line-for-line on stdout — stdout carries answers
+   alone; the program's own events (ready, faults) arrive on stderr.
+   Pass `line: true`, and read the answer in the SAME result with
+   `waitFor: "stdout"` and a finite `timeoutMs`. The dialect: `{"navigate": "<url>"}` (a bare
    domain gets https), `{"back": true}`, `{"forward": true}`,
    `{"reload": true}`, `{"text": true}`, `{"eval": "<expression>"}`,
    `{"click": {"selector": "<css>"}}` or `{"click": {"x": n, "y": n}}`,
