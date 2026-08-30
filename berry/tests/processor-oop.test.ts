@@ -1079,7 +1079,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   await processor.step()
   const obsolete = memory.get(processor.snapshot())
   const obsoleteFault = obsolete?.body.kind === "result" ? obsolete.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(obsoleteFault), /load has an unknown argument/)
+  assert.match(JSON.stringify(obsoleteFault), /load does not take .+reads.+ — its arguments are exactly from, to, offset, limit/)
 
   await processor.step()
   const singleton = memory.get(processor.snapshot())

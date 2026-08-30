@@ -423,7 +423,11 @@ export class Processor {
     }
     const keys = Object.keys(args)
     const exact = (allowed: readonly string[]): void => {
-      if (keys.some((key) => !allowed.includes(key))) throw new ProcessorFault("parse_failure", `${call.tool} has an unknown argument`)
+      // the refusal names the foreign key and the whole lawful set — a
+      // bare "unknown argument" once taught a live model nothing and it
+      // fell back to shell detours instead of correcting the operand
+      const foreign = keys.find((key) => !allowed.includes(key))
+      if (foreign !== undefined) throw new ProcessorFault("parse_failure", `${call.tool} does not take "${foreign}" — its arguments are exactly ${allowed.join(", ")}`)
     }
     switch (call.tool) {
       case "load":

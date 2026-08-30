@@ -532,7 +532,8 @@ export class ComputerSessions {
         throw new Error(
           `computer run stopped at its ${timeout}ms foreground bound and the process was terminated. `
           + `A command that outlives the bound belongs in the background: re-run it with background true (bash) or spawn — `
-          + `it then keeps running as a named process and its output arrives as process words.`
+          + `it then keeps running as a named process and its output arrives as process words `
+          + `(a server that logs per request belongs on notify "terminal", or its every log line wakes the machine).`
           + `${out === "" ? "" : `\nstdout tail: ${out}`}${err === "" ? "" : `\nstderr tail: ${err}`}`,
         )
       }
