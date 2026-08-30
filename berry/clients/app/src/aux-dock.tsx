@@ -224,7 +224,7 @@ export const AuxDock = ({
         const shown = content.kind === "view" && content.process === slot.process
         return (
           <View key={slot.process} style={shown ? styles.slotShown : styles.slotHidden} pointerEvents={shown ? "auto" : "none"}>
-            <PaneGuest wireUrl={machine.api.paneHostUrl(slot.process)} title={slot.title} />
+            <PaneGuest process={slot.process} wireUrl={machine.api.paneHostUrl(slot.process)} title={slot.title} />
           </View>
         )
       })}

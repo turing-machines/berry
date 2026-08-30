@@ -1,5 +1,6 @@
 import { createElement, useEffect, useRef, useState } from "react"
 import { Platform, StyleSheet, Text, View } from "react-native"
+import { CoalescedStore } from "./coalesced-store.ts"
 import { shellOf } from "./shell.ts"
 import { color } from "./theme.ts"
 
@@ -48,6 +49,35 @@ const START_PAGE = `<!doctype html><meta charset="utf-8"><title>Berry pane</titl
 
 const START_PAGE_URL = `data:text/html;charset=utf-8,${encodeURIComponent(START_PAGE)}`
 
+// THE WAKE ADDRESS (the legacy's lesson: a restarted stack once greeted
+// the user with a search box where their page had been): the guest dies
+// with its element — a folded dock, a restarted shell — but where it
+// stood is the EYE's own arrangement memory, client-local like every
+// arrangement, never the record's. The next guest of the same process
+// wakes on the remembered address; absent one, the start page.
+const WAKE_CAP = 20
+const readWake = (text: string | null): Record<string, string> => {
+  try {
+    const held: unknown = JSON.parse(text ?? "{}")
+    return typeof held === "object" && held !== null && !Array.isArray(held) ? (held as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
+const wakeStore = new CoalescedStore<Record<string, string>>("berry:pane-wake", readWake, (value) => JSON.stringify(value))
+const recallWake = (process: string): string | undefined => {
+  const held = wakeStore.held()[process]
+  return typeof held === "string" && /^https?:/.test(held) ? held : undefined
+}
+const rememberWake = (process: string, url: string): void => {
+  const held = { ...wakeStore.held() }
+  delete held[process]
+  held[process] = url
+  const keys = Object.keys(held)
+  for (const stale of keys.slice(0, Math.max(0, keys.length - WAKE_CAP))) delete held[stale]
+  wakeStore.save(held)
+}
+
 /** The `<webview>` element's face to this module. */
 type WebviewElement = HTMLElement &
   Readonly<{
@@ -56,10 +86,12 @@ type WebviewElement = HTMLElement &
     removeEventListener: (name: string, handler: (event: unknown) => void) => void
   }>
 
-export const PaneGuest = ({ wireUrl, title }: { wireUrl: string; title: string }) => {
+export const PaneGuest = ({ process, wireUrl, title }: { process: string; wireUrl: string; title: string }) => {
   const [fault, setFault] = useState<string | undefined>(undefined)
   // the CONTENT's own title — client-side chrome, never the record's
   const [contentTitle, setContentTitle] = useState<string | undefined>(undefined)
+  // resolved once at the mount: the wake address, or the human's way in
+  const [src] = useState(() => recallWake(process) ?? START_PAGE_URL)
   const guestRef = useRef<WebviewElement | null>(null)
   const paneHost = shellOf()?.paneHost
   useEffect(() => {
@@ -83,16 +115,27 @@ export const PaneGuest = ({ wireUrl, title }: { wireUrl: string; title: string }
       if (typeof held === "string") setContentTitle(held.slice(0, 120))
     }
     const onGone = (): void => setFault("the guest's renderer died — close and reopen this tab")
+    // every navigation — the human's own hand or the driver's — moves
+    // the wake address; in-page route changes count (an SPA's address
+    // is its state too)
+    const onNavigate = (event: unknown): void => {
+      const url = (event as { url?: unknown }).url
+      if (typeof url === "string" && /^https?:/.test(url)) rememberWake(process, url)
+    }
     guest.addEventListener("dom-ready", onReady)
     guest.addEventListener("page-title-updated", onTitle)
     guest.addEventListener("render-process-gone", onGone)
+    guest.addEventListener("did-navigate", onNavigate)
+    guest.addEventListener("did-navigate-in-page", onNavigate)
     return () => {
       alive = false
       guest.removeEventListener("dom-ready", onReady)
       guest.removeEventListener("page-title-updated", onTitle)
       guest.removeEventListener("render-process-gone", onGone)
+      guest.removeEventListener("did-navigate", onNavigate)
+      guest.removeEventListener("did-navigate-in-page", onNavigate)
     }
-  }, [paneHost, wireUrl])
+  }, [paneHost, wireUrl, process])
   if (Platform.OS !== "web" || paneHost === undefined) {
     return (
       <View style={styles.tile}>
@@ -111,7 +154,7 @@ export const PaneGuest = ({ wireUrl, title }: { wireUrl: string; title: string }
       <View style={styles.fill}>
         {createElement("webview", {
           ref: guestRef,
-          src: START_PAGE_URL,
+          src,
           // the embedder's will-attach-webview hook FORCES this shape
           // whatever the page asked; stating it here is the same law
           partition: "persist:attach",
