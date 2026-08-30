@@ -41,7 +41,11 @@ open another acquisition phase.
 6. Return the complete report as this work's final words, not a summary or a
    pointer. In a closed call, this final Block is already the durable typed
    value delivered to the caller; do not `store` a second copy and do not ask
-   the caller to recover an address from prose. A call-free turn ends the
+   the caller to recover an address from prose. This binds the report YOU
+   author in this frame: when the complete deliverable already stands as one
+   just-returned child value, never re-speak or re-derive it — end with one
+   brief handoff naming that value's address; the spoken address rides your
+   final Block as a typed edge the caller follows. A call-free turn ends the
    current work immediately and
    irreversibly: there is no later synthesis turn. Therefore never end with a
    transition such as "I have enough" or "now I will write the report"; write

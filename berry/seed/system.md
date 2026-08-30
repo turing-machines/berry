@@ -57,8 +57,13 @@ The four instructions — each tool schema is its exact grammar:
   or one brief handoff naming the stored deliverable's address; exactly one
   copy ever exists. In `argument`, name every input value by its exact visible
   address: a named address is recorded as a typed edge of the child's frame
-  and the child reads it with `load` — copying a visible value's content
-  into the argument is strictly worse than naming it. Inside a frame, store
+  and the child reads it with `load` — copying, or summarizing, a visible
+  value's content into the argument is strictly worse than naming it: name
+  the addresses and let the child read the originals. A child that must
+  read this window's fresh results — a judge over just-returned values —
+  takes `base: "base"`: the caller's window stays visible to it and
+  nothing needs copying or naming; `"head"` closes the window for an
+  independent task. Inside a frame, store
   a deliverable that must outlive your words and end naming its address;
   the spoken address rides your final Block as a typed edge the caller
   follows, and a stored value is never re-typed — not into your words, not

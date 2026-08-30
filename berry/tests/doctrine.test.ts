@@ -116,7 +116,10 @@ test("the call argument teaches the address road and the child teaches the store
   const call = INSTRUCTIONS.find((instruction) => instruction.name === "call")
   assert.ok(call)
   assert.match(JSON.stringify(call.parameters), /typed edge of the child's frame/)
-  assert.match(JSON.stringify(call.parameters), /copying a visible value's content into the argument is strictly worse than naming it/)
+  // the digest loophole: a model once "summarized" three reports into the
+  // argument instead of copying them — the law names both spellings
+  assert.match(JSON.stringify(call.parameters), /copying — or summarizing — a visible value's content into the argument is strictly worse/)
+  assert.match(JSON.stringify(call.parameters), /takes base \\"base\\" instead/)
   const system = read("seed/system.md")
   assert.match(system, /name every input value by its exact visible\s+address/)
   assert.match(system, /store\s+a deliverable that must outlive your words and end naming its address/)
@@ -125,6 +128,10 @@ test("the call argument teaches the address road and the child teaches the store
   assert.match(system, /a stored value is never re-typed/)
   const writeFile = read("world/files.ts")
   assert.match(writeFile, /an all-text data block, or a returned output's words/)
+  // the re-derivation loophole: a judge under research.md once re-authored
+  // a 20k-word report its grandchild had just returned — the final-words
+  // law binds only the report this frame authors
+  assert.match(read("seed/research.md"), /already stands as one\s+just-returned child value, never re-speak or re-derive it/)
 })
 
 test("load accepts natural point cardinality and records one form per operation", () => {
