@@ -647,12 +647,60 @@ test("a durable root restores the entire register file without hidden state", as
   const standing = first.registers
 
   const second = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: root })
-  assert.throws(() => second.start(namespace.export()), /restores from its committed root/)
-  const restored = second.start()
+  // an unchanged assembly reconciles to NOTHING: the bundle rides every
+  // power-on and the settled comparison appends no block
+  const restored = second.start(namespace.export())
   assert.equal(restored.head.value, standing.head.value)
   assert.equal(restored.base.value, standing.base.value)
   assert.equal(restored.tag.value, standing.tag.value)
   assert.equal(restored.frame?.value, standing.frame?.value)
+})
+
+test("a changed seed redeclares the standing line: fresh tag, the window grounded where it stood, the record continuous", async () => {
+  const memory = volatileMemory()
+  const root = new VolatileHead()
+  const first = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([ScriptedModel.say("done")]), tools: new Tools([]), head: root })
+  const old = NamespaceFixture.create(volatileMemory(), "old system")
+  first.start(old.export())
+  first.input([{ kind: "text", text: "go" }])
+  await first.run(1)
+  const standing = first.registers
+  first.stop()
+
+  const grown = NamespaceFixture.create(volatileMemory(), "new system")
+  const second = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: root })
+  const redeclared = second.start(grown.export())
+  // the head IS the fresh declaration, parents[0] the prior head — one line
+  assert.notEqual(redeclared.tag.value, standing.tag.value)
+  assert.equal(redeclared.head.value, redeclared.tag.value)
+  assert.equal(memory.get(redeclared.tag)?.parents[0]?.value, standing.head.value)
+  // the window ground survives the new tag: base stands where it stood
+  assert.equal(redeclared.base.value, standing.base.value)
+  // the new namespace and system govern; the old conversation stays visible
+  const context = second.context()
+  assert.match(context.system.text, /new system/)
+  assert.doesNotMatch(context.system.text, /old system/)
+  assert.equal(context.messages.some((message) => JSON.stringify(message.blocks).includes("go")), true)
+  second.stop()
+
+  // reconciliation is idempotent: the same assembly appends nothing more
+  const third = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: root })
+  const settled = third.start(grown.export())
+  assert.equal(settled.tag.value, redeclared.tag.value)
+  assert.equal(settled.head.value, redeclared.head.value)
+})
+
+test("a changed tool table redeclares the same way — rebirth is not the price of a grown schema", () => {
+  const memory = volatileMemory()
+  const root = new VolatileHead()
+  const namespace = NamespaceFixture.create(volatileMemory(), "system")
+  const first = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: root })
+  const born = first.start(namespace.export())
+  first.stop()
+  const second = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([new Echo()]), head: root })
+  const redeclared = second.start(namespace.export())
+  assert.notEqual(redeclared.tag.value, born.tag.value)
+  assert.equal(second.context().tools.some((held) => held.name === "echo"), true)
 })
 
 test("restore refuses composition that differs from the root system", () => {

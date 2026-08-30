@@ -808,8 +808,18 @@ That same empty data block is the tag's primary origin. Role values remain
 typed reference edges rather than accidentally selecting a Payload's Blob
 chunk as a computation predecessor.
 Provider configuration remains inert tag data and never becomes system text.
-Later starts restore only the existing root: they neither admit a new Bundle
-nor invent a second tag.
+Later starts restore the existing root and then reconcile: the Bundle rides
+every start, and when the standing tag's namespace, tool table, model, and
+capabilities all match the assembled machine, nothing is appended. Any
+difference appends one fresh declaration on the standing line — the same
+block shape as birth, with the standing head as its primary origin and a
+`base` field naming the prior window ground as a typed edge — and the
+selected head moves onto it. A declaration may state its own window ground:
+register derivation reads that `base` for a top declaration block, so the
+visible window survives the new tag; birth states none and opens empty. The
+record keeps every declaration; an unfinished call below a redeclaration
+stays unanswered in the record, the same fate a rebirth dealt it. A restored
+start still refuses a new startup argument.
 
 While Processor advances forked spaces, the durable primary head remains at
 their common request. Processor publishes their current immutable heads as a

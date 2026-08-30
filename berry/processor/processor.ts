@@ -194,6 +194,18 @@ export class Processor {
     return address
   }
 
+  /** Adopt a fresh root declaration appended on the standing line — the
+   * power-on reconciliation's one seam. The block derives as any
+   * declaration does (the top frame IS the declaration), which validates
+   * its stated window ground; committing it moves the selected head, and
+   * every block after it computes under the new tag. */
+  redeclare(tag: Address): Registers {
+    if (!this.started) throw new ProcessorFault("invalid_registers", "no selected machine stands to redeclare")
+    const registers = this.#derive(tag)
+    this.#commit(tag)
+    return registers
+  }
+
   /** One selected-space cycle. The explicit head remains internal so callers
    * cannot split ownership of the primary cursor. */
   async step(signal?: AbortSignal): Promise<StepResult> {
@@ -524,7 +536,7 @@ export class Processor {
     } else if (block.body.kind === "result") {
       registers = this.#registersOfResult(block)
     } else {
-      registers = { head: block.address, base: block.address, tag: block.address }
+      registers = { head: block.address, base: this.#declaredBase(block) ?? block.address, tag: block.address }
     }
 
     for (const input of inputs) {
@@ -532,6 +544,27 @@ export class Processor {
       registers = { ...registers, head: input.address }
     }
     return registers
+  }
+
+  /** A declaration may state its own window ground: an optional `base`
+   * field naming a typed parent. A redeclaration on a standing line
+   * grounds its window where the prior registers stood, so the visible
+   * record survives the new tag; birth states none and opens an empty
+   * window — the two are one shape. */
+  #declaredBase(block: Block): Address | undefined {
+    const value = block.content.find((part) => part.kind === "json")
+    if (value?.kind !== "json" || !CanonicalCodec.isRecord(value.value)) return undefined
+    const spoken = value.value["base"]
+    if (spoken === undefined) return undefined
+    if (typeof spoken !== "string") throw new ProcessorFault("invalid_registers", "declared base is not an address")
+    let address: Address
+    try {
+      address = Address.parse(spoken)
+    } catch {
+      throw new ProcessorFault("invalid_registers", "declared base is not an address")
+    }
+    if (!block.parents.some((parent) => parent.equals(address))) throw new ProcessorFault("invalid_registers", "declared base is not a typed edge")
+    return address
   }
 
   #registersOfResult(result: Block): Registers {

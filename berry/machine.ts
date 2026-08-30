@@ -67,40 +67,97 @@ export class Machine {
     if (!this.#processor.started) {
       const namespace = bundle === undefined
         ? new Tree().write(this.memory)
-        : bundle.closure.roots[0]
-      if (namespace === undefined || (bundle !== undefined && bundle.closure.roots.length !== 1)) throw new Error("start bundle must have exactly one namespace root")
+        : this.#namespaceOf(bundle)
       expectedNamespace = namespace
       bundle?.import(this.memory)
       const origin = this.memory.append(BlockDraft.data([], "world"))
-      const system = this.#systemOf(namespace) ?? origin
-      const tools = this.#tools.definitions as unknown as Json
-      const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
-      const capabilityBlock = this.#capabilities === undefined ? undefined : this.memory.append(BlockDraft.data([{ kind: "json", value: { capabilities: this.#capabilities } }], "world"))
-      const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
-      const tag = this.memory.append(BlockDraft.data([
-        { kind: "json", value: {
-          system: system.value,
-          namespace: namespace.value,
-          tools: toolTable.value,
-          model: this.#modelName,
-          ...(capabilityBlock === undefined ? {} : { capabilities: capabilityBlock.value }),
-          ...(argumentBlock === undefined ? {} : { argument: argumentBlock.value }),
-        } },
-        { kind: "block", block: system },
-        { kind: "block", block: namespace },
-        { kind: "block", block: toolTable },
-        ...(capabilityBlock === undefined ? [] : [{ kind: "block" as const, block: capabilityBlock }]),
-        ...(argumentBlock === undefined ? [] : [{ kind: "block" as const, block: argumentBlock }]),
-      ], "world", [origin]))
-      this.#processor.start(tag)
+      this.#processor.start(this.#declare(namespace, origin, argument))
     } else {
-      if (bundle !== undefined) throw new Error("an existing machine restores from its committed root")
       if (argument !== undefined) throw new Error("restored start cannot carry a new argument")
       this.#processor.start(this.#processor.snapshot())
+      // THE RECONCILIATION (the legacy's law, this architecture's shape):
+      // power-on compares the standing root declaration with the machine
+      // as assembled — the seed's namespace, the connected tools, the
+      // capabilities, the model. A differing assembly appends a FRESH
+      // declaration on the standing line instead of demanding rebirth:
+      // the same block shape as birth, parents[0] the standing head, its
+      // window grounded where the prior registers stood — the record and
+      // the visible window both survive the new tag. An unchanged
+      // assembly appends nothing.
+      if (bundle !== undefined) expectedNamespace = this.#reconcile(bundle)
     }
     this.#verifySystem(this.#processor.registers.tag, expectedNamespace)
     this.#running = true
     return this.#processor.registers
+  }
+
+  #namespaceOf(bundle: Bundle): Address {
+    const namespace = bundle.closure.roots[0]
+    if (namespace === undefined || bundle.closure.roots.length !== 1) throw new Error("start bundle must have exactly one namespace root")
+    return namespace
+  }
+
+  /** The root declaration, one shape for birth and redeclaration: the
+   * declaration names its system, namespace, tool table, model and
+   * capabilities as typed edges; a redeclaration also states its window
+   * ground (`base`) so the standing view survives. parents[0] roots the
+   * lineage — birth's empty origin, or the standing head. */
+  #declare(namespace: Address, ground: Address, argument?: Content, base?: Address): Address {
+    const system = this.#systemOf(namespace) ?? ground
+    const tools = this.#tools.definitions as unknown as Json
+    const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
+    const capabilityBlock = this.#capabilities === undefined ? undefined : this.memory.append(BlockDraft.data([{ kind: "json", value: { capabilities: this.#capabilities } }], "world"))
+    const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
+    const edges = [system, namespace, toolTable, capabilityBlock, argumentBlock, base]
+      .filter((held): held is Address => held !== undefined)
+      .filter((held, at, all) => all.findIndex((other) => other.equals(held)) === at && !held.equals(ground))
+    return this.memory.append(BlockDraft.data([
+      { kind: "json", value: {
+        system: system.value,
+        namespace: namespace.value,
+        tools: toolTable.value,
+        model: this.#modelName,
+        ...(capabilityBlock === undefined ? {} : { capabilities: capabilityBlock.value }),
+        ...(argumentBlock === undefined ? {} : { argument: argumentBlock.value }),
+        ...(base === undefined ? {} : { base: base.value }),
+      } },
+      ...edges.map((held) => ({ kind: "block" as const, block: held })),
+    ], "world", [ground]))
+  }
+
+  /** Power-on reconciliation: answer the namespace the tag must now
+   * name. No drift appends nothing; any drift appends one fresh
+   * declaration and moves the selected head onto it. */
+  #reconcile(bundle: Bundle): Address {
+    const namespace = this.#namespaceOf(bundle)
+    const registers = this.#processor.registers
+    const standing = this.memory.get(registers.tag)
+    const value = standing?.content.find((part) => part.kind === "json")
+    if (value?.kind !== "json" || !CanonicalCodec.isRecord(value.value)) throw new Error("standing root has no configuration")
+    const configured = value.value as Readonly<Record<string, Json>>
+    const codec = new CanonicalCodec()
+    const tools = this.#tools.definitions as unknown as Json
+    const storedTools = typeof configured["tools"] === "string" ? this.#recordedJson(configured["tools"], "tools") : undefined
+    const storedCapabilities = typeof configured["capabilities"] === "string" ? this.#recordedJson(configured["capabilities"], "capabilities") : null
+    const settled =
+      configured["namespace"] === namespace.value &&
+      configured["model"] === this.#modelName &&
+      codec.stringify(storedTools ?? null) === codec.stringify(tools) &&
+      codec.stringify(storedCapabilities) === codec.stringify(this.#capabilities ?? null)
+    if (settled) return namespace
+    bundle.import(this.memory)
+    // An unfinished call below the standing head stays unanswered in the
+    // record — dead work a redeclared line never revisits, the same fate
+    // a rebirth dealt it, with the record now stating both declarations.
+    this.#processor.redeclare(this.#declare(namespace, registers.head, undefined, registers.base))
+    return namespace
+  }
+
+  #recordedJson(address: string, field: string): Json {
+    const parsed = Address.parse(address)
+    const held = this.memory.get(parsed)?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value[field] !== undefined)
+    if (held?.kind !== "json" || !CanonicalCodec.isRecord(held.value)) throw new Error(`standing root ${field} are malformed`)
+    return held.value[field] ?? null
   }
 
   stop(): void {

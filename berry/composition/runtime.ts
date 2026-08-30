@@ -186,15 +186,15 @@ export class Composition {
         ...(this.environment.integer("BERRY_MEDIA_CHARS", 8_000_000) > 0 ? { mediaFold: this.environment.integer("BERRY_MEDIA_CHARS", 8_000_000) } : {}),
       },
     })
-    if (root.read() === undefined) {
-      const bundlePath = this.environment.get("BERRY_BUNDLE")
-      const bundle = bundlePath === undefined || bundlePath === ""
-        ? new Seed(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf })).export()
-        : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
-      machine.start(bundle, argument)
-    } else {
-      machine.start(undefined, argument)
-    }
+    // The bundle rides EVERY power-on, not birth alone: a standing
+    // machine reconciles a changed seed (or tool table, capabilities,
+    // model) as one fresh declaration on its own line — rebirth is no
+    // longer the price of an updated seed.
+    const bundlePath = this.environment.get("BERRY_BUNDLE")
+    const bundle = bundlePath === undefined || bundlePath === ""
+      ? new Seed(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf })).export()
+      : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
+    machine.start(bundle, argument)
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_BUDGET", 256),
       sessions,
