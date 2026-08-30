@@ -109,6 +109,24 @@ test("tool parameters assert the Json domain instead of describing an absent typ
   assert.match(architecture, /a `description`\s+is an annotation and never substitutes for type/)
 })
 
+test("the call argument teaches the address road and the child teaches the stored deliverable", () => {
+  // the copy cascade's law: a judge once received three reports as 34k
+  // re-typed characters because nothing taught that a named address
+  // becomes a typed edge of the child's frame
+  const call = INSTRUCTIONS.find((instruction) => instruction.name === "call")
+  assert.ok(call)
+  assert.match(JSON.stringify(call.parameters), /typed edge of the child's frame/)
+  assert.match(JSON.stringify(call.parameters), /copying a visible value's content into the argument is strictly worse than naming it/)
+  const system = read("seed/system.md")
+  assert.match(system, /name every input value by its exact visible\s+address/)
+  assert.match(system, /store\s+a deliverable that must outlive your words and end naming its address/)
+  // one copy ever exists: the handoff names the address, egress rides `from`
+  assert.match(call.description, /exactly one copy ever exists/)
+  assert.match(system, /a stored value is never re-typed/)
+  const writeFile = read("world/files.ts")
+  assert.match(writeFile, /an all-text data block, or a returned output's words/)
+})
+
 test("load accepts natural point cardinality and records one form per operation", () => {
   const architecture = read("ARCHITECTURE.md")
   const load = INSTRUCTIONS.find((instruction) => instruction.name === "load")

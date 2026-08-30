@@ -9,7 +9,9 @@ import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
 import { Bundle } from "../memory/bundle.ts"
+import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
+import { BlockDraft } from "../memory/block.ts"
 import { Tools } from "../world/tool.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
 
@@ -258,6 +260,48 @@ test("write_file text writes the file and returns its graph value in one gesture
   )
   await assert.rejects(writeFile.invoke({ path: "x.md" }), /exactly one of text and from/)
   await assert.rejects(writeFile.invoke({ path: "x.md", text: "a", from: "value" }), /exactly one of text and from/)
+})
+
+test("write_file from takes a value by address: an all-text data block becomes the file whole, a non-text value refuses with the road", async (t) => {
+  // the copy-cascade's egress law: a stored report reaches the file by
+  // address — a model once re-typed 32k characters into text because
+  // from accepted only a Payload
+  const workspace = mkdtempSync(join(tmpdir(), "berry-from-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  const memory = volatileMemory()
+  const graph = new FileGraph(memory)
+  const writeFile = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+    .find((tool) => tool.definition.name === "write_file")
+  assert.ok(writeFile !== undefined)
+  const stored = memory.append(BlockDraft.data([{ kind: "text", text: "# report\n\nthe stored words\n" }]))
+  const mixed = memory.append(BlockDraft.data([{ kind: "json", value: { ok: true } }, { kind: "text", text: "x" }]))
+  const output = Address.parse(`sha256:${"d".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "write_file", args: {}, references: new Map([["#doc", stored], ["#mixed", mixed]]) }
+
+  const written = await writeFile.invoke({ path: "report.md", from: "#doc" }, undefined, invocation)
+  assert.equal(readFileSync(join(workspace, "report.md"), "utf8"), "# report\n\nthe stored words\n")
+  const state = written.find((part) => part.kind === "json")
+  assert.deepEqual(state?.kind === "json" ? state.value : undefined, {
+    ok: true,
+    path: "report.md",
+    mediaType: "text/markdown",
+    size: 27,
+    bindings: ["report.md"],
+  })
+  // the written value is the file's own: the receipt binds a Payload whose
+  // load-face IS the file — never the source block it came from
+  const bound = written.find((part) => part.kind === "block")
+  assert.ok(bound?.kind === "block" && !bound.block.equals(stored))
+  const face = graph.write(bound.block)
+  assert.equal(face.kind, "file")
+  assert.equal(
+    face.kind === "file" ? new TextDecoder().decode(Buffer.concat([...face.chunks()].map((chunk) => Buffer.from(chunk)))) : "",
+    "# report\n\nthe stored words\n",
+  )
+  await assert.rejects(
+    writeFile.invoke({ path: "x.md", from: "#mixed" }, undefined, invocation),
+    /byte or textual value/,
+  )
 })
 
 test("program sources carry textual media types, never opaque bytes", () => {

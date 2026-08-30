@@ -72,6 +72,19 @@ export const mediaTypeOf = (path: string): string => {
   return MEDIA_TYPES[extension] ?? "application/octet-stream"
 }
 
+/** THE BYTE FACE of one immutable value — the one reading a program
+ * launch, stdin and file egress share: a Payload's whole bytes; an
+ * all-text data block's encoded join; a returned output's spoken words
+ * (a terminal child is itself a value). Anything else has no byte face. */
+export const valueBytes = (memory: Memory, address: Address): Uint8Array | undefined => {
+  const block = memory.get(address)
+  if (block === undefined) return undefined
+  if (block.body.kind === "bytes") return Payload.open(memory, address).bytes()
+  const content = block.body.kind === "data" ? block.body.content : block.body.kind === "output" ? block.body.completion.content : undefined
+  if (content === undefined || !content.every((part) => part.kind === "text")) return undefined
+  return new TextEncoder().encode(content.map((part) => part.kind === "text" ? part.text : "").join(""))
+}
+
 type PathFile = Readonly<{ path: string; mediaType: string; bytes: Uint8Array }>
 type MutableTree = { file?: Readonly<{ mediaType: string; size: number; chunks(): Iterable<Uint8Array> }>; children: Map<string, MutableTree> }
 
@@ -142,6 +155,22 @@ export class FileGraph {
       return { kind: "file", mediaType: payload.mediaType, size: payload.size, chunks: () => payload.chunks() }
     }
     throw new Error(`${root} is neither a Payload nor a Tree of file values`)
+  }
+
+  /** THE FILE FACE of one value for write_file/from — one law with the
+   * byte face (valueBytes): a Payload is a file under its own declared
+   * media (streamed); an all-text data block or a returned output's
+   * words encode under the destination's inferred media; a Tree keeps
+   * the write_directory road. */
+  fileValue(root: Address, mediaType: string): Extract<FileNode, { kind: "file" }> {
+    const block = this.#memory.get(root)
+    if (block?.body.kind === "bytes") {
+      const node = this.write(root)
+      if (node.kind === "file") return node
+    }
+    const bytes = valueBytes(this.#memory, root)
+    if (bytes !== undefined) return { kind: "file", mediaType, size: bytes.length, chunks: () => [bytes] }
+    throw new Error("write_file.from must name one byte or textual value — a Payload, an all-text data block, or a returned output's words; a Tree writes through write_directory")
   }
 
   #node(tree: MutableTree): FileNode {
@@ -504,13 +533,13 @@ class ReadDirectory extends FileTool {
 class WriteFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "write_file",
-    description: "Write one workspace file in one gesture. text is the complete UTF-8 content of the file, admitted to memory before the external write; from instead names an exact visible Payload. Exactly one of text and from. The written value is returned as one immutable graph value bound to its path.",
+    description: "Write one workspace file in one gesture. text is the complete UTF-8 content of the file, admitted to memory before the external write; from instead names an exact visible value whose content becomes the file — a Payload, an all-text data block, or a returned output's words — so a value the record already holds is never re-typed. Exactly one of text and from. The written value is returned as one immutable graph value bound to its path.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "Destination path relative to the workspace." },
         text: { type: "string", description: "Complete UTF-8 file content; exclusive with from." },
-        from: { type: "string", description: "Exact visible Payload address; exclusive with text." },
+        from: { type: "string", description: "Exact visible address of one byte or textual value: a Payload's bytes verbatim, or the complete text of an all-text data block or a returned output's words — the record's content reaches the file without a re-typed copy. Exclusive with text." },
       },
       required: ["path"],
       additionalProperties: false,
@@ -528,10 +557,15 @@ class WriteFile extends FileTool {
       const bytes = new TextEncoder().encode(text)
       root = this.graph.read({ kind: "file", mediaType: mediaTypeOf(path), size: bytes.length, chunks: () => [bytes] }, "world")
     } else {
-      root = this.address(fields, invocation)
+      // THE WRITTEN VALUE IS THE FILE'S OWN: the source's byte face
+      // re-enters through the one ingress seam, so every road's receipt
+      // binds a Payload whose load-face IS the file — identical bytes
+      // land on the same address, and the source stays reachable as the
+      // call record's typed edge.
+      root = this.graph.read(this.graph.fileValue(this.address(fields, invocation), mediaTypeOf(path)), "world")
     }
     const node = this.graph.write(root)
-    if (node.kind !== "file") throw new Error("write_file.from must name one Payload")
+    if (node.kind !== "file") throw new Error("write_file did not produce one file")
     this.files.write(path, node)
     return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node)]
   }

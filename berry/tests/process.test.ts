@@ -525,6 +525,16 @@ test("stdin from writes the named Payload's raw bytes — the record reaches a p
   assert.deepEqual(content[0], { kind: "json", value: { ok: true, process, written: 4, ended: false } })
   assert.deepEqual(external.written[0], bytes)
 
+  // the byte face is one law: an all-text data block crosses by address too
+  const note = memory.append(BlockDraft.data([{ kind: "text", text: "run\n" }]))
+  invocation.references.set("#note", note)
+  const spoken = await tool.invoke({ process, from: "#note" }, undefined, invocation)
+  assert.deepEqual(spoken[0], { kind: "json", value: { ok: true, process, written: 4, ended: false } })
+  assert.deepEqual(external.written[1], new TextEncoder().encode("run\n"))
+  const mixed = memory.append(BlockDraft.data([{ kind: "json", value: { ok: true } }]))
+  invocation.references.set("#mixed", mixed)
+  await assert.rejects(tool.invoke({ process, from: "#mixed" }, undefined, invocation), /byte or textual value/)
+
   // the gate teaches: exactly one road in, and line rides text alone
   await assert.rejects(tool.invoke({ process, text: "x", from: "#feed" }, undefined, invocation), /exactly one of text and from/)
   await assert.rejects(tool.invoke({ process, from: "#feed", line: true }, undefined, invocation), /line rides text alone/)

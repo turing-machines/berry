@@ -411,6 +411,23 @@ const forkOf = (block: WireBlock): Readonly<{ call: string; at: number }> | unde
   return undefined
 }
 
+/** THE ONE SPELLING of a closed call's context key: the call record and
+ * its slot — arity one included (a scalar call is a one-slot bundle).
+ * Fork contexts, card ids, result routing and every frame-pane key
+ * derive through this and nothing else — a second derivation once
+ * dropped the slot on scalar calls and the judge's whole run drew as
+ * "0 records" behind an empty pane. */
+export const contextKeyOf = (call: string, at: number): string => `${call}#${at}`
+
+/** A frame ADDRESS (the processor's fork marker) resolved to its
+ * context key off the page — the server's frame rows name frames by
+ * address, the glass keys every pane by context. */
+export const frameKeyOf = (page: TracePage, frame: string): string => {
+  const block = page.trace.find((held) => held.id === frame)
+  const fork = block === undefined ? undefined : forkOf(block)
+  return fork === undefined ? frame : contextKeyOf(fork.call, fork.at)
+}
+
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
   const byId = new Map(page.trace.map((held) => [held.id, held]))
@@ -475,7 +492,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   for (const block of page.trace) {
     const fork = forkOf(block)
     if (fork === undefined) continue
-    const context = `${fork.call}#${fork.at}`
+    const context = contextKeyOf(fork.call, fork.at)
     contextByForkFrame.set(block.id, context)
     frameByContext.set(context, block.id)
   }
@@ -592,11 +609,11 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           // designation law; address.ts targetOf — the glass's one resolver), so the chip spells it once, never ##
           const asked = held.tool === "call" ? recordOf(held.args)?.["system"] : undefined
           const system = typeof asked === "string" ? (targetOf(asked.replace(/^#/, "").replace(/^sha256:/, "").toLowerCase(), block.parents) ?? asked) : undefined
-          const child = bundle.length === 1 ? block.id : `${block.id}#${at}`
+          const child = contextKeyOf(block.id, at)
           const frame = frameByContext.get(child)
           const card: FeedItem & { kind: "card" } = {
             kind: "card",
-            id: `${block.id}#${at}`,
+            id: child,
             context,
             title: held.tool,
             body: JSON.stringify(held.args, null, 1),
@@ -615,7 +632,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
               const text = typeof argument === "string" ? argument : proseOfJson(argument)
               out.push({
                 kind: "bubble",
-                id: `${block.id}#${at}-argument`,
+                id: `${child}-argument`,
                 context: child,
                 side: "user",
                 segments: [{ kind: "text", text }],
@@ -630,7 +647,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments, warn: completion.stop })
       }
     } else if (body.kind === "result") {
-      const card = cards.get(`${body.call}#${body.at ?? 0}`)
+      const card = cards.get(contextKeyOf(body.call, body.at ?? 0))
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
       if (card !== undefined) {

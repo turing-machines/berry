@@ -303,13 +303,8 @@ export class BerryServer {
       return [block.body.call.value]
     }))
     for (const block of blocks) {
-      if (block.body.kind !== "output") continue
-      const marker = block.body.completion.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && CanonicalCodec.isRecord(part.value["fork"]))
-      const fork = marker?.kind === "json" && CanonicalCodec.isRecord(marker.value) ? marker.value["fork"] : undefined
-      if (!CanonicalCodec.isRecord(fork)) continue
-      const call = fork["call"]
-      const at = fork["at"]
-      if (typeof call === "string" && Number.isSafeInteger(at) && answered.has(`${call}#${at as number}`)) returned.add(block.address.value)
+      const fork = BerryServer.#forkMarker(block)
+      if (fork !== undefined && answered.has(`${fork.call}#${fork.at}`)) returned.add(block.address.value)
     }
     const tag = this.#world.read(registers.tag)
     const systemPart = tag?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
@@ -326,10 +321,12 @@ export class BerryServer {
       cursor = frame?.body.kind === "output" ? frame.body.frame : undefined
     }
     for (const block of blocks) {
-      if (block.body.kind !== "output") continue
-      const calls = new CompletionView(block.body.completion).calls
-      const call = calls.length === 1 && calls[0]?.tool === "call" ? calls[0] : undefined
-      if (call === undefined) continue // a bundle request is the fork point; its one-call children are the frames
+      // only the processor's fork marker is a frame; a model's request —
+      // any arity, one included — is the fork point, never a frame row
+      // (an arity-one request once drew every closed call as two frames)
+      if (block.body.kind !== "output" || BerryServer.#forkMarker(block) === undefined) continue
+      const call = new CompletionView(block.body.completion).calls[0]
+      if (call?.tool !== "call") continue
       const state = observed.get(block.address.value) ?? (registers.frame?.equals(block.address) === true
         ? "current"
         : active.has(block.address.value)
@@ -385,6 +382,19 @@ export class BerryServer {
         ? { kind: "url", process: held.process, url: held.url, title: held.title, raise: held.raise }
         : { kind: "pane", process: held.process, title: held.title, raise: held.raise }),
     }
+  }
+
+  /** The one reading of the processor's fork marker: the fact that makes
+   * an output a FRAME — processor provenance and the recorded {fork:
+   * {call, at}} content (§: only a processor-minted marker opens a frame). */
+  static #forkMarker(block: Block): Readonly<{ call: string; at: number }> | undefined {
+    if (block.body.kind !== "output" || block.provenance !== "processor") return undefined
+    const part = block.body.completion.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value) && CanonicalCodec.isRecord(held.value["fork"]))
+    const fork = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value["fork"] : undefined
+    if (!CanonicalCodec.isRecord(fork)) return undefined
+    const call = fork["call"]
+    const at = fork["at"]
+    return typeof call === "string" && Number.isSafeInteger(at) && (at as number) >= 0 ? { call, at: at as number } : undefined
   }
 
   #sight(): SightPage {

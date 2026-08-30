@@ -5,11 +5,11 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/port.ts"
-import { FileGraph } from "./files.ts"
+import { FileGraph, valueBytes } from "./files.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
 import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionView, SessionWait } from "./process.ts"
-import { programBytes, utf8Text } from "./process.ts"
+import { utf8Text } from "./process.ts"
 
 /** The one spelling of a tool's finite wall: absent, or a positive integer. */
 const positiveTimeout = (tool: string, timeout: Json | undefined): number | undefined => {
@@ -99,7 +99,7 @@ class LaunchProjection {
     if (!CanonicalCodec.isRecord(args)) throw new Error("program arguments must be an object")
     const argv = args["args"] ?? []
     if (!Array.isArray(argv) || !argv.every((held) => typeof held === "string")) throw new Error("args must be an array of strings")
-    const bytes = programBytes(this.#memory, address)
+    const bytes = valueBytes(this.#memory, address)
     if (bytes === undefined) throw new Error(`command ${command} does not address bytes or text`)
     return { kind: "program", program: address, bytes, args: argv as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
   }
@@ -432,7 +432,7 @@ export class StdinTool implements Tool {
       properties: {
         process: { type: "string" },
         text: { type: "string", description: "The bytes to write. Empty text writes nothing — with waitFor that is the pull gesture: carry the next selected event when an earlier answer outlived its wall, instead of resending the command. Exclusive with from." },
-        from: { type: "string", description: "Exact visible Payload address: the machine writes the raw bytes it names, text or binary alike — the record's bytes reach the process without a workspace copy. Exclusive with text and line." },
+        from: { type: "string", description: "Exact visible address of one byte or textual value — a Payload's bytes, an all-text data block, or a returned output's words: the record's content reaches the process without a re-typed copy. Exclusive with text and line." },
         line: { type: "boolean", description: "Append one newline when the text lacks it — a shell acts on completed lines; leave unset when sending keys to a full-screen app. Rides text alone: a payload's bytes cross verbatim." },
         end: { type: "boolean" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in this result." },
@@ -464,11 +464,9 @@ export class StdinTool implements Tool {
       if (fields["line"] === true) throw new Error("line rides text alone — a payload's bytes cross verbatim")
       const address = invocation?.references.get(from)
       if (address === undefined) throw new Error("stdin.from is not one visible address")
-      try {
-        bytes = Payload.open(this.#memory, address).bytes()
-      } catch {
-        throw new Error("stdin.from must name one Payload — a bytes value, not a data block or tree")
-      }
+      const held = valueBytes(this.#memory, address)
+      if (held === undefined) throw new Error("stdin.from must name one byte or textual value — a Payload's bytes, an all-text data block, or a returned output's words")
+      bytes = held
     } else {
       bytes = new TextEncoder().encode(fields["line"] === true && !(text as string).endsWith("\n") ? `${text as string}\n` : (text as string))
     }

@@ -821,7 +821,7 @@ export class Processor {
               const index = /^(?:0|[1-9][0-9]*)$/.test(operand) ? Number(operand) : undefined
               return index !== undefined && Number.isSafeInteger(index) && index < at ? { ...part, block: index } : part
             })
-            return { ...block, content: this.#canonicalTree(recorded) }
+            return { ...block, content: this.#canonicalTree(Processor.#unwrapManifest(recorded)) }
           })
           break
         }
@@ -848,6 +848,22 @@ export class Processor {
     }
   }
 
+  /** The priors' residue at the tree manifest: the taught wrapper spelling
+   * {"tree": {"<key>": ["label", ...]}} resolves to the lawful
+   * {"tree": ["label", ...]} at recording, the way content wrappers do —
+   * a live model lost a pass to the refusal before retrying flat. */
+  static #unwrapManifest(content: readonly Json[]): readonly Json[] {
+    const manifest = content[0]
+    if (!CanonicalCodec.isRecord(manifest) || manifest["kind"] !== "json" || !CanonicalCodec.isRecord(manifest["value"])) return content
+    const value = manifest["value"]
+    const wrapped = value["tree"]
+    if (!CanonicalCodec.isRecord(wrapped)) return content
+    const keys = Object.keys(wrapped)
+    const labels = keys.length === 1 ? wrapped[keys[0] as string] : undefined
+    if (!Array.isArray(labels) || !labels.every((label) => typeof label === "string")) return content
+    return [{ ...manifest, value: { ...value, tree: labels } }, ...content.slice(1)]
+  }
+
   #canonicalTree(content: readonly Json[]): readonly Json[] {
     let declaration: ReturnType<typeof Tree.declaration>
     try {
@@ -866,7 +882,7 @@ export class Processor {
 
   #storedBlocks(value: unknown, addresses: Resolver): readonly StoredBlock[] {
     if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "store blocks must be a non-empty array")
-    return value.map((held, at): StoredBlock => {
+    const drafts = value.map((held, at): StoredBlock => {
       if (!CanonicalCodec.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
         const message = at === 0 && CanonicalCodec.isRecord(held) && Object.hasOwn(held, "kind")
           ? "store blocks[0] is a content part without a preceding draft; put it inside one draft's content"
@@ -905,14 +921,21 @@ export class Processor {
             throw new ProcessorFault("parse_failure", `store content kind ${part["kind"]} is invalid`)
         }
       })
+      return { content }
+    })
+    // Arrangements assert only after EVERY draft's shape holds: a malformed
+    // later part must teach its own repair — a manifest arity fault once
+    // masked a mangled trailing part and the model learned "trees are
+    // broken" instead of the part's lawful spelling.
+    for (const draft of drafts) {
       try {
-        Tree.assertDeclaration(content)
-        Sequence.assertDeclaration(content)
+        Tree.assertDeclaration(draft.content)
+        Sequence.assertDeclaration(draft.content)
       } catch (error) {
         throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : "arrangement declaration is invalid", { cause: error })
       }
-      return { content }
-    })
+    }
+    return drafts
   }
 
   #readSelectionObject(value: unknown): Readonly<{ [key: string]: Json }> | undefined {

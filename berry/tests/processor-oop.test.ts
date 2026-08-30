@@ -519,6 +519,54 @@ test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing
   assert.match(JSON.stringify(itemFault), /content\/item wrappers are not parts/)
 })
 
+test("STORE resolves the taught tree wrapper at recording: a {\"tree\":{\"item\":[...]}} manifest lands as the label array itself", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("store", {
+    blocks: [
+      { content: [{ kind: "text", text: "the one entry" }] },
+      { content: [
+        { kind: "json", value: { tree: { item: ["entry"] } } },
+        { kind: "block", block: 0 },
+      ] },
+    ],
+  }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+  const result = memory.get(processor.snapshot())
+  const verdict = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.deepEqual(verdict?.kind === "json" ? verdict.value : undefined, { ok: true })
+  // spelling is delivery: the RECORD holds the lawful flat manifest
+  const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
+  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const recorded = (args as { blocks?: readonly { content?: readonly Json[] }[] })?.blocks?.[1]?.content?.[0]
+  assert.deepEqual(recorded, { kind: "json", value: { tree: ["entry"] } })
+  // and the stored root reads as the Tree it declared
+  const root = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
+  const tree = root?.kind === "block" ? Tree.of(memory.get(root.block)) : undefined
+  assert.deepEqual(tree?.entries.map((entry) => entry.label), ["entry"])
+})
+
+test("STORE teaches the malformed draft before the manifest's arity: a mangled trailing part names its own repair", async () => {
+  // the live class: an upstream serializer mangled the tree's block parts
+  // into {"$text":"0"} drafts — the arity fault on the manifest taught
+  // "trees are broken" while the real repair was the part's shape
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("store", {
+    blocks: [
+      { content: [{ kind: "text", text: "the note" }] },
+      { content: [{ kind: "json", value: { tree: ["note"] } }] },
+      { $text: "0" },
+    ],
+  }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+  const result = memory.get(processor.snapshot())
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /store blocks\[2\] must be exactly \{ content: \[\.\.\.\] \}/)
+})
+
 test("STORE restores one trailing Part to its adjacent draft before committing the instruction", async () => {
   const { memory, input, genesis } = boot()
   const model = new TableModel(() => instruction("store", {
@@ -580,11 +628,14 @@ test("a declared Tree is canonical or the whole STORE literal is refused before 
   const { memory, input } = boot()
   const brief = "brief that must not become an unreachable partial write"
   const briefAddress = volatileMemory().append(BlockDraft.data(text(brief)))
+  // the taught ARRAY wrapper resolves at recording (the residue witness
+  // above); a wrapper holding no string array stays non-canonical and
+  // the whole literal refuses atomically
   const model = new TableModel(() => instruction("store", {
     blocks: [
       { content: [{ kind: "text", text: brief }] },
       { content: [
-        { kind: "json", value: { tree: { item: ["queue-item-01"] } } },
+        { kind: "json", value: { tree: { item: "queue-item-01" } } },
         { kind: "block", block: 0 },
       ] },
     ],

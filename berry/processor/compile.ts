@@ -155,13 +155,13 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "call",
-    description: "Enter one visible block as the system of a closed child context. Independent calls in one completion fork concurrently and return in call-slot order — a design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration returns as one value. The child's final Block is the returned value and must itself be the deliverable.",
+    description: "Enter one visible block as the system of a closed child context. Independent calls in one completion fork concurrently and return in call-slot order — a design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration returns as one value. The child's final Block is the returned value: speak the complete deliverable itself as that final Block, or store it whole and end with one brief handoff naming its stored address — exactly one copy ever exists, and a value the record already holds is never re-typed into words or into a text argument.",
     parameters: {
       type: "object",
       properties: {
         system: { type: "string", description: "Exact visible Tree label, address or current register word of the child system; one leading # is accepted on a label." },
         base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
-        argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition and every fact the child cannot otherwise see." },
+        argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition. Name every needed value by its exact visible address — a named address is recorded as a typed edge of the child's frame and the child reads it with load; copying a visible value's content into the argument is strictly worse than naming it." },
       },
       required: ["system", "base"],
       additionalProperties: false,

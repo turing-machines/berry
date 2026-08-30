@@ -6,6 +6,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
+import { valueBytes } from "./files.ts"
 import { PaneSession } from "./pane.ts"
 
 /** The session's wake policy, chosen by the spawn's caller — the owner
@@ -228,18 +229,6 @@ export const utf8Text = (bytes: Uint8Array): string | undefined => {
   } catch {
     return undefined
   }
-}
-
-/** The one reading of a program's immutable bytes: a Payload's whole
- * bytes, or an all-text data block's encoded join — the same law at
- * launch projection and at revival. */
-export const programBytes = (memory: Memory, address: Address): Uint8Array | undefined => {
-  const block = memory.get(address)
-  if (block?.body.kind === "bytes") return Payload.open(memory, address).bytes()
-  if (block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")) {
-    return new TextEncoder().encode(block.body.content.map((part) => part.kind === "text" ? part.text : "").join(""))
-  }
-  return undefined
 }
 
 /** The sole owner of live Computer processes and their ordered drains. */
@@ -839,7 +828,7 @@ export class ComputerSessions {
     if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
     const program = result.parents.find((parent) => parent.value === value["program"])
     if (program === undefined) return undefined
-    const bytes = programBytes(this.#memory, program)
+    const bytes = valueBytes(this.#memory, program)
     return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify, ...view }
   }
 

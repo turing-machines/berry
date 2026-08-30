@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
+import { frameKeyOf } from "./feed.ts"
 import { labelOf, spell } from "./address.ts"
 import { presentedBindings } from "./bindings.ts"
 import { color, font } from "./theme.ts"
@@ -57,7 +58,10 @@ export const StatePanel = ({
           {page.frames.map((row) => {
             // THE FRAME FOREST: the top and every observed closed call — a tap opens the frame's own pane. Several fork leaves
             // may be current; only the register file's own frame has one exact compiler sight at /compile.
-            const key = row.frame ?? "base"
+            // the pane key is the CONTEXT key (feed.ts contextKeyOf) — the
+            // server names a frame by its fork-marker address, the glass
+            // keys every pane by the call slot it answers
+            const key = row.frame === undefined ? "base" : frameKeyOf(page, row.frame)
             const label = row.system === undefined ? "top" : nameOf(row.system)
             return (
               <View key={key} style={styles.processRow}>
