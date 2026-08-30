@@ -63,6 +63,23 @@ export class World {
     this.#sessions?.connect((notice) => this.#process(notice))
     this.#sessions?.restore(this.lineage())
     machine.absorb(() => this.#absorb())
+    // STAGE-2 REVIVAL KICK: a head that names an open bundle was cut
+    // mid-settle by a power loss — the record owns the work, so power-on
+    // resumes the settle without waiting for a word.
+    if (this.#openBundle()) {
+      const revision = ++this.#revision
+      this.#setBusy(true, false)
+      this.#log?.info("run_queued", { run: revision, revival: true })
+      this.#queueRun(revision)
+    }
+  }
+
+  /** The one reading of "an open bundle stands at the head": a non-halted
+   * output is a request whose slots await their results — the state a cut
+   * settle leaves behind, and the state a word must never bury. */
+  #openBundle(): boolean {
+    const block = this.memory.get(this.registers.head)
+    return block?.body.kind === "output" && !this.halted
   }
 
   get identity(): string {
@@ -135,7 +152,7 @@ export class World {
    * settle; a staged word answers no address yet. */
   send(content: Content, provenance: Provenance = "world"): Address | undefined {
     if (provenance === "world") this.#sessions?.heard()
-    if (this.#busy && this.#machine.settling) {
+    if (this.#busy && (this.#machine.settling || this.#openBundle())) {
       this.notice(content, provenance, true)
       return undefined
     }
@@ -151,6 +168,13 @@ export class World {
       if (revision === this.#revision) this.#setBusy(false)
       throw error
     }
+    this.#queueRun(revision)
+    return address
+  }
+
+  /** One spelling of the queued run: the newest revision settles on the
+   * tail, and its drain flushes whatever the pass left staged. */
+  #queueRun(revision: number): void {
     const prior = this.#tail
     this.#tail = prior.catch(() => undefined).then(async () => {
       if (revision !== this.#revision) return
@@ -175,7 +199,6 @@ export class World {
         }
       }
     })
-    return address
   }
 
   async run(maxSteps = this.#maxSteps, signal?: AbortSignal): Promise<Readonly<{ head: string; halted: boolean; steps: number }>> {

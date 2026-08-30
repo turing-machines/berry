@@ -84,6 +84,8 @@ export class Processor {
   readonly #json = new CanonicalCodec()
   readonly #listeners = new Set<(head: Address) => void>()
   #lifetime = new AbortController()
+  #revive = false
+  #primaryChildren: Map<string, Address[]> | undefined
 
   constructor(options: ProcessorOptions) {
     this.#memory = options.memory
@@ -123,6 +125,7 @@ export class Processor {
         // A head sufficiently names one computation space; registers are its
         // pure graph fold.
         registersAt: (head) => this.#derive(head),
+        resumeAt: (frame) => this.#resumeAt(frame),
         returnedAt: (head, frame) => this.#returnedAt(head, frame),
         snapshot: () => this.#selectedHead(),
         stepAt: (head, stepOptions) => this.#stepAt(head, stepOptions),
@@ -143,6 +146,12 @@ export class Processor {
     const registers = this.#derive(head)
     if (standing === undefined) this.#commit(head)
     if (this.#lifetime.signal.aborted) this.#lifetime = new AbortController()
+    // STAGE-2 ARMING: a starting head that names an open bundle was cut
+    // mid-settle — arm the revival fold so children resume from their
+    // recorded branches instead of re-deriving from zero. A clean head
+    // keeps every fork free of the record scan.
+    const block = this.#memory.get(registers.head)
+    this.#revive = block?.body.kind === "output" && !this.#halted(registers)
     return registers
   }
 
@@ -297,6 +306,53 @@ export class Processor {
       call,
     }, prior, "processor", [output.address, ...this.#callReferences(call, decoded.addresses)]))
     return frame
+  }
+
+  /** STAGE-2 REVIVAL: the standing head of a frame's recorded branch — the
+   * tip of the primary-parent chain of trace-bearing blocks rooted at the
+   * fork marker. The record owns a frame's life: after a power cut a child
+   * resumes where its lineage stands instead of re-deriving from zero, and
+   * a child whose return already stands joins without a pass. Armed only
+   * when the boot head named an open bundle; a fresh marker — and a
+   * diverged pre-revival branch — answers itself. */
+  #resumeAt(frame: Address): Address {
+    if (!this.#revive) return frame
+    const children = this.#primaryChildren ??= this.#scanPrimaryChildren()
+    let tip = frame
+    for (;;) {
+      const next = children.get(tip.value) ?? []
+      // a recorded return of THIS frame ends the walk: the join reads it
+      // (the frame-return chains off the marker itself, beside the child's
+      // first output — two primary children by law, not a divergence)
+      const returned = next.find((held) => {
+        const block = this.#memory.get(held)
+        return block?.body.kind === "result" && block.body.call.equals(frame)
+      })
+      if (returned !== undefined) return returned
+      if (next.length === 0) return tip
+      if (next.length !== 1) return frame
+      tip = next[0] as Address
+    }
+  }
+
+  /** One fold over the whole record: primary-child edges of the
+   * trace-bearing kinds (a data block's first reference is a value edge,
+   * never a lineage step). Built once per boot, and only when revival is
+   * armed — the fresh road never pays the scan. */
+  #scanPrimaryChildren(): Map<string, Address[]> {
+    const children = new Map<string, Address[]>()
+    for (const address of this.#memory.addresses()) {
+      const block = this.#memory.get(address)
+      if (block === undefined) continue
+      const kind = block.body.kind
+      if (kind !== "output" && kind !== "result" && kind !== "input") continue
+      const parent = this.#graph.parents(block.address)[0]
+      if (parent === undefined) continue
+      const held = children.get(parent.value)
+      if (held === undefined) children.set(parent.value, [block.address])
+      else held.push(block.address)
+    }
+    return children
   }
 
   /** JOIN reads the value returned through one fork frame. A terminal child

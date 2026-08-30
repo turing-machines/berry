@@ -30,6 +30,10 @@ export type LoopOptions = Readonly<{
     haltedAt(head: Address): boolean
     joinAt(head: Address, requests: readonly ToolRequest[], answers: readonly Content[]): Address
     registersAt(head: Address): Registers
+    /** The standing head of a frame's recorded branch — the marker itself
+     * for fresh work, the branch tip when the record already holds a cut
+     * settle's children (stage-2 revival: the record owns a frame's life). */
+    resumeAt(frame: Address): Address
     returnedAt(head: Address, frame: Address): Address | undefined
     snapshot(): Address
     stepAt(head: Address, options?: Readonly<{ signal?: AbortSignal; observe?: boolean; isCurrent?: () => boolean }>): Promise<StepResult>
@@ -204,7 +208,9 @@ export class Loop {
 
   async #frame(request: ToolRequest, maxSteps: number, signal?: AbortSignal, run?: number): Promise<Answer> {
     const frame = this.#transition.fork(request)
-    let head = frame
+    // the frame's branch may already stand in the record (a power cut tore
+    // the settle) — resume from its recorded tip; a fresh marker answers itself
+    let head = this.#transition.resumeAt(frame)
     const observation: FrameObservation = { frame, head, state: "current" }
     this.#frames.set(frame.value, observation)
     this.#publish()

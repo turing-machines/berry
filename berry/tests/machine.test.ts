@@ -14,6 +14,7 @@ import { Graph } from "../memory/graph.ts"
 import type { Json } from "../memory/codec.ts"
 import { Tree } from "../memory/tree.ts"
 import type { Context, MessageBlock } from "../processor/compile.ts"
+import { CompletionView } from "../processor/completion.ts"
 import type { Model } from "../model/model.ts"
 import { ProcessorFault } from "../processor/processor.ts"
 import { World } from "../world/port.ts"
@@ -965,6 +966,77 @@ test("an explicit interrupt revokes every parallel call branch and no late join 
   assert.equal(world.registers.head.equals((receipts[2] as Block).address), true)
   assert.equal(machine.projection().heads.length, 1)
   assert.deepEqual(machine.projection().frames, [])
+})
+
+test("the record owns a frame's life: a power cut mid-settle revives children from their recorded tips, and a returned child joins without a pass", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const head = new VolatileHead()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+
+  // BOOT A: the top forks alpha and beta; alpha returns at once, beta
+  // records one step and hangs; the host dies without a receipt.
+  let betaEntered: (() => void) | undefined
+  const betaGate = new Promise<void>((resolve) => { betaEntered = resolve })
+  let betaPasses = 0
+  const modelA: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument.includes("alpha")) return Promise.resolve(ScriptedModel.say("alpha done"))
+      if (argument.includes("beta")) {
+        betaPasses += 1
+        if (betaPasses === 1) return Promise.resolve(ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "beta step one" }] }] }))
+        betaEntered?.()
+        betaEntered = undefined
+        return new Promise(() => undefined) // the power cut lands here
+      }
+      return Promise.resolve(ScriptedModel.bundle(
+        { tool: "call", args: { system: "child.md", base: "head", argument: "alpha task" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "beta task" } },
+      ))
+    },
+  }
+  const machineA = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelA, tools: new Tools([]), head })
+  machineA.start(fixture.export())
+  const worldA = new World(machineA, {})
+  worldA.send([{ kind: "text", text: "orchestrate" }])
+  await betaGate
+  for (let at = 0; at < 200 && !machineA.projection().frames.some((frame) => frame.state === "returned"); at += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  machineA.stop()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(memory.get(head.read() as Address)?.body.kind, "output") // the open bundle stands, unburied and unreceipted
+
+  // BOOT B over the same record: the kick revives the settle — alpha's
+  // recorded return joins with no pass, beta resumes from its recorded tip.
+  const bArguments: string[] = []
+  let betaWindow: Context | undefined
+  const modelB: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      bArguments.push(argument === "" ? "top" : argument)
+      if (argument.includes("beta")) {
+        betaWindow = context
+        return Promise.resolve(ScriptedModel.say("beta done"))
+      }
+      return Promise.resolve(ScriptedModel.say("joined"))
+    },
+  }
+  const machineB = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelB, tools: new Tools([]), head })
+  machineB.start()
+  const worldB = new World(machineB, {})
+  for (let at = 0; at < 200 && worldB.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(worldB.busy, false)
+
+  assert.deepEqual(bArguments, ["beta task", "top"]) // alpha never re-ran; beta got exactly one finishing pass
+  assert.match(JSON.stringify(betaWindow?.messages ?? []), /beta step one/) // beta resumed ON its recorded work, not from zero
+  const line = worldB.lineage()
+  const request = line.find((block) => block.body.kind === "output" && new CompletionView(block.body.completion).calls.length === 2)
+  assert.ok(request)
+  const joins = line.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  assert.deepEqual(joins.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1])
+  assert.doesNotMatch(JSON.stringify(joins.map((block) => block.content)), /"interrupted"/)
+  machineB.stop()
 })
 
 test("a model refusal becomes one durable trap before World goes idle", async () => {

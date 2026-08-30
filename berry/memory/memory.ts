@@ -8,6 +8,10 @@ import { sameBytes } from "./codec.ts"
 export interface ByteStorage {
   read(address: Address): Uint8Array | undefined
   write(address: Address, bytes: Uint8Array): void
+  /** Every standing address, in no particular order. The revival fold
+   * reads the record whole to derive what lives — state = f(log) needs
+   * the log enumerable, never a second cursor. */
+  list(): Iterable<Address>
 }
 
 export type Entry = Block | Blob
@@ -67,6 +71,11 @@ export class Memory {
     if (entry === undefined) throw new MemoryFault("wrong_kind", `no entry stands at ${address}`)
     if (!(entry instanceof Blob)) throw new MemoryFault("wrong_kind", `${address} names a Block, not a Blob`)
     return entry
+  }
+
+  /** Every standing address — the enumerable face of sigma's domain. */
+  addresses(): Iterable<Address> {
+    return this.#storage.list()
   }
 
   /** One verified observation for graph traversal and transport. */

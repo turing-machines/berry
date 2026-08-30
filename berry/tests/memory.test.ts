@@ -179,6 +179,9 @@ test("Memory verifies an untrusted storage on every read", () => {
     write(address: Address, bytes: Uint8Array): void {
       this.held.write(address, bytes)
     }
+    list(): Iterable<Address> {
+      return this.held.list()
+    }
   }
   const storage = new LyingStorage()
   const memory = new Memory(storage)
