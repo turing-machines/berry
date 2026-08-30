@@ -1,5 +1,6 @@
 import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
+import { valueContent } from "../memory/block.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { ProcessorFrameState, ProcessorProjection, RunResult, StepResult } from "./processor.ts"
 import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
@@ -66,6 +67,7 @@ export class Loop {
   readonly #open = new Map<string, Set<number>>()
   /** top landings deferred while a pass runs — the cycle is the atom */
   readonly #landings: Array<() => void> = []
+  readonly #rests = new Set<() => void>()
   readonly #lifetime: (() => AbortSignal) | undefined
   #running = false
   #wake: (() => void) | undefined
@@ -87,6 +89,33 @@ export class Loop {
   /** No open slots and no live frames: the machine's work is at rest. */
   get quiet(): boolean {
     return this.#open.size === 0 && this.#frames.size === 0
+  }
+
+  /** Rest until a CONTINUATION-worthy moment: the top line's join lands,
+   * or the machine turns quiet. A mid-join landing is deliberately not
+   * one — the law is "only the last landing wakes", and a request buried
+   * under an answered word rests exactly like a trailing one (a machine
+   * once spoke a pass per landing, narrating every researcher's return). */
+  awaitContinuation(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const woken = (): void => {
+        this.#rests.delete(woken)
+        signal.removeEventListener("abort", onAbort)
+        resolve()
+      }
+      const onAbort = (): void => {
+        this.#rests.delete(woken)
+        reject(signal.reason ?? new DOMException("run interrupted", "AbortError"))
+      }
+      this.#rests.add(woken)
+      signal.addEventListener("abort", onAbort, { once: true })
+      if (signal.aborted) onAbort()
+      else if (this.quiet) woken()
+    })
+  }
+
+  #continue(): void {
+    for (const woken of [...this.#rests]) woken()
   }
 
   projection(): ProcessorProjection {
@@ -176,7 +205,7 @@ export class Loop {
   /** One slot's service — tool or child frame, one spelling. */
   #slot(request: ToolRequest, land: (content: Content) => void, maxSteps: number, run?: number): void {
     if (request.tool === "call") {
-      this.#spawnFrame(request, (value) => land([{ kind: "json", value: { ok: true } }, { kind: "block", block: value }]), maxSteps, run)
+      this.#spawnFrame(request, (value) => land(valueContent(value)), maxSteps, run)
       return
     }
     void this.#serve(request, land)
@@ -209,6 +238,7 @@ export class Loop {
       if (held !== undefined && held.size === 0) {
         this.#open.delete(request.output.value)
         this.#log?.info("join_landed", { request: request.output.value })
+        this.#continue()
         if (!this.#running) this.#wake?.()
       }
       this.#publish()

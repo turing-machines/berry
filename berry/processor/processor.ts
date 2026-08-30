@@ -10,7 +10,7 @@ import type { HeadPort, LogPort, ToolPort, ToolRequest } from "./port.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
-import { BlockDraft } from "../memory/block.ts"
+import { BlockDraft, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -295,8 +295,10 @@ export class Processor {
   }
 
   /** The run drives to quiet: a leg ends at each detach under the uniform
-   * form, landings settle between legs, and the budget bounds the passes
-   * across all legs. The signal tears the current pass or the rest. */
+   * form, and the rest between legs holds through mid-join landings —
+   * only a completed join (or quiet) continues it, so a bundle costs one
+   * waking pass however many slots land. The signal tears the pass or
+   * the rest. */
   async run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
     const lease = this.#lease(signal)
     let steps = 0
@@ -304,28 +306,8 @@ export class Processor {
       const result = await this.#loop.run(maxSteps - steps, lease, run)
       steps += result.steps
       if ((result.halted && this.#loop.quiet) || steps >= maxSteps) return { ...result, steps }
-      await this.#landing(lease)
+      await this.#loop.awaitContinuation(lease)
     }
-  }
-
-  /** Rest until any landing publishes — or the lease tears the rest. */
-  #landing(signal: AbortSignal): Promise<void> {
-    return new Promise((resolve, reject) => {
-      let release: () => void = () => undefined
-      const done = (): void => {
-        release()
-        signal.removeEventListener("abort", onAbort)
-        resolve()
-      }
-      const onAbort = (): void => {
-        release()
-        reject(signal.reason ?? new DOMException("run interrupted", "AbortError"))
-      }
-      release = this.#loop.subscribe(done)
-      signal.addEventListener("abort", onAbort, { once: true })
-      if (signal.aborted) onAbort()
-      else if (this.#loop.quiet) done()
-    })
   }
 
   #lease(signal?: AbortSignal): AbortSignal {
@@ -602,12 +584,7 @@ export class Processor {
           values.push(this.#memory.append(BlockDraft.data(content)))
         }
         const roots = this.#graph.tips(values)
-        return {
-          content: [
-            { kind: "json", value: { ok: true } },
-            ...roots.map((block) => ({ kind: "block" as const, block })),
-          ],
-        }
+        return { content: valueContent(...roots) }
       }
       case "load": {
         const content: Part[] = []
@@ -618,7 +595,7 @@ export class Processor {
         const target = this.#operand(addresses, args["address"])
         const base = this.#project(this.#priorRegisters(output).head, target)
         return {
-          content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: target }],
+          content: valueContent(target),
           base,
           references: [target],
         }
@@ -633,8 +610,7 @@ export class Processor {
     if (frameHash === undefined) return registers
     const frame = this.#block(frameHash)
     if (frame.body.kind !== "output") throw new ProcessorFault("invalid_registers", "frame is not an output Block")
-    const content: Content = [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }]
-    const head = this.#memory.append(BlockDraft.result(frame.address, frame.body.tag, content))
+    const head = this.#memory.append(BlockDraft.result(frame.address, frame.body.tag, valueContent(value)))
     return {
       head,
       base: frame.body.base,

@@ -933,6 +933,48 @@ test("landings are quiet and the LAST one wakes: results land by arrival with sl
   machine.stop()
 })
 
+test("a request buried under an answered word rests like a trailing one: mid-join landings stay quiet and only the join wakes — never a narrated pass per landing", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const releases = new Map<string, () => void>()
+  const entered: string[] = []
+  const probe = (name: string): Tool => ({
+    definition: { name, description: "answers when released", parameters: { type: "object", properties: {}, additionalProperties: false } },
+    invoke: () => new Promise((resolve) => {
+      entered.push(name)
+      releases.set(name, () => resolve([{ kind: "json", value: { ok: true, name } }]))
+    }),
+  })
+  let passes = 0
+  const model: Model = {
+    complete: () => {
+      passes += 1
+      if (passes === 1) return Promise.resolve(ScriptedModel.bundle({ tool: "alpha", args: {} }, { tool: "beta", args: {} }))
+      return Promise.resolve(ScriptedModel.say(passes === 2 ? "heard you" : "joined"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([probe("alpha"), probe("beta")]), head: new VolatileHead() })
+  machine.start()
+  const world = new World(machine, {})
+  world.send([{ kind: "text", text: "go" }])
+  for (let at = 0; at < 200 && entered.length < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+
+  world.send([{ kind: "text", text: "then save the report" }]) // the word buries the request under its answer
+  for (let at = 0; at < 200 && passes < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(passes, 2)
+
+  releases.get("beta")?.() // a mid-join landing under the burial
+  for (let at = 0; at < 200 && !world.lineage().some((block) => block.body.kind === "result"); at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(passes, 2) // quiet: no pass narrated the arrival
+
+  releases.get("alpha")?.() // the join wakes exactly one pass
+  for (let at = 0; at < 200 && passes < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(passes, 3)
+  const landed = world.lineage().filter((block) => block.body.kind === "result")
+  assert.equal(landed.length, 2)
+  machine.stop()
+})
+
 test("a model refusal becomes one durable trap before World goes idle", async () => {
   const memory = volatileMemory()
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new FailingModel(new Error("private wire cause")), tools: new Tools([]), head: new VolatileHead() })

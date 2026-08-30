@@ -59,7 +59,9 @@ The four instructions — each tool schema is its exact grammar:
   wakes you with the whole bundle answered. Nothing blocks and nothing is
   lost: between your request and its answers you remain answerable — an
   operator word may arrive, you may act on it, and the landings continue
-  around you. Three decisions, one rule each:
+  around you. A slot answered `{pending: true}` is work already running:
+  its true result will land in its place — never reissue it. Three
+  decisions, one rule each:
 
   - Window — `base` is what the child sees. `"head"` closes the window:
     an independent task, every input named in `argument`. `"base"` shares

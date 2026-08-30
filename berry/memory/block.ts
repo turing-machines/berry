@@ -10,6 +10,15 @@ export type Part =
   | Readonly<{ kind: "block"; block: Address }>
 
 export type Content = readonly Part[]
+
+/** THE VALUE RESULT — the one spelling of a result whose value the record
+ * already holds: the receipt, then one typed block edge per value. Every
+ * road that answers with a recorded block speaks it — store's roots,
+ * set_base's target, a frame's return, a call slot's landing — so a
+ * value always travels by name, never re-typed. */
+export const valueContent = (...blocks: readonly Address[]): Content =>
+  [{ kind: "json", value: { ok: true } }, ...blocks.map((block): Part => ({ kind: "block", block }))]
+
 export type Call = Readonly<{ tool: string; args: Json }>
 export type Completion = Readonly<{
   stop: "halt" | "trap" | "watchdog" | "policy"

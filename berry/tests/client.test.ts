@@ -901,6 +901,29 @@ test("the activity hears a call forming: after the words the ghost stands and th
   assert.deepEqual(activityOf(page, cut), { kind: "idle" })
 })
 
+test("a running bundle's activity line never repeats what the chips spin: call slots are unnamed, only outside tools speak, an all-call bundle draws nothing", () => {
+  const request = (calls: readonly string[]): TracePage => ({
+    ...pageOf([{
+      id: "req",
+      parents: [],
+      provenance: "model",
+      body: { kind: "output", completion: { stop: "halt", content: [], calls: calls.map((tool) => ({ tool, args: {} })) }, tag: "g", base: "g" },
+    }], [], [{ state: "current" }], true),
+    tip: "req",
+  })
+  const pure = activityOf(request(["call", "call", "call"]), undefined)
+  assert.deepEqual(pure, { kind: "trap", tools: [] })
+  assert.equal(activityLabel(pure, "m"), undefined) // the three spinning chips carry the whole story
+  const mixed = activityOf(request(["call", "web_fetch", "web_fetch"]), undefined)
+  assert.equal(activityLabel(mixed, "m"), "running web_fetch, web_fetch")
+  // SSOT of status: after the top answered a word, its busy-ness IS the
+  // children's work — their chips show it, the top draws no "working"
+  const answered = pageOf([], [], [{ state: "current" }, { frame: "f1", system: `sha256:${"d".repeat(64)}`, state: "current" }], true)
+  assert.equal(activityLabel(activityOf(answered, undefined), "m"), undefined)
+  const alone = pageOf([], [], [{ state: "current" }], true)
+  assert.equal(activityLabel(activityOf(alone, undefined), "m"), "working") // nothing else speaks: the line may
+})
+
 test("the glass's one address reader: every notation the model writes — the handle, the bracketed short address, a full sha256, the markdown link over any of them — cuts to the same link when a typed edge answers it; a markdown label that is words stays the label, one that is the address itself gives way to the spelling; an unanswered notation stays prose", () => {
   const target = `sha256:95309513c949${"a".repeat(52)}`
   const other = `sha256:e535508932d6${"b".repeat(52)}`

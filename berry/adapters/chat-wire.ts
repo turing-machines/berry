@@ -34,8 +34,13 @@ const textOfBlocks = (blocks: readonly MessageBlock[]): string =>
     .map((held) => held.text)
     .join("\n")
 
-/** One call as words — the notation an unpaired call writes itself in. */
-const wordsOfCall = (name: string, args: Json): string => `${name} ${json.stringify(args)}`
+/** THE PENDING RECEIPT — the wire's one truthful answer for a slot whose
+ * result has not landed: the slot is the future and `pending` is its
+ * state. The record shows the launch and no landing; re-spelling the call
+ * as prose instead taught a model its own launch was an unexecuted plan
+ * (measured: a word between detach and join made it reissue the whole
+ * bundle). */
+const PENDING_RECEIPT = json.stringify({ pending: true })
 
 /** THE CARRIER — how a payload the window names reaches a provider: the adapter reads the bytes from memory
  * by the descriptor's name and renders them as the dialect's part for that media type under the model's modalities —
@@ -86,8 +91,10 @@ const addressed = (context: Context, address: Context["system"]["address"], cont
  * tool message must follow its call. The window may begin mid-pair (the
  * base moved past the call) or hold a call still unanswered (a closed
  * call's frame is the child's first record; its result comes after the
- * child returns): an unpaired call writes itself as the assistant's words,
- * an unpaired result arrives as delivered information — a user message.
+ * child returns): an unpaired call keeps its wire pair — the pending
+ * receipt answers it — and an unpaired result arrives as delivered
+ * information, a user message: the window tells the line's story in time
+ * order.
  */
 const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
   const out: WireMessage[] = []
@@ -115,13 +122,8 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
   }
   const settle = (): void => {
     deliver()
-    if (open !== undefined && open.calls.size > 0) {
-      const assistant = out[open.at] as WireMessage
-      const answered = (assistant["tool_calls"] as Json[]).filter((held) => !open!.calls.has((held as { id: string }).id))
-      const words = [...open.calls.values()].map((held) => wordsOfCall(held.name, held.args))
-      assistant["content"] = [assistant["content"], ...words].filter((held) => typeof held === "string" && held !== "").join("\n")
-      if (answered.length === 0) delete assistant["tool_calls"]
-      else assistant["tool_calls"] = answered
+    if (open !== undefined) {
+      for (const id of open.calls.keys()) out.push({ role: "tool", tool_call_id: id, content: PENDING_RECEIPT })
     }
     open = undefined
   }
@@ -391,6 +393,28 @@ const foldStream = async (
  * noise dies in that provider's adapter, and the stream fold is the one
  * reader of the raw text, before this reader.
  */
+/** THE TRAILING CALL: a degraded wire sometimes lands the model's call in
+ * the words — no tool_calls at all, the text ending with `<tool> {json}`
+ * on its own line. The intent is unambiguous and dies silently otherwise
+ * (a session once idled at its judge: the call arrived as prose, the
+ * machine lawfully halted, the work stood unfinished), so the one reader
+ * of the wire reads it charitably: the tail lifts into the call it
+ * spells and the words keep what stood before it. Tail-anchored, own
+ * line, whole parsed JSON — an inline example after a colon or inside a
+ * fence never matches. */
+const TRAILING_CALL = /(?:^|\n)([a-z][a-z0-9_]{0,63}) (\{[\s\S]*\})\s*$/
+const liftTrailingCall = (spoken: string): Readonly<{ text: string; call?: Call }> => {
+  const match = TRAILING_CALL.exec(spoken)
+  if (match === null) return { text: spoken }
+  try {
+    const args = JSON.parse(match[2] as string) as Json
+    if (!CanonicalCodec.isRecord(args)) return { text: spoken }
+    return { text: spoken.slice(0, match.index).trimEnd(), call: { tool: match[1] as string, args } }
+  } catch {
+    return { text: spoken }
+  }
+}
+
 const readCompletion = (payload: Json): Completion => {
   const root = CanonicalCodec.isRecord(payload) ? payload : {}
   const choices = root["choices"]
@@ -430,6 +454,11 @@ const readCompletion = (payload: Json): Completion => {
       return { tool, args }
     })
     return { ...completionOf("halt", content, bundle), ...carried }
+  }
+  const lifted = liftTrailingCall(spoken)
+  if (lifted.call !== undefined) {
+    const words: { kind: "text"; text: string }[] = lifted.text === "" ? [] : [{ kind: "text", text: lifted.text }]
+    return { ...completionOf("halt", words, [lifted.call]), ...carried }
   }
   return { stop: "halt", content, ...carried }
 }

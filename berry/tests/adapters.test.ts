@@ -67,6 +67,38 @@ test("ChatWire preserves call/result adjacency and reads a completion", () => {
   }), { stop: "halt", content: [{ kind: "text", text: "done" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
 })
 
+test("an open bundle keeps its wire pairs: tool_calls stand and every unlanded slot is answered {pending:true}, so a word between detach and join never re-reads the launch as an unexecuted plan; a result landing after the word arrives as delivered information", () => {
+  const wordAddress = Address.parse(`sha256:${"5".repeat(64)}`)
+  const lateAddress = Address.parse(`sha256:${"6".repeat(64)}`)
+  const opened: Context = {
+    ...context,
+    messages: [
+      {
+        address: outputAddress,
+        role: "assistant",
+        blocks: [
+          { type: "text", text: "launching" },
+          { type: "tool_use", id: "#333333333333:0", name: "call", args: { system: "#111111111111", base: "head", argument: "alpha" } },
+          { type: "tool_use", id: "#333333333333:1", name: "echo", args: { value: 1 } },
+          { type: "tool_use", id: "#333333333333:2", name: "call", args: { system: "#111111111111", base: "head", argument: "beta" } },
+        ],
+      },
+      { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:1", content: "ok" }] },
+      { address: wordAddress, role: "user", blocks: [{ type: "text", text: "then save the report" }] },
+      { address: lateAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "alpha done" }] },
+    ],
+    addresses: new Map([...context.addresses, ["#555555555555", wordAddress], ["#666666666666", lateAddress]]),
+  }
+  const messages = ChatWire.messages(opened)
+  assert.deepEqual(messages.map((message) => message["role"]), ["system", "assistant", "tool", "tool", "tool", "user", "user"])
+  const assistant = messages[1] as { tool_calls?: readonly { id: string }[] }
+  assert.equal(assistant.tool_calls?.length, 3) // the launch stays spoken as the act it was
+  const pendings = messages.slice(3, 5) as unknown as readonly { tool_call_id: string; content: string }[]
+  assert.deepEqual(pendings.map((held) => held.tool_call_id).sort(), ["call_333333333333_0", "call_333333333333_2"]) // the wire's own id spelling
+  for (const held of pendings) assert.deepEqual(JSON.parse(held.content), { pending: true })
+  assert.match(String(messages[6]?.["content"]), /alpha done/) // the late landing: delivered information after the word, in time order
+})
+
 test("ChatWire folds split text and split call arguments once", async () => {
   async function* chunks() {
     yield { choices: [{ delta: { content: "[#123456789abc] hello " } }] }
@@ -84,6 +116,28 @@ test("ChatWire removes a model's placeholder imitation of the address column", a
   }
   const folded = await ChatWire.fold(chunks())
   assert.deepEqual(ChatWire.completion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "actual words" }] })
+})
+
+test("the trailing call lifts from the words: a degraded wire's call-as-prose on its own line at the tail becomes the call it spells; an inline example, a fenced example, broken JSON, and a tail beside real tool_calls all stay words", () => {
+  const payload = (content: string, tool_calls?: unknown): Parameters<typeof ChatWire.completion>[0] => ({
+    choices: [{ message: { content, ...(tool_calls === undefined ? {} : { tool_calls }) }, finish_reason: "stop" }],
+  } as Parameters<typeof ChatWire.completion>[0])
+  const judge = 'All three reported. Next — the judge.\n**Judge: synthesis**\ncall {"argument":"You are the judge. Merge the three reports.","base":"head","system":"computer.md"}'
+  assert.deepEqual(ChatWire.completion(payload(judge)), {
+    stop: "halt",
+    content: [{ kind: "text", text: "All three reported. Next — the judge.\n**Judge: synthesis**" }],
+    call: { tool: "call", args: { argument: "You are the judge. Merge the three reports.", base: "head", system: "computer.md" } },
+  })
+  const whole = ChatWire.completion(payload('store {"blocks":[{"content":[{"kind":"text","text":"x"}]}]}'))
+  assert.deepEqual(whole, { stop: "halt", content: [], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
+  const inline = 'you could save it like this: store {"blocks":[]}'
+  assert.deepEqual(ChatWire.completion(payload(inline)), { stop: "halt", content: [{ kind: "text", text: inline }] })
+  const fenced = 'an example:\n```\nstore {"blocks":[]}\n```'
+  assert.deepEqual(ChatWire.completion(payload(fenced)), { stop: "halt", content: [{ kind: "text", text: fenced }] })
+  const broken = 'words\ncall {"argument": unclosed'
+  assert.deepEqual(ChatWire.completion(payload(broken)), { stop: "halt", content: [{ kind: "text", text: broken }] })
+  const beside = ChatWire.completion(payload('words\ncall {"argument":"x"}', [{ function: { name: "echo", arguments: '{"value":1}' } }]))
+  assert.deepEqual(beside, { stop: "halt", content: [{ kind: "text", text: 'words\ncall {"argument":"x"}' }], call: { tool: "echo", args: { value: 1 } } })
 })
 
 test("ChatWire reassembles reasoning_details by slot and carries them on the completion", async () => {

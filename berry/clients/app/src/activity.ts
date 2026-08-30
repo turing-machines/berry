@@ -79,7 +79,11 @@ export const activityOf = (page: TracePage | undefined, transient: Transient | u
   if (transient?.started === true) return { kind: "request" }
   if (!page.busy) return { kind: "idle" }
   const tools = toolsOf(page)
-  return tools === undefined ? { kind: "pending" } : { kind: "trap", tools }
+  // status is the working frame's own to show — a closed call's run is
+  // spoken by its spinning chip, never twice: only outside tools are
+  // named here, and a busy line whose work is child frames draws nothing
+  if (tools !== undefined) return { kind: "trap", tools: tools.filter((tool) => tool !== "call") }
+  return page.frames.some((row) => row.frame !== undefined && row.state === "current") ? { kind: "trap", tools: [] } : { kind: "pending" }
 }
 
 /** The activity's one line of chrome — the tail chip and the status row
@@ -101,6 +105,7 @@ export const activityLabel = (activity: Activity, model: string): string | undef
     case "reasoning":
       return `thinking · ${activity.chars}`
     case "trap":
-      return activity.tools.length === 0 ? "running the trap" : `running ${activity.tools.join(", ")}`
+      // an all-call bundle draws NO line: the chips carry the whole story
+      return activity.tools.length === 0 ? undefined : `running ${activity.tools.join(", ")}`
   }
 }
