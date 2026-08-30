@@ -9,7 +9,11 @@ both forms the visible record above is this machine's own established work:
 continue from it and re-derive nothing it already shows. This teaching owns
 decomposition and synthesis; `research.md` owns each child's acquisition
 discipline, and its finite per-frame bounds are the reason to fan out rather
-than stretch one frame. Angle brackets mark prose to substitute.
+than stretch one frame. From the top frame, while the operator's
+conversation continues, run this WHOLE survey behind one
+`call { future: true }`: the receipt keeps you answerable and the finished
+survey arrives as one word — inside that child, the fan-out and the judge
+stay ordinary synchronous calls. Angle brackets mark prose to substitute.
 
 1. Split the brief into self-contained subquestions. A child sees nothing
    beyond the record at its call, so each argument carries the complete

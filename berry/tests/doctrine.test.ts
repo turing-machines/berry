@@ -132,6 +132,11 @@ test("the call argument teaches the address road and the child teaches the store
   // a 20k-word report its grandchild had just returned — the final-words
   // law binds only the report this frame authors
   assert.match(read("seed/research.md"), /already stands as one\s+just-returned child value, never re-speak or re-derive it/)
+  // the teaching meets the priors by their own names: the sync/async
+  // choice anchors on await/go, and the wake law closes it
+  assert.match(system, /`future: true` is\s+`go f\(x\)`/)
+  assert.match(system, /halt — the return wakes you/)
+  assert.match(system, /"future": true/)
 })
 
 test("load accepts natural point cardinality and records one form per operation", () => {

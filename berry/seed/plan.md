@@ -9,7 +9,10 @@ machine's own established work: continue from it and re-derive nothing it
 already shows. This teaching composes the four instructions and adds no
 scheduler, no privileged work record, and no third transition mechanism: the
 obligations and accepted results are ordinary records, and the next move is
-always recomputed from what stands. Angle brackets mark prose to substitute.
+always recomputed from what stands. From the top frame, while the operator's
+conversation continues, a plan that outlives the exchange runs behind one
+`call { future: true }` — the receipt keeps you answerable and the finished
+work arrives as one word. Angle brackets mark prose to substitute.
 
 1. Derive the obligations before the first outside operation. From the
    request's meaning alone state a finite set of obligations, each with its
