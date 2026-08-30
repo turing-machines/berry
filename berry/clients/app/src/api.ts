@@ -1,4 +1,4 @@
-import type { BlobReceipt, SightPage, TracePage, WireFault, WireMemoryEntry } from "../../../server/wire.ts"
+import type { BlobReceipt, LineagePage, SightPage, TracePage, WireFault, WireMemoryEntry } from "../../../server/wire.ts"
 
 /** The client's side of the endpoint: plain JSON over fetch; every non-2xx is
  * the one fault envelope, rethrown as a Fault the UI can state with. */
@@ -79,6 +79,15 @@ export class Api {
   /** One immutable memory entry by its canonical address. */
   memory(address: string): Promise<WireMemoryEntry> {
     return this.#call(`/memory?address=${encodeURIComponent(address)}`) as Promise<WireMemoryEntry>
+  }
+
+  /** One page of the primary lineage, newest first — the memory spine. */
+  lineage(from?: string, count?: number): Promise<LineagePage> {
+    const params = new URLSearchParams()
+    if (from !== undefined) params.set("from", from)
+    if (count !== undefined) params.set("count", String(count))
+    const query = params.toString()
+    return this.#call(`/lineage${query === "" ? "" : `?${query}`}`) as Promise<LineagePage>
   }
 
   /** The blob endpoint's write side: the browser streams the file's body —

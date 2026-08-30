@@ -7,6 +7,7 @@ import type { Block, Completion, Content } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Json } from "../memory/codec.ts"
+import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { ModelEvents } from "../model/model.ts"
@@ -16,7 +17,7 @@ import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { PaneMessage, PaneSink } from "../world/pane.ts"
-import type { BlobReceipt, BundleReceipt, FrameRow, Notification, SightMessage, SightPage, TracePage, ViewRow, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
+import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, SightMessage, SightPage, TracePage, ViewRow, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
 import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
@@ -160,6 +161,10 @@ export class BerryServer {
     }
     if (route === "GET /memory") {
       this.#memory(response, url)
+      return
+    }
+    if (route === "GET /lineage") {
+      this.#lineage(response, url)
       return
     }
     if (route === "GET /bundle") {
@@ -570,6 +575,90 @@ export class BerryServer {
       ? { kind: "blob", address: entry.blob.address.value, size: entry.blob.size }
       : { kind: "block", block: this.#block(entry.block), size: entry.size }
     this.#answer(response, 200, wire)
+  }
+
+  /** THE SPINE DOOR: one page of the primary lineage, newest first —
+   * the walk every register derivation folds, served as compact rows so
+   * the memory screen can show the LINE without pulling the record
+   * whole. A pure projection: summaries are derived, nothing commits. */
+  #lineage(response: ServerResponse, url: URL): void {
+    const spoken = url.searchParams.get("from")
+    let from: Address
+    try {
+      from = spoken === null || spoken === "" ? this.#world.registers.head : Address.parse(spoken)
+    } catch {
+      this.#fault(response, 400, "address_invalid")
+      return
+    }
+    const counted = Number(url.searchParams.get("count") ?? "120")
+    const count = Number.isSafeInteger(counted) ? Math.min(Math.max(counted, 1), 500) : 120
+    const rows: LineageRow[] = []
+    let cursor: Address | undefined = from
+    while (rows.length < count && cursor !== undefined) {
+      const block = this.#world.read(cursor)
+      if (block === undefined) {
+        if (rows.length === 0) {
+          this.#fault(response, 404, "address_unknown", "the lineage walks blocks — a blob has no line")
+          return
+        }
+        cursor = undefined
+        break
+      }
+      rows.push(this.#lineageRow(block))
+      cursor = block.parents[0]
+    }
+    this.#answer(response, 200, { rows, ...(cursor === undefined ? {} : { next: cursor.value }) } satisfies LineagePage)
+  }
+
+  /** One block's compact face: first words, the called tool, a
+   * receipt's verdict — enough to recognize the moment, never the
+   * content itself. */
+  #lineageRow(block: Block): LineageRow {
+    const words = (content: Content): string =>
+      content.filter((part) => part.kind === "text").map((part) => (part.kind === "text" ? part.text : "")).join(" ").replace(/\s+/g, " ").trim().slice(0, 140)
+    const compact = (content: Content): string => {
+      const part = content.find((held) => held.kind === "json")
+      if (part?.kind !== "json") return ""
+      try {
+        return JSON.stringify(part.value).slice(0, 120)
+      } catch {
+        return ""
+      }
+    }
+    const body = block.body
+    const base = { address: block.address.value, provenance: block.provenance }
+    if (body.kind === "bytes") {
+      return { ...base, kind: "bytes", summary: `${body.mediaType} · ${body.size} bytes` }
+    }
+    if (body.kind === "input") {
+      return { ...base, kind: "input", summary: words(body.content) || compact(body.content) || "input" }
+    }
+    if (body.kind === "output") {
+      const call = new CompletionView(body.completion).calls[0]
+      const spokenCall = call === undefined ? "" : `${call.tool} ${JSON.stringify(call.args ?? null).slice(0, 90)}`
+      return {
+        ...base,
+        kind: "output",
+        summary: words(body.completion.content) || spokenCall || body.completion.stop,
+        stop: body.completion.stop,
+        ...(call === undefined ? {} : { tool: call.tool }),
+      }
+    }
+    if (body.kind === "result") {
+      return { ...base, kind: "result", summary: compact(body.content) || words(body.content) || "result" }
+    }
+    // a data block: a root declaration separates sections on the spine;
+    // a Tree or Sequence names its shape; plain data speaks its words
+    const value = block.content.find((part) => part.kind === "json")
+    const configured = value?.kind === "json" && CanonicalCodec.isRecord(value.value) ? value.value : undefined
+    if (configured !== undefined && typeof configured["system"] === "string" && typeof configured["namespace"] === "string" && typeof configured["tools"] === "string") {
+      return { ...base, kind: "data", summary: `declaration · model ${String(configured["model"] ?? "?")}`, declaration: true }
+    }
+    const tree = Tree.of(block)
+    if (tree !== undefined) return { ...base, kind: "data", summary: `tree · ${tree.entries.length} entries` }
+    const sequence = Sequence.of(block)
+    if (sequence !== undefined) return { ...base, kind: "data", summary: `sequence · ${sequence.values.length} values` }
+    return { ...base, kind: "data", summary: words(block.content) || compact(block.content) || "data" }
   }
 
   #bundle(response: ServerResponse, url: URL): void {

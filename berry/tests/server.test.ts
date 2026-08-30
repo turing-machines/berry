@@ -12,7 +12,7 @@ import { LogConfig, Logger, type LogSink } from "../infra/log.ts"
 import type { Model } from "../model/model.ts"
 import type { Context } from "../processor/compile.ts"
 import { BerryServer } from "../server/server.ts"
-import { BUNDLE_TYPE, type Notification, type SightPage, type TracePage, type WireMemoryEntry } from "../server/wire.ts"
+import { BUNDLE_TYPE, type LineagePage, type Notification, type SightPage, type TracePage, type WireMemoryEntry } from "../server/wire.ts"
 import { World } from "../world/port.ts"
 import { Tools } from "../world/tool.ts"
 import { NamespaceFixture } from "./namespace-fixture.ts"
@@ -184,6 +184,22 @@ test("Server renders the committed input and output from the same lineage", asyn
   assert.equal(bundle.ok, true)
   assert.equal(bundle.headers.get("content-type"), BUNDLE_TYPE)
   assert.ok((await bundle.arrayBuffer()).byteLength > 0)
+
+  // THE SPINE DOOR: the primary lineage as compact rows, newest first,
+  // pageable along parents[0]; every row carries a derived summary.
+  const spine = await json(await fetch(`${base}/lineage`)) as LineagePage
+  assert.equal(spine.rows[0]?.address, settled.tip)
+  assert.ok(spine.rows.length >= 3)
+  assert.ok(spine.rows.every((row) => row.summary.length > 0))
+  assert.ok(spine.rows.some((row) => row.kind === "output"))
+  assert.equal(spine.rows.some((row) => row.declaration === true), true)
+  const first = await json(await fetch(`${base}/lineage?count=1`)) as LineagePage
+  assert.equal(first.rows.length, 1)
+  assert.ok(first.next !== undefined)
+  const second = await json(await fetch(`${base}/lineage?from=${encodeURIComponent(first.next ?? "")}&count=1`)) as LineagePage
+  assert.equal(second.rows[0]?.address, first.next)
+  const unknown = await fetch(`${base}/lineage?from=sha256:${"f".repeat(64)}`)
+  assert.equal(unknown.status, 404)
 })
 
 test("trace projects every live fork head before the common join", { timeout: 2_000 }, async (t) => {

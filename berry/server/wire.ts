@@ -52,6 +52,29 @@ export type WireMemoryEntry =
   | Readonly<{ kind: "block"; block: WireBlock; size: number }>
   | Readonly<{ kind: "blob"; address: string; size: number }>
 
+/** One row of the primary lineage — the memory spine's compact face.
+ * The summary is the door's own one-line derivation (first words, the
+ * called tool, a receipt's verdict), never the content itself; the
+ * inspector reads the block whole at GET /memory. A `declaration` row
+ * is a root declaration (birth or a power-on redeclaration) — the
+ * spine draws it as a section boundary. */
+export type LineageRow = Readonly<{
+  address: string
+  kind: "input" | "output" | "result" | "data" | "bytes"
+  provenance: WireBlock["provenance"]
+  summary: string
+  /** an output's stop word — halt, or the trap/watchdog the spine flags */
+  stop?: string
+  /** the first called tool of an output, when one is called */
+  tool?: string
+  declaration?: boolean
+}>
+
+/** One page of the spine, newest first: `rows[0]` is the `from` block
+ * and each next row is the prior block on the primary-parent walk;
+ * `next` names the older continuation, absent at genesis. */
+export type LineagePage = Readonly<{ rows: readonly LineageRow[]; next?: string }>
+
 /** The register file as the processor names it (research/processor-foundation §6):
  * `head` — the chain's tip, the one register whose write commits a step;
  * `base` — the window's cursor; `tag` — the computation's identity, the
