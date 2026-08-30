@@ -16,6 +16,7 @@ import { ComputerSessions } from "../world/process.ts"
 import type { SessionNotice } from "../world/process.ts"
 
 class FakeProcess implements ComputerProcess {
+  readonly written: Uint8Array[] = []
   readonly #queue: ComputerEvent[] = []
   #notify: (() => void) | undefined
   #done = false
@@ -29,6 +30,7 @@ class FakeProcess implements ComputerProcess {
 
   write(bytes: Uint8Array): Promise<number> {
     if (this.#closed) return Promise.reject(new Error("closed"))
+    this.written.push(bytes)
     return Promise.resolve(bytes.length)
   }
 
@@ -503,6 +505,33 @@ test("a written-to terminal-policy session owes one waking answer: the next outp
   await sessions.shutdown()
 })
 
+test("stdin from writes the named Payload's raw bytes — the record reaches a process without a workspace copy", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const origin = Address.parse(`sha256:${"c".repeat(63)}e`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  const tool = new StdinTool(sessions, memory)
+  const bytes = new Uint8Array([0, 159, 146, 150])
+  const payload = Payload.fromBytes(memory, bytes, "application/octet-stream", "world")
+  const output = Address.parse(`sha256:${"d".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "stdin", args: {}, references: new Map([["#feed", payload.descriptor]]) }
+
+  const content = await tool.invoke({ process, from: "#feed" }, undefined, invocation)
+  assert.deepEqual(content[0], { kind: "json", value: { ok: true, process, written: 4, ended: false } })
+  assert.deepEqual(external.written[0], bytes)
+
+  // the gate teaches: exactly one road in, and line rides text alone
+  await assert.rejects(tool.invoke({ process, text: "x", from: "#feed" }, undefined, invocation), /exactly one of text and from/)
+  await assert.rejects(tool.invoke({ process, from: "#feed", line: true }, undefined, invocation), /line rides text alone/)
+  await assert.rejects(tool.invoke({ process }, undefined, invocation), /exactly one of text and from/)
+  await sessions.shutdown()
+})
+
 test("an empty-text awaited stdin is the pull: nothing is written and the result carries the next selected event", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
@@ -513,7 +542,7 @@ test("an empty-text awaited stdin is the pull: nothing is written and the result
   await sessions.open(process, { kind: "command", command: "terminal" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
-  const tool = new StdinTool(sessions)
+  const tool = new StdinTool(sessions, volatileMemory())
 
   const pending = tool.invoke({ process, text: "", waitFor: "stdout", timeoutMs: 200 })
   await wait(0)

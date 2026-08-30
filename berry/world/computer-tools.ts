@@ -434,34 +434,52 @@ export class SpawnTool implements Tool {
 export class StdinTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "stdin",
-    description: "Write text to one live process; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output arrives on the ordinary event road.",
+    description: "Write to one live process — exactly one of text and from; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output arrives on the ordinary event road.",
     parameters: {
       type: "object",
       properties: {
         process: { type: "string" },
-        text: { type: "string", description: "The bytes to write. Empty text writes nothing — with waitFor that is the pull gesture: carry the next selected event when an earlier answer outlived its wall, instead of resending the command." },
-        line: { type: "boolean", description: "Append one newline when the text lacks it — a shell acts on completed lines; leave unset when sending keys to a full-screen app." },
+        text: { type: "string", description: "The bytes to write. Empty text writes nothing — with waitFor that is the pull gesture: carry the next selected event when an earlier answer outlived its wall, instead of resending the command. Exclusive with from." },
+        from: { type: "string", description: "Exact visible Payload address: the machine writes the raw bytes it names, text or binary alike — the record's bytes reach the process without a workspace copy. Exclusive with text and line." },
+        line: { type: "boolean", description: "Append one newline when the text lacks it — a shell acts on completed lines; leave unset when sending keys to a full-screen app. Rides text alone: a payload's bytes cross verbatim." },
         end: { type: "boolean" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in this result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the awaited event; requires waitFor." },
       },
-      required: ["process", "text"],
+      required: ["process"],
       additionalProperties: false,
     },
   }
   readonly #sessions: ComputerSessions
 
-  constructor(sessions: ComputerSessions) {
+  readonly #memory: Memory
+
+  constructor(sessions: ComputerSessions, memory: Memory) {
     this.#sessions = sessions
+    this.#memory = memory
   }
 
-  async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const process = fields["process"]
     const text = fields["text"]
-    if (typeof process !== "string" || typeof text !== "string") throw new Error("stdin needs process and text")
+    const from = fields["from"]
+    if (typeof process !== "string") throw new Error("stdin needs process")
+    if ((typeof text === "string") === (typeof from === "string")) throw new Error("stdin takes exactly one of text and from")
     const { waitFor, timeoutMs } = awaitedEvent("stdin", fields)
-    const bytes = new TextEncoder().encode(fields["line"] === true && !text.endsWith("\n") ? `${text}\n` : text)
+    let bytes: Uint8Array
+    if (typeof from === "string") {
+      if (fields["line"] === true) throw new Error("line rides text alone — a payload's bytes cross verbatim")
+      const address = invocation?.references.get(from)
+      if (address === undefined) throw new Error("stdin.from is not one visible address")
+      try {
+        bytes = Payload.open(this.#memory, address).bytes()
+      } catch {
+        throw new Error("stdin.from must name one Payload — a bytes value, not a data block or tree")
+      }
+    } else {
+      bytes = new TextEncoder().encode(fields["line"] === true && !(text as string).endsWith("\n") ? `${text as string}\n` : (text as string))
+    }
     if (waitFor === undefined) {
       const written = await this.#sessions.write(process, bytes, signal)
       if (written !== bytes.length) throw new Error(`stdin accepted ${written} of ${bytes.length} bytes`)
@@ -568,7 +586,7 @@ export class ComputerTools {
       new RunTool(options),
       new BashTool(options, spawn),
       spawn,
-      new StdinTool(options.sessions),
+      new StdinTool(options.sessions, options.memory),
       new StopTool(options.sessions),
       new ProcessesTool(options.sessions),
     ])

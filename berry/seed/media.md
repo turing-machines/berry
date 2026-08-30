@@ -34,4 +34,8 @@ mechanics, and `terminal-work.md`, which owns the budget.
 4. Media rides by address. A file enters memory whole once, by reading it;
    thereafter its address is the operand — never re-read what a recorded
    conclusion already states, and never paste bytes where an address
-   serves.
+   serves. The road runs both ways: an operator attachment is already such
+   an address — it lives in the record, never on the computer's disk;
+   `write_file {"path", "from": <address>}` places it into the workspace
+   when a tool needs the file itself, and `stdin {"from": <address>}` feeds
+   the raw bytes straight to a live process without a workspace copy.
