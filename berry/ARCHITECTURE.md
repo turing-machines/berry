@@ -353,9 +353,9 @@ primitives:
 `Dispatcher` reduces one recorded call bundle to its deterministic successor.
 Loop has no head port; Dispatcher has neither a head nor a Model port. The
 public execution boundary remains `Processor`. Only Loop invokes fork,
-ordered settlement, and watchdog transitions; they are internal facets of the
+slot service, landing, and watchdog transitions; they are internal facets of the
 one execution path, never public `join` or `exhaust` operations. A public
-one-cycle step may leave a recorded request standing, but cannot settle it;
+one-cycle step may leave a recorded request standing, but cannot serve it;
 resuming execution services that request through Loop.
 
 Each selected head names graph addresses, `ContextCompiler` projects the
@@ -501,22 +501,28 @@ transaction.
 
 Every request, result, fault, return, and watchdog is a block. Dispatcher has
 one bundle path: a scalar `call` is the one-slot case of the same request
-vector, never a direct frame transition. Independent outside calls and closed
-`call` instructions from one completion start concurrently. Their answers commit
-in call-slot order, so completion timing cannot change the lineage or its
-addresses. A serviced bundle fixes its arity: every slot is validated
-independently and receives exactly one terminal result in slot order, so one
-bad operand cannot erase a sibling request. Supersession may leave an
-unanswered historical request; it commits no fabricated result and no reader
-may present that request as live. Language instructions in the same
-bundle observe the same pre-turn context. A closed `call` is the same derived
-fork/join operation at every cardinality: Processor appends one deterministic
-closed frame per slot from the shared pre-turn lineage, advances those frame
-heads concurrently under one cancellation lease, and appends their final
-values onto the parent spine in slot order. The fork frame retains the parent request as a typed
-edge, so a recorded unanswered bundle replays without a hidden continuation
-table; partial branches are merely
-unreachable immutable values until the join stands. The top-level run budget
+vector, never a direct frame transition. Instantaneous slots — language
+instructions and rejected operands — land inline in slot order; every
+external slot — outside tools and closed `call` instructions alike — starts
+concurrently and LANDS by arrival: its result appends to its line the moment
+it completes, quietly, carrying its slot number, and only the bundle's last
+landing wakes the line's continuation. Completion timing thus enters the
+record as arrival order while slot identity stays on every result; the window
+pairs answers by identity, never adjacency. A serviced bundle fixes its
+arity: every slot is validated independently and receives exactly one
+terminal result, so one bad operand cannot erase a sibling request and a
+broken port answers its own slot. Nothing blocks and nothing suspends:
+between its request and its answers a line is simply wakeable — by the last
+landing, or by any word — and a word never tears the work. Language
+instructions in the same bundle observe the same pre-turn context. A closed
+`call` is the same derived fork operation at every cardinality: Processor
+appends one deterministic closed frame per slot from the shared pre-turn
+lineage, drives those frame heads concurrently on the processor lifetime, and
+lands each returned value onto the parent line as it arrives. The fork frame retains the parent request as a typed
+edge, so a recorded request with unanswered slots replays
+without a hidden continuation
+table: revival re-detaches exactly the open slots and resumes each frame from
+its recorded branch tip. The top-level run budget
 counts primary model cycles, including cycles that request outside tools; each
 fork has the same finite patience wall. A delayed Computer termination is
 fenced by the exact child's terminal before signalling again: a host PID is
@@ -670,7 +676,8 @@ asked for exactly that. Small frames are inline; a large or binary frame is one 
 finite TERM/KILL wall. One physical terminal has one computational receipt: a
 natural terminal enters as a process event, while a terminal caused by the
 `stop` Tool is consumed by its committed result. The Tool holds that terminal
-until settlement; abandonment releases the process event so an effect never
+until its landing commits; a slot torn by the lifetime is abandonment, and
+abandonment releases the process event so an effect never
 loses its durable observation. Physical terminal state settles even if a
 downstream event observer refuses; observation failure cannot strand or revive
 the session. Graceful machine shutdown records `suspended`;
@@ -824,11 +831,12 @@ start still refuses a new startup argument.
 While Processor advances forked spaces, the durable primary head remains at
 their common request. Processor publishes their current immutable heads as a
 live read aperture. This observational projection does not authorize resume
-and is not a restorable branch table. After every branch has one terminal
-value, Processor's ordered result spine becomes the selected primary head and
-the aperture collapses back to it. Tool lifecycle acknowledgements are
-withheld until that join stands and are abandoned together if the common
-cancellation lease is revoked.
+and is not a restorable branch table. Each branch's terminal
+value lands on the parent line as it arrives and the aperture narrows as
+frames finish; when the last landing stands, the join is complete on the
+selected primary head. Tool lifecycle acknowledgements commit with their
+landing; a slot torn by the lifetime is suspension — the record keeps it
+open, and revival serves it again.
 
 `tag` is extensional: equal system, namespace, tool table, model, optional
 capabilities declaration, and optional
@@ -866,8 +874,10 @@ A restored session is quiet during start: its observations may be
 recorded but do not begin a model pass until the operator next addresses the
 machine.
 
-One World run owns one cancellation lease. Its signal is the same through
-every nested frame and fans out to every concurrent outside-tool slot. An
+One World run owns one cancellation lease over its passes and its rests;
+detached slot service lives on the processor lifetime, so an explicit
+interrupt tears the run alone — the slots keep landing, and only machine
+stop (suspension) or a slot's own budget ends them. An
 explicit interrupt revokes that lease and waits for the logical run to drain;
 new work never waits behind a handler that ignored cancellation. Model and
 Tool adapters receive the signal and must release their resources, while the
@@ -1027,9 +1037,9 @@ is observable at its HTTP receipt, World lease revocation, Processor
 cycle/tool fence, logical drain, and HTTP answer. The standing head correlates
 the whole road; World and Processor transitions also carry the World-local run
 number.
-Tool diagnostics capture the registers at the transition they describe:
-`tools_prepared` is the branch-local joined value, while `tools_completed` is
-withheld until that settlement belongs to the durable outer join. Neither may
+Slot diagnostics name the transition they describe: `frame_started` and
+`frame_completed` carry each drive's identity, and `join_landed` marks a
+bundle's last landing. None may
 re-read a Processor after it has advanced or returned to its caller.
 Development writes each admitted line to stderr and,
 by default, the same line to `.berry/berry.log`; a diagnostics write failure

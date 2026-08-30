@@ -186,13 +186,6 @@ export class Machine {
     return this.#runningProcessor().projection()
   }
 
-  get settling(): boolean {
-    return this.#running && this.#processor.settling
-  }
-
-  abandonBundle(): boolean {
-    return this.#runningProcessor().abandonBundle()
-  }
 
   subscribeProjection(listener: () => void): () => void {
     return this.#processor.subscribeProjection(listener)
@@ -210,12 +203,16 @@ export class Machine {
     this.#processor.absorb(door)
   }
 
-  returns(door: (content: Content) => void): void {
-    this.#processor.returns(door)
+  wake(door: () => void): void {
+    this.#processor.wake(door)
   }
 
-  reviveFutures(): void {
-    this.#runningProcessor().reviveFutures()
+  get quiet(): boolean {
+    return this.#processor.quiet
+  }
+
+  openWork(): boolean {
+    return this.#running && this.#processor.openWork()
   }
 
   run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {

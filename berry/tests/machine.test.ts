@@ -141,16 +141,6 @@ class NestedGateModel implements Model {
   }
 }
 
-class NestedBundleModel implements Model {
-  readonly signals: AbortSignal[] = []
-
-  complete(_context: Context, signal?: AbortSignal): Promise<Completion> {
-    if (signal !== undefined) this.signals.push(signal)
-    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", argument: `depth ${this.signals.length}` }))
-    return Promise.resolve(ScriptedModel.bundle({ tool: "cooperative", args: {} }, { tool: "uncooperative", args: {} }))
-  }
-}
-
 class ParallelFramesModel implements Model {
   readonly arrivals: string[] = []
   #rootPasses = 0
@@ -209,70 +199,6 @@ class CaptureLog implements LogPort {
   info(message: string, data?: unknown): void { this.events.push({ level: "info", message, data }) }
   warn(message: string, data?: unknown): void { this.events.push({ level: "warn", message, data }) }
   fault(message: string, data?: unknown): void { this.events.push({ level: "fault", message, data }) }
-}
-
-class ParallelFramesGate implements Model {
-  readonly signals: AbortSignal[] = []
-  readonly entered: Promise<void>
-  #arrived = 0
-  #enter: (() => void) | undefined
-
-  constructor() {
-    this.entered = new Promise((resolve) => { this.#enter = resolve })
-  }
-
-  complete(context: Context, signal?: AbortSignal): Promise<Completion> {
-    if (!context.system.text.includes("child doctrine")) {
-      return Promise.resolve(ScriptedModel.bundle(
-        { tool: "call", args: { system: "child.md", base: "head", argument: "one" } },
-        { tool: "call", args: { system: "child.md", base: "head", argument: "two" } },
-        { tool: "call", args: { system: "child.md", base: "head", argument: "three" } },
-      ))
-    }
-    if (signal !== undefined) this.signals.push(signal)
-    this.#arrived += 1
-    if (this.#arrived === 3) this.#enter?.()
-    return new Promise(() => undefined)
-  }
-}
-
-class AbortProbe implements Tool {
-  readonly definition: ToolDefinition
-  readonly entered: Promise<void>
-  readonly aborted: Promise<void>
-  signal: AbortSignal | undefined
-  readonly #cooperative: boolean
-  #enter: (() => void) | undefined
-  #abort: (() => void) | undefined
-  #release: (() => void) | undefined
-
-  constructor(name: string, cooperative: boolean) {
-    this.definition = { name, description: "Wait until interrupted.", parameters: { type: "object" } }
-    this.#cooperative = cooperative
-    this.entered = new Promise((resolve) => { this.#enter = resolve })
-    this.aborted = new Promise((resolve) => { this.#abort = resolve })
-  }
-
-  invoke(_args: Json, signal?: AbortSignal): Promise<Content> {
-    this.signal = signal
-    this.#enter?.()
-    return new Promise((resolve, reject) => {
-      const interrupted = (): void => {
-        this.#abort?.()
-        if (this.#cooperative) reject(new DOMException("probe interrupted", "AbortError"))
-      }
-      signal?.addEventListener("abort", interrupted, { once: true })
-      if (signal?.aborted === true) interrupted()
-      this.#release = () => {
-        signal?.removeEventListener("abort", interrupted)
-        resolve([{ kind: "json", value: { ok: true } }])
-      }
-    })
-  }
-
-  release(): void {
-    this.#release?.()
-  }
 }
 
 test("a new machine needs neither a Bundle nor system.md", () => {
@@ -519,22 +445,27 @@ test("outside tools in one bundle run concurrently and commit by slot", { timeou
   assert.match(secondAnswer.content, /"name":"two"/)
 })
 
-test("a late answer is abandoned after another bundle slot fails", { timeout: 1_000 }, async () => {
+test("slots land independently: a broken port answers its slot with the fault while the sibling still delivers", { timeout: 1_000 }, async () => {
   const tools = new PartialFailureTools()
   const model = new ScriptedModel([
     ScriptedModel.bundle({ tool: "fail", args: {} }, { tool: "late", args: {} }),
+    ScriptedModel.say("done"),
   ])
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory: volatileMemory(), model, tools, head: new VolatileHead() })
   machine.start(undefined, [{ kind: "text", text: "go" }])
 
-  const running = machine.run(1)
+  const running = machine.run(3)
   await tools.lateStarted
-  await assert.rejects(running, (error: unknown) => error instanceof ProcessorFault && error.code === "processor_failed")
   tools.releaseLate()
-  await new Promise<void>((resolve) => { setImmediate(resolve) })
+  const result = await running
 
-  assert.equal(tools.abandoned, 1)
-  assert.equal(tools.committed, 0)
+  assert.equal(result.halted, true)
+  assert.equal(tools.committed, 1) // the sibling landed and committed — no settle failed it
+  assert.equal(tools.abandoned, 0)
+  const closure = new Graph(machine.memory).closure([result.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  const landed = closure.filter((block) => block.body.kind === "result")
+  assert.equal(landed.length, 2)
+  assert.match(JSON.stringify(landed.map((block) => block.content)), /tool boundary failed/) // the broken slot answered its own fault
 })
 
 test("closed calls in one bundle fork concurrently and join by slot without hidden registers", { timeout: 1_000 }, async () => {
@@ -562,32 +493,23 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
   }), ["one answer", "two answer", "three answer"])
 })
 
-test("diagnostics retain every nested tool bundle under its recorded fork frame", async () => {
+test("diagnostics name every frame's drive: two children start, land their work, and complete under their own identities", async () => {
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(volatileMemory(), "root doctrine", { "child.md": [{ kind: "text", text: "child doctrine" }] })
   const log = new CaptureLog()
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new LoggedForkToolsModel(), tools: new Tools([new Echo()]), head: new VolatileHead(), log })
   machine.start(fixture.export(), [{ kind: "text", text: "go" }])
 
-  await machine.run(2)
+  await machine.run(8)
 
-  const nested = (message: string) => log.events.filter((event) => {
-    if (event.message !== message || typeof event.data !== "object" || event.data === null) return false
-    const data = event.data as { tools?: readonly string[]; frame?: string }
-    return data.tools?.length === 1 && data.tools[0] === "echo" && typeof data.frame === "string"
-  })
-  const started = nested("tools_started")
-  const prepared = nested("tools_prepared")
-  const completed = nested("tools_completed")
+  const named = (message: string) => log.events.filter((event) => event.message === message)
+  const started = named("frame_started")
+  const completed = named("frame_completed")
   assert.equal(started.length, 2)
-  assert.equal(prepared.length, 2)
   assert.equal(completed.length, 2)
   assert.equal(new Set(started.map((event) => (event.data as { frame: string }).frame)).size, 2)
-  for (const event of completed) {
-    const data = event.data as { head: string; base: string; frame: string }
-    assert.equal(data.base, data.frame)
-  }
-  assert.equal(new Set(completed.map((event) => (event.data as { head: string }).head)).size, 2)
+  assert.equal(new Set(completed.map((event) => (event.data as { frame: string }).frame)).size, 2)
+  assert.ok(named("join_landed").length >= 1) // the top bundle's last landing announced the join
 })
 
 test("one bundle may mix a language instruction with an outside tool", async () => {
@@ -804,45 +726,11 @@ test("an explicit interrupt revokes a queued run before its first cycle", async 
   assert.equal(world.lineage().some((block) => block.body.kind === "output"), false)
 })
 
-test("an interrupt that tears a settling bundle answers every slot in order — the record never shows an open bundle nobody serves", { timeout: 1_000 }, async () => {
+test("an interrupt tears nothing but a pass: detached slots keep landing on the lifetime and the join completes without receipts", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
-  let entered: (() => void) | undefined
-  const gate = new Promise<void>((resolve) => { entered = resolve })
-  const hang: Tool = {
-    definition: { name: "hang", description: "waits for the abort", parameters: { type: "object", properties: {}, additionalProperties: false } },
-    invoke: (_args, signal) => new Promise((_resolve, reject) => {
-      entered?.()
-      entered = undefined
-      signal?.addEventListener("abort", () => reject(new DOMException("torn", "AbortError")), { once: true })
-    }),
-  }
-  const model: Model = { complete: () => Promise.resolve(ScriptedModel.bundle({ tool: "hang", args: {} }, { tool: "hang", args: {} })) }
-  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([hang]), head: new VolatileHead() })
-  machine.start()
-  const world = new World(machine, {})
-
-  world.send([{ kind: "text", text: "go" }])
-  await gate
-  const request = world.registers.head
-  assert.equal(await world.interrupt(), true)
-
-  const receipts = world.lineage().filter((block) => block.body.kind === "result" && block.body.call.equals(request))
-  assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1])
-  for (const receipt of receipts) {
-    const verdict = receipt.body.kind === "result" ? receipt.body.content.find((part) => part.kind === "json") : undefined
-    assert.deepEqual(verdict?.kind === "json" ? verdict.value : undefined, {
-      ok: false,
-      error: { code: "interrupted", message: "the operator interrupted the machine before this slot completed; nothing of this slot committed — re-issue the call if the work is still wanted" },
-    })
-  }
-  assert.equal(world.registers.head.equals((receipts[1] as Block).address), true)
-})
-
-test("a word during a settle stages instead of superseding: the tool completes, its receipt lands, and the word absorbs at the join boundary", { timeout: 1_000 }, async () => {
-  const memory = volatileMemory()
-  let entered: (() => void) | undefined
-  const gate = new Promise<void>((resolve) => { entered = resolve })
   let release: (() => void) | undefined
+  let entered: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { entered = resolve })
   const slow: Tool = {
     definition: { name: "slow", description: "answers when released", parameters: { type: "object", properties: {}, additionalProperties: false } },
     invoke: () => new Promise((resolve) => {
@@ -861,25 +749,59 @@ test("a word during a settle stages instead of superseding: the tool completes, 
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([slow]), head: new VolatileHead() })
   machine.start()
   const world = new World(machine, {})
-
   world.send([{ kind: "text", text: "go" }])
   await gate
-  const staged = world.send([{ kind: "text", text: "and also save it" }])
-  assert.equal(staged, undefined) // no model pass stands — nothing to supersede; the word waits at the door
-  release?.()
-  for (let at = 0; at < 100 && world.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(await world.interrupt(), true) // tears the resting run alone
   assert.equal(world.busy, false)
+  release?.()
+  for (let at = 0; at < 200 && passes < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(passes, 2)
-
   const line = world.lineage()
-  const receipt = line.findIndex((block) => block.body.kind === "result")
-  const addendum = line.findIndex((block) => block.body.kind === "input" && JSON.stringify(block.content).includes("and also save it"))
-  assert.ok(receipt >= 0 && addendum > receipt) // the settling work lived: its answer stands, the word follows the join
-  assert.match(JSON.stringify(line[receipt]?.body.kind === "result" ? line[receipt]?.content : []), /answered/)
+  assert.ok(line.some((block) => block.body.kind === "result" && JSON.stringify(block.content).includes("answered")))
   assert.doesNotMatch(JSON.stringify(line.map((block) => block.content)), /"interrupted"/)
+  machine.stop()
 })
 
-test("an explicit interrupt reaches a model through nested frames and fences its late completion", { timeout: 1_000 }, async () => {
+test("a word over open slots is answered at once: the input lands, the pass runs, and the landings continue around it", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  let release: (() => void) | undefined
+  let entered: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { entered = resolve })
+  const slow: Tool = {
+    definition: { name: "slow", description: "answers when released", parameters: { type: "object", properties: {}, additionalProperties: false } },
+    invoke: () => new Promise((resolve) => {
+      entered?.()
+      entered = undefined
+      release = () => resolve([{ kind: "json", value: { ok: true, answered: true } }])
+    }),
+  }
+  let passes = 0
+  const model: Model = {
+    complete: () => {
+      passes += 1
+      if (passes === 1) return Promise.resolve(ScriptedModel.call("slow", {}))
+      return Promise.resolve(ScriptedModel.say(passes === 2 ? "heard you" : "joined"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([slow]), head: new VolatileHead() })
+  machine.start()
+  const world = new World(machine, {})
+  world.send([{ kind: "text", text: "go" }])
+  await gate
+  const address = world.send([{ kind: "text", text: "and save it" }])
+  assert.ok(address !== undefined) // no staging: the word commits now and is answered now
+  for (let at = 0; at < 200 && passes < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(passes, 2) // answered while the slot still runs
+  release?.()
+  for (let at = 0; at < 200 && passes < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  const line = world.lineage()
+  const wordAt = line.findIndex((block) => block.body.kind === "input" && JSON.stringify(block.content).includes("and save it"))
+  const landAt = line.findIndex((block) => block.body.kind === "result" && JSON.stringify(block.content).includes("answered"))
+  assert.ok(wordAt >= 0 && landAt > wordAt) // the landing followed the word onto the one line
+  machine.stop()
+})
+
+test("children live on the lifetime: an interrupt leaves them driving, and only machine.stop suspends them for the record", { timeout: 1_000 }, async () => {
   const memory = volatileMemory()
   const model = new NestedGateModel()
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
@@ -888,84 +810,14 @@ test("an explicit interrupt reaches a model through nested frames and fences its
 
   world.send([{ kind: "text", text: "descend" }])
   await model.entered
-  const tip = world.registers.head
-  assert.equal(world.registers.frame, undefined)
-  const frames = world.projection().frames
-  assert.deepEqual(frames.map((frame) => frame.state), ["suspended", "current"])
-  const currentFrame = frames.find((frame) => frame.state === "current")?.frame
-  assert.ok(currentFrame)
-  const frame = memory.get(currentFrame)
-  assert.ok(frame?.body.kind === "output" && frame.body.frame !== undefined)
-
+  // the run rests on the open join; the interrupt tears the rest alone
   assert.equal(await world.interrupt(), true)
   assert.equal(world.busy, false)
-  assert.equal(model.signals.length, 3)
-  assert.ok(model.signals.every((signal) => signal === model.signals[0] && signal.aborted))
-
-  // the eviction speaks: the torn call slot is answered by a receipt, and
-  // the released late completion is fenced behind it
-  const receipted = world.registers.head
-  const receipt = memory.get(receipted)
-  assert.ok(receipt?.body.kind === "result" && receipt.body.call.equals(tip))
-  assert.match(JSON.stringify(receipt.body.content), /"interrupted"/)
+  assert.ok(machine.projection().frames.length > 0) // the children still drive
+  machine.stop() // suspension: the lifetime tears the drives, the record keeps the slot
   model.release()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(world.registers.head.equals(receipted), true)
-})
-
-test("an explicit interrupt fans out to every tool and an uncooperative leaf cannot hold the run", { timeout: 1_000 }, async () => {
-  const memory = volatileMemory()
-  const model = new NestedBundleModel()
-  const cooperative = new AbortProbe("cooperative", true)
-  const uncooperative = new AbortProbe("uncooperative", false)
-  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([cooperative, uncooperative]), head: new VolatileHead() })
-  machine.start(NamespaceFixture.create(volatileMemory(), "system").export())
-  const world = new World(machine, {})
-
-  world.send([{ kind: "text", text: "descend" }])
-  await Promise.all([cooperative.entered, uncooperative.entered])
-  const tip = world.registers.head
-
-  assert.equal(await world.interrupt(), true)
-  await Promise.all([cooperative.aborted, uncooperative.aborted])
-  assert.equal(world.busy, false)
-  assert.ok(cooperative.signal !== undefined && cooperative.signal === uncooperative.signal)
-  assert.ok(model.signals.every((signal) => signal === cooperative.signal && signal.aborted))
-
-  // the top slot wears its interrupted receipt; the released leaf cannot
-  // land a late join past it
-  const receipted = world.registers.head
-  const receipt = memory.get(receipted)
-  assert.ok(receipt?.body.kind === "result" && receipt.body.call.equals(tip))
-  assert.match(JSON.stringify(receipt.body.content), /"interrupted"/)
-  uncooperative.release()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(world.registers.head.equals(receipted), true)
-})
-
-test("an explicit interrupt revokes every parallel call branch and no late join can stand", { timeout: 1_000 }, async () => {
-  const model = new ParallelFramesGate()
-  const memory = volatileMemory()
-  const fixture = NamespaceFixture.create(volatileMemory(), "root doctrine", { "child.md": [{ kind: "text", text: "child doctrine" }] })
-  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
-  machine.start(fixture.export())
-  const world = new World(machine, {})
-
-  world.send([{ kind: "text", text: "fork" }])
-  await model.entered
-  const tip = world.registers.head
-
-  assert.equal(await world.interrupt(), true)
-  assert.equal(world.busy, false)
-  assert.equal(model.signals.length, 3)
-  assert.ok(model.signals.every((signal) => signal === model.signals[0] && signal.aborted))
-  // every parallel branch's slot is answered by a receipt, in slot order
-  const receipts = world.lineage().filter((block) => block.body.kind === "result" && block.body.call.equals(tip))
-  assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
-  assert.ok(receipts.every((block) => JSON.stringify(block.content).includes('"interrupted"')))
-  assert.equal(world.registers.head.equals((receipts[2] as Block).address), true)
-  assert.equal(machine.projection().heads.length, 1)
-  assert.deepEqual(machine.projection().frames, [])
+  assert.equal(machine.quiet, false) // the slot stays OPEN — suspension is not completion
 })
 
 test("the record owns a frame's life: a power cut mid-settle revives children from their recorded tips, and a returned child joins without a pass", { timeout: 2_000 }, async () => {
@@ -1000,12 +852,13 @@ test("the record owns a frame's life: a power cut mid-settle revives children fr
   const worldA = new World(machineA, {})
   worldA.send([{ kind: "text", text: "orchestrate" }])
   await betaGate
-  for (let at = 0; at < 200 && !machineA.projection().frames.some((frame) => frame.state === "returned"); at += 1) {
+  // alpha's landing arrives on its own — the uniform form holds no join
+  for (let at = 0; at < 200 && memory.get(head.read() as Address)?.body.kind !== "result"; at += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
   machineA.stop()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(memory.get(head.read() as Address)?.body.kind, "output") // the open bundle stands, unburied and unreceipted
+  assert.equal(memory.get(head.read() as Address)?.body.kind, "result") // alpha landed; beta's slot stands open, unburied and unreceipted
 
   // BOOT B over the same record: the kick revives the settle — alpha's
   // recorded return joins with no pass, beta resumes from its recorded tip.
@@ -1039,118 +892,45 @@ test("the record owns a frame's life: a power cut mid-settle revives children fr
   machineB.stop()
 })
 
-test("a future call answers its slot with the frame's name, the machine goes idle while the child computes, and the return arrives as one waking word", { timeout: 2_000 }, async () => {
+test("landings are quiet and the LAST one wakes: results land by arrival with slot identity and no pass runs between them", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
-  const head = new VolatileHead()
-  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
-  let releaseChild: (() => void) | undefined
-  let topPasses = 0
+  const releases = new Map<string, () => void>()
+  const entered: string[] = []
+  const probe = (name: string): Tool => ({
+    definition: { name, description: "answers when released", parameters: { type: "object", properties: {}, additionalProperties: false } },
+    invoke: () => new Promise((resolve) => {
+      entered.push(name)
+      releases.set(name, () => resolve([{ kind: "json", value: { ok: true, name } }]))
+    }),
+  })
+  let passes = 0
   const model: Model = {
-    complete: (context) => {
-      const argument = context.argument?.text ?? ""
-      if (argument.includes("side")) {
-        return new Promise((resolve) => { releaseChild = () => resolve(ScriptedModel.say("side quest done")) })
-      }
-      topPasses += 1
-      if (topPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "side task", future: true }))
-      return Promise.resolve(ScriptedModel.say(topPasses === 2 ? "continuing" : "absorbed the return"))
+    complete: () => {
+      passes += 1
+      return Promise.resolve(passes === 1 ? ScriptedModel.bundle({ tool: "alpha", args: {} }, { tool: "beta", args: {} }) : ScriptedModel.say("woken"))
     },
   }
-  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head })
-  machine.start(fixture.export())
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([probe("alpha"), probe("beta")]), head: new VolatileHead() })
+  machine.start()
   const world = new World(machine, {})
   world.send([{ kind: "text", text: "go" }])
-  for (let at = 0; at < 200 && (world.busy || releaseChild === undefined); at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  for (let at = 0; at < 200 && entered.length < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
 
-  // THE NON-BLOCKING PROOF: the machine is idle, the receipt stands, and
-  // the detached child still computes
-  assert.equal(world.busy, false)
-  assert.equal(topPasses, 2)
-  const receipt = world.lineage().find((block) => block.body.kind === "result" && JSON.stringify(block.content).includes('"frame"'))
-  assert.ok(receipt)
-  assert.ok(machine.projection().frames.some((frame) => frame.state === "current"))
+  releases.get("beta")?.() // the second slot answers FIRST
+  for (let at = 0; at < 200 && !world.lineage().some((block) => block.body.kind === "result"); at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(passes, 1) // the landing was quiet: no pass ran on a half-answered bundle
 
-  releaseChild?.()
-  for (let at = 0; at < 200 && topPasses < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
-  for (let at = 0; at < 200 && world.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
-  assert.equal(topPasses, 3)
-  const word = world.lineage().find((block) => block.body.kind === "input" && block.provenance === "processor" && JSON.stringify(block.content).includes('"returned"'))
-  assert.ok(word) // the return word rides the line with its typed edges
-  assert.ok(word.content.filter((part) => part.kind === "block").length >= 2)
+  releases.get("alpha")?.() // the last landing wakes
+  for (let at = 0; at < 200 && passes < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(passes, 2)
+
+  const line = world.lineage()
+  const landed = line.filter((block) => block.body.kind === "result")
+  // arrival order on the line, slot identity on the record
+  assert.deepEqual(landed.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [1, 0])
+  assert.match(JSON.stringify(landed[0]?.content), /beta/)
+  assert.match(JSON.stringify(landed[1]?.content), /alpha/)
   machine.stop()
-})
-
-test("the record owns a future's life: a power cut revives the detached child, its return delivers exactly once, and a later boot delivers nothing twice", { timeout: 3_000 }, async () => {
-  const memory = volatileMemory()
-  const head = new VolatileHead()
-  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
-
-  // BOOT A: the future is forked, the child records one step and hangs,
-  // the machine answers the operator and goes idle; the host dies.
-  let childEntered: (() => void) | undefined
-  const childGate = new Promise<void>((resolve) => { childEntered = resolve })
-  let childPasses = 0
-  const modelA: Model = {
-    complete: (context) => {
-      const argument = context.argument?.text ?? ""
-      if (argument.includes("side")) {
-        childPasses += 1
-        if (childPasses === 1) return Promise.resolve(ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "child step one" }] }] }))
-        childEntered?.()
-        childEntered = undefined
-        return new Promise(() => undefined) // the power cut lands here
-      }
-      return Promise.resolve(childPasses === 0 && context.messages.length < 4
-        ? ScriptedModel.call("call", { system: "child.md", base: "head", argument: "side task", future: true })
-        : ScriptedModel.say("noted"))
-    },
-  }
-  const machineA = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelA, tools: new Tools([]), head })
-  machineA.start(fixture.export())
-  const worldA = new World(machineA, {})
-  worldA.send([{ kind: "text", text: "go" }])
-  await childGate
-  machineA.stop()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-
-  // BOOT B: the revival fold finds the living future, resumes it ON its
-  // recorded step, and the return word lands and wakes the machine.
-  let betaWindow: Context | undefined
-  let bTopPasses = 0
-  const modelB: Model = {
-    complete: (context) => {
-      const argument = context.argument?.text ?? ""
-      if (argument.includes("side")) {
-        betaWindow = context
-        return Promise.resolve(ScriptedModel.say("revived and done"))
-      }
-      bTopPasses += 1
-      return Promise.resolve(ScriptedModel.say("noted the return"))
-    },
-  }
-  const machineB = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelB, tools: new Tools([]), head })
-  machineB.start()
-  const worldB = new World(machineB, {})
-  for (let at = 0; at < 300 && (bTopPasses < 1 || worldB.busy); at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
-  assert.equal(worldB.busy, false)
-  assert.match(JSON.stringify(betaWindow?.messages ?? []), /child step one/) // resumed on its record, not from zero
-  const words = worldB.lineage().filter((block) => block.body.kind === "input" && block.provenance === "processor" && JSON.stringify(block.content).includes('"returned"'))
-  assert.equal(words.length, 1)
-  machineB.stop()
-
-  // BOOT C: everything returned and delivered — the fold delivers nothing
-  // twice and asks the model nothing.
-  let cPasses = 0
-  const modelC: Model = { complete: () => { cPasses += 1; return Promise.resolve(ScriptedModel.say("must not run")) } }
-  const machineC = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: modelC, tools: new Tools([]), head })
-  machineC.start()
-  const worldC = new World(machineC, {})
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  assert.equal(cPasses, 0)
-  assert.equal(worldC.busy, false)
-  const again = worldC.lineage().filter((block) => block.body.kind === "input" && block.provenance === "processor" && JSON.stringify(block.content).includes('"returned"'))
-  assert.equal(again.length, 1)
-  machineC.stop()
 })
 
 test("a model refusal becomes one durable trap before World goes idle", async () => {

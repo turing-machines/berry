@@ -91,16 +91,15 @@ export type StateView = Readonly<{
  * the top (the register file's own chain — no `frame`), and every closed
  * call the lineage holds: `frame` is the call record (the child's head,
  * base and frame register), `system` the address of its system block,
- * `state` where it stands — every concurrently running fork leaf may be
- * `current`; `suspended` waits for a descendant's return, and `returned`
- * has produced its value for the caller's join.
- * Folded from memory with the page, a derivation, never a report. */
+ * `state` where it stands — `current` is alive (driving or wakeable;
+ * nothing suspends under the uniform form), `returned` has produced its
+ * value. Folded from memory with the page, a derivation, never a report. */
 export type FrameRow = Readonly<{
   /** the call record — absent for the top frame */
   frame?: string
   /** the system it runs under — the call's `system` address */
   system?: string
-  state: "current" | "suspended" | "returned"
+  state: "current" | "returned"
 }>
 
 export type TracePage = Readonly<{

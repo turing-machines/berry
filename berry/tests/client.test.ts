@@ -223,7 +223,7 @@ const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: 
   const resume = { id: "res", parents: ["call1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "block" as const, block: "c2" }], tag: "g" } }
   const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "the routine returned" }] }, tag: "g", base: "g" } }
   // while the child runs: the stack says the child is current, the page is busy
-  const running = pageOf([top, marker, childOut, childResult, aside, childEnd], [], [{ state: "suspended" }, { frame: "f1", system: DECL, state: "current" }], true)
+  const running = pageOf([top, marker, childOut, childResult, aside, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const feed = buildFeed(running)
   assert.deepEqual(feed.map((item) => [item.kind, item.context]), [
     ["bubble", "base"],
@@ -677,7 +677,7 @@ test("fork slots keep distinct arguments and fold each recorded branch behind on
   const live = pageOf(
     [request, firstFrame, firstAnswer, secondFrame],
     [],
-    [{ state: "suspended" }, { frame: "frame-0", system, state: "returned" }, { frame: "frame-1", system, state: "current" }],
+    [{ state: "current" }, { frame: "frame-0", system, state: "returned" }, { frame: "frame-1", system, state: "current" }],
     true,
   )
   const liveFeed = buildFeed(live)

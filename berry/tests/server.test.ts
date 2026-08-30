@@ -220,7 +220,7 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   await model.entered
   const initial = await json(await fetch(`${base}/trace`)) as TracePage
   assert.equal(initial.busy, true)
-  assert.equal(initial.frames[0]?.state, "suspended")
+  assert.equal(initial.frames[0]?.state, "current") // the top never suspends under the uniform form
   assert.equal(initial.frames.filter((frame) => frame.frame !== undefined && frame.state === "current").length, 2)
   const forkFrames = initial.trace.filter((block) => block.provenance === "processor" && block.body.kind === "output" && JSON.stringify(block.body.completion.content).includes('"fork"'))
   assert.equal(forkFrames.length, 2)
@@ -255,6 +255,10 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   assert.ok(firstFrame !== undefined && secondFrame !== undefined)
   assert.equal(partial.frames.find((frame) => frame.frame === firstFrame.id)?.state, "returned")
   assert.equal(partial.frames.find((frame) => frame.frame === secondFrame.id)?.state, "current")
+  // the landing already stands: the returned branch answered its slot the
+  // moment it finished — no sibling holds it back; the branch's own
+  // frame-return stays off the page (nothing references it)
+  assert.equal(partial.trace.filter((block) => block.body.kind === "result").length, 1)
   assert.equal(partial.trace.some((block) => block.body.kind === "result" && block.body.call === firstFrame.id), false)
 
   model.release("second")

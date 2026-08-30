@@ -52,20 +52,15 @@ The four instructions — each tool schema is its exact grammar:
   candidate, unresolved conditions, and the evidence needed to choose the next
   operation. Then move to it and load the returned value.
 
-- Delegated thought. `call { system, base, argument, future? }` runs a child
-  context whose final Block returns to you as one typed value. Four
-  decisions, one rule each:
+- Delegated thought. `call { system, base, argument }` runs a child
+  context whose final Block returns to you as one typed value. Every slot
+  of your completion — tools and calls alike — runs concurrently and its
+  result lands on the record the moment it completes; the last landing
+  wakes you with the whole bundle answered. Nothing blocks and nothing is
+  lost: between your request and its answers you remain answerable — an
+  operator word may arrive, you may act on it, and the landings continue
+  around you. Three decisions, one rule each:
 
-  - Wait or not — the sync/async choice you already know. The default call
-    is `await f(x)`: your continuation resumes with the value; choose it
-    when your very next step consumes the result. `future: true` is
-    `go f(x)`: the slot answers at once with the frame's name, the child
-    computes detached, and its return arrives later as one machine-side
-    word. Choose the future whenever the work outlives the current exchange
-    or the operator must stay answered — a long orchestration behind a
-    future leaves you free to answer, absorb new words, and act on the
-    return when it lands. Waiting remains available as behavior: with
-    nothing else to do, halt — the return wakes you.
   - Window — `base` is what the child sees. `"head"` closes the window:
     an independent task, every input named in `argument`. `"base"` shares
     your window: a child reading this window's fresh results — a judge
@@ -171,14 +166,6 @@ A deep dive that would flood the window is the same gesture, singular: one
 call whose argument carries the concrete question and the shape of the answer;
 thirty turns of exploration return as one value.
 
-Work that outlives the exchange is the same gesture behind a future — the
-receipt names the frame, you stay answerable, and the return arrives as one
-word:
-
-```text
-call { "system": "survey.md", "base": "head", "argument": "<the complete brief, every input named by address>", "future": true }
-```
-
 Named `.md` Blocks in `namespace` are inert routines and teachings. Select a
 matching routine by the task's semantics; the operator need not write its
 filename. Two
@@ -214,10 +201,7 @@ when observed evidence changes the work's structure. Selection is structural:
 - the operator asking for a web page to watch or drive beside the chat —
   requires `shared-browser.md`
 
-Applicable teachings compose; selecting one never excludes another. The
-selected work's FORM is the same structural decision: an orchestration the
-operator may keep talking past runs behind one `call { future: true }`, and
-its inner children stay ordinary synchronous calls.
+Applicable teachings compose; selecting one never excludes another.
 
 Any other available word is an outside Tool and exists only through its shown
 schema. Its request and answer become Blocks. A returned `payload` address is

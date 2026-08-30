@@ -248,7 +248,7 @@ export class Architecture {
       const name = memberName(member, processorSource)
       return name === undefined ? [] : [name]
     }))
-    for (const required of ["head", "stepAt", "fork", "joinAt"]) {
+    for (const required of ["head", "stepAt", "fork", "landAt"]) {
       if (!names.has(required)) violations.push(`processor/processor.ts: Processor must own ${required} (§8, §11)`)
     }
     const heads = processorClass.members.filter((member) => (
@@ -276,7 +276,7 @@ export class Architecture {
       const name = memberName(member, loopSource)
       return name === undefined ? [] : [name]
     }))
-    for (const required of ["frames", "run", "settle", "frame"]) {
+    for (const required of ["frames", "run", "slot", "drive"]) {
       if (!names.has(required)) violations.push(`processor/loop.ts: Loop must own ${required} (§8)`)
     }
     visit(loopClass, (node) => {
@@ -292,7 +292,7 @@ export class Architecture {
       const name = memberName(member, dispatchSource)
       return name === undefined ? [] : [name]
     }))
-    for (const required of ["settleRecordedOutput", "dispatch", "completeCalls"]) {
+    for (const required of ["settleRecordedOutput", "dispatch", "externals"]) {
       if (!names.has(required)) violations.push(`processor/dispatch.ts: Dispatcher must own ${required} (§8)`)
     }
     visit(dispatcherClass, (node) => {

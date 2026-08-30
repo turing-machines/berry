@@ -311,30 +311,18 @@ export class BerryServer {
     const system = systemPart?.kind === "json" && CanonicalCodec.isRecord(systemPart.value) && typeof systemPart.value["system"] === "string"
       ? systemPart.value["system"]
       : undefined
+    // nothing suspends under the uniform form: a frame is `returned` once
+    // its value stands, `current` otherwise — alive by the record,
+    // wakeable by law; the top is always current
     const observed = new Map(projection.frames.map((held) => [held.frame.value, held.state] as const))
-    const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: registers.frame === undefined && observed.size === 0 ? "current" : "suspended" }]
-    const active = new Set<string>()
-    let cursor = registers.frame
-    while (cursor !== undefined) {
-      active.add(cursor.value)
-      const frame = this.#world.read(cursor)
-      cursor = frame?.body.kind === "output" ? frame.body.frame : undefined
-    }
+    const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: "current" }]
     for (const block of blocks) {
       // only the processor's fork marker is a frame; a model's request —
       // any arity, one included — is the fork point, never a frame row
-      // (an arity-one request once drew every closed call as two frames)
       if (block.body.kind !== "output" || BerryServer.#forkMarker(block) === undefined) continue
       const call = new CompletionView(block.body.completion).calls[0]
       if (call?.tool !== "call") continue
-      const state = observed.get(block.address.value) ?? (registers.frame?.equals(block.address) === true
-        ? "current"
-        : active.has(block.address.value)
-          ? "suspended"
-          : returned.has(block.address.value)
-            ? "returned"
-            : undefined)
-      if (state === undefined) continue
+      const state = observed.get(block.address.value) ?? (returned.has(block.address.value) ? "returned" : "current")
       const system = CanonicalCodec.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
       frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })
     }
@@ -451,9 +439,7 @@ export class BerryServer {
       ...attachments.map((held) => ({ kind: "block" as const, block: held.address })),
     ]
     const address = this.#world.send(content)
-    // a word staged behind a settling run has no address yet — it lands
-    // at the join boundary and the memory notification announces it
-    this.#answer(response, 202, address === undefined ? { staged: true } : { address: address.value })
+    this.#answer(response, 202, { address: address.value })
   }
 
   /** THE VIEW ACT: a human interaction on a presented control returns as
@@ -504,7 +490,7 @@ export class BerryServer {
     ]
     if (event !== undefined) {
       const address = this.#world.send(content)
-      this.#answer(response, 202, address === undefined ? { staged: true } : { address: address.value })
+      this.#answer(response, 202, { address: address.value })
       return
     }
     this.#world.notice(content, "world", true)

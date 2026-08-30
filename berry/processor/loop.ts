@@ -1,113 +1,101 @@
 import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
-import type { Memory } from "../memory/memory.ts"
-import type { Registers } from "./compile.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { ProcessorFrameState, ProcessorProjection, RunResult, StepResult } from "./processor.ts"
 import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
 
-type Settlement = Readonly<{ commit(): void; abandon(): void }>
-type HeadSettlement = Settlement & Readonly<{ head: Address }>
-type Answer = Settlement & Readonly<{ content: Content }>
+/** One live frame: its recorded identity, the tip of its line, and the
+ * landing that hands its returned value to the slot it answers. */
 type FrameObservation = {
   frame: Address
   head: Address
   state: ProcessorFrameState["state"]
   value?: Address
+  outstanding: number
+  budget: number
+  land: (value: Address) => void
 }
 
 export type LoopOptions = Readonly<{
-  memory: Memory
   tools: ToolPort
   transition: Readonly<{
-    /** Service the door's staged words at the instruction boundary: called
-     * before each top-level cycle's snapshot so absorbed words compile into
-     * that cycle instead of superseding it. */
+    /** Service the door's staged words at the instruction boundary. */
     absorb?(): void
     commit(head: Address): void
     exhaustAt(head: Address, maxSteps: number): Address
     fork(request: ToolRequest): Address
-    /** True for a call whose recorded arguments said future: the slot is
-     * answered at once with the frame's name and the child runs detached. */
-    futureOf(request: ToolRequest): boolean
     haltedAt(head: Address): boolean
-    joinAt(head: Address, requests: readonly ToolRequest[], answers: readonly Content[]): Address
-    registersAt(head: Address): Registers
-    /** The standing head of a frame's recorded branch — the marker itself
-     * for fresh work, the branch tip when the record already holds a cut
-     * settle's children (stage-2 revival: the record owns a frame's life). */
+    /** Append one slot's result on the line whose tip stands — THE LANDING:
+     * results arrive in completion order, the slot identity rides `at`. */
+    land(request: ToolRequest, tip: Address, content: Content): Address
+    /** The unanswered external slots of the trailing request at this tip —
+     * the revival read: a line whose slots died with a host re-detaches
+     * them instead of stepping past open work. `resting` is true when no
+     * word stands above the open work — nothing new to think about, the
+     * landings own the continuation. Empty when the tip IS the request
+     * (the step road re-dispatches it whole). */
+    openAt(tip: Address): Readonly<{ requests: readonly ToolRequest[]; resting: boolean }>
     resumeAt(frame: Address): Address
     returnedAt(head: Address, frame: Address): Address | undefined
     snapshot(): Address
     stepAt(head: Address, options?: Readonly<{ signal?: AbortSignal; observe?: boolean; isCurrent?: () => boolean }>): Promise<StepResult>
     trapAt(head: Address, fault: ProcessorFault): Address
   }>
-  /** The processor's lifetime signal: a detached future drive lives on it,
-   * never on one run — an interrupt tears the foreground alone. */
+  /** Slot service lives on the processor lifetime, never on one run: an
+   * interrupt tears the foreground pass alone. */
   lifetime?: () => AbortSignal
   log?: LogPort
 }>
 
-/** Processor control loop: schedule graph-named spaces, await peripherals,
- * and expose their live read aperture. Durable semantics remain in the
- * transition and every join remains slot-deterministic. */
+/**
+ * THE UNIFORM FORM (the operator's resolution, 2026-08-30): every external
+ * slot of a bundle — tool and call alike — runs detached; its result LANDS
+ * on its line when it completes, quietly, in arrival order; only the
+ * bundle's LAST landing wakes the line's continuation. Nothing blocks and
+ * nothing suspends: a parent between its request and its join is simply
+ * wakeable — by the last landing, or by any word. There is no settle to
+ * tear, so a word never kills work and needs no staging.
+ */
 export class Loop {
-  readonly #memory: Memory
   readonly #tools: ToolPort
   readonly #transition: LoopOptions["transition"]
   readonly #log: LogPort | undefined
   readonly #listeners = new Set<() => void>()
   readonly #frames = new Map<string, FrameObservation>()
+  /** the top line's open slots: request address → unanswered slot numbers */
+  readonly #open = new Map<string, Set<number>>()
+  /** top landings deferred while a pass runs — the cycle is the atom */
+  readonly #landings: Array<() => void> = []
   readonly #lifetime: (() => AbortSignal) | undefined
-  #settling = false
-  #deliver: ((content: Content) => void) | undefined
-  readonly #undelivered: Content[] = []
+  #running = false
+  #wake: (() => void) | undefined
 
   constructor(options: LoopOptions) {
-    this.#memory = options.memory
     this.#tools = options.tools
     this.#transition = options.transition
     this.#lifetime = options.lifetime
     this.#log = options.log
   }
 
-  /** THE RETURN DOOR: a detached frame's return leaves the loop as one
-   * machine-side word; the connected door records it at a cycle boundary.
-   * Words spoken before the door stands are held, never lost. */
-  returns(door: (content: Content) => void): void {
-    if (this.#deliver !== undefined) throw new Error("the return door is already connected")
-    this.#deliver = door
-    for (const content of this.#undelivered.splice(0)) door(content)
+  /** THE WAKE DOOR: the top line's join completed while no run stood — the
+   * connected door begins the continuation pass. */
+  wake(door: () => void): void {
+    if (this.#wake !== undefined) throw new Error("the wake door is already connected")
+    this.#wake = door
+  }
+
+  /** No open slots and no live frames: the machine's work is at rest. */
+  get quiet(): boolean {
+    return this.#open.size === 0 && this.#frames.size === 0
   }
 
   projection(): ProcessorProjection {
-    const heads = Address.unique([
-      this.#transition.snapshot(),
-      ...[...this.#frames.values()].map((observation) => observation.value ?? observation.head),
-    ])
-    const states = new Map<string, ProcessorFrameState["state"]>()
-    const rank = (state: ProcessorFrameState["state"]): number => state === "current" ? 3 : state === "suspended" ? 2 : 1
-    const admit = (frame: Address, state: ProcessorFrameState["state"]): void => {
-      const prior = states.get(frame.value)
-      if (prior === undefined || rank(state) > rank(prior)) states.set(frame.value, state)
-    }
-    for (const observation of this.#frames.values()) {
-      if (observation.state === "returned") {
-        admit(observation.frame, "returned")
-        continue
-      }
-      let cursor = this.#transition.registersAt(observation.head).frame
-      let leaf = true
-      while (cursor !== undefined) {
-        admit(cursor, observation.state === "current" && leaf ? "current" : "suspended")
-        const block = this.#memory.get(cursor)
-        cursor = block?.body.kind === "output" ? block.body.frame : undefined
-        leaf = false
-      }
-    }
     return {
-      heads: Object.freeze(heads),
-      frames: Object.freeze([...states].map(([frame, state]) => ({ frame: Address.parse(frame), state }))),
+      heads: Object.freeze(Address.unique([
+        this.#transition.snapshot(),
+        ...[...this.#frames.values()].map((observation) => observation.value ?? observation.head),
+      ])),
+      frames: Object.freeze([...this.#frames.values()].map((observation) => ({ frame: observation.frame, state: observation.state }))),
     }
   }
 
@@ -116,309 +104,213 @@ export class Loop {
     return () => this.#listeners.delete(listener)
   }
 
-  /** True while the top-level run stands inside a fork-join settle: no
-   * model completion is in flight, so there is nothing to supersede —
-   * the door stages a word instead of tearing the settling work. */
-  get settling(): boolean {
-    return this.#settling
-  }
-
   async run(maxSteps: number, signal?: AbortSignal, run?: number): Promise<RunResult> {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
     let steps = 0
     this.#log?.info("run_started", this.#state({ maxSteps, ...(run === undefined ? {} : { run }) }))
-    while (steps < maxSteps) {
-      let result: StepResult
-      this.#transition.absorb?.()
-      this.#log?.trace("cycle_started", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
-      const cycle = this.#transition.snapshot()
-      try {
-        result = await this.#transition.stepAt(cycle, { ...(signal === undefined ? {} : { signal }), isCurrent: () => this.#transition.snapshot().equals(cycle) })
-        signal?.throwIfAborted()
-        if (!this.#transition.snapshot().equals(cycle)) throw new DOMException("cycle superseded", "AbortError")
-      } catch (error) {
-        if (this.#interrupted(error, signal)) this.#log?.info("cycle_interrupted", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
-        this.#trap(error, signal, run)
-      }
-      steps += 1
-      this.#transition.commit(result.head)
-      this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
-      if (result.requests !== undefined) {
-        this.#settling = true
+    this.#running = true
+    try {
+      while (steps < maxSteps) {
+        this.#transition.absorb?.()
+        this.#drain()
+        // revival at the line's tip: slots a dead host left unanswered are
+        // re-detached instead of stepped past; with no word above the open
+        // work the run rests — the landings own the continuation
+        const open = this.#transition.openAt(this.#transition.snapshot())
+        const missing = open.requests.filter((request) => !(this.#open.get(request.output.value)?.has(request.at) ?? false))
+        for (const request of missing) this.#track(request)
+        for (const request of missing) this.#slot(request, (content) => this.#landTop(request, content), maxSteps, run)
+        if (missing.length > 0) this.#log?.info("slots_revived", { slots: missing.length, ...(run === undefined ? {} : { run }) })
+        if (open.requests.length > 0 && open.resting) {
+          this.#log?.info("run_resting", this.#state({ steps, ...(run === undefined ? {} : { run }) }))
+          return { head: this.#transition.snapshot(), halted: false, steps }
+        }
+        this.#log?.trace("cycle_started", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
+        const cycle = this.#transition.snapshot()
+        let result: StepResult
         try {
-          const settlement = await this.#settle(result.head, result.requests, maxSteps, signal, run, steps)
+          result = await this.#transition.stepAt(cycle, { ...(signal === undefined ? {} : { signal }), isCurrent: () => this.#transition.snapshot().equals(cycle) })
           signal?.throwIfAborted()
-          if (!this.#transition.snapshot().equals(result.head)) {
-            settlement.abandon()
-            throw new DOMException("cycle superseded", "AbortError")
-          }
-          this.#transition.commit(settlement.head)
-          settlement.commit()
+          if (!this.#transition.snapshot().equals(cycle)) throw new DOMException("cycle superseded", "AbortError")
         } catch (error) {
+          if (this.#interrupted(error, signal)) this.#log?.info("cycle_interrupted", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
           this.#trap(error, signal, run)
-        } finally {
-          this.#settling = false
+        }
+        steps += 1
+        this.#transition.commit(result.head)
+        this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
+        if (result.requests !== undefined) {
+          this.#detachTop(result.requests, maxSteps, run)
+          this.#log?.info("run_detached", this.#state({ steps, slots: result.requests.length, ...(run === undefined ? {} : { run }) }))
+          return { head: this.#transition.snapshot(), halted: false, steps }
+        }
+        if (result.halted) {
+          this.#log?.info("run_completed", this.#state({ steps, halted: true, ...(run === undefined ? {} : { run }) }))
+          return { head: this.#transition.snapshot(), halted: true, steps }
         }
       }
-      if (result.halted) {
-        this.#log?.info("run_completed", this.#state({ steps, halted: true, ...(run === undefined ? {} : { run }) }))
+      if (this.#transition.haltedAt(this.#transition.snapshot())) {
         return { head: this.#transition.snapshot(), halted: true, steps }
       }
+      const head = this.#transition.exhaustAt(this.#transition.snapshot(), maxSteps)
+      this.#transition.commit(head)
+      this.#log?.warn("run_exhausted", this.#state({ steps, maxSteps, ...(run === undefined ? {} : { run }) }))
+      return { head, halted: this.#transition.haltedAt(head), steps }
+    } finally {
+      this.#running = false
+      this.#drain()
     }
-    const head = this.#transition.exhaustAt(this.#transition.snapshot(), maxSteps)
-    this.#transition.commit(head)
-    this.#log?.warn("run_exhausted", this.#state({ steps, maxSteps, ...(run === undefined ? {} : { run }) }))
-    return { head, halted: this.#transition.haltedAt(head), steps }
   }
 
-  /** One recorded bundle is one finite fork and one ordered join. */
-  async #settle(head: Address, requests: readonly ToolRequest[], maxSteps: number, signal?: AbortSignal, run?: number, step?: number): Promise<HeadSettlement> {
-    const completed: Answer[] = []
-    let accepting = true
-    const fields = { ...(step === undefined ? {} : { step }), tools: requests.map((request) => request.tool), ...(run === undefined ? {} : { run }) }
-    const frame = this.#transition.registersAt(head).frame
-    const snapshot = (data: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => {
-      const current = this.#stateAt(head, data)
-      return frame === undefined ? current : { ...current, frame: frame.value }
+  #detachTop(requests: readonly ToolRequest[], maxSteps: number, run?: number): void {
+    for (const held of requests) this.#track(held)
+    for (const held of requests) this.#slot(held, (content) => this.#landTop(held, content), maxSteps, run)
+  }
+
+  #track(request: ToolRequest): void {
+    const held = this.#open.get(request.output.value) ?? new Set<number>()
+    held.add(request.at)
+    this.#open.set(request.output.value, held)
+  }
+
+  /** One slot's service — tool or child frame, one spelling. */
+  #slot(request: ToolRequest, land: (content: Content) => void, maxSteps: number, run?: number): void {
+    if (request.tool === "call") {
+      this.#spawnFrame(request, (value) => land([{ kind: "json", value: { ok: true } }, { kind: "block", block: value }]), maxSteps, run)
+      return
     }
-    const started = snapshot(fields)
-    this.#log?.info("tools_started", started)
+    void this.#serve(request, land)
+  }
+
+  async #serve(request: ToolRequest, land: (content: Content) => void): Promise<void> {
+    const lifetime = this.#lifetime?.()
     try {
-      const answers = await Promise.all(requests.map(async (request): Promise<Answer> => {
-        const answer = request.tool === "call"
-          ? this.#transition.futureOf(request)
-            ? this.#future(request, maxSteps, run)
-            : await this.#frame(request, maxSteps, signal, run)
-          : await this.#tools.answer(request, signal)
-        if (accepting) completed.push(answer)
-        else answer.abandon()
-        return answer
-      }))
-      signal?.throwIfAborted()
-      const joined = this.#transition.joinAt(head, requests, answers.map((answer) => answer.content))
-      const prepared = this.#stateAt(joined, fields)
-      this.#log?.trace("tools_prepared", prepared)
-      let settled = false
-      return {
-        head: joined,
-        commit: () => {
-          if (settled) return
-          settled = true
-          for (const answer of answers) answer.commit()
-          this.#log?.info("tools_completed", prepared)
-        },
-        abandon: () => {
-          if (settled) return
-          settled = true
-          for (const answer of answers) answer.abandon()
-          this.#log?.info("tools_abandoned", prepared)
-        },
-      }
+      const answer = await this.#tools.answer(request, lifetime)
+      answer.commit()
+      land(answer.content)
     } catch (error) {
-      accepting = false
-      for (const answer of completed) answer.abandon()
-      const message = signal?.aborted === true ? "tools_interrupted" : "tools_failed"
-      const data = signal?.aborted === true
-        ? fields
-        : { ...fields, hint: error instanceof Error ? error.message : String(error) }
-      if (signal?.aborted === true) this.#log?.info(message, { ...started, ...data })
-      else this.#log?.fault(message, { ...started, ...data })
-      throw error
+      // a torn lifetime is suspension — the slot stays open in the record
+      // and the next power-on re-detaches it; any other tear is the port's
+      // own failure, and the slot answers it: the record never shows an
+      // open slot nobody serves
+      if (lifetime?.aborted === true) return
+      land([{ kind: "json", value: { ok: false, error: { code: "tool_failed", message: error instanceof Error ? error.message : "tool failed" } } }])
     }
   }
 
-  async #frame(request: ToolRequest, maxSteps: number, signal?: AbortSignal, run?: number): Promise<Answer> {
-    const frame = this.#transition.fork(request)
-    // the frame's branch may already stand in the record (a power cut tore
-    // the settle) — resume from its recorded tip; a fresh marker answers itself
-    let head = this.#transition.resumeAt(frame)
-    const observation: FrameObservation = { frame, head, state: "current" }
-    this.#frames.set(frame.value, observation)
-    this.#publish()
-    const settlements: Settlement[] = []
-    let settled = false
-    const answer = (value: Address): Answer => ({
-      content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }],
-      commit: () => {
-        if (settled) return
-        settled = true
-        for (const held of settlements) held.commit()
-        this.#frames.delete(frame.value)
-        this.#publish()
-      },
-      abandon: () => {
-        if (settled) return
-        settled = true
-        for (const held of settlements) held.abandon()
-        this.#frames.delete(frame.value)
-        this.#publish()
-      },
-    })
-    const returned = (value: Address): Answer => {
-      observation.state = "returned"
-      observation.value = value
-      this.#publish()
-      return answer(value)
-    }
-    this.#log?.info("frame_started", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
-    try {
-      for (let steps = 0; steps < maxSteps; steps += 1) {
-        const standing = this.#transition.returnedAt(head, frame)
-        if (standing !== undefined) {
-          this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: standing.value, steps, ...(run === undefined ? {} : { run }) })
-          return returned(standing)
-        }
-        let result: StepResult
-        try {
-          result = await this.#transition.stepAt(head, { ...(signal === undefined ? {} : { signal }), observe: false })
-          head = result.head
-          observation.head = head
-          this.#publish()
-        } catch (error) {
-          if (signal?.aborted === true) throw error
-          const terminal = this.#transition.trapAt(head, error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
-          head = terminal
-          observation.head = head
-          this.#log?.fault("frame_trapped", { output: request.output.value, at: request.at, frame: frame.value, value: terminal.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
-          return returned(terminal)
-        }
-        if (result.requests !== undefined) {
-          observation.state = result.requests.some((held) => held.tool === "call") ? "suspended" : "current"
-          this.#publish()
-          const settlement = await this.#settle(head, result.requests, maxSteps, signal, run, steps + 1)
-          settlements.push(settlement)
-          head = settlement.head
-          observation.head = head
-          observation.state = "current"
-          this.#publish()
-        }
-        const delivered = this.#transition.returnedAt(head, frame)
-        if (delivered !== undefined) {
-          this.#log?.info("frame_completed", { output: request.output.value, at: request.at, frame: frame.value, value: delivered.value, steps: steps + 1, ...(run === undefined ? {} : { run }) })
-          return returned(delivered)
-        }
+  /** A top landing: append on the durable line at a cycle boundary; the
+   * bundle's last landing wakes an idle machine — quiet otherwise. */
+  #landTop(request: ToolRequest, content: Content): void {
+    const settle = (): void => {
+      const head = this.#transition.land(request, this.#transition.snapshot(), content)
+      this.#transition.commit(head)
+      const held = this.#open.get(request.output.value)
+      held?.delete(request.at)
+      if (held !== undefined && held.size === 0) {
+        this.#open.delete(request.output.value)
+        this.#log?.info("join_landed", { request: request.output.value })
+        if (!this.#running) this.#wake?.()
       }
-      const terminal = this.#transition.exhaustAt(head, maxSteps)
-      observation.head = terminal
-      this.#log?.warn("frame_exhausted", { output: request.output.value, at: request.at, frame: frame.value, value: terminal.value, maxSteps, ...(run === undefined ? {} : { run }) })
-      return returned(terminal)
-    } catch (error) {
-      for (const held of settlements) held.abandon()
-      this.#frames.delete(frame.value)
       this.#publish()
-      if (signal?.aborted === true) this.#log?.info("frame_interrupted", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
-      else this.#log?.fault("frame_failed", { output: request.output.value, at: request.at, frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
-      throw error
     }
+    if (this.#running) this.#landings.push(settle)
+    else settle()
   }
 
-  /** THE FUTURE (Baker–Hewitt 1977): the slot is answered at once with the
-   * frame's name — the future — while the child runs detached on the
-   * processor lifetime, never the run: an interrupt tears the foreground
-   * alone, and the child's budget is its one bound. The drive starts only
-   * when the settle COMMITS: an abandoned settle leaves the recorded
-   * marker for the re-settle to resume (stage-2 law). */
-  #future(request: ToolRequest, maxSteps: number, run?: number): Answer {
+  #drain(): void {
+    for (const settle of this.#landings.splice(0)) settle()
+  }
+
+  #spawnFrame(request: ToolRequest, land: (value: Address) => void, maxSteps: number, run?: number): void {
     const frame = this.#transition.fork(request)
-    let settled = false
-    return {
-      content: [
-        { kind: "json", value: { ok: true, frame: frame.value } },
-        { kind: "block", block: frame },
-      ],
-      commit: () => {
-        if (settled) return
-        settled = true
-        this.revive(frame, maxSteps, run)
-      },
-      abandon: () => { settled = true },
-    }
-  }
-
-  /** Start (or resume) one detached frame drive — power-on revival and a
-   * committed future share this one entrance; a frame already driving is
-   * never doubled. */
-  revive(frame: Address, maxSteps: number, run?: number): void {
     if (this.#frames.has(frame.value)) return
-    void this.#drive(frame, maxSteps, this.#lifetime?.(), run)
-  }
-
-  /** One detached drive: the frame steps to its return on its own, nested
-   * settles commit as they land (the frame owns its sub-work — no caller
-   * will commit them later), and the return leaves as one machine-side
-   * word through the return door. Every end is a return: a trap or an
-   * exhausted budget returns its terminal Block (a terminal child is
-   * itself a value). */
-  async #drive(frame: Address, maxSteps: number, signal?: AbortSignal, run?: number): Promise<void> {
-    let head = this.#transition.resumeAt(frame)
-    const observation: FrameObservation = { frame, head, state: "current" }
+    const observation: FrameObservation = { frame, head: this.#transition.resumeAt(frame), state: "current", outstanding: 0, budget: maxSteps, land }
     this.#frames.set(frame.value, observation)
     this.#publish()
-    const finish = (value: Address): void => {
-      this.#frames.delete(frame.value)
-      this.#publish()
-      this.#log?.info("future_returned", { frame: frame.value, value: value.value, ...(run === undefined ? {} : { run }) })
-      this.deliverReturn(frame, value)
-    }
+    this.#log?.info("frame_started", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
+    void this.#drive(observation, run)
+  }
+
+  /** One drive leg: step the frame until it returns or detaches its own
+   * slots; a detached frame rests until its last landing resumes it.
+   * Every end is a return — a trap or an exhausted budget returns its
+   * terminal Block (a terminal child is itself a value). */
+  async #drive(observation: FrameObservation, run?: number): Promise<void> {
+    const { frame } = observation
+    const signal = this.#lifetime?.()
     try {
-      for (let steps = 0; steps < maxSteps; steps += 1) {
-        const standing = this.#transition.returnedAt(head, frame)
+      const open = this.#transition.openAt(observation.head)
+      if (open.requests.length > 0) {
+        this.#detachFrame(observation, open.requests, run)
+        return
+      }
+      for (let steps = 0; steps < observation.budget; steps += 1) {
+        const standing = this.#transition.returnedAt(observation.head, frame)
         if (standing !== undefined) {
-          finish(standing)
+          this.#finish(observation, standing, run)
           return
         }
         let result: StepResult
         try {
-          result = await this.#transition.stepAt(head, { ...(signal === undefined ? {} : { signal }), observe: false })
-          head = result.head
-          observation.head = head
-          this.#publish()
+          result = await this.#transition.stepAt(observation.head, { ...(signal === undefined ? {} : { signal }), observe: false })
         } catch (error) {
           if (signal?.aborted === true) throw error
-          const terminal = this.#transition.trapAt(head, error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
-          this.#log?.fault("future_trapped", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
-          finish(terminal)
+          const terminal = this.#transition.trapAt(observation.head, error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
+          this.#log?.fault("frame_trapped", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
+          this.#finish(observation, terminal, run)
           return
         }
+        observation.head = result.head
+        this.#publish()
         if (result.requests !== undefined) {
-          observation.state = result.requests.some((held) => held.tool === "call") ? "suspended" : "current"
-          this.#publish()
-          const settlement = await this.#settle(head, result.requests, maxSteps, signal, run, steps + 1)
-          settlement.commit()
-          head = settlement.head
-          observation.head = head
-          observation.state = "current"
-          this.#publish()
+          this.#detachFrame(observation, result.requests, run)
+          return
         }
-        const delivered = this.#transition.returnedAt(head, frame)
+        const delivered = this.#transition.returnedAt(observation.head, frame)
         if (delivered !== undefined) {
-          finish(delivered)
+          this.#finish(observation, delivered, run)
           return
         }
       }
-      const terminal = this.#transition.exhaustAt(head, maxSteps)
-      this.#log?.warn("future_exhausted", { frame: frame.value, value: terminal.value, maxSteps, ...(run === undefined ? {} : { run }) })
-      finish(terminal)
+      const terminal = this.#transition.exhaustAt(observation.head, observation.budget)
+      this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
+      this.#finish(observation, terminal, run)
     } catch (error) {
-      // a torn lifetime ends the drive without a word: the record still
-      // holds the frame alive and the next power-on resumes it
+      // a torn lifetime is suspension: the record keeps the frame alive
+      // and the next power-on resumes it from its recorded tip
       this.#frames.delete(frame.value)
       this.#publish()
-      if (signal?.aborted === true) this.#log?.info("future_interrupted", { frame: frame.value, ...(run === undefined ? {} : { run }) })
-      else this.#log?.fault("future_failed", { frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
+      if (signal?.aborted === true) this.#log?.info("frame_interrupted", { frame: frame.value, ...(run === undefined ? {} : { run }) })
+      else this.#log?.fault("frame_failed", { frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
     }
   }
 
-  /** ONE SPELLING of the return word: the frame, its returned value, and
-   * both as typed edges — recorded at a cycle boundary by the door. */
-  deliverReturn(frame: Address, value: Address): void {
-    const content: Content = [
-      { kind: "json", value: { frame: frame.value, returned: value.value } },
-      { kind: "block", block: value },
-      { kind: "block", block: frame },
-    ]
-    if (this.#deliver === undefined) this.#undelivered.push(content)
-    else this.#deliver(content)
+  #detachFrame(observation: FrameObservation, requests: readonly ToolRequest[], run?: number): void {
+    observation.outstanding = requests.length
+    this.#publish()
+    for (const request of requests) {
+      this.#slot(request, (content) => this.#landFrame(observation, request, content), observation.budget, run)
+    }
+  }
+
+  /** A frame landing: the frame has no pass in flight while its slots run,
+   * so the result appends at once; the last landing resumes the drive. */
+  #landFrame(observation: FrameObservation, request: ToolRequest, content: Content): void {
+    if (!this.#frames.has(observation.frame.value)) return
+    observation.head = this.#transition.land(request, observation.head, content)
+    observation.outstanding -= 1
+    this.#publish()
+    if (observation.outstanding <= 0) void this.#drive(observation)
+  }
+
+  #finish(observation: FrameObservation, value: Address, run?: number): void {
+    observation.state = "returned"
+    observation.value = value
+    this.#publish()
+    this.#frames.delete(observation.frame.value)
+    this.#log?.info("frame_completed", { frame: observation.frame.value, value: value.value, ...(run === undefined ? {} : { run }) })
+    observation.land(value)
+    this.#publish()
   }
 
   #trap(error: unknown, signal?: AbortSignal, run?: number): never {
@@ -436,17 +328,7 @@ export class Loop {
   }
 
   #state(fields: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-    return this.#stateAt(this.#transition.snapshot(), fields)
-  }
-
-  #stateAt(head: Address, fields: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-    const registers = this.#transition.registersAt(head)
-    return {
-      ...fields,
-      head: registers.head.value,
-      base: registers.base.value,
-      ...(registers.frame === undefined ? {} : { frame: registers.frame.value }),
-    }
+    return { ...fields, head: this.#transition.snapshot().value }
   }
 
   #publish(): void {

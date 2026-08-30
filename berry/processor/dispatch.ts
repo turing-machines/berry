@@ -41,8 +41,9 @@ export type DispatcherOptions = Readonly<{
   }>
 }>
 
-/** Dispatch semantics: reduce one recorded bundle to a deterministic result
- * spine. It owns no head and performs no model pass. */
+/** Dispatch semantics under the uniform form: the instantaneous slots —
+ * builtins and faults — land inline in slot order, the external slots
+ * detach and land by arrival. It owns no head and performs no model pass. */
 export class Dispatcher {
   readonly #semantics: DispatcherOptions["semantics"]
 
@@ -74,54 +75,53 @@ export class Dispatcher {
     if (decoded.calls.length === 0) {
       return { registers: registers.frame === undefined ? registers : this.#semantics.returnFromFrame(registers, output.address) }
     }
-    const external = decoded.calls.flatMap((call, at) => {
-      if ((this.#semantics.builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at)) return []
+    const inline = this.#completeInline(output, decoded, registers)
+    const external = this.externals(output, decoded, new Set())
+    return external.length > 0 ? { registers: inline, requests: external } : { registers: inline }
+  }
+
+  /** ONE SPELLING of the external slot list: every non-builtin (and every
+   * closed call) not yet answered. An outside operand asks for the
+   * transported value, exactly as a scalar store part does: a copied
+   * receipt spelling cannot bind the transport envelope. The closed `call`
+   * keeps verbatim references — the frame authenticates them. */
+  externals(output: Block, decoded: DispatchDecoded, answered: ReadonlySet<number>): readonly ToolRequest[] {
+    return decoded.calls.flatMap((call, at) => {
+      if ((this.#semantics.builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at) || answered.has(at)) return []
       const spellings = decoded.addresses.argumentReferences(call.args)
-      // An outside operand asks for the transported value, exactly as a
-      // scalar store part does: a copied receipt spelling cannot bind the
-      // transport envelope (a live model handed write_directory the
-      // read_directory receipt and was refused twice). A plural receipt
-      // stays itself and meets the Tool's own domain check. The closed
-      // `call` keeps verbatim references — the frame authenticates them.
       const references = call.tool === "call"
         ? spellings
         : new Map([...spellings].map(([word, address]) => [word, this.#semantics.transported(address)] as const))
       return [{ output: output.address, at, tool: call.tool, args: call.args, references }]
     })
-    if (external.length > 0) return { registers, requests: external }
-    return { registers: this.completeCalls(output, decoded, new Map()) }
   }
 
-  /** All slots observe one pre-turn context. Completion timing is erased by
-   * the recorded slot order before the successor head is returned. */
-  completeCalls(output: Block, decoded: DispatchDecoded, external: ReadonlyMap<number, Content>): Registers {
+  /** The instantaneous slots land NOW, in slot order: builtin instructions
+   * execute, rejected slots receive their faults; external slots leave no
+   * record here — their results land by arrival. */
+  #completeInline(output: Block, decoded: DispatchDecoded, registers: Registers): Registers {
     let lead = output.address
-    let registers = this.#semantics.priorRegisters(output)
+    let settled = registers
     for (const [at, call] of decoded.calls.entries()) {
+      const rejected = decoded.faults.get(at)
+      if (rejected !== undefined) {
+        lead = this.#semantics.appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: rejected.code, message: rejected.message } } }])
+        settled = { ...settled, head: lead }
+        continue
+      }
+      if (!this.#semantics.builtin(call.tool) || call.tool === "call") continue
       try {
-        const rejected = decoded.faults.get(at)
-        if (rejected !== undefined) throw rejected
-        if (call.tool === "call") {
-          const content = external.get(at)
-          if (content === undefined) throw new ProcessorFault("invalid_registers", `call slot ${at} has no returned value`)
-          lead = this.#semantics.appendResult(output, at, lead, content)
-        } else if (this.#semantics.builtin(call.tool)) {
-          const outcome = this.#semantics.execute(output, call, decoded.addresses)
-          lead = this.#semantics.appendResult(output, at, lead, outcome.content, outcome.references)
-          if (outcome.base !== undefined) registers = { ...registers, base: outcome.base }
-        } else {
-          const content = external.get(at)
-          if (content === undefined) throw new ProcessorFault("invalid_registers", `tool slot ${at} has no answer`)
-          lead = this.#semantics.appendResult(output, at, lead, content)
-        }
+        const outcome = this.#semantics.execute(output, call, decoded.addresses)
+        lead = this.#semantics.appendResult(output, at, lead, outcome.content, outcome.references)
+        if (outcome.base !== undefined) settled = { ...settled, base: outcome.base }
       } catch (error) {
         const fault = error instanceof ProcessorFault
           ? error
           : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
         lead = this.#semantics.appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }])
       }
-      registers = { ...registers, head: lead }
+      settled = { ...settled, head: lead }
     }
-    return registers
+    return settled
   }
 }

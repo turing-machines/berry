@@ -47,7 +47,10 @@ export type { HeadPort, LogPort, ToolAnswerPort, ToolPort, ToolRequest } from ".
 
 export type ProcessorFrameState = Readonly<{
   frame: Address
-  state: "current" | "suspended" | "returned"
+  /** `current` is alive — driving or wakeable; `returned` has its value.
+   * Nothing suspends: a frame between its request and its join is simply
+   * wakeable, so the classical suspended state has no referent. */
+  state: "current" | "returned"
 }>
 
 export type ProcessorProjection = Readonly<{
@@ -112,7 +115,6 @@ export class Processor {
       },
     })
     this.#loop = new Loop({
-      memory: options.memory,
       tools: options.tools,
       lifetime: () => this.#lifetime.signal,
       ...(options.log === undefined ? {} : { log: options.log }),
@@ -121,12 +123,9 @@ export class Processor {
         commit: (head) => this.#commit(head),
         exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
         fork: (request) => this.#fork(request),
-        futureOf: (request) => Processor.#futureOf(request),
         haltedAt: (head) => this.#halted(this.#derive(head)),
-        joinAt: (head, requests, answers) => this.#joinAt(head, requests, answers),
-        // A head sufficiently names one computation space; registers are its
-        // pure graph fold.
-        registersAt: (head) => this.#derive(head),
+        land: (request, tip, content) => this.#landAt(request, tip, content),
+        openAt: (tip) => this.#openAt(tip),
         resumeAt: (frame) => this.#resumeAt(frame),
         returnedAt: (head, frame) => this.#returnedAt(head, frame),
         snapshot: () => this.#selectedHead(),
@@ -148,12 +147,12 @@ export class Processor {
     const registers = this.#derive(head)
     if (standing === undefined) this.#commit(head)
     if (this.#lifetime.signal.aborted) this.#lifetime = new AbortController()
-    // STAGE-2 ARMING: a starting head that names an open bundle was cut
-    // mid-settle — arm the revival fold so children resume from their
-    // recorded branches instead of re-deriving from zero. A clean head
-    // keeps every fork free of the record scan.
+    // REVIVAL ARMING: a starting head with open work was cut mid-flight —
+    // arm the branch-tip fold so frames resume from their recorded lines
+    // instead of re-deriving from zero. A clean head keeps every fork
+    // free of the record scan.
     const block = this.#memory.get(registers.head)
-    this.#revive = block?.body.kind === "output" && !this.#halted(registers)
+    this.#revive = (block?.body.kind === "output" && !this.#halted(registers)) || this.#openAt(registers.head).requests.length > 0
     return registers
   }
 
@@ -194,87 +193,70 @@ export class Processor {
     return this.#loop.projection()
   }
 
-  /** The scheduler's phase: inside a fork-join settle no model completion
-   * is in flight — the door's supersession has no lawful target there. */
-  get settling(): boolean {
-    return this.#loop.settling
+  /** THE WAKE DOOR: the top line's join completed while no run stood —
+   * the world door begins the continuation pass. */
+  wake(door: () => void): void {
+    this.#loop.wake(door)
   }
 
-  /** THE RETURN DOOR: a detached future's return leaves as one machine-side
-   * word for the world door to record at a cycle boundary. */
-  returns(door: (content: Content) => void): void {
-    this.#loop.returns(door)
+  /** No open slots and no live frames in flight. */
+  get quiet(): boolean {
+    return this.#loop.quiet
   }
 
-  /** The one reading of "this call is a future": the recorded arguments
-   * said so — the marker carries them verbatim, so revival reads the same
-   * fact the dispatch did. */
-  static #futureOf(request: Readonly<{ tool: string; args: Json }>): boolean {
-    return request.tool === "call" && CanonicalCodec.isRecord(request.args) && request.args["future"] === true
-  }
-
-  /** STAGE-3 REVIVAL: the record owns a future's life. One fold over the
-   * whole record finds every future marker; a marker without a recorded
-   * frame-return resumes its drive, and a returned future whose word never
-   * landed delivers it exactly once — the fold reads the record, never a
-   * cursor. */
-  reviveFutures(): void {
-    const markers = new Map<string, Block>()
-    const returns = new Map<string, Address>()
-    const delivered = new Set<string>()
-    for (const address of this.#memory.addresses()) {
-      const block = this.#memory.get(address)
-      if (block === undefined) continue
-      if (block.body.kind === "output" && block.provenance === "processor" && Processor.#futureOf({ tool: block.body.completion.call?.tool ?? "", args: block.body.completion.call?.args ?? null })) {
-        const marker = block.body.completion.content[0]
-        if (marker?.kind === "json" && CanonicalCodec.isRecord(marker.value) && CanonicalCodec.isRecord(marker.value["fork"])) markers.set(block.address.value, block)
-      }
-      if (block.body.kind === "result") returns.set(block.body.call.value, block.address)
-      if (block.body.kind === "input") {
-        const part = block.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value) && typeof held.value["frame"] === "string" && typeof held.value["returned"] === "string")
-        if (part?.kind === "json" && CanonicalCodec.isRecord(part.value)) delivered.add(part.value["frame"] as string)
-      }
-    }
-    for (const [value, marker] of markers) {
-      const standing = returns.get(value)
-      if (standing === undefined) {
-        this.#revive = true
-        this.#loop.revive(marker.address, 256)
-        continue
-      }
-      if (delivered.has(value)) continue
-      const returned = this.#returnedAt(standing, marker.address)
-      if (returned !== undefined) this.#loop.deliverReturn(marker.address, returned)
-    }
-  }
-
-  /** THE EVICTION SPEAKS: an explicit interrupt that tears a settling
-   * bundle answers EVERY slot with an interrupted receipt, so the record
-   * never shows an open bundle nobody serves (a machine once waited on
-   * three ghost researchers whose deaths went unrecorded). Answers false
-   * when the selected head names no open bundle. */
-  abandonBundle(): boolean {
+  /** The RECORD's open work at the selected head: a request awaiting its
+   * dispatch, or a trailing bundle with unanswered slots — what power-on
+   * must resume. */
+  openWork(): boolean {
     const head = this.#head.read()
     if (head === undefined) return false
     const block = this.#memory.get(head)
-    if (block === undefined || block.body.kind !== "output") return false
-    if (this.#halted(this.#derive(head))) return false
-    let calls: readonly Call[]
+    if (block?.body.kind === "output" && !this.#halted(this.#derive(head))) return true
+    return this.#openAt(head).requests.length > 0
+  }
+
+  /** THE LANDING: one slot's result appended on the line whose tip stands —
+   * results arrive in completion order, the slot identity rides `at`. */
+  #landAt(request: ToolRequest, tip: Address, content: Content): Address {
+    return this.#appendResult(this.#block(request.output), request.at, tip, content)
+  }
+
+  /** The unanswered external slots of the trailing request at this tip.
+   * Empty when the tip IS the request (the step road re-dispatches it
+   * whole, builtins included) or when no request trails. `resting` is
+   * true when no word stands above the open work. */
+  #openAt(tip: Address): Readonly<{ requests: readonly ToolRequest[]; resting: boolean }> {
+    const none = { requests: [] as readonly ToolRequest[], resting: false }
+    let lineage: Lineage
     try {
-      calls = this.#decode(block.body.completion, this.#compile(this.#priorRegisters(block))).calls
+      lineage = this.#lineage(tip)
     } catch {
-      return false
+      return none
     }
-    if (calls.length === 0) return false
-    let lead = block.address
-    for (let at = 0; at < calls.length; at += 1) {
-      lead = this.#appendResult(block, at, lead, [{
-        kind: "json",
-        value: { ok: false, error: { code: "interrupted", message: "the operator interrupted the machine before this slot completed; nothing of this slot committed — re-issue the call if the work is still wanted" } },
-      }])
+    const blocks = lineage.blocks
+    let at = blocks.length - 1
+    let sawWord = false
+    for (; at >= 0; at -= 1) {
+      const kind = (blocks[at] as Block).body.kind
+      if (kind === "input") { sawWord = true; continue }
+      if (kind === "result") continue
+      break
     }
-    this.#commit(lead)
-    return true
+    const request = blocks[at]
+    if (request === undefined || request.body.kind !== "output" || at === blocks.length - 1) return none
+    if (this.#forkedCall(request) !== undefined) return none
+    const answered = new Set<number>()
+    for (let held = at + 1; held < blocks.length; held += 1) {
+      const block = blocks[held] as Block
+      if (block.body.kind === "result" && block.body.call.equals(request.address)) answered.add(block.body.at ?? 0)
+    }
+    let decoded: DispatchDecoded
+    try {
+      decoded = this.#decode(request.body.completion, this.#compile(this.#priorRegisters(request)))
+    } catch {
+      return none
+    }
+    return { requests: this.#dispatcher.externals(request, decoded, answered), resting: !sawWord }
   }
 
   subscribeProjection(listener: () => void): () => void {
@@ -312,8 +294,38 @@ export class Processor {
     return result
   }
 
+  /** The run drives to quiet: a leg ends at each detach under the uniform
+   * form, landings settle between legs, and the budget bounds the passes
+   * across all legs. The signal tears the current pass or the rest. */
   async run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
-    return this.#loop.run(maxSteps, this.#lease(signal), run)
+    const lease = this.#lease(signal)
+    let steps = 0
+    for (;;) {
+      const result = await this.#loop.run(maxSteps - steps, lease, run)
+      steps += result.steps
+      if ((result.halted && this.#loop.quiet) || steps >= maxSteps) return { ...result, steps }
+      await this.#landing(lease)
+    }
+  }
+
+  /** Rest until any landing publishes — or the lease tears the rest. */
+  #landing(signal: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let release: () => void = () => undefined
+      const done = (): void => {
+        release()
+        signal.removeEventListener("abort", onAbort)
+        resolve()
+      }
+      const onAbort = (): void => {
+        release()
+        reject(signal.reason ?? new DOMException("run interrupted", "AbortError"))
+      }
+      release = this.#loop.subscribe(done)
+      signal.addEventListener("abort", onAbort, { once: true })
+      if (signal.aborted) onAbort()
+      else if (this.#loop.quiet) done()
+    })
   }
 
   #lease(signal?: AbortSignal): AbortSignal {
@@ -467,30 +479,6 @@ export class Processor {
     }
   }
 
-  #joinAt(head: Address, requests: readonly ToolRequest[], answers: readonly Content[]): Address {
-    const registers = this.#derive(head)
-    const first = requests[0]
-    if (first === undefined || requests.length !== answers.length) throw new ProcessorFault("invalid_registers", "tool answers do not match the recorded bundle")
-    if (!registers.head.equals(first.output) || requests.some((request) => !request.output.equals(first.output))) {
-      throw new ProcessorFault("invalid_registers", "tool answers do not match the current head")
-    }
-    const output = this.#block(first.output)
-    if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "tool request is not an output Block")
-    const context = this.#compile(this.#priorRegisters(output))
-    const decoded = this.#decode(output.body.completion, context)
-    const expected = decoded.calls.flatMap((call, at) => (this.#builtin(call.tool) && call.tool !== "call") || decoded.faults.has(at) ? [] : [{ output: output.address, at, tool: call.tool, args: call.args }])
-    if (expected.length !== requests.length) throw new ProcessorFault("invalid_registers", "tool answers do not complete the recorded bundle")
-    const bySlot = new Map<number, Content>()
-    for (const [at, request] of requests.entries()) {
-      const held = expected[at]
-      if (held === undefined || request.at !== held.at || request.tool !== held.tool || bySlot.has(request.at)) {
-        throw new ProcessorFault("invalid_registers", "tool answer does not match its recorded slot")
-      }
-      bySlot.set(request.at, answers[at] as Content)
-    }
-    return this.#dispatcher.completeCalls(output, decoded, bySlot).head
-  }
-
   #exhaustAt(headAddress: Address, maxSteps: number): Address {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
     const registers = this.#derive(headAddress)
@@ -584,8 +572,10 @@ export class Processor {
         this.#operand(addresses, args["address"])
         break
       case "call":
+        // "future" is recorded history's word: an era's calls carried it,
+        // and the record is forever — accepted, meaningless now that every
+        // slot lands by arrival
         exact(["system", "base", "argument", "future"])
-        if (args["future"] !== undefined && typeof args["future"] !== "boolean") throw new ProcessorFault("parse_failure", "call future must be boolean")
         this.#operand(addresses, args["system"])
         if (args["base"] !== "head" && args["base"] !== "base") this.#operand(addresses, args["base"])
         break

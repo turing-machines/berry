@@ -132,11 +132,10 @@ test("the call argument teaches the address road and the child teaches the store
   // a 20k-word report its grandchild had just returned — the final-words
   // law binds only the report this frame authors
   assert.match(read("seed/research.md"), /already stands as one\s+just-returned child value, never re-speak or re-derive it/)
-  // the teaching meets the priors by their own names: the sync/async
-  // choice anchors on await/go, and the wake law closes it
-  assert.match(system, /`future: true` is\s+`go f\(x\)`/)
-  assert.match(system, /halt — the return wakes you/)
-  assert.match(system, /"future": true/)
+  // the uniform form is the teaching: results land as they complete and
+  // only the last landing wakes — nothing blocks, nothing suspends
+  assert.match(system, /its\s+result lands on the record the moment it completes/)
+  assert.match(system, /the last landing\s+wakes you with the whole bundle answered/)
 })
 
 test("load accepts natural point cardinality and records one form per operation", () => {
@@ -262,10 +261,11 @@ test("loop solely owns settlement while dispatcher consumes derived frame state"
   const dispatcher = read("processor/dispatch.ts")
 
   assert.match(architecture, /`Loop` schedules primary and forked spaces through that transition/)
-  assert.match(architecture, /Only Loop invokes fork,\s+ordered settlement, and watchdog transitions/)
+  assert.match(architecture, /Only Loop invokes fork,\s+slot service, landing, and watchdog transitions/)
   assert.match(architecture, /never public `join` or `exhaust` operations/)
   assert.doesNotMatch(processor, /^  (?:join|exhaust)\(/m)
-  assert.match(processor, /#joinAt\(/)
+  assert.match(processor, /#landAt\(/)
+  assert.match(processor, /#openAt\(/)
   assert.match(processor, /#exhaustAt\(/)
   assert.match(dispatcher, /registers\.frame\?\.equals\(registers\.head\)/)
   assert.doesNotMatch(dispatcher, /decoded\?\.calls\.length === 1/)
@@ -348,9 +348,9 @@ test("parallel closed calls are a replayable fork and ordered join", () => {
   const dispatch = read("processor/dispatch.ts")
   const walls = read("scripts/arch-check.ts")
   const system = read("seed/system.md")
-  assert.match(architecture, /closed `call` is the same derived\s+fork\/join operation at every cardinality/)
-  assert.match(architecture, /advances those frame\s+heads concurrently under one cancellation lease/)
-  assert.match(architecture, /appends their final\s+values onto the parent spine in slot order/)
+  assert.match(architecture, /closed\s+`call` is the same derived fork operation at every cardinality/)
+  assert.match(architecture, /drives those frame heads concurrently on the processor lifetime/)
+  assert.match(architecture, /lands each returned value onto the parent line as it arrives/)
   assert.match(architecture, /replays\s+without\s+a\s+hidden\s+continuation\s+table/)
   assert.match(architecture, /Forked model passes therefore run with that\s+watch disabled/)
   assert.match(architecture, /closure of the durable head plus Processor's live fork heads/)
@@ -363,10 +363,10 @@ test("parallel closed calls are a replayable fork and ordered join", () => {
   assert.doesNotMatch(processor, /new Processor\s*\(/)
   assert.doesNotMatch(processor, /type Fork/)
   assert.match(loop, /readonly #frames = new Map<string, FrameObservation>/)
-  assert.match(loop, /Promise\.all\(requests\.map/)
-  assert.match(processor, /#joinAt\(head, requests/)
+  assert.match(loop, /#slot\(request/)
+  assert.match(processor, /#landAt\(request/)
   assert.match(dispatch, /class Dispatcher/)
-  assert.match(dispatch, /completeCalls\(output: Block, decoded: DispatchDecoded/)
+  assert.match(dispatch, /externals\(output: Block, decoded: DispatchDecoded/)
   assert.doesNotMatch(dispatch, /enter\(output|semantics\.enter/)
   assert.match(processor, /Only a processor-minted FORK marker opens a frame/)
   assert.doesNotMatch(machine, /#(?:settle|frame|commit|frames|runningHead)|Promise\.all\(requests/)

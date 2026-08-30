@@ -63,28 +63,26 @@ export class World {
     this.#sessions?.connect((notice) => this.#process(notice))
     this.#sessions?.restore(this.lineage())
     machine.absorb(() => this.#absorb())
-    // THE RETURN DOOR: a detached future's return is a machine-side word —
-    // staged while a pass runs, absorbed at the cycle boundary, waking an
-    // idle machine; then the record decides which futures still live.
-    machine.returns((content) => this.notice(content, "processor", true))
-    machine.reviveFutures()
-    // STAGE-2 REVIVAL KICK: a head that names an open bundle was cut
-    // mid-settle by a power loss — the record owns the work, so power-on
-    // resumes the settle without waiting for a word.
-    if (this.#openBundle()) {
-      const revision = ++this.#revision
-      this.#setBusy(true, false)
-      this.#log?.info("run_queued", { run: revision, revival: true })
-      this.#queueRun(revision)
-    }
+    // THE WAKE DOOR: a bundle's last landing on an idle machine begins the
+    // continuation — a queued run when nobody waits, a waiter's release on
+    // the direct road.
+    machine.wake(() => this.#woken())
+    // REVIVAL KICK: the record's open work — a request cut before its
+    // slots answered — resumes at power-on without waiting for a word.
+    if (machine.openWork()) this.#kick()
   }
 
-  /** The one reading of "an open bundle stands at the head": a non-halted
-   * output is a request whose slots await their results — the state a cut
-   * settle leaves behind, and the state a word must never bury. */
-  #openBundle(): boolean {
-    const block = this.memory.get(this.registers.head)
-    return block?.body.kind === "output" && !this.halted
+  #woken(): void {
+    // an active run drives its own continuation; the kick serves only the
+    // idle machine whose join completed with nobody waiting
+    if (this.#direct === 0 && !this.#busy) this.#kick()
+  }
+
+  #kick(): void {
+    const revision = ++this.#revision
+    this.#setBusy(true, false)
+    this.#log?.info("run_queued", { run: revision, wake: true })
+    this.#queueRun(revision)
   }
 
   get identity(): string {
@@ -148,19 +146,12 @@ export class World {
     return this.#machine.input(content, provenance)
   }
 
-  /** Commit input immediately, then settle exactly the newest requested run.
-   * THE SETTLE IS NOT A COMPLETION: a word arriving while the run stands
-   * inside a fork-join settle has no model pass to supersede — it stages
-   * at the door and absorbs at the join boundary, and the settling work
-   * lives (an operator addendum once killed three mid-flight researchers,
-   * and the record showed nothing). Only the explicit interrupt tears a
-   * settle; a staged word answers no address yet. */
-  send(content: Content, provenance: Provenance = "world"): Address | undefined {
+  /** Commit input immediately, then settle exactly the newest requested
+   * run. Under the uniform form nothing blocks: a superseded run is one
+   * model pass at most — detached slots live on the lifetime and their
+   * landings continue regardless. */
+  send(content: Content, provenance: Provenance = "world"): Address {
     if (provenance === "world") this.#sessions?.heard()
-    if (this.#busy && (this.#machine.settling || this.#openBundle())) {
-      this.notice(content, provenance, true)
-      return undefined
-    }
     const superseded = this.#active !== undefined
     this.#active?.abort()
     const revision = ++this.#revision
@@ -233,6 +224,7 @@ export class World {
     }
   }
 
+
   async interrupt(): Promise<boolean> {
     const run = this.#revision
     this.#log?.info("interrupt_requested", { run, busy: this.#busy, active: this.#active !== undefined, head: this.registers.head.value, ...(this.registers.frame === undefined ? {} : { frame: this.registers.frame.value }) })
@@ -247,10 +239,8 @@ export class World {
     active?.abort()
     this.#log?.info("interrupt_signalled", { run, active: active !== undefined, head: this.registers.head.value })
     await this.#tail.catch(() => undefined)
-    // THE EVICTION SPEAKS: a settle torn by this interrupt answers every
-    // abandoned slot with a receipt BEFORE any staged word lands — the
-    // record never shows an open bundle nobody serves.
-    if (this.#machine.abandonBundle()) this.#log?.info("interrupt_receipted", { run, head: this.registers.head.value })
+    // an interrupt tears one model pass; detached slots live on the
+    // lifetime and their landings continue — nothing is evicted
     this.#flush(false)
     this.#log?.info("interrupt_drained", { run, head: this.registers.head.value, busy: this.#busy })
     return true
