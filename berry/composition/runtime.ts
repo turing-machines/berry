@@ -58,7 +58,10 @@ export class Composition {
       environment: this.environment.snapshot(),
       listener: (event) => this.events.emit(event),
       memory,
-      maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 3),
+      // Eight attempts under the doubling delay outwait ~1.5 minutes of
+      // dead network; three polite knocks once lost a live session to a
+      // 20-second outage (2026-08-30: infer_failed trap mid-browsing).
+      maxAttempts: this.environment.integer("BERRY_MODEL_ATTEMPTS", 8),
       attemptTimeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
       idleTimeoutMs: this.environment.integer("BERRY_MODEL_IDLE_MS", 60_000),
       retryDelayMs: this.environment.integer("BERRY_MODEL_RETRY_MS", 1_000),

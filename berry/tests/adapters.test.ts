@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import OpenAI from "openai"
-import { ChatModel, TORN_STREAM_SIGNS, retryable } from "../adapters/chat-model.ts"
+import { ChatModel, RETRY_DELAY_CAP_MS, TORN_STREAM_SIGNS, retryDelay, retryable } from "../adapters/chat-model.ts"
 import { ChatWire } from "../adapters/chat-wire.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -143,6 +143,11 @@ test("ChatModel marks the router dialect's cache breakpoints on system and last 
   assert.equal(typeof sent.messages[1]?.content, "string")
   assert.equal(typeof sent.messages[2]?.content, "string")
   assert.deepEqual(sent.messages[3]?.content, [{ type: "text", text: "[#444444444444] ok", cache_control: { type: "ephemeral" } }])
+})
+
+test("the retry delay doubles per attempt from the base and never passes the cap", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((attempt) => retryDelay(1_000, attempt)), [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000])
+  assert.equal(retryDelay(50_000, 1), RETRY_DELAY_CAP_MS)
 })
 
 test("ChatModel withdraws a transient wire attempt and accepts one whole retry", async () => {

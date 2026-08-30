@@ -98,6 +98,11 @@ export type ChatModelOptions = Readonly<{
    * duration, is the sign of a dead wire — a long legitimate generation is
    * ended only by the absolute wall. */
   idleTimeoutMs: number
+  /** The FIRST retry's delay; every further attempt doubles it up to the
+   * cap (the transport canon's exponential backoff) — a real network
+   * outage outlives any fixed knock-knock-knock, and a trapped pass has
+   * no resume but the operator's next word, so the wire's patience is
+   * the one place an outage may be outwaited. */
   retryDelayMs: number
   log?: Logger
 }>
@@ -137,6 +142,11 @@ export const advances = (chunk: Json): boolean => {
       value !== null && value !== undefined && value !== "")
   })
 }
+
+/** Exponential backoff with a cap: attempt 1 waits the base, each next
+ * attempt doubles it, never past the cap. */
+export const RETRY_DELAY_CAP_MS = 30_000
+export const retryDelay = (base: number, attempt: number): number => Math.min(base * 2 ** (attempt - 1), RETRY_DELAY_CAP_MS)
 
 export const retryable = (error: unknown): boolean => {
   if (error instanceof OpenAI.APIConnectionError) return true
@@ -286,16 +296,17 @@ export class ChatModel implements Model {
           throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
         }
         if ((timedOut || retryable(error)) && attempt < options.maxAttempts) {
+          const waitMs = retryDelay(options.retryDelayMs, attempt)
           this.#log.warn("wire_retry", {
             vendor: options.protocol,
             model: options.wire,
             attempt,
             maxAttempts: options.maxAttempts,
-            waitMs: options.retryDelayMs,
+            waitMs,
             ms: Date.now() - started,
             hint: String(error).slice(0, 200),
           })
-          await wait(options.retryDelayMs, signal)
+          await wait(waitMs, signal)
           continue
         }
         this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
