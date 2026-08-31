@@ -19,7 +19,7 @@ import { ModelCatalog, REASONING_EFFORTS } from "../model/catalog.ts"
 import type { ReasoningEffort } from "../model/catalog.ts"
 import { EffortGovernor } from "./governor.ts"
 import { ModelEvents } from "../model/model.ts"
-import { Alarm } from "../world/alarm.ts"
+import { DeadlineMonitor } from "../world/monitor.ts"
 import { Clock } from "../world/clock.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
@@ -205,7 +205,7 @@ export class Composition {
     })
     const deadline = this.environment.get("BERRY_DEADLINE_S")
     if (deadline !== undefined && deadline !== "") {
-      new Alarm({
+      new DeadlineMonitor({
         budgetMs: this.environment.integer("BERRY_DEADLINE_S", 0) * 1000,
         deliver: (content) => this.world.notice(content, "monitor"),
       }).arm()

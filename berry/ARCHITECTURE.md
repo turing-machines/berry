@@ -1014,10 +1014,23 @@ inputs.
 World projects Machine's nominal identity for transport and presentation. The
 identity does not enter Memory, the tag, Processor registers, or model context.
 
+Wall-clock and model-cycle budgets share one observation law. Their live timer
+and step counter are ephemeral World/Loop policy, never registers or Memory
+state. Crossing a scheduled bearing, measure-refine, or convergence boundary
+enters through World as an ordinary provenance-bearing `monitor` input Block.
+An asynchronous clock uses `World.notice` and is staged to the next instruction
+boundary; the step counter already runs immediately after cycle commit and
+appends there, so a later operator word cannot overtake the observation. The
+next cycle sees it, and replay sees the same historical observation. A model
+step is one committed model completion; the notice append itself spends no
+model step. No notice is emitted after a
+terminal completion merely to report unused budget. The finite watchdog remains
+the terminal enforcement when the model-cycle budget is exhausted.
+
 Process output uses the same ingress and the same input-block body as operator
 input. The cycle is the interrupt atom (a clock line is serviced at the
 instruction boundary, never mid-instruction): a machine-side word — a process
-event, a monitor alarm — observed while a pass is active is staged at the
+event, a monitor event — observed while a pass is active is staged at the
 door, and the loop absorbs the staged words before each top-level cycle's
 snapshot, so the next cycle compiles them; whatever the final cycle leaves
 staged is committed at the pass's yield, and a waking word on an idle machine

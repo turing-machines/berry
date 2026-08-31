@@ -1414,6 +1414,62 @@ test("a staged word is absorbed at the running pass's next cycle boundary", asyn
   )
 })
 
+test("a crossed step-budget boundary becomes one durable monitor input before the next cycle", async () => {
+  const memory = volatileMemory()
+  const contexts: Context[] = []
+  let passes = 0
+  const model: Model = {
+    complete(context: Context): Promise<Completion> {
+      contexts.push(context)
+      passes += 1
+      if (passes <= 2) return Promise.resolve(ScriptedModel.call("store", storeText(`step ${passes}`)))
+      return Promise.resolve(ScriptedModel.say("done"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  const world = new World(machine, { maxSteps: 4 })
+
+  const result = await world.run()
+
+  assert.equal(result.halted, true)
+  assert.match(JSON.stringify(contexts[2]?.messages), /2 model steps remain/)
+  const lineage = world.lineage()
+  const notices = lineage.filter((block) => block.body.kind === "input" && block.provenance === "monitor")
+  assert.equal(notices.length, 1)
+  const notice = notices[0]
+  assert.ok(notice !== undefined)
+  assert.deepEqual(notice.content.find((part) => part.kind === "json"), {
+    kind: "json",
+    value: { monitor: "steps", phase: "convergence", spent_steps: 2, remaining_steps: 2, budget_steps: 4 },
+  })
+  const noticeAt = lineage.findIndex((block) => block.address.equals(notice.address))
+  const finalAt = lineage.findIndex((block) => block.body.kind === "output" && block.content.some((part) => part.kind === "text" && part.text === "done"))
+  assert.ok(noticeAt >= 0 && noticeAt < finalAt, "the budget observation must stand before the cycle it governs")
+})
+
+test("a terminal cycle does not append a step-budget observation", async () => {
+  const memory = volatileMemory()
+  const machine = new Machine({
+    machineId: "test",
+    limits: MACHINE_LIMITS,
+    memory,
+    model: new ScriptedModel([ScriptedModel.say("done")]),
+    tools: new Tools([]),
+    head: new VolatileHead(),
+  })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  const world = new World(machine, { maxSteps: 2 })
+
+  const result = await world.run()
+
+  assert.equal(result.halted, true)
+  assert.equal(
+    world.lineage().filter((block) => block.body.kind === "input" && block.provenance === "monitor").length,
+    0,
+  )
+})
+
 test("a process notice during an active pass is staged and lands when the pass yields", { timeout: 2_000 }, async () => {
   class GateModel implements Model {
     readonly #waiting: ((completion: Completion) => void)[] = []

@@ -9,6 +9,7 @@ import type { LogPort } from "../processor/port.ts"
 import type { LiveView, SessionNotice } from "./process.ts"
 import type { PaneSession } from "./pane.ts"
 import { FileGraph } from "./files.ts"
+import { StepMonitor } from "./monitor.ts"
 
 /** The face of the process-session subsystem that the door depends on. */
 export type SessionsPort = Readonly<{
@@ -177,7 +178,7 @@ export class World {
       this.#active = active
       this.#log?.info("run_started", { run: revision, head: this.registers.head.value, ...(this.registers.frame === undefined ? {} : { frame: this.registers.frame.value }) })
       try {
-        await this.#machine.run(this.#maxSteps, active.signal, revision)
+        await this.#machine.run(this.#maxSteps, active.signal, revision, (spent, budget) => this.#stepBudget(spent, budget))
       } catch (error) {
         if (active.signal.aborted) {
           this.#log?.info("run_interrupted", { run: revision, head: this.registers.head.value })
@@ -199,7 +200,7 @@ export class World {
   async run(maxSteps = this.#maxSteps, signal?: AbortSignal): Promise<Readonly<{ head: string; halted: boolean; steps: number }>> {
     this.#direct += 1
     try {
-      const result = await this.#machine.run(maxSteps, signal)
+      const result = await this.#machine.run(maxSteps, signal, undefined, (spent, budget) => this.#stepBudget(spent, budget))
       this.#direct -= 1
       this.#flush(true)
       if (this.#busy) await this.#quiet()
@@ -252,7 +253,7 @@ export class World {
   }
 
   /** The cycle is the interrupt atom: a machine-side word (a process event, a
-   * monitor alarm) observed while a pass is active is staged at the door and
+   * monitor event) observed while a pass is active is staged at the door and
    * absorbed at the running pass's next cycle boundary; whatever the final
    * cycle leaves staged is committed at the pass's yield. Only an operator
    * word supersedes a pass in flight. */
@@ -263,6 +264,14 @@ export class World {
     }
     if (wake) this.send(content, provenance)
     else this.input(content, provenance)
+  }
+
+  /** Step accounting is ephemeral execution policy. Unlike an asynchronous
+   * clock, this callback already runs exactly after cycle commit, so its
+   * observation appends now: staging it could let a new operator word overtake
+   * the old run's boundary. */
+  #stepBudget(spent: number, budget: number): void {
+    for (const content of StepMonitor.at(budget, spent)) this.input(content, "monitor")
   }
 
   #process(notice: SessionNotice): void {

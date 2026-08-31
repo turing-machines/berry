@@ -12,6 +12,7 @@ import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
 import {
   Processor,
   type RunResult,
+  type StepObserver,
 } from "./processor/processor.ts"
 import type { HeadPort, LogPort, ToolPort } from "./processor/port.ts"
 
@@ -212,8 +213,8 @@ export class Machine {
     return this.#running && this.#processor.openWork()
   }
 
-  run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
-    return this.#runningProcessor().run(maxSteps, signal, run)
+  run(maxSteps = 256, signal?: AbortSignal, run?: number, observeStep?: StepObserver): Promise<RunResult> {
+    return this.#runningProcessor().run(maxSteps, signal, run, observeStep)
   }
 
   #runningProcessor(): Processor {

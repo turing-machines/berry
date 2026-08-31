@@ -9,6 +9,11 @@ above is this machine's own established work: continue from it and re-derive
 nothing it already shows. It composes with `computer.md`, which owns
 the device mechanics; this teaching owns the economy of the run.
 
+Wall-clock and model-step thresholds arrive as ordinary monitor messages.
+Their counters are execution policy, but each crossed threshold is durable
+evidence in the record; size the remaining work to the stated remainder and
+do not reconstruct or second-guess the counter.
+
 1. Tempo is a resource. Many small observed operations beat one long
    deliberation. When a cheap observation can settle a question, run it and
    read the answer instead of deriving the answer at length; the next

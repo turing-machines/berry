@@ -158,7 +158,7 @@ export class Loop {
     return () => this.#listeners.delete(listener)
   }
 
-  async run(maxSteps: number, signal?: AbortSignal, run?: number): Promise<RunResult> {
+  async run(maxSteps: number, signal?: AbortSignal, run?: number, observeStep?: (spent: number) => void): Promise<RunResult> {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
     let steps = 0
     this.#log?.info("run_started", this.#state({ maxSteps, ...(run === undefined ? {} : { run }) }))
@@ -198,6 +198,10 @@ export class Loop {
         steps += 1
         this.#transition.commit(result.head)
         this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
+        // The observation is owed only when another cycle can use it. A task
+        // that has already halted must not be restarted merely to hear that
+        // its budget was nearly spent.
+        if (!result.halted) observeStep?.(steps)
         if (result.requests !== undefined) {
           this.#startTopSlots(result.requests, maxSteps, run)
           this.#drain() // receipts land here, at the cycle boundary

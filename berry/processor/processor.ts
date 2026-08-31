@@ -53,6 +53,8 @@ export type RunResult = Readonly<{
   steps: number
 }>
 
+export type StepObserver = (spent: number, budget: number) => void
+
 type StoredPart =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "json"; value: Json }>
@@ -325,12 +327,13 @@ export class Processor {
    * only a completed join (or quiet) continues it, so a bundle costs one
    * waking pass however many slots land. The signal tears the pass or
    * the rest. */
-  async run(maxSteps = 256, signal?: AbortSignal, run?: number): Promise<RunResult> {
+  async run(maxSteps = 256, signal?: AbortSignal, run?: number, observeStep?: StepObserver): Promise<RunResult> {
     const lease = this.#lease(signal)
     let steps = 0
     for (;;) {
       const seen = this.#loop.continues
-      const result = await this.#loop.run(maxSteps - steps, lease, run)
+      const before = steps
+      const result = await this.#loop.run(maxSteps - steps, lease, run, (legSpent) => observeStep?.(before + legSpent, maxSteps))
       steps += result.steps
       // the head re-reads after the leg: landings drained at its boundary
       // may already stand above the leg's own last cycle
