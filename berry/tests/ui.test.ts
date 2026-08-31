@@ -167,7 +167,7 @@ test("the surface fold: the latest declaration per {context, name} decides the f
     provenance: "model",
     body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] } },
   })
-  const page = (trace: readonly WireBlock[]): TracePage => ({
+  const page = (trace: readonly WireBlock[], frames: TracePage["frames"] = [{ state: "current" }]): TracePage => ({
     model: "scripted",
     machineId: "line",
     status: "open",
@@ -175,7 +175,7 @@ test("the surface fold: the latest declaration per {context, name} decides the f
     queue: [],
     busy: false,
     state: { bindings: {}, config: {} },
-    frames: [{ state: "current" }],
+    frames,
     names: {},
     descriptors: [],
     views: [],
@@ -200,7 +200,7 @@ test("the surface fold: the latest declaration per {context, name} decides the f
     body: { kind: "output", completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "o1", at: 0 } } }], call: { tool: "call", args: { system: short(decl), base: "head" } } } },
   }
   const child = output("c1", FENCE(`{"surface":{"name":"dash","from":"${short(decl)}"}}`), ["f1", decl])
-  const folded = foldSurfaces(page([first, fork, child]))
+  const folded = foldSurfaces(page([first, fork, child], [{ state: "current" }, { frame: "f1", system: decl, state: "current" }]))
   assert.deepEqual(new Set(folded.map((held) => held.context)), new Set(["base", "o1#0"]))
 })
 

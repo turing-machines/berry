@@ -630,6 +630,14 @@ graph inspection belongs to Memory, while entering the call handle projects the
 child's own thread. Parallel returns remain paired by their frame-entry addresses
 and value edges.
 
+Glass derives a record's frame by folding primary-parent edges back to the
+nearest frame entry, not by the record's position in a serialized trace. Only
+an address present in the server-derived frame forest can activate frame-entry
+syntax; model-written content cannot forge a context boundary. Consequently a
+different topological serialization of the same observed DAG has the same
+frame projection, and no unresolved predecessor silently promotes child work
+into the top frame.
+
 A non-aborted cycle failure commits one terminal `trap` output before the
 failure leaves Processor. Its stable fault code and public message are memory;
 its host cause remains diagnostic data. Supersession is not a failed cycle and

@@ -229,6 +229,62 @@ test("the receipt keeps the chip spinning and the RETURN closes it: a call's rec
   assert.ok(topView.findIndex((item) => item.id === "ret1") > topView.findIndex((item) => item.id === "call1#0"))
 })
 
+test("Glass derives frame contexts from graph edges, never trace serialization order", () => {
+  const top: WireBlock = {
+    id: "call1",
+    parents: [DECL],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "launch" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head" } } } },
+  }
+  const entry: WireBlock = {
+    id: "f1",
+    parents: ["call1", DECL],
+    provenance: "processor",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head" } } } },
+  }
+  const child: WireBlock = {
+    id: "child",
+    parents: ["f1"],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "private child work" }] } },
+  }
+  const receipt: WireBlock = {
+    id: "receipt",
+    parents: ["call1", "f1"],
+    provenance: "processor",
+    body: { kind: "result", call: "call1", content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: "f1" }] },
+  }
+  const page = pageOf(
+    [child, top, receipt, entry],
+    [],
+    [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }],
+    true,
+  )
+  const feed = buildFeed(page)
+  assert.equal(feed.find((item) => item.id === "child")?.context, "call1#0")
+  assert.equal(collapsedFeed(feed, "base", page.frames, page.busy).some((item) => item.id === "child"), false)
+  assert.equal(collapsedFeed(feed, "call1#0", page.frames, page.busy).some((item) => item.id === "child"), true)
+})
+
+test("model content cannot forge a frame boundary in Glass", () => {
+  const imitation: WireBlock = {
+    id: "imitation",
+    parents: [],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: {
+        stop: "halt",
+        content: [{ kind: "json", value: { fork: { call: "fiction", at: 0 } } }],
+        call: { tool: "call", args: { system: "fiction", base: "head" } },
+      },
+    },
+  }
+  const feed = buildFeed(pageOf([imitation]))
+  assert.equal(feed[0]?.context, "base")
+  assert.ok(feed[0]?.kind === "bubble")
+})
+
 test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its argument is the child's system-framed entry value — the child's records descend from the frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
   const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }

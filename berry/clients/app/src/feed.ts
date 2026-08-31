@@ -280,27 +280,81 @@ export const surfaceKey = (context: string, name: string): string => `${context}
  * its slot — arity one included. */
 export const contextKeyOf = (call: string, at: number): string => `${call}#${at}`
 
-/** Context is a primary-edge fold. A frame entry enters its authenticated
- * call slot; every other record inherits its primary parent's context. */
-const contextsOf = (trace: readonly WireBlock[]): ReadonlyMap<string, string> => {
-  const contexts = new Map<string, string>()
-  for (const block of trace) {
-    const fork = forkOf(block)
-    const lead = block.parents[0]
-    const inherited = lead === undefined ? "base" : contexts.get(lead) ?? "base"
-    contexts.set(block.id, fork === undefined ? inherited : contextKeyOf(fork.call, fork.at))
+type FrameEntry = Readonly<{ call: string; at: number }>
+
+/** Read the public spelling only after the server has authenticated the
+ * address as a frame. Model content is never authority for topology. */
+const frameEntrySyntaxOf = (block: WireBlock): FrameEntry | undefined => {
+  if (block.provenance !== "processor" || block.body.kind !== "output") return undefined
+  const completion = block.body.completion
+  if (completion.stop !== "halt" || completion.call?.tool !== "call" || completion.calls !== undefined || completion.content.length !== 1) return undefined
+  const part = completion.content[0]
+  if (part?.kind !== "json") return undefined
+  const outer = recordOf(part.value)
+  if (outer === undefined || Object.keys(outer).length !== 1) return undefined
+  const fork = recordOf(outer["fork"])
+  if (fork === undefined || Object.keys(fork).length !== 2) return undefined
+  const call = fork["call"]
+  const at = fork["at"]
+  if (typeof call !== "string" || !Number.isSafeInteger(at) || (at as number) < 0) return undefined
+  return { call, at: at as number }
+}
+
+/** Frame rows are the server's authenticated frame forest. The Glass reads
+ * the entry payload only at those addresses; a look-alike output has no
+ * topological force. */
+const frameEntriesOf = (page: TracePage): ReadonlyMap<string, FrameEntry> => {
+  const blocks = new Map(page.trace.map((block) => [block.id, block]))
+  const entries = new Map<string, FrameEntry>()
+  for (const row of page.frames) {
+    if (row.frame === undefined) continue
+    const block = blocks.get(row.frame)
+    if (block === undefined) throw new Error("frame row must name a trace block")
+    const entry = frameEntrySyntaxOf(block)
+    if (entry === undefined) throw new Error("frame row must name a frame entry")
+    entries.set(block.id, entry)
   }
+  return entries
+}
+
+/** Context is the graph fold itself, not the serialization order of its
+ * records. A frame entry enters its authenticated call slot; every other
+ * record inherits its primary parent's context. A missing parent is the
+ * trace aperture's base boundary. */
+const contextsOf = (page: TracePage, entries: ReadonlyMap<string, FrameEntry>): ReadonlyMap<string, string> => {
+  const blocks = new Map(page.trace.map((block) => [block.id, block]))
+  const contexts = new Map<string, string>()
+  const visiting = new Set<string>()
+  const contextOf = (id: string): string => {
+    const known = contexts.get(id)
+    if (known !== undefined) return known
+    const block = blocks.get(id)
+    if (block === undefined) return "base"
+    if (visiting.has(id)) throw new Error("trace primary edges must form a DAG")
+    visiting.add(id)
+    const entry = entries.get(id)
+    const lead = block.parents[0]
+    const context = entry === undefined
+      ? lead === undefined ? "base" : contextOf(lead)
+      : contextKeyOf(entry.call, entry.at)
+    visiting.delete(id)
+    contexts.set(id, context)
+    return context
+  }
+  for (const block of page.trace) contextOf(block.id)
   return contexts
 }
 
 export const foldSurfaces = (page: TracePage): readonly SurfaceFace[] => {
-  const contexts = contextsOf(page.trace)
+  const entries = frameEntriesOf(page)
+  const contexts = contextsOf(page, entries)
   const faces = new Map<string, SurfaceFace>()
   for (const block of page.trace) {
-    if (block.body.kind !== "output" || forkOf(block) !== undefined) continue
+    if (block.body.kind !== "output" || entries.has(block.id)) continue
     const content = block.body.completion.content
     const typedTargets = typedTargetsOf(content, block.parents)
-    const context = contexts.get(block.id) ?? "base"
+    const context = contexts.get(block.id)
+    if (context === undefined) throw new Error("trace block must have a context")
     let slot = 0
     for (const part of content) {
       if (part.kind !== "text") continue
@@ -413,30 +467,19 @@ const faultOf = (content: WireContent): string | undefined => {
   return undefined
 }
 
-const forkOf = (block: WireBlock): Readonly<{ call: string; at: number }> | undefined => {
-  if (block.body.kind !== "output") return undefined
-  for (const part of block.body.completion.content) {
-    if (part.kind !== "json") continue
-    const fork = recordOf(recordOf(part.value)?.["fork"])
-    const call = fork?.["call"]
-    const at = fork?.["at"]
-    if (typeof call === "string" && Number.isSafeInteger(at) && (at as number) >= 0) return { call, at: at as number }
-  }
-  return undefined
-}
-
 /** A frame ADDRESS (the processor's frame entry) resolved to its
  * context key off the page — the server's frame rows name frames by
  * address, the glass keys every pane by context. */
 export const frameKeyOf = (page: TracePage, frame: string): string => {
-  const block = page.trace.find((held) => held.id === frame)
-  const fork = block === undefined ? undefined : forkOf(block)
-  return fork === undefined ? frame : contextKeyOf(fork.call, fork.at)
+  const entry = frameEntriesOf(page).get(frame)
+  if (entry === undefined) throw new Error("frame address must name a frame row")
+  return contextKeyOf(entry.call, entry.at)
 }
 
 export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
   const byId = new Map(page.trace.map((held) => [held.id, held]))
+  const entries = frameEntriesOf(page)
   // what the page serves: presentable values a direct typed edge on the
   // trace designates — prose draws these and only these
   const served = new Map<string, string>()
@@ -472,7 +515,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   // same pure fold still shows the result evidence immediately.
   const explicitlyPlaced = new Set<string>()
   for (const block of page.trace) {
-    if (block.body.kind !== "output" || block.provenance !== "model" || forkOf(block) !== undefined) continue
+    if (block.body.kind !== "output" || block.provenance !== "model" || entries.has(block.id)) continue
     for (const segment of segmentsOf(block.body.completion.content, served, namedTargets, block.parents)) {
       if (segment.kind === "media") explicitlyPlaced.add(segment.block)
     }
@@ -493,18 +536,17 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
   const attached = new Set<string>()
-  const contexts = contextsOf(page.trace)
+  const contexts = contextsOf(page, entries)
   const frameByContext = new Map<string, string>()
-  for (const block of page.trace) {
-    const fork = forkOf(block)
-    if (fork === undefined) continue
-    const context = contextKeyOf(fork.call, fork.at)
-    frameByContext.set(context, block.id)
+  for (const [frame, entry] of entries) {
+    const context = contextKeyOf(entry.call, entry.at)
+    frameByContext.set(context, frame)
   }
 
   for (const block of page.trace) {
     const body = block.body
-    const context = contexts.get(block.id) ?? "base"
+    const context = contexts.get(block.id)
+    if (context === undefined) throw new Error("trace block must have a context")
     if (body.kind === "input") {
       // A landed act is work chrome, not conversation: the control it
       // answered already stands on its output, so the record draws as a
@@ -586,7 +628,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // A frame entry is Processor provenance for one parent bundle slot. Its
       // call is already represented by that slot's card; drawing it again
       // gives one operation two handles and duplicates the entry argument.
-      if (forkOf(block) !== undefined) continue
+      if (entries.has(block.id)) continue
       const completion = body.completion
       const segments = liftedSegments(completion.content, served, namedTargets, block.parents, block.id, (slot) =>
         foldAnswers(viewEvents.get(`${block.id}#${slot}`) ?? []))
@@ -644,13 +686,12 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       const card = cards.get(contextKeyOf(body.call, body.at ?? 0))
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
-      const entry = byId.get(body.call)
-      if (entry !== undefined && forkOf(entry) !== undefined) {
+      const frameEntry = entries.get(body.call)
+      if (frameEntry !== undefined) {
         // A FRAME'S RETURN: the result answers the frame entry itself. The chip
         // that launched the frame closes on it, and the return stands in
         // the chronology — the arrival the caller was woken by.
-        const fork = forkOf(entry) as Readonly<{ call: string; at: number }>
-        const chip = cards.get(contextKeyOf(fork.call, fork.at))
+        const chip = cards.get(contextKeyOf(frameEntry.call, frameEntry.at))
         if (chip !== undefined) {
           chip.tone = fault === undefined ? "ok" : "bad"
         }
@@ -659,7 +700,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         const receipt = body.content.some((part) => {
           if (part.kind !== "block") return false
           const named = byId.get(part.block)
-          return named !== undefined && forkOf(named) !== undefined
+          return named !== undefined && entries.has(named.id)
         })
         if (receipt) {
           // THE RECEIPT: the slot answered at fork time — the launch stands,
