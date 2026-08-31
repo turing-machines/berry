@@ -616,6 +616,8 @@ test("a changed seed redeclares the standing line: fresh tag, the window grounde
   assert.equal(memory.get(redeclared.tag)?.parents[0]?.value, standing.head.value)
   // the window ground survives the new tag: base stands where it stood
   assert.equal(redeclared.base.value, standing.base.value)
+  const declaration = memory.get(redeclared.tag)?.content.find((part) => part.kind === "json")
+  assert.equal(declaration?.kind === "json" && typeof declaration.value === "object" && declaration.value !== null && !Array.isArray(declaration.value) && "base" in declaration.value, false)
   // the new namespace and system govern; the old conversation stays visible
   const context = second.context()
   assert.match(context.system.text, /new system/)
@@ -1084,7 +1086,11 @@ test("a detached grandchild parks its waiting parent once, then its late return 
   assert.equal(markers.length, 2)
   assert.ok(markers.every((marker) => blocks.some((block) => block.body.kind === "result" && block.body.call.equals(marker.address))))
   assert.equal(blocks.some((block) => block.body.kind === "output" && block.body.completion.stop === "watchdog"), false)
-  const outerMarker = markers.find((block) => block.body.kind === "output" && block.body.frame === undefined)
+  const graph = new Graph(memory)
+  const outerMarker = markers.find((marker) => {
+    const lead = marker.parents[0]
+    return lead !== undefined && !markers.some((other) => !other.address.equals(marker.address) && graph.reachable(lead, other.address))
+  })
   assert.ok(outerMarker !== undefined)
   const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outerMarker.address))
   const returned = outerReturn?.content.find((part) => part.kind === "block")
@@ -1138,9 +1144,12 @@ test("a grandchild return arriving during its parent's model pass lands after th
   const graph = new Graph(memory)
   const blocks = blocksAt(memory, machine.projection())
   const markers = blocks.filter((block) => forkOf(block) !== undefined)
-  const outer = markers.find((marker) => marker.body.kind === "output" && marker.body.frame === undefined)
+  const outer = markers.find((marker) => {
+    const lead = marker.parents[0]
+    return lead !== undefined && !markers.some((other) => !other.address.equals(marker.address) && graph.reachable(lead, other.address))
+  })
   assert.ok(outer !== undefined)
-  const inner = markers.find((marker) => marker.body.kind === "output" && marker.body.frame?.equals(outer.address) === true)
+  const inner = markers.find((marker) => marker.parents[0] !== undefined && graph.reachable(marker.parents[0], outer.address))
   assert.ok(inner !== undefined)
   const innerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(inner.address))
   const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outer.address))

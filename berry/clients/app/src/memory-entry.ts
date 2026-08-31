@@ -55,21 +55,16 @@ export class MemorySelection {
     }
     switch (block.body.kind) {
       case "input":
-        add("tag", block.body.tag)
         content(block.body.content)
         break
       case "data":
         content(block.body.content)
         break
       case "output":
-        add("tag", block.body.tag)
-        add("base", block.body.base)
-        if (block.body.frame !== undefined) add("frame", block.body.frame)
         content(block.body.completion.content)
         break
       case "result":
         add("call", block.body.call)
-        add("tag", block.body.tag)
         content(block.body.content)
         break
       case "bytes":

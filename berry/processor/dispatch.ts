@@ -13,7 +13,6 @@ export type DispatchDecoded = Readonly<{
 
 export type InstructionOutcome = Readonly<{
   content: Content
-  base?: Address
   references?: readonly Address[]
 }>
 
@@ -24,12 +23,13 @@ export type DispatchResult = Readonly<{
 
 export type DispatcherOptions = Readonly<{
   semantics: Readonly<{
-    appendFault(output: Block, at: number, fault: ProcessorFault, registers: Registers, lead?: Address): Registers
+    appendFault(output: Block, at: number, fault: ProcessorFault, lead?: Address): Registers
     appendResult(output: Block, at: number, lead: Address, content: Content, references?: readonly Address[]): Address
     block(address: Address): Block
     builtin(tool: string): boolean
     compile(registers: Registers): Context
     decode(completion: Completion, context: Context): DispatchDecoded
+    derive(head: Address): Registers
     execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome
     halted(registers: Registers): boolean
     priorRegisters(output: Block): Registers
@@ -68,7 +68,7 @@ export class Dispatcher {
       decoded = this.#semantics.decode(output.body.completion, context)
     } catch (error) {
       const fault = error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", "the completion is not an instruction", { cause: error })
-      return { registers: this.#semantics.appendFault(output, 0, fault, registers) }
+      return { registers: this.#semantics.appendFault(output, 0, fault) }
     }
 
     if (decoded.calls.length === 0) {
@@ -107,21 +107,20 @@ export class Dispatcher {
       const rejected = decoded.faults.get(at)
       if (rejected !== undefined) {
         lead = this.#semantics.appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: rejected.code, message: rejected.message } } }])
-        settled = { ...settled, head: lead }
+        settled = this.#semantics.derive(lead)
         continue
       }
       if (!this.#semantics.builtin(call.tool) || call.tool === "call") continue
       try {
         const outcome = this.#semantics.execute(output, call, decoded.addresses)
         lead = this.#semantics.appendResult(output, at, lead, outcome.content, outcome.references)
-        if (outcome.base !== undefined) settled = { ...settled, base: outcome.base }
       } catch (error) {
         const fault = error instanceof ProcessorFault
           ? error
           : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
         lead = this.#semantics.appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }])
       }
-      settled = { ...settled, head: lead }
+      settled = this.#semantics.derive(lead)
     }
     return settled
   }

@@ -34,10 +34,10 @@ export type Completion = Readonly<{
 export type Chunk = Readonly<{ leaf: Address; size: number }>
 
 export type Body =
-  | Readonly<{ kind: "input"; content: Content; tag: Address }>
+  | Readonly<{ kind: "input"; content: Content }>
   | Readonly<{ kind: "data"; content: Content }>
-  | Readonly<{ kind: "output"; completion: Completion; tag: Address; base: Address; frame?: Address }>
-  | Readonly<{ kind: "result"; call: Address; content: Content; at?: number; tag: Address }>
+  | Readonly<{ kind: "output"; completion: Completion }>
+  | Readonly<{ kind: "result"; call: Address; content: Content; at?: number }>
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Chunk[] }>
 
 const frozenJson = (value: Json): Json => {
@@ -66,10 +66,10 @@ const frozenCompletion = (completion: Completion): Completion => Object.freeze({
 
 const frozenBody = (body: Body): Body => {
   switch (body.kind) {
-    case "input": return Object.freeze({ kind: "input", content: frozenContent(body.content), tag: body.tag })
+    case "input": return Object.freeze({ kind: "input", content: frozenContent(body.content) })
     case "data": return Object.freeze({ kind: "data", content: frozenContent(body.content) })
-    case "output": return Object.freeze({ kind: "output", completion: frozenCompletion(body.completion), tag: body.tag, base: body.base, ...(body.frame === undefined ? {} : { frame: body.frame }) })
-    case "result": return Object.freeze({ kind: "result", call: body.call, content: frozenContent(body.content), ...(body.at === undefined ? {} : { at: body.at }), tag: body.tag })
+    case "output": return Object.freeze({ kind: "output", completion: frozenCompletion(body.completion) })
+    case "result": return Object.freeze({ kind: "result", call: body.call, content: frozenContent(body.content), ...(body.at === undefined ? {} : { at: body.at }) })
     case "bytes": return Object.freeze({ kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: Object.freeze(body.chunks.map((chunk) => Object.freeze({ leaf: chunk.leaf, size: chunk.size }))) })
   }
 }
@@ -86,25 +86,21 @@ export class BlockDraft {
     Object.freeze(this)
   }
 
-  static input(content: Content, tag: Address, lead: Address, provenance: Provenance = "world"): BlockDraft {
-    return new BlockDraft({ kind: "input", content, tag }, provenance, [lead])
+  static input(content: Content, lead: Address, provenance: Provenance = "world"): BlockDraft {
+    return new BlockDraft({ kind: "input", content }, provenance, [lead])
   }
 
   static data(content: Content, provenance: Provenance = "processor", references: readonly Address[] = []): BlockDraft {
     return new BlockDraft({ kind: "data", content }, provenance, references)
   }
 
-  static output(completion: Completion, registers: Readonly<{ head: Address; base: Address; tag: Address; frame?: Address }>, provenance: Provenance = "model", references: readonly Address[] = []): BlockDraft {
-    return new BlockDraft(
-      { kind: "output", completion, tag: registers.tag, base: registers.base, ...(registers.frame === undefined ? {} : { frame: registers.frame }) },
-      provenance,
-      [registers.head, ...references],
-    )
+  static output(completion: Completion, lead: Address, provenance: Provenance = "model", references: readonly Address[] = []): BlockDraft {
+    return new BlockDraft({ kind: "output", completion }, provenance, [lead, ...references])
   }
 
-  static result(call: Address, tag: Address, content: Content, slot?: Readonly<{ at: number; lead: Address }>, references: readonly Address[] = []): BlockDraft {
+  static result(call: Address, content: Content, slot?: Readonly<{ at: number; lead: Address }>, references: readonly Address[] = []): BlockDraft {
     return new BlockDraft(
-      { kind: "result", call, content, tag, ...(slot === undefined || slot.at === 0 ? {} : { at: slot.at }) },
+      { kind: "result", call, content, ...(slot === undefined || slot.at === 0 ? {} : { at: slot.at }) },
       "processor",
       slot === undefined ? references : [slot.lead, ...references],
     )
@@ -118,10 +114,10 @@ export class BlockDraft {
   static #references(body: Body): readonly Address[] {
     const content = (held: Content): readonly Address[] => held.flatMap((part) => part.kind === "block" ? [part.block] : [])
     switch (body.kind) {
-      case "input": return [...content(body.content), body.tag]
+      case "input": return content(body.content)
       case "data": return content(body.content)
-      case "output": return [...content(body.completion.content), body.tag, body.base, ...(body.frame === undefined ? [] : [body.frame])]
-      case "result": return [body.call, ...content(body.content), body.tag]
+      case "output": return content(body.completion.content)
+      case "result": return [body.call, ...content(body.content)]
       case "bytes": return body.chunks.map((chunk) => chunk.leaf)
     }
   }
@@ -190,7 +186,7 @@ export class BlockCodec {
   #bodyToJson(body: Body): Json {
     const content = (held: Content): Json => held.map((part) => part.kind === "block" ? { kind: "block", block: part.block.value } : part as unknown as Json)
     switch (body.kind) {
-      case "input": return { kind: "input", content: content(body.content), tag: body.tag.value }
+      case "input": return { kind: "input", content: content(body.content) }
       case "data": return { kind: "data", content: content(body.content) }
       case "output": return {
         kind: "output",
@@ -201,11 +197,8 @@ export class BlockCodec {
           ...(body.completion.calls === undefined ? {} : { calls: body.completion.calls as unknown as Json }),
           ...(body.completion.reasoning === undefined ? {} : { reasoning: body.completion.reasoning }),
         },
-        tag: body.tag.value,
-        base: body.base.value,
-        ...(body.frame === undefined ? {} : { frame: body.frame.value }),
       }
-      case "result": return { kind: "result", call: body.call.value, content: content(body.content), ...(body.at === undefined ? {} : { at: body.at }), tag: body.tag.value }
+      case "result": return { kind: "result", call: body.call.value, content: content(body.content), ...(body.at === undefined ? {} : { at: body.at }) }
       case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
     }
   }
@@ -223,14 +216,14 @@ export class BlockCodec {
         throw new Error("block part is invalid")
       })
     }
-    if (kind === "input" && typeof body["tag"] === "string") return { kind, content: content(body["content"]), tag: Address.parse(body["tag"]) }
+    if (kind === "input") return { kind, content: content(body["content"]) }
     if (kind === "data") return { kind, content: content(body["content"]) }
-    if (kind === "result" && typeof body["call"] === "string" && typeof body["tag"] === "string") {
+    if (kind === "result" && typeof body["call"] === "string") {
       const at = body["at"]
       if (at !== undefined && (!Number.isSafeInteger(at) || (at as number) < 0)) throw new Error("result slot is invalid")
-      return { kind, call: Address.parse(body["call"]), content: content(body["content"]), ...(at === undefined ? {} : { at: at as number }), tag: Address.parse(body["tag"]) }
+      return { kind, call: Address.parse(body["call"]), content: content(body["content"]), ...(at === undefined ? {} : { at: at as number }) }
     }
-    if (kind === "output" && typeof body["tag"] === "string" && typeof body["base"] === "string") {
+    if (kind === "output") {
       const completion = body["completion"]
       if (!CanonicalCodec.isRecord(completion) || typeof completion["stop"] !== "string" || !STOP.has(completion["stop"])) throw new Error("completion is invalid")
       const call = completion["call"]
@@ -241,8 +234,6 @@ export class BlockCodec {
       }
       if (call !== undefined && calls !== undefined) throw new Error("completion has two call notations")
       const parsedCalls = calls === undefined ? undefined : Array.isArray(calls) ? calls.map(readCall) : (() => { throw new Error("calls are invalid") })()
-      const frame = body["frame"]
-      if (frame !== undefined && typeof frame !== "string") throw new Error("frame is invalid")
       return {
         kind,
         completion: {
@@ -252,9 +243,6 @@ export class BlockCodec {
           ...(parsedCalls === undefined ? {} : { calls: parsedCalls }),
           ...(completion["reasoning"] === undefined ? {} : { reasoning: completion["reasoning"] }),
         },
-        tag: Address.parse(body["tag"]),
-        base: Address.parse(body["base"]),
-        ...(frame === undefined ? {} : { frame: Address.parse(frame) }),
       }
     }
     if (kind === "bytes" && typeof body["mediaType"] === "string" && Number.isSafeInteger(body["size"]) && (body["size"] as number) >= 0 && Array.isArray(body["chunks"])) {

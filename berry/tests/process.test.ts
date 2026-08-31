@@ -274,22 +274,22 @@ test("power-on revives each session alive in the record, quietly, with its seque
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const tag = memory.append(BlockDraft.data([], "world"))
-  const output = memory.append(BlockDraft.output({ stop: "halt", content: [], call: { tool: "spawn", args: { command: "fixture" } } }, { head: tag, base: tag, tag }))
+  const output = memory.append(BlockDraft.output({ stop: "halt", content: [], call: { tool: "spawn", args: { command: "fixture" } } }, tag))
   const alive = `process:${output.digest}:0`
   const exited = `process:${output.digest}:1`
   const stopped = `process:${output.digest}:2`
-  const receipt = (process: string) => memory.append(BlockDraft.result(output, tag, [{ kind: "json", value: { ok: true, process, state: "running", launch: { kind: "command", command: "fixture" } } }]))
+  const receipt = (process: string) => memory.append(BlockDraft.result(output, [{ kind: "json", value: { ok: true, process, state: "running", launch: { kind: "command", command: "fixture" } } }]))
   const addresses = [
     output,
     // a hard crash records nothing after ordinary output — alive in the record
     receipt(alive),
-    memory.append(BlockDraft.input([{ kind: "json", value: { process: alive, sequence: 7, event: "stdout", bytes: 2 } }, { kind: "text", text: "ok" }], tag, output, "process")),
+    memory.append(BlockDraft.input([{ kind: "json", value: { process: alive, sequence: 7, event: "stdout", bytes: 2 } }, { kind: "text", text: "ok" }], output, "process")),
     // death on the event road
     receipt(exited),
-    memory.append(BlockDraft.input([{ kind: "json", value: { process: exited, sequence: 0, event: "exit", code: 0, signal: null } }], tag, output, "process")),
+    memory.append(BlockDraft.input([{ kind: "json", value: { process: exited, sequence: 0, event: "exit", code: 0, signal: null } }], output, "process")),
     // death consumed into a stop receipt
     receipt(stopped),
-    memory.append(BlockDraft.result(output, tag, [{ kind: "json", value: { ok: true, process: stopped, terminal: "exit" } }])),
+    memory.append(BlockDraft.result(output, [{ kind: "json", value: { ok: true, process: stopped, terminal: "exit" } }])),
   ]
   const blocks = addresses.map((address) => memory.get(address)).filter((block) => block !== undefined)
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })

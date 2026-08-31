@@ -276,19 +276,31 @@ export type SurfaceFace = Readonly<{
 
 export const surfaceKey = (context: string, name: string): string => `${context}\u0000${name}`
 
-export const foldSurfaces = (page: TracePage): readonly SurfaceFace[] => {
-  const contextByForkFrame = new Map<string, string>()
-  for (const block of page.trace) {
+/** THE ONE SPELLING of a closed call's context key: the call record and
+ * its slot — arity one included. */
+export const contextKeyOf = (call: string, at: number): string => `${call}#${at}`
+
+/** Context is a primary-edge fold. A fork marker enters its authenticated
+ * call slot; every other record inherits its primary parent's context. */
+const contextsOf = (trace: readonly WireBlock[]): ReadonlyMap<string, string> => {
+  const contexts = new Map<string, string>()
+  for (const block of trace) {
     const fork = forkOf(block)
-    if (fork !== undefined) contextByForkFrame.set(block.id, `${fork.call}#${fork.at}`)
+    const lead = block.parents[0]
+    const inherited = lead === undefined ? "base" : contexts.get(lead) ?? "base"
+    contexts.set(block.id, fork === undefined ? inherited : contextKeyOf(fork.call, fork.at))
   }
+  return contexts
+}
+
+export const foldSurfaces = (page: TracePage): readonly SurfaceFace[] => {
+  const contexts = contextsOf(page.trace)
   const faces = new Map<string, SurfaceFace>()
   for (const block of page.trace) {
     if (block.body.kind !== "output" || forkOf(block) !== undefined) continue
     const content = block.body.completion.content
     const typedTargets = typedTargetsOf(content, block.parents)
-    const frame = block.body.frame
-    const context = frame === undefined ? "base" : contextByForkFrame.get(frame) ?? frame
+    const context = contexts.get(block.id) ?? "base"
     let slot = 0
     for (const part of content) {
       if (part.kind !== "text") continue
@@ -413,14 +425,6 @@ const forkOf = (block: WireBlock): Readonly<{ call: string; at: number }> | unde
   return undefined
 }
 
-/** THE ONE SPELLING of a closed call's context key: the call record and
- * its slot — arity one included (a scalar call is a one-slot bundle).
- * Fork contexts, card ids, result routing and every frame-pane key
- * derive through this and nothing else — a second derivation once
- * dropped the slot on scalar calls and the judge's whole run drew as
- * "0 records" behind an empty pane. */
-export const contextKeyOf = (call: string, at: number): string => `${call}#${at}`
-
 /** A frame ADDRESS (the processor's fork marker) resolved to its
  * context key off the page — the server's frame rows name frames by
  * address, the glass keys every pane by context. */
@@ -489,31 +493,18 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
   const attached = new Set<string>()
-  const contextByForkFrame = new Map<string, string>()
+  const contexts = contextsOf(page.trace)
   const frameByContext = new Map<string, string>()
   for (const block of page.trace) {
     const fork = forkOf(block)
     if (fork === undefined) continue
     const context = contextKeyOf(fork.call, fork.at)
-    contextByForkFrame.set(block.id, context)
     frameByContext.set(context, block.id)
-  }
-  // THE FRAME IS THE CONTEXT: every output carries the frame it ran under (the call record — the child's head, base and
-  // frame register; none at the top, "base"); a result runs under its call's frame; an input under the frame it was
-  // appended into — the one running at that point of the lineage. The attribution is read off the records, never off a table.
-  let current = "base"
-  const contextOf = (frame: string | undefined): string => frame === undefined ? "base" : contextByForkFrame.get(frame) ?? frame
-  const frameOf = (held: (typeof page.trace)[number]): string => {
-    const body = held.body as { kind?: string; frame?: string; call?: string }
-    if (body.kind === "output") return contextOf(body.frame)
-    if (body.kind === "result" && typeof body.call === "string") return contextOf((byId.get(body.call)?.body as { frame?: string } | undefined)?.frame)
-    return current
   }
 
   for (const block of page.trace) {
     const body = block.body
-    const context = frameOf(block)
-    current = context
+    const context = contexts.get(block.id) ?? "base"
     if (body.kind === "input") {
       // A landed act is work chrome, not conversation: the control it
       // answered already stands on its output, so the record draws as a

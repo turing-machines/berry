@@ -79,8 +79,8 @@ export class Machine {
       // as assembled — the seed's namespace, the connected tools, the
       // capabilities, the model. A differing assembly appends a FRESH
       // declaration on the standing line instead of demanding rebirth:
-      // the same block shape as birth, parents[0] the standing head, its
-      // window grounded where the prior registers stood — the record and
+      // the same block shape as birth, parents[0] the standing head. The
+      // register fold preserves the prior window ground, so the record and
       // the visible window both survive the new tag. An unchanged
       // assembly appends nothing.
       if (bundle !== undefined) expectedNamespace = this.#reconcile(bundle)
@@ -96,18 +96,17 @@ export class Machine {
     return namespace
   }
 
-  /** The root declaration, one shape for birth and redeclaration: the
-   * declaration names its system, namespace, tool table, model and
-   * capabilities as typed edges; a redeclaration also states its window
-   * ground (`base`) so the standing view survives. parents[0] roots the
-   * lineage — birth's empty origin, or the standing head. */
-  #declare(namespace: Address, ground: Address, argument?: Content, base?: Address): Address {
+  /** The root declaration, one shape for birth and redeclaration: it names
+   * its system, namespace, tool table, model and capabilities as typed edges.
+   * parents[0] roots the lineage — birth's empty origin, or the standing head.
+   * The register fold, not the event, determines the window ground. */
+  #declare(namespace: Address, ground: Address, argument?: Content): Address {
     const system = this.#systemOf(namespace) ?? ground
     const tools = this.#tools.definitions as unknown as Json
     const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
     const capabilityBlock = this.#capabilities === undefined ? undefined : this.memory.append(BlockDraft.data([{ kind: "json", value: { capabilities: this.#capabilities } }], "world"))
     const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
-    const edges = [system, namespace, toolTable, capabilityBlock, argumentBlock, base]
+    const edges = [system, namespace, toolTable, capabilityBlock, argumentBlock]
       .filter((held): held is Address => held !== undefined)
       .filter((held, at, all) => all.findIndex((other) => other.equals(held)) === at && !held.equals(ground))
     return this.memory.append(BlockDraft.data([
@@ -118,7 +117,6 @@ export class Machine {
         model: this.#modelName,
         ...(capabilityBlock === undefined ? {} : { capabilities: capabilityBlock.value }),
         ...(argumentBlock === undefined ? {} : { argument: argumentBlock.value }),
-        ...(base === undefined ? {} : { base: base.value }),
       } },
       ...edges.map((held) => ({ kind: "block" as const, block: held })),
     ], "world", [ground]))
@@ -148,7 +146,7 @@ export class Machine {
     // An unfinished call below the standing head stays unanswered in the
     // record — dead work a redeclared line never revisits, the same fate
     // a rebirth dealt it, with the record now stating both declarations.
-    this.#processor.redeclare(this.#declare(namespace, registers.head, undefined, registers.base))
+    this.#processor.redeclare(this.#declare(namespace, registers.head))
     return namespace
   }
 

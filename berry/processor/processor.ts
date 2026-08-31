@@ -87,12 +87,13 @@ export class Processor {
     if (!Number.isSafeInteger(this.#outputWindow) || this.#outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
     this.#dispatcher = new Dispatcher({
       semantics: {
-        appendFault: (output, at, fault, registers, lead) => this.#appendFault(output, at, fault, registers, lead ?? output.address),
+        appendFault: (output, at, fault, lead) => this.#appendFault(output, at, fault, lead ?? output.address),
         appendResult: (output, at, lead, content, references) => this.#appendResult(output, at, lead, content, references ?? []),
         block: (address) => this.#block(address),
         builtin: (tool) => this.#builtin(tool),
         compile: (registers) => this.#compile(registers),
         decode: (completion, context) => this.#decode(completion, context),
+        derive: (head) => this.#derive(head),
         execute: (output, call, addresses) => this.#execute(output, call, addresses),
         halted: (registers) => this.#halted(registers),
         priorRegisters: (output) => this.#priorRegisters(output),
@@ -277,7 +278,7 @@ export class Processor {
 
   input(content: Content, provenance: Provenance = "world"): Address {
     const registers = this.registers
-    const address = this.#memory.append(BlockDraft.input(content, registers.tag, registers.head, provenance))
+    const address = this.#memory.append(BlockDraft.input(content, registers.head, provenance))
     this.#commit(address)
     return address
   }
@@ -363,19 +364,17 @@ export class Processor {
       stop: "halt",
       content: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }],
       call,
-    }, prior, "processor", [output.address, ...this.#callReferences(call, decoded.addresses)]))
+    }, prior.head, "processor", [output.address, ...this.#callReferences(call, decoded.addresses)]))
     return frame
   }
 
-  /** A marker already records its caller frame in the output register. The
-   * scheduler reads that edge instead of copying caller identity into a
-   * second runtime channel. */
+  /** The marker's primary predecessor derives the caller frame. */
   #callerAt(frame: Address): Address | undefined {
     const marker = this.#block(frame)
     if (this.#forkedCall(marker) === undefined || marker.body.kind !== "output") {
       throw new ProcessorFault("invalid_registers", "frame does not name a fork marker")
     }
-    return marker.body.frame
+    return this.#priorRegisters(marker).frame
   }
 
   /** A child returns its final Block directly. A halt over open children is
@@ -429,9 +428,9 @@ export class Processor {
       ...addresses.references(recorded.content),
       ...calls.flatMap((call) => this.#callReferences(call, addresses)),
     ])
-    const output = this.#memory.append(BlockDraft.output(recorded, cycle, "model", references))
+    const output = this.#memory.append(BlockDraft.output(recorded, cycle.head, "model", references))
     if (recorded.stop !== "halt") return { head: output, halted: true }
-    const dispatched = this.#dispatcher.dispatch(this.#block(output), context, { ...cycle, head: output })
+    const dispatched = this.#dispatcher.dispatch(this.#block(output), context, this.#derive(output))
     return {
       head: dispatched.registers.head,
       halted: this.#halted(dispatched.registers),
@@ -445,7 +444,7 @@ export class Processor {
     if (this.#halted(registers)) return registers.head
     const draft = BlockDraft.output(
       { stop: "watchdog", content: [{ kind: "json", value: { error: "watchdog", maxSteps } }] },
-      registers,
+      registers.head,
       "processor",
     )
     return this.#memory.append(draft)
@@ -455,7 +454,7 @@ export class Processor {
     const registers = this.#derive(headAddress)
     if (this.#halted(registers)) return registers.head
     const content: Content = [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }]
-    return this.#memory.append(BlockDraft.output({ stop: "trap", content }, registers, "processor"))
+    return this.#memory.append(BlockDraft.output({ stop: "trap", content }, registers.head, "processor"))
   }
 
   #compile(registers: Registers): Context {
@@ -568,10 +567,8 @@ export class Processor {
       }
       case "set_base": {
         const target = this.#operand(addresses, args["address"])
-        const base = this.#project(this.#priorRegisters(output).head, target)
         return {
           content: valueContent(target),
-          base,
           references: [target],
         }
       }
@@ -582,107 +579,81 @@ export class Processor {
 
   #appendResult(output: Block, at: number, lead: Address, content: Content, references: readonly Address[] = []): Address {
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result call is not an output Block")
-    return this.#memory.append(BlockDraft.result(output.address, output.body.tag, content, { at, lead }, references))
+    return this.#memory.append(BlockDraft.result(output.address, content, { at, lead }, references))
   }
 
-  #appendFault(output: Block, at: number, fault: ProcessorFault, registers: Registers, lead = output.address): Registers {
+  #appendFault(output: Block, at: number, fault: ProcessorFault, lead = output.address): Registers {
     const content: Content = [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }]
     const head = this.#appendResult(output, at, lead, content)
-    return { ...registers, head }
+    return this.#derive(head)
   }
 
   #derive(head: Address): Registers {
-    const lineage = this.#lineage(head)
-    const inputs = lineage.suffix((block) => block.body.kind === "input")
-    const block = lineage.blocks[lineage.blocks.length - inputs.length - 1]
-    if (block === undefined) throw new ProcessorFault("invalid_registers", "an input has no preceding configuration")
-
-    let registers: Registers
-    if (block.body.kind === "output") {
-      const prior = this.#priorRegisters(block)
-      const call = this.#forkedCall(block)
-      if (call === undefined) registers = { ...prior, head: block.address }
-      else {
-        const base = this.#recordedCallBase(block, call)
-        registers = { head: block.address, base, tag: block.body.tag, frame: block.address }
+    let registers: Registers | undefined
+    for (const block of this.#lineage(head).blocks) {
+      if (registers === undefined) {
+        if (block.body.kind !== "data") throw new ProcessorFault("invalid_registers", "a computation has no declaration")
+        registers = { head: block.address, base: block.address, tag: block.address }
+        continue
       }
-    } else if (block.body.kind === "result") {
-      registers = this.#registersOfResult(block)
-    } else {
-      registers = { head: block.address, base: this.#declaredBase(block) ?? block.address, tag: block.address }
-    }
 
-    for (const input of inputs) {
-      if (input.body.kind !== "input" || !input.body.tag.equals(registers.tag)) throw new ProcessorFault("invalid_registers", "input tag differs from the computation tag")
-      registers = { ...registers, head: input.address }
+      switch (block.body.kind) {
+        case "data": {
+          const prior = this.#block(registers.head)
+          const first = prior.parents.length === 0
+          registers = {
+            head: block.address,
+            base: first ? block.address : registers.base,
+            tag: block.address,
+          }
+          break
+        }
+        case "bytes":
+          throw new ProcessorFault("invalid_registers", "opaque bytes cannot enter a primary computation line")
+        case "input":
+          registers = { ...registers, head: block.address }
+          break
+        case "output": {
+          const call = this.#forkedCall(block, registers)
+          registers = call === undefined
+            ? { ...registers, head: block.address }
+            : {
+                head: block.address,
+                base: this.#recordedCallBase(block, call, registers),
+                tag: registers.tag,
+                frame: block.address,
+              }
+          break
+        }
+        case "result":
+          registers = this.#registersOfResult(block, registers)
+          break
+      }
     }
+    if (registers === undefined) throw new ProcessorFault("invalid_registers", "the computation lineage is empty")
     return registers
   }
 
-  /** A declaration may state its own window ground: an optional `base`
-   * field naming a typed parent. A redeclaration on a standing line
-   * grounds its window where the prior registers stood, so the visible
-   * record survives the new tag; birth states none and opens an empty
-   * window — the two are one shape. */
-  #declaredBase(block: Block): Address | undefined {
-    const value = block.content.find((part) => part.kind === "json")
-    if (value?.kind !== "json" || !CanonicalCodec.isRecord(value.value)) return undefined
-    const spoken = value.value["base"]
-    if (spoken === undefined) return undefined
-    if (typeof spoken !== "string") throw new ProcessorFault("invalid_registers", "declared base is not an address")
-    let address: Address
-    try {
-      address = Address.parse(spoken)
-    } catch {
-      throw new ProcessorFault("invalid_registers", "declared base is not an address")
-    }
-    if (!block.parents.some((parent) => parent.equals(address))) throw new ProcessorFault("invalid_registers", "declared base is not a typed edge")
-    return address
-  }
-
-  #registersOfResult(result: Block): Registers {
+  #registersOfResult(result: Block, prior: Registers): Registers {
     if (result.body.kind !== "result") throw new ProcessorFault("invalid_registers", "Block is not a result")
     const callBlock = this.#block(result.body.call)
     if (callBlock.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result does not answer an output")
     const calls = callsOf(callBlock.body.completion)
     const at = result.body.at ?? 0
     const call = calls[at]
-    if (call?.tool === "call" && this.#successful(result.body.content)) {
-      return {
-        head: result.address,
-        base: callBlock.body.base,
-        tag: result.body.tag,
-        ...(callBlock.body.frame === undefined ? {} : { frame: callBlock.body.frame }),
-      }
+    if (call?.tool !== "set_base" || !this.#successful(result.body.content) || !CanonicalCodec.isRecord(call.args)) {
+      return { ...prior, head: result.address }
     }
-
-    let base = callBlock.body.base
-    const results = this.#bundleResults(result, callBlock.address)
-    for (const pair of results) {
-      if (pair.body.kind !== "result" || !this.#successful(pair.body.content)) continue
-      const instruction = calls[pair.body.at ?? 0]
-      if (instruction?.tool !== "set_base" || !CanonicalCodec.isRecord(instruction.args)) continue
-      const target = Resolver.recorded(instruction.args["address"], this.#graph.parents(callBlock.address))
-      if (target === undefined) throw new ProcessorFault("invalid_registers", "set_base target is not recorded as a typed parent")
-      base = this.#project(this.#priorRegisters(callBlock).head, target)
-    }
-    return {
-      head: result.address,
-      base,
-      tag: result.body.tag,
-      ...(callBlock.body.frame === undefined ? {} : { frame: callBlock.body.frame }),
-    }
+    const target = Resolver.recorded(call.args["address"], this.#graph.parents(callBlock.address))
+    if (target === undefined) throw new ProcessorFault("invalid_registers", "set_base target is not recorded as a typed parent")
+    return { ...prior, head: result.address, base: this.#project(prior.head, target) }
   }
 
-  #bundleResults(tip: Block, call: Address): readonly Block[] {
-    return this.#lineage(tip.address).suffix((block) => block.body.kind === "result" && block.body.call.equals(call))
-  }
-
-  #recordedCallBase(block: Block, call: Call): Address {
+  #recordedCallBase(block: Block, call: Call, prior: Registers): Address {
     if (block.body.kind !== "output" || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("invalid_registers", "invalid call frame")
     const operand = call.args["base"]
     if (operand === "head") return block.address
-    if (operand === "base") return block.body.base
+    if (operand === "base") return prior.base
     const target = Resolver.recorded(operand, this.#graph.parents(block.address))
     if (target === undefined) throw new ProcessorFault("invalid_registers", "call base is not recorded as a typed parent")
     return this.#project(block.address, target)
@@ -690,7 +661,7 @@ export class Processor {
 
   /** Only a processor-minted FORK marker opens a frame. A model's scalar
    * call is an ordinary bundle and remains on the caller lineage until JOIN. */
-  #forkedCall(block: Block): Call | undefined {
+  #forkedCall(block: Block, derivedPrior?: Registers): Call | undefined {
     const fork = forkOf(block)
     if (fork === undefined || block.body.kind !== "output") return undefined
     const completion = block.body.completion
@@ -707,20 +678,17 @@ export class Processor {
     const caller = this.#memory.get(callerAddress)
     if (caller?.body.kind !== "output") return undefined
     try {
-      const decoded = this.#decode(caller.body.completion, this.#compile(this.#priorRegisters(caller)))
+      const prior = derivedPrior ?? this.#priorRegisters(block)
+      const callerLead = this.#graph.parents(caller.address)[0]
+      if (callerLead?.equals(prior.head) !== true || parents[0]?.equals(prior.head) !== true) return undefined
+      const decoded = this.#decode(caller.body.completion, this.#compile(prior))
       const call = decoded.calls[fork.at]
       if (call?.tool !== "call" || decoded.faults.has(fork.at)) return undefined
       if (this.#json.stringify(call.args) !== this.#json.stringify(markerCall.args)) return undefined
-      const prior = this.#priorRegisters(caller)
-      if (!block.body.tag.equals(prior.tag) || !block.body.base.equals(prior.base)) return undefined
-      if ((block.body.frame === undefined) !== (prior.frame === undefined) || (block.body.frame !== undefined && !block.body.frame.equals(prior.frame as Address))) return undefined
       const expected = Address.unique([
         prior.head,
         caller.address,
         ...this.#callReferences(call, decoded.addresses),
-        prior.tag,
-        prior.base,
-        ...(prior.frame === undefined ? [] : [prior.frame]),
       ])
       if (!Address.same(expected, parents)) return undefined
       return markerCall
@@ -738,12 +706,7 @@ export class Processor {
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "Block is not an output")
     const head = this.#graph.parents(output.address)[0]
     if (head === undefined) throw new ProcessorFault("invalid_registers", "output has no preceding head")
-    return {
-      head,
-      base: output.body.base,
-      tag: output.body.tag,
-      ...(output.body.frame === undefined ? {} : { frame: output.body.frame }),
-    }
+    return this.#derive(head)
   }
 
   #halted(registers: Registers): boolean {

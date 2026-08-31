@@ -130,7 +130,6 @@ test("process provenance projects as a collapsed event card, never as a user bub
         { kind: "json", value: { process: "process:fixture:0", sequence, event: "stdout", bytes } },
         { kind: "text", text },
       ],
-      tag: "g",
     },
   })
 
@@ -209,11 +208,11 @@ const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
 test("the receipt keeps the chip spinning and the RETURN closes it: a call's receipt names the marker and stays pending; the frame's return answers the marker and lands in the chronology as the sole carrier of the returned value", () => {
-  const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "launching" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } }, tag: "g", base: "g" } }
-  const marker = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } }, tag: "g", base: "g" } }
-  const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }], tag: "g" } }
-  const childEnd = { id: "c2", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child done" }] }, tag: "g", base: "call1", frame: "f1" } }
-  const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }], tag: "g" } }
+  const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "launching" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const marker = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
+  const childEnd = { id: "c2", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child done" }] } } }
+  const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
 
   const running = pageOf([top, marker, receipt, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const launched = buildFeed(running).find((item) => item.kind === "card" && item.id === "call1#0")
@@ -230,21 +229,21 @@ test("the receipt keeps the chip spinning and the RETURN closes it: a call's rec
   assert.ok(topView.findIndex((item) => item.id === "ret1") > topView.findIndex((item) => item.id === "call1#0"))
 })
 
-test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its argument is the child's system-framed entry value — the child's records carry the call record as their frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
+test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its argument is the child's system-framed entry value — the child's records descend from the frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
-const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } }, tag: "g", base: "g" } }
+  const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
   // THE FAITHFUL SHAPE: the processor mints a fork marker for every closed
-  // call — arity one included — and the child's records carry the MARKER as
-  // their frame (a fixture that pointed frame at the request itself once
-  // hid the live "0 records" divergence behind a green witness)
-  const marker = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } }, tag: "g", base: "g" } }
-  const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }], tag: "g" } }
-  const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } }, tag: "g", base: "call1", frame: "f1" } }
-  const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }], tag: "g" } }
-  const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }], tag: "g" } }
-  const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "done" }] }, tag: "g", base: "call1", frame: "f1" } }
-  const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }], tag: "g" } }
-  const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "the routine returned" }] }, tag: "g", base: "g" } }
+  // call — arity one included — and the child's primary line descends from
+  // the MARKER (a fixture rooted elsewhere once hid the live "0 records"
+  // divergence behind a green witness)
+  const marker = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
+  const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } } } }
+  const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }] } }
+  const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }] } }
+  const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "done" }] } } }
+  const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
+  const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "the routine returned" }] } } }
   // while the child runs: the stack says the child is current, the page is busy
   const running = pageOf([top, marker, receipt, childOut, childResult, aside, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const feed = buildFeed(running)
@@ -298,8 +297,6 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
     body: {
       kind: "output",
       completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", argument: "take a screenshot" } } },
-      tag: "g",
-      base: "g",
     },
   }
   // the faithful shape: the processor's fork marker is the child's frame
@@ -310,8 +307,6 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
     body: {
       kind: "output",
       completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "shot-call", at: 0 } } }], call: { tool: "call", args: { system: DECL, base: "head", argument: "take a screenshot" } } },
-      tag: "g",
-      base: "g",
     },
   }
   const final: WireBlock = {
@@ -321,9 +316,6 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
     body: {
       kind: "output",
       completion: { stop: "halt", content: [{ kind: "text", text: `Screenshot: ![Screenshot](${shot})` }] },
-      tag: "g",
-      base: "shot-call",
-      frame: "shot-frame",
     },
   }
   const receipt: WireBlock = {
@@ -334,7 +326,6 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
       kind: "result",
       call: "shot-call",
       content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: "shot-frame" }],
-      tag: "g",
     },
   }
   const returned: WireBlock = {
@@ -345,7 +336,6 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
       kind: "result",
       call: "shot-frame",
       content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: "shot-final" }],
-      tag: "g",
     },
   }
   const page = pageOf([call, shotFrame, receipt, final, returned], [], [{ state: "current" }, { frame: "shot-frame", system: DECL, state: "returned" }], false, [descriptor])
@@ -380,8 +370,6 @@ test("a visible payload address remains an address until markdown explicitly pla
     body: {
       kind: "output",
       completion: { stop: "halt", content: [{ kind: "text", text: `The gateway is at the visible Block address #${"a".repeat(12)}.` }] },
-      tag: "g",
-      base: "g",
     },
   }
 
@@ -404,8 +392,6 @@ test("a payload-qualified markdown reference consumes its whole wrapper", () => 
     body: {
       kind: "output",
       completion: { stop: "halt", content: [{ kind: "text", text: `Before ![YouTube](payload #${"e".repeat(12)}) after` }] },
-      tag: "g",
-      base: "g",
     },
   }
   const descriptor: WireBlock = {
@@ -435,8 +421,6 @@ test("explicit media follows one result receipt to its unique carried payload", 
     body: {
       kind: "output",
       completion: { stop: "halt", content: [], call: { tool: "run", args: {} } },
-      tag: "g",
-      base: "g",
     },
   }
   const result: WireBlock = {
@@ -450,7 +434,6 @@ test("explicit media follows one result receipt to its unique carried payload", 
         { kind: "json", value: { ok: true } },
         { kind: "block", block: shot },
       ],
-      tag: "g",
     },
   }
   const output: WireBlock = {
@@ -460,8 +443,6 @@ test("explicit media follows one result receipt to its unique carried payload", 
     body: {
       kind: "output",
       completion: { stop: "halt", content: [{ kind: "text", text: `Before ![YouTube](payload://#${"b".repeat(12)}) after` }] },
-      tag: "g",
-      base: "g",
     },
   }
   const descriptor: WireBlock = {
@@ -493,7 +474,6 @@ test("explicit media follows one result receipt to its unique carried payload", 
         { kind: "block", block: shot },
         { kind: "block", block: other },
       ],
-      tag: "g",
     },
   }
   const otherDescriptor: WireBlock = {
@@ -523,8 +503,6 @@ test("declared result attachments render immediately, coalesce across call cards
     body: {
       kind: "output",
       completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path } } },
-      tag: "g",
-      base: "g",
     },
   })
   const result = (id: string, callId: string, path: string, block: string): WireBlock => ({
@@ -538,7 +516,6 @@ test("declared result attachments render immediately, coalesce across call cards
         { kind: "json", value: { ok: true, bindings: [path] } },
         { kind: "block", block },
       ],
-      tag: "g",
     },
   })
   const trace = [
@@ -554,7 +531,7 @@ test("declared result attachments render immediately, coalesce across call cards
   assert.ok(evidence?.kind === "attachments")
   assert.deepEqual(evidence.refs, [{ block: first, name: "a.png" }, { block: second, name: "b.png" }])
 
-  const undeclared = { ...trace[1] as WireBlock, body: { kind: "result" as const, call: "call-a", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: first }], tag: "g" } }
+  const undeclared = { ...trace[1] as WireBlock, body: { kind: "result" as const, call: "call-a", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: first }] } }
   assert.equal(buildFeed(pageOf([trace[0] as WireBlock, undeclared], [], [{ state: "current" }], false, [descriptor(first)])).some((item) => item.kind === "attachments"), false)
 })
 
@@ -564,7 +541,7 @@ test("explicit Markdown placement owns a declared result value without duplicati
     id: "read-call",
     parents: [],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path: "youtube.png" } } }, tag: "g", base: "g" },
+    body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path: "youtube.png" } } } },
   }
   const result: WireBlock = {
     id: "read-result",
@@ -574,14 +551,13 @@ test("explicit Markdown placement owns a declared result value without duplicati
       kind: "result",
       call: "read-call",
       content: [{ kind: "json", value: { ok: true, bindings: ["youtube.png"] } }, { kind: "block", block: shot }],
-      tag: "g",
     },
   }
   const answer: WireBlock = {
     id: "read-answer",
     parents: ["read-result", shot],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "Screenshot: ![YouTube](youtube.png)" }] }, tag: "g", base: "g" },
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "Screenshot: ![YouTube](youtube.png)" }] } },
   }
   const descriptor: WireBlock = { id: shot, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] } }
   const page = pageOf([call, result, answer], [], [{ state: "current" }], false, [descriptor])
@@ -603,8 +579,6 @@ test("a recorded filename renders only through its exact typed payload edge", ()
     body: {
       kind: "output",
       completion: { stop: "halt", content: [{ kind: "text", text: "Before ![YouTube](youtube.png) after" }] },
-      tag: "g",
-      base: "g",
     },
   }
   const descriptor: WireBlock = {
@@ -648,8 +622,6 @@ test("fork slots keep distinct arguments and fold each recorded branch behind on
           { tool: "call", args: { system, base: "head", argument: "second brief" } },
         ],
       },
-      tag: "g",
-      base: "g",
     },
   }
   const frame = (id: string, at: number, argument: string): WireBlock => ({
@@ -663,21 +635,19 @@ test("fork slots keep distinct arguments and fold each recorded branch behind on
         content: [{ kind: "json", value: { fork: { call: "fork-request", at } } }],
         call: { tool: "call", args: { system, base: "head", argument } },
       },
-      tag: "g",
-      base: "g",
     },
   })
   const child = (id: string, frameId: string, text: string): WireBlock => ({
     id,
     parents: [frameId],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] }, tag: "g", base: frameId, frame: frameId },
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] } },
   })
   const result = (id: string, at: number, value: string): WireBlock => ({
     id,
     parents: ["fork-request", value],
     provenance: "processor",
-    body: { kind: "result", call: "fork-request", at, content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], tag: "g" },
+    body: { kind: "result", call: "fork-request", at, content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }] },
   })
   const firstFrame = frame("frame-0", 0, "first brief")
   const secondFrame = frame("frame-1", 1, "second brief")
@@ -735,7 +705,7 @@ test("the glass renders committed words verbatim and never extracts an address e
         id: "out1",
         parents: [],
         provenance: "model",
-        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "[01aae2c46667]I have everything I need" }] }, tag: "g", base: "g" },
+        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "[01aae2c46667]I have everything I need" }] } },
       },
     ]),
   )
@@ -751,7 +721,7 @@ test("bracketed text without a typed target remains text", () => {
         id: "out1",
         parents: [],
         provenance: "model",
-        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }] }, tag: "g", base: "g" },
+        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }] } },
       },
     ]),
   )
@@ -778,7 +748,7 @@ test("the memory view verifies one addressed entry, resolves only visible unique
     id: root,
     parents: [parent, sibling],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "block", block: sibling }] }, tag: parent, base: parent },
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "block", block: sibling }] } },
   }
   const selection = new MemorySelection(root, { kind: "block", block: last, size: 123 })
   const visible = [root, parent, sibling]
@@ -786,11 +756,7 @@ test("the memory view verifies one addressed entry, resolves only visible unique
   assert.deepEqual(selection.resolve("#ab12cd341", visible), { address: parent })
   assert.deepEqual(selection.resolve("#ab12cd34", visible), { fault: "address_ambiguous" })
   assert.deepEqual(selection.resolve("#01234567", visible), { fault: "address_unknown" })
-  assert.deepEqual(MemorySelection.edges(last), [
-    { role: "tag", address: parent },
-    { role: "base", address: parent },
-    { role: "content", address: sibling },
-  ])
+  assert.deepEqual(MemorySelection.edges(last), [{ role: "content", address: sibling }])
   const blob = `sha256:${"e".repeat(64)}`
   const selectedBlob = new MemorySelection(blob, { kind: "blob", address: blob, size: 3 })
   assert.equal(selectedBlob.block, undefined)
@@ -811,8 +777,6 @@ test("a typed block reference matching an inline address is not rendered twice",
             stop: "halt",
             content: [{ kind: "text", text: "evidence [AB12CD34EF56]" }, { kind: "block", block: target }],
           },
-          tag: "g",
-          base: "g",
         },
       },
     ]),
@@ -836,8 +800,6 @@ test("an ambiguous bracketed prefix remains text — and an output's edges draw 
         body: {
           kind: "output",
           completion: { stop: "halt", content: [{ kind: "text", text: "evidence [ab12cd34]" }, { kind: "block", block: one }, { kind: "block", block: two }] },
-          tag: "g",
-          base: "g",
         },
       },
     ]),
@@ -849,8 +811,8 @@ test("an ambiguous bracketed prefix remains text — and an output's edges draw 
 test("a result with no card to land on is a card of its own — the trap-record's error as the title, its words as the body, tone bad; a trap output that kept its call gets the call's card and the trap-record lands on it", () => {
   const nothingAsked = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "on to q4" }] }, tag: "g", base: "g" } },
-      { id: "res1", parents: ["out1"], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "json", value: { error: "parse_failure" } }, { kind: "text", text: "parse_failure: an empty turn" }], tag: "g" } },
+      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "on to q4" }] } } },
+      { id: "res1", parents: ["out1"], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "json", value: { error: "parse_failure" } }, { kind: "text", text: "parse_failure: an empty turn" }] } },
     ]),
   )
   assert.deepEqual(nothingAsked.map((item) => item.kind), ["bubble", "card"])
@@ -858,8 +820,8 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: ["#5ebd40dc7de5"] } } }, tag: "g", base: "g" } },
-      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { ok: false, error: { code: "address_not_found", message: "not visible" } } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }], tag: "g" } },
+      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: ["#5ebd40dc7de5"] } } } } },
+      { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { ok: false, error: { code: "address_not_found", message: "not visible" } } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }] } },
     ]),
   )
   assert.deepEqual(refusedCall.map((item) => item.kind), ["bubble", "card"])
@@ -882,21 +844,19 @@ test("an unanswered historical bundle slot is a missing terminal, never perpetua
           { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "two" }] }] } },
         ],
       },
-      tag: "g",
-      base: "g",
     },
   }
   const first: WireBlock = {
     id: "first",
     parents: ["request"],
     provenance: "processor",
-    body: { kind: "result", call: "request", at: 0, content: [{ kind: "json", value: { ok: true } }], tag: "g" },
+    body: { kind: "result", call: "request", at: 0, content: [{ kind: "json", value: { ok: true } }] },
   }
   const later: WireBlock = {
     id: "later",
     parents: ["first"],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "continued" }] }, tag: "g", base: "g" },
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "continued" }] } },
   }
 
   const cards = buildFeed(pageOf([request, first, later])).filter((item) => item.kind === "card")
@@ -911,8 +871,8 @@ test("a pair's block part writes its address on the card — the name the machin
   const stored = `sha256:${"b".repeat(64)}`
   const items = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "a note" }] }] } } }, tag: "g", base: "g" } },
-      { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }], tag: "g" } },
+      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "a note" }] }] } } } } },
+      { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }] } },
     ]),
   )
   const card = items[0]
@@ -944,7 +904,7 @@ test("a running bundle's activity line never repeats what the chips spin: call s
       id: "req",
       parents: [],
       provenance: "model",
-      body: { kind: "output", completion: { stop: "halt", content: [], calls: calls.map((tool) => ({ tool, args: {} })) }, tag: "g", base: "g" },
+      body: { kind: "output", completion: { stop: "halt", content: [], calls: calls.map((tool) => ({ tool, args: {} })) } },
     }], [], [{ state: "current" }], true),
     tip: "req",
   })

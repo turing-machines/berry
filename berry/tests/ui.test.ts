@@ -110,21 +110,19 @@ test("the feed lifts the fence with its act identity, folds the landed answers, 
         stop: "halt",
         content: [{ kind: "text", text: `pick:\n${FENCE('{"choice":{"ask":"Deploy?","options":["yes","no"]}}')}\ntail\nsurfaces:\n${FENCE(`{"surface":{"name":"dash","from":"#${decl.slice(7, 19)}"}}`)}` }],
       },
-      tag: "g",
-      base: "g",
     },
   }
   const act: WireBlock = {
     id: "act1",
     parents: ["out1"],
     provenance: "world",
-    body: { kind: "input", content: [{ kind: "json", value: { view: { slot: 0, event: { choice: "yes" } } } }, { kind: "block", block: "out1" }], tag: "g" },
+    body: { kind: "input", content: [{ kind: "json", value: { view: { slot: 0, event: { choice: "yes" } } } }, { kind: "block", block: "out1" }] },
   }
   const later: WireBlock = {
     id: "act2",
     parents: ["act1"],
     provenance: "world",
-    body: { kind: "input", content: [{ kind: "json", value: { view: { slot: 0, event: { choice: "no" } } } }, { kind: "block", block: "out1" }], tag: "g" },
+    body: { kind: "input", content: [{ kind: "json", value: { view: { slot: 0, event: { choice: "no" } } } }, { kind: "block", block: "out1" }] },
   }
   const page: TracePage = {
     model: "scripted",
@@ -163,11 +161,11 @@ test("the surface fold: the latest declaration per {context, name} decides the f
   const decl = `sha256:${"a".repeat(64)}`
   const other = `sha256:${"b".repeat(64)}`
   const short = (address: string): string => `#${address.slice(7, 19)}`
-  const output = (id: string, text: string, parents: readonly string[], frame?: string): WireBlock => ({
+  const output = (id: string, text: string, parents: readonly string[]): WireBlock => ({
     id,
     parents,
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] }, tag: "g", base: "g", ...(frame === undefined ? {} : { frame }) },
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] } },
   })
   const page = (trace: readonly WireBlock[]): TracePage => ({
     model: "scripted",
@@ -199,9 +197,9 @@ test("the surface fold: the latest declaration per {context, name} decides the f
     id: "f1",
     parents: ["o1"],
     provenance: "processor",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "o1", at: 0 } } }], call: { tool: "call", args: { system: short(decl), base: "head" } } }, tag: "g", base: "g" },
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "o1", at: 0 } } }], call: { tool: "call", args: { system: short(decl), base: "head" } } } },
   }
-  const child = output("c1", FENCE(`{"surface":{"name":"dash","from":"${short(decl)}"}}`), [decl, "f1"], "f1")
+  const child = output("c1", FENCE(`{"surface":{"name":"dash","from":"${short(decl)}"}}`), ["f1", decl])
   const folded = foldSurfaces(page([first, fork, child]))
   assert.deepEqual(new Set(folded.map((held) => held.context)), new Set(["base", "o1#0"]))
 })
@@ -217,7 +215,7 @@ test("the projection never defuses a standing name: a token the window resolves 
   const fixture = NamespaceFixture.create(memory, "machine doctrine")
   const genesis = fixture.tag()
   const artifact = memory.append(BlockDraft.data([{ kind: "text", text: "the page bytes" }], "world"))
-  const shown = memory.append(BlockDraft.input([{ kind: "block", block: artifact }], genesis, genesis))
+  const shown = memory.append(BlockDraft.input([{ kind: "block", block: artifact }], genesis))
   const local = `#${artifact.digest.slice(0, 12)}`
   // the live tape's shape: the model embedded a visible address inside an
   // outside-tool content string — no edge by the one-representation law,
@@ -226,7 +224,7 @@ test("the projection never defuses a standing name: a token the window resolves 
     stop: "halt",
     content: [{ kind: "text", text: `writing a page that shows ${local} beside a dangling #${"d".repeat(12)}` }],
     call: { tool: "write_file", args: { path: "demo.html", text: `<img src="/blob?x=${local}">` } },
-  }, { head: shown, base: genesis, tag: genesis }, "model"))
+  }, shown, "model"))
   const compiler = new ContextCompiler(memory, new Graph(memory), { contextWindow: 120_000, zipper: 16_000 })
   const rendered = JSON.stringify(compiler.compile({ head: spoken, base: genesis, tag: genesis }).messages)
   assert.doesNotMatch(rendered, new RegExp(`address-like\\(${artifact.digest.slice(0, 12)}`))
@@ -239,9 +237,9 @@ test("every eviction states itself: a window trimmed by the size bound names its
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(memory, "machine doctrine")
   const genesis = fixture.tag()
-  let head = memory.append(BlockDraft.input([{ kind: "text", text: "start" }], genesis, genesis))
+  let head = memory.append(BlockDraft.input([{ kind: "text", text: "start" }], genesis))
   for (let at = 0; at < 12; at += 1) {
-    head = memory.append(BlockDraft.input([{ kind: "text", text: `note ${at} ${"x".repeat(400)}` }], genesis, head))
+    head = memory.append(BlockDraft.input([{ kind: "text", text: `note ${at} ${"x".repeat(400)}` }], head))
   }
   const graph = new Graph(memory)
   const wide = new ContextCompiler(memory, graph, { contextWindow: 400_000, zipper: 16_000 }).compile({ head, base: genesis, tag: genesis })
@@ -260,19 +258,19 @@ test("an outside reference asks for the transported value: a receipt with one ca
   const fixture = NamespaceFixture.create(memory, "machine doctrine")
   const probe = { name: "probe", description: "captures its references", parameters: { type: "object", properties: { from: { type: "string" }, other: { type: "string" } }, required: ["from"], additionalProperties: false } }
   const genesis = fixture.tag([probe])
-  const input0 = memory.append(BlockDraft.input([{ kind: "text", text: "hello" }], genesis, genesis))
+  const input0 = memory.append(BlockDraft.input([{ kind: "text", text: "hello" }], genesis))
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "the tree" }], "world"))
   const other = memory.append(BlockDraft.data([{ kind: "text", text: "the other" }], "world"))
-  const asked = memory.append(BlockDraft.output({ stop: "halt", content: [{ kind: "text", text: "asked" }], call: { tool: "load", args: { from: ["x"] } } }, { head: input0, base: genesis, tag: genesis }, "model"))
+  const asked = memory.append(BlockDraft.output({ stop: "halt", content: [{ kind: "text", text: "asked" }], call: { tool: "load", args: { from: ["x"] } } }, input0, "model"))
   // the live tape's shape: the model copies the RECEIPT's spelling into an
   // outside operand (write_directory got the read_directory receipt)
-  const receipt = memory.append(BlockDraft.result(asked, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], { at: 0, lead: asked }))
-  const plural = memory.append(BlockDraft.result(asked, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }, { kind: "block", block: other }], { at: 0, lead: receipt }))
+  const receipt = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], { at: 0, lead: asked }))
+  const plural = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }, { kind: "block", block: other }], { at: 0, lead: receipt }))
   const spoken = memory.append(BlockDraft.output({
     stop: "halt",
     content: [{ kind: "text", text: "probing" }],
     call: { tool: "probe", args: { from: `#${receipt.digest.slice(0, 12)}`, other: `#${plural.digest.slice(0, 12)}` } },
-  }, { head: plural, base: genesis, tag: genesis }, "model"))
+  }, plural, "model"))
   const head = { held: undefined as Address | undefined, read() { return this.held }, write(address: Address) { this.held = address } }
   const processor = new CoreProcessor({
     limits: { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 },
@@ -300,8 +298,6 @@ test("an unprovable surface declaration stays the code it is — the honest degr
     body: {
       kind: "output",
       completion: { stop: "halt", content: [{ kind: "text", text: FENCE(`{"surface":{"name":"dash","from":"${foreign}"}}`) }] },
-      tag: "g",
-      base: "g",
     },
   }
   const page: TracePage = {

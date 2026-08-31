@@ -277,10 +277,7 @@ export class BerryServer {
     const descriptors = new Map<string, WireBlock>()
     for (const block of blocks) {
       const written = block.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
-      const output = block.body.kind === "output" ? block.body : undefined
-      const designated = output === undefined
-        ? []
-        : block.parents.filter((parent, at) => at !== 0 && !parent.equals(output.tag) && !parent.equals(output.base) && (output.frame === undefined || !parent.equals(output.frame)))
+      const designated = block.body.kind === "output" ? block.parents.slice(1) : []
       const references = [...written, ...designated]
       for (const reference of references) {
         if (descriptors.has(reference.value)) continue
@@ -733,10 +730,10 @@ export class BerryServer {
   #body(block: Block): WireBody {
     const body = block.body
     switch (body.kind) {
-      case "input": return { kind: "input", content: this.#content(body.content), tag: body.tag.value }
+      case "input": return { kind: "input", content: this.#content(body.content) }
       case "data": return { kind: "data", content: this.#content(body.content) }
-      case "output": return { kind: "output", completion: this.#completion(body.completion), tag: body.tag.value, base: body.base.value, ...(body.frame === undefined ? {} : { frame: body.frame.value }) }
-      case "result": return { kind: "result", call: body.call.value, content: this.#content(body.content), ...(body.at === undefined ? {} : { at: body.at }), tag: body.tag.value }
+      case "output": return { kind: "output", completion: this.#completion(body.completion) }
+      case "result": return { kind: "result", call: body.call.value, content: this.#content(body.content), ...(body.at === undefined ? {} : { at: body.at }) }
       case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
     }
   }

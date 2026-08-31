@@ -63,13 +63,13 @@ test("Block and Blob share one address space without sharing identity", () => {
 test("Graph derives closure, reachability, difference and tips from local parent edges", () => {
   const memory = volatileMemory()
   const root = memory.append(BlockDraft.data(words("root"), "world"))
-  const middle = memory.append(BlockDraft.input(words("middle"), root, root))
-  const head = memory.append(BlockDraft.output({ stop: "halt", content: words("head") }, { head: middle, base: root, tag: root }))
+  const middle = memory.append(BlockDraft.input(words("middle"), root))
+  const head = memory.append(BlockDraft.output({ stop: "halt", content: words("head") }, middle))
   const graph = new Graph(memory)
   const closure = graph.closure([head])
 
   assert.deepEqual(closure.entries.map((entry) => entry.address.value), [root.value, middle.value, head.value])
-  assert.deepEqual(graph.parents(head).map((address) => address.value), [middle.value, root.value])
+  assert.deepEqual(graph.parents(head).map((address) => address.value), [middle.value])
   assert.equal(graph.reachable(head, root), true)
   assert.equal(graph.reachable(root, head), false)
   assert.deepEqual(graph.difference([head], [root]).entries.map((entry) => entry.address.value), [middle.value, head.value])

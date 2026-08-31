@@ -11,7 +11,7 @@ import type { StepResult } from "../processor/processor.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import type { Address } from "../memory/address.ts"
 import type { Completion, Content } from "../memory/block.ts"
-import { Block, BlockDraft } from "../memory/block.ts"
+import { Block, BlockDraft, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
 import { Memory } from "../memory/memory.ts"
@@ -94,7 +94,7 @@ const boot = (tools: readonly Context["tools"][number][] = []) => {
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
   const childSystem = namespace.entries["child.md"] as NonNullable<(typeof namespace.entries)[string]>
   const genesis = namespace.tag(tools)
-  const input = memory.append(BlockDraft.input(text("hello"), genesis, genesis))
+  const input = memory.append(BlockDraft.input(text("hello"), genesis))
   return { memory, childSystem, genesis, input }
 }
 
@@ -110,12 +110,7 @@ const forkRequest = (memory: Memory, request: ToolRequest): Address => {
     stop: "halt",
     content: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }],
     call,
-  }, {
-    head,
-    base: output.body.base,
-    tag: output.body.tag,
-    ...(output.body.frame === undefined ? {} : { frame: output.body.frame }),
-  }, "processor", [output.address, ...request.references.values()]))
+  }, head, "processor", [output.address, ...request.references.values()]))
 }
 
 test("Processor owns its selected head", async () => {
@@ -255,7 +250,7 @@ test("CALL has no second handle: an extra future field is an ordinary slot fault
 
 test("a zipped Block names its own lawful continuation operand", () => {
   const { memory, genesis } = boot()
-  const input = memory.append(BlockDraft.input(text("evidence ".repeat(20)), genesis, genesis))
+  const input = memory.append(BlockDraft.input(text("evidence ".repeat(20)), genesis))
   const processor = new Processor({ limits: { ...PROCESSOR_LIMITS, zipper: 40 }, memory, model: new TableModel(() => halt()), head: input })
 
   const message = processor.context().messages.find((held) => held.address.equals(input))
@@ -376,7 +371,7 @@ test("STORE treats a numeric string as an exact visible label, never as a local 
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "0": text("visible zero") })
   const zero = namespace.entries["0"] as NonNullable<(typeof namespace.entries)[string]>
   const genesis = namespace.tag()
-  const input = memory.append(BlockDraft.input(text("hello"), genesis, genesis))
+  const input = memory.append(BlockDraft.input(text("hello"), genesis))
   const model = new TableModel(() => instruction("store", {
     blocks: [{ content: [{ kind: "block", block: "0" }] }],
   }))
@@ -450,7 +445,7 @@ test("STORE refuses a plural result receipt in one block value position", async 
 })
 
 test("STORE never reinterprets a local integer as a collapsed address", async () => {
-  const { memory, genesis, input } = boot()
+  const { memory, input } = boot()
   let value: ReturnType<typeof memory.append> | undefined
   for (let at = 0; at < 10_000; at += 1) {
     const candidate = memory.append(BlockDraft.data(text(`numeric short ${at}`)))
@@ -460,7 +455,7 @@ test("STORE never reinterprets a local integer as a collapsed address", async ()
     }
   }
   assert.ok(value)
-  const visible = memory.append(BlockDraft.input([{ kind: "block", block: value }], genesis, input))
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: value }], input))
   const collapsed = Number(value.digest.slice(0, 12))
   const model = new TableModel(() => instruction("store", storeContent([{ kind: "block", block: collapsed }])))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
@@ -759,11 +754,11 @@ test("VIEW projects the root input and one model pass commits a terminal Block",
 
 test("a cut never promotes or pins operator input as an invocation argument", () => {
   const { memory, genesis, input: first } = boot()
-  const firstAnswer = memory.append(BlockDraft.output(halt("old answer"), { head: first, base: genesis, tag: genesis }))
-  const current = memory.append(BlockDraft.input(text("actual task"), genesis, firstAnswer))
-  const processInput = memory.append(BlockDraft.input(text("process noise"), genesis, current, "process"))
-  const cut = memory.append(BlockDraft.output(halt("cut point"), { head: processInput, base: genesis, tag: genesis }))
-  const head = memory.append(BlockDraft.output(halt("after cut"), { head: cut, base: cut, tag: genesis }))
+  const firstAnswer = memory.append(BlockDraft.output(halt("old answer"), first))
+  const current = memory.append(BlockDraft.input(text("actual task"), firstAnswer))
+  const processInput = memory.append(BlockDraft.input(text("process noise"), current, "process"))
+  const cut = memory.append(BlockDraft.output(halt("cut point"), processInput))
+  const head = memory.append(BlockDraft.output(halt("after cut"), cut))
 
   const context = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS).compile({ head, base: cut, tag: genesis })
 
@@ -777,8 +772,8 @@ test("loading a note admits the note's typed children to the next address table"
   const { memory, genesis, input } = boot()
   const item = memory.append(BlockDraft.data(text("item body")))
   const note = memory.append(BlockDraft.data(text(`item-01 #${item.digest.slice(0, 12)}`), "processor", [item]))
-  const request = memory.append(BlockDraft.output(instruction("load", load(`#${note.digest.slice(0, 12)}`)), { head: input, base: genesis, tag: genesis }, "model", [note]))
-  const result = memory.append(BlockDraft.result(request, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: note }], { at: 0, lead: request }))
+  const request = memory.append(BlockDraft.output(instruction("load", load(`#${note.digest.slice(0, 12)}`)), input, "model", [note]))
+  const result = memory.append(BlockDraft.result(request, [{ kind: "json", value: { ok: true } }, { kind: "block", block: note }], { at: 0, lead: request }))
 
   const context = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS).compile({ head: result, base: input, tag: genesis })
 
@@ -787,19 +782,19 @@ test("loading a note admits the note's typed children to the next address table"
 })
 
 test("lineage projection returns the first Block whose closure admits an address", () => {
-  const { memory, genesis, input } = boot()
+  const { memory, input } = boot()
   const item = memory.append(BlockDraft.data(text("item")))
   const queue = memory.append(BlockDraft.data([{ kind: "block", block: item }]))
   const graph = new Graph(memory)
   assert.equal(new Lineage(memory, graph, input).project(item), undefined)
-  const landing = memory.append(BlockDraft.output(halt("landing"), { head: input, base: genesis, tag: genesis }, "processor", [queue]))
-  const head = memory.append(BlockDraft.output(halt(), { head: landing, base: genesis, tag: genesis }))
+  const landing = memory.append(BlockDraft.output(halt("landing"), input, "processor", [queue]))
+  const head = memory.append(BlockDraft.output(halt(), landing))
   const lineage = new Lineage(memory, graph, head)
 
   assert.equal(lineage.project(input)?.equals(input), true)
   assert.equal(lineage.project(queue)?.equals(landing), true)
   assert.equal(lineage.project(item)?.equals(landing), true)
-  const extended = memory.append(BlockDraft.output(halt("later"), { head, base: genesis, tag: genesis }))
+  const extended = memory.append(BlockDraft.output(halt("later"), head))
   assert.equal(new Lineage(memory, graph, extended).project(item)?.equals(landing), true)
 })
 
@@ -885,9 +880,9 @@ test("a graph-closed checkpoint restores its queue and artifact after a wordless
 })
 
 test("CALL projects a visible value onto the caller lineage and restores the same frame", async () => {
-  const { memory, childSystem, genesis, input } = boot()
+  const { memory, childSystem, input } = boot()
   const value = memory.append(BlockDraft.data(text("child base")))
-  const landing = memory.append(BlockDraft.input([{ kind: "block", block: value }], genesis, input))
+  const landing = memory.append(BlockDraft.input([{ kind: "block", block: value }], input))
   const model = new TableModel((context) => {
     const system = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
     const base = [...context.addresses].find(([, address]) => address.equals(value))?.[0]
@@ -907,7 +902,7 @@ test("CALL projects a visible value onto the caller lineage and restores the sam
 })
 
 test("restore preserves base and frame through child input, and completion exposes the final Block without a private return", async () => {
-  const { memory, childSystem, genesis, input } = boot()
+  const { memory, childSystem, input } = boot()
   const model = new TableModel((context, at) => {
     if (at === 0) {
       const system = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
@@ -924,7 +919,7 @@ test("restore preserves base and frame through child input, and completion expos
   assert.ok(request)
   const frame = forkRequest(memory, request)
 
-  const delivered = memory.append(BlockDraft.input(text("inside child"), genesis, frame))
+  const delivered = memory.append(BlockDraft.input(text("inside child"), frame))
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: delivered })
   assert.equal(restored.registers.head.equals(delivered), true)
   assert.equal(restored.registers.base.equals(frame), true)
@@ -947,8 +942,8 @@ test("restore preserves base and frame through child input, and completion expos
 })
 
 test("SET_BASE is restored from its result Block without hidden state", async () => {
-  const { memory, genesis, input } = boot()
-  const second = memory.append(BlockDraft.input(text("second"), genesis, input))
+  const { memory, input } = boot()
+  const second = memory.append(BlockDraft.input(text("second"), input))
   const model = new TableModel((context) => {
     const address = [...context.addresses].find(([, held]) => held.equals(input))?.[0]
     assert.ok(address)
@@ -969,6 +964,47 @@ test("SET_BASE is restored from its result Block without hidden state", async ()
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: processor.snapshot() })
   assert.equal(restored.registers.base.equals(input), true)
   assert.equal(restored.registers.head.equals(processor.registers.head), true)
+})
+
+test("a late tool result advances only head and cannot restore an older base snapshot", () => {
+  const { memory, genesis, input } = boot()
+  const detached = memory.append(BlockDraft.output(instruction("probe", {}), input, "model"))
+  const word = memory.append(BlockDraft.input(text("while probe runs"), detached))
+  const move = memory.append(BlockDraft.output(instruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), word, "model", [input]))
+  const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
+  const late = memory.append(BlockDraft.result(detached, [{ kind: "json", value: { ok: true } }], { at: 0, lead: moved }))
+
+  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model: new TableModel(() => halt()), head: late })
+
+  assert.equal(restored.registers.head.equals(late), true)
+  assert.equal(restored.registers.base.equals(input), true)
+  assert.equal(restored.registers.tag.equals(genesis), true)
+})
+
+test("a child return merges into the caller's current registers instead of its launch snapshot", async () => {
+  const { memory, childSystem, genesis, input } = boot()
+  const model = new TableModel((context) => {
+    const system = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
+    assert.ok(system)
+    return instruction("call", { system, base: "head", argument: "child" })
+  })
+  const caller = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+  const detached = await caller.step()
+  const request = detached.requests?.[0]
+  assert.ok(request)
+  const frame = forkRequest(memory, request)
+  const receipt = memory.append(BlockDraft.result(request.output, valueContent(frame), { at: request.at, lead: request.output }))
+  const move = memory.append(BlockDraft.output(instruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), receipt, "model", [input]))
+  const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
+  const childValue = memory.append(BlockDraft.output(halt("child value"), frame))
+  const returned = memory.append(BlockDraft.result(frame, valueContent(childValue), { at: 0, lead: moved }))
+
+  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: returned })
+
+  assert.equal(restored.registers.head.equals(returned), true)
+  assert.equal(restored.registers.base.equals(input), true)
+  assert.equal(restored.registers.tag.equals(genesis), true)
+  assert.equal(restored.registers.frame, undefined)
 })
 
 test("SET_BASE is idempotent at the standing base", async () => {
@@ -1062,7 +1098,7 @@ test("LOAD reads an ordered vector in one result", async () => {
   const { memory, genesis } = boot()
   const first = memory.append(BlockDraft.data(text("first")))
   const second = memory.append(BlockDraft.data(text("second")))
-  const input = memory.append(BlockDraft.input([{ kind: "block", block: first }, { kind: "block", block: second }], genesis, genesis))
+  const input = memory.append(BlockDraft.input([{ kind: "block", block: first }, { kind: "block", block: second }], genesis))
   const model = new TableModel((context) => {
     const word = (address: typeof first): string => {
       const found = [...context.addresses].find(([, held]) => held.equals(address))?.[0]
@@ -1198,9 +1234,9 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
 })
 
 test("LOAD refuses an encoded selection and accepts only the published top-level page form", async () => {
-  const { memory, genesis, input } = boot()
+  const { memory, input } = boot()
   const source = Payload.fromBytes(memory, new TextEncoder().encode("0123456789"), "text/plain", "world").descriptor
-  const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], genesis, input))
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], input))
   const word = `#${source.digest.slice(0, 12)}`
   const encoded = JSON.stringify({ address: word, offset: 2, limit: 4 })
   const model = new TableModel((_context, at) => at === 0
@@ -1227,13 +1263,13 @@ test("LOAD refuses an encoded selection and accepts only the published top-level
 })
 
 test("LOAD pages text without erasing its typed value edges", async () => {
-  const { memory, genesis, input } = boot()
+  const { memory, input } = boot()
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "the report" }]))
   const wrapper = memory.append(BlockDraft.data([
     { kind: "text", text: "artifact" },
     { kind: "block", block: value },
   ]))
-  const visible = memory.append(BlockDraft.input([{ kind: "block", block: wrapper }], genesis, input))
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: wrapper }], input))
   const model = new TableModel(() => instruction("load", { from: `#${wrapper.digest.slice(0, 12)}`, offset: 0 }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
@@ -1255,9 +1291,9 @@ test("LOAD pages text without erasing its typed value edges", async () => {
 })
 
 test("LOAD continues the source when the model applies next to a page receipt", async () => {
-  const { memory, genesis, input } = boot()
+  const { memory, input } = boot()
   const source = memory.append(BlockDraft.data(text("0123456789".repeat(2_000))))
-  const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], genesis, input))
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], input))
   const model = new TableModel((context, at) => {
     if (at === 0) return instruction("load", { from: `#${source.digest.slice(0, 12)}`, offset: 0 })
     const receipt = context.messages.findLast((message) => message.role === "tool")?.address
@@ -1302,7 +1338,7 @@ test("LOAD pages a textual payload instead of mistaking its descriptor for the b
   const { memory, genesis } = boot()
   const body = "source ".repeat(3_000)
   const payload = await Payload.write(memory, [new TextEncoder().encode(body)], "text/html", "world")
-  const input = memory.append(BlockDraft.input([{ kind: "block", block: payload.descriptor }], genesis, genesis))
+  const input = memory.append(BlockDraft.input([{ kind: "block", block: payload.descriptor }], genesis))
   const model = new TableModel(() => instruction("load", load(`#${payload.descriptor.digest.slice(0, 12)}`)))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -1357,10 +1393,10 @@ test("CompactPolicy folds stale images at wire weight and speaks their stubs; th
   const { memory, genesis, input } = boot()
   const old = Payload.fromBytes(memory, new Uint8Array(3000), "image/png", "world").descriptor
   const fresh = Payload.fromBytes(memory, new Uint8Array(2990).fill(1), "image/png", "world").descriptor
-  const first = memory.append(BlockDraft.output(instruction("load", load(`#${old.digest.slice(0, 12)}`)), { head: input, base: genesis, tag: genesis }, "model", [old]))
-  const firstResult = memory.append(BlockDraft.result(first, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: old }], { at: 0, lead: first }))
-  const second = memory.append(BlockDraft.output(instruction("load", load(`#${fresh.digest.slice(0, 12)}`)), { head: firstResult, base: genesis, tag: genesis }, "model", [fresh]))
-  const head = memory.append(BlockDraft.result(second, genesis, [{ kind: "json", value: { ok: true } }, { kind: "block", block: fresh }], { at: 0, lead: second }))
+  const first = memory.append(BlockDraft.output(instruction("load", load(`#${old.digest.slice(0, 12)}`)), input, "model", [old]))
+  const firstResult = memory.append(BlockDraft.result(first, [{ kind: "json", value: { ok: true } }, { kind: "block", block: old }], { at: 0, lead: first }))
+  const second = memory.append(BlockDraft.output(instruction("load", load(`#${fresh.digest.slice(0, 12)}`)), firstResult, "model", [fresh]))
+  const head = memory.append(BlockDraft.result(second, [{ kind: "json", value: { ok: true } }, { kind: "block", block: fresh }], { at: 0, lead: second }))
 
   const bounded = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, mediaFold: 4_100 }).compile({ head, base: input, tag: genesis })
   const carried = bounded.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload"))

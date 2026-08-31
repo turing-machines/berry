@@ -27,15 +27,14 @@ export type WireCompletion = Readonly<{
   calls?: readonly Readonly<{ tool: string; args: WireJson }>[]
 }>
 
-/** `tag` names the computation a record belongs to (the processor's tag
- * register); an output carries the registers after its step (`base`, and
- * `frame` under a closed call). */
+/** Events carry only their own facts. Register state is a graph derivation
+ * and is exposed once through StateView, never copied into every body. */
 export type WireBody =
-  | Readonly<{ kind: "input"; content: WireContent; tag: string }>
+  | Readonly<{ kind: "input"; content: WireContent }>
   | Readonly<{ kind: "data"; content: WireContent }>
-  | Readonly<{ kind: "output"; completion: WireCompletion; tag: string; base: string; frame?: string }>
+  | Readonly<{ kind: "output"; completion: WireCompletion }>
   /** `at` names the answered slot of a bundle (absent = 0). */
-  | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number; tag: string }>
+  | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number }>
   /** a payload's descriptor: the chunk tree of its Blobs (the bytes ride GET /blob) */
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Readonly<{ leaf: string; size: number }>[] }>
 
@@ -89,8 +88,8 @@ export type StateView = Readonly<{
 
 /** One row of THE FRAME FOREST as the operator sees it:
  * the top (the register file's own chain — no `frame`), and every closed
- * call the lineage holds: `frame` is the call record (the child's head,
- * base and frame register), `system` the address of its system block,
+ * call the lineage holds: `frame` is the fork marker from which the child's
+ * register state is derived, `system` the address of its system block,
  * `state` where it stands — `current` is alive (driving or wakeable;
  * nothing suspends under the uniform form), `returned` has produced its
  * value. Folded from memory with the page, a derivation, never a report. */
@@ -123,8 +122,10 @@ export type TracePage = Readonly<{
   busy: boolean
   state: StateView
   /** THE FRAME FOREST: the top and every closed call the observed trace
-   * holds, folded at the same moment as the page. Parallel fork leaves may
-   * all be current while `tip` remains the durable parent request. */
+   * holds, folded at the same moment as the page. A frame address determines
+   * the child's registers through the graph fold; it is not a stored register
+   * snapshot. Parallel fork leaves may all be current while `tip` remains the
+   * durable parent request. */
   frames: readonly FrameRow[]
   /** The translation table read backwards — addr2line for the eye: the
    * name of every address a binding or a walked manifest names. A client

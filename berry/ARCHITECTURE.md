@@ -38,6 +38,12 @@ Block = Address × Parents × Body × Provenance
 the bytes derive the claimed address. A block is never edited or deleted;
 a later fact is another block that refers to what it supersedes.
 
+`Body` records only the event's own information. It never repeats a snapshot
+of execution state. In particular `input`, `output`, and `result` contain no
+`tag`, `base`, or `frame` fields: those values are functions of the standing
+primary lineage, so storing them again would create a second, fallible account
+of the same fact.
+
 ## 5. Memory
 
 `Memory` is the partial function `sigma : Address ⇀ (Block | Blob)` over one
@@ -161,8 +167,33 @@ Registers = { head, base, tag, frame? }
 - absent `frame` means the top level
 
 There is no separate activation object, instruction cursor, or hidden
-continuation state. A head is the sufficient durable name of a computation
-space: Processor derives the other registers by folding that named graph.
+continuation state. Only `head` is an independently selected durable register.
+A head is the sufficient durable name of a computation space: Processor
+derives `base`, `tag`, and `frame` by one deterministic fold over its primary
+lineage. No event Block stores a register snapshot, and no caller may supply
+one. The fold is the register semantics:
+
+```text
+origin                         -> head = base = tag = origin, frame = none
+first declaration d            -> head = base = tag = d,      frame = none
+later declaration d            -> head = tag = d, preserve base, frame = none
+ordinary input/output/result e -> preserve base/tag/frame, head = e
+fork marker f for call c        -> head = frame = f, preserve tag,
+                                   base = select(c.base)
+successful set_base result r    -> head = r, base = project(r.target),
+                                   preserve tag/frame
+```
+
+The empty parentless data Block is the origin. A declaration is the data Block
+that follows an origin or an already derived computation line and carries the
+configuration roles required by Machine. Stored data remains off the primary
+line and therefore cannot masquerade as a state transition. `select("head")`
+is the marker itself, `select("base")` is the caller's derived base, and an
+explicit selection is its projection onto the marker lineage. A return is an
+ordinary result on the caller's current line; consequently a late return can
+advance only `head` and can never restore the base, tag, or frame that existed
+when the child was launched.
+
 Processor owns the selected primary head through one `HeadPort`; the port is
 the persistence boundary of that register, not a second owner. During a
 recorded fork the same Processor also advances the finite set of child heads it
@@ -535,9 +566,10 @@ observe the same pre-turn context. The fork frame retains the parent
 request as a typed edge, so a recorded launch replays without a hidden
 continuation table: revival re-detaches open top-line tool slots and re-adopts
 every receipt-named marker no return answers, retrying that frame from the
-marker. The marker's ordinary `body.frame` register edge is the
-caller relation for a nested fork; Loop reads that edge when the child returns
-and never copies caller identity into a callback or scheduler record. Revival
+marker. The marker's primary predecessor has the caller's complete derived
+state; its derived `frame` is therefore the caller relation for a nested fork.
+Loop reads that graph fact when the child returns and never copies caller
+identity into a callback or scheduler record. Revival
 never enumerates Memory or searches for an orphan branch tip. The top-level run budget
 counts primary model cycles, including cycles that request outside tools; each
 fork has the same finite patience wall. A delayed Computer termination is
@@ -865,11 +897,10 @@ Later starts restore the existing root and then reconcile: the Bundle rides
 every start, and when the standing tag's namespace, tool table, model, and
 capabilities all match the assembled machine, nothing is appended. Any
 difference appends one fresh declaration on the standing line — the same
-block shape as birth, with the standing head as its primary origin and a
-`base` field naming the prior window ground as a typed edge — and the
-selected head moves onto it. A declaration may state its own window ground:
-register derivation reads that `base` for a top declaration block, so the
-visible window survives the new tag; birth states none and opens empty. The
+block shape as birth, with the standing head as its primary predecessor — and
+the selected head moves onto it. Register derivation preserves the prior base
+for a later declaration, while the first declaration grounds itself and opens
+an empty window. The declaration stores no derived register field. The
 record keeps every declaration; an unfinished call below a redeclaration
 stays unanswered in the record, the same fate a rebirth dealt it. A restored
 start still refuses a new startup argument.
