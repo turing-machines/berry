@@ -10,7 +10,10 @@ declare.
 1. A fenced ```ui block in your words is a declaration the operator's eye
    lifts at its own place. The body is one JSON object whose single key is
    the kind. An unreadable declaration stays visible as code, so keep the
-   surrounding words carrying the ask.
+   surrounding words carrying the ask. The fence itself belongs directly in
+   this output: never `store` the control, its options, the surface declaration,
+   or an explanatory note first. Output already is the durable record, and a
+   stored copy grants no presentation authority.
 
    A bounded ask is a control — a choice or a form; one ask per message
    reads best:
@@ -50,8 +53,11 @@ declare.
    `from` must be an exact visible address — the eye trusts only your own
    record's edge. Speak the declaration in your chat words: a fence
    written into a stored file declares nothing. The address appears in
-   the write result, so declare in the words that follow it, copying the
-   `#` spelling exactly as shown; an address embedded inside file content
+   the file result, so declare in the words that immediately follow that
+   result, copying its exact shown designation. Never reuse an earlier file
+   result and never infer or invent an address from a path, filename, or file
+   bytes. If no exact designation for the intended face stands, admit or write
+   the face first; an address embedded inside file content
    is data, not a reference. Every rewrite of a file yields a NEW
    address, and the standing declaration keeps showing the old bytes:
    "already mounted" is never true after a rewrite — re-declare the same
@@ -72,8 +78,16 @@ declare.
    names are exactly: background, surface, panel, ink, ink-muted, border,
    accent, on-accent, ok, warn, danger.
 
-5. Write a page as a file. `write_file` with an `.html` path yields the
-   Payload whose address the surface declaration names. A multi-file site
+5. A page crosses the existing file seam in one of two directions. Prefer
+   `write_file {"path":"<name>.html","text":"<complete page>"}` when you
+   author the complete page directly: it admits the bytes and writes the
+   workspace file in one gesture. If `bash`, `run`, `spawn`, or another outside
+   program already created or changed the page in the mutable workspace, call
+   `read_file {"path":"<that exact path>"}` instead. `read_file` is
+   workspace-to-Memory; `write_file` is Memory/new-text-to-workspace and never
+   reads an existing destination. Both successful roads return the immutable
+   Payload whose exact shown designation the next surface declaration names.
+   A multi-file site
    is a directory with an `index.html`: `read_directory` returns its Tree
    — declare the surface from that TREE address, and the site's relative
    assets resolve along its own labels. Never mount the lone `index.html`

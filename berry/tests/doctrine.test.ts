@@ -132,6 +132,7 @@ test("the call argument teaches the address road and the child teaches the store
   assert.match(system, /Every output already\s+outlives the window/)
   assert.match(system, /write_file \{ path, from: <its leading # address> \}/)
   assert.match(system, /store` is never an intermediate step/)
+  assert.match(system, /never\s+store a note merely\s+before saying the same thing/)
   assert.match(store.description, /Every input, model output, tool result, data block, and returned child head already is a durable value/)
   // one copy ever exists: the handoff names the address, egress rides `from`
   assert.match(call.description, /exactly one copy ever exists/)
@@ -139,6 +140,12 @@ test("the call argument teaches the address road and the child teaches the store
   const writeFile = read("world/files.ts")
   assert.match(writeFile, /all-text data block or any output/)
   assert.match(writeFile, /never copy it through store or text first/)
+  assert.match(writeFile, /This is the workspace-to-Memory direction/)
+  assert.match(writeFile, /It never reads bytes already present at path/)
+  const ui = read("seed/ui.md")
+  assert.match(ui, /never `store` the control/)
+  assert.match(ui, /never infer or invent an address/)
+  assert.match(ui, /`read_file` is\s+workspace-to-Memory; `write_file` is Memory\/new-text-to-workspace/)
   // the re-derivation loophole: a judge under research.md once re-authored
   // a 20k-word report its grandchild had just returned — the final-words
   // law binds only the report this frame authors

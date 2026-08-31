@@ -259,13 +259,13 @@ const presentationRoad = (node: FileNode): Content => {
     : node.entries.some((entry) => entry.label === "index.html")
   if (!presents) return []
   const face = node.kind === "tree" ? "index.html and its relative assets" : "the page live in a sandbox"
-  return [{ kind: "text", text: `presents: speak \`\`\`ui {"surface":{"name":"<name>","from":"<this result's # address>"}}\`\`\` in your chat words — the operator's eye lifts it and the machine's own door serves ${face}; record content needs no local HTTP server, and every rewrite mints a NEW address to re-declare under the same name.` }]
+  return [{ kind: "text", text: `presents: speak \`\`\`ui {"surface":{"name":"<name>","from":"<this result's exact leading # address>"}}\`\`\` in the immediately following chat words — copy that current result address exactly, never reuse an earlier file result or invent one; the operator's eye lifts it and the machine's own door serves ${face}; record content needs no local HTTP server, and every rewrite mints a NEW address to re-declare under the same name.` }]
 }
 
 class ReadFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_file",
-    description: "Read one workspace file into graph memory as an immutable media-agnostic typed Payload. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit for the initial text page; load the returned value for later pages.",
+    description: "Read one workspace file into graph memory as an immutable media-agnostic typed Payload. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit for the initial text page; load the returned value for later pages.",
     parameters: {
       type: "object",
       properties: {
@@ -534,7 +534,7 @@ class ReadDirectory extends FileTool {
 class WriteFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "write_file",
-    description: "Write one workspace file in one gesture. When the content already stands — especially as a previous model answer — call write_file directly with that output's leading # address in from; never copy it through store or text first. text is complete new UTF-8 content, admitted to memory before the external write. from instead names an exact visible Payload, all-text data block, or output whose words become the file. Exactly one of text and from. The written value is returned as one immutable graph value bound to its path.",
+    description: "Write one graph value or complete new text outward to a workspace file in one gesture. It never reads bytes already present at path: if bash, run, spawn, or another outside program created the desired file, use read_file to admit that file instead. When the content already stands — especially as a previous model answer — call write_file directly with that output's leading # address in from; never copy it through store or text first. text is complete new UTF-8 content, admitted to memory before the external write. from instead names an exact visible Payload, all-text data block, or output whose words become the file. Exactly one of text and from. The written value is returned as one immutable graph value bound to its path.",
     parameters: {
       type: "object",
       properties: {
