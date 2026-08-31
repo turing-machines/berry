@@ -888,8 +888,8 @@ composition's `node_modules` on its resolution walk-up — one lent symlink —
 so a program buys a library the composition already owns instead of
 hand-rolling its protocol; the loan is composition authority, deliberately
 granted, never ambient. `Clock`, `WebFetch`,
-`WebSearch`, and `Peer` are other Tools. Their authority is supplied only by
-composition.
+`WebSearch`, and the peer Tools `deliver` and `peers` (§12) are other Tools.
+Their authority is supplied only by composition.
 
 The workspace exposes ordinary outside Tools over its filesystem port.
 `read_file` admits one complete file through `FileGraph` and returns its exact
@@ -1001,6 +1001,15 @@ Processor register. Consequently two fresh installations may share a `tag`
 while retaining distinct stable `machineId` values; reopening one directory
 retains its `machineId`.
 
+A machine reachable by peers additionally owns one network identity: an
+ed25519 keypair minted by composition at first use and persisted beside the
+root (`peer.key`), the private half used and never seen. The machine's
+network name IS the public key, spelled algorithm-first the way an address
+spells its hash: `ed25519:<64 lowercase hex>`. Like `machineId` it is not a
+Memory operation, a register, or context: the name appears in record content
+only as the spelling of a speaker or of a signature's key — data, never
+authority.
+
 ## 12. World
 
 `World` is the sole outside door into a started Machine. Machine startup may
@@ -1040,6 +1049,51 @@ never starve the machine.
 A restored session is quiet during start: its observations may be
 recorded but do not begin a model pass until the operator next addresses the
 machine.
+
+Peer federation composes the standing doors and adds no Memory or Processor
+operation. THE SIGNATURE is one value `{ over, key, sig }` — `over` an
+Address, `key` a machine's network name (§11), `sig` lowercase hex over the
+domain-tagged preimage `berry:sign:1\n<address>` — with one strict reader and
+one total verdict: hostile bytes answer false, never a throw. Because an
+Address hashes its parents, a signature over a root attests the whole closure
+beneath it. A signature is content, not a block kind: it rides an ordinary
+data record whose json part carries `{ signature: value }` and whose one
+block part is `over`, so it lands anywhere, forwards to a third machine
+without re-signing, and the one reader verifies it wherever it stands. No
+register fold reads it; it is never authority.
+
+THE ROSTER is the admission table: `peers.json` beside the root,
+`{ "<name>": { url?, note? } }`. Knowing a machine is the operator's act.
+The file is read live by its mtime; a torn file keeps the last good reading,
+so the door never widens on a broken read. A name without a `url` may write
+here while nothing can be sent there.
+
+THE PEER WORD crosses as one signed closed Bundle through `POST /peer`. Its
+single root is the signature record; `over` names a data message record
+whose leading json part `{ peer: <name> }` must equal the signing key; the
+closure carries the message's referenced values and payloads. A trace record
+— input, output, or result — never enters through this door: a machine's
+thinking enters a record only through its own gesture. The door verifies the
+signature, admits only roster keys, imports the closure, and commits one
+ordinary input on the standing line: the message content followed by one
+typed edge to the signature record. That edge is the replay fence — a
+re-delivered bundle finds its standing input in the record and commits
+nothing, so admission is idempotent without a ledger. The word is
+machine-side: staged while a pass runs, absorbed at the cycle boundary,
+waking an idle machine, never superseding. Knowledge of an address is not
+authority: the receiving machine re-authorizes every delivery against its
+own roster, no remote machine writes Memory directly, moves a head, or
+inherits a grant, and labels never cross the boundary — only addresses do.
+
+`deliver { to, input, blocks? }` and `peers` are ordinary outside Tools,
+wired by composition when the installation's roster file stands. `deliver`
+composes the message record and its signature in local Memory — the durable
+record of what was said — exports the signature's closure, and posts it to
+the peer's door; carried `blocks` are visible addresses resolved before
+dispatch, and a carried closure reaching a trace record refuses before
+anything travels. `peers` lists the live roster. The result carries the
+message as a typed block value, so the sent word stays reachable from the
+line that spoke it.
 
 One World run owns one cancellation lease over its passes and its rests;
 concurrent slot service lives on the processor lifetime, so an explicit

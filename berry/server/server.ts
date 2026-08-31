@@ -20,7 +20,8 @@ import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { PaneMessage, PaneSink } from "../world/pane.ts"
-import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, SightMessage, SightPage, TracePage, ViewRow, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
+import type { PeerDoor } from "../world/peer.ts"
+import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, SightMessage, SightPage, TracePage, ViewRow, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
 import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
@@ -30,6 +31,8 @@ export type ServerOptions = Readonly<{
   logger?: Logger
   origins?: readonly string[]
   uploadLimit?: number
+  /** the peer door's admission (§12) — absent when the installation has no roster */
+  peers?: PeerDoor
 }>
 
 type ByteRange = Readonly<{ start: number; end: number }>
@@ -40,6 +43,7 @@ export class BerryServer {
   readonly #events: ModelEvents | undefined
   readonly #logger: Logger | undefined
   readonly #origins: readonly string[]
+  readonly #peers: PeerDoor | undefined
   readonly #uploadLimit: number
   readonly #sockets = new Set<WebSocket>()
   readonly #http: HttpServer
@@ -52,6 +56,7 @@ export class BerryServer {
     this.#events = options.events
     this.#logger = options.logger
     this.#origins = options.origins ?? []
+    this.#peers = options.peers
     this.#uploadLimit = options.uploadLimit ?? 64 * 1024 * 1024
     if (!Number.isSafeInteger(this.#uploadLimit) || this.#uploadLimit <= 0) throw new Error("uploadLimit must be a positive integer")
 
@@ -176,6 +181,10 @@ export class BerryServer {
     }
     if (route === "POST /bundle") {
       await this.#installBundle(request, response)
+      return
+    }
+    if (route === "POST /peer") {
+      await this.#peerWord(request, response)
       return
     }
     if (route === "GET /stream") {
@@ -659,6 +668,26 @@ export class BerryServer {
     const bundle = Bundle.decode(bytes)
     const roots = this.#world.import(bundle)
     this.#answer(response, 201, { committed: bundle.closure.entries.map((entry) => entry.address.value), roots: roots.map((root) => root.value) } satisfies BundleReceipt)
+  }
+
+  /** THE PEER DOOR (§12): transport over the world's admission — the door
+   * object verifies, admits, imports and commits; this route only carries
+   * bytes and states the verdict. */
+  async #peerWord(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (this.#peers === undefined) {
+      this.#fault(response, 404, "peer_disabled", "this installation has no roster — add peers.json beside the root and restart")
+      return
+    }
+    const bytes = await this.#readBytes(request, this.#uploadLimit)
+    const admission = this.#peers.admit(bytes)
+    if ("refused" in admission) {
+      const status = admission.refused === "peer_unknown" || admission.refused === "peer_signature_invalid" || admission.refused === "peer_sender_mismatch" ? 403 : 400
+      this.#logger?.info("peer_refused", { code: admission.refused })
+      this.#fault(response, status, admission.refused, admission.hint)
+      return
+    }
+    this.#logger?.info("peer_admitted", { message: admission.message, ...(admission.already === true ? { already: true } : {}) })
+    this.#answer(response, 201, { ok: true, message: admission.message, ...(admission.already === true ? { already: true } : {}) } satisfies PeerReceipt)
   }
 
   #stream(request: IncomingMessage, response: ServerResponse): void {

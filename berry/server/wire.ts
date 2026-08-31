@@ -252,6 +252,10 @@ export type BundleReceipt = Readonly<{ committed: readonly string[]; roots: read
  * store, the descriptor in memory — reference the descriptor from an input. */
 export type BlobReceipt = Readonly<{ descriptor: string; mediaType: string; size: number }>
 
+/** The peer door's receipt (§12): the admitted message's address, and
+ * whether the record already held the word (a replayed delivery). */
+export type PeerReceipt = Readonly<{ ok: true; message: string; already?: boolean }>
+
 export type WireFault = Readonly<{ fault: Readonly<{ code: string; hint?: string }> }>
 
 /** THE STREAM ENDPOINT (GET /stream, server-sent events): the cycle in

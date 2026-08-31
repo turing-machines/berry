@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { join, resolve } from "node:path"
 import { FileRoot, FileStorage } from "../adapters/file-storage.ts"
@@ -24,6 +24,7 @@ import { Clock } from "../world/clock.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
 import { ComputerSessions } from "../world/process.ts"
+import { Deliver, PeerDoor, Peers, ROSTER_FILE, peerIdentity, rosterOf } from "../world/peer.ts"
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
@@ -39,6 +40,8 @@ export class Composition {
   readonly modelName: string
   readonly semanticIndex: Readonly<{ url: string; directory: string; port?: number; embedUrl?: string }> | undefined
   readonly world: World
+  /** the peer door's admission (§12) — present when the roster file stands */
+  readonly peers: PeerDoor | undefined
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Content) {
     this.environment = new Environment(values)
@@ -140,6 +143,16 @@ export class Composition {
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
+    // Peer federation (§12): the roster file is the operator's act of
+    // joining a network — its presence wires the peer Tools and the door;
+    // the roster itself is read live, so added peers need no restart.
+    const federated = existsSync(join(directory, ROSTER_FILE))
+    const identity = federated ? peerIdentity(directory) : undefined
+    const roster = federated ? rosterOf(directory) : undefined
+    if (identity !== undefined && roster !== undefined) {
+      tools.push(new Deliver({ identity, roster, memory, timeoutMs: this.environment.integer("BERRY_HTTP_MS", 30_000) }))
+      tools.push(new Peers({ identity, roster }))
+    }
     // THE CAPABILITIES DECLARATION: composition derives what this assembly
     // can do — from the catalog's own facts and the wired computer, never
     // hand-written — and the machine records it at birth beside the tool
@@ -203,6 +216,14 @@ export class Composition {
       files: fileGraph,
       log: this.logger.channel("world"),
     })
+    this.peers = roster === undefined
+      ? undefined
+      : new PeerDoor({
+        memory,
+        roster,
+        head: () => this.world.registers.head,
+        word: (content) => this.world.notice(content, "world", true),
+      })
     const deadline = this.environment.get("BERRY_DEADLINE_S")
     if (deadline !== undefined && deadline !== "") {
       new DeadlineMonitor({

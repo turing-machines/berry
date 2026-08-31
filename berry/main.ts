@@ -19,6 +19,7 @@ class Application {
       logger: this.#composition.logger.channel("server"),
       origins: (this.#composition.environment.get("BERRY_ORIGINS") ?? "").split(",").map((origin) => origin.trim()).filter((origin) => origin !== ""),
       uploadLimit: this.#composition.environment.integer("BERRY_BLOB_MAX", 64 * 1024 * 1024),
+      ...(this.#composition.peers === undefined ? {} : { peers: this.#composition.peers }),
     })
     const port = this.#composition.environment.integer("BERRY_PORT", 8787)
     const host = this.#composition.environment.get("BERRY_BIND") ?? "127.0.0.1"
