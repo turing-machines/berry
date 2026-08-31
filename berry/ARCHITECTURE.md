@@ -72,6 +72,25 @@ backwards-addressed store cannot discover descendants without an external
 index. Waiting for an unfinished computation is execution scheduling, not a
 Memory operation.
 
+Minimality here is semantic, not the transitive reduction of an untyped DAG.
+Each direct parent is an authenticated local statement of a Body role, even
+when another path reaches the same address. There are no nominal fork, join,
+merge, return, payload, tree, or sequence vertices or edge kinds. A closed call
+needs exactly two ordinary Blocks at launch: the fork marker is the child's
+head and the receipt is the caller's head; one Block cannot name both register
+states because a head derives one computation space. The eventual return is
+the ordinary multi-parent result append itself. No additional join vertex is
+created.
+
+The parent vector is the sole stored edge relation. Body addresses and explicit
+lineage leads are folded into it once by first-occurrence uniqueness; two roles
+that name the same address do not mint parallel edges. The five Body variants
+are the five durable observation shapes: inert structured `data`, opaque
+`bytes`, outside `input`, model or Processor `output`, and an answering
+`result`. Moving one of those distinctions into an untyped JSON manifest would
+only hide the discriminator and weaken canonical validation; it would not
+remove a graph operation.
+
 The irreducible operational vocabulary is one word per boundary: Memory
 `append/get`; Graph `closure`; closed-graph exchange `export/import`; external
 I/O `read/write`; model view `load/compile`. Typed variants and finite folds
@@ -147,10 +166,14 @@ space: Processor derives the other registers by folding that named graph.
 Processor owns the selected primary head through one `HeadPort`; the port is
 the persistence boundary of that register, not a second owner. During a
 recorded fork the same Processor also advances the finite set of child heads it
-is awaiting. Those live selections are scheduling state only: every restorable
-fact remains in the graph, and losing them abandons work rather than losing a
-continuation. An input committed while a frame is open preserves that frame
-and base.
+is awaiting. Those live selections are scheduling state only. The durable
+continuation of an unreturned frame is its receipt-reachable marker; after a
+torn lifetime Processor retries that frame from the marker. Intermediate child
+Blocks outside the durable root closure have no continuation authority and are
+never recovered by enumerating storage. This is deliberately at-least-once
+across a torn lifetime: exact recovery of an orphan branch tip would require a
+second durable root, a mutable reverse index, or checkpoint Blocks. An input
+committed while a frame is open preserves that frame and base.
 
 ## 7. Context
 
@@ -162,13 +185,13 @@ one finite `Resolver`. It contains the address spellings and the root
 namespace Tree's exact label bindings; an operand is valid only when that
 resolver maps it uniquely. It is derived during compilation, not stored in
 Memory and not part of the register file. The operand boundary accepts an
-exact visible label, the shown `#` spelling, the same local digest without
-`#`, or a full canonical address. A single leading `#` on a non-address label
-is a merciful input alias: an exact literal label with that spelling wins;
-otherwise the sigil is removed once. Valid address grammar always denotes an
-address and cannot be shadowed by a label. Address rendering always returns
-the one local `#` spelling. Before commit, every accepted instruction operand
-is replaced by that spelling, so aliases never enter durable identity.
+exact visible label, the shown `#` address spelling, or a full canonical
+address. It never adds or removes punctuation: `label`, `#label`, and
+`./label` are distinct designations unless each one is explicitly bound.
+Valid address grammar always denotes an address and cannot be shadowed by a
+label. Address rendering always returns the one local `#` spelling. Before
+commit, every accepted instruction operand is replaced by that spelling, so
+surface designations never enter durable identity.
 
 The exact words `head`, `base`, `tag`, and `frame` are reserved register
 designations at address-operand positions. Processor samples them from the
@@ -239,11 +262,9 @@ nothing. A Markdown link target is an address use: when it is one exact visible
 designation, the committed output records that value as a typed parent just as
 an explicit address spelling does. Arbitrary prose and unresolved links grant
 no edge.
-For a non-address designation, one leading `./` is the relative-path spelling
-of the same visible label when no literal binding occupies that spelling. The
-literal spelling wins on collision, exactly as for the merciful leading `#`
-label alias. This normalization is Resolver-derived and never enters a
-committed instruction or creates a filesystem lookup.
+Resolver never manufactures relative-path spellings. A Markdown target grants
+an edge only when that exact target is already one visible designation; path
+punctuation is data and never creates a filesystem lookup.
 
 Projection is truthful about standing names. An address-shaped token in any
 rendered text — prose, json, tool arguments — that the owning record's
@@ -434,13 +455,8 @@ The four language instructions are `load`, `store`, `set_base`, and
   edge only into the slice text would turn an address into `address-like` prose
   on the next cycle. `to` is exclusive with `offset` and `limit`. It is an Address,
   never a count and never a request to follow arbitrary DAG edges. An empty
-  spelling of the optional `to` selector cannot denote an Address and normalizes to absence before
-  commit; it never competes with `offset` or `limit`. As a merciful input
-  boundary, one selection supplied as a strict object or as its JSON string is
-  accepted after an exact visible string label fails to resolve. Its keys are
-  exactly `address`, optional `offset`, and optional positive `limit`; the
-  result warns with the preferred top-level spelling. Exact labels win, so this
-  extension adds no ambiguous interpretation
+  `to`, a selection object, and a JSON string encoding such an object are not
+  alternate forms: they fail under the same published schema and operand laws
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head. Because `pi_L`
@@ -455,27 +471,18 @@ The four language instructions are `load`, `store`, `set_base`, and
   reading the discarded lineage prefix
 - `call` forks a closed child continuation
 
-The `store` definition projects one generative grammar: `blocks` is a non-empty
-draft vector and every draft's `content` is a Part vector. Processor's operand
-boundary is a merciful superset: it also accepts either singleton after a
-model collapses cardinality, or Parts flattened immediately after their owning
-draft, then normalizes both singletons to vectors and restores those Parts to
-the preceding content vector before the output is committed. Adjacency is the
-only recoverable ownership proof; a Part before the first draft is refused.
-Only the projected vector spelling enters durable identity. The
-tolerant parser grammar is never expanded into the model schema: projection
-has one nesting, while recovery remains possible. A block part contains either
-a visible address designation or the integer position of an earlier draft. A
-string operand is resolved as a visible designation first; only when no such
-designation exists may its canonical unsigned-decimal spelling normalize to a
-valid earlier-draft position. Thus a visible numeric label keeps its meaning,
-while a model's quoted local index does not invent an address. An integer less
-than the current draft position is a local position. Any other non-negative
-safe integer may resolve only as its decimal visible designation and is
-recorded as the canonical address spelling; this recovers a numeric short
-address that a model collapsed from a JSON string without weakening local
-topological references. External block operands then undergo the scalar value
-projection above. The
+The `store` definition and accepted input are one generative grammar: `blocks`
+is a non-empty draft vector and every draft's `content` is one Part or a Part
+vector. Before the model output is committed, Processor lifts the scalar case
+to a singleton vector; Memory therefore has only the standing `Content = Part[]`
+spelling and no identity depends on which input cardinality the model chose.
+Processor does not lift a scalar `blocks` collection, restore flattened Parts,
+unwrap Tree manifests, or reinterpret strings and numbers across grammar branches. A block
+part contains either a visible address designation string or the integer
+position of an earlier draft. A numeric label is therefore a string and an
+earlier-draft position is therefore an integer; an integer that is not earlier
+is a fault even when its decimal digits resemble a visible address. External
+block operands then undergo the scalar value projection above. The
 backward-position rule is a topological order, so cycles have no notation and
 no local naming domain is introduced.
 The Processor resolves the finite graph, `BlockDraft` derives each `Parents`,
@@ -502,31 +509,51 @@ transaction.
 Every request, result, fault, return, and watchdog is a block. Dispatcher has
 one bundle path: a scalar `call` is the one-slot case of the same request
 vector, never a direct frame transition. Instantaneous slots — language
-instructions and rejected operands — land inline in slot order; every
-external slot — outside tools and closed `call` instructions alike — starts
-concurrently and LANDS by arrival: its result appends to its line the moment
-it completes, quietly, carrying its slot number, and only the bundle's last
-landing wakes the line's continuation. Completion timing thus enters the
-record as arrival order while slot identity stays on every result; the window
-pairs answers by identity, never adjacency. A serviced bundle fixes its
-arity: every slot is validated independently and receives exactly one
-terminal result, so one bad operand cannot erase a sibling request and a
-broken port answers its own slot. Nothing blocks and nothing suspends:
-between its request and its answers a line is simply wakeable — by the last
-landing, or by any word — and a word never tears the work. Language
-instructions in the same bundle observe the same pre-turn context. A closed
-`call` is the same derived fork operation at every cardinality: Processor
-appends one deterministic closed frame per slot from the shared pre-turn
-lineage, drives those frame heads concurrently on the processor lifetime, and
-lands each returned value onto the parent line as it arrives. The fork frame retains the parent request as a typed
-edge, so a recorded request with unanswered slots replays
-without a hidden continuation
-table: revival re-detaches exactly the open slots and resumes each frame from
-its recorded branch tip. The top-level run budget
+instructions and rejected operands — land inline in slot order; an outside
+tool slot starts concurrently and LANDS by arrival: its result appends to
+its line the moment it completes, quietly, carrying its slot number, and
+only the tool bundle's last landing wakes the line's continuation.
+Completion timing thus enters the record as arrival order while slot
+identity stays on every result; the window pairs answers by identity, never
+adjacency. A serviced bundle fixes its arity: every slot is validated
+independently and receives exactly one terminal result, so one bad operand
+cannot erase a sibling request and a broken port answers its own slot. A
+closed `call` is the same derived fork operation at every cardinality — an
+ordinary tool whose answer is THE RECEIPT: the slot answers at fork time,
+naming the fork marker's address — the frame's one identity — so a bundle
+of calls completes like any tool bundle and the model speaks over the
+receipts. The child drives detached on the processor lifetime; its RETURN
+lands later as its own result answering the marker itself, and EVERY
+return wakes the caller — the model supervises each arrival and may
+relaunch a broken child. A frame's own halt over unreturned
+forks is a wait, never a return: the unchanged immutable head parks once,
+without redispatching the same completion or refreshing the frame's finite
+patience wall. Nothing blocks and nothing suspends:
+a waiting line is simply wakeable — by a landing, a return, or any word —
+and a word never tears the work. Language instructions in the same bundle
+observe the same pre-turn context. The fork frame retains the parent
+request as a typed edge, so a recorded launch replays without a hidden
+continuation table: revival re-detaches open top-line tool slots and re-adopts
+every receipt-named marker no return answers, retrying that frame from the
+marker. The marker's ordinary `body.frame` register edge is the
+caller relation for a nested fork; Loop reads that edge when the child returns
+and never copies caller identity into a callback or scheduler record. Revival
+never enumerates Memory or searches for an orphan branch tip. The top-level run budget
 counts primary model cycles, including cycles that request outside tools; each
 fork has the same finite patience wall. A delayed Computer termination is
 fenced by the exact child's terminal before signalling again: a host PID is
 recyclable authority and cannot identify that child after it exits.
+
+A return has the scheduling force of fresh input but is not an `input` Block.
+It is the existing `result(call = frame, at = 0)` form, appended to the caller's
+primary lineage in arrival order and projected by the chat dialect as newly
+delivered user information. Thus an operator word remains provenance-bearing
+World input, while a return remains a Processor-authored result. The marker
+address in `result.call` is both the source identity shown to the model and the
+link back to the immediate call receipt; no future handle, pending table, event
+wrapper, or second frame identifier exists. `call` arguments are exactly
+`system`, `base`, and optional `argument`; a `future` field or any other handle
+spelling is a normal slot fault, not a compatibility path.
 
 The provisional model-event stream is a projection of the standing root turn,
 not a second multi-head register. Forked model passes therefore run with that
@@ -534,7 +561,8 @@ watch disabled: their deltas cannot be interleaved into a fictitious answer.
 Their committed Blocks are nevertheless observable before the join through
 the finite closure of the durable head plus Processor's live fork heads. Branch
 identity comes only from the recorded fork frames; the observation set is an
-aperture over Blocks that already stand, never continuation authority.
+address vector over Blocks that already stand, never a parallel frame-state
+table or continuation authority.
 Removing that aperture cannot alter execution or the eventual join.
 
 A child return appends one result to the caller spine and carries the child's
@@ -543,14 +571,26 @@ final block as a typed value edge. That value is a lawful address operand:
 lineage. The move changes only the caller's aperture; it does not enter or
 resume the child. The final child block is the return value itself, so a
 routine returns its deliverable there rather than asking its caller to recover
-a second value named in prose. Continuing unfinished child work requires
-another `call`.
+a second value named in prose. Processor does not first synthesize a private
+terminal result inside the child: Loop appends exactly one return result, on
+the caller's line. Continuing unfinished child work requires another `call`.
+The model projection names both semantic roles explicitly as `frame F returned
+value V`: `F` is `result.call`, and `V` is the one carried block edge. The
+message's ordinary leading address column remains the result envelope and is
+never presented as either role.
 
-The collapsed Glass projection folds a child's intermediate stretch behind
-the call handle but projects the exact final block carried by the caller's
-result immediately after that handle. It neither hides the returned value nor
-chooses an artifact by interpreting prose; parallel returns remain paired by
-their recorded call slots and value edges.
+The collapsed Glass projection keeps the child's whole stretch, including its
+final Block, behind the call handle. On the caller surface the returned value
+appears only in the return result at the result's actual chronological
+position. The call handle is captioned by the processor-minted frame marker,
+not by its system operand: sibling calls may share one system while their
+markers are distinct. It may navigate to the child and the result may navigate
+to its typed value, but projection never copies that value beside the earlier
+handle: doing so would visually place a value before the event that delivered
+it. Glass never substitutes a flattened DAG closure for this chronology: raw
+graph inspection belongs to Memory, while entering the call handle projects the
+child's own thread. Parallel returns remain paired by their marker addresses
+and value edges.
 
 A non-aborted cycle failure commits one terminal `trap` output before the
 failure leaves Processor. Its stable fault code and public message are memory;
@@ -587,7 +627,9 @@ three finite windows as one configuration.
 The admitted `openai` and `openrouter` protocols share the OpenAI-compatible
 function envelope; its `parameters` is JSON Schema Draft 7 on the router wire.
 Every parameter property carries an executable type assertion. The unrestricted
-`Json` value domain uses the one `CanonicalCodec.valueSchema`; a `description`
+`Json` value domain uses the one `CanonicalCodec.valueSchema` without nested
+`properties`, `items`, examples, or another structural hint: Tree and Sequence
+are interpretations of complete Content, not subtypes of Json on the wire; a `description`
 is an annotation and never substitutes for type. A model vendor reached through
 OpenRouter does not create another protocol. If a native provider protocol with
 a different schema subset is admitted, its adapter must compile this schema to
@@ -814,6 +856,10 @@ data block.
 That same empty data block is the tag's primary origin. Role values remain
 typed reference edges rather than accidentally selecting a Payload's Blob
 chunk as a computation predecessor.
+The origin is the one shared zero of the primary-line relation, not a per-start
+activation vertex: without it, the first role reference would be mistaken for
+the declaration's predecessor. Replacing that zero would require a second edge
+kind or an optional lineage field; it would not reduce the algebra.
 Provider configuration remains inert tag data and never becomes system text.
 Later starts restore the existing root and then reconcile: the Bundle rides
 every start, and when the standing tag's namespace, tool table, model, and
@@ -832,11 +878,12 @@ While Processor advances forked spaces, the durable primary head remains at
 their common request. Processor publishes their current immutable heads as a
 live read aperture. This observational projection does not authorize resume
 and is not a restorable branch table. Each branch's terminal
-value lands on the parent line as it arrives and the aperture narrows as
-frames finish; when the last landing stands, the join is complete on the
-selected primary head. Tool lifecycle acknowledgements commit with their
-landing; a slot torn by the lifetime is suspension — the record keeps it
-open, and revival serves it again.
+value lands on the parent line as it arrives — a return that wakes the
+caller — and the aperture narrows as
+frames finish. Tool lifecycle acknowledgements commit with their
+landing; work torn by the lifetime is retried — the record keeps the open
+top-line slot or the unreturned marker, and revival serves the slot or frame
+again from that durable request.
 
 `tag` is extensional: equal system, namespace, tool table, model, optional
 capabilities declaration, and optional
@@ -1038,8 +1085,9 @@ cycle/tool fence, logical drain, and HTTP answer. The standing head correlates
 the whole road; World and Processor transitions also carry the World-local run
 number.
 Slot diagnostics name the transition they describe: `frame_started` and
-`frame_completed` carry each drive's identity, and `join_landed` marks a
-bundle's last landing. None may
+`frame_completed` carry each drive's identity, `join_landed` marks a tool
+bundle's last landing, and `return_landed` marks a frame's value arriving
+on its caller's line. None may
 re-read a Processor after it has advanced or returned to its caller.
 Development writes each admitted line to stderr and,
 by default, the same line to `.berry/berry.log`; a diagnostics write failure

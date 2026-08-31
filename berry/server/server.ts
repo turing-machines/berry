@@ -12,7 +12,8 @@ import { Tree } from "../memory/tree.ts"
 import type { StreamEvent } from "../model/model.ts"
 import type { ModelEvents } from "../model/model.ts"
 import type { Message } from "../processor/compile.ts"
-import { CompletionView } from "../processor/completion.ts"
+import { callsOf } from "../processor/completion.ts"
+import { forkOf } from "../processor/fork.ts"
 import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
@@ -271,8 +272,7 @@ export class BerryServer {
 
   #trace(): TracePage {
     const registers = this.#world.registers
-    const projection = this.#world.projection()
-    const blocks = this.#world.lineage(projection.heads)
+    const blocks = this.#world.lineage(this.#world.projection())
     const trace = blocks.map((block) => this.#block(block))
     const descriptors = new Map<string, WireBlock>()
     for (const block of blocks) {
@@ -303,8 +303,10 @@ export class BerryServer {
       return [block.body.call.value]
     }))
     for (const block of blocks) {
-      const fork = BerryServer.#forkMarker(block)
-      if (fork !== undefined && answered.has(`${fork.call}#${fork.at}`)) returned.add(block.address.value)
+      // a frame is returned when a result answers the MARKER itself — the
+      // slot's receipt answers the slot at fork time and proves nothing
+      const fork = forkOf(block)
+      if (fork !== undefined && answered.has(`${block.address.value}#0`)) returned.add(block.address.value)
     }
     const tag = this.#world.read(registers.tag)
     const systemPart = tag?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
@@ -314,15 +316,14 @@ export class BerryServer {
     // nothing suspends under the uniform form: a frame is `returned` once
     // its value stands, `current` otherwise — alive by the record,
     // wakeable by law; the top is always current
-    const observed = new Map(projection.frames.map((held) => [held.frame.value, held.state] as const))
     const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: "current" }]
     for (const block of blocks) {
       // only the processor's fork marker is a frame; a model's request —
       // any arity, one included — is the fork point, never a frame row
-      if (block.body.kind !== "output" || BerryServer.#forkMarker(block) === undefined) continue
-      const call = new CompletionView(block.body.completion).calls[0]
+      if (block.body.kind !== "output" || forkOf(block) === undefined) continue
+      const call = callsOf(block.body.completion)[0]
       if (call?.tool !== "call") continue
-      const state = observed.get(block.address.value) ?? (returned.has(block.address.value) ? "returned" : "current")
+      const state = returned.has(block.address.value) ? "returned" : "current"
       const system = CanonicalCodec.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
       frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })
     }
@@ -370,19 +371,6 @@ export class BerryServer {
         ? { kind: "url", process: held.process, url: held.url, title: held.title, raise: held.raise }
         : { kind: "pane", process: held.process, title: held.title, raise: held.raise }),
     }
-  }
-
-  /** The one reading of the processor's fork marker: the fact that makes
-   * an output a FRAME — processor provenance and the recorded {fork:
-   * {call, at}} content (§: only a processor-minted marker opens a frame). */
-  static #forkMarker(block: Block): Readonly<{ call: string; at: number }> | undefined {
-    if (block.body.kind !== "output" || block.provenance !== "processor") return undefined
-    const part = block.body.completion.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value) && CanonicalCodec.isRecord(held.value["fork"]))
-    const fork = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value["fork"] : undefined
-    if (!CanonicalCodec.isRecord(fork)) return undefined
-    const call = fork["call"]
-    const at = fork["at"]
-    return typeof call === "string" && Number.isSafeInteger(at) && (at as number) >= 0 ? { call, at: at as number } : undefined
   }
 
   #sight(): SightPage {
@@ -632,7 +620,7 @@ export class BerryServer {
       return { ...base, kind: "input", summary: words(body.content) || compact(body.content) || "input" }
     }
     if (body.kind === "output") {
-      const call = new CompletionView(body.completion).calls[0]
+      const call = callsOf(body.completion)[0]
       const spokenCall = call === undefined ? "" : `${call.tool} ${JSON.stringify(call.args ?? null).slice(0, 90)}`
       return {
         ...base,

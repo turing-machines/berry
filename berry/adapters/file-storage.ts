@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import { Address } from "../memory/address.ts"
@@ -47,12 +47,6 @@ export class FileStorage implements ByteStorage {
     const path = this.#path(address)
     if (existsSync(path)) return
     replaceDurably(this.#directory, path, bytes)
-  }
-
-  *list(): Iterable<Address> {
-    for (const name of readdirSync(this.#directory)) {
-      if (/^[0-9a-f]{64}$/.test(name)) yield Address.parse(`sha256:${name}`)
-    }
   }
 
   #path(address: Address): string {

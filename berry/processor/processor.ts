@@ -1,8 +1,9 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
-import { CompletionView } from "./completion.ts"
+import { callsOf } from "./completion.ts"
 import { Dispatcher, type DispatchDecoded, type InstructionOutcome } from "./dispatch.ts"
 import { ProcessorFault } from "./fault.ts"
+import { forkOf } from "./fork.ts"
 import { Loop } from "./loop.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
@@ -45,19 +46,6 @@ export type StepResult = Readonly<{
 
 export type { HeadPort, LogPort, ToolAnswerPort, ToolPort, ToolRequest } from "./port.ts"
 
-export type ProcessorFrameState = Readonly<{
-  frame: Address
-  /** `current` is alive — driving or wakeable; `returned` has its value.
-   * Nothing suspends: a frame between its request and its join is simply
-   * wakeable, so the classical suspended state has no referent. */
-  state: "current" | "returned"
-}>
-
-export type ProcessorProjection = Readonly<{
-  heads: readonly Address[]
-  frames: readonly ProcessorFrameState[]
-}>
-
 export type RunResult = Readonly<{
   head: Address
   halted: boolean
@@ -69,7 +57,7 @@ type StoredPart =
   | Readonly<{ kind: "json"; value: Json }>
   | Readonly<{ kind: "block"; block: Address | number }>
 type StoredBlock = Readonly<{ content: readonly StoredPart[] }>
-type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number; limit?: number; warning?: string }>
+type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number; limit?: number }>
 
 /** The finite deterministic executor of one or more head-named computation
  * spaces through one Model port. */
@@ -87,8 +75,6 @@ export class Processor {
   readonly #json = new CanonicalCodec()
   readonly #listeners = new Set<(head: Address) => void>()
   #lifetime = new AbortController()
-  #revive = false
-  #primaryChildren: Map<string, Address[]> | undefined
 
   constructor(options: ProcessorOptions) {
     this.#memory = options.memory
@@ -110,7 +96,6 @@ export class Processor {
         execute: (output, call, addresses) => this.#execute(output, call, addresses),
         halted: (registers) => this.#halted(registers),
         priorRegisters: (output) => this.#priorRegisters(output),
-        returnFromFrame: (registers, value) => this.#returnFromFrame(registers, value),
         transported: (address) => this.#transported(address),
       },
     })
@@ -120,13 +105,14 @@ export class Processor {
       ...(options.log === undefined ? {} : { log: options.log }),
       transition: {
         absorb: () => this.#absorb?.(),
+        callerAt: (frame) => this.#callerAt(frame),
         commit: (head) => this.#commit(head),
         exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
         fork: (request) => this.#fork(request),
         haltedAt: (head) => this.#halted(this.#derive(head)),
-        land: (request, tip, content) => this.#landAt(request, tip, content),
+        forksAt: (tip) => this.#openForks(tip),
+        land: (call, at, tip, content) => this.#landAt(call, at, tip, content),
         openAt: (tip) => this.#openAt(tip),
-        resumeAt: (frame) => this.#resumeAt(frame),
         returnedAt: (head, frame) => this.#returnedAt(head, frame),
         snapshot: () => this.#selectedHead(),
         stepAt: (head, stepOptions) => this.#stepAt(head, stepOptions),
@@ -146,13 +132,10 @@ export class Processor {
     if (standing !== undefined && !standing.equals(head)) throw new ProcessorFault("invalid_registers", "processor already has a selected head")
     const registers = this.#derive(head)
     if (standing === undefined) this.#commit(head)
-    if (this.#lifetime.signal.aborted) this.#lifetime = new AbortController()
-    // REVIVAL ARMING: a starting head with open work was cut mid-flight —
-    // arm the branch-tip fold so frames resume from their recorded lines
-    // instead of re-deriving from zero. A clean head keeps every fork
-    // free of the record scan.
-    const block = this.#memory.get(registers.head)
-    this.#revive = (block?.body.kind === "output" && !this.#halted(registers)) || this.#openAt(registers.head).requests.length > 0
+    if (this.#lifetime.signal.aborted) {
+      this.#lifetime = new AbortController()
+      this.#loop.restart()
+    }
     return registers
   }
 
@@ -189,12 +172,12 @@ export class Processor {
     this.#absorb = door
   }
 
-  projection(): ProcessorProjection {
+  projection(): readonly Address[] {
     return this.#loop.projection()
   }
 
-  /** THE WAKE DOOR: the top line's join completed while no run stood —
-   * the world door begins the continuation pass. */
+  /** THE WAKE DOOR: a continuation-worthy result landed while no run stood;
+   * the world door begins the next pass. */
   wake(door: () => void): void {
     this.#loop.wake(door)
   }
@@ -212,13 +195,42 @@ export class Processor {
     if (head === undefined) return false
     const block = this.#memory.get(head)
     if (block?.body.kind === "output" && !this.#halted(this.#derive(head))) return true
-    return this.#openAt(head).requests.length > 0
+    return this.#openAt(head).requests.length > 0 || this.#openForks(head).length > 0
   }
 
-  /** THE LANDING: one slot's result appended on the line whose tip stands —
-   * results arrive in completion order, the slot identity rides `at`. */
-  #landAt(request: ToolRequest, tip: Address, content: Content): Address {
-    return this.#appendResult(this.#block(request.output), request.at, tip, content)
+  /** THE LANDING: one result appended on the line whose tip stands. A tool
+   * result answers its request output and a frame return answers its marker;
+   * both are the same BlockDraft.result algebra. */
+  #landAt(call: Address, at: number, tip: Address, content: Content): Address {
+    return this.#appendResult(this.#block(call), at, tip, content)
+  }
+
+  /** The line's unreturned frames: fork markers a call slot's receipt
+   * names (its block edge) with no return answering them on this line —
+   * no result whose call IS the marker. Walked from the tip to `root`
+   * (a frame's own marker) or the line's start. A value edge that is not
+   * an authenticated marker is simply not a fork. */
+  #openForks(tip: Address, root?: Address): readonly Address[] {
+    const receipts: Address[] = []
+    const returned = new Set<string>()
+    let cursor: Address | undefined = tip
+    while (cursor !== undefined && !(root !== undefined && cursor.equals(root))) {
+      const block = this.#memory.get(cursor)
+      if (block === undefined) break
+      if (block.body.kind === "result") {
+        const request = this.#memory.get(block.body.call)
+        if (request !== undefined && this.#forkedCall(request) !== undefined) returned.add(block.body.call.value)
+        else if (request?.body.kind === "output" && callsOf(request.body.completion)[block.body.at ?? 0]?.tool === "call") {
+          for (const part of block.body.content) {
+            if (part.kind !== "block") continue
+            const named = this.#memory.get(part.block)
+            if (named !== undefined && this.#forkedCall(named) !== undefined) receipts.push(part.block)
+          }
+        }
+      }
+      cursor = this.#graph.parents(cursor)[0]
+    }
+    return receipts.filter((marker) => !returned.has(marker.value))
   }
 
   /** The unanswered external slots of the trailing request at this tip.
@@ -303,10 +315,13 @@ export class Processor {
     const lease = this.#lease(signal)
     let steps = 0
     for (;;) {
+      const seen = this.#loop.continues
       const result = await this.#loop.run(maxSteps - steps, lease, run)
       steps += result.steps
-      if ((result.halted && this.#loop.quiet) || steps >= maxSteps) return { ...result, steps }
-      await this.#loop.awaitContinuation(lease)
+      // the head re-reads after the leg: landings drained at its boundary
+      // may already stand above the leg's own last cycle
+      if ((result.halted && this.#loop.quiet) || steps >= maxSteps) return { ...result, steps, head: this.#selectedHead() }
+      await this.#loop.awaitContinuation(lease, seen)
     }
   }
 
@@ -352,65 +367,28 @@ export class Processor {
     return frame
   }
 
-  /** STAGE-2 REVIVAL: the standing head of a frame's recorded branch — the
-   * tip of the primary-parent chain of trace-bearing blocks rooted at the
-   * fork marker. The record owns a frame's life: after a power cut a child
-   * resumes where its lineage stands instead of re-deriving from zero, and
-   * a child whose return already stands joins without a pass. Armed only
-   * when the boot head named an open bundle; a fresh marker — and a
-   * diverged pre-revival branch — answers itself. */
-  #resumeAt(frame: Address): Address {
-    if (!this.#revive) return frame
-    const children = this.#primaryChildren ??= this.#scanPrimaryChildren()
-    let tip = frame
-    for (;;) {
-      const next = children.get(tip.value) ?? []
-      // a recorded return of THIS frame ends the walk: the join reads it
-      // (the frame-return chains off the marker itself, beside the child's
-      // first output — two primary children by law, not a divergence)
-      const returned = next.find((held) => {
-        const block = this.#memory.get(held)
-        return block?.body.kind === "result" && block.body.call.equals(frame)
-      })
-      if (returned !== undefined) return returned
-      if (next.length === 0) return tip
-      if (next.length !== 1) return frame
-      tip = next[0] as Address
+  /** A marker already records its caller frame in the output register. The
+   * scheduler reads that edge instead of copying caller identity into a
+   * second runtime channel. */
+  #callerAt(frame: Address): Address | undefined {
+    const marker = this.#block(frame)
+    if (this.#forkedCall(marker) === undefined || marker.body.kind !== "output") {
+      throw new ProcessorFault("invalid_registers", "frame does not name a fork marker")
     }
+    return marker.body.frame
   }
 
-  /** One fold over the whole record: primary-child edges of the
-   * trace-bearing kinds (a data block's first reference is a value edge,
-   * never a lineage step). Built once per boot, and only when revival is
-   * armed — the fresh road never pays the scan. */
-  #scanPrimaryChildren(): Map<string, Address[]> {
-    const children = new Map<string, Address[]>()
-    for (const address of this.#memory.addresses()) {
-      const block = this.#memory.get(address)
-      if (block === undefined) continue
-      const kind = block.body.kind
-      if (kind !== "output" && kind !== "result" && kind !== "input") continue
-      const parent = this.#graph.parents(block.address)[0]
-      if (parent === undefined) continue
-      const held = children.get(parent.value)
-      if (held === undefined) children.set(parent.value, [block.address])
-      else held.push(block.address)
-    }
-    return children
-  }
-
-  /** JOIN reads the value returned through one fork frame. A terminal child
-   * is itself a value; an ordinary return is the one typed value carried by
-   * the frame's result pair. */
+  /** A child returns its final Block directly. A halt over open children is
+   * a wait; every other terminal is a value. Loop alone appends the one
+   * result that delivers it to the caller. */
   #returnedAt(headAddress: Address, frame: Address): Address | undefined {
     const registers = this.#derive(headAddress)
+    if (registers.frame?.equals(frame) !== true) return undefined
     const head = this.#block(registers.head)
-    if (head.body.kind === "result" && head.body.call.equals(frame) && this.#successful(head.body.content)) {
-      const values = this.#valuesOf(head)
-      if (values.length !== 1) throw new ProcessorFault("invalid_registers", "a closed call must return exactly one value")
-      return values[0]
-    }
-    return this.#halted(registers) ? head.address : undefined
+    if (head.body.kind !== "output") return undefined
+    if (head.body.completion.stop !== "halt") return head.address
+    if (callsOf(head.body.completion).length > 0) return undefined
+    return this.#openForks(head.address, frame).length === 0 ? head.address : undefined
   }
 
   /** One instruction cycle contains exactly one accepted model completion. */
@@ -439,7 +417,7 @@ export class Processor {
     if (options.signal?.aborted === true || options.isCurrent?.() === false) throw new DOMException("cycle superseded", "AbortError")
     const addresses = Resolver.from(context.addresses)
     const recorded = this.#recordedCompletion(completion, addresses, cycle)
-    const calls = new CompletionView(recorded).calls
+    const calls = callsOf(recorded)
     if (recorded.stop !== "halt" && calls.length > 0) {
       throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
     }
@@ -506,7 +484,7 @@ export class Processor {
   #decode(completion: Completion, context: Context): DispatchDecoded {
     if (completion.call !== undefined && completion.calls !== undefined) throw new ProcessorFault("parse_failure", "completion has two call notations")
     if (completion.stop !== "halt") throw new ProcessorFault("parse_failure", `model stop ${completion.stop} is not an instruction boundary`)
-    const calls = new CompletionView(completion).calls
+    const calls = callsOf(completion)
     const permitted = new Set(context.tools.map((tool) => tool.name))
     const addresses = Resolver.from(context.addresses)
     const faults = new Map<number, ProcessorFault>()
@@ -554,10 +532,7 @@ export class Processor {
         this.#operand(addresses, args["address"])
         break
       case "call":
-        // "future" is recorded history's word: an era's calls carried it,
-        // and the record is forever — accepted, meaningless now that every
-        // slot lands by arrival
-        exact(["system", "base", "argument", "future"])
+        exact(["system", "base", "argument"])
         this.#operand(addresses, args["system"])
         if (args["base"] !== "head" && args["base"] !== "base") this.#operand(addresses, args["base"])
         break
@@ -602,20 +577,6 @@ export class Processor {
       }
       default:
         throw new ProcessorFault("unknown_tool", `tool ${call.tool} has no instruction semantics`)
-    }
-  }
-
-  #returnFromFrame(registers: Registers, value: Address): Registers {
-    const frameHash = registers.frame
-    if (frameHash === undefined) return registers
-    const frame = this.#block(frameHash)
-    if (frame.body.kind !== "output") throw new ProcessorFault("invalid_registers", "frame is not an output Block")
-    const head = this.#memory.append(BlockDraft.result(frame.address, frame.body.tag, valueContent(value)))
-    return {
-      head,
-      base: frame.body.base,
-      tag: frame.body.tag,
-      ...(frame.body.frame === undefined ? {} : { frame: frame.body.frame }),
     }
   }
 
@@ -683,7 +644,7 @@ export class Processor {
     if (result.body.kind !== "result") throw new ProcessorFault("invalid_registers", "Block is not a result")
     const callBlock = this.#block(result.body.call)
     if (callBlock.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result does not answer an output")
-    const calls = new CompletionView(callBlock.body.completion).calls
+    const calls = callsOf(callBlock.body.completion)
     const at = result.body.at ?? 0
     const call = calls[at]
     if (call?.tool === "call" && this.#successful(result.body.content)) {
@@ -730,16 +691,14 @@ export class Processor {
   /** Only a processor-minted FORK marker opens a frame. A model's scalar
    * call is an ordinary bundle and remains on the caller lineage until JOIN. */
   #forkedCall(block: Block): Call | undefined {
-    if (block.provenance !== "processor" || block.body.kind !== "output") return undefined
+    const fork = forkOf(block)
+    if (fork === undefined || block.body.kind !== "output") return undefined
     const completion = block.body.completion
-    if (completion.stop !== "halt" || completion.call?.tool !== "call" || completion.calls !== undefined || completion.reasoning !== undefined || completion.content.length !== 1) return undefined
-    const part = completion.content[0]
-    if (part?.kind !== "json" || !CanonicalCodec.isRecord(part.value)) return undefined
-    const fork = part.value["fork"]
-    if (!CanonicalCodec.isRecord(fork) || typeof fork["call"] !== "string" || !Number.isSafeInteger(fork["at"]) || (fork["at"] as number) < 0) return undefined
+    const markerCall = completion.call
+    if (markerCall === undefined) return undefined
     let callerAddress: Address
     try {
-      callerAddress = Address.parse(fork["call"])
+      callerAddress = Address.parse(fork.call)
     } catch {
       return undefined
     }
@@ -749,9 +708,9 @@ export class Processor {
     if (caller?.body.kind !== "output") return undefined
     try {
       const decoded = this.#decode(caller.body.completion, this.#compile(this.#priorRegisters(caller)))
-      const call = decoded.calls[fork["at"] as number]
-      if (call?.tool !== "call" || decoded.faults.has(fork["at"] as number)) return undefined
-      if (this.#json.stringify(call.args) !== this.#json.stringify(completion.call.args)) return undefined
+      const call = decoded.calls[fork.at]
+      if (call?.tool !== "call" || decoded.faults.has(fork.at)) return undefined
+      if (this.#json.stringify(call.args) !== this.#json.stringify(markerCall.args)) return undefined
       const prior = this.#priorRegisters(caller)
       if (!block.body.tag.equals(prior.tag) || !block.body.base.equals(prior.base)) return undefined
       if ((block.body.frame === undefined) !== (prior.frame === undefined) || (block.body.frame !== undefined && !block.body.frame.equals(prior.frame as Address))) return undefined
@@ -764,7 +723,7 @@ export class Processor {
         ...(prior.frame === undefined ? [] : [prior.frame]),
       ])
       if (!Address.same(expected, parents)) return undefined
-      return completion.call
+      return markerCall
     } catch {
       return undefined
     }
@@ -791,7 +750,7 @@ export class Processor {
     const block = this.#block(registers.head)
     if (block.body.kind !== "output") return false
     if (block.body.completion.stop !== "halt") return true
-    return new CompletionView(block.body.completion).calls.length === 0 && registers.frame === undefined
+    return callsOf(block.body.completion).length === 0 && registers.frame === undefined
   }
 
   #lineage(head: Address): Lineage {
@@ -855,24 +814,13 @@ export class Processor {
       }
       switch (call.tool) {
         case "load": {
-          if (args["to"] === "") delete args["to"]
           const from = args["from"]
           const relocateFrom = (value: Json): Json => {
-            if (typeof value === "string") {
-              const address = resolve(value)
-              if (address !== undefined) {
-                const source = args["offset"] === undefined && args["limit"] === undefined ? address : this.#pageSource(address)
-                return resolver.addressOf(source)
-              }
-            }
-            const selection = this.#readSelectionObject(value)
-            if (selection === undefined) return value
-            const operand = selection["address"]
-            const address = typeof operand === "string" ? resolve(operand) : undefined
+            if (typeof value !== "string") return value
+            const address = resolve(value)
             if (address === undefined) return value
-            const source = selection["offset"] === undefined && selection["limit"] === undefined ? address : this.#pageSource(address)
-            const recorded: Json = { ...selection, address: resolver.addressOf(source) }
-            return typeof value === "string" ? this.#json.stringify(recorded) : recorded
+            const source = args["offset"] === undefined && args["limit"] === undefined ? address : this.#pageSource(address)
+            return resolver.addressOf(source)
           }
           if (Array.isArray(from)) {
             const relocated = from.map(relocateFrom)
@@ -883,53 +831,30 @@ export class Processor {
             args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined || args["limit"] !== undefined)
               ? recorded[0] as Json
               : recorded
-          } else if (typeof from === "string" || CanonicalCodec.isRecord(from)) {
+          } else if (typeof from === "string") {
             const value = relocateFrom(from)
-            const selection = this.#readSelectionObject(value)
-            args["from"] = selection === undefined && args["to"] === undefined && args["offset"] === undefined && args["limit"] === undefined ? [value] : value
+            args["from"] = args["to"] === undefined && args["offset"] === undefined && args["limit"] === undefined ? [value] : value
           }
           operand("to")
           break
         }
         case "store": {
           const source = args["blocks"]
-          const blocks = Array.isArray(source) ? source : CanonicalCodec.isRecord(source) ? [source] : undefined
-          if (blocks === undefined) break
-          const drafts: Json[] = []
-          for (const block of blocks) {
-            const prior = drafts[drafts.length - 1]
-            if (CanonicalCodec.isRecord(block) && Object.hasOwn(block, "kind") && CanonicalCodec.isRecord(prior) && Array.isArray(prior["content"])) {
-              drafts[drafts.length - 1] = { ...prior, content: [...prior["content"], block] }
-              continue
-            }
-            if (!CanonicalCodec.isRecord(block)) {
-              drafts.push(block)
-              continue
-            }
-            const sourceContent = block["content"]
-            const content = Array.isArray(sourceContent) ? sourceContent : CanonicalCodec.isRecord(sourceContent) ? [sourceContent] : undefined
-            drafts.push(content === undefined ? block : { ...block, content })
-          }
-          args["blocks"] = drafts.map((block, at): Json => {
+          if (!Array.isArray(source)) break
+          args["blocks"] = source.map((block): Json => {
             if (!CanonicalCodec.isRecord(block)) return block
             const sourceContent = block["content"]
-            if (!Array.isArray(sourceContent)) return block
-            const content = sourceContent
-            const recorded = content.map((part): Json => {
+            if (!Object.hasOwn(block, "content")) return block
+            const parts: readonly Json[] = Array.isArray(sourceContent) ? sourceContent : [sourceContent as Json]
+            const recorded = parts.map((part): Json => {
               if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block") return part
               const operand = part["block"]
-              if (typeof operand === "number") {
-                if (Number.isSafeInteger(operand) && operand >= 0 && operand < at) return part
-                const address = Number.isSafeInteger(operand) && operand >= 0 ? resolve(String(operand)) : undefined
-                return address === undefined ? part : { ...part, block: resolver.addressOf(address) }
-              }
+              if (typeof operand === "number") return part
               if (typeof operand !== "string") return part
               const address = resolve(operand)
-              if (address !== undefined) return { ...part, block: resolver.addressOf(address) }
-              const index = /^(?:0|[1-9][0-9]*)$/.test(operand) ? Number(operand) : undefined
-              return index !== undefined && Number.isSafeInteger(index) && index < at ? { ...part, block: index } : part
+              return address === undefined ? part : { ...part, block: resolver.addressOf(address) }
             })
-            return { ...block, content: this.#canonicalTree(Processor.#unwrapManifest(recorded)) }
+            return { ...block, content: this.#canonicalTree(recorded) }
           })
           break
         }
@@ -956,22 +881,6 @@ export class Processor {
     }
   }
 
-  /** The priors' residue at the tree manifest: the taught wrapper spelling
-   * {"tree": {"<key>": ["label", ...]}} resolves to the lawful
-   * {"tree": ["label", ...]} at recording, the way content wrappers do —
-   * a live model lost a pass to the refusal before retrying flat. */
-  static #unwrapManifest(content: readonly Json[]): readonly Json[] {
-    const manifest = content[0]
-    if (!CanonicalCodec.isRecord(manifest) || manifest["kind"] !== "json" || !CanonicalCodec.isRecord(manifest["value"])) return content
-    const value = manifest["value"]
-    const wrapped = value["tree"]
-    if (!CanonicalCodec.isRecord(wrapped)) return content
-    const keys = Object.keys(wrapped)
-    const labels = keys.length === 1 ? wrapped[keys[0] as string] : undefined
-    if (!Array.isArray(labels) || !labels.every((label) => typeof label === "string")) return content
-    return [{ ...manifest, value: { ...value, tree: labels } }, ...content.slice(1)]
-  }
-
   #canonicalTree(content: readonly Json[]): readonly Json[] {
     let declaration: ReturnType<typeof Tree.declaration>
     try {
@@ -994,7 +903,7 @@ export class Processor {
       if (!CanonicalCodec.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
         const message = at === 0 && CanonicalCodec.isRecord(held) && Object.hasOwn(held, "kind")
           ? "store blocks[0] is a content part without a preceding draft; put it inside one draft's content"
-          : `store blocks[${at}] must be exactly { content: [...] }`
+          : `store blocks[${at}] must be exactly { content: Part | Part[] }`
         throw new ProcessorFault("parse_failure", message)
       }
       const content = held["content"].map((part): StoredPart => {
@@ -1014,12 +923,6 @@ export class Processor {
             if (!exact(["kind", "block"])) throw new ProcessorFault("parse_failure", "store block part is invalid")
             if (Number.isSafeInteger(part["block"]) && (part["block"] as number) >= 0 && (part["block"] as number) < at) {
               return { kind: "block", block: part["block"] as number }
-            }
-            if (typeof part["block"] === "number" && Number.isSafeInteger(part["block"]) && (part["block"] as number) >= 0) {
-              if (addresses.resolve(String(part["block"])) === undefined) {
-                throw new ProcessorFault("parse_failure", `store block index ${String(part["block"])} is local to this call and must name an earlier draft; a collapsed numeric address must be visible`)
-              }
-              return { kind: "block", block: this.#valueOperand(addresses, String(part["block"])) }
             }
             if (typeof part["block"] !== "string") {
               throw new ProcessorFault("parse_failure", `store block index ${String(part["block"])} is local to this call and must name an earlier draft; use a visible address string for a Block from an earlier call`)
@@ -1046,43 +949,6 @@ export class Processor {
     return drafts
   }
 
-  #readSelectionObject(value: unknown): Readonly<{ [key: string]: Json }> | undefined {
-    if (CanonicalCodec.isRecord(value) && Object.hasOwn(value, "address")) return value
-    if (typeof value !== "string" || !value.trimStart().startsWith("{")) return undefined
-    try {
-      const decoded = JSON.parse(value) as Json
-      return CanonicalCodec.isRecord(decoded) && Object.hasOwn(decoded, "address") ? decoded : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  #readPoint(value: unknown, addresses: Resolver): Readonly<{ from: Address; offset?: number; limit?: number; warning?: string }> {
-    if (typeof value === "string") {
-      const exact = addresses.resolve(value)
-      if (exact !== undefined) return { from: exact }
-    }
-    const selection = this.#readSelectionObject(value)
-    if (selection === undefined) return { from: this.#operand(addresses, value) }
-    const keys = Object.keys(selection)
-    if (keys.some((key) => !["address", "offset", "limit"].includes(key))) {
-      throw new ProcessorFault("parse_failure", "a load selection has an unknown argument")
-    }
-    const from = this.#operand(addresses, selection["address"])
-    const { offset, limit } = Processor.#pageBounds(selection["offset"], selection["limit"])
-    const preferred: Json = {
-      from: offset === undefined && limit === undefined ? [addresses.addressOf(from)] : addresses.addressOf(from),
-      ...(offset === undefined ? {} : { offset }),
-      ...(limit === undefined ? {} : { limit }),
-    }
-    return {
-      from,
-      ...(offset === undefined ? {} : { offset }),
-      ...(limit === undefined ? {} : { limit }),
-      warning: `load selection normalized; use ${this.#json.stringify(preferred)}`,
-    }
-  }
-
   /** The one spelling of load's page bounds: offset non-negative, limit positive. */
   static #pageBounds(offset: Json | undefined, limit: Json | undefined): Readonly<{ offset?: number; limit?: number }> {
     if (offset !== undefined && (!Number.isSafeInteger(offset) || (offset as number) < 0)) {
@@ -1096,52 +962,38 @@ export class Processor {
 
   #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
     const source = args["from"]
-    const to = args["to"] === "" ? undefined : args["to"]
+    const to = args["to"]
     if (to !== undefined && (args["offset"] !== undefined || args["limit"] !== undefined)) throw new ProcessorFault("parse_failure", "load to is exclusive with offset and limit")
     const { offset: topOffset, limit: topLimit } = Processor.#pageBounds(args["offset"], args["limit"])
     if (Array.isArray(source)) {
       if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
-      const points: Array<Readonly<{ from: Address; offset?: number; limit?: number; warning?: string }>> = []
+      const points: Address[] = []
       for (const held of source) {
-        const parsed = this.#readPoint(held, addresses)
-        if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || topOffset !== undefined || topLimit !== undefined)) {
-          throw new ProcessorFault("parse_failure", "a structured load selection cannot be combined with top-level to, offset, or limit")
-        }
-        const selectedLimit = parsed.limit ?? topLimit
-        const selectedOffset = parsed.offset ?? (selectedLimit === undefined ? topOffset : topOffset ?? 0)
-        const point = selectedOffset === undefined ? parsed.from : this.#pageSource(parsed.from)
-        const selected = {
-          from: point,
-          ...(selectedOffset === undefined ? {} : { offset: selectedOffset }),
-          ...(selectedLimit === undefined ? {} : { limit: selectedLimit }),
-          ...(parsed.warning === undefined ? {} : { warning: parsed.warning }),
-        }
-        if (!points.some((held) => held.from.equals(selected.from) && held.offset === selected.offset && held.limit === selected.limit)) points.push(selected)
+        const point = this.#operand(addresses, held)
+        if (!points.some((existing) => existing.equals(point))) points.push(point)
       }
       if (to !== undefined) {
         if (points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")
-        const point = points[0] as (typeof points)[number]
-        return [{ from: point.from, to: this.#operand(addresses, to), ...(point.warning === undefined ? {} : { warning: point.warning }) }]
+        return [{ from: points[0] as Address, to: this.#operand(addresses, to) }]
       }
-      return points.map((point): ReadSelection => ({ ...point, to: point.from }))
+      const offset = topOffset ?? (topLimit === undefined ? undefined : 0)
+      return points.map((point): ReadSelection => {
+        const from = offset === undefined ? point : this.#pageSource(point)
+        return { from, to: from, ...(offset === undefined ? {} : { offset }), ...(topLimit === undefined ? {} : { limit: topLimit }) }
+      })
     }
-    const parsed = this.#readPoint(source, addresses)
-    if ((parsed.offset !== undefined || parsed.limit !== undefined) && (to !== undefined || topOffset !== undefined || topLimit !== undefined)) {
-      throw new ProcessorFault("parse_failure", "a structured load selection cannot be combined with top-level to, offset, or limit")
-    }
-    if (to === undefined && topOffset === undefined && topLimit === undefined && parsed.offset === undefined && parsed.limit === undefined && parsed.warning === undefined) {
+    const point = this.#operand(addresses, source)
+    if (to === undefined && topOffset === undefined && topLimit === undefined) {
       throw new ProcessorFault("parse_failure", "point load must record from as a vector")
     }
-    const selectedLimit = parsed.limit ?? topLimit
-    const selectedOffset = parsed.offset ?? (selectedLimit === undefined ? topOffset : topOffset ?? 0)
-    const from = selectedOffset === undefined ? parsed.from : this.#pageSource(parsed.from)
+    const selectedOffset = topOffset ?? (topLimit === undefined ? undefined : 0)
+    const from = selectedOffset === undefined ? point : this.#pageSource(point)
     const end = to === undefined ? from : this.#operand(addresses, to)
     return [{
       from,
       to: end,
       ...(selectedOffset === undefined ? {} : { offset: selectedOffset }),
-      ...(selectedLimit === undefined ? {} : { limit: selectedLimit }),
-      ...(parsed.warning === undefined ? {} : { warning: parsed.warning }),
+      ...(topLimit === undefined ? {} : { limit: topLimit }),
     }]
   }
 
@@ -1161,14 +1013,14 @@ export class Processor {
           { kind: "block" as const, block: from },
           ...block.content.flatMap((part) => part.kind === "block" && !part.block.equals(from) ? [{ kind: "block" as const, block: part.block }] : []),
         ]
-        return [{ kind: "json", value: { ok: true, at, offset, ...(selection.limit === undefined ? {} : { limit: window }), remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}), ...(selection.warning === undefined ? {} : { warning: selection.warning }) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
+        return [{ kind: "json", value: { ok: true, at, offset, ...(selection.limit === undefined ? {} : { limit: window }), remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
       }
-      return [{ kind: "json", value: { ok: true, at, ...(selection.warning === undefined ? {} : { warning: selection.warning }) } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
+      return [{ kind: "json", value: { ok: true, at } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
     }
     if (selection.offset !== undefined) throw new ProcessorFault("parse_failure", "load offset applies to one block")
     const stretch = this.#lineage(this.#priorRegisters(output).head).stretch(from, to)
     if (stretch === undefined) throw new ProcessorFault("address_not_found", "load range is not a forward stretch of this lineage")
-    return [{ kind: "json", value: { ok: true, at, ...(selection.warning === undefined ? {} : { warning: selection.warning }) } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))]
+    return [{ kind: "json", value: { ok: true, at } }, ...stretch.map((block) => ({ kind: "block" as const, block: block.address }))]
   }
 
   /** A bare point reading resolves a pair to its value: a result Block
@@ -1202,14 +1054,13 @@ export class Processor {
       if (result?.body.kind !== "result") return current
       const request = this.#memory.get(result.body.call)
       if (request?.body.kind !== "output") return current
-      const call = new CompletionView(request.body.completion).calls[result.body.at ?? 0]
+      const call = callsOf(request.body.completion)[result.body.at ?? 0]
       if (call?.tool !== "load" || !CanonicalCodec.isRecord(call.args)) return current
       const from = call.args["from"]
       const point = Array.isArray(from) && from.length === 1 ? from[0] : from
-      const selection = this.#readSelectionObject(point)
-      const paged = call.args["offset"] !== undefined || call.args["limit"] !== undefined || selection?.["offset"] !== undefined || selection?.["limit"] !== undefined
+      const paged = call.args["offset"] !== undefined || call.args["limit"] !== undefined
       if (!paged) return current
-      const source = Resolver.recorded(selection?.["address"] ?? point, this.#graph.parents(request.address))
+      const source = Resolver.recorded(point, this.#graph.parents(request.address))
       if (source === undefined) return current
       current = source
     }

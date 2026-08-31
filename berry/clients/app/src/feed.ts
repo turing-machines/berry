@@ -83,9 +83,11 @@ export type FeedItem =
       body: string
       tone: "pending" | "ok" | "bad"
       /** A FRAME HANDLE: the card of a closed call. `key` is its stable
-       * scalar-frame or bundle-slot context; `frame` is the fork Block once
-       * that recorded branch belongs to the root closure. */
-      enter?: Readonly<{ key: string; target: string; frame?: string; returned?: string }>
+       * scalar-frame or bundle-slot context; `frame` is the processor-minted
+       * fork Block and therefore the branch's displayed identity once it
+       * stands. `target` is the same frame when present, otherwise the system
+       * operand during the instant before the marker exists. */
+      enter?: Readonly<{ key: string; target: string; frame?: string }>
     }
   /** `busy` draws the spinner beside the label — the activity in flight. */
   | Readonly<{
@@ -603,10 +605,11 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         // (arity one is a one-slot bundle); each result routes to its own card by `at`
         if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, context, side: "assistant", segments })
         bundle.forEach((held, at) => {
-          // THE CLOSED CALL'S CARD IS THE FRAME'S HANDLE: the call record is the child's frame, every record the child writes
-          // carries it — the collapsed document folds them behind this card, a tap steps into the frame. The operand is
-          // the address AS WRITTEN (a short #hex): the typed edge of the same record resolves it to the full name (the
-          // designation law; address.ts targetOf — the glass's one resolver), so the chip spells it once, never ##
+          // THE CLOSED CALL'S CARD IS THE FRAME'S HANDLE. The processor-minted
+          // marker is the branch identity; the system is shared executable
+          // content and cannot distinguish sibling calls. Before the marker
+          // exists, the resolved system is the only truthful provisional
+          // caption. Once it stands, every surface writes the frame address.
           const asked = held.tool === "call" ? recordOf(held.args)?.["system"] : undefined
           const system = typeof asked === "string" ? (targetOf(asked.replace(/^#/, "").replace(/^sha256:/, "").toLowerCase(), block.parents) ?? asked) : undefined
           const child = contextKeyOf(block.id, at)
@@ -618,7 +621,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
             title: held.tool,
             body: JSON.stringify(held.args, null, 1),
             tone: "pending",
-            ...(held.tool === "call" ? { enter: { key: child, target: typeof system === "string" ? system : "call", ...(frame === undefined ? {} : { frame }) } } : {}),
+            ...(held.tool === "call" ? { enter: { key: child, target: frame ?? (typeof system === "string" ? system : "call"), ...(frame === undefined ? {} : { frame }) } } : {}),
           }
           cards.set(card.id, card)
           out.push(card)
@@ -650,12 +653,30 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       const card = cards.get(contextKeyOf(body.call, body.at ?? 0))
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
-      if (card !== undefined) {
-        card.tone = fault === undefined ? "ok" : "bad"
-        card.body = card.body === "" ? answer : `${card.body}\n→ ${answer}`
-        const returned = body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
-        if (fault === undefined && card.enter !== undefined && returned.length === 1) {
-          card.enter = { ...card.enter, returned: returned[0] as string }
+      const marker = byId.get(body.call)
+      if (marker !== undefined && forkOf(marker) !== undefined) {
+        // A FRAME'S RETURN: the result answers the marker itself. The chip
+        // that launched the frame closes on it, and the return stands in
+        // the chronology — the arrival the caller was woken by.
+        const fork = forkOf(marker) as Readonly<{ call: string; at: number }>
+        const chip = cards.get(contextKeyOf(fork.call, fork.at))
+        if (chip !== undefined) {
+          chip.tone = fault === undefined ? "ok" : "bad"
+        }
+        out.push({ kind: "card", id: block.id, context, title: fault ?? "returned", body: answer, tone: fault === undefined ? "ok" : "bad" })
+      } else if (card !== undefined) {
+        const receipt = body.content.some((part) => {
+          if (part.kind !== "block") return false
+          const named = byId.get(part.block)
+          return named !== undefined && forkOf(named) !== undefined
+        })
+        if (receipt) {
+          // THE RECEIPT: the slot answered at fork time — the launch stands,
+          // the chip keeps its pending spin until the frame's RETURN closes it
+          card.tone = fault === undefined ? "pending" : "bad"
+        } else {
+          card.tone = fault === undefined ? "ok" : "bad"
+          card.body = card.body === "" ? answer : `${card.body}\n→ ${answer}`
         }
       } else {
         // a result with no card to land on — the answer to a turn that asked nothing (a trap-record answering an
@@ -762,10 +783,12 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
  * the frame's own items stand, a child's whole stretch folds behind its
  * handle — the closed call's card, rewritten with the summary (the
  * child's record count, its state off the stack, the spinner while the
- * child holds the machine and it runs). Once the result edge stands, the
- * exact terminal value it carries is projected after the handle; intermediate
- * child records remain folded. Presentation, never the truth: the flat lineage
- * in closure order stands one toggle away.
+ * child holds the machine and it runs). Every child record, including its
+ * terminal Block, stays behind that handle. The caller sees the value only at
+ * the return card's actual place in its chronology; copying the terminal Block
+ * beside the older handle would make it appear before the result that delivered
+ * it. Raw closure order belongs to the Memory view, not to a conversational
+ * chronology.
  */
 export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: readonly FrameRow[], busy: boolean): readonly FeedItem[] => {
   const folded = feed.flatMap((item): readonly FeedItem[] => {
@@ -787,10 +810,7 @@ export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: re
       enter: { key: enter.key, target: enter.target },
       ...(running ? { busy: true } : {}),
     }
-    if (enter.returned === undefined) return [chip]
-    const returned = feed.find((held) => held.id === enter.returned && held.context === child && held.kind === "bubble" && held.side === "assistant")
-    if (returned === undefined || returned.kind !== "bubble") return [chip]
-    return [chip, { ...returned, id: `${item.id}-returned`, context: item.context }]
+    return [chip]
   })
   return separateAnswers(folded)
 }

@@ -11,7 +11,7 @@ import type { StepResult } from "../processor/processor.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import type { Address } from "../memory/address.ts"
 import type { Completion, Content } from "../memory/block.ts"
-import { BlockDraft } from "../memory/block.ts"
+import { Block, BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
 import { Memory } from "../memory/memory.ts"
@@ -140,10 +140,10 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   const shown = resolver.addressOf(childSystem)
 
   assert.equal(resolver.operand("child.md").equals(childSystem), true)
-  assert.equal(resolver.operand("./child.md").equals(childSystem), true)
-  assert.equal(resolver.operand("#child.md").equals(childSystem), true)
+  assert.equal(resolver.resolve("./child.md"), undefined)
+  assert.equal(resolver.resolve("#child.md"), undefined)
   assert.equal(resolver.operand(shown).equals(childSystem), true)
-  assert.equal(resolver.operand(shown.slice(1)).equals(childSystem), true)
+  assert.equal(resolver.resolve(shown.slice(1)), undefined)
   assert.equal(resolver.operand(childSystem.value).equals(childSystem), true)
   assert.equal(resolver.resolve("ambiguous"), undefined)
   assert.deepEqual(resolver.references(`returned image ${childSystem.value}`).map((address) => address.value), [childSystem.value])
@@ -180,13 +180,13 @@ test("a tool result names immutable values and a later markdown target records t
   }
   const model = new TableModel((_context, at) => at === 0
     ? instruction("outside", {})
-    : halt("![YouTube](./youtube.png)"))
+    : halt("![YouTube](youtube.png)"))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
 
   const result = await processor.run({ maxSteps: 2 })
   assert.equal(result.halted, true)
   assert.equal(processor.context().addresses.get("youtube.png")?.equals(payload), true)
-  assert.equal(processor.context().addresses.get("./youtube.png")?.equals(payload), true)
+  assert.equal(processor.context().addresses.has("./youtube.png"), false)
 
   const final = memory.get(processor.snapshot())
   assert.equal(final?.parents.some((parent) => parent.equals(payload)), true)
@@ -217,7 +217,7 @@ test("outside arguments keep values literal and expose only explicit address ref
 
 test("a scalar CALL is one external slot and its recorded argument keeps only the resolved address", async () => {
   const { memory, childSystem, input } = boot()
-  const model = new TableModel(() => instruction("call", { system: "#child.md", base: "head", argument: "work" }))
+  const model = new TableModel(() => instruction("call", { system: "child.md", base: "head", argument: "work" }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   const waiting = await processor.step()
@@ -238,6 +238,19 @@ test("a scalar CALL is one external slot and its recorded argument keeps only th
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: frame })
   assert.equal(restored.registers.frame?.equals(frame), true)
   assert.match(restored.context().system.text, /child doctrine/)
+})
+
+test("CALL has no second handle: an extra future field is an ordinary slot fault", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("call", { system: "child.md", base: "head", future: "extra" }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  const settled = await processor.step()
+
+  assert.equal(settled.requests, undefined)
+  const result = memory.get(settled.head)
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /call does not take.*future/)
 })
 
 test("a zipped Block names its own lawful continuation operand", () => {
@@ -283,8 +296,8 @@ test("STORE evaluates one ordered finite DAG and returns only its roots", async 
       { content: [{ kind: "text", text: "second" }] },
       { content: [
         { kind: "json", value: { tree: ["item-01", "item-02"] } },
-        { kind: "block", block: "0" },
-        { kind: "block", block: "1" },
+        { kind: "block", block: 0 },
+        { kind: "block", block: 1 },
       ] },
     ],
   }))
@@ -358,14 +371,14 @@ test("STORE canonicalizes unordered Tree pairs without asking the model to sort 
   })
 })
 
-test("STORE resolves a visible numeric label before considering a quoted local index", async () => {
+test("STORE treats a numeric string as an exact visible label, never as a local index", async () => {
   const memory = volatileMemory()
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "0": text("visible zero") })
   const zero = namespace.entries["0"] as NonNullable<(typeof namespace.entries)[string]>
   const genesis = namespace.tag()
   const input = memory.append(BlockDraft.input(text("hello"), genesis, genesis))
   const model = new TableModel(() => instruction("store", {
-    blocks: { content: { kind: "block", block: "0" } },
+    blocks: [{ content: [{ kind: "block", block: "0" }] }],
   }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -436,7 +449,7 @@ test("STORE refuses a plural result receipt in one block value position", async 
   assert.match(JSON.stringify(status), /names 2 values; one block part requires exactly one/)
 })
 
-test("STORE recovers an unambiguous numeric short address collapsed to a JSON number", async () => {
+test("STORE never reinterprets a local integer as a collapsed address", async () => {
   const { memory, genesis, input } = boot()
   let value: ReturnType<typeof memory.append> | undefined
   for (let at = 0; at < 10_000; at += 1) {
@@ -455,12 +468,11 @@ test("STORE recovers an unambiguous numeric short address collapsed to a JSON nu
   await processor.step()
 
   const result = memory.get(processor.snapshot())
-  const root = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(root?.kind === "block")
-  assert.deepEqual(memory.get(root.block)?.content, [{ kind: "block", block: value }])
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /local to this call and must name an earlier draft/)
   const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
-  assert.match(JSON.stringify(args), /"block":"#[0-9]{12}"/)
+  assert.match(JSON.stringify(args), new RegExp(`"block":${collapsed}`))
 })
 
 test("STORE validates the whole topological literal before appending any draft", async () => {
@@ -482,7 +494,7 @@ test("STORE validates the whole topological literal before appending any draft",
   assert.equal(memory.contains(orphan), false)
 })
 
-test("STORE canonicalizes scalar draft and content before committing the instruction", async () => {
+test("STORE still requires a blocks vector", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("store", {
     blocks: { content: { kind: "text", text: "one" } },
@@ -493,12 +505,31 @@ test("STORE canonicalizes scalar draft and content before committing the instruc
 
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
-  const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(value?.kind === "block")
-  assert.deepEqual(memory.get(value.block)?.content, text("one"))
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /store blocks must be a non-empty array/)
   const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
-  assert.deepEqual(args, { blocks: [{ content: [{ kind: "text", text: "one" }] }] })
+  assert.deepEqual(args, { blocks: { content: { kind: "text", text: "one" } } })
+})
+
+test("STORE accepts scalar content and records the same canonical singleton Content vector", async () => {
+  const { memory, input } = boot()
+  const model = new TableModel(() => instruction("store", {
+    blocks: [{ content: { kind: "text", text: "one" } }],
+  }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
+  const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
+  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, {
+    blocks: [{ content: [{ kind: "text", text: "one" }] }],
+  })
+  const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
+  assert.ok(value?.kind === "block")
+  assert.deepEqual(memory.get(value.block)?.content, [{ kind: "text", text: "one" }])
 })
 
 test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing a graph", async () => {
@@ -511,7 +542,7 @@ test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing
   await processor.step()
   const oldResult = memory.get(processor.snapshot())
   const oldFault = oldResult?.body.kind === "result" ? oldResult.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(oldFault), /exactly \{ content: \[\.\.\.\] \}/)
+  assert.match(JSON.stringify(oldFault), /exactly \{ content: Part \| Part\[\] \}/)
 
   await processor.step()
   const itemResult = memory.get(processor.snapshot())
@@ -519,7 +550,7 @@ test("STORE refuses anonymous arrays and item-shaped repairs instead of guessing
   assert.match(JSON.stringify(itemFault), /content\/item wrappers are not parts/)
 })
 
-test("STORE resolves the taught tree wrapper at recording: a {\"tree\":{\"item\":[...]}} manifest lands as the label array itself", async () => {
+test("STORE refuses a wrapped Tree manifest instead of repairing it", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("store", {
     blocks: [
@@ -535,16 +566,11 @@ test("STORE resolves the taught tree wrapper at recording: a {\"tree\":{\"item\"
   await processor.step()
   const result = memory.get(processor.snapshot())
   const verdict = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.deepEqual(verdict?.kind === "json" ? verdict.value : undefined, { ok: true })
-  // spelling is delivery: the RECORD holds the lawful flat manifest
+  assert.match(JSON.stringify(verdict), /tree manifest must contain one string array/)
   const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
   const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
   const recorded = (args as { blocks?: readonly { content?: readonly Json[] }[] })?.blocks?.[1]?.content?.[0]
-  assert.deepEqual(recorded, { kind: "json", value: { tree: ["entry"] } })
-  // and the stored root reads as the Tree it declared
-  const root = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
-  const tree = root?.kind === "block" ? Tree.of(memory.get(root.block)) : undefined
-  assert.deepEqual(tree?.entries.map((entry) => entry.label), ["entry"])
+  assert.deepEqual(recorded, { kind: "json", value: { tree: { item: ["entry"] } } })
 })
 
 test("STORE teaches the malformed draft before the manifest's arity: a mangled trailing part names its own repair", async () => {
@@ -564,11 +590,11 @@ test("STORE teaches the malformed draft before the manifest's arity: a mangled t
   await processor.step()
   const result = memory.get(processor.snapshot())
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /store blocks\[2\] must be exactly \{ content: \[\.\.\.\] \}/)
+  assert.match(JSON.stringify(fault), /store blocks\[2\] must be exactly \{ content: Part \| Part\[\] \}/)
 })
 
-test("STORE restores one trailing Part to its adjacent draft before committing the instruction", async () => {
-  const { memory, input, genesis } = boot()
+test("STORE refuses a Part flattened beside its owning draft", async () => {
+  const { memory, input } = boot()
   const model = new TableModel(() => instruction("store", {
     blocks: [
       { content: [{ kind: "text", text: "item" }] },
@@ -581,12 +607,8 @@ test("STORE restores one trailing Part to its adjacent draft before committing t
 
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
-  const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(value?.kind === "block")
-  assert.deepEqual(memory.get(value.block)?.content, [{ kind: "text", text: "item" }, { kind: "block", block: genesis }])
-  const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
-  assert.deepEqual(args, { blocks: [{ content: [{ kind: "text", text: "item" }, { kind: "block", block: Resolver.from(model.seen[0]?.addresses ?? new Map()).addressOf(genesis) }] }] })
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /store blocks\[1\] must be exactly/)
 })
 
 test("STORE identifies an ownerless leading Part before resolving its operand", async () => {
@@ -884,7 +906,7 @@ test("CALL projects a visible value onto the caller lineage and restores the sam
   assert.equal(restored.registers.base.value, landing.value)
 })
 
-test("restore preserves base and frame through an input appended inside a closed call", async () => {
+test("restore preserves base and frame through child input, and completion exposes the final Block without a private return", async () => {
   const { memory, childSystem, genesis, input } = boot()
   const model = new TableModel((context, at) => {
     if (at === 0) {
@@ -914,21 +936,14 @@ test("restore preserves base and frame through an input appended inside a closed
   assert.doesNotMatch(JSON.stringify(restored.context().messages), /child argument/)
   assert.match(JSON.stringify(restored.context().messages), /inside child/)
 
-  const returned = await restored.step()
-  assert.equal(returned.halted, false)
-  assert.equal(restored.registers.frame, undefined)
-  const pair = memory.get(returned.head)
-  assert.equal(pair?.body.kind, "result")
-  assert.equal(pair?.body.kind === "result" ? pair.body.call.equals(frame) : undefined, true)
-  const value = pair?.body.kind === "result" ? pair.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(value?.kind === "block")
-  const childOutput = memory.get(value.block)
+  const completed = await restored.step()
+  assert.equal(completed.halted, false)
+  assert.equal(restored.registers.frame?.equals(frame), true)
+  const childOutput = memory.get(completed.head)
   assert.equal(childOutput?.body.kind, "output")
   assert.match(JSON.stringify(childOutput?.content), /child value/)
-  assert.equal([...restored.context().addresses.values()].some((address) => address.equals(value.block)), true)
-
-  const ended = await restored.step()
-  assert.equal(ended.halted, true)
+  const childClosure = new Graph(memory).closure([completed.head]).entries
+  assert.equal(childClosure.some((entry) => entry instanceof Block && entry.body.kind === "result" && entry.body.call.equals(frame)), false)
 })
 
 test("SET_BASE is restored from its result Block without hidden state", async () => {
@@ -937,7 +952,7 @@ test("SET_BASE is restored from its result Block without hidden state", async ()
   const model = new TableModel((context) => {
     const address = [...context.addresses].find(([, held]) => held.equals(input))?.[0]
     assert.ok(address)
-    return { stop: "halt", content: [], call: { tool: "set_base", args: { address: address.slice(1) } } }
+    return { stop: "halt", content: [], call: { tool: "set_base", args: { address } } }
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: second })
 
@@ -1010,7 +1025,7 @@ test("LOAD reads every block admitted to the finite address table", async () => 
   const model = new TableModel((context) => {
     const address = [...context.addresses].find(([, held]) => held.equals(childSystem))?.[0]
     assert.ok(address)
-    return instruction("load", { from: address.slice(1) })
+    return instruction("load", { from: address })
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -1182,7 +1197,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   assert.deepEqual(args, { from: word(genesis), to: word(input) })
 })
 
-test("LOAD executes a strict encoded selection, warns with the preferred form, and honors its finite limit", async () => {
+test("LOAD refuses an encoded selection and accepts only the published top-level page form", async () => {
   const { memory, genesis, input } = boot()
   const source = Payload.fromBytes(memory, new TextEncoder().encode("0123456789"), "text/plain", "world").descriptor
   const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], genesis, input))
@@ -1194,26 +1209,13 @@ test("LOAD executes a strict encoded selection, warns with the preferred form, a
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
   await processor.step()
-  const merciful = memory.get(processor.snapshot())
-  assert.equal(merciful?.body.kind, "result")
-  assert.deepEqual(merciful?.body.kind === "result" ? merciful.body.content.slice(0, 2) : undefined, [
-    {
-      kind: "json",
-      value: {
-        ok: true,
-        at: 0,
-        offset: 2,
-        limit: 4,
-        remaining: 4,
-        next: 6,
-        warning: `load selection normalized; use {"from":"${word}","limit":4,"offset":2}`,
-      },
-    },
-    { kind: "text", text: "2345" },
-  ])
-  const mercifulRequest = merciful?.body.kind === "result" ? memory.get(merciful.body.call) : undefined
-  assert.deepEqual(mercifulRequest?.body.kind === "output" ? mercifulRequest.body.completion.call?.args : undefined, {
-    from: [`{"address":"${word}","limit":4,"offset":2}`],
+  const refused = memory.get(processor.snapshot())
+  assert.equal(refused?.body.kind, "result")
+  const fault = refused?.body.kind === "result" ? refused.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /is not visible/)
+  const refusedRequest = refused?.body.kind === "result" ? memory.get(refused.body.call) : undefined
+  assert.deepEqual(refusedRequest?.body.kind === "output" ? refusedRequest.body.completion.call?.args : undefined, {
+    from: [encoded],
   })
 
   await processor.step()
@@ -1280,7 +1282,7 @@ test("LOAD continues the source when the model applies next to a page receipt", 
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(source)), true)
 })
 
-test("LOAD removes an empty optional selector before it can conflict with offset", async () => {
+test("LOAD refuses an empty optional selector instead of erasing it", async () => {
   const { memory, input } = boot()
   const word = `#${input.digest.slice(0, 12)}`
   const model = new TableModel(() => instruction("load", { from: [word, word], to: "", offset: 0 }))
@@ -1291,9 +1293,9 @@ test("LOAD removes an empty optional selector before it can conflict with offset
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
   const status = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.deepEqual(status, { kind: "json", value: { ok: true, at: 0, offset: 0, remaining: 0 } })
+  assert.match(JSON.stringify(status), /load to is exclusive with offset and limit/)
   const request = result?.body.kind === "result" ? memory.get(result.body.call) : undefined
-  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, { from: word, offset: 0 })
+  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, { from: word, to: "", offset: 0 })
 })
 
 test("LOAD pages a textual payload instead of mistaking its descriptor for the body", async () => {

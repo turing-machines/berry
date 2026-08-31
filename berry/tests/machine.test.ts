@@ -14,7 +14,8 @@ import { Graph } from "../memory/graph.ts"
 import type { Json } from "../memory/codec.ts"
 import { Tree } from "../memory/tree.ts"
 import type { Context, MessageBlock } from "../processor/compile.ts"
-import { CompletionView } from "../processor/completion.ts"
+import { callsOf } from "../processor/completion.ts"
+import { forkOf } from "../processor/fork.ts"
 import type { Model } from "../model/model.ts"
 import { ProcessorFault } from "../processor/processor.ts"
 import { World } from "../world/port.ts"
@@ -34,6 +35,8 @@ class Echo implements Tool {
 
 const storeText = (value: string): Json => ({ blocks: [{ content: [{ kind: "text", text: value }] }] })
 const storeBlock = (value: string): Json => ({ blocks: [{ content: [{ kind: "block", block: value }] }] })
+const blocksAt = (memory: ReturnType<typeof volatileMemory>, roots: readonly Address[]): readonly Block[] =>
+  new Graph(memory).closure(roots).entries.filter((entry): entry is Block => entry instanceof Block)
 
 class ParallelProbe implements Tool {
   readonly definition: ToolDefinition
@@ -122,6 +125,7 @@ class FailingModel implements Model {
 class NestedGateModel implements Model {
   readonly signals: AbortSignal[] = []
   readonly entered: Promise<void>
+  readonly #launched = new Set<string>()
   #enter: (() => void) | undefined
   #release: ((completion: Completion) => void) | undefined
 
@@ -129,11 +133,19 @@ class NestedGateModel implements Model {
     this.entered = new Promise((resolve) => { this.#enter = resolve })
   }
 
-  complete(_context: Context, signal?: AbortSignal): Promise<Completion> {
+  complete(context: Context, signal?: AbortSignal): Promise<Completion> {
     if (signal !== undefined) this.signals.push(signal)
-    if (this.signals.length <= 2) return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", argument: `depth ${this.signals.length}` }))
-    this.#enter?.()
-    return new Promise((resolve) => { this.#release = resolve })
+    const argument = context.argument?.text ?? "root"
+    if (argument.includes("depth 2")) {
+      this.#enter?.()
+      return new Promise((resolve) => { this.#release = resolve })
+    }
+    if (!this.#launched.has(argument)) {
+      this.#launched.add(argument)
+      const depth = argument.includes("depth 1") ? "depth 2" : "depth 1"
+      return Promise.resolve(ScriptedModel.call("call", { system: "system.md", base: "head", argument: depth }))
+    }
+    return Promise.resolve(ScriptedModel.say("waiting")) // the receipts pass: the launch stands, the line waits
   }
 
   release(): void {
@@ -475,20 +487,25 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
   const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
   machine.start(fixture.export(), [{ kind: "text", text: "go" }])
 
-  const run = await machine.run(2)
+  const run = await machine.run(8)
 
   assert.equal(run.halted, true)
-  assert.equal(machine.projection().heads.length, 1)
-  assert.deepEqual(machine.projection().frames, [])
+  assert.equal(machine.projection().length, 1)
   assert.deepEqual([...model.arrivals].sort(), ["one", "three", "two"])
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   const request = closure.find((block) => block.body.kind === "output" && block.body.completion.calls?.length === 3)
   assert.ok(request?.body.kind === "output")
-  const joined = closure.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
-  assert.deepEqual(joined.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
-  const values = joined.flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [part] : []))
-  assert.deepEqual(values.map((part) => {
-    const value = memory.get(part.block)
+  // the receipts: one per slot, in slot order, each naming its frame
+  const receipts = closure.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
+  const frames = receipts.flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [part.block] : []))
+  assert.equal(frames.length, 3)
+  // the returns: each answers its marker and carries the child's value —
+  // slot identity travels through the frame's name, whatever the arrival order
+  assert.deepEqual(frames.map((frame) => {
+    const landed = closure.find((block) => block.body.kind === "result" && block.body.call.equals(frame))
+    const part = landed?.content.find((held) => held.kind === "block")
+    const value = part?.kind === "block" ? memory.get(part.block) : undefined
     return value?.content.find((held) => held.kind === "text")?.text
   }), ["one answer", "two answer", "three answer"])
 })
@@ -813,23 +830,31 @@ test("children live on the lifetime: an interrupt leaves them driving, and only 
   // the run rests on the open join; the interrupt tears the rest alone
   assert.equal(await world.interrupt(), true)
   assert.equal(world.busy, false)
-  assert.ok(machine.projection().frames.length > 0) // the children still drive
-  machine.stop() // suspension: the lifetime tears the drives, the record keeps the slot
+  assert.ok(machine.projection().length > 1) // the children still drive
+  const roots = machine.projection()
+  machine.stop() // the lifetime tears the drives; durable markers remain retryable
   model.release()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(machine.quiet, false) // the slot stays OPEN — suspension is not completion
+  // A torn drive is not completion: receipts name frames no result answers.
+  const blocks = blocksAt(memory, roots)
+  const markers = blocks.filter((block) => forkOf(block) !== undefined)
+  const answered = new Set(blocks.flatMap((block) => block.body.kind === "result" ? [block.body.call.value] : []))
+  assert.ok(markers.length >= 2) // the descent forked at least twice
+  assert.ok(markers.every((marker) => !answered.has(marker.address.value)))
 })
 
-test("the record owns a frame's life: a power cut mid-settle revives children from their recorded tips, and a returned child joins without a pass", { timeout: 2_000 }, async () => {
+test("the durable marker owns restart: an unreturned frame retries from its marker, and a returned frame is never re-run", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
   const head = new VolatileHead()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
 
-  // BOOT A: the top forks alpha and beta; alpha returns at once, beta
-  // records one step and hangs; the host dies without a receipt.
+  // BOOT A: the top forks alpha and beta and speaks over the receipts;
+  // alpha returns at once and its return wakes a pass, beta records one
+  // step and hangs; the host dies there.
   let betaEntered: (() => void) | undefined
   const betaGate = new Promise<void>((resolve) => { betaEntered = resolve })
   let betaPasses = 0
+  let topLaunched = false
   const modelA: Model = {
     complete: (context) => {
       const argument = context.argument?.text ?? ""
@@ -841,6 +866,8 @@ test("the record owns a frame's life: a power cut mid-settle revives children fr
         betaEntered = undefined
         return new Promise(() => undefined) // the power cut lands here
       }
+      if (topLaunched) return Promise.resolve(ScriptedModel.say("holding"))
+      topLaunched = true
       return Promise.resolve(ScriptedModel.bundle(
         { tool: "call", args: { system: "child.md", base: "head", argument: "alpha task" } },
         { tool: "call", args: { system: "child.md", base: "head", argument: "beta task" } },
@@ -852,16 +879,26 @@ test("the record owns a frame's life: a power cut mid-settle revives children fr
   const worldA = new World(machineA, {})
   worldA.send([{ kind: "text", text: "orchestrate" }])
   await betaGate
-  // alpha's landing arrives on its own — the uniform form holds no join
-  for (let at = 0; at < 200 && memory.get(head.read() as Address)?.body.kind !== "result"; at += 1) {
+  // wait until alpha's return LANDED and its wake pass committed — the
+  // record then holds: receipts ×2, alpha's return, the woken words
+  const settled = (): boolean => {
+    if (memory.get(head.read() as Address)?.body.kind !== "output") return false
+    return blocksAt(memory, [head.read() as Address]).some((held) => {
+      if (held.body.kind !== "result") return false
+      const marker = memory.get(held.body.call)
+      return marker !== undefined && forkOf(marker) !== undefined
+    })
+  }
+  for (let at = 0; at < 200 && !settled(); at += 1) {
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
   machineA.stop()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(memory.get(head.read() as Address)?.body.kind, "result") // alpha landed; beta's slot stands open, unburied and unreceipted
+  assert.ok(settled()) // alpha returned and the machine spoke; beta's marker stands unreturned
 
-  // BOOT B over the same record: the kick revives the settle — alpha's
-  // recorded return joins with no pass, beta resumes from its recorded tip.
+  // BOOT B over the same record: the kick re-adopts exactly the
+  // receipt-named marker no return answers. The orphan child tip has no
+  // durable authority, so beta retries from its marker; alpha never re-runs.
   const bArguments: string[] = []
   let betaWindow: Context | undefined
   const modelB: Model = {
@@ -881,15 +918,286 @@ test("the record owns a frame's life: a power cut mid-settle revives children fr
   for (let at = 0; at < 200 && worldB.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(worldB.busy, false)
 
-  assert.deepEqual(bArguments, ["beta task", "top"]) // alpha never re-ran; beta got exactly one finishing pass
-  assert.match(JSON.stringify(betaWindow?.messages ?? []), /beta step one/) // beta resumed ON its recorded work, not from zero
+  assert.deepEqual(bArguments, ["beta task", "top"]) // alpha never re-ran; beta's return woke exactly one pass
+  assert.doesNotMatch(JSON.stringify(betaWindow?.messages ?? []), /beta step one/)
   const line = worldB.lineage()
-  const request = line.find((block) => block.body.kind === "output" && new CompletionView(block.body.completion).calls.length === 2)
+  const request = line.find((block) => block.body.kind === "output" && callsOf(block.body.completion).length === 2)
   assert.ok(request)
-  const joins = line.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
-  assert.deepEqual(joins.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1])
-  assert.doesNotMatch(JSON.stringify(joins.map((block) => block.content)), /"interrupted"/)
+  const receipts = line.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1])
+  // both frames' returns stand on the line, each answering its own marker
+  const returns = line.filter((block) => {
+    if (block.body.kind !== "result") return false
+    const marker = memory.get(block.body.call)
+    return marker !== undefined && forkOf(marker) !== undefined
+  })
+  assert.equal(returns.length, 2)
+  assert.doesNotMatch(JSON.stringify(returns.map((block) => block.content)), /"interrupted"/)
   machineB.stop()
+})
+
+test("CALL is only receipt plus late return: the parent stays writable, and the child's final Block wakes one parent step", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  let releaseChild: ((completion: Completion) => void) | undefined
+  const rootContexts: Context[] = []
+  let rootPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument === "child") return new Promise((resolve) => { releaseChild = resolve })
+      rootContexts.push(context)
+      rootPasses += 1
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "child" }))
+      return Promise.resolve(ScriptedModel.say(`parent step ${rootPasses}`))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export())
+  const world = new World(machine, {})
+  world.send([{ kind: "text", text: "orchestrate" }])
+  for (let at = 0; at < 200 && rootPasses < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(rootPasses, 2) // the receipt let the parent continue before the child finished
+  const line = () => world.lineage()
+  const request = line().find((block) => block.body.kind === "output" && callsOf(block.body.completion)[0]?.tool === "call")
+  assert.ok(request !== undefined)
+  const receipt = line().find((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  const named = receipt?.content.find((part) => part.kind === "block")
+  assert.ok(named?.kind === "block")
+  const frame = named.block
+  assert.equal(line().some((block) => block.body.kind === "result" && block.body.call.equals(frame)), false)
+  const receiptWire = ChatWire.messages(rootContexts[1] as Context)
+  assert.equal(receiptWire.filter((message) => message["role"] === "tool").length, 1)
+
+  const operator = world.send([{ kind: "text", text: "operator update while the frames run" }])
+  for (let at = 0; at < 200 && rootPasses < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(rootPasses, 3) // an ordinary word still runs the parent
+
+  releaseChild?.(ScriptedModel.say("child final"))
+  for (let at = 0; at < 200 && rootPasses < 4; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(rootPasses, 4) // the late return itself woke exactly one parent step
+  const returnWire = ChatWire.messages(rootContexts[3] as Context)
+  const delivered = returnWire.filter((message) => message["role"] === "user").at(-1)
+  assert.match(String(delivered?.["content"]), /frame #.* returned value #.*:/)
+  assert.match(String(delivered?.["content"]), /child final/)
+
+  const returned = line().find((block) => block.body.kind === "result" && block.body.call.equals(frame))
+  assert.ok(returned?.body.kind === "result")
+  const carried = returned.content.find((part) => part.kind === "block")
+  const value = carried?.kind === "block" ? memory.get(carried.block) : undefined
+  const text = value?.content.find((part) => part.kind === "text")
+  assert.equal(text?.kind === "text" ? text.text : undefined, "child final")
+  const operatorAt = line().findIndex((block) => block.address.equals(operator))
+  const returnAt = line().findIndex((block) => block.address.equals(returned.address))
+  assert.ok(operatorAt >= 0 && returnAt > operatorAt)
+  machine.stop()
+})
+
+test("a frame's halt over its own forks is a wait: the child returns only after its grandchild lands, and its returned value is its LAST words, never the waiting ones", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const launched = new Set<string>()
+  const model: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? "root"
+      if (argument.includes("depth 2")) return Promise.resolve(ScriptedModel.say("b done"))
+      if (!launched.has(argument)) {
+        launched.add(argument)
+        const depth = argument.includes("depth 1") ? "depth 2" : "depth 1"
+        return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: depth }))
+      }
+      return Promise.resolve(ScriptedModel.say(argument.includes("depth 1") ? "a done" : "top done"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export(), [{ kind: "text", text: "descend" }])
+  const run = await machine.run(16)
+  assert.equal(run.halted, true)
+  assert.equal(machine.projection().length, 1)
+  const blocks = blocksAt(memory, machine.projection())
+  const markers = blocks.filter((block) => forkOf(block) !== undefined)
+  assert.equal(markers.length, 2)
+  for (const marker of markers) {
+    const landed = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(marker.address))
+    assert.ok(landed !== undefined) // every fork returned
+  }
+  // the middle frame's return carries its LAST words: the waiting pass
+  // ("a done" came only after the grandchild's return woke it) — the
+  // waiting halt never returned the frame early
+  const values = blocks.filter((block) => block.body.kind === "output" && block.provenance === "model")
+    .map((block) => block.body.kind === "output" ? block.body.completion.content.find((part) => part.kind === "text") : undefined)
+    .flatMap((part) => part?.kind === "text" ? [part.text] : [])
+  assert.ok(values.includes("a done") && values.includes("b done") && values.includes("top done"))
+  const middle = markers.flatMap((marker) => blocks.filter((block) => block.body.kind === "result" && block.body.call.equals(marker.address)))
+    .flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [memory.get(part.block)] : []))
+    .flatMap((value) => value?.content.find((part) => part.kind === "text")?.kind === "text" ? [value.content.find((part) => part.kind === "text")] : [])
+  assert.ok(middle.some((part) => part?.kind === "text" && part.text === "a done"))
+  machine.stop()
+})
+
+test("a detached grandchild parks its waiting parent once, then its late return resumes that exact frame without a false watchdog", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  let releaseInner: ((completion: Completion) => void) | undefined
+  let innerEntered: (() => void) | undefined
+  const entered = new Promise<void>((resolve) => { innerEntered = resolve })
+  let rootPasses = 0
+  let outerPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument === "inner") {
+        innerEntered?.()
+        innerEntered = undefined
+        return new Promise((resolve) => { releaseInner = resolve })
+      }
+      if (argument === "outer") {
+        outerPasses += 1
+        if (outerPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "inner" }))
+        return Promise.resolve(ScriptedModel.say(outerPasses === 2 ? "outer waiting" : "outer done"))
+      }
+      rootPasses += 1
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "outer" }))
+      return Promise.resolve(ScriptedModel.say(rootPasses === 2 ? "root waiting" : "root joined"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export())
+
+  const running = machine.run(8)
+  await entered
+  for (let at = 0; at < 200 && outerPasses < 2; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(outerPasses, 2)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const beforeReturn = blocksAt(memory, machine.projection())
+  assert.equal(beforeReturn.some((block) => block.body.kind === "output" && block.body.completion.stop === "watchdog"), false)
+
+  releaseInner?.(ScriptedModel.say("inner done"))
+  const result = await running
+
+  assert.equal(result.halted, true)
+  assert.equal(outerPasses, 3)
+  assert.equal(rootPasses, 3)
+  assert.equal(machine.projection().length, 1)
+  const blocks = blocksAt(memory, machine.projection())
+  const markers = blocks.filter((block) => forkOf(block) !== undefined)
+  assert.equal(markers.length, 2)
+  assert.ok(markers.every((marker) => blocks.some((block) => block.body.kind === "result" && block.body.call.equals(marker.address))))
+  assert.equal(blocks.some((block) => block.body.kind === "output" && block.body.completion.stop === "watchdog"), false)
+  const outerMarker = markers.find((block) => block.body.kind === "output" && block.body.frame === undefined)
+  assert.ok(outerMarker !== undefined)
+  const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outerMarker.address))
+  const returned = outerReturn?.content.find((part) => part.kind === "block")
+  const value = returned?.kind === "block" ? memory.get(returned.block) : undefined
+  const words = value?.content.find((part) => part.kind === "text")
+  assert.equal(words?.kind === "text" ? words.text : undefined, "outer done")
+  machine.stop()
+})
+
+test("a grandchild return arriving during its parent's model pass lands after that cycle and cannot be lost by the wait", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  let releaseInner: ((completion: Completion) => void) | undefined
+  let releaseOuterPass: ((completion: Completion) => void) | undefined
+  let outerPassEntered: (() => void) | undefined
+  const entered = new Promise<void>((resolve) => { outerPassEntered = resolve })
+  let rootPasses = 0
+  let outerPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument === "inner") return new Promise((resolve) => { releaseInner = resolve })
+      if (argument === "outer") {
+        outerPasses += 1
+        if (outerPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "inner" }))
+        if (outerPasses === 2) {
+          outerPassEntered?.()
+          outerPassEntered = undefined
+          return new Promise((resolve) => { releaseOuterPass = resolve })
+        }
+        return Promise.resolve(ScriptedModel.say("outer done"))
+      }
+      rootPasses += 1
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "outer" }))
+      return Promise.resolve(ScriptedModel.say(rootPasses === 2 ? "root waiting" : "root joined"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export())
+
+  const running = machine.run(10)
+  await entered
+  releaseInner?.(ScriptedModel.say("inner done"))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  releaseOuterPass?.(ScriptedModel.say("outer waiting"))
+  const result = await running
+
+  assert.equal(result.halted, true)
+  assert.equal(outerPasses, 3)
+  assert.equal(rootPasses, 3)
+  const graph = new Graph(memory)
+  const blocks = blocksAt(memory, machine.projection())
+  const markers = blocks.filter((block) => forkOf(block) !== undefined)
+  const outer = markers.find((marker) => marker.body.kind === "output" && marker.body.frame === undefined)
+  assert.ok(outer !== undefined)
+  const inner = markers.find((marker) => marker.body.kind === "output" && marker.body.frame?.equals(outer.address) === true)
+  assert.ok(inner !== undefined)
+  const innerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(inner.address))
+  const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outer.address))
+  const outerValue = outerReturn?.content.find((part) => part.kind === "block")
+  assert.ok(innerReturn !== undefined && outerValue?.kind === "block")
+  assert.equal(graph.reachable(outerValue.block, innerReturn.address), true)
+  machine.stop()
+})
+
+test("a frame's patience wall is cumulative across detached tool landings instead of refreshing on every wake", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  let starts = 0
+  let release: (() => void) | undefined
+  const gate: Tool = {
+    definition: { name: "gate", description: "answer after release", parameters: { type: "object", properties: {}, additionalProperties: false } },
+    invoke: () => new Promise((resolve) => {
+      starts += 1
+      release = () => resolve([{ kind: "json", value: { ok: true, starts } }])
+    }),
+  }
+  let rootPasses = 0
+  let outerPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      if (context.argument?.text === "outer") {
+        outerPasses += 1
+        return Promise.resolve(outerPasses <= 3 ? ScriptedModel.call("gate", {}) : ScriptedModel.say("unbounded"))
+      }
+      rootPasses += 1
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "outer" }))
+      return Promise.resolve(ScriptedModel.say(rootPasses === 2 ? "root waiting" : "root joined"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([gate]), head: new VolatileHead() })
+  machine.start(fixture.export())
+
+  const running = machine.run(3)
+  for (let expected = 1; expected <= 3; expected += 1) {
+    for (let at = 0; at < 200 && starts < expected; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(starts, expected)
+    release?.()
+  }
+  const result = await running
+
+  assert.equal(result.halted, true)
+  assert.equal(outerPasses, 3)
+  assert.equal(rootPasses, 3)
+  const blocks = blocksAt(memory, machine.projection())
+  const marker = blocks.find((block) => forkOf(block) !== undefined)
+  assert.ok(marker !== undefined)
+  const returned = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(marker.address))
+  const part = returned?.content.find((held) => held.kind === "block")
+  const value = part?.kind === "block" ? memory.get(part.block) : undefined
+  assert.equal(value?.body.kind === "output" ? value.body.completion.stop : undefined, "watchdog")
+  assert.deepEqual(value?.content, [{ kind: "json", value: { error: "watchdog", maxSteps: 3 } }])
+  machine.stop()
 })
 
 test("landings are quiet and the LAST one wakes: results land by arrival with slot identity and no pass runs between them", { timeout: 2_000 }, async () => {

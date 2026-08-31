@@ -2,19 +2,22 @@ import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
 import { valueContent } from "../memory/block.ts"
 import { ProcessorFault } from "./fault.ts"
-import type { ProcessorFrameState, ProcessorProjection, RunResult, StepResult } from "./processor.ts"
+import type { RunResult, StepResult } from "./processor.ts"
 import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
 
-/** One live frame: its recorded identity, the tip of its line, and the
- * landing that hands its returned value to the slot it answers. A frame
- * leaves this map the moment it returns — returned-ness lives in the
- * record, never here. */
+/** One live frame and the tip currently selected for its line. No
+ * future/callback/caller copy is identity: every relation is read from the
+ * marker the receipt names and the eventual return answers. */
 type FrameObservation = {
   frame: Address
   head: Address
   outstanding: number
-  budget: number
-  land: (value: Address) => void
+  /** One patience wall for the frame's whole life. A wake resumes what
+   * remains; it never mints a fresh budget. */
+  limit: number
+  remaining: number
+  landings: Array<() => void>
+  driving: boolean
 }
 
 export type LoopOptions = Readonly<{
@@ -22,13 +25,15 @@ export type LoopOptions = Readonly<{
   transition: Readonly<{
     /** Service the door's staged words at the instruction boundary. */
     absorb?(): void
+    callerAt(frame: Address): Address | undefined
     commit(head: Address): void
     exhaustAt(head: Address, maxSteps: number): Address
     fork(request: ToolRequest): Address
     haltedAt(head: Address): boolean
-    /** Append one slot's result on the line whose tip stands — THE LANDING:
-     * results arrive in completion order, the slot identity rides `at`. */
-    land(request: ToolRequest, tip: Address, content: Content): Address
+    /** Append one result on the line whose tip stands. `call` is the
+     * request output for a tool slot and the frame marker for a return;
+     * `at` is the slot (zero for a frame's one return). */
+    land(call: Address, at: number, tip: Address, content: Content): Address
     /** The unanswered external slots of the trailing request at this tip —
      * the revival read: a line whose slots died with a host re-detaches
      * them instead of stepping past open work. `resting` is true when no
@@ -36,7 +41,9 @@ export type LoopOptions = Readonly<{
      * landings own the continuation. Empty when the tip IS the request
      * (the step road re-dispatches it whole). */
     openAt(tip: Address): Readonly<{ requests: readonly ToolRequest[]; resting: boolean }>
-    resumeAt(frame: Address): Address
+    /** The line's unreturned frames at this tip — fork markers a receipt
+     * names whose return no result answers. The boot revival read. */
+    forksAt(tip: Address): readonly Address[]
     returnedAt(head: Address, frame: Address): Address | undefined
     snapshot(): Address
     stepAt(head: Address, options?: Readonly<{ signal?: AbortSignal; observe?: boolean; isCurrent?: () => boolean }>): Promise<StepResult>
@@ -49,13 +56,16 @@ export type LoopOptions = Readonly<{
 }>
 
 /**
- * THE UNIFORM FORM (the operator's resolution, 2026-08-30): every external
- * slot of a bundle — tool and call alike — runs detached; its result LANDS
- * on its line when it completes, quietly, in arrival order; only the
- * bundle's LAST landing wakes the line's continuation. Nothing blocks and
- * nothing suspends: a parent between its request and its join is simply
- * wakeable — by the last landing, or by any word. There is no settle to
- * tear, so a word never kills work and needs no staging.
+ * THE RECEIPT FORM (the operator's resolution, 2026-08-30, evening): a
+ * `call` is an ordinary tool — its slot answers AT ONCE with a receipt
+ * naming the forked frame (the fork marker's address, the one identity),
+ * so a bundle of calls completes like any tool bundle and the model
+ * speaks over the receipts. The frame's RETURN is a later block on the
+ * caller's line answering that same address — and EVERY return wakes the
+ * caller: the model supervises each arrival and may relaunch a broken
+ * child. Tool slots still land by arrival and only their bundle's last
+ * landing wakes. Nothing blocks and nothing suspends: a waiting line is
+ * simply wakeable — by a landing, a return, or any word.
  */
 export class Loop {
   readonly #tools: ToolPort
@@ -70,6 +80,7 @@ export class Loop {
   readonly #rests = new Set<() => void>()
   readonly #lifetime: (() => AbortSignal) | undefined
   #running = false
+  #continues = 0
   #wake: (() => void) | undefined
 
   constructor(options: LoopOptions) {
@@ -79,8 +90,17 @@ export class Loop {
     this.#log = options.log
   }
 
-  /** THE WAKE DOOR: the top line's join completed while no run stood — the
-   * connected door begins the continuation pass. */
+  /** A new processor lifetime derives live work from the standing record.
+   * Host-owned observations from the torn lifetime carry no authority into
+   * it; open slots and frames will be adopted again by `run`. */
+  restart(): void {
+    this.#open.clear()
+    this.#frames.clear()
+    this.#landings.splice(0)
+  }
+
+  /** THE WAKE DOOR: a continuation-worthy result landed while no run stood;
+   * the connected door begins the next pass. */
   wake(door: () => void): void {
     if (this.#wake !== undefined) throw new Error("the wake door is already connected")
     this.#wake = door
@@ -91,12 +111,17 @@ export class Loop {
     return this.#open.size === 0 && this.#frames.size === 0
   }
 
-  /** Rest until a CONTINUATION-worthy moment: the top line's join lands,
-   * or the machine turns quiet. A mid-join landing is deliberately not
-   * one — the law is "only the last landing wakes", and a request buried
-   * under an answered word rests exactly like a trailing one (a machine
-   * once spoke a pass per landing, narrating every researcher's return). */
-  awaitContinuation(signal: AbortSignal): Promise<void> {
+  /** The count of continuation-worthy moments so far — a tool bundle's
+   * join, a frame's return, quiet. A rest taken with a stale count wakes
+   * at once: the moment fired during the leg, at its landing drain. */
+  get continues(): number {
+    return this.#continues
+  }
+
+  /** Rest until a CONTINUATION-worthy moment: a tool bundle's join, a
+   * frame's return, or quiet. A mid-join TOOL landing is deliberately not
+   * one — only the bundle's last landing wakes — while EVERY return is. */
+  awaitContinuation(signal: AbortSignal, seen?: number): Promise<void> {
     return new Promise((resolve, reject) => {
       const woken = (): void => {
         this.#rests.delete(woken)
@@ -110,22 +135,20 @@ export class Loop {
       this.#rests.add(woken)
       signal.addEventListener("abort", onAbort, { once: true })
       if (signal.aborted) onAbort()
-      else if (this.quiet) woken()
+      else if (this.quiet || (seen !== undefined && this.#continues !== seen)) woken()
     })
   }
 
   #continue(): void {
+    this.#continues += 1
     for (const woken of [...this.#rests]) woken()
   }
 
-  projection(): ProcessorProjection {
-    return {
-      heads: Object.freeze(Address.unique([
-        this.#transition.snapshot(),
-        ...[...this.#frames.values()].map((observation) => observation.head),
-      ])),
-      frames: Object.freeze([...this.#frames.values()].map((observation): ProcessorFrameState => ({ frame: observation.frame, state: "current" }))),
-    }
+  projection(): readonly Address[] {
+    return Object.freeze(Address.unique([
+      this.#transition.snapshot(),
+      ...[...this.#frames.values()].map((observation) => observation.head),
+    ]))
   }
 
   subscribe(listener: () => void): () => void {
@@ -139,6 +162,11 @@ export class Loop {
     this.#log?.info("run_started", this.#state({ maxSteps, ...(run === undefined ? {} : { run }) }))
     this.#running = true
     try {
+      // Recovery is a read of the standing line, once per run. Fresh calls
+      // are adopted directly by #slot; the map makes this scan idempotent.
+      this.#transition.absorb?.()
+      this.#drain()
+      for (const frame of this.#transition.forksAt(this.#transition.snapshot())) this.#adopt(frame, frame, maxSteps, run)
       while (steps < maxSteps) {
         this.#transition.absorb?.()
         this.#drain()
@@ -170,8 +198,13 @@ export class Loop {
         this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
         if (result.requests !== undefined) {
           this.#detachTop(result.requests, maxSteps, run)
-          this.#log?.info("run_detached", this.#state({ steps, slots: result.requests.length, ...(run === undefined ? {} : { run }) }))
-          return { head: this.#transition.snapshot(), halted: false, steps }
+          this.#drain() // receipts land here, at the cycle boundary
+          const waiting = result.requests.some((held) => this.#open.get(held.output.value)?.has(held.at) ?? false)
+          if (waiting) {
+            this.#log?.info("run_detached", this.#state({ steps, slots: result.requests.length, ...(run === undefined ? {} : { run }) }))
+            return { head: this.#transition.snapshot(), halted: false, steps }
+          }
+          continue // every slot answered at once (a calls-only bundle): the same leg passes over the receipts
         }
         if (result.halted) {
           this.#log?.info("run_completed", this.#state({ steps, halted: true, ...(run === undefined ? {} : { run }) }))
@@ -196,16 +229,51 @@ export class Loop {
     for (const held of requests) this.#slot(held, (content) => this.#landTop(held, content), maxSteps, run)
   }
 
+  /** One return operation. The frame marker identifies the source; caller
+   * absence means the top line, otherwise the result lands on that frame's
+   * line. There is no future id and no second completion channel. */
+  #return(frame: Address, value: Address): void {
+    const caller = this.#transition.callerAt(frame)
+    if (caller === undefined) {
+      const settle = (): void => {
+        const head = this.#transition.land(frame, 0, this.#transition.snapshot(), valueContent(value))
+        this.#transition.commit(head)
+        this.#log?.info("return_landed", { frame: frame.value, value: value.value })
+        if (!this.#running) {
+          this.#continue()
+          this.#wake?.()
+        }
+        this.#publish()
+      }
+      if (this.#running) this.#landings.push(settle)
+      else settle()
+      return
+    }
+    const parent = this.#frames.get(caller.value)
+    if (parent === undefined) return
+    parent.landings.push(() => {
+      parent.head = this.#transition.land(frame, 0, parent.head, valueContent(value))
+      this.#log?.info("return_landed", { frame: frame.value, value: value.value })
+      this.#publish()
+    })
+    if (!parent.driving) void this.#drive(parent)
+  }
+
   #track(request: ToolRequest): void {
     const held = this.#open.get(request.output.value) ?? new Set<number>()
     held.add(request.at)
     this.#open.set(request.output.value, held)
   }
 
-  /** One slot's service — tool or child frame, one spelling. */
+  /** One slot's service. A tool detaches and lands by arrival. A call is
+   * an ordinary tool whose answer is the receipt: the frame forks and the
+   * slot answers NOW, naming the fork marker — the frame's one identity;
+   * the return rides `returns` later. */
   #slot(request: ToolRequest, land: (content: Content) => void, maxSteps: number, run?: number): void {
     if (request.tool === "call") {
-      this.#spawnFrame(request, (value) => land(valueContent(value)), maxSteps, run)
+      const frame = this.#transition.fork(request)
+      this.#adopt(frame, frame, maxSteps, run)
+      land(valueContent(frame))
       return
     }
     void this.#serve(request, land)
@@ -231,15 +299,17 @@ export class Loop {
    * bundle's last landing wakes an idle machine — quiet otherwise. */
   #landTop(request: ToolRequest, content: Content): void {
     const settle = (): void => {
-      const head = this.#transition.land(request, this.#transition.snapshot(), content)
+      const head = this.#transition.land(request.output, request.at, this.#transition.snapshot(), content)
       this.#transition.commit(head)
       const held = this.#open.get(request.output.value)
       held?.delete(request.at)
       if (held !== undefined && held.size === 0) {
         this.#open.delete(request.output.value)
         this.#log?.info("join_landed", { request: request.output.value })
-        this.#continue()
-        if (!this.#running) this.#wake?.()
+        if (!this.#running) {
+          this.#continue()
+          this.#wake?.()
+        }
       }
       this.#publish()
     }
@@ -251,38 +321,52 @@ export class Loop {
     for (const settle of this.#landings.splice(0)) settle()
   }
 
-  #spawnFrame(request: ToolRequest, land: (value: Address) => void, maxSteps: number, run?: number): void {
-    const frame = this.#transition.fork(request)
+  /** Fresh and restored frames take the same road. A restored frame starts
+   * at its durable marker; no orphan descendant is searched or selected. */
+  #adopt(frame: Address, head: Address, maxSteps: number, run?: number): void {
     if (this.#frames.has(frame.value)) return
-    const observation: FrameObservation = { frame, head: this.#transition.resumeAt(frame), outstanding: 0, budget: maxSteps, land }
+    const observation: FrameObservation = {
+      frame,
+      head,
+      outstanding: 0,
+      limit: maxSteps,
+      remaining: maxSteps,
+      landings: [],
+      driving: false,
+    }
     this.#frames.set(frame.value, observation)
     this.#publish()
-    this.#log?.info("frame_started", { output: request.output.value, at: request.at, frame: frame.value, ...(run === undefined ? {} : { run }) })
+    this.#log?.info("frame_started", { frame: frame.value, ...(run === undefined ? {} : { run }) })
     void this.#drive(observation, run)
   }
 
-  /** One drive leg: step the frame until it returns or detaches its own
-   * slots; a detached frame rests until its last landing resumes it.
-   * Every end is a return — a trap or an exhausted budget returns its
-   * terminal Block (a terminal child is itself a value). */
+  /** One drive leg: returns from the frame's own children drain at each
+   * cycle boundary, open slots park the drive until their last landing
+   * resumes it, and a halt over unreturned forks parks it until a return
+   * wakes it. Every end is a return — a trap or an exhausted budget
+   * returns its terminal Block (a terminal child is itself a value). */
   async #drive(observation: FrameObservation, run?: number): Promise<void> {
+    if (observation.driving) return
+    observation.driving = true
     const { frame } = observation
     const signal = this.#lifetime?.()
     try {
+      for (const settle of observation.landings.splice(0)) settle()
       const open = this.#transition.openAt(observation.head)
-      if (open.requests.length > 0) {
-        this.#detachFrame(observation, open.requests, run)
-        return
-      }
-      for (let steps = 0; steps < observation.budget; steps += 1) {
+      if (open.requests.length > 0) this.#detachFrame(observation, open.requests, run)
+      while (observation.remaining > 0) {
+        for (const settle of observation.landings.splice(0)) settle()
+        if (observation.outstanding > 0) return // slots pending: the last landing resumes the drive
         const standing = this.#transition.returnedAt(observation.head, frame)
         if (standing !== undefined) {
           this.#finish(observation, standing, run)
           return
         }
+        const before = observation.head
         let result: StepResult
         try {
           result = await this.#transition.stepAt(observation.head, { ...(signal === undefined ? {} : { signal }), observe: false })
+          signal?.throwIfAborted() // the cycle fence: a torn lifetime stops the drive here, before anything lands
         } catch (error) {
           if (signal?.aborted === true) throw error
           const terminal = this.#transition.trapAt(observation.head, error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
@@ -290,28 +374,46 @@ export class Loop {
           this.#finish(observation, terminal, run)
           return
         }
+        observation.remaining -= 1
         observation.head = result.head
         this.#publish()
+        // A return that arrived during the model pass is the next input on
+        // this frame's line. The completed cycle stands first; then queued
+        // returns land in arrival order before any calls it just requested
+        // are dispatched. Draining here also closes the wait/return race:
+        // an unchanged waiting head cannot park over an already-arrived
+        // child value.
+        for (const settle of observation.landings.splice(0)) settle()
         if (result.requests !== undefined) {
           this.#detachFrame(observation, result.requests, run)
-          return
+          continue // receipts may have answered every slot at once; the loop top parks if any remain
         }
         const delivered = this.#transition.returnedAt(observation.head, frame)
         if (delivered !== undefined) {
           this.#finish(observation, delivered, run)
           return
         }
+        // No progress is the WAITING halt: Dispatcher refused this frame's
+        // return because one of its own forks is still out. `halted` is a
+        // top-line terminal projection and is deliberately false for a
+        // frame, so identity of the immutable head is the fundamental
+        // signal. Park once; the child's return wakes this exact frame.
+        if (result.head.equals(before)) return
       }
-      const terminal = this.#transition.exhaustAt(observation.head, observation.budget)
+      const terminal = this.#transition.exhaustAt(observation.head, observation.limit)
       this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
       this.#finish(observation, terminal, run)
     } catch (error) {
-      // a torn lifetime is suspension: the record keeps the frame alive
-      // and the next power-on resumes it from its recorded tip
-      this.#frames.delete(frame.value)
-      this.#publish()
+      // a torn lifetime leaves the durable marker open; the next power-on
+      // retries the frame from that marker
+      if (this.#frames.get(frame.value) === observation) {
+        this.#frames.delete(frame.value)
+        this.#publish()
+      }
       if (signal?.aborted === true) this.#log?.info("frame_interrupted", { frame: frame.value, ...(run === undefined ? {} : { run }) })
       else this.#log?.fault("frame_failed", { frame: frame.value, hint: error instanceof Error ? error.message : String(error), ...(run === undefined ? {} : { run }) })
+    } finally {
+      observation.driving = false
     }
   }
 
@@ -319,24 +421,25 @@ export class Loop {
     observation.outstanding = requests.length
     this.#publish()
     for (const request of requests) {
-      this.#slot(request, (content) => this.#landFrame(observation, request, content), observation.budget, run)
+      this.#slot(request, (content) => this.#landFrame(observation, request, content), observation.limit, run)
     }
   }
 
-  /** A frame landing: the frame has no pass in flight while its slots run,
-   * so the result appends at once; the last landing resumes the drive. */
+  /** A frame's slot landing: the drive is parked while slots run, so the
+   * result appends at once; the last landing resumes the drive. */
   #landFrame(observation: FrameObservation, request: ToolRequest, content: Content): void {
-    if (!this.#frames.has(observation.frame.value)) return
-    observation.head = this.#transition.land(request, observation.head, content)
+    if (this.#frames.get(observation.frame.value) !== observation) return
+    observation.head = this.#transition.land(request.output, request.at, observation.head, content)
     observation.outstanding -= 1
     this.#publish()
-    if (observation.outstanding <= 0) void this.#drive(observation)
+    if (observation.outstanding <= 0 && !observation.driving) void this.#drive(observation)
   }
 
   #finish(observation: FrameObservation, value: Address, run?: number): void {
+    if (this.#frames.get(observation.frame.value) !== observation) return
     this.#frames.delete(observation.frame.value)
     this.#log?.info("frame_completed", { frame: observation.frame.value, value: value.value, ...(run === undefined ? {} : { run }) })
-    observation.land(value)
+    this.#return(observation.frame, value)
     this.#publish()
   }
 

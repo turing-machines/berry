@@ -33,7 +33,6 @@ export type DispatcherOptions = Readonly<{
     execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome
     halted(registers: Registers): boolean
     priorRegisters(output: Block): Registers
-    returnFromFrame(registers: Registers, value: Address): Registers
     /** The scalar value projection over one resolved reference: a result
      * receipt carrying exactly one typed value denotes that value
      * recursively; anything else denotes itself. */
@@ -73,7 +72,9 @@ export class Dispatcher {
     }
 
     if (decoded.calls.length === 0) {
-      return { registers: registers.frame === undefined ? registers : this.#semantics.returnFromFrame(registers, output.address) }
+      // The output itself is the final value. Loop observes a frame's
+      // terminal directly and appends its one return on the caller line.
+      return { registers }
     }
     const inline = this.#completeInline(output, decoded, registers)
     const external = this.externals(output, decoded, new Set())

@@ -11,7 +11,6 @@ import type { Model } from "./model/model.ts"
 import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
 import {
   Processor,
-  type ProcessorProjection,
   type RunResult,
 } from "./processor/processor.ts"
 import type { HeadPort, LogPort, ToolPort } from "./processor/port.ts"
@@ -182,7 +181,7 @@ export class Machine {
     return this.#processor.subscribe(listener)
   }
 
-  projection(): ProcessorProjection {
+  projection(): readonly Address[] {
     return this.#runningProcessor().projection()
   }
 

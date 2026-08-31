@@ -89,12 +89,12 @@ const addressed = (context: Context, address: Context["system"]["address"], cont
  * Render the compiled window onto the wire. THE DIALECT PAIRS BY ADJACENCY:
  * an assistant's tool_calls must be followed by their tool messages, and a
  * tool message must follow its call. The window may begin mid-pair (the
- * base moved past the call) or hold a call still unanswered (a closed
- * call's frame is the child's first record; its result comes after the
- * child returns): an unpaired call keeps its wire pair — the pending
- * receipt answers it — and an unpaired result arrives as delivered
- * information, a user message: the window tells the line's story in time
- * order.
+ * base moved past the call) or hold a call still unanswered: an unpaired call
+ * keeps its wire pair — the pending receipt answers it — and an unpaired
+ * result, including a frame return whose call was answered earlier by its
+ * launch receipt, arrives as delivered information in a user message. The
+ * window tells the line's story in time order without pretending that a
+ * Processor-authored return is World input.
  */
 const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
   const out: WireMessage[] = []

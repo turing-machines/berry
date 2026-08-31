@@ -63,9 +63,8 @@ export class World {
     this.#sessions?.connect((notice) => this.#process(notice))
     this.#sessions?.restore(this.lineage())
     machine.absorb(() => this.#absorb())
-    // THE WAKE DOOR: a bundle's last landing on an idle machine begins the
-    // continuation — a queued run when nobody waits, a waiter's release on
-    // the direct road.
+    // THE WAKE DOOR: a continuation-worthy result on an idle machine begins
+    // the next pass — the last ordinary-tool landing, or every frame return.
     machine.wake(() => this.#woken())
     // REVIVAL KICK: the record's open work — a request cut before its
     // slots answered — resumes at power-on without waiting for a word.

@@ -55,17 +55,14 @@ export const ChatPane = ({
 }) => {
   const busy = machine.page?.busy === true
   const feed = useMemo(() => (machine.page === undefined ? [] : buildFeed(machine.page)), [machine.page])
-  // THE DOCUMENT: the selected frame's thread — a child's whole
-  // stretch folds behind its call card (the call tree's reading of the one
-  // lineage); THE RECORD (the toggle): the flat lineage in closure order — the
-  // truth stays one tap away, because the fold is presentation, never
-  // the truth
-  const [flat, setFlat] = useState(false)
+  // THE DOCUMENT: one selected frame's thread. A child stretch is reachable
+  // through its call handle; it is never flattened into the caller because a
+  // DAG closure is parent-before-child, not the caller's arrival chronology.
+  // The raw graph remains available through Memory.
   const document = useMemo(() => (machine.page === undefined ? [] : collapsedFeed(feed, frame, machine.page.frames, machine.page.busy)), [feed, frame, machine.page])
   // the disclosure fold is the eye's LAST pass over whichever list
   // renders: work chrome becomes one collapsible line per run
-  const items = useMemo(() => foldWork(flat ? feed : document), [flat, feed, document])
-  const folded = feed.length !== document.length
+  const items = useMemo(() => foldWork(document), [document])
   // THE COMPOSER SPEAKS TO THE MACHINE: the world's words are appended to the chain wherever the head stands — under a
   // child's run the loop takes them into the child's window (the inbox); the document IS the top frame's thread, the
   // words go to the machine all the same
@@ -90,7 +87,7 @@ export const ChatPane = ({
   // sibling look empty until the common join. Forked model streams are
   // intentionally disabled, so their live tail states only the exact fact
   // available before the next Block stands: this frame is working.
-  const liveTail = flat || frameRow?.state === "current"
+  const liveTail = frameRow?.state === "current"
   const paneActivity = selectedFrameAddress !== undefined && frameRow?.state === "current"
     ? ({ kind: "pending" } as const)
     : machine.activity
@@ -133,24 +130,6 @@ export const ChatPane = ({
           <Text style={styles.noticeText} numberOfLines={2}>
             {machine.diagnostic}
           </Text>
-        </Pressable>
-      )}
-
-      {(flat || folded) && (
-        <Pressable
-          style={styles.viewBar}
-          role="button"
-          accessibilityLabel={flat ? "back to the document" : "show the flat record"}
-          onPress={() => setFlat((held) => !held)}
-        >
-          <Text style={styles.viewLabel} numberOfLines={1}>
-            {flat
-              ? "record · closure order — back to the document"
-              : machine.page?.frames.some((held) => held.frame !== undefined && held.state === "current") === true
-                ? "document · a frame is running — tap its card to watch it live; show the record"
-                : "document · frames folded — show the record"}
-          </Text>
-          <Ionicons name={flat ? "contract-outline" : "expand-outline"} size={14} color={color.inkSecondary} />
         </Pressable>
       )}
 
@@ -276,17 +255,6 @@ export const ChatPane = ({
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: color.ground },
-  viewBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    backgroundColor: color.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: color.border,
-  },
-  viewLabel: { flex: 1, fontSize: 12, color: color.inkSecondary },
   feedHost: { flex: 1 },
   feed: { flex: 1 },
   feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },

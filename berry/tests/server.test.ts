@@ -255,11 +255,11 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   assert.ok(firstFrame !== undefined && secondFrame !== undefined)
   assert.equal(partial.frames.find((frame) => frame.frame === firstFrame.id)?.state, "returned")
   assert.equal(partial.frames.find((frame) => frame.frame === secondFrame.id)?.state, "current")
-  // the landing already stands: the returned branch answered its slot the
-  // moment it finished — no sibling holds it back; the branch's own
-  // frame-return stays off the page (nothing references it)
-  assert.equal(partial.trace.filter((block) => block.body.kind === "result").length, 1)
-  assert.equal(partial.trace.some((block) => block.body.kind === "result" && block.body.call === firstFrame.id), false)
+  // the receipts answered both slots at fork time; the finished branch's
+  // RETURN stands on the caller's line answering its marker — no sibling
+  // holds it back
+  assert.equal(partial.trace.filter((block) => block.body.kind === "result").length, 3)
+  assert.equal(partial.trace.some((block) => block.body.kind === "result" && block.body.call === firstFrame.id), true)
 
   model.release("second")
   let settled = partial

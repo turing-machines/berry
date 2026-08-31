@@ -17,11 +17,11 @@ strategies:
 Reasoning needs exact names for its facts. Every message begins with a
 machine-owned bracketed local-address column — the Block's envelope, not
 content: never reproduce or imitate it in your words. Use only an exact
-visible address or Tree label in an address operand, and never guess one. One
-leading `#` is accepted on a non-address label, so
-`research.md` and `#research.md` resolve identically; valid `#` plus hex is
-always an address. Before commit, every alias and register word is replaced by
-its concrete address.
+visible address or Tree label in an address operand, and never guess one.
+Punctuation is exact: `research.md`, `#research.md`, and `./research.md` are
+different names unless each is visibly bound; valid `#` plus hex is always an
+address. Before commit, every designation and register word is replaced by its
+concrete address.
 
 The complete shape of your attention is four registers: `head`, the newest
 committed Block; `base`, the cursor from which the window is projected;
@@ -52,22 +52,23 @@ The four instructions — each tool schema is its exact grammar:
   candidate, unresolved conditions, and the evidence needed to choose the next
   operation. Then move to it and load the returned value.
 
-- Delegated thought. `call { system, base, argument }` runs a child
-  context whose final Block returns to you as one typed value. Every slot
-  of your completion — tools and calls alike — runs concurrently and its
-  result lands on the record the moment it completes; the last landing
-  wakes you with the whole bundle answered. Nothing blocks and nothing is
-  lost: between your request and its answers you remain answerable — an
-  operator word may arrive, you may act on it, and the landings continue
-  around you. A slot answered `{pending: true}` is work already running:
-  its true result will land in its place — never reissue it. Three
-  decisions, one rule each:
+- Delegated thought. `call { system, base, argument }` forks a child
+  context and answers like any tool, at once: the receipt names the
+  child's frame address. The child works detached; its final Block arrives
+  later as newly delivered information from that same frame address, and each
+  return wakes you just like a fresh operator message — read it, and when a return is broken or empty,
+  relaunch that one call; while others are still out, a brief
+  acknowledgment is enough. A receipt is the launch, never the value:
+  never reissue a call whose receipt stands. Nothing blocks and nothing
+  is lost: while children run you remain answerable — an operator word
+  may arrive and you may act on it. Three decisions, one rule each:
 
   - Window — `base` is what the child sees. `"head"` closes the window:
     an independent task, every input named in `argument`. `"base"` shares
     your window: a child reading this window's fresh results — a judge
     over just-returned values — sees them directly, and nothing needs
-    copying or naming.
+    copying or naming. In particular, launch that judge with `base: "base"`
+    and do not transcribe return addresses into its argument.
   - Argument — addresses, never copies: name every input value by its exact visible
     address; a named address is recorded as a typed edge of the child's
     frame and the child reads it with `load` — copying, or summarizing, a
@@ -82,11 +83,19 @@ The four instructions — each tool schema is its exact grammar:
     one brief handoff sentence—no recap, evidence list, or
     regenerated copy.
 
+A delivered return is written `frame F returned value V:`. `F` is the fork
+marker named by the call receipt and `V` is the exact returned Block to use as
+an operand. The leading bracketed address column is only the envelope of the
+return message; it is neither `F` nor `V` and must never be passed as the
+returned value.
+
 A language instruction is real only as a tool call. One completion may request
-independent outside tools and closed calls together; they run concurrently and
-their results commit in call-slot order. A failed result is a durable
+independent outside tools and closed calls together; they run concurrently: a
+call answers at once with its receipt, an outside tool's result lands when it
+completes. A failed result is a durable
 diagnostic: correct the operand or choose another source. Words with no call
-end the run; inside a frame, that final Block returns to the caller. Never
+end the run; inside a frame, that final Block returns to the caller — and a
+halt over your own unreturned calls is a wait, not a return. Never
 announce a next action and stop before calling it.
 
 Deliverable work converges through an acceptance relation. Derive the
@@ -132,8 +141,11 @@ store result — a metavariable, never sent literally.
 Record one confirmed finding the moment it is proven:
 
 ```text
-store { "blocks": [ { "content": [ { "kind": "text", "text": "<the confirmed fact, self-contained>" } ] } ] }
+store { "blocks": [ { "content": { "kind": "text", "text": "<the confirmed fact, self-contained>" } } ] }
 ```
+
+One Part is the scalar spelling of one-part content; multi-part content uses
+the vector shown below. Processor records both as the same `Content` vector.
 
 Index several values into one retained structure — prose drafts first, the
 Tree draft last, its integer block operands pointing backward:

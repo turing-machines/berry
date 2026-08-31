@@ -19,7 +19,7 @@ const TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?|sha256:[0-9a-f]{64}/g
  * to guessing instead of re-establishing). */
 const RECOVERY = "only the current window's exact labels and written # addresses resolve; a departed value must be re-read by a standing address or re-admitted through its source"
 const MARKDOWN_TARGET = /!?\[[^\]\r\n]*\]\((?:payload\s+)?([^()\s]+)\)/g
-const LOCAL = /^#?([0-9a-f]{12}|[0-9a-f]{64})$/
+const LOCAL = /^#([0-9a-f]{12}|[0-9a-f]{64})$/
 const CANONICAL = /^sha256:([0-9a-f]{64})$/
 
 const localWord = (value: string): string | undefined => {
@@ -34,7 +34,6 @@ export class Resolver {
   readonly #byDesignation: ReadonlyMap<string, Address>
   readonly #byValue: ReadonlyMap<string, string>
   readonly #addressSyntax: ReadonlyMap<string, Address>
-  readonly #occupied: ReadonlySet<string>
 
   constructor(addresses: Iterable<Address>, bindings: Iterable<readonly [string, Address]> = []) {
     const heldBindings = [...bindings]
@@ -68,15 +67,9 @@ export class Resolver {
       if (designation !== "" && localWord(designation) === undefined) add(designation, address)
     }
     const resolved = new Map([...candidates].flatMap(([designation, values]) => values.length === 1 ? [[designation, values[0] as Address]] : []))
-    for (const [designation, address] of [...resolved]) {
-      if (designation.startsWith("./") || localWord(designation) !== undefined) continue
-      const relative = `./${designation}`
-      if (!candidates.has(relative)) resolved.set(relative, address)
-    }
     this.#byDesignation = resolved
     this.#byValue = byValue
     this.#addressSyntax = addressSyntax
-    this.#occupied = new Set(candidates.keys())
   }
 
   static from(table: ReadonlyMap<string, Address>): Resolver {
@@ -113,9 +106,7 @@ export class Resolver {
   resolve(word: string): Address | undefined {
     const local = localWord(word)
     if (local !== undefined) return this.#addressSyntax.get(local)
-    const exact = this.#byDesignation.get(word)
-    if (exact !== undefined || !word.startsWith("#") || word.length === 1 || this.#occupied.has(word)) return exact
-    return this.#byDesignation.get(word.slice(1))
+    return this.#byDesignation.get(word)
   }
 
   /** Json has one universal reference form: a whole string whose spelling is

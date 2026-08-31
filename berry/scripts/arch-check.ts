@@ -458,6 +458,10 @@ export class Architecture {
   if (/\benter\(output|semantics\.enter/.test(callDispatcherText)) {
     violations.push("processor/dispatch.ts: scalar call must use the same request/fork/join path as every call bundle (§8)")
   }
+  const callProcessorText = readFileSync(join(ROOT, "processor", "processor.ts"), "utf8")
+  if (/returnFromFrame|BlockDraft\.result\(frame/.test(callProcessorText)) {
+    violations.push("processor/processor.ts: a frame's final Block must be delivered by Loop's one caller-line result, never a private terminal pair (§8)")
+  }
   const resolverText = readFileSync(join(ROOT, "processor", "resolver.ts"), "utf8")
   const fileWorldText = readFileSync(fileWorldFile, "utf8")
   const computerPortText = readFileSync(join(ROOT, "world", "computer.ts"), "utf8")
@@ -468,8 +472,8 @@ export class Architecture {
   if (!resolverText.includes("MARKDOWN_TARGET")) {
     violations.push("processor/resolver.ts: visible Markdown targets must record their resolved typed edge (§7)")
   }
-  if (!resolverText.includes('const relative = `./${designation}`')) {
-    violations.push("processor/resolver.ts: one leading ./ must derive the canonical relative designation (§7)")
+  if (resolverText.includes('`./${designation}`') || resolverText.includes('startsWith("./")')) {
+    violations.push("processor/resolver.ts: resolution must use exact visible designations without manufactured punctuation aliases (§7)")
   }
   const compilerText = readFileSync(join(ROOT, "processor", "compile.ts"), "utf8")
   if (!compilerText.includes("#namespaceText") || /call · command|operations\s*=/.test(compilerText)) {

@@ -13,10 +13,6 @@ export class VolatileStorage implements ByteStorage {
   write(address: Address, bytes: Uint8Array): void {
     if (!this.#bytes.has(address.value)) this.#bytes.set(address.value, bytes.slice())
   }
-
-  *list(): Iterable<Address> {
-    for (const value of this.#bytes.keys()) yield Address.parse(value)
-  }
 }
 
 export const volatileMemory = (): Memory => new Memory(new VolatileStorage())

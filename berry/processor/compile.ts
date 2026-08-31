@@ -1,6 +1,7 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
-import { CompletionView } from "./completion.ts"
+import { callsOf } from "./completion.ts"
+import { forkOf } from "./fork.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
@@ -77,8 +78,6 @@ const STORE_PART: Json = {
         value: {
           ...CanonicalCodec.valueSchema,
           description: "Any JSON value. A leading object with a tree key declares a Tree and must be exactly {\"tree\":[\"label\", ...]}; a leading {\"sequence\":true} declares an ordered Sequence of the following block parts.",
-          properties: { tree: { type: "array", items: { type: "string" } }, sequence: { const: true } },
-          examples: [{ tree: ["item-01", "item-02"] }, { sequence: true }],
         },
       },
       required: ["kind", "value"],
@@ -102,7 +101,10 @@ const STORE_PART: Json = {
 const STORE_DRAFT: Json = {
   type: "object",
   properties: {
-    content: { type: "array", items: STORE_PART },
+    content: {
+      description: "One content Part or an ordered Content vector. A scalar Part is recorded canonically as a one-part vector before the model output enters Memory.",
+      anyOf: [STORE_PART, { type: "array", items: STORE_PART }],
+    },
   },
   required: ["content"],
   additionalProperties: false,
@@ -116,7 +118,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
       type: "object",
       properties: {
         from: {
-          description: "One exact visible Tree label/address/register word, or an ordered non-empty vector of them. One leading # is accepted on a label.",
+          description: "One exact visible Tree label/address/register word, or an ordered non-empty vector of them.",
           anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
         },
         to: { type: "string", description: "Inclusive exact visible Tree label, address or register word ending a forward primary-lineage stretch; never a count. Requires point cardinality." },
@@ -129,7 +131,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. Store what must outlive the visible window the moment it is confirmed — a decoded format, a measured fact, a work index — because an appended record survives every later move while unrecorded reasoning does not. blocks is one ordered non-empty vector of drafts; every draft contains one content vector. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
+    description: "Append one finite DAG of inert data blocks and return its roots. Store what must outlive the visible window the moment it is confirmed — a decoded format, a measured fact, a work index — because an appended record survives every later move while unrecorded reasoning does not. blocks is one ordered non-empty vector of drafts. A draft's content is either one Part or an ordered Part vector; one Part is recorded as a singleton vector before commit, so Memory has one Content spelling. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
     parameters: {
       type: "object",
       properties: {
@@ -148,19 +150,19 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
     description: "Move the window cursor to the first Block through which one visible address entered this lineage. The move narrows only what is rendered: every earlier Block stays loadable by its address. Cut after a settled stretch when its detail no longer serves the remaining work and one stored value's closure carries the continuation — a smaller window is a faster turn.",
     parameters: {
       type: "object",
-      properties: { address: { type: "string", description: "Any exact visible Tree label, address or current register word. One leading # is accepted on a label; the leading # on an address is optional." } },
+      properties: { address: { type: "string", description: "Any exact visible Tree label, shown address or current register word." } },
       required: ["address"],
       additionalProperties: false,
     },
   },
   {
     name: "call",
-    description: "Enter one visible block as the system of a closed child context. Independent calls in one completion fork concurrently and return in call-slot order — a design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration returns as one value. The child's final Block is the returned value: speak the complete deliverable itself as that final Block, or store it whole and end with one brief handoff naming its stored address — exactly one copy ever exists, and a value the record already holds is never re-typed into words or into a text argument.",
+    description: "Enter one visible block as the system of a closed child context. The slot answers at once with a receipt naming the forked frame's address; the child works detached and its return arrives later as newly delivered information from that frame, each return waking you as it arrives — a design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each return against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration returns as one value. The child's final Block is the returned value: speak the complete deliverable itself as that final Block, or store it whole and end with one brief handoff naming its stored address — exactly one copy ever exists, and a value the record already holds is never re-typed into words or into a text argument.",
     parameters: {
       type: "object",
       properties: {
-        system: { type: "string", description: "Exact visible Tree label, address or current register word of the child system; one leading # is accepted on a label." },
-        base: { description: "head for a closed window, base for the caller window, or any exact visible label or address projected onto the caller lineage; one leading # is accepted on a label.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
+        system: { type: "string", description: "Exact visible Tree label, shown address or current register word of the child system." },
+        base: { description: "head for a closed window, base for the caller window, or any exact visible label or shown address projected onto the caller lineage.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition. Name every needed value by its exact visible address — a named address is recorded as a typed edge of the child's frame and the child reads it with load; copying — or summarizing — a visible value's content into the argument is strictly worse than naming it: name the addresses and let the child read the originals. A child that must read THIS window's fresh results takes base \"base\" instead — the caller's window stays visible and nothing needs naming at all." },
       },
       required: ["system", "base"],
@@ -418,7 +420,7 @@ export class ContextCompiler {
     }
     const frame = this.#block(registers.frame, "frame")
     if (frame.body.kind !== "output") throw new CompileFault("invalid_registers", "frame is not an output Block")
-    const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
+    const call = callsOf(frame.body.completion).find((held) => held.tool === "call")
     if (call === undefined || !CanonicalCodec.isRecord(call.args)) throw new CompileFault("invalid_registers", "frame has no system call")
     const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new CompileFault("invalid_registers", "frame system is not a typed parent")
@@ -471,7 +473,7 @@ export class ContextCompiler {
     if (registers.frame !== undefined) {
       const frame = this.#block(registers.frame, "frame")
       if (frame.body.kind !== "output") return undefined
-      const call = new CompletionView(frame.body.completion).calls.find((held) => held.tool === "call")
+      const call = callsOf(frame.body.completion).find((held) => held.tool === "call")
       if (call !== undefined && CanonicalCodec.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, value: call.args["argument"] as Json }
       return undefined
     }
@@ -492,7 +494,7 @@ export class ContextCompiler {
       }
       case "output": {
         const blocks: MessageBlock[] = this.#contentBlocks(block.body.completion.content, block, addresses)
-        for (const [at, call] of new CompletionView(block.body.completion).calls.entries()) {
+        for (const [at, call] of callsOf(block.body.completion).entries()) {
           blocks.push({ type: "tool_use", id: `${addresses.addressOf(block.address)}:${at}`, name: call.tool, args: this.#relocate(call.args, block.parents, addresses) })
         }
         return { address: block.address, role: "assistant", blocks, ...(block.body.completion.reasoning === undefined ? {} : { reasoning: block.body.completion.reasoning }) }
@@ -501,7 +503,7 @@ export class ContextCompiler {
         const status = block.body.content.find((part) => part.kind === "json")
         const failed = status?.kind === "json" && CanonicalCodec.isRecord(status.value) && status.value["ok"] === false
         const request = this.#block(block.body.call, "result call")
-        const instruction = request.body.kind === "output" ? new CompletionView(request.body.completion).calls[block.body.at ?? 0] : undefined
+        const instruction = request.body.kind === "output" ? callsOf(request.body.completion)[block.body.at ?? 0] : undefined
         const page = instruction?.tool === "load"
           && status?.kind === "json"
           && CanonicalCodec.isRecord(status.value)
@@ -511,12 +513,24 @@ export class ContextCompiler {
           : page
             ? this.#pagedText(block.body.content, block, addresses)
             : this.#expandedText(block.body.content, block, addresses)
+        // A frame return has three existing graph identities: this result's
+        // envelope, the marker it answers, and the value edge it carries.
+        // State the latter two by role. Leaving the value as an anonymous
+        // bracket inside expanded content made a model pass the envelope to
+        // a downstream judge as though it were the returned report.
+        const spoken = page ? content : this.#zip(content, block.address, addresses)
+        const frameReturn = forkOf(request) !== undefined
+        const returned = frameReturn ? block.body.content.find((part) => part.kind === "block") : undefined
         const blocks: MessageBlock[] = [{
           type: "tool_result",
           tool_use_id: `${addresses.addressOf(block.body.call)}:${block.body.at ?? 0}`,
           // §8: a page is already bounded. Zipping it again can erase its
           // continuation after charging the slice against the same limit.
-          content: page ? content : this.#zip(content, block.address, addresses),
+          content: !frameReturn
+            ? spoken
+            : returned?.kind === "block"
+              ? `frame ${addresses.addressOf(block.body.call)} returned value ${addresses.addressOf(returned.block)}:\n${spoken}`
+              : `frame ${addresses.addressOf(block.body.call)} returned:\n${spoken}`,
           ...(failed ? { is_error: true } : {}),
         }]
         blocks.push(...this.#payloads(block.body.content))
@@ -683,7 +697,7 @@ export class ContextCompiler {
     const content = block.content
     visit(content)
     for (const part of content) if (part.kind === "block") out.push(part.block)
-    if (block.body.kind === "output") for (const call of new CompletionView(block.body.completion).calls) visit(call.args)
+    if (block.body.kind === "output") for (const call of callsOf(block.body.completion)) visit(call.args)
     if (block.body.kind === "result") out.push(block.body.call)
     return Address.unique(out.filter((held): held is Address => held !== undefined))
   }
