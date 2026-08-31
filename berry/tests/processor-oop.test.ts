@@ -968,11 +968,11 @@ test("SET_BASE is restored from its result Block without hidden state", async ()
 
 test("a late tool result advances only head and cannot restore an older base snapshot", () => {
   const { memory, genesis, input } = boot()
-  const detached = memory.append(BlockDraft.output(instruction("probe", {}), input, "model"))
-  const word = memory.append(BlockDraft.input(text("while probe runs"), detached))
+  const request = memory.append(BlockDraft.output(instruction("probe", {}), input, "model"))
+  const word = memory.append(BlockDraft.input(text("while probe runs"), request))
   const move = memory.append(BlockDraft.output(instruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), word, "model", [input]))
   const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
-  const late = memory.append(BlockDraft.result(detached, [{ kind: "json", value: { ok: true } }], { at: 0, lead: moved }))
+  const late = memory.append(BlockDraft.result(request, [{ kind: "json", value: { ok: true } }], { at: 0, lead: moved }))
 
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model: new TableModel(() => halt()), head: late })
 
@@ -989,8 +989,8 @@ test("a child return merges into the caller's current registers instead of its l
     return instruction("call", { system, base: "head", argument: "child" })
   })
   const caller = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-  const detached = await caller.step()
-  const request = detached.requests?.[0]
+  const started = await caller.step()
+  const request = started.requests?.[0]
   assert.ok(request)
   const frame = forkRequest(memory, request)
   const receipt = memory.append(BlockDraft.result(request.output, valueContent(frame), { at: request.at, lead: request.output }))

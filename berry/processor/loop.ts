@@ -35,7 +35,7 @@ export type LoopOptions = Readonly<{
      * `at` is the slot (zero for a frame's one return). */
     land(call: Address, at: number, tip: Address, content: Content): Address
     /** The unanswered external slots of the trailing request at this tip —
-     * the revival read: a line whose slots died with a host re-detaches
+     * the revival read: a line whose slots died with a host restarts
      * them instead of stepping past open work. `resting` is true when no
      * word stands above the open work — nothing new to think about, the
      * landings own the continuation. Empty when the tip IS the request
@@ -171,7 +171,7 @@ export class Loop {
         this.#transition.absorb?.()
         this.#drain()
         // revival at the line's tip: slots a dead host left unanswered are
-        // re-detached instead of stepped past; with no word above the open
+        // serviced again instead of stepped past; with no word above the open
         // work the run rests — the landings own the continuation
         const open = this.#transition.openAt(this.#transition.snapshot())
         const missing = open.requests.filter((request) => !(this.#open.get(request.output.value)?.has(request.at) ?? false))
@@ -197,11 +197,11 @@ export class Loop {
         this.#transition.commit(result.head)
         this.#log?.trace("cycle_committed", this.#state({ step: steps, halted: result.halted, requests: result.requests?.length ?? 0, ...(run === undefined ? {} : { run }) }))
         if (result.requests !== undefined) {
-          this.#detachTop(result.requests, maxSteps, run)
+          this.#startTopSlots(result.requests, maxSteps, run)
           this.#drain() // receipts land here, at the cycle boundary
           const waiting = result.requests.some((held) => this.#open.get(held.output.value)?.has(held.at) ?? false)
           if (waiting) {
-            this.#log?.info("run_detached", this.#state({ steps, slots: result.requests.length, ...(run === undefined ? {} : { run }) }))
+            this.#log?.info("run_yielded", this.#state({ steps, slots: result.requests.length, ...(run === undefined ? {} : { run }) }))
             return { head: this.#transition.snapshot(), halted: false, steps }
           }
           continue // every slot answered at once (a calls-only bundle): the same leg passes over the receipts
@@ -224,7 +224,7 @@ export class Loop {
     }
   }
 
-  #detachTop(requests: readonly ToolRequest[], maxSteps: number, run?: number): void {
+  #startTopSlots(requests: readonly ToolRequest[], maxSteps: number, run?: number): void {
     for (const held of requests) this.#track(held)
     for (const held of requests) this.#slot(held, (content) => this.#landTop(held, content), maxSteps, run)
   }
@@ -265,7 +265,7 @@ export class Loop {
     this.#open.set(request.output.value, held)
   }
 
-  /** One slot's service. A tool detaches and lands by arrival. A call is
+  /** One slot's service. A tool starts concurrently and lands by arrival. A call is
    * an ordinary tool whose answer is the receipt: the frame forks and the
    * slot answers NOW, naming the frame entry — the frame's one identity;
    * the return rides `returns` later. */
@@ -287,7 +287,7 @@ export class Loop {
       land(answer.content)
     } catch (error) {
       // a torn lifetime is suspension — the slot stays open in the record
-      // and the next power-on re-detaches it; any other tear is the port's
+      // and the next power-on restarts it; any other tear is the port's
       // own failure, and the slot answers it: the record never shows an
       // open slot nobody serves
       if (lifetime?.aborted === true) return
@@ -353,7 +353,7 @@ export class Loop {
     try {
       for (const settle of observation.landings.splice(0)) settle()
       const open = this.#transition.openAt(observation.head)
-      if (open.requests.length > 0) this.#detachFrame(observation, open.requests, run)
+      if (open.requests.length > 0) this.#startFrameSlots(observation, open.requests, run)
       while (observation.remaining > 0) {
         for (const settle of observation.landings.splice(0)) settle()
         if (observation.outstanding > 0) return // slots pending: the last landing resumes the drive
@@ -385,7 +385,7 @@ export class Loop {
         // child value.
         for (const settle of observation.landings.splice(0)) settle()
         if (result.requests !== undefined) {
-          this.#detachFrame(observation, result.requests, run)
+          this.#startFrameSlots(observation, result.requests, run)
           continue // receipts may have answered every slot at once; the loop top parks if any remain
         }
         const delivered = this.#transition.returnedAt(observation.head, frame)
@@ -417,7 +417,7 @@ export class Loop {
     }
   }
 
-  #detachFrame(observation: FrameObservation, requests: readonly ToolRequest[], run?: number): void {
+  #startFrameSlots(observation: FrameObservation, requests: readonly ToolRequest[], run?: number): void {
     observation.outstanding = requests.length
     this.#publish()
     for (const request of requests) {

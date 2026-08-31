@@ -147,7 +147,7 @@ export class World {
 
   /** Commit input immediately, then settle exactly the newest requested
    * run. Under the uniform form nothing blocks: a superseded run is one
-   * model pass at most — detached slots live on the lifetime and their
+   * model pass at most — concurrent slots live on the lifetime and their
    * landings continue regardless. */
   send(content: Content, provenance: Provenance = "world"): Address {
     if (provenance === "world") this.#sessions?.heard()
@@ -238,7 +238,7 @@ export class World {
     active?.abort()
     this.#log?.info("interrupt_signalled", { run, active: active !== undefined, head: this.registers.head.value })
     await this.#tail.catch(() => undefined)
-    // an interrupt tears one model pass; detached slots live on the
+    // an interrupt tears one model pass; concurrent slots live on the
     // lifetime and their landings continue — nothing is evicted
     this.#flush(false)
     this.#log?.info("interrupt_drained", { run, head: this.registers.head.value, busy: this.#busy })

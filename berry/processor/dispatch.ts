@@ -42,7 +42,7 @@ export type DispatcherOptions = Readonly<{
 
 /** Dispatch semantics under the uniform form: the instantaneous slots —
  * builtins and faults — land inline in slot order, the external slots
- * detach and land by arrival. It owns no head and performs no model pass. */
+ * start concurrently and land by arrival. It owns no head and performs no model pass. */
 export class Dispatcher {
   readonly #semantics: DispatcherOptions["semantics"]
 

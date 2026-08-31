@@ -67,7 +67,7 @@ test("ChatWire preserves call/result adjacency and reads a completion", () => {
   }), { stop: "halt", content: [{ kind: "text", text: "done" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
 })
 
-test("an open bundle keeps its wire pairs: tool_calls stand and every unlanded slot is answered {pending:true}, so a word between detach and join never re-reads the launch as an unexecuted plan; a result landing after the word arrives as delivered information", () => {
+test("an open bundle keeps its wire pairs: tool_calls stand and every unlanded slot is answered {pending:true}, so a word between launch and landing never re-reads the launch as an unexecuted plan; a result landing after the word arrives as delivered information", () => {
   const wordAddress = Address.parse(`sha256:${"5".repeat(64)}`)
   const lateAddress = Address.parse(`sha256:${"6".repeat(64)}`)
   const opened: Context = {

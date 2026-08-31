@@ -745,7 +745,7 @@ test("an explicit interrupt revokes a queued run before its first cycle", async 
   assert.equal(world.lineage().some((block) => block.body.kind === "output"), false)
 })
 
-test("an interrupt tears nothing but a pass: detached slots keep landing on the lifetime and the join completes without receipts", { timeout: 2_000 }, async () => {
+test("an interrupt tears nothing but a pass: concurrent slots keep landing on the lifetime and the join completes without receipts", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
   let release: (() => void) | undefined
   let entered: (() => void) | undefined
@@ -1037,7 +1037,7 @@ test("a frame's halt over its own forks is a wait: the child returns only after 
   machine.stop()
 })
 
-test("a detached grandchild parks its waiting parent once, then its late return resumes that exact frame without a false watchdog", { timeout: 2_000 }, async () => {
+test("a grandchild running concurrently parks its waiting parent once, then its late return resumes that exact frame without a false watchdog", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
   let releaseInner: ((completion: Completion) => void) | undefined
@@ -1159,7 +1159,7 @@ test("a grandchild return arriving during its parent's model pass lands after th
   machine.stop()
 })
 
-test("a frame's patience wall is cumulative across detached tool landings instead of refreshing on every wake", { timeout: 2_000 }, async () => {
+test("a frame's patience wall is cumulative across concurrent tool landings instead of refreshing on every wake", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
   let starts = 0

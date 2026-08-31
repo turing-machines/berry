@@ -38,7 +38,7 @@ const textOfBlocks = (blocks: readonly MessageBlock[]): string =>
  * result has not landed: the slot is the future and `pending` is its
  * state. The record shows the launch and no landing; re-spelling the call
  * as prose instead taught a model its own launch was an unexecuted plan
- * (measured: a word between detach and join made it reissue the whole
+ * (measured: a word between launch and landing made it reissue the whole
  * bundle). */
 const PENDING_RECEIPT = json.stringify({ pending: true })
 

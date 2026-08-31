@@ -307,7 +307,7 @@ export class Processor {
     return result
   }
 
-  /** The run drives to quiet: a leg ends at each detach under the uniform
+  /** The run drives to quiet: a leg yields when concurrent slot service starts under the uniform
    * form, and the rest between legs holds through mid-join landings —
    * only a completed join (or quiet) continues it, so a bundle costs one
    * waking pass however many slots land. The signal tears the pass or

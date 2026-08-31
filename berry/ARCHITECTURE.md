@@ -559,7 +559,8 @@ closed `call` is the same derived fork operation at every cardinality — an
 ordinary tool whose answer is THE RECEIPT: the slot answers at fork time,
 naming the frame entry's address — the frame's one identity — so a bundle
 of calls completes like any tool bundle and the model speaks over the
-receipts. The child drives detached on the processor lifetime; its RETURN
+receipts. The child drives concurrently under the processor lifetime while
+remaining receipt-reachable; its RETURN
 lands later as its own result answering the frame entry itself, and EVERY
 return wakes the caller — the model supervises each arrival and may
 relaunch a broken child. A frame's own halt over unreturned
@@ -570,7 +571,7 @@ a waiting line is simply wakeable — by a landing, a return, or any word —
 and a word never tears the work. Language instructions in the same bundle
 observe the same pre-turn context. The frame entry retains the parent
 request as a typed edge, so a recorded launch replays without a hidden
-continuation table: revival re-detaches open top-line tool slots and re-adopts
+continuation table: revival restarts service for open top-line tool slots and re-adopts
 every receipt-named frame entry no return answers, retrying that frame from the
 entry. The entry's primary predecessor has the caller's complete derived
 state; its derived `frame` is therefore the caller relation for a nested fork.
@@ -967,7 +968,7 @@ recorded but do not begin a model pass until the operator next addresses the
 machine.
 
 One World run owns one cancellation lease over its passes and its rests;
-detached slot service lives on the processor lifetime, so an explicit
+concurrent slot service lives on the processor lifetime, so an explicit
 interrupt tears the run alone — the slots keep landing, and only machine
 stop (suspension) or a slot's own budget ends them. An
 explicit interrupt revokes that lease and waits for the logical run to drain;

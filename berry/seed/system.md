@@ -54,7 +54,8 @@ The four instructions — each tool schema is its exact grammar:
 
 - Delegated thought. `call { system, base, argument }` forks a child
   context and answers like any tool, at once: the receipt names the
-  child's frame address. The child works detached; its final Block arrives
+  child's frame address. The child works concurrently as a closed,
+  receipt-reachable child; its final Block arrives
   later as newly delivered information from that same frame address, and each
   return wakes you just like a fresh operator message — read it, and when a return is broken or empty,
   relaunch that one call; while others are still out, a brief
