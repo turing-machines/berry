@@ -4,7 +4,7 @@ Apply this discipline when the work runs against an explicit external budget —
 a wall clock, a step or cost limit, a waiting operator. When this Block is
 loaded, apply it to the current work in the current frame. When it is
 selected as the system of a closed call, the call argument is the complete task
-and the final Block returns to the caller. In both forms the visible record
+and the child head returns to the caller. In both forms the visible record
 above is this machine's own established work: continue from it and re-derive
 nothing it already shows. It composes with `computer.md`, which owns
 the device mechanics; this teaching owns the economy of the run.

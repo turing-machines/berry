@@ -4,7 +4,7 @@ Apply this discipline when the work turns on media a model modality reads —
 images, rendered frames, plots, screenshots, video. When this Block is
 loaded, continue the work in the current frame. When it is selected as the
 system of a closed call, the call argument is the complete task and the
-final Block returns to the caller. In both forms the visible record above is
+child head returns to the caller. In both forms the visible record above is
 this machine's own established work: continue from it and re-derive nothing
 it already shows. It composes with `computer.md`, which owns the device
 mechanics, and `terminal-work.md`, which owns the budget.

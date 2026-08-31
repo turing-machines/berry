@@ -3,7 +3,7 @@ import { Lineage } from "./lineage.ts"
 import { callsOf } from "./completion.ts"
 import { Dispatcher, type DispatchDecoded, type InstructionOutcome } from "./dispatch.ts"
 import { ProcessorFault } from "./fault.ts"
-import { forkOf } from "./fork.ts"
+import { forkOf, frameOf } from "./fork.ts"
 import { Loop } from "./loop.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
@@ -11,7 +11,7 @@ import type { HeadPort, LogPort, ToolPort, ToolRequest } from "./port.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
-import { BlockDraft, valueContent } from "../memory/block.ts"
+import { BlockDraft, childHeadOf, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -19,6 +19,7 @@ import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
+import { argumentCandidates, assertArgumentKeys, assertArguments } from "./schema.ts"
 
 export { ProcessorFault } from "./fault.ts"
 export type { ProcessorFaultCode } from "./fault.ts"
@@ -113,6 +114,7 @@ export class Processor {
         haltedAt: (head) => this.#halted(this.#derive(head)),
         framesAt: (tip) => this.#openFrames(tip),
         land: (call, at, tip, content) => this.#landAt(call, at, tip, content),
+        returnAt: (tip, head) => this.#returnAt(tip, head),
         openAt: (tip) => this.#openAt(tip),
         returnedAt: (head, frame) => this.#returnedAt(head, frame),
         snapshot: () => this.#selectedHead(),
@@ -199,18 +201,22 @@ export class Processor {
     return this.#openAt(head).requests.length > 0 || this.#openFrames(head).length > 0
   }
 
-  /** THE LANDING: one result appended on the line whose tip stands. A tool
-   * result answers its request output and a frame return answers its entry;
-   * both are the same BlockDraft.result algebra. */
+  /** THE LANDING: one paired tool result appended on the line whose tip stands. */
   #landAt(call: Address, at: number, tip: Address, content: Content): Address {
     return this.#appendResult(this.#block(call), at, tip, content)
   }
 
-  /** The line's unreturned frames: frame entries a call slot's receipt
-   * names (its block edge) with no return answering them on this line —
-   * no result whose call IS the entry. Walked from the tip to `root`
-   * (a frame's own entry) or the line's start. A value edge that is not
-   * an authenticated frame entry is simply not a fork. */
+  /** THE RETURN: the caller head and child head are sufficient. The frame
+   * and caller relation derive from the child's primary lineage. */
+  #returnAt(tip: Address, head: Address): Address {
+    if (frameOf(this.#memory, this.#graph, head) === undefined) throw new ProcessorFault("invalid_registers", "returned head has no frame")
+    return this.#memory.append(BlockDraft.result(undefined, valueContent(head), { lead: tip }))
+  }
+
+  /** The line's unreturned frames: frame entries named by call receipts for
+   * which no unpaired return carries a child head deriving that frame. Walked
+   * from the tip to `root` (a frame's own entry) or the line's start. A value
+   * edge that is not an authenticated frame entry is simply not a fork. */
   #openFrames(tip: Address, root?: Address): readonly Address[] {
     const receipts: Address[] = []
     const returned = new Set<string>()
@@ -219,13 +225,20 @@ export class Processor {
       const block = this.#memory.get(cursor)
       if (block === undefined) break
       if (block.body.kind === "result") {
-        const request = this.#memory.get(block.body.call)
-        if (request !== undefined && this.#frameCall(request) !== undefined) returned.add(block.body.call.value)
-        else if (request?.body.kind === "output" && callsOf(request.body.completion)[block.body.at ?? 0]?.tool === "call") {
-          for (const part of block.body.content) {
-            if (part.kind !== "block") continue
-            const named = this.#memory.get(part.block)
-            if (named !== undefined && this.#frameCall(named) !== undefined) receipts.push(part.block)
+        if (block.body.call === undefined) {
+          const head = childHeadOf(block.body)
+          if (head !== undefined) {
+            const frame = frameOf(this.#memory, this.#graph, head)
+            if (frame !== undefined) returned.add(frame.value)
+          }
+        } else {
+          const request = this.#memory.get(block.body.call)
+          if (request?.body.kind === "output" && callsOf(request.body.completion)[block.body.at ?? 0]?.tool === "call") {
+            for (const part of block.body.content) {
+              if (part.kind !== "block") continue
+              const named = this.#memory.get(part.block)
+              if (named !== undefined && this.#frameCall(named) !== undefined) receipts.push(part.block)
+            }
           }
         }
       }
@@ -261,7 +274,7 @@ export class Processor {
     const answered = new Set<number>()
     for (let held = at + 1; held < blocks.length; held += 1) {
       const block = blocks[held] as Block
-      if (block.body.kind === "result" && block.body.call.equals(request.address)) answered.add(block.body.at ?? 0)
+      if (block.body.kind === "result" && block.body.call?.equals(request.address) === true) answered.add(block.body.at ?? 0)
     }
     let decoded: DispatchDecoded
     try {
@@ -377,9 +390,9 @@ export class Processor {
     return this.#priorRegisters(entry).frame
   }
 
-  /** A child returns its final Block directly. A halt over open children is
-   * a wait; every other terminal is a value. Loop alone appends the one
-   * result that delivers it to the caller. */
+  /** A child returns its head directly. A halt over open children is a wait;
+   * every other terminal is a head. Loop alone appends the one result that
+   * delivers it to the caller. */
   #returnedAt(headAddress: Address, frame: Address): Address | undefined {
     const registers = this.#derive(headAddress)
     if (registers.frame?.equals(frame) !== true) return undefined
@@ -415,7 +428,7 @@ export class Processor {
     }
     if (options.signal?.aborted === true || options.isCurrent?.() === false) throw new DOMException("cycle superseded", "AbortError")
     const addresses = Resolver.from(context.addresses)
-    const recorded = this.#recordedCompletion(completion, addresses, cycle)
+    const recorded = this.#recordedCompletion(completion, addresses, cycle, context.tools)
     const calls = callsOf(recorded)
     if (recorded.stop !== "halt" && calls.length > 0) {
       throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
@@ -484,14 +497,14 @@ export class Processor {
     if (completion.call !== undefined && completion.calls !== undefined) throw new ProcessorFault("parse_failure", "completion has two call notations")
     if (completion.stop !== "halt") throw new ProcessorFault("parse_failure", `model stop ${completion.stop} is not an instruction boundary`)
     const calls = callsOf(completion)
-    const permitted = new Set(context.tools.map((tool) => tool.name))
+    const definitions = new Map(context.tools.map((tool) => [tool.name, tool] as const))
     const addresses = Resolver.from(context.addresses)
     const faults = new Map<number, ProcessorFault>()
     for (const [at, call] of calls.entries()) {
       try {
-        if (!permitted.has(call.tool)) throw new ProcessorFault("unknown_tool", `tool ${call.tool} is not in the instruction set`)
-        if (!CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("parse_failure", `${call.tool} arguments must be an object`)
-        this.#validateCall(call, addresses)
+        const definition = definitions.get(call.tool)
+        if (definition === undefined) throw new ProcessorFault("unknown_tool", `tool ${call.tool} is not in the instruction set`)
+        this.#validateCall(call, addresses, definition)
       } catch (error) {
         faults.set(at, this.#fault(error))
       }
@@ -499,7 +512,12 @@ export class Processor {
     return { calls, addresses, faults }
   }
 
-  #validateCall(call: Call, addresses: Resolver): void {
+  #validateCall(call: Call, addresses: Resolver, definition: Context["tools"][number]): void {
+    try {
+      assertArgumentKeys(definition, call.args)
+    } catch (error) {
+      throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : `${call.tool} arguments do not match their schema`, { cause: error })
+    }
     const args = call.args as { readonly [key: string]: Json }
     if (call.tool !== "store") {
       try {
@@ -509,34 +527,27 @@ export class Processor {
         throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "an argument names an invisible address", { cause: error })
       }
     }
-    const keys = Object.keys(args)
-    const exact = (allowed: readonly string[]): void => {
-      // the refusal names the foreign key and the whole lawful set — a
-      // bare "unknown argument" once taught a live model nothing and it
-      // fell back to shell detours instead of correcting the operand
-      const foreign = keys.find((key) => !allowed.includes(key))
-      if (foreign !== undefined) throw new ProcessorFault("parse_failure", `${call.tool} does not take "${foreign}" — its arguments are exactly ${allowed.join(", ")}`)
-    }
     switch (call.tool) {
       case "load":
-        exact(["from", "to", "offset", "limit"])
         this.#readSelections(args, addresses)
         break
       case "store":
-        exact(["blocks"])
         this.#storedBlocks(args["blocks"], addresses)
         break
       case "set_base":
-        exact(["address"])
         this.#operand(addresses, args["address"])
         break
       case "call":
-        exact(["system", "base", "argument"])
         this.#operand(addresses, args["system"])
         if (args["base"] !== "head" && args["base"] !== "base") this.#operand(addresses, args["base"])
         break
       default:
-        break // an outside tool owns its request schema at the I/O boundary
+        break // the schema owns shape; the outside Tool owns domain semantics
+    }
+    try {
+      assertArguments(definition, call.args)
+    } catch (error) {
+      throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : `${call.tool} arguments do not match their schema`, { cause: error })
     }
   }
 
@@ -636,6 +647,7 @@ export class Processor {
 
   #registersOfResult(result: Block, prior: Registers): Registers {
     if (result.body.kind !== "result") throw new ProcessorFault("invalid_registers", "Block is not a result")
+    if (result.body.call === undefined) return { ...prior, head: result.address }
     const callBlock = this.#block(result.body.call)
     if (callBlock.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result does not answer an output")
     const calls = callsOf(callBlock.body.completion)
@@ -758,10 +770,11 @@ export class Processor {
     }
   }
 
-  #recordedCompletion(completion: Completion, resolver: Resolver, registers: Registers): Completion {
-    const relocate = (call: Call): Call => {
-      if (!CanonicalCodec.isRecord(call.args)) return call
-      const args: Record<string, Json> = { ...call.args }
+  #recordedCompletion(completion: Completion, resolver: Resolver, registers: Registers, tools: Context["tools"]): Completion {
+    const definitions = new Map(tools.map((tool) => [tool.name, tool] as const))
+    const relocate = (call: Call, source: Json): Call => {
+      if (!CanonicalCodec.isRecord(source)) return { tool: call.tool, args: source }
+      const args: Record<string, Json> = { ...source }
       const resolve = (value: string): Address | undefined => {
         if (value === "head") return registers.head
         if (value === "base") return registers.base
@@ -833,11 +846,26 @@ export class Processor {
       }
       return { tool: call.tool, args }
     }
+    const canonical = (call: Call): Call => {
+      const definition = definitions.get(call.tool)
+      if (definition === undefined) return relocate(call, call.args)
+      const candidates = argumentCandidates(definition, call.args).map((candidate) => relocate(call, candidate))
+      for (const candidate of candidates) {
+        try {
+          this.#validateCall(candidate, resolver, definition)
+          return candidate
+        } catch {
+          // The exact reading always wins when lawful. Later candidates are
+          // schema-derived recoveries for a degraded packed argument.
+        }
+      }
+      return candidates[0] ?? relocate(call, call.args)
+    }
     return {
       stop: completion.stop,
       content: completion.content,
-      ...(completion.call === undefined ? {} : { call: relocate(completion.call) }),
-      ...(completion.calls === undefined ? {} : { calls: completion.calls.map(relocate) }),
+      ...(completion.call === undefined ? {} : { call: canonical(completion.call) }),
+      ...(completion.calls === undefined ? {} : { calls: completion.calls.map(canonical) }),
       // the provider's reasoning record rides the completion untouched; it is
       // not words, so #completionJson never counts it against the output window
       ...(completion.reasoning === undefined ? {} : { reasoning: completion.reasoning }),
@@ -1015,7 +1043,7 @@ export class Processor {
       seen.add(current.value)
       const result = this.#memory.get(current)
       if (result?.body.kind !== "result") return current
-      const request = this.#memory.get(result.body.call)
+      const request = result.body.call === undefined ? undefined : this.#memory.get(result.body.call)
       if (request?.body.kind !== "output") return current
       const call = callsOf(request.body.completion)[result.body.at ?? 0]
       if (call?.tool !== "load" || !CanonicalCodec.isRecord(call.args)) return current

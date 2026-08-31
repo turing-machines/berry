@@ -5,9 +5,9 @@ import { ProcessorFault } from "./fault.ts"
 import type { RunResult, StepResult } from "./processor.ts"
 import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
 
-/** One live frame and the tip currently selected for its line. No
+/** One live frame and the head currently selected for its line. No
  * future/callback/caller copy is identity: every relation is read from the
- * frame entry the receipt names and the eventual return answers. */
+ * frame entry the receipt names and the child head carried by the return. */
 type FrameObservation = {
   frame: Address
   head: Address
@@ -30,10 +30,11 @@ export type LoopOptions = Readonly<{
     exhaustAt(head: Address, maxSteps: number): Address
     fork(request: ToolRequest): Address
     haltedAt(head: Address): boolean
-    /** Append one result on the line whose tip stands. `call` is the
-     * request output for a tool slot and the frame entry for a return;
-     * `at` is the slot (zero for a frame's one return). */
+    /** Append one ordinary tool result on the line whose tip stands. */
     land(call: Address, at: number, tip: Address, content: Content): Address
+    /** Append one return carrying only the caller tip and returned child
+     * head. The frame is derived from the child head's primary lineage. */
+    returnAt(tip: Address, head: Address): Address
     /** The unanswered external slots of the trailing request at this tip —
      * the revival read: a line whose slots died with a host restarts
      * them instead of stepping past open work. `resting` is true when no
@@ -42,7 +43,8 @@ export type LoopOptions = Readonly<{
      * (the step road re-dispatches it whole). */
     openAt(tip: Address): Readonly<{ requests: readonly ToolRequest[]; resting: boolean }>
     /** The line's unreturned frames at this tip — frame entries a receipt
-     * names whose return no result answers. The boot revival read. */
+     * names for which no return carries a deriving child head. The boot
+     * revival read. */
     framesAt(tip: Address): readonly Address[]
     returnedAt(head: Address, frame: Address): Address | undefined
     snapshot(): Address
@@ -61,7 +63,7 @@ export type LoopOptions = Readonly<{
  * naming the forked frame (the frame entry's address, the one identity),
  * so a bundle of calls completes like any tool bundle and the model
  * speaks over the receipts. The frame's RETURN is a later block on the
- * caller's line answering that same address — and EVERY return wakes the
+ * caller's line carrying the child head — and EVERY return wakes the
  * caller: the model supervises each arrival and may relaunch a broken
  * child. Tool slots still land by arrival and only their bundle's last
  * landing wakes. Nothing blocks and nothing suspends: a waiting line is
@@ -229,16 +231,16 @@ export class Loop {
     for (const held of requests) this.#slot(held, (content) => this.#landTop(held, content), maxSteps, run)
   }
 
-  /** One return operation. The frame entry identifies the source; caller
+  /** One return operation. The child head derives the source frame; caller
    * absence means the top line, otherwise the result lands on that frame's
    * line. There is no future id and no second completion channel. */
-  #return(frame: Address, value: Address): void {
+  #return(frame: Address, childHead: Address): void {
     const caller = this.#transition.callerAt(frame)
     if (caller === undefined) {
       const settle = (): void => {
-        const head = this.#transition.land(frame, 0, this.#transition.snapshot(), valueContent(value))
+        const head = this.#transition.returnAt(this.#transition.snapshot(), childHead)
         this.#transition.commit(head)
-        this.#log?.info("return_landed", { frame: frame.value, value: value.value })
+        this.#log?.info("return_landed", { frame: frame.value, head: childHead.value })
         if (!this.#running) {
           this.#continue()
           this.#wake?.()
@@ -252,8 +254,8 @@ export class Loop {
     const parent = this.#frames.get(caller.value)
     if (parent === undefined) return
     parent.landings.push(() => {
-      parent.head = this.#transition.land(frame, 0, parent.head, valueContent(value))
-      this.#log?.info("return_landed", { frame: frame.value, value: value.value })
+      parent.head = this.#transition.returnAt(parent.head, childHead)
+      this.#log?.info("return_landed", { frame: frame.value, head: childHead.value })
       this.#publish()
     })
     if (!parent.driving) void this.#drive(parent)
@@ -435,11 +437,11 @@ export class Loop {
     if (observation.outstanding <= 0 && !observation.driving) void this.#drive(observation)
   }
 
-  #finish(observation: FrameObservation, value: Address, run?: number): void {
+  #finish(observation: FrameObservation, childHead: Address, run?: number): void {
     if (this.#frames.get(observation.frame.value) !== observation) return
     this.#frames.delete(observation.frame.value)
-    this.#log?.info("frame_completed", { frame: observation.frame.value, value: value.value, ...(run === undefined ? {} : { run }) })
-    this.#return(observation.frame, value)
+    this.#log?.info("frame_completed", { frame: observation.frame.value, head: childHead.value, ...(run === undefined ? {} : { run }) })
+    this.#return(observation.frame, childHead)
     this.#publish()
   }
 

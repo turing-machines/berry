@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { Address } from "../memory/address.ts"
 import { Blob } from "../memory/blob.ts"
-import { BlockCodec, BlockDraft } from "../memory/block.ts"
+import { BlockCodec, BlockDraft, childHeadOf, valueContent } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { VolatileStorage, volatileMemory } from "../adapters/volatile-storage.ts"
@@ -197,4 +197,19 @@ test("BlockCodec rejects a non-canonical envelope even under a supplied name", (
   const address = Address.derive("block", noncanonical)
 
   assert.throws(() => codec.decode(address, noncanonical))
+})
+
+test("an unpaired result is exactly one child-head return with no copied identity", () => {
+  const memory = volatileMemory()
+  const parentHead = memory.append(BlockDraft.data(words("parent"), "world"))
+  const childHead = memory.append(BlockDraft.data(words("child"), "model"))
+  const returned = memory.append(BlockDraft.result(undefined, valueContent(childHead), { lead: parentHead }))
+  const block = memory.get(returned)
+
+  assert.ok(block?.body.kind === "result")
+  assert.equal(block.body.call, undefined)
+  assert.equal(block.body.at, undefined)
+  assert.equal(childHeadOf(block.body)?.equals(childHead), true)
+  assert.deepEqual(block.parents, [parentHead, childHead])
+  assert.throws(() => BlockDraft.result(undefined, words("not a child head"), { lead: parentHead }))
 })

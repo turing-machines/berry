@@ -4,7 +4,7 @@ Apply this discipline to a research brief wider than one frame's finite
 acquisition — several independent questions, or one question whose angles
 need separate evidence. When this Block is loaded, run the fan-out from the
 current frame. When it is selected as the system of a closed call, the call
-argument is the complete brief and the final Block returns to the caller. In
+argument is the complete brief and the child head returns to the caller. In
 both forms the visible record above is this machine's own established work:
 continue from it and re-derive nothing it already shows. This teaching owns
 decomposition and synthesis; `research.md` owns each child's acquisition
@@ -24,11 +24,15 @@ than stretch one frame. Angle brackets mark prose to substitute.
    call { "system": "research.md", "base": "head", "argument": "<subquestion two, likewise complete>." }
    ```
 
-   The reports return as typed values in call-slot order. Fan out once: at
+   The reports return as child-head handles in physical completion order,
+   paired by frame identity rather than adjacency or call-slot order. On each
+   arrival, explicitly `load` that head only when its report is needed. Never
+   `store` a returned report: its child head already stands. Fan out once: at
    most one repair fan may follow, re-asking only a child whose report came
    back blocked or empty, with a specifically narrowed argument; never rerun
    the whole fan and never widen the brief.
-3. Synthesize from the returned reports alone. Cross-check claims where the
+3. After every required child head has arrived, load the returned reports and
+   synthesize from them alone. Cross-check claims where the
    reports overlap; where they disagree, say so out loud. A gap a child
    named stays named — never fill it with recollection.
 4. Return the complete synthesis as this work's final words, naming inline

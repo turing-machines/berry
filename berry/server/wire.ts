@@ -33,8 +33,9 @@ export type WireBody =
   | Readonly<{ kind: "input"; content: WireContent }>
   | Readonly<{ kind: "data"; content: WireContent }>
   | Readonly<{ kind: "output"; completion: WireCompletion }>
-  /** `at` names the answered slot of a bundle (absent = 0). */
-  | Readonly<{ kind: "result"; call: string; content: WireContent; at?: number }>
+  /** A paired tool result names `call` and optional bundle slot `at`.
+   * A frame return omits both: its one carried child head derives the frame. */
+  | Readonly<{ kind: "result"; content: WireContent; call?: string; at?: number }>
   /** a payload's descriptor: the chunk tree of its Blobs (the bytes ride GET /blob) */
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Readonly<{ leaf: string; size: number }>[] }>
 

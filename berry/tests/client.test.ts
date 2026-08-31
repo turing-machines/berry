@@ -207,12 +207,12 @@ const pageOf = (
 const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
-test("the receipt keeps the chip spinning and the RETURN closes it: a call's receipt names the frame entry and stays pending; the return answers that entry and lands in the chronology as the sole carrier of the returned value", () => {
+test("the receipt keeps the chip spinning and the RETURN closes it: a call's receipt names the frame entry and stays pending; the returned child head derives that frame and lands in chronology", () => {
   const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "launching" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
   const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
   const childEnd = { id: "c2", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child done" }] } } }
-  const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
+  const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
 
   const running = pageOf([top, entry, receipt, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const launched = buildFeed(running).find((item) => item.kind === "card" && item.id === "call1#0")
@@ -298,7 +298,7 @@ test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and i
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }] } }
   const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }] } }
   const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "done" }] } } }
-  const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
+  const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
   const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "the routine returned" }] } } }
   // while the child runs: the stack says the child is current, the page is busy
   const running = pageOf([top, entry, receipt, childOut, childResult, aside, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
@@ -338,13 +338,13 @@ test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and i
   assert.equal((folded[1] as { busy?: boolean }).busy, undefined)
 })
 
-test("a collapsed caller keeps the final child Block behind its handle and shows only the chronological return", () => {
-  const shot = `sha256:${"d".repeat(64)}`
+test("a collapsed caller resolves the child head's recorded file link at the chronological return without exposing the child output", () => {
+  const report = `sha256:${"d".repeat(64)}`
   const descriptor: WireBlock = {
-    id: shot,
+    id: report,
     parents: [],
     provenance: "process",
-    body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] },
+    body: { kind: "bytes", mediaType: "text/markdown", size: 72_000, chunks: [] },
   }
   const call: WireBlock = {
     id: "shot-call",
@@ -352,7 +352,7 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
     provenance: "model",
     body: {
       kind: "output",
-      completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", argument: "take a screenshot" } } },
+      completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", argument: "write the report" } } },
     },
   }
   // the faithful shape: the processor's frame entry is the child's frame
@@ -362,16 +362,26 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
     provenance: "processor",
     body: {
       kind: "output",
-      completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "shot-call", at: 0 } } }], call: { tool: "call", args: { system: DECL, base: "head", argument: "take a screenshot" } } },
+      completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "shot-call", at: 0 } } }], call: { tool: "call", args: { system: DECL, base: "head", argument: "write the report" } } },
+    },
+  }
+  const written: WireBlock = {
+    id: "report-written",
+    parents: ["shot-frame", report],
+    provenance: "processor",
+    body: {
+      kind: "result",
+      call: "write-file",
+      content: [{ kind: "json", value: { ok: true, bindings: ["ai-agents-market-2026-final.md"] } }, { kind: "block", block: report }],
     },
   }
   const final: WireBlock = {
     id: "shot-final",
-    parents: ["shot-frame", shot],
+    parents: ["report-written", report],
     provenance: "model",
     body: {
       kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: `Screenshot: ![Screenshot](${shot})` }] },
+      completion: { stop: "halt", content: [{ kind: "text", text: "Готово: [ai-agents-market-2026-final.md](ai-agents-market-2026-final.md)" }] },
     },
   }
   const receipt: WireBlock = {
@@ -390,24 +400,24 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
     provenance: "processor",
     body: {
       kind: "result",
-      call: "shot-frame",
       content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: "shot-final" }],
     },
   }
-  const page = pageOf([call, shotFrame, receipt, final, returned], [], [{ state: "current" }, { frame: "shot-frame", system: DECL, state: "returned" }], false, [descriptor])
+  const page = pageOf([call, shotFrame, receipt, written, final, returned], [], [{ state: "current" }, { frame: "shot-frame", system: DECL, state: "returned" }], false, [descriptor])
 
   const feed = buildFeed(page)
   const folded = collapsedFeed(feed, "base", page.frames, page.busy)
 
-  assert.deepEqual(folded.map((item) => item.kind), ["chip", "card"])
+  assert.deepEqual(folded.map((item) => item.kind), ["chip", "card", "attachments"])
   assert.ok(folded[1]?.kind === "card" && folded[1].id === "shot-return" && folded[1].body.endsWith("#shot-final"))
+  assert.deepEqual(folded[2], { kind: "attachments", id: "shot-return-attachments", context: "base", refs: [{ block: report, name: "ai-agents-market-2026-final.md" }] })
   assert.equal(folded.some((item) => item.kind === "bubble" && item.id === "shot-call#0-returned"), false)
   const child = collapsedFeed(feed, "shot-call#0", page.frames, page.busy)
   const finalBubble = child.find((item) => item.kind === "bubble" && item.id === "shot-final")
   assert.ok(finalBubble?.kind === "bubble")
   assert.deepEqual(finalBubble.segments, [
-    { kind: "text", text: "Screenshot: " },
-    { kind: "media", block: shot, name: "Screenshot" },
+    { kind: "text", text: "Готово: " },
+    { kind: "media", block: report, name: "ai-agents-market-2026-final.md" },
   ])
 })
 
@@ -591,8 +601,8 @@ test("declared result attachments render immediately, coalesce across call cards
   assert.equal(buildFeed(pageOf([trace[0] as WireBlock, undeclared], [], [{ state: "current" }], false, [descriptor(first)])).some((item) => item.kind === "attachments"), false)
 })
 
-test("explicit Markdown placement owns a declared result value without duplicating its default gallery", () => {
-  const shot = `sha256:${"3".repeat(64)}`
+test("a standard Markdown file link resolves through its recorded result binding and owns the default gallery", () => {
+  const report = `sha256:${"3".repeat(64)}`
   const call: WireBlock = {
     id: "read-call",
     parents: [],
@@ -601,29 +611,45 @@ test("explicit Markdown placement owns a declared result value without duplicati
   }
   const result: WireBlock = {
     id: "read-result",
-    parents: ["read-call", shot],
+    parents: ["read-call", report],
     provenance: "processor",
     body: {
       kind: "result",
       call: "read-call",
-      content: [{ kind: "json", value: { ok: true, bindings: ["youtube.png"] } }, { kind: "block", block: shot }],
+      content: [{ kind: "json", value: { ok: true, bindings: ["report.md"] } }, { kind: "block", block: report }],
     },
   }
   const answer: WireBlock = {
     id: "read-answer",
-    parents: ["read-result", shot],
+    parents: ["read-result", report],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "Screenshot: ![YouTube](youtube.png)" }] } },
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "Report: [AI agents](report.md)" }] } },
   }
-  const descriptor: WireBlock = { id: shot, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] } }
+  const descriptor: WireBlock = { id: report, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "text/markdown", size: 72_000, chunks: [] } }
   const page = pageOf([call, result, answer], [], [{ state: "current" }], false, [descriptor])
-  const named = { ...page, state: { ...page.state, bindings: { "youtube.png": shot, "./youtube.png": shot } } }
-  const feed = buildFeed(named)
+  const feed = buildFeed(page)
   const bubble = feed.find((item) => item.kind === "bubble" && item.id === "read-answer")
 
   assert.equal(feed.some((item) => item.kind === "attachments"), false)
   assert.ok(bubble?.kind === "bubble")
-  assert.deepEqual(bubble.segments, [{ kind: "text", text: "Screenshot: " }, { kind: "media", block: shot, name: "YouTube" }])
+  assert.deepEqual(bubble.segments, [{ kind: "text", text: "Report: " }, { kind: "media", block: report, name: "AI agents" }])
+})
+
+test("Markdown image syntax cannot disguise a non-image payload as inline media", () => {
+  const report = `sha256:${"4".repeat(64)}`
+  const output: WireBlock = {
+    id: "report-answer",
+    parents: [report],
+    provenance: "model",
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "![Report](report.md)" }] } },
+  }
+  const descriptor: WireBlock = { id: report, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "text/markdown", size: 10, chunks: [] } }
+  const page = pageOf([output], [], [{ state: "current" }], false, [descriptor])
+  const named = { ...page, state: { ...page.state, bindings: { "report.md": report } } }
+
+  const [item] = buildFeed(named)
+  assert.ok(item?.kind === "bubble")
+  assert.deepEqual(item.segments, [{ kind: "text", text: "![Report](report.md)" }])
 })
 
 test("a recorded filename renders only through its exact typed payload edge", () => {

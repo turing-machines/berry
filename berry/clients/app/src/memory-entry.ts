@@ -64,7 +64,7 @@ export class MemorySelection {
         content(block.body.completion.content)
         break
       case "result":
-        add("call", block.body.call)
+        if (block.body.call !== undefined) add("call", block.body.call)
         content(block.body.content)
         break
       case "bytes":

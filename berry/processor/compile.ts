@@ -1,9 +1,10 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
 import { callsOf } from "./completion.ts"
-import { forkOf } from "./fork.ts"
+import { frameOf } from "./fork.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
+import { childHeadOf } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
@@ -131,7 +132,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of inert data blocks and return its roots. Store what must outlive the visible window the moment it is confirmed — a decoded format, a measured fact, a work index — because an appended record survives every later move while unrecorded reasoning does not. blocks is one ordered non-empty vector of drafts. A draft's content is either one Part or an ordered Part vector; one Part is recorded as a singleton vector before commit, so Memory has one Content spelling. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
+    description: "Append one finite DAG of NEW inert data blocks and return its roots. Store what does not yet stand when it is confirmed — a decoded format, a measured fact, a work index — because an appended record survives every later move while unrecorded reasoning does not. Every input, model output, tool result, data block, and returned child head already is a durable value: use its address and never store its content again. In particular, saving a previous answer is one write_file call with that output's leading # address as from; store is not an intermediate step. blocks is one ordered non-empty vector of drafts. A draft's content is either one Part or an ordered Part vector; one Part is recorded as a singleton vector before commit, so Memory has one Content spelling. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
     parameters: {
       type: "object",
       properties: {
@@ -157,7 +158,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "call",
-    description: "Enter one visible block as the system of a closed child context. The slot answers at once with a receipt naming the forked frame's address; the child works concurrently while remaining receipt-reachable, and its return arrives later as newly delivered information from that frame, each return waking you as it arrives — a design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each return against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration returns as one value. The child's final Block is the returned value: speak the complete deliverable itself as that final Block, or store it whole and end with one brief handoff naming its stored address — exactly one copy ever exists, and a value the record already holds is never re-typed into words or into a text argument.",
+    description: "Enter one visible block as the system of a closed child context. The slot answers at once with a receipt naming the forked frame's address; the child works concurrently while remaining receipt-reachable, and its return arrives later as newly delivered information from that frame, each return waking you as it arrives. A return is the handle `frame F returned head H`; it never expands H implicitly. Use load on H only when this turn needs its content, and never store H again because it already stands. A design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each return against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration remains behind one returned child head. The child authors the complete deliverable at its head, or stores it whole and ends with one brief handoff naming its stored address — exactly one copy ever exists, and a value the record already holds is never re-typed into words or into a text argument.",
     parameters: {
       type: "object",
       properties: {
@@ -502,35 +503,35 @@ export class ContextCompiler {
       case "result": {
         const status = block.body.content.find((part) => part.kind === "json")
         const failed = status?.kind === "json" && CanonicalCodec.isRecord(status.value) && status.value["ok"] === false
-        const request = this.#block(block.body.call, "result call")
-        const instruction = request.body.kind === "output" ? callsOf(request.body.completion)[block.body.at ?? 0] : undefined
+        const returned = childHeadOf(block.body)
+        if (block.body.call === undefined && returned === undefined) throw new CompileFault("invalid_registers", "a return must carry exactly one child head")
+        const frame = returned === undefined ? undefined : frameOf(this.#memory, this.#graph, returned)
+        const request = block.body.call === undefined ? undefined : this.#block(block.body.call, "result call")
+        const instruction = request?.body.kind === "output" ? callsOf(request.body.completion)[block.body.at ?? 0] : undefined
         const page = instruction?.tool === "load"
           && status?.kind === "json"
           && CanonicalCodec.isRecord(status.value)
           && Number.isSafeInteger(status.value["offset"])
-        const content = instruction?.tool === "store"
-          ? this.#storedText(block.body.content, block, addresses)
-          : page
-            ? this.#pagedText(block.body.content, block, addresses)
-            : this.#expandedText(block.body.content, block, addresses)
-        // A frame return has three existing graph identities: this result's
-        // envelope, the frame entry it answers, and the value edge it carries.
-        // State the latter two by role. Leaving the value as an anonymous
-        // bracket inside expanded content made a model pass the envelope to
-        // a downstream judge as though it were the returned report.
-        const spoken = page ? content : this.#zip(content, block.address, addresses)
-        const frameReturn = forkOf(request) !== undefined
-        const returned = frameReturn ? block.body.content.find((part) => part.kind === "block") : undefined
+        // A return carries the child head only. Its frame derives from that
+        // head's primary lineage, and delivery is not an implicit LOAD.
+        // Expanding the child head here once pulled entire side branches into
+        // the caller window and prompted models to STORE redundant copies.
+        const content = frame !== undefined && returned !== undefined
+          ? `frame ${addresses.addressOf(frame)} returned head ${addresses.addressOf(returned)}`
+          : instruction?.tool === "store"
+            ? this.#storedText(block.body.content, block, addresses)
+            : page
+              ? this.#pagedText(block.body.content, block, addresses)
+              : this.#expandedText(block.body.content, block, addresses)
+        const spoken = frame !== undefined || page ? content : this.#zip(content, block.address, addresses)
+        const call = frame ?? block.body.call
+        if (call === undefined) throw new CompileFault("invalid_registers", "return head has no frame")
         const blocks: MessageBlock[] = [{
           type: "tool_result",
-          tool_use_id: `${addresses.addressOf(block.body.call)}:${block.body.at ?? 0}`,
+          tool_use_id: `${addresses.addressOf(call)}:${block.body.at ?? 0}`,
           // §8: a page is already bounded. Zipping it again can erase its
           // continuation after charging the slice against the same limit.
-          content: !frameReturn
-            ? spoken
-            : returned?.kind === "block"
-              ? `frame ${addresses.addressOf(block.body.call)} returned value ${addresses.addressOf(returned.block)}:\n${spoken}`
-              : `frame ${addresses.addressOf(block.body.call)} returned:\n${spoken}`,
+          content: spoken,
           ...(failed ? { is_error: true } : {}),
         }]
         blocks.push(...this.#payloads(block.body.content))
@@ -698,19 +699,25 @@ export class ContextCompiler {
     visit(content)
     for (const part of content) if (part.kind === "block") out.push(part.block)
     if (block.body.kind === "output") for (const call of callsOf(block.body.completion)) visit(call.args)
-    if (block.body.kind === "result") out.push(block.body.call)
+    if (block.body.kind === "result" && block.body.call !== undefined) out.push(block.body.call)
     return Address.unique(out.filter((held): held is Address => held !== undefined))
   }
 
   #messageReferences(block: Block): readonly Address[] {
-    const expanded = block.body.kind !== "result"
+    const returnedFrame = block.body.kind === "result" && block.body.call === undefined
+      ? (() => {
+          const head = childHeadOf(block.body)
+          return head === undefined ? undefined : frameOf(this.#memory, this.#graph, head)
+        })()
+      : undefined
+    const expanded = block.body.kind !== "result" || block.body.call === undefined
       ? []
       : block.body.content.flatMap((part) => {
         if (part.kind !== "block") return []
         const held = this.#memory.get(part.block)
         return held === undefined ? [] : this.#recordedReferences(held)
       })
-    return Address.unique([...this.#recordedReferences(block), ...expanded])
+    return Address.unique([...this.#recordedReferences(block), ...(returnedFrame === undefined ? [] : [returnedFrame]), ...expanded])
   }
 
   #relocate(value: Json, parents: readonly Address[], addresses: Resolver): Json {

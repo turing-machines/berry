@@ -15,7 +15,7 @@ import type { Json } from "../memory/codec.ts"
 import { Tree } from "../memory/tree.ts"
 import type { Context, MessageBlock } from "../processor/compile.ts"
 import { callsOf } from "../processor/completion.ts"
-import { forkOf } from "../processor/fork.ts"
+import { forkOf, frameOf } from "../processor/fork.ts"
 import type { Model } from "../model/model.ts"
 import { ProcessorFault } from "../processor/processor.ts"
 import { World } from "../world/port.ts"
@@ -37,6 +37,18 @@ const storeText = (value: string): Json => ({ blocks: [{ content: [{ kind: "text
 const storeBlock = (value: string): Json => ({ blocks: [{ content: [{ kind: "block", block: value }] }] })
 const blocksAt = (memory: ReturnType<typeof volatileMemory>, roots: readonly Address[]): readonly Block[] =>
   new Graph(memory).closure(roots).entries.filter((entry): entry is Block => entry instanceof Block)
+const childHeadOf = (block: Block): Address | undefined => {
+  if (block.body.kind !== "result" || block.body.call !== undefined) return undefined
+  const heads = block.body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+  return heads.length === 1 ? heads[0] : undefined
+}
+const returnFor = (memory: ReturnType<typeof volatileMemory>, blocks: readonly Block[], frame: Address): Block | undefined => {
+  const graph = new Graph(memory)
+  return blocks.find((block) => {
+    const head = childHeadOf(block)
+    return head !== undefined && frameOf(memory, graph, head)?.equals(frame) === true
+  })
+}
 
 class ParallelProbe implements Tool {
   readonly definition: ToolDefinition
@@ -496,17 +508,16 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
   const request = closure.find((block) => block.body.kind === "output" && block.body.completion.calls?.length === 3)
   assert.ok(request?.body.kind === "output")
   // the receipts: one per slot, in slot order, each naming its frame
-  const receipts = closure.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  const receipts = closure.filter((block) => block.body.kind === "result" && block.body.call?.equals(request.address) === true)
   assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
   const frames = receipts.flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [part.block] : []))
   assert.equal(frames.length, 3)
-  // the returns: each answers its frame entry and carries the child's value —
-  // slot identity travels through the frame's name, whatever the arrival order
+  // Every return carries only the child head. Slot identity derives from the
+  // frame on that head's primary lineage, whatever the arrival order.
   assert.deepEqual(frames.map((frame) => {
-    const landed = closure.find((block) => block.body.kind === "result" && block.body.call.equals(frame))
-    const part = landed?.content.find((held) => held.kind === "block")
-    const value = part?.kind === "block" ? memory.get(part.block) : undefined
-    return value?.content.find((held) => held.kind === "text")?.text
+    const landed = returnFor(memory, closure, frame)
+    const head = landed === undefined ? undefined : childHeadOf(landed)
+    return head === undefined ? undefined : memory.get(head)?.content.find((held) => held.kind === "text")?.text
   }), ["one answer", "two answer", "three answer"])
 })
 
@@ -837,12 +848,11 @@ test("children live on the lifetime: an interrupt leaves them driving, and only 
   machine.stop() // the lifetime tears the drives; durable frame entries remain retryable
   model.release()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  // A torn drive is not completion: receipts name frames no result answers.
+  // A torn drive is not completion: receipts name frames no child head returns.
   const blocks = blocksAt(memory, roots)
   const entries = blocks.filter((block) => forkOf(block) !== undefined)
-  const answered = new Set(blocks.flatMap((block) => block.body.kind === "result" ? [block.body.call.value] : []))
   assert.ok(entries.length >= 2) // the descent forked at least twice
-  assert.ok(entries.every((entry) => !answered.has(entry.address.value)))
+  assert.ok(entries.every((entry) => returnFor(memory, blocks, entry.address) === undefined))
 })
 
 test("the durable frame entry owns restart: an unreturned frame retries from its entry, and a returned frame is never re-run", { timeout: 2_000 }, async () => {
@@ -887,8 +897,8 @@ test("the durable frame entry owns restart: an unreturned frame retries from its
     if (memory.get(head.read() as Address)?.body.kind !== "output") return false
     return blocksAt(memory, [head.read() as Address]).some((held) => {
       if (held.body.kind !== "result") return false
-      const entry = memory.get(held.body.call)
-      return entry !== undefined && forkOf(entry) !== undefined
+      const childHead = childHeadOf(held)
+      return childHead !== undefined && frameOf(memory, new Graph(memory), childHead) !== undefined
     })
   }
   for (let at = 0; at < 200 && !settled(); at += 1) {
@@ -899,7 +909,7 @@ test("the durable frame entry owns restart: an unreturned frame retries from its
   assert.ok(settled()) // alpha returned and the machine spoke; beta's frame entry stands unreturned
 
   // BOOT B over the same record: the kick re-adopts exactly the
-  // receipt-named frame entry no return answers. The orphan child tip has no
+  // receipt-named frame entry for which no child head returned. The orphan child tip has no
   // durable authority, so beta retries from its entry; alpha never re-runs.
   const bArguments: string[] = []
   let betaWindow: Context | undefined
@@ -925,20 +935,16 @@ test("the durable frame entry owns restart: an unreturned frame retries from its
   const line = worldB.lineage()
   const request = line.find((block) => block.body.kind === "output" && callsOf(block.body.completion).length === 2)
   assert.ok(request)
-  const receipts = line.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  const receipts = line.filter((block) => block.body.kind === "result" && block.body.call?.equals(request.address) === true)
   assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1])
-  // both frames' returns stand on the line, each answering its own entry
-  const returns = line.filter((block) => {
-    if (block.body.kind !== "result") return false
-    const entry = memory.get(block.body.call)
-    return entry !== undefined && forkOf(entry) !== undefined
-  })
+  // both frames' returns stand on the line, each carrying its child head
+  const returns = line.filter((block) => childHeadOf(block) !== undefined)
   assert.equal(returns.length, 2)
   assert.doesNotMatch(JSON.stringify(returns.map((block) => block.content)), /"interrupted"/)
   machineB.stop()
 })
 
-test("CALL is only receipt plus late return: the parent stays writable, and the child's final Block wakes one parent step", { timeout: 2_000 }, async () => {
+test("CALL is only receipt plus late return: the parent stays writable, and the child head wakes one parent step", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
   let releaseChild: ((completion: Completion) => void) | undefined
@@ -963,11 +969,11 @@ test("CALL is only receipt plus late return: the parent stays writable, and the 
   const line = () => world.lineage()
   const request = line().find((block) => block.body.kind === "output" && callsOf(block.body.completion)[0]?.tool === "call")
   assert.ok(request !== undefined)
-  const receipt = line().find((block) => block.body.kind === "result" && block.body.call.equals(request.address))
+  const receipt = line().find((block) => block.body.kind === "result" && block.body.call?.equals(request.address) === true)
   const named = receipt?.content.find((part) => part.kind === "block")
   assert.ok(named?.kind === "block")
   const frame = named.block
-  assert.equal(line().some((block) => block.body.kind === "result" && block.body.call.equals(frame)), false)
+  assert.equal(returnFor(memory, line(), frame), undefined)
   const receiptWire = ChatWire.messages(rootContexts[1] as Context)
   assert.equal(receiptWire.filter((message) => message["role"] === "tool").length, 1)
 
@@ -975,27 +981,29 @@ test("CALL is only receipt plus late return: the parent stays writable, and the 
   for (let at = 0; at < 200 && rootPasses < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(rootPasses, 3) // an ordinary word still runs the parent
 
-  releaseChild?.(ScriptedModel.say("child final"))
+  releaseChild?.(ScriptedModel.say("child output"))
   for (let at = 0; at < 200 && rootPasses < 4; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(rootPasses, 4) // the late return itself woke exactly one parent step
   const returnWire = ChatWire.messages(rootContexts[3] as Context)
   const delivered = returnWire.filter((message) => message["role"] === "user").at(-1)
-  assert.match(String(delivered?.["content"]), /frame #.* returned value #.*:/)
-  assert.match(String(delivered?.["content"]), /child final/)
+  assert.match(String(delivered?.["content"]), /frame #.* returned head #.*/)
+  assert.doesNotMatch(String(delivered?.["content"]), /child output/)
 
-  const returned = line().find((block) => block.body.kind === "result" && block.body.call.equals(frame))
+  const returned = returnFor(memory, line(), frame)
   assert.ok(returned?.body.kind === "result")
-  const carried = returned.content.find((part) => part.kind === "block")
-  const value = carried?.kind === "block" ? memory.get(carried.block) : undefined
+  assert.equal(returned.body.call, undefined)
+  assert.equal(returned.parents.length, 2)
+  const childHead = childHeadOf(returned)
+  const value = childHead === undefined ? undefined : memory.get(childHead)
   const text = value?.content.find((part) => part.kind === "text")
-  assert.equal(text?.kind === "text" ? text.text : undefined, "child final")
+  assert.equal(text?.kind === "text" ? text.text : undefined, "child output")
   const operatorAt = line().findIndex((block) => block.address.equals(operator))
   const returnAt = line().findIndex((block) => block.address.equals(returned.address))
   assert.ok(operatorAt >= 0 && returnAt > operatorAt)
   machine.stop()
 })
 
-test("a frame's halt over its own forks is a wait: the child returns only after its grandchild lands, and its returned value is its LAST words, never the waiting ones", { timeout: 2_000 }, async () => {
+test("a frame's halt over its own forks is a wait: the child returns only after its grandchild lands, and its head contains its LAST words, never the waiting ones", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
   const launched = new Set<string>()
@@ -1020,7 +1028,7 @@ test("a frame's halt over its own forks is a wait: the child returns only after 
   const entries = blocks.filter((block) => forkOf(block) !== undefined)
   assert.equal(entries.length, 2)
   for (const entry of entries) {
-    const landed = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(entry.address))
+    const landed = returnFor(memory, blocks, entry.address)
     assert.ok(landed !== undefined) // every fork returned
   }
   // the middle frame's return carries its LAST words: the waiting pass
@@ -1030,7 +1038,10 @@ test("a frame's halt over its own forks is a wait: the child returns only after 
     .map((block) => block.body.kind === "output" ? block.body.completion.content.find((part) => part.kind === "text") : undefined)
     .flatMap((part) => part?.kind === "text" ? [part.text] : [])
   assert.ok(values.includes("a done") && values.includes("b done") && values.includes("top done"))
-  const middle = entries.flatMap((entry) => blocks.filter((block) => block.body.kind === "result" && block.body.call.equals(entry.address)))
+  const middle = entries.flatMap((entry) => {
+    const returned = returnFor(memory, blocks, entry.address)
+    return returned === undefined ? [] : [returned]
+  })
     .flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [memory.get(part.block)] : []))
     .flatMap((value) => value?.content.find((part) => part.kind === "text")?.kind === "text" ? [value.content.find((part) => part.kind === "text")] : [])
   assert.ok(middle.some((part) => part?.kind === "text" && part.text === "a done"))
@@ -1084,7 +1095,7 @@ test("a grandchild running concurrently parks its waiting parent once, then its 
   const blocks = blocksAt(memory, machine.projection())
   const entries = blocks.filter((block) => forkOf(block) !== undefined)
   assert.equal(entries.length, 2)
-  assert.ok(entries.every((entry) => blocks.some((block) => block.body.kind === "result" && block.body.call.equals(entry.address))))
+  assert.ok(entries.every((entry) => returnFor(memory, blocks, entry.address) !== undefined))
   assert.equal(blocks.some((block) => block.body.kind === "output" && block.body.completion.stop === "watchdog"), false)
   const graph = new Graph(memory)
   const outerEntry = entries.find((entry) => {
@@ -1092,7 +1103,7 @@ test("a grandchild running concurrently parks its waiting parent once, then its 
     return lead !== undefined && !entries.some((other) => !other.address.equals(entry.address) && graph.reachable(lead, other.address))
   })
   assert.ok(outerEntry !== undefined)
-  const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outerEntry.address))
+  const outerReturn = returnFor(memory, blocks, outerEntry.address)
   const returned = outerReturn?.content.find((part) => part.kind === "block")
   const value = returned?.kind === "block" ? memory.get(returned.block) : undefined
   const words = value?.content.find((part) => part.kind === "text")
@@ -1151,8 +1162,8 @@ test("a grandchild return arriving during its parent's model pass lands after th
   assert.ok(outer !== undefined)
   const inner = entries.find((entry) => entry.parents[0] !== undefined && graph.reachable(entry.parents[0], outer.address))
   assert.ok(inner !== undefined)
-  const innerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(inner.address))
-  const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outer.address))
+  const innerReturn = returnFor(memory, blocks, inner.address)
+  const outerReturn = returnFor(memory, blocks, outer.address)
   const outerValue = outerReturn?.content.find((part) => part.kind === "block")
   assert.ok(innerReturn !== undefined && outerValue?.kind === "block")
   assert.equal(graph.reachable(outerValue.block, innerReturn.address), true)
@@ -1201,7 +1212,7 @@ test("a frame's patience wall is cumulative across concurrent tool landings inst
   const blocks = blocksAt(memory, machine.projection())
   const entry = blocks.find((block) => forkOf(block) !== undefined)
   assert.ok(entry !== undefined)
-  const returned = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(entry.address))
+  const returned = returnFor(memory, blocks, entry.address)
   const part = returned?.content.find((held) => held.kind === "block")
   const value = part?.kind === "block" ? memory.get(part.block) : undefined
   assert.equal(value?.body.kind === "output" ? value.body.completion.stop : undefined, "watchdog")

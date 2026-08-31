@@ -37,8 +37,18 @@ export type Body =
   | Readonly<{ kind: "input"; content: Content }>
   | Readonly<{ kind: "data"; content: Content }>
   | Readonly<{ kind: "output"; completion: Completion }>
-  | Readonly<{ kind: "result"; call: Address; content: Content; at?: number }>
+  | Readonly<{ kind: "result"; content: Content; call?: Address; at?: number }>
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Chunk[] }>
+
+/** The one local grammar of a frame return. Absence of `call` is not a
+ * generic unpaired state: it means exactly one successful carried child head. */
+export const childHeadOf = (body: Body): Address | undefined => {
+  if (body.kind !== "result" || body.call !== undefined || body.at !== undefined || body.content.length !== 2) return undefined
+  const status = body.content[0]
+  const head = body.content[1]
+  if (status?.kind !== "json" || !CanonicalCodec.isRecord(status.value) || Object.keys(status.value).length !== 1 || status.value["ok"] !== true) return undefined
+  return head?.kind === "block" ? head.block : undefined
+}
 
 const frozenJson = (value: Json): Json => {
   if (Array.isArray(value)) return Object.freeze(value.map(frozenJson))
@@ -69,7 +79,7 @@ const frozenBody = (body: Body): Body => {
     case "input": return Object.freeze({ kind: "input", content: frozenContent(body.content) })
     case "data": return Object.freeze({ kind: "data", content: frozenContent(body.content) })
     case "output": return Object.freeze({ kind: "output", completion: frozenCompletion(body.completion) })
-    case "result": return Object.freeze({ kind: "result", call: body.call, content: frozenContent(body.content), ...(body.at === undefined ? {} : { at: body.at }) })
+    case "result": return Object.freeze({ kind: "result", content: frozenContent(body.content), ...(body.call === undefined ? {} : { call: body.call }), ...(body.at === undefined ? {} : { at: body.at }) })
     case "bytes": return Object.freeze({ kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: Object.freeze(body.chunks.map((chunk) => Object.freeze({ leaf: chunk.leaf, size: chunk.size }))) })
   }
 }
@@ -98,11 +108,14 @@ export class BlockDraft {
     return new BlockDraft({ kind: "output", completion }, provenance, [lead, ...references])
   }
 
-  static result(call: Address, content: Content, slot?: Readonly<{ at: number; lead: Address }>, references: readonly Address[] = []): BlockDraft {
+  static result(call: Address | undefined, content: Content, landing?: Readonly<{ lead: Address; at?: number }>, references: readonly Address[] = []): BlockDraft {
+    if (call === undefined && (landing === undefined || landing.at !== undefined)) throw new Error("a return requires one lead and has no slot")
+    const body: Body = { kind: "result", content, ...(call === undefined ? {} : { call }), ...(landing?.at === undefined || landing.at === 0 ? {} : { at: landing.at }) }
+    if (call === undefined && childHeadOf(body) === undefined) throw new Error("a return carries exactly one child head")
     return new BlockDraft(
-      { kind: "result", call, content, ...(slot === undefined || slot.at === 0 ? {} : { at: slot.at }) },
+      body,
       "processor",
-      slot === undefined ? references : [slot.lead, ...references],
+      landing === undefined ? references : [landing.lead, ...references],
     )
   }
 
@@ -117,7 +130,7 @@ export class BlockDraft {
       case "input": return content(body.content)
       case "data": return content(body.content)
       case "output": return content(body.completion.content)
-      case "result": return [body.call, ...content(body.content)]
+      case "result": return [...(body.call === undefined ? [] : [body.call]), ...content(body.content)]
       case "bytes": return body.chunks.map((chunk) => chunk.leaf)
     }
   }
@@ -198,7 +211,7 @@ export class BlockCodec {
           ...(body.completion.reasoning === undefined ? {} : { reasoning: body.completion.reasoning }),
         },
       }
-      case "result": return { kind: "result", call: body.call.value, content: content(body.content), ...(body.at === undefined ? {} : { at: body.at }) }
+      case "result": return { kind: "result", content: content(body.content), ...(body.call === undefined ? {} : { call: body.call.value }), ...(body.at === undefined ? {} : { at: body.at }) }
       case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
     }
   }
@@ -218,10 +231,13 @@ export class BlockCodec {
     }
     if (kind === "input") return { kind, content: content(body["content"]) }
     if (kind === "data") return { kind, content: content(body["content"]) }
-    if (kind === "result" && typeof body["call"] === "string") {
+    if (kind === "result" && (body["call"] === undefined || typeof body["call"] === "string")) {
       const at = body["at"]
       if (at !== undefined && (!Number.isSafeInteger(at) || (at as number) < 0)) throw new Error("result slot is invalid")
-      return { kind, call: Address.parse(body["call"]), content: content(body["content"]), ...(at === undefined ? {} : { at: at as number }) }
+      if (body["call"] === undefined && at !== undefined) throw new Error("an unpaired result has no slot")
+      const result: Body = { kind, content: content(body["content"]), ...(typeof body["call"] === "string" ? { call: Address.parse(body["call"]) } : {}), ...(at === undefined ? {} : { at: at as number }) }
+      if (body["call"] === undefined && childHeadOf(result) === undefined) throw new Error("a return carries exactly one child head")
+      return result
     }
     if (kind === "output") {
       const completion = body["completion"]

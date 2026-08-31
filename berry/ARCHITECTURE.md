@@ -85,8 +85,9 @@ merge, return, payload, tree, or sequence vertices or edge kinds. A closed call
 needs exactly two ordinary Blocks at launch: the frame entry is the child's
 initial head and the receipt is the caller's head; one Block cannot name both
 register states because a head derives one computation space.
-The eventual return is the ordinary multi-parent result append itself. No
-additional join vertex is created.
+The eventual return is the ordinary result append whose only parents are the
+prior parent head and child head; frame identity derives from the latter. No
+copied frame edge or additional join vertex is created.
 
 The parent vector is the sole stored edge relation. Body addresses and explicit
 lineage leads are folded into it once by first-occurrence uniqueness; two roles
@@ -311,9 +312,34 @@ prose. Thus a dangling spelling cannot masquerade as an address, while the
 projection never corrupts a truthful one: an address embedded in stored
 content records no edge, but its spelling survives for the model to reuse.
 
-Every outside-tool Json parameter has one representation law independent of
-its field name: a whole string in explicit Address syntax is a reference; any
-other Json value remains itself. Processor alone resolves those references
+Every Tool definition's JSON Schema is the single executable grammar for its
+arguments. Before an output enters Memory, Processor recursively normalizes
+the model's values toward that schema and then validates the normalized value
+against the same schema. An already inhabiting value always wins unchanged.
+Otherwise the conversion is structural and deterministic: scalar JSON values
+convert among string, finite number/integer, boolean and null spellings;
+structured values become strings through `CanonicalCodec`; a scalar lifts to
+an array and its items normalize recursively; a JSON-encoded array or object
+opens into that structure; object properties normalize recursively; and a
+scalar may inhabit a single-property object. No Tool owns a second conversion
+table, and the canonical normalized arguments — never the provider's accidental
+wire spelling — enter Block identity. A value from which the schema cannot
+derive its required information remains a slot fault rather than being guessed.
+
+One degraded provider shape needs no Tool-specific parser: when an otherwise
+lawful array-valued property has swallowed later sibling values, Processor
+derives every schema-valid redistribution into still-absent sibling properties.
+The exact array reading is tried first and therefore wins whenever its complete
+semantic checks succeed. Only after it fails may one derived candidate win the
+same checks. Thus a real vector, including numeric labels, remains a vector,
+while `from: [A, "0", "8000"]` can canonically become
+`from: A, offset: 0, limit: 8000` when `0` and `8000` are not visible address
+operands. Property names and target types come only from the published schema;
+there is no recorded positional form or per-Tool repair signature.
+
+After normalization, every outside-tool Json parameter has one reference law
+independent of its field name: a whole string in explicit Address syntax is a
+reference; any other Json value remains itself. Processor alone resolves those references
 against the current finite window before dispatch. A written but invisible or
 ambiguous Address is a fault and is never demoted to text. The outside request
 carries only the finite relation between address spellings actually present in
@@ -369,15 +395,25 @@ and system authority is not required to use visible routine text in the open
 form.
 
 Planning, wherever taught, states semantic progress, not another execution
-format. It
-derives finite obligations, their true prerequisite relation, accepted results
-and a completion predicate from the operator request. The ready frontier and
-termination are recomputed from retained evidence. Names preserve identity;
-order is retained only when it is extensional to the request or its dependency
-relation. No routine introduces scheduler state, a privileged work record, or
-another transition mechanism.
+format. From the operator request and standing evidence it derives the smallest
+current finite obligation graph: stable obligation identities, their true
+prerequisite relation, acceptance predicates and the deliverable completion
+predicate. New evidence may append a new finite derivation when it reveals
+later structure; the final width and depth need not be known at launch. The
+ready frontier, in-flight set and termination are recomputed from retained
+receipts, returns and acceptance evidence, and the cardinality of that frontier
+determines the next call fan-out. Names preserve identity; order is retained
+only when it is extensional to the request or its dependency relation.
+No routine introduces scheduler state, a privileged work record, or
+another transition mechanism. Task-status facts and join nodes are likewise
+derived, not stored as competing execution state.
 
 Planning composes the existing language mechanisms instead of absorbing them.
+A workflow routine library is one inert namespace Tree: its shared contract
+states the derived obligation algebra and each leaf gives a concrete finite
+instruction composition for one graph shape. Loading and composing those
+Blocks is ordinary routine selection; the library is not a runtime module,
+scheduler, or second instruction language.
 A ready obligation enters a closed routine only when it forms the complete
 dependency boundary already defined above. When settled history crowds the
 window, planning selects the ordinary graph-closed checkpoint and
@@ -435,7 +471,7 @@ reachability, difference, maximality, or common-ancestor traversal.
 One cycle is:
 
 ```text
-compile → Model.complete → append output → interpret call bundle → commit
+compile → Model.complete → schema normalize/validate → append output → interpret call bundle → commit
 ```
 
 Exactly one accepted model completion belongs to one cycle. The output is
@@ -467,8 +503,9 @@ them; the statement says the road back (re-read by address, or re-admit
 through the source). A base move is the model's own act and needs no
 statement.
 
-Before that commit, a valid designation in a language-instruction operand
-is recorded in its canonical visible address spelling and as a typed parent.
+Before that commit, every call argument is normalized by its one published
+schema; then a valid designation in a language-instruction operand is recorded
+in its canonical visible address spelling and as a typed parent.
 Completion words are never rewritten. The durable instruction therefore
 replays from its own bytes and parents without a hidden name environment.
 
@@ -494,6 +531,7 @@ The four language instructions are `load`, `store`, `set_base`, and
   never a count and never a request to follow arbitrary DAG edges. An empty
   `to`, a selection object, and a JSON string encoding such an object are not
   alternate forms: they fail under the same published schema and operand laws
+  after its one normalization pass
 - `store` appends one finite DAG of inert canonical content and returns its roots
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head. Because `pi_L`
@@ -513,8 +551,12 @@ is a non-empty draft vector and every draft's `content` is one Part or a Part
 vector. Before the model output is committed, Processor lifts the scalar case
 to a singleton vector; Memory therefore has only the standing `Content = Part[]`
 spelling and no identity depends on which input cardinality the model chose.
-Processor does not lift a scalar `blocks` collection, restore flattened Parts,
-unwrap Tree manifests, or reinterpret strings and numbers across grammar branches. A block
+Processor does not restore flattened Parts or unwrap Tree manifests. The
+published `blocks` array schema lifts one scalar draft to a singleton vector,
+just as every array-typed parameter accepts the general scalar lift. The shared
+schema normalizer may convert a value only
+toward the type asserted at that exact grammar position; exact union members
+win before coercion. A block
 part contains either a visible address designation string or the integer
 position of an earlier draft. A numeric label is therefore a string and an
 earlier-draft position is therefore an integer; an integer that is not earlier
@@ -560,9 +602,9 @@ ordinary tool whose answer is THE RECEIPT: the slot answers at fork time,
 naming the frame entry's address — the frame's one identity — so a bundle
 of calls completes like any tool bundle and the model speaks over the
 receipts. The child drives concurrently under the processor lifetime while
-remaining receipt-reachable; its RETURN
-lands later as its own result answering the frame entry itself, and EVERY
-return wakes the caller — the model supervises each arrival and may
+remaining receipt-reachable; its RETURN lands later as one unpaired result
+carrying the child head, and EVERY return wakes the caller — the model
+supervises each arrival and may
 relaunch a broken child. A frame's own halt over unreturned
 forks is a wait, never a return: the unchanged immutable head parks once,
 without redispatching the same completion or refreshing the frame's finite
@@ -572,8 +614,8 @@ and a word never tears the work. Language instructions in the same bundle
 observe the same pre-turn context. The frame entry retains the parent
 request as a typed edge, so a recorded launch replays without a hidden
 continuation table: revival restarts service for open top-line tool slots and re-adopts
-every receipt-named frame entry no return answers, retrying that frame from the
-entry. The entry's primary predecessor has the caller's complete derived
+every receipt-named frame entry for which no returned child head derives that
+frame, retrying it from the entry. The entry's primary predecessor has the caller's complete derived
 state; its derived `frame` is therefore the caller relation for a nested fork.
 Loop reads that graph fact when the child returns and never copies caller
 identity into a callback or scheduler record. Revival
@@ -583,14 +625,27 @@ fork has the same finite patience wall. A delayed Computer termination is
 fenced by the exact child's terminal before signalling again: a host PID is
 recyclable authority and cannot identify that child after it exits.
 
-A return has the scheduling force of fresh input but is not an `input` Block.
-It is the existing `result(call = frame, at = 0)` form, appended to the caller's
-primary lineage in arrival order and projected by the chat dialect as newly
-delivered user information. Thus an operator word remains provenance-bearing
-World input, while a return remains a Processor-authored result. The frame-entry
-address in `result.call` is both the source identity shown to the model and the
-link back to the immediate call receipt; no future handle, pending table, event
-wrapper, or second frame identifier exists. `call` arguments are exactly
+An ordinary tool result is paired to its request by `result.call` and optional
+slot `result.at`; an arbitrary tool value cannot derive that request, so this
+identity is irreducible there. A return has the scheduling force of fresh input
+but is not an `input` Block. It is the same `result` form with `call` and `at`
+absent, appended to the caller's primary lineage in arrival order and projected
+by the chat dialect as newly delivered user information. It carries exactly one
+block value: the child head. Its parents are exactly the prior parent head and
+that child head (deduplicated by the standing parent law):
+
+```
+parent head ─┐
+             ├→ return result
+ child head ─┘
+```
+
+The source frame is `FrameOf(child head)`: the nearest processor-minted fork
+entry on the child head's primary lineage. The caller relation derives from
+that entry's primary predecessor. Thus an operator word remains
+provenance-bearing World input, while a return remains a Processor-authored
+result; no copied frame edge, future handle, pending table, event wrapper, or
+second frame identifier exists. `call` arguments are exactly
 `system`, `base`, and optional `argument`; a `future` field or any other handle
 spelling is a normal slot fault, not a compatibility path.
 
@@ -604,22 +659,22 @@ address vector over Blocks that already stand, never a parallel frame-state
 table or continuation authority.
 Removing that aperture cannot alter execution or the eventual join.
 
-A child return appends one result to the caller spine and carries the child's
-final block as a typed value edge. That value is a lawful address operand:
-`set_base(value)` projects to the caller result through which it entered the
+A child return appends one result to the caller spine and carries the child
+head as a typed value edge. That head is a lawful address operand:
+`set_base(head)` projects to the caller result through which it entered the
 lineage. The move changes only the caller's aperture; it does not enter or
-resume the child. The final child block is the return value itself, so a
-routine returns its deliverable there rather than asking its caller to recover
-a second value named in prose. Processor does not first synthesize a private
-terminal result inside the child: Loop appends exactly one return result, on
-the caller's line. Continuing unfinished child work requires another `call`.
-The model projection names both semantic roles explicitly as `frame F returned
-value V`: `F` is `result.call`, and `V` is the one carried block edge. The
-message's ordinary leading address column remains the result envelope and is
-never presented as either role.
+resume the child. The child head is the returned value itself, so a routine
+places its deliverable there rather than asking its caller to recover a second
+value named in prose. Processor does not synthesize a private terminal result
+inside the child: Loop appends exactly one return result, on the caller's line.
+Continuing unfinished child work requires another `call`. The model projection
+is the handle `frame F returned head H`: `H` is the one carried block edge and
+`F = FrameOf(H)`. It does not implicitly load or expand H; a caller that needs
+the body explicitly calls `load(H)`. The message's ordinary leading address
+column remains the result envelope and is never presented as either role.
 
 The collapsed Glass projection keeps the child's whole stretch, including its
-final Block, behind the call handle. On the caller surface the returned value
+child head, behind the call handle. On the caller surface the returned head
 appears only in the return result at the result's actual chronological
 position. The call handle is captioned by the processor-minted frame entry,
 not by its system operand: sibling calls may share one system while their
@@ -628,8 +683,8 @@ to its typed value, but projection never copies that value beside the earlier
 handle: doing so would visually place a value before the event that delivered
 it. Glass never substitutes a flattened DAG closure for this chronology: raw
 graph inspection belongs to Memory, while entering the call handle projects the
-child's own thread. Parallel returns remain paired by their frame-entry addresses
-and value edges.
+child's own thread. Parallel returns remain paired by the frame derived from
+each child head, never by adjacency.
 
 Glass derives a record's frame by folding primary-parent edges back to the
 nearest frame entry, not by the record's position in a serialized trace. Only
@@ -673,7 +728,10 @@ three finite windows as one configuration.
 
 The admitted `openai` and `openrouter` protocols share the OpenAI-compatible
 function envelope; its `parameters` is JSON Schema Draft 7 on the router wire.
-Every parameter property carries an executable type assertion. The unrestricted
+Every parameter property carries an executable type assertion. Processor uses
+that same assertion as the sole recursive normalization and validation
+authority before the completion is committed; adapters and Tools do not keep
+parallel coercion tables. The unrestricted
 `Json` value domain uses the one `CanonicalCodec.valueSchema` without nested
 `properties`, `items`, examples, or another structural hint: Tree and Sequence
 are interpretations of complete Content, not subtypes of Json on the wire; a `description`
@@ -849,9 +907,12 @@ complete resulting file through `FileGraph`; the model supplies a delta while
 graph memory retains an immutable value. `read_directory` similarly admits one
 complete directory as a nested Tree. `write_file` and `write_directory` write
 one exact visible graph value back out. `write_file` alternatively takes
-complete text content directly; that complete Payload stands in Memory before
-the external write begins. Its `from` operand accepts a Payload only, never a
-second implicit text-Block conversion. An address operand never accepts prose and a Tree writes
+complete new text content directly; that complete Payload stands in Memory
+before the external write begins. Its `from` operand accepts a Payload or the
+byte face derived from an all-text data/output Block. A previous model answer
+therefore reaches a file by its output address in one gesture: no intermediate
+data Block and no re-typed content exists. FileGraph admits the resulting file
+bytes as the written Payload through the same normalization seam. An address operand never accepts prose and a Tree writes
 only to an empty destination, so graph identity and host replacement policy
 cannot be confused. `bash` with `background` starts the same command under the
 spawn contract instead of terminating it, and `web_fetch` with `to` writes the
@@ -1033,31 +1094,44 @@ the default presentation of successful outside results: its presentable typed
 values stand immediately as attachment evidence. This rule is independent of
 the Tool name. Results adjacent in one context, with only their call cards
 between them, coalesce into one gallery; words or a context boundary end the
-group. A value is drawn at most once in one feed projection. When a model
-output explicitly places that value in its document, the explicit placement
+group. A value is drawn at most once in one collapsed context projection. When
+a model output explicitly places that value in its document, the explicit placement
 owns it and suppresses the default evidence tile; before that output commits,
 the result gallery remains visible. Malformed declarations, failed results,
 unbound block edges and non-presentable values never become attachments.
-The reverse name table is presentation of the same finite Resolver table, not
-a filename server. Glass may render `![caption](path)` only when `path`
-uniquely names a descriptor, that descriptor is a direct typed target of the
-same output, and `/trace.descriptors` serves it. HTTP still reads bytes only by
-descriptor through `/blob`; it never reopens the mutable workspace by path.
+The reverse name table is presentation of the same finite Resolver relations,
+not a filename server. Glass reconstructs result-local bindings from their
+recorded declarations; a direct typed target on the output disambiguates a
+reused label. It may render `[caption](designation)` as an attachment only
+when that exact designation names a presentable value, that value is a direct
+typed target of the same output, and `/trace.descriptors` serves it.
+`![caption](designation)` is the corresponding inline image form and requires
+the served Payload to declare an image media type. A bare path is only prose,
+and an unresolved Markdown destination remains ordinary Markdown. HTTP still
+reads bytes only by descriptor through `/blob`; it never reopens the mutable
+workspace by path.
 The one Glass attachment projection classifies every Payload solely from its
 declared media type as image, video, audio, PDF or document; the feed gallery,
 inline audio player, viewer and side pane consume that same entry and never a
 Tool-specific file renderer. Thus `read_file` selects no presentation path of
 its own: its ordinary binding and typed edge are the entire seam.
 Replacing or deleting the host file after `read_file` therefore cannot alter a
-committed answer.
-A Markdown image is the sole in-prose media placement operator. A normal
-Markdown link, code-spelled address, or bare address remains an address link
-even when its typed target is a presentable Payload. Reachability authorizes
-the target; syntax determines its presentation. When that explicit image
-designation names a result receipt, Glass applies the same scalar value law as
-a block-valued operand: it follows result shells only while each carries
-exactly one typed value and draws that value only if it is presentable. A
-plural result cannot inhabit one media position.
+committed answer. Markdown supplies presentation, never authority: normal link
+syntax selects a generic attachment, image syntax selects an image, and code or
+bare address syntax remains an address. Reachability authorizes the target;
+syntax determines its presentation. When an explicit designation names a
+result receipt, Glass applies the same scalar value law as a block-valued
+operand: it follows result shells only while each carries exactly one typed
+value and draws that value only if it is presentable. A plural result cannot
+inhabit one attachment position.
+
+The child head remains behind its frame handle. If that head explicitly
+places attachments, the caller projection draws those same immutable values
+beside the return card at the return's actual chronological position. This is
+a fold through the return's unique carried Block and that Block's authenticated
+typed targets, not a copied child message, a filesystem lookup, or another
+graph event. Entering the frame still shows the original placement in the
+child's own context; one collapsed context projection draws each value once.
 
 A generated interface is content, not a machine concept. Memory, Processor,
 the instruction set and the register file gain nothing for it; the eye lifts
@@ -1132,7 +1206,7 @@ the whole road; World and Processor transitions also carry the World-local run
 number.
 Slot diagnostics name the transition they describe: `frame_started` and
 `frame_completed` carry each drive's identity, `join_landed` marks a tool
-bundle's last landing, and `return_landed` marks a frame's value arriving
+bundle's last landing, and `return_landed` marks a frame's child head arriving
 on its caller's line. None may
 re-read a Processor after it has advanced or returned to its caller.
 Development writes each admitted line to stderr and,

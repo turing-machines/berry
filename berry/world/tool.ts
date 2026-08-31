@@ -5,13 +5,9 @@ import type { ToolDefinition, ToolRequest } from "../processor/port.ts"
 
 export type ToolInvocation = ToolRequest
 
-/** The one argument gate every outside Tool shares: the arguments are an
- * object and the allowed keys ARE the tool's own schema properties — one
- * source of truth, so a grown parameter can never be refused by a stale
- * hand-kept list again (a live model lost eight passes to a bare "spawn
- * arguments are invalid" because `notify` grew in the schema but not in a
- * hand-kept list). The refusal names the foreign key and the whole lawful
- * set. */
+/** Processor has already normalized and validated ordinary recorded requests.
+ * This schema-derived gate also protects direct Tool use in tests/compositions;
+ * it owns no conversion table and concrete Tools still own domain relations. */
 export const toolArguments = (definition: ToolDefinition, args: Json): Readonly<Record<string, Json>> => {
   if (!CanonicalCodec.isRecord(args)) throw new Error(`${definition.name} arguments must be an object`)
   const parameters = definition.parameters as Readonly<{ properties?: Readonly<Record<string, Json>> }>

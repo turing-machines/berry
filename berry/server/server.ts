@@ -4,8 +4,10 @@ import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import { Address } from "../memory/address.ts"
 import type { Block, Completion, Content } from "../memory/block.ts"
+import { childHeadOf } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
+import { Graph } from "../memory/graph.ts"
 import type { Json } from "../memory/codec.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
@@ -13,7 +15,7 @@ import type { StreamEvent } from "../model/model.ts"
 import type { ModelEvents } from "../model/model.ts"
 import type { Message } from "../processor/compile.ts"
 import { callsOf } from "../processor/completion.ts"
-import { forkOf } from "../processor/fork.ts"
+import { forkOf, frameOf } from "../processor/fork.ts"
 import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
@@ -273,6 +275,7 @@ export class BerryServer {
   #trace(): TracePage {
     const registers = this.#world.registers
     const blocks = this.#world.lineage(this.#world.projection())
+    const graph = new Graph(this.#world.memory)
     const trace = blocks.map((block) => this.#block(block))
     const descriptors = new Map<string, WireBlock>()
     for (const block of blocks) {
@@ -291,19 +294,15 @@ export class BerryServer {
       const block = blocks[at]
       if (block?.body.kind === "input") queue.unshift(block.address.value)
     }
-    const answered = new Set<string>()
-    const returned = new Set(blocks.flatMap((block) => {
-      if (block.body.kind !== "result") return []
-      const record = block.body.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
-      if (record?.kind !== "json" || !CanonicalCodec.isRecord(record.value) || record.value["ok"] !== true) return []
-      answered.add(`${block.body.call.value}#${block.body.at ?? 0}`)
-      return [block.body.call.value]
-    }))
+    const returned = new Set<string>()
     for (const block of blocks) {
-      // a frame is returned when a result answers the FRAME ENTRY itself — the
-      // slot's receipt answers the slot at fork time and proves nothing
-      const fork = forkOf(block)
-      if (fork !== undefined && answered.has(`${block.address.value}#0`)) returned.add(block.address.value)
+      if (block.body.kind !== "result") continue
+      const record = block.body.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
+      if (record?.kind !== "json" || !CanonicalCodec.isRecord(record.value) || record.value["ok"] !== true || block.body.call !== undefined) continue
+      const head = childHeadOf(block.body)
+      if (head === undefined) continue
+      const frame = frameOf(this.#world.memory, graph, head)
+      if (frame !== undefined) returned.add(frame.value)
     }
     const tag = this.#world.read(registers.tag)
     const systemPart = tag?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
@@ -733,7 +732,7 @@ export class BerryServer {
       case "input": return { kind: "input", content: this.#content(body.content) }
       case "data": return { kind: "data", content: this.#content(body.content) }
       case "output": return { kind: "output", completion: this.#completion(body.completion) }
-      case "result": return { kind: "result", call: body.call.value, content: this.#content(body.content), ...(body.at === undefined ? {} : { at: body.at }) }
+      case "result": return { kind: "result", content: this.#content(body.content), ...(body.call === undefined ? {} : { call: body.call.value }), ...(body.at === undefined ? {} : { at: body.at }) }
       case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
     }
   }

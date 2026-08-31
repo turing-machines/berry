@@ -2,7 +2,7 @@
 
 Apply this discipline to the complete computer task. When this Block is loaded,
 continue the work in the current frame. When it is selected as the system of a
-closed call, the call argument is the task and the final Block returns to the
+closed call, the call argument is the task and the child head returns to the
 caller. In both forms the visible record above is this machine's own
 established work: continue from it and re-derive nothing it already shows — a
 shown fact is re-read with `load`, never re-established. Neither form requires
@@ -88,7 +88,12 @@ block merely because it exists.
    `stdoutMediaType`; this creates one typed payload without guessing from bytes
    or a filename. `framing: "files"` admits separately declared file envelopes;
    `framing: "tree"` admits their paths as one nested tree. Framing and
-   `stdoutMediaType` are exclusive. Store only durable
+   `stdoutMediaType` are exclusive. To present a final file, write a normal
+   Markdown link `[name](exact visible designation)`; use image syntax
+   `![alt](designation)` only for an image. A `write_file` result already
+   supplies that typed designation. If a file exists only in the mutable
+   workspace because another computer operation created it, admit it once with
+   `read_file`; never page its text merely to attach it. Store only durable
    conclusions or requested artifacts. Never print secrets or host environment
    values into a result.
 6. Every bounded invocation is cancellable. Choose a larger `timeoutMs` only

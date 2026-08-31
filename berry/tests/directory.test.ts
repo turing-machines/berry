@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
@@ -12,6 +13,7 @@ import { Bundle } from "../memory/bundle.ts"
 import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
+import { Tree } from "../memory/tree.ts"
 import { Tools } from "../world/tool.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
 
@@ -52,6 +54,28 @@ test("a transferred namespace Tree exposes system.md by a typed address", (t) =>
   machine.start(Bundle.export(sourceMemory, [root]))
   assert.match(machine.context().system.text, /system words/)
   assert.equal(memory.get(root)?.parents.length, 2)
+})
+
+test("the workflow library is one nested namespace Tree with a minimal concrete basis", () => {
+  const memory = volatileMemory()
+  const seed = fileURLToPath(new URL("../seed", import.meta.url))
+  const root = new FileGraph(memory).read(new FileSystem({ root: seed, mediaType: mediaTypeOf }).read("."))
+  const rootBlock = memory.get(root)
+  assert.ok(rootBlock !== undefined)
+  const namespace = Tree.from(rootBlock)
+  const workflow = namespace.entries.find((entry) => entry.label === "workflow")
+  assert.ok(workflow !== undefined)
+  const workflowBlock = memory.get(workflow.address)
+  assert.ok(workflowBlock !== undefined)
+  const library = Tree.from(workflowBlock)
+  assert.deepEqual(library.entries.map((entry) => entry.label), [
+    "branch.md",
+    "fanin.md",
+    "fanout.md",
+    "iteration.md",
+    "pipeline.md",
+    "workflow.md",
+  ])
 })
 
 test("the workspace file door reads the sandbox's own /workspace spelling", (t) => {
@@ -262,7 +286,7 @@ test("write_file text writes the file and returns its graph value in one gesture
   await assert.rejects(writeFile.invoke({ path: "x.md", text: "a", from: "value" }), /exactly one of text and from/)
 })
 
-test("write_file from takes a value by address: an all-text data block becomes the file whole, a non-text value refuses with the road", async (t) => {
+test("write_file from takes a value by address: data and a previous output become files whole, a non-text value refuses with the road", async (t) => {
   // the copy-cascade's egress law: a stored report reaches the file by
   // address — a model once re-typed 32k characters into text because
   // from accepted only a Payload
@@ -274,9 +298,13 @@ test("write_file from takes a value by address: an all-text data block becomes t
     .find((tool) => tool.definition.name === "write_file")
   assert.ok(writeFile !== undefined)
   const stored = memory.append(BlockDraft.data([{ kind: "text", text: "# report\n\nthe stored words\n" }]))
+  const prior = memory.append(BlockDraft.output({
+    stop: "halt",
+    content: [{ kind: "text", text: "# answer\n\nthe previous output\n" }],
+  }, stored))
   const mixed = memory.append(BlockDraft.data([{ kind: "json", value: { ok: true } }, { kind: "text", text: "x" }]))
   const output = Address.parse(`sha256:${"d".repeat(64)}`)
-  const invocation = { output, at: 0, tool: "write_file", args: {}, references: new Map([["#doc", stored], ["#mixed", mixed]]) }
+  const invocation = { output, at: 0, tool: "write_file", args: {}, references: new Map([["#doc", stored], ["#answer", prior], ["#mixed", mixed]]) }
 
   const written = await writeFile.invoke({ path: "report.md", from: "#doc" }, undefined, invocation)
   assert.equal(readFileSync(join(workspace, "report.md"), "utf8"), "# report\n\nthe stored words\n")
@@ -298,6 +326,8 @@ test("write_file from takes a value by address: an all-text data block becomes t
     face.kind === "file" ? new TextDecoder().decode(Buffer.concat([...face.chunks()].map((chunk) => Buffer.from(chunk)))) : "",
     "# report\n\nthe stored words\n",
   )
+  await writeFile.invoke({ path: "answer.md", from: "#answer" }, undefined, invocation)
+  assert.equal(readFileSync(join(workspace, "answer.md"), "utf8"), "# answer\n\nthe previous output\n")
   await assert.rejects(
     writeFile.invoke({ path: "x.md", from: "#mixed" }, undefined, invocation),
     /byte or textual value/,

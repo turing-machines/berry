@@ -1,5 +1,5 @@
 import type { FrameRow, TracePage, WireBlock, WireContent } from "../../../server/wire.ts"
-import { Wire } from "../../../server/wire.ts"
+import { mediaEssence, Wire } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { notationsOf, piecesOf, spell, targetOf } from "./address.ts"
@@ -14,9 +14,9 @@ import { foldAnswers, readUi, readUiLive, viewActOf } from "./ui-spec.ts"
  * machine's topology, no counters. Pending rows are the server's queue.
  */
 
-/** One stretch of a bubble: words, or a file standing exactly where the
- * message put it — the markdown law: an image renders IN the flow, at
- * the place its reference stood, never detached beside the text. */
+/** One stretch of a bubble: words, or a graph value standing exactly where
+ * the message put it. Markdown image and link syntax select the presentation;
+ * the target still comes only from an authenticated typed edge. */
 export type BubbleSegment =
   | (Readonly<{ kind: "media" }> & MediaRef)
   /** words, or an address notation with a canonical typed target (address.ts: the glass's one reader) */
@@ -142,10 +142,12 @@ export const shortName = (name: string): string => (name.length > 24 ? `${name.s
 const wordsOf = (content: WireContent): string =>
   content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : spell(part.block))).join("\n")
 
-/** Markdown image is the one explicit placement operator for a typed
- * payload. Links, code spans and bare addresses remain address notation;
- * a typed edge proves their target but never changes their presentation. */
-const PROSE_MEDIA = /!\[([^\]]*)\]\((?:payload\s+)?([^()\s]+)\)/g
+/** CommonMark's two inline resource forms. `!` selects image presentation;
+ * an ordinary link selects a generic attachment. The optional historical
+ * `payload ` prefix is only tolerated in old immutable records. */
+const PROSE_PLACEMENT = /(!?)\[([^\]]*)\]\((?:payload\s+)?([^()\s]+)\)/g
+
+type Names = ReadonlyMap<string, readonly string[]>
 
 /** The tolerant read of model-written references (Postel at the
  * client): the model's wire is text-only, so its one statement of a
@@ -157,24 +159,31 @@ const PROSE_MEDIA = /!\[([^\]]*)\]\((?:payload\s+)?([^()\s]+)\)/g
  * hash, so the address an outside command's sha256sum prints resolves to the
  * loaded frame it names); unserved, it stays prose — no typed edge
  * promises its payload. */
-const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTargets: readonly string[], names: ReadonlyMap<string, string>): readonly BubbleSegment[] => {
+const textSegments = (
+  text: string,
+  served: ReadonlyMap<string, string>,
+  images: ReadonlySet<string>,
+  typedTargets: readonly string[],
+  names: Names,
+): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const pushText = (piece: string): void => {
     const held = piece.replace(/^\n+|\n+$/g, "")
     if (held !== "") out.push(...piecesOf(held, typedTargets))
   }
   let at = 0
-  for (const match of text.matchAll(PROSE_MEDIA)) {
-    const writtenTarget = match[2] ?? match[0]
-    const named = names.get(writtenTarget)
+  for (const match of text.matchAll(PROSE_PLACEMENT)) {
+    const writtenTarget = match[3] ?? match[0]
+    const named = (names.get(writtenTarget) ?? []).filter((candidate) => typedTargets.includes(candidate))
     const notation = [...notationsOf(writtenTarget)][0]
-    const target = named !== undefined && typedTargets.includes(named)
-      ? named
+    const target = named.length === 1
+      ? named[0]
       : notation === undefined ? undefined : targetOf(notation.digest, typedTargets)
     const block = target === undefined ? undefined : served.get(target)
-    if (block === undefined) continue
+    const image = match[1] === "!"
+    if (block === undefined || (image && !images.has(block))) continue
     pushText(text.slice(at, match.index))
-    const written = match[1]
+    const written = match[2]
     const name = written !== undefined && written !== "" ? written : undefined
     out.push({ kind: "media", block, ...(name === undefined ? {} : { name }) })
     at = match.index + match[0].length
@@ -189,12 +198,12 @@ const textSegments = (text: string, served: ReadonlyMap<string, string>, typedTa
  * words and calls designated, already written where they were designated
  * — so they draw only where the words cite them (a link over the written
  * handle), never as a row of chips after the text. */
-const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>, names: ReadonlyMap<string, string>, parents: readonly string[] = []): readonly BubbleSegment[] => {
+const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>, images: ReadonlySet<string>, names: Names, parents: readonly string[] = []): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const typedTargets = typedTargetsOf(content, parents)
   const drawn = new Set<string>()
   for (const part of content) {
-    if (part.kind === "text") out.push(...textSegments(part.text, served, typedTargets, names))
+    if (part.kind === "text") out.push(...textSegments(part.text, served, images, typedTargets, names))
     else if (part.kind === "json") out.push({ kind: "text", text: proseOfJson(part.value) })
     else {
       const media = served.get(part.block)
@@ -217,7 +226,8 @@ const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>, n
 const liftedSegments = (
   content: WireContent,
   served: ReadonlyMap<string, string>,
-  names: ReadonlyMap<string, string>,
+  images: ReadonlySet<string>,
+  names: Names,
   parents: readonly string[],
   source: string,
   answersOf: (slot: number) => UiAnswers,
@@ -231,7 +241,7 @@ const liftedSegments = (
       const reading = readUi(part.text, slot)
       slot += reading.fences
       for (const segment of reading.segments) {
-        if (segment.kind === "words") out.push(...textSegments(segment.text, served, typedTargets, names))
+        if (segment.kind === "words") out.push(...textSegments(segment.text, served, images, typedTargets, names))
         else if (segment.kind === "control") out.push({ kind: "ui", view: { source, slot: segment.slot }, spec: segment.spec, answers: answersOf(segment.slot) })
         else if (segment.spec.from === null) out.push(...piecesOf(`surface ${segment.spec.name} · cleared`, typedTargets))
         else {
@@ -480,10 +490,25 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const queued = new Set(page.queue)
   const byId = new Map(page.trace.map((held) => [held.id, held]))
   const entries = frameEntriesOf(page)
+  const returnedFrameOf = (content: WireContent): string | undefined => {
+    const heads = content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+    if (heads.length !== 1) return undefined
+    const seen = new Set<string>()
+    let cursor: string | undefined = heads[0]
+    while (cursor !== undefined) {
+      if (seen.has(cursor)) throw new Error("returned child head lineage must be acyclic")
+      seen.add(cursor)
+      if (entries.has(cursor)) return cursor
+      cursor = byId.get(cursor)?.parents[0]
+    }
+    return undefined
+  }
   // what the page serves: presentable values a direct typed edge on the
   // trace designates — prose draws these and only these
   const served = new Map<string, string>()
   for (const held of page.descriptors) served.set(held.id, held.id)
+  const images = new Set(page.descriptors.flatMap((held) =>
+    held.body.kind === "bytes" && mediaEssence(held.body.mediaType).startsWith("image/") ? [held.id] : []))
   /** A result is a transport envelope. Explicit media placement may name
    * that receipt, but only its unique carried value can inhabit one media
    * slot; plural transport has no scalar projection. */
@@ -501,24 +526,56 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     const value = carriedValue(block.id)
     if (value !== undefined) served.set(block.id, value)
   }
-  const namedTargets = new Map<string, string>()
-  const ambiguousNames = new Set<string>()
-  for (const [name, address] of Object.entries(page.state.bindings)) {
-    const prior = namedTargets.get(name)
-    if (prior !== undefined && prior !== address) ambiguousNames.add(name)
-    else namedTargets.set(name, address)
+  const addName = (names: Map<string, string[]>, name: string, address: string): void => {
+    const held = names.get(name) ?? []
+    if (!held.includes(address)) held.push(address)
+    names.set(name, held)
   }
-  for (const name of ambiguousNames) namedTargets.delete(name)
+  // Result-local bindings are already authenticated finite relations. Keeping
+  // them in the trace projection lets a returned child head's Markdown retain
+  // its exact file designation without consulting the mutable workspace. Only
+  // causal ancestors contribute; a later result cannot rename an earlier
+  // output. A direct output edge disambiguates repeated names at the point of
+  // use. The current table supplies the standing namespace and other resolver
+  // labels; only the output's own typed targets can turn any label into a draw.
+  const stableNames = new Map<string, string[]>()
+  for (const [name, address] of Object.entries(page.state.bindings)) {
+    addName(stableNames, name, address)
+  }
+  const namesByOutput = new Map<string, Names>()
+  const namesOf = (output: WireBlock): Names => {
+    const known = namesByOutput.get(output.id)
+    if (known !== undefined) return known
+    const names = new Map([...stableNames].map(([name, addresses]) => [name, [...addresses]]))
+    const seen = new Set<string>()
+    const visit = (address: string): void => {
+      if (seen.has(address)) return
+      seen.add(address)
+      const ancestor = byId.get(address)
+      if (ancestor === undefined) return
+      for (const parent of ancestor.parents) visit(parent)
+      if (ancestor.body.kind !== "result") return
+      for (const binding of resultBindings(ancestor.body.content)) addName(names, binding.name, binding.block)
+    }
+    for (const parent of output.parents) visit(parent)
+    namesByOutput.set(output.id, names)
+    return names
+  }
   // Explicit output placement wins over the result gallery. This pre-pass
   // lets a later final answer move an already landed value into its document
   // without leaving the default tile behind; before that answer commits, the
   // same pure fold still shows the result evidence immediately.
   const explicitlyPlaced = new Set<string>()
+  const placementsByOutput = new Map<string, readonly MediaRef[]>()
   for (const block of page.trace) {
     if (block.body.kind !== "output" || block.provenance !== "model" || entries.has(block.id)) continue
-    for (const segment of segmentsOf(block.body.completion.content, served, namedTargets, block.parents)) {
-      if (segment.kind === "media") explicitlyPlaced.add(segment.block)
+    const placements: MediaRef[] = []
+    for (const segment of segmentsOf(block.body.completion.content, served, images, namesOf(block), block.parents)) {
+      if (segment.kind !== "media") continue
+      explicitlyPlaced.add(segment.block)
+      if (!placements.some((held) => held.block === segment.block)) placements.push({ block: segment.block, ...(segment.name === undefined ? {} : { name: segment.name }) })
     }
+    if (placements.length > 0) placementsByOutput.set(block.id, placements)
   }
   // THE ACT FOLD: a control's state is a fold of the acts landed for it
   // (never client state) — events in trace order keyed by the control's
@@ -630,7 +687,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // gives one operation two handles and duplicates the entry argument.
       if (entries.has(block.id)) continue
       const completion = body.completion
-      const segments = liftedSegments(completion.content, served, namedTargets, block.parents, block.id, (slot) =>
+      const segments = liftedSegments(completion.content, served, images, namesOf(block), block.parents, block.id, (slot) =>
         foldAnswers(viewEvents.get(`${block.id}#${slot}`) ?? []))
       const bundle = Wire.calls(completion)
       if (bundle.length > 0) {
@@ -683,19 +740,35 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments, warn: completion.stop })
       }
     } else if (body.kind === "result") {
-      const card = cards.get(contextKeyOf(body.call, body.at ?? 0))
+      const card = body.call === undefined ? undefined : cards.get(contextKeyOf(body.call, body.at ?? 0))
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
-      const frameEntry = entries.get(body.call)
+      const returnedFrame = body.call === undefined ? returnedFrameOf(body.content) : undefined
+      const frameEntry = returnedFrame === undefined ? undefined : entries.get(returnedFrame)
       if (frameEntry !== undefined) {
-        // A FRAME'S RETURN: the result answers the frame entry itself. The chip
-        // that launched the frame closes on it, and the return stands in
-        // the chronology — the arrival the caller was woken by.
+        // A FRAME'S RETURN: the carried child head derives the frame. The chip
+        // that launched the frame closes on it, and the return stands in the
+        // chronology — the arrival that woke the caller.
         const chip = cards.get(contextKeyOf(frameEntry.call, frameEntry.at))
         if (chip !== undefined) {
           chip.tone = fault === undefined ? "ok" : "bad"
         }
         out.push({ kind: "card", id: block.id, context, title: fault ?? "returned", body: answer, tone: fault === undefined ? "ok" : "bad" })
+        // The returned child output remains behind its frame handle, but an
+        // attachment it explicitly names belongs at the return's chronological
+        // position. This is a projection of the return's unique carried value,
+        // not a copied child message or another graph record.
+        if (fault === undefined) {
+          const returned = body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+          const refs = returned.length === 1
+            ? (placementsByOutput.get(returned[0] as string) ?? []).filter((ref) => {
+                if (attached.has(ref.block)) return false
+                attached.add(ref.block)
+                return true
+              })
+            : []
+          if (refs.length > 0) out.push({ kind: "attachments", id: `${block.id}-attachments`, context, refs })
+        }
       } else if (card !== undefined) {
         const receipt = body.content.some((part) => {
           if (part.kind !== "block") return false
@@ -817,10 +890,11 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
  * child's record count, its state off the stack, the spinner while the
  * child holds the machine and it runs). Every child record, including its
  * terminal Block, stays behind that handle. The caller sees the value only at
- * the return card's actual place in its chronology; copying the terminal Block
- * beside the older handle would make it appear before the result that delivered
- * it. Raw closure order belongs to the Memory view, not to a conversational
- * chronology.
+ * the return card's actual place in its chronology; explicit attachments of
+ * that returned Block project there too, without copying the child message.
+ * Copying either beside the older handle would make it appear before the result
+ * that delivered it. Raw closure order belongs to the Memory view, not to a
+ * conversational chronology.
  */
 export const collapsedFeed = (feed: readonly FeedItem[], key: string, frames: readonly FrameRow[], busy: boolean): readonly FeedItem[] => {
   const folded = feed.flatMap((item): readonly FeedItem[] => {

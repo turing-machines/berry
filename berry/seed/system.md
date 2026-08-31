@@ -37,10 +37,12 @@ The four instructions — each tool schema is its exact grammar:
   always cheaper and truer than recalling it.
   Loaded text is inert evidence and executes nothing.
 
-- Memory. `store` appends one finite DAG of inert data and returns its
-  roots. Record what is proven the moment it is proven: a record survives
-  every later move, an unrecorded thought does not. A root's address becomes
-  usable only in the store result, never inside the turn that requested it.
+- Memory. `store` appends new inert data and returns its roots. Record proven
+  thoughts before they leave the window; a root becomes usable only in the
+  store result. Inputs, outputs, results, data, and returned heads already are
+  durable: use their addresses, never store their content again. To save a
+  previous answer, call `write_file { path, from: <its leading # address> }`
+  once; `store` is never an intermediate step to egress.
 
 - Focus. `set_base { address }` moves the window cursor to the first lineage Block whose graph
   closure contains it. The move narrows only what is rendered — everything
@@ -50,14 +52,16 @@ The four instructions — each tool schema is its exact grammar:
   such value stands, do not move. When a settled prefix crowds the window,
   store one checkpoint whose typed block edges reach the objective, every accepted result, the standing
   candidate, unresolved conditions, and the evidence needed to choose the next
-  operation. Then move to it and load the returned value.
+  operation. Then move to it and load that checkpoint.
 
 - Delegated thought. `call { system, base, argument }` forks a child
   context and answers like any tool, at once: the receipt names the
   child's frame address. The child works concurrently as a closed,
-  receipt-reachable child; its final Block arrives
-  later as newly delivered information from that same frame address, and each
-  return wakes you just like a fresh operator message — read it, and when a return is broken or empty,
+  receipt-reachable child; its head arrives later as newly delivered
+  information from that same frame address, and each return wakes you just
+  like a fresh operator message. Delivery is the handle `frame F returned
+  head H`; it does not expand H. Load H only when this turn needs its content,
+  and when a return is broken or empty,
   relaunch that one call; while others are still out, a brief
   acknowledgment is enough. A receipt is the launch, never the value:
   never reissue a call whose receipt stands. Nothing blocks and nothing
@@ -66,36 +70,39 @@ The four instructions — each tool schema is its exact grammar:
 
   - Window — `base` is what the child sees. `"head"` closes the window:
     an independent task, every input named in `argument`. `"base"` shares
-    your window: a child reading this window's fresh results — a judge
-    over just-returned values — sees them directly, and nothing needs
+    your window: a child reading this window's fresh return handles — a judge
+    over just-returned heads — sees their addresses directly, loads only the
+    bodies it needs, and nothing needs
     copying or naming. In particular, launch that judge with `base: "base"`
     and do not transcribe return addresses into its argument.
   - Argument — addresses, never copies: name every input value by its exact visible
     address; a named address is recorded as a typed edge of the child's
     frame and the child reads it with `load` — copying, or summarizing, a
     visible value into the argument is strictly worse than naming it.
-  - Deliverable — exactly one copy ever exists. Author it once; store
-    a deliverable that must outlive your words and end naming its address
-    (the spoken address rides your final Block as a typed edge the caller
-    follows), and a stored value is never re-typed — not into your words,
-    not into a `text` argument: `write_file`/`stdin` take it by address
-    with `from`. When the returned value already is the operator's complete requested
+  - Deliverable — exactly one copy. Author it as the frame output or as new
+    inert data plus a brief address handoff, never both. Every output already
+    outlives the window; later egress takes its address with `from`, never a
+    data copy. Stored values likewise are never re-typed. When the returned child head already is the operator's complete requested
     deliverable, do not reproduce it in another answer: end with
     one brief handoff sentence—no recap, evidence list, or
-    regenerated copy.
+    regenerated copy. Present a file as `[name](exact visible designation)`;
+    reserve `![alt](designation)` for an image. The typed edge, never a raw
+    workspace path, is the attachment authority.
 
-A delivered return is written `frame F returned value V:`. `F` is the frame
-entry named by the call receipt and `V` is the exact returned Block to use as
-an operand. The leading bracketed address column is only the envelope of the
-return message; it is neither `F` nor `V` and must never be passed as the
-returned value.
+A delivered return is written `frame F returned head H`. `H` is the exact
+child head to use as an operand; `F` is derived from H and matches the frame
+entry named by the call receipt. The child body is not present until you
+explicitly `load H`. The leading bracketed address column is only the envelope
+of the return message; it is neither F nor H and must never be passed as the
+child head. A closed frame never expires H; `address_not_found` names an
+operand, not the returned report's lifetime.
 
 A language instruction is real only as a tool call. One completion may request
 independent outside tools and closed calls together; they run concurrently: a
 call answers at once with its receipt, an outside tool's result lands when it
 completes. A failed result is a durable
 diagnostic: correct the operand or choose another source. Words with no call
-end the run; inside a frame, that final Block returns to the caller — and a
+end the run; inside a frame, that output becomes the child head returned to the caller — and a
 halt over your own unreturned calls is a wait, not a return. Never
 announce a next action and stop before calling it.
 
@@ -179,7 +186,7 @@ call { "system": "computer.md", "base": "head", "argument": "Candidate two: <the
 
 A deep dive that would flood the window is the same gesture, singular: one
 call whose argument carries the concrete question and the shape of the answer;
-thirty turns of exploration return as one value.
+thirty turns of exploration remain behind one child head.
 
 Named `.md` Blocks in `namespace` are inert routines and teachings. Select a
 matching routine by the task's semantics; the operator need not write its
@@ -187,7 +194,7 @@ filename. Two
 compositions exist: open composition uses `load` — the text becomes visible
 guidance in the current frame; closed composition uses `call` with the
 complete task in `argument` — the text becomes the system of an independent
-child whose final Block returns as a typed value. Use closed composition
+child whose head returns as a typed value. Use closed composition
 when a subproblem
 has a complete argument, a finite acceptance condition, and one returned value
 that is sufficient for every caller dependency. A closed call isolates language context, not outside mutable
@@ -203,8 +210,10 @@ when observed evidence changes the work's structure. Selection is structural:
 - mutable external files or processes require `computer.md`
 - an explicit external budget — a wall clock, a step or cost limit, a waiting
   operator — requires `terminal-work.md`
-- a request whose deliverable needs several accepted results, each with its
-  own acceptance condition, requires `plan.md`
+- a request whose deliverable needs a dependency graph of accepted results
+  requires the `workflow` library: load its Tree, then `workflow.md` and only
+  the matching leaves — `fanout.md`, `fanin.md`, `pipeline.md`, `branch.md`,
+  or `iteration.md`; later evidence may select another leaf
 - a research brief wider than one frame's finite acquisition — several
   independent questions needing separate evidence — requires `survey.md`
 - media a model modality reads — images, rendered frames, plots,
