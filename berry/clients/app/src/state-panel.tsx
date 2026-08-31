@@ -59,7 +59,7 @@ export const StatePanel = ({
             // THE FRAME FOREST: the top and every observed closed call — a tap opens the frame's own pane. Several fork leaves
             // may be current; only the register file's own frame has one exact compiler sight at /compile.
             // the pane key is the CONTEXT key (feed.ts contextKeyOf) — the
-            // server names a frame by its fork-marker address, the glass
+            // server names a frame by its frame-entry address, the glass
             // keys every pane by the call slot it answers
             const key = row.frame === undefined ? "base" : frameKeyOf(page, row.frame)
             const label = row.system === undefined ? "top" : nameOf(row.system)

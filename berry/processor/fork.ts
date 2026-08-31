@@ -1,9 +1,10 @@
 import type { Block } from "../memory/block.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 
-/** The exact local grammar of a processor-minted fork marker. Its Block
- * address is the frame identity; this record only names the call slot that
- * caused the fork. Graph authentication remains Processor's responsibility. */
+/** The exact local grammar of a processor-minted frame entry. The entry is
+ * the child's initial head and stable frame identity; this record only names
+ * the call slot that caused the fork. Graph authentication remains
+ * Processor's responsibility. */
 export const forkOf = (block: Block): Readonly<{ call: string; at: number }> | undefined => {
   if (block.provenance !== "processor" || block.body.kind !== "output") return undefined
   const completion = block.body.completion

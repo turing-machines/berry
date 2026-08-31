@@ -500,7 +500,7 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
   assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
   const frames = receipts.flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [part.block] : []))
   assert.equal(frames.length, 3)
-  // the returns: each answers its marker and carries the child's value —
+  // the returns: each answers its frame entry and carries the child's value —
   // slot identity travels through the frame's name, whatever the arrival order
   assert.deepEqual(frames.map((frame) => {
     const landed = closure.find((block) => block.body.kind === "result" && block.body.call.equals(frame))
@@ -834,18 +834,18 @@ test("children live on the lifetime: an interrupt leaves them driving, and only 
   assert.equal(world.busy, false)
   assert.ok(machine.projection().length > 1) // the children still drive
   const roots = machine.projection()
-  machine.stop() // the lifetime tears the drives; durable markers remain retryable
+  machine.stop() // the lifetime tears the drives; durable frame entries remain retryable
   model.release()
   await new Promise((resolve) => setTimeout(resolve, 0))
   // A torn drive is not completion: receipts name frames no result answers.
   const blocks = blocksAt(memory, roots)
-  const markers = blocks.filter((block) => forkOf(block) !== undefined)
+  const entries = blocks.filter((block) => forkOf(block) !== undefined)
   const answered = new Set(blocks.flatMap((block) => block.body.kind === "result" ? [block.body.call.value] : []))
-  assert.ok(markers.length >= 2) // the descent forked at least twice
-  assert.ok(markers.every((marker) => !answered.has(marker.address.value)))
+  assert.ok(entries.length >= 2) // the descent forked at least twice
+  assert.ok(entries.every((entry) => !answered.has(entry.address.value)))
 })
 
-test("the durable marker owns restart: an unreturned frame retries from its marker, and a returned frame is never re-run", { timeout: 2_000 }, async () => {
+test("the durable frame entry owns restart: an unreturned frame retries from its entry, and a returned frame is never re-run", { timeout: 2_000 }, async () => {
   const memory = volatileMemory()
   const head = new VolatileHead()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
@@ -887,8 +887,8 @@ test("the durable marker owns restart: an unreturned frame retries from its mark
     if (memory.get(head.read() as Address)?.body.kind !== "output") return false
     return blocksAt(memory, [head.read() as Address]).some((held) => {
       if (held.body.kind !== "result") return false
-      const marker = memory.get(held.body.call)
-      return marker !== undefined && forkOf(marker) !== undefined
+      const entry = memory.get(held.body.call)
+      return entry !== undefined && forkOf(entry) !== undefined
     })
   }
   for (let at = 0; at < 200 && !settled(); at += 1) {
@@ -896,11 +896,11 @@ test("the durable marker owns restart: an unreturned frame retries from its mark
   }
   machineA.stop()
   await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.ok(settled()) // alpha returned and the machine spoke; beta's marker stands unreturned
+  assert.ok(settled()) // alpha returned and the machine spoke; beta's frame entry stands unreturned
 
   // BOOT B over the same record: the kick re-adopts exactly the
-  // receipt-named marker no return answers. The orphan child tip has no
-  // durable authority, so beta retries from its marker; alpha never re-runs.
+  // receipt-named frame entry no return answers. The orphan child tip has no
+  // durable authority, so beta retries from its entry; alpha never re-runs.
   const bArguments: string[] = []
   let betaWindow: Context | undefined
   const modelB: Model = {
@@ -927,11 +927,11 @@ test("the durable marker owns restart: an unreturned frame retries from its mark
   assert.ok(request)
   const receipts = line.filter((block) => block.body.kind === "result" && block.body.call.equals(request.address))
   assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1])
-  // both frames' returns stand on the line, each answering its own marker
+  // both frames' returns stand on the line, each answering its own entry
   const returns = line.filter((block) => {
     if (block.body.kind !== "result") return false
-    const marker = memory.get(block.body.call)
-    return marker !== undefined && forkOf(marker) !== undefined
+    const entry = memory.get(block.body.call)
+    return entry !== undefined && forkOf(entry) !== undefined
   })
   assert.equal(returns.length, 2)
   assert.doesNotMatch(JSON.stringify(returns.map((block) => block.content)), /"interrupted"/)
@@ -1017,10 +1017,10 @@ test("a frame's halt over its own forks is a wait: the child returns only after 
   assert.equal(run.halted, true)
   assert.equal(machine.projection().length, 1)
   const blocks = blocksAt(memory, machine.projection())
-  const markers = blocks.filter((block) => forkOf(block) !== undefined)
-  assert.equal(markers.length, 2)
-  for (const marker of markers) {
-    const landed = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(marker.address))
+  const entries = blocks.filter((block) => forkOf(block) !== undefined)
+  assert.equal(entries.length, 2)
+  for (const entry of entries) {
+    const landed = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(entry.address))
     assert.ok(landed !== undefined) // every fork returned
   }
   // the middle frame's return carries its LAST words: the waiting pass
@@ -1030,7 +1030,7 @@ test("a frame's halt over its own forks is a wait: the child returns only after 
     .map((block) => block.body.kind === "output" ? block.body.completion.content.find((part) => part.kind === "text") : undefined)
     .flatMap((part) => part?.kind === "text" ? [part.text] : [])
   assert.ok(values.includes("a done") && values.includes("b done") && values.includes("top done"))
-  const middle = markers.flatMap((marker) => blocks.filter((block) => block.body.kind === "result" && block.body.call.equals(marker.address)))
+  const middle = entries.flatMap((entry) => blocks.filter((block) => block.body.kind === "result" && block.body.call.equals(entry.address)))
     .flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [memory.get(part.block)] : []))
     .flatMap((value) => value?.content.find((part) => part.kind === "text")?.kind === "text" ? [value.content.find((part) => part.kind === "text")] : [])
   assert.ok(middle.some((part) => part?.kind === "text" && part.text === "a done"))
@@ -1082,17 +1082,17 @@ test("a detached grandchild parks its waiting parent once, then its late return 
   assert.equal(rootPasses, 3)
   assert.equal(machine.projection().length, 1)
   const blocks = blocksAt(memory, machine.projection())
-  const markers = blocks.filter((block) => forkOf(block) !== undefined)
-  assert.equal(markers.length, 2)
-  assert.ok(markers.every((marker) => blocks.some((block) => block.body.kind === "result" && block.body.call.equals(marker.address))))
+  const entries = blocks.filter((block) => forkOf(block) !== undefined)
+  assert.equal(entries.length, 2)
+  assert.ok(entries.every((entry) => blocks.some((block) => block.body.kind === "result" && block.body.call.equals(entry.address))))
   assert.equal(blocks.some((block) => block.body.kind === "output" && block.body.completion.stop === "watchdog"), false)
   const graph = new Graph(memory)
-  const outerMarker = markers.find((marker) => {
-    const lead = marker.parents[0]
-    return lead !== undefined && !markers.some((other) => !other.address.equals(marker.address) && graph.reachable(lead, other.address))
+  const outerEntry = entries.find((entry) => {
+    const lead = entry.parents[0]
+    return lead !== undefined && !entries.some((other) => !other.address.equals(entry.address) && graph.reachable(lead, other.address))
   })
-  assert.ok(outerMarker !== undefined)
-  const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outerMarker.address))
+  assert.ok(outerEntry !== undefined)
+  const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outerEntry.address))
   const returned = outerReturn?.content.find((part) => part.kind === "block")
   const value = returned?.kind === "block" ? memory.get(returned.block) : undefined
   const words = value?.content.find((part) => part.kind === "text")
@@ -1143,13 +1143,13 @@ test("a grandchild return arriving during its parent's model pass lands after th
   assert.equal(rootPasses, 3)
   const graph = new Graph(memory)
   const blocks = blocksAt(memory, machine.projection())
-  const markers = blocks.filter((block) => forkOf(block) !== undefined)
-  const outer = markers.find((marker) => {
-    const lead = marker.parents[0]
-    return lead !== undefined && !markers.some((other) => !other.address.equals(marker.address) && graph.reachable(lead, other.address))
+  const entries = blocks.filter((block) => forkOf(block) !== undefined)
+  const outer = entries.find((entry) => {
+    const lead = entry.parents[0]
+    return lead !== undefined && !entries.some((other) => !other.address.equals(entry.address) && graph.reachable(lead, other.address))
   })
   assert.ok(outer !== undefined)
-  const inner = markers.find((marker) => marker.parents[0] !== undefined && graph.reachable(marker.parents[0], outer.address))
+  const inner = entries.find((entry) => entry.parents[0] !== undefined && graph.reachable(entry.parents[0], outer.address))
   assert.ok(inner !== undefined)
   const innerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(inner.address))
   const outerReturn = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(outer.address))
@@ -1199,9 +1199,9 @@ test("a frame's patience wall is cumulative across detached tool landings instea
   assert.equal(outerPasses, 3)
   assert.equal(rootPasses, 3)
   const blocks = blocksAt(memory, machine.projection())
-  const marker = blocks.find((block) => forkOf(block) !== undefined)
-  assert.ok(marker !== undefined)
-  const returned = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(marker.address))
+  const entry = blocks.find((block) => forkOf(block) !== undefined)
+  assert.ok(entry !== undefined)
+  const returned = blocks.find((block) => block.body.kind === "result" && block.body.call.equals(entry.address))
   const part = returned?.content.find((held) => held.kind === "block")
   const value = part?.kind === "block" ? memory.get(part.block) : undefined
   assert.equal(value?.body.kind === "output" ? value.body.completion.stop : undefined, "watchdog")

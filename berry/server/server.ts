@@ -300,7 +300,7 @@ export class BerryServer {
       return [block.body.call.value]
     }))
     for (const block of blocks) {
-      // a frame is returned when a result answers the MARKER itself — the
+      // a frame is returned when a result answers the FRAME ENTRY itself — the
       // slot's receipt answers the slot at fork time and proves nothing
       const fork = forkOf(block)
       if (fork !== undefined && answered.has(`${block.address.value}#0`)) returned.add(block.address.value)
@@ -315,7 +315,7 @@ export class BerryServer {
     // wakeable by law; the top is always current
     const frames: FrameRow[] = [{ ...(system === undefined ? {} : { system }), state: "current" }]
     for (const block of blocks) {
-      // only the processor's fork marker is a frame; a model's request —
+      // only the processor's frame entry is a frame; a model's request —
       // any arity, one included — is the fork point, never a frame row
       if (block.body.kind !== "output" || forkOf(block) === undefined) continue
       const call = callsOf(block.body.completion)[0]

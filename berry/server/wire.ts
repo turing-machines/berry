@@ -88,7 +88,7 @@ export type StateView = Readonly<{
 
 /** One row of THE FRAME FOREST as the operator sees it:
  * the top (the register file's own chain — no `frame`), and every closed
- * call the lineage holds: `frame` is the fork marker from which the child's
+ * call the lineage holds: `frame` is the frame entry from which the child's
  * register state is derived, `system` the address of its system block,
  * `state` where it stands — `current` is alive (driving or wakeable;
  * nothing suspends under the uniform form), `returned` has produced its

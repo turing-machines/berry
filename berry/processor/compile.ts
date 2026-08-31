@@ -514,7 +514,7 @@ export class ContextCompiler {
             ? this.#pagedText(block.body.content, block, addresses)
             : this.#expandedText(block.body.content, block, addresses)
         // A frame return has three existing graph identities: this result's
-        // envelope, the marker it answers, and the value edge it carries.
+        // envelope, the frame entry it answers, and the value edge it carries.
         // State the latter two by role. Leaving the value as an anonymous
         // bracket inside expanded content made a model pass the envelope to
         // a downstream judge as though it were the returned report.

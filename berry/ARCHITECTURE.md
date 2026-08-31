@@ -82,11 +82,11 @@ Minimality here is semantic, not the transitive reduction of an untyped DAG.
 Each direct parent is an authenticated local statement of a Body role, even
 when another path reaches the same address. There are no nominal fork, join,
 merge, return, payload, tree, or sequence vertices or edge kinds. A closed call
-needs exactly two ordinary Blocks at launch: the fork marker is the child's
-head and the receipt is the caller's head; one Block cannot name both register
-states because a head derives one computation space. The eventual return is
-the ordinary multi-parent result append itself. No additional join vertex is
-created.
+needs exactly two ordinary Blocks at launch: the frame entry is the child's
+initial head and the receipt is the caller's head; one Block cannot name both
+register states because a head derives one computation space.
+The eventual return is the ordinary multi-parent result append itself. No
+additional join vertex is created.
 
 The parent vector is the sole stored edge relation. Body addresses and explicit
 lineage leads are folded into it once by first-occurrence uniqueness; two roles
@@ -163,7 +163,8 @@ Registers = { head, base, tag, frame? }
 - `tag` names the computation lineage and the block that links its system,
   namespace, tool table, model identity, optional capabilities declaration,
   and optional startup argument
-- `frame` names the closed call whose continuation is running
+- `frame` names the frame entry of the closed call whose continuation is
+  running
 - absent `frame` means the top level
 
 There is no separate activation object, instruction cursor, or hidden
@@ -178,18 +179,23 @@ origin                         -> head = base = tag = origin, frame = none
 first declaration d            -> head = base = tag = d,      frame = none
 later declaration d            -> head = tag = d, preserve base, frame = none
 ordinary input/output/result e -> preserve base/tag/frame, head = e
-fork marker f for call c        -> head = frame = f, preserve tag,
+frame entry f for call c        -> head = frame = f, preserve tag,
                                    base = select(c.base)
 successful set_base result r    -> head = r, base = project(r.target),
                                    preserve tag/frame
 ```
 
+The frame entry is not a root of the whole DAG: it has the caller lineage and
+the call request among its dependencies. It is the entry vertex of the child
+primary lineage. At launch `head = frame = f`; later `head` advances while
+`frame = f` remains the stable identity of that computation space.
+
 The empty parentless data Block is the origin. A declaration is the data Block
 that follows an origin or an already derived computation line and carries the
 configuration roles required by Machine. Stored data remains off the primary
 line and therefore cannot masquerade as a state transition. `select("head")`
-is the marker itself, `select("base")` is the caller's derived base, and an
-explicit selection is its projection onto the marker lineage. A return is an
+is the frame entry itself, `select("base")` is the caller's derived base, and an
+explicit selection is its projection onto the frame-entry lineage. A return is an
 ordinary result on the caller's current line; consequently a late return can
 advance only `head` and can never restore the base, tag, or frame that existed
 when the child was launched.
@@ -198,8 +204,8 @@ Processor owns the selected primary head through one `HeadPort`; the port is
 the persistence boundary of that register, not a second owner. During a
 recorded fork the same Processor also advances the finite set of child heads it
 is awaiting. Those live selections are scheduling state only. The durable
-continuation of an unreturned frame is its receipt-reachable marker; after a
-torn lifetime Processor retries that frame from the marker. Intermediate child
+continuation of an unreturned frame is its receipt-reachable entry; after a
+torn lifetime Processor retries that frame from the entry. Intermediate child
 Blocks outside the durable root closure have no continuation authority and are
 never recovered by enumerating storage. This is deliberately at-least-once
 across a torn lifetime: exact recovery of an orphan branch tip would require a
@@ -551,10 +557,10 @@ independently and receives exactly one terminal result, so one bad operand
 cannot erase a sibling request and a broken port answers its own slot. A
 closed `call` is the same derived fork operation at every cardinality — an
 ordinary tool whose answer is THE RECEIPT: the slot answers at fork time,
-naming the fork marker's address — the frame's one identity — so a bundle
+naming the frame entry's address — the frame's one identity — so a bundle
 of calls completes like any tool bundle and the model speaks over the
 receipts. The child drives detached on the processor lifetime; its RETURN
-lands later as its own result answering the marker itself, and EVERY
+lands later as its own result answering the frame entry itself, and EVERY
 return wakes the caller — the model supervises each arrival and may
 relaunch a broken child. A frame's own halt over unreturned
 forks is a wait, never a return: the unchanged immutable head parks once,
@@ -562,11 +568,11 @@ without redispatching the same completion or refreshing the frame's finite
 patience wall. Nothing blocks and nothing suspends:
 a waiting line is simply wakeable — by a landing, a return, or any word —
 and a word never tears the work. Language instructions in the same bundle
-observe the same pre-turn context. The fork frame retains the parent
+observe the same pre-turn context. The frame entry retains the parent
 request as a typed edge, so a recorded launch replays without a hidden
 continuation table: revival re-detaches open top-line tool slots and re-adopts
-every receipt-named marker no return answers, retrying that frame from the
-marker. The marker's primary predecessor has the caller's complete derived
+every receipt-named frame entry no return answers, retrying that frame from the
+entry. The entry's primary predecessor has the caller's complete derived
 state; its derived `frame` is therefore the caller relation for a nested fork.
 Loop reads that graph fact when the child returns and never copies caller
 identity into a callback or scheduler record. Revival
@@ -580,7 +586,7 @@ A return has the scheduling force of fresh input but is not an `input` Block.
 It is the existing `result(call = frame, at = 0)` form, appended to the caller's
 primary lineage in arrival order and projected by the chat dialect as newly
 delivered user information. Thus an operator word remains provenance-bearing
-World input, while a return remains a Processor-authored result. The marker
+World input, while a return remains a Processor-authored result. The frame-entry
 address in `result.call` is both the source identity shown to the model and the
 link back to the immediate call receipt; no future handle, pending table, event
 wrapper, or second frame identifier exists. `call` arguments are exactly
@@ -592,7 +598,7 @@ not a second multi-head register. Forked model passes therefore run with that
 watch disabled: their deltas cannot be interleaved into a fictitious answer.
 Their committed Blocks are nevertheless observable before the join through
 the finite closure of the durable head plus Processor's live fork heads. Branch
-identity comes only from the recorded fork frames; the observation set is an
+identity comes only from the recorded frame entries; the observation set is an
 address vector over Blocks that already stand, never a parallel frame-state
 table or continuation authority.
 Removing that aperture cannot alter execution or the eventual join.
@@ -614,14 +620,14 @@ never presented as either role.
 The collapsed Glass projection keeps the child's whole stretch, including its
 final Block, behind the call handle. On the caller surface the returned value
 appears only in the return result at the result's actual chronological
-position. The call handle is captioned by the processor-minted frame marker,
+position. The call handle is captioned by the processor-minted frame entry,
 not by its system operand: sibling calls may share one system while their
-markers are distinct. It may navigate to the child and the result may navigate
+frame entries are distinct. It may navigate to the child and the result may navigate
 to its typed value, but projection never copies that value beside the earlier
 handle: doing so would visually place a value before the event that delivered
 it. Glass never substitutes a flattened DAG closure for this chronology: raw
 graph inspection belongs to Memory, while entering the call handle projects the
-child's own thread. Parallel returns remain paired by their marker addresses
+child's own thread. Parallel returns remain paired by their frame-entry addresses
 and value edges.
 
 A non-aborted cycle failure commits one terminal `trap` output before the
@@ -913,7 +919,7 @@ value lands on the parent line as it arrives — a return that wakes the
 caller — and the aperture narrows as
 frames finish. Tool lifecycle acknowledgements commit with their
 landing; work torn by the lifetime is retried — the record keeps the open
-top-line slot or the unreturned marker, and revival serves the slot or frame
+top-line slot or the unreturned frame entry, and revival serves the slot or frame
 again from that durable request.
 
 `tag` is extensional: equal system, namespace, tool table, model, optional

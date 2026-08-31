@@ -29,7 +29,7 @@ export type BubbleSegment =
 
 /** Every item carries the context it ran under — the view filter's key.
  * A scalar call is its frame Block; one slot of a recorded bundle is the
- * durable pair (request, at). Fork frames retain that pair and let the fold
+ * durable pair (request, at). Frame entries retain that pair and let the fold
  * join their child stretches without a client-side branch table. */
 export type FeedItem =
   | Readonly<{
@@ -84,9 +84,9 @@ export type FeedItem =
       tone: "pending" | "ok" | "bad"
       /** A FRAME HANDLE: the card of a closed call. `key` is its stable
        * scalar-frame or bundle-slot context; `frame` is the processor-minted
-       * fork Block and therefore the branch's displayed identity once it
+       * frame-entry Block and therefore the branch's displayed identity once it
        * stands. `target` is the same frame when present, otherwise the system
-       * operand during the instant before the marker exists. */
+       * operand during the instant before the frame entry exists. */
       enter?: Readonly<{ key: string; target: string; frame?: string }>
     }
   /** `busy` draws the spinner beside the label — the activity in flight. */
@@ -280,7 +280,7 @@ export const surfaceKey = (context: string, name: string): string => `${context}
  * its slot — arity one included. */
 export const contextKeyOf = (call: string, at: number): string => `${call}#${at}`
 
-/** Context is a primary-edge fold. A fork marker enters its authenticated
+/** Context is a primary-edge fold. A frame entry enters its authenticated
  * call slot; every other record inherits its primary parent's context. */
 const contextsOf = (trace: readonly WireBlock[]): ReadonlyMap<string, string> => {
   const contexts = new Map<string, string>()
@@ -425,7 +425,7 @@ const forkOf = (block: WireBlock): Readonly<{ call: string; at: number }> | unde
   return undefined
 }
 
-/** A frame ADDRESS (the processor's fork marker) resolved to its
+/** A frame ADDRESS (the processor's frame entry) resolved to its
  * context key off the page — the server's frame rows name frames by
  * address, the glass keys every pane by context. */
 export const frameKeyOf = (page: TracePage, frame: string): string => {
@@ -583,7 +583,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       ]
       out.push({ kind: "bubble", id: block.id, context, side: "user", segments, pending: queued.has(block.id), ...(from === undefined ? {} : { from }), ...(at === undefined ? {} : { at }) })
     } else if (body.kind === "output") {
-      // A fork frame is Processor provenance for one parent bundle slot. Its
+      // A frame entry is Processor provenance for one parent bundle slot. Its
       // call is already represented by that slot's card; drawing it again
       // gives one operation two handles and duplicates the entry argument.
       if (forkOf(block) !== undefined) continue
@@ -597,8 +597,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         if (segments.length > 0) out.push({ kind: "bubble", id: `${block.id}-said`, context, side: "assistant", segments })
         bundle.forEach((held, at) => {
           // THE CLOSED CALL'S CARD IS THE FRAME'S HANDLE. The processor-minted
-          // marker is the branch identity; the system is shared executable
-          // content and cannot distinguish sibling calls. Before the marker
+          // frame entry is the branch identity; the system is shared executable
+          // content and cannot distinguish sibling calls. Before the entry
           // exists, the resolved system is the only truthful provisional
           // caption. Once it stands, every surface writes the frame address.
           const asked = held.tool === "call" ? recordOf(held.args)?.["system"] : undefined
@@ -644,12 +644,12 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       const card = cards.get(contextKeyOf(body.call, body.at ?? 0))
       const answer = wordsOf(body.content)
       const fault = faultOf(body.content)
-      const marker = byId.get(body.call)
-      if (marker !== undefined && forkOf(marker) !== undefined) {
-        // A FRAME'S RETURN: the result answers the marker itself. The chip
+      const entry = byId.get(body.call)
+      if (entry !== undefined && forkOf(entry) !== undefined) {
+        // A FRAME'S RETURN: the result answers the frame entry itself. The chip
         // that launched the frame closes on it, and the return stands in
         // the chronology — the arrival the caller was woken by.
-        const fork = forkOf(marker) as Readonly<{ call: string; at: number }>
+        const fork = forkOf(entry) as Readonly<{ call: string; at: number }>
         const chip = cards.get(contextKeyOf(fork.call, fork.at))
         if (chip !== undefined) {
           chip.tone = fault === undefined ? "ok" : "bad"

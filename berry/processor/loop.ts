@@ -7,7 +7,7 @@ import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
 
 /** One live frame and the tip currently selected for its line. No
  * future/callback/caller copy is identity: every relation is read from the
- * marker the receipt names and the eventual return answers. */
+ * frame entry the receipt names and the eventual return answers. */
 type FrameObservation = {
   frame: Address
   head: Address
@@ -31,7 +31,7 @@ export type LoopOptions = Readonly<{
     fork(request: ToolRequest): Address
     haltedAt(head: Address): boolean
     /** Append one result on the line whose tip stands. `call` is the
-     * request output for a tool slot and the frame marker for a return;
+     * request output for a tool slot and the frame entry for a return;
      * `at` is the slot (zero for a frame's one return). */
     land(call: Address, at: number, tip: Address, content: Content): Address
     /** The unanswered external slots of the trailing request at this tip —
@@ -41,9 +41,9 @@ export type LoopOptions = Readonly<{
      * landings own the continuation. Empty when the tip IS the request
      * (the step road re-dispatches it whole). */
     openAt(tip: Address): Readonly<{ requests: readonly ToolRequest[]; resting: boolean }>
-    /** The line's unreturned frames at this tip — fork markers a receipt
+    /** The line's unreturned frames at this tip — frame entries a receipt
      * names whose return no result answers. The boot revival read. */
-    forksAt(tip: Address): readonly Address[]
+    framesAt(tip: Address): readonly Address[]
     returnedAt(head: Address, frame: Address): Address | undefined
     snapshot(): Address
     stepAt(head: Address, options?: Readonly<{ signal?: AbortSignal; observe?: boolean; isCurrent?: () => boolean }>): Promise<StepResult>
@@ -58,7 +58,7 @@ export type LoopOptions = Readonly<{
 /**
  * THE RECEIPT FORM (the operator's resolution, 2026-08-30, evening): a
  * `call` is an ordinary tool — its slot answers AT ONCE with a receipt
- * naming the forked frame (the fork marker's address, the one identity),
+ * naming the forked frame (the frame entry's address, the one identity),
  * so a bundle of calls completes like any tool bundle and the model
  * speaks over the receipts. The frame's RETURN is a later block on the
  * caller's line answering that same address — and EVERY return wakes the
@@ -166,7 +166,7 @@ export class Loop {
       // are adopted directly by #slot; the map makes this scan idempotent.
       this.#transition.absorb?.()
       this.#drain()
-      for (const frame of this.#transition.forksAt(this.#transition.snapshot())) this.#adopt(frame, frame, maxSteps, run)
+      for (const frame of this.#transition.framesAt(this.#transition.snapshot())) this.#adopt(frame, frame, maxSteps, run)
       while (steps < maxSteps) {
         this.#transition.absorb?.()
         this.#drain()
@@ -229,7 +229,7 @@ export class Loop {
     for (const held of requests) this.#slot(held, (content) => this.#landTop(held, content), maxSteps, run)
   }
 
-  /** One return operation. The frame marker identifies the source; caller
+  /** One return operation. The frame entry identifies the source; caller
    * absence means the top line, otherwise the result lands on that frame's
    * line. There is no future id and no second completion channel. */
   #return(frame: Address, value: Address): void {
@@ -267,7 +267,7 @@ export class Loop {
 
   /** One slot's service. A tool detaches and lands by arrival. A call is
    * an ordinary tool whose answer is the receipt: the frame forks and the
-   * slot answers NOW, naming the fork marker — the frame's one identity;
+   * slot answers NOW, naming the frame entry — the frame's one identity;
    * the return rides `returns` later. */
   #slot(request: ToolRequest, land: (content: Content) => void, maxSteps: number, run?: number): void {
     if (request.tool === "call") {
@@ -322,7 +322,7 @@ export class Loop {
   }
 
   /** Fresh and restored frames take the same road. A restored frame starts
-   * at its durable marker; no orphan descendant is searched or selected. */
+   * at its durable entry; no orphan descendant is searched or selected. */
   #adopt(frame: Address, head: Address, maxSteps: number, run?: number): void {
     if (this.#frames.has(frame.value)) return
     const observation: FrameObservation = {
@@ -404,8 +404,8 @@ export class Loop {
       this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
       this.#finish(observation, terminal, run)
     } catch (error) {
-      // a torn lifetime leaves the durable marker open; the next power-on
-      // retries the frame from that marker
+      // a torn lifetime leaves the durable frame entry open; the next power-on
+      // retries the frame from that entry
       if (this.#frames.get(frame.value) === observation) {
         this.#frames.delete(frame.value)
         this.#publish()

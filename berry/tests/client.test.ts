@@ -207,18 +207,18 @@ const pageOf = (
 const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
-test("the receipt keeps the chip spinning and the RETURN closes it: a call's receipt names the marker and stays pending; the frame's return answers the marker and lands in the chronology as the sole carrier of the returned value", () => {
+test("the receipt keeps the chip spinning and the RETURN closes it: a call's receipt names the frame entry and stays pending; the return answers that entry and lands in the chronology as the sole carrier of the returned value", () => {
   const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "launching" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
-  const marker = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
   const childEnd = { id: "c2", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child done" }] } } }
   const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
 
-  const running = pageOf([top, marker, receipt, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
+  const running = pageOf([top, entry, receipt, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const launched = buildFeed(running).find((item) => item.kind === "card" && item.id === "call1#0")
   assert.ok(launched?.kind === "card" && launched.tone === "pending") // the receipt is the launch, never the value
 
-  const done = pageOf([top, marker, receipt, childEnd, landed], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "returned" }])
+  const done = pageOf([top, entry, receipt, childEnd, landed], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "returned" }])
   const feed = buildFeed(done)
   const chip = feed.find((item) => item.kind === "card" && item.id === "call1#0")
   assert.ok(chip?.kind === "card" && chip.tone === "ok") // the return closed the launch; its own typed edge carries the value
@@ -232,11 +232,11 @@ test("the receipt keeps the chip spinning and the RETURN closes it: a call's rec
 test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its argument is the child's system-framed entry value — the child's records descend from the frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
   const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
-  // THE FAITHFUL SHAPE: the processor mints a fork marker for every closed
+  // THE FAITHFUL SHAPE: the processor mints a frame entry for every closed
   // call — arity one included — and the child's primary line descends from
-  // the MARKER (a fixture rooted elsewhere once hid the live "0 records"
+  // the ENTRY (a fixture rooted elsewhere once hid the live "0 records"
   // divergence behind a green witness)
-  const marker = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
   const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } } } }
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }] } }
@@ -245,7 +245,7 @@ test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and i
   const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, call: "f1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
   const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "the routine returned" }] } } }
   // while the child runs: the stack says the child is current, the page is busy
-  const running = pageOf([top, marker, receipt, childOut, childResult, aside, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
+  const running = pageOf([top, entry, receipt, childOut, childResult, aside, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const feed = buildFeed(running)
   assert.deepEqual(feed.map((item) => [item.kind, item.context]), [
     ["bubble", "base"],
@@ -269,7 +269,7 @@ test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and i
   assert.ok(argument?.kind === "bubble" && argument.side === "user" && argument.seam === "argument")
   assert.deepEqual(argument.segments, [{ kind: "text", text: "the task" }])
   // after the return: the resume lands on the call card, the child is returned, the top speaks again
-  const done = pageOf([top, marker, receipt, childOut, childResult, aside, childEnd, resume, after], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "returned" }])
+  const done = pageOf([top, entry, receipt, childOut, childResult, aside, childEnd, resume, after], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "returned" }])
   const later = buildFeed(done)
   const landed = later.find((item) => item.kind === "card" && item.enter !== undefined)
   assert.ok(landed?.kind === "card" && landed.tone === "ok")
@@ -299,7 +299,7 @@ test("a collapsed caller keeps the final child Block behind its handle and shows
       completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", argument: "take a screenshot" } } },
     },
   }
-  // the faithful shape: the processor's fork marker is the child's frame
+  // the faithful shape: the processor's frame entry is the child's frame
   const shotFrame: WireBlock = {
     id: "shot-frame",
     parents: ["shot-call", DECL],

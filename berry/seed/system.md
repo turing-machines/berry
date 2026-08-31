@@ -83,8 +83,8 @@ The four instructions — each tool schema is its exact grammar:
     one brief handoff sentence—no recap, evidence list, or
     regenerated copy.
 
-A delivered return is written `frame F returned value V:`. `F` is the fork
-marker named by the call receipt and `V` is the exact returned Block to use as
+A delivered return is written `frame F returned value V:`. `F` is the frame
+entry named by the call receipt and `V` is the exact returned Block to use as
 an operand. The leading bracketed address column is only the envelope of the
 return message; it is neither `F` nor `V` and must never be passed as the
 returned value.

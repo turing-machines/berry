@@ -222,8 +222,8 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   assert.equal(initial.busy, true)
   assert.equal(initial.frames[0]?.state, "current") // the top never suspends under the uniform form
   assert.equal(initial.frames.filter((frame) => frame.frame !== undefined && frame.state === "current").length, 2)
-  const forkFrames = initial.trace.filter((block) => block.provenance === "processor" && block.body.kind === "output" && JSON.stringify(block.body.completion.content).includes('"fork"'))
-  assert.equal(forkFrames.length, 2)
+  const frameEntries = initial.trace.filter((block) => block.provenance === "processor" && block.body.kind === "output" && JSON.stringify(block.body.completion.content).includes('"fork"'))
+  assert.equal(frameEntries.length, 2)
 
   const socket = new WebSocket(`ws://127.0.0.1:${address.port}/events`)
   await new Promise<void>((resolve, reject) => {
@@ -250,16 +250,16 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   }
   assert.match(JSON.stringify(partial.trace), /first answer/)
   assert.doesNotMatch(JSON.stringify(partial.trace), /second answer/)
-  const firstFrame = forkFrames.find((block) => JSON.stringify(block.body).includes('"at":0'))
-  const secondFrame = forkFrames.find((block) => JSON.stringify(block.body).includes('"at":1'))
-  assert.ok(firstFrame !== undefined && secondFrame !== undefined)
-  assert.equal(partial.frames.find((frame) => frame.frame === firstFrame.id)?.state, "returned")
-  assert.equal(partial.frames.find((frame) => frame.frame === secondFrame.id)?.state, "current")
+  const firstEntry = frameEntries.find((block) => JSON.stringify(block.body).includes('"at":0'))
+  const secondEntry = frameEntries.find((block) => JSON.stringify(block.body).includes('"at":1'))
+  assert.ok(firstEntry !== undefined && secondEntry !== undefined)
+  assert.equal(partial.frames.find((frame) => frame.frame === firstEntry.id)?.state, "returned")
+  assert.equal(partial.frames.find((frame) => frame.frame === secondEntry.id)?.state, "current")
   // the receipts answered both slots at fork time; the finished branch's
-  // RETURN stands on the caller's line answering its marker — no sibling
+  // RETURN stands on the caller's line answering its frame entry — no sibling
   // holds it back
   assert.equal(partial.trace.filter((block) => block.body.kind === "result").length, 3)
-  assert.equal(partial.trace.some((block) => block.body.kind === "result" && block.body.call === firstFrame.id), true)
+  assert.equal(partial.trace.some((block) => block.body.kind === "result" && block.body.call === firstEntry.id), true)
 
   model.release("second")
   let settled = partial
@@ -270,8 +270,8 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   assert.equal(settled.busy, false)
   assert.match(JSON.stringify(settled.trace), /first answer/)
   assert.match(JSON.stringify(settled.trace), /second answer/)
-  assert.equal(settled.frames.find((frame) => frame.frame === firstFrame.id)?.state, "returned")
-  assert.equal(settled.frames.find((frame) => frame.frame === secondFrame.id)?.state, "returned")
+  assert.equal(settled.frames.find((frame) => frame.frame === firstEntry.id)?.state, "returned")
+  assert.equal(settled.frames.find((frame) => frame.frame === secondEntry.id)?.state, "returned")
 })
 
 test("POST /interrupt drains the run and exposes idle immediately", { timeout: 1_000 }, async (t) => {

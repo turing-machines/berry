@@ -111,7 +111,7 @@ export class Processor {
         exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
         fork: (request) => this.#fork(request),
         haltedAt: (head) => this.#halted(this.#derive(head)),
-        forksAt: (tip) => this.#openForks(tip),
+        framesAt: (tip) => this.#openFrames(tip),
         land: (call, at, tip, content) => this.#landAt(call, at, tip, content),
         openAt: (tip) => this.#openAt(tip),
         returnedAt: (head, frame) => this.#returnedAt(head, frame),
@@ -196,22 +196,22 @@ export class Processor {
     if (head === undefined) return false
     const block = this.#memory.get(head)
     if (block?.body.kind === "output" && !this.#halted(this.#derive(head))) return true
-    return this.#openAt(head).requests.length > 0 || this.#openForks(head).length > 0
+    return this.#openAt(head).requests.length > 0 || this.#openFrames(head).length > 0
   }
 
   /** THE LANDING: one result appended on the line whose tip stands. A tool
-   * result answers its request output and a frame return answers its marker;
+   * result answers its request output and a frame return answers its entry;
    * both are the same BlockDraft.result algebra. */
   #landAt(call: Address, at: number, tip: Address, content: Content): Address {
     return this.#appendResult(this.#block(call), at, tip, content)
   }
 
-  /** The line's unreturned frames: fork markers a call slot's receipt
+  /** The line's unreturned frames: frame entries a call slot's receipt
    * names (its block edge) with no return answering them on this line —
-   * no result whose call IS the marker. Walked from the tip to `root`
-   * (a frame's own marker) or the line's start. A value edge that is not
-   * an authenticated marker is simply not a fork. */
-  #openForks(tip: Address, root?: Address): readonly Address[] {
+   * no result whose call IS the entry. Walked from the tip to `root`
+   * (a frame's own entry) or the line's start. A value edge that is not
+   * an authenticated frame entry is simply not a fork. */
+  #openFrames(tip: Address, root?: Address): readonly Address[] {
     const receipts: Address[] = []
     const returned = new Set<string>()
     let cursor: Address | undefined = tip
@@ -220,18 +220,18 @@ export class Processor {
       if (block === undefined) break
       if (block.body.kind === "result") {
         const request = this.#memory.get(block.body.call)
-        if (request !== undefined && this.#forkedCall(request) !== undefined) returned.add(block.body.call.value)
+        if (request !== undefined && this.#frameCall(request) !== undefined) returned.add(block.body.call.value)
         else if (request?.body.kind === "output" && callsOf(request.body.completion)[block.body.at ?? 0]?.tool === "call") {
           for (const part of block.body.content) {
             if (part.kind !== "block") continue
             const named = this.#memory.get(part.block)
-            if (named !== undefined && this.#forkedCall(named) !== undefined) receipts.push(part.block)
+            if (named !== undefined && this.#frameCall(named) !== undefined) receipts.push(part.block)
           }
         }
       }
       cursor = this.#graph.parents(cursor)[0]
     }
-    return receipts.filter((marker) => !returned.has(marker.value))
+    return receipts.filter((entry) => !returned.has(entry.value))
   }
 
   /** The unanswered external slots of the trailing request at this tip.
@@ -257,7 +257,7 @@ export class Processor {
     }
     const request = blocks[at]
     if (request === undefined || request.body.kind !== "output" || at === blocks.length - 1) return none
-    if (this.#forkedCall(request) !== undefined) return none
+    if (this.#frameCall(request) !== undefined) return none
     const answered = new Set<number>()
     for (let held = at + 1; held < blocks.length; held += 1) {
       const block = blocks[held] as Block
@@ -368,13 +368,13 @@ export class Processor {
     return frame
   }
 
-  /** The marker's primary predecessor derives the caller frame. */
+  /** The frame entry's primary predecessor derives the caller frame. */
   #callerAt(frame: Address): Address | undefined {
-    const marker = this.#block(frame)
-    if (this.#forkedCall(marker) === undefined || marker.body.kind !== "output") {
-      throw new ProcessorFault("invalid_registers", "frame does not name a fork marker")
+    const entry = this.#block(frame)
+    if (this.#frameCall(entry) === undefined || entry.body.kind !== "output") {
+      throw new ProcessorFault("invalid_registers", "frame does not name a frame entry")
     }
-    return this.#priorRegisters(marker).frame
+    return this.#priorRegisters(entry).frame
   }
 
   /** A child returns its final Block directly. A halt over open children is
@@ -387,7 +387,7 @@ export class Processor {
     if (head.body.kind !== "output") return undefined
     if (head.body.completion.stop !== "halt") return head.address
     if (callsOf(head.body.completion).length > 0) return undefined
-    return this.#openForks(head.address, frame).length === 0 ? head.address : undefined
+    return this.#openFrames(head.address, frame).length === 0 ? head.address : undefined
   }
 
   /** One instruction cycle contains exactly one accepted model completion. */
@@ -614,7 +614,7 @@ export class Processor {
           registers = { ...registers, head: block.address }
           break
         case "output": {
-          const call = this.#forkedCall(block, registers)
+          const call = this.#frameCall(block, registers)
           registers = call === undefined
             ? { ...registers, head: block.address }
             : {
@@ -659,14 +659,14 @@ export class Processor {
     return this.#project(block.address, target)
   }
 
-  /** Only a processor-minted FORK marker opens a frame. A model's scalar
+  /** Only a processor-minted FRAME ENTRY opens a frame. A model's scalar
    * call is an ordinary bundle and remains on the caller lineage until JOIN. */
-  #forkedCall(block: Block, derivedPrior?: Registers): Call | undefined {
+  #frameCall(block: Block, derivedPrior?: Registers): Call | undefined {
     const fork = forkOf(block)
     if (fork === undefined || block.body.kind !== "output") return undefined
     const completion = block.body.completion
-    const markerCall = completion.call
-    if (markerCall === undefined) return undefined
+    const entryCall = completion.call
+    if (entryCall === undefined) return undefined
     let callerAddress: Address
     try {
       callerAddress = Address.parse(fork.call)
@@ -684,14 +684,14 @@ export class Processor {
       const decoded = this.#decode(caller.body.completion, this.#compile(prior))
       const call = decoded.calls[fork.at]
       if (call?.tool !== "call" || decoded.faults.has(fork.at)) return undefined
-      if (this.#json.stringify(call.args) !== this.#json.stringify(markerCall.args)) return undefined
+      if (this.#json.stringify(call.args) !== this.#json.stringify(entryCall.args)) return undefined
       const expected = Address.unique([
         prior.head,
         caller.address,
         ...this.#callReferences(call, decoded.addresses),
       ])
       if (!Address.same(expected, parents)) return undefined
-      return markerCall
+      return entryCall
     } catch {
       return undefined
     }

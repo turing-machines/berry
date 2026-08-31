@@ -53,9 +53,9 @@ export class Dispatcher {
   settleRecordedOutput(registers: Registers): DispatchResult | undefined {
     const block = this.#semantics.block(registers.head)
     if (block.body.kind !== "output" || this.#semantics.halted(registers)) return undefined
-    // Register derivation has already authenticated the processor-minted fork
-    // marker. Dispatcher consumes that one state fact instead of reconstructing
-    // frame identity from the marker's scalar call syntax.
+    // Register derivation has already authenticated the processor-minted frame
+    // entry. Dispatcher consumes that one state fact instead of reconstructing
+    // frame identity from the entry's scalar call syntax.
     if (registers.frame?.equals(registers.head) === true) return undefined
     const context = this.#semantics.compile(this.#semantics.priorRegisters(block))
     return this.dispatch(block, context, registers)
