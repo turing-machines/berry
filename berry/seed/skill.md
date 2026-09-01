@@ -30,8 +30,9 @@ installer.
    `SKILL.md` completely in the next completion with
    `load {"from":"<returned Tree>","path":["SKILL.md"]}`, then read every
    relative resource it says is required with the same rooted immutable-Tree
-   selector. Each path component is one exact Tree label; never pack labels
-   into a slash string and never call `read_directory` again merely to descend
+   selector. Each `path` item is one exact Tree label; a `from` spelled as the
+   returned binding followed by slash-separated labels selects the same
+   descendant. Never call `read_directory` again merely to descend
    the Tree already admitted. Use that selected source directory where it already stands: a
    second copy under a conventional workspace path changes neither its Tree nor
    the namespace and must not be made. Do not read unrelated package siblings

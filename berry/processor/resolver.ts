@@ -163,9 +163,29 @@ export class Resolver {
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
         throw new Error(`designation ${value} is a URL, not a memory address — an operand is a visible label or a written # address`)
       }
+      if (value.includes("/")) throw new Error(`designation ${value} is not visible — no visible binding is a prefix of this path; ${RECOVERY}`)
       throw new Error(`designation ${value} is not visible — ${RECOVERY}`)
     }
     return address
+  }
+
+  /** A designation spelled as a path under one visible binding selects
+   * inside that Tree: the longest visible binding is the root and the
+   * remaining segments are its labels — graph selection through an admitted
+   * capability, never a file-system lookup (a live model wrote the file's
+   * workspace path after admitting its directory, the prior every file
+   * tool teaches, and met "not visible" for a value standing in view). */
+  locate(value: unknown): Readonly<{ address: Address; path: readonly string[] }> {
+    if (typeof value === "string" && value.includes("/") && this.resolve(value) === undefined) {
+      let root: string | undefined
+      for (const designation of this.#byDesignation.keys()) {
+        if (value.startsWith(`${designation}/`) && (root === undefined || designation.length > root.length)) root = designation
+      }
+      if (root !== undefined) {
+        return { address: this.#byDesignation.get(root) as Address, path: value.slice(root.length + 1).split("/").filter((label) => label !== "") }
+      }
+    }
+    return { address: this.operand(value), path: [] }
   }
 
   /** THE RECORDED REFERENCES of one argument tree: every address spelling

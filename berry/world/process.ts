@@ -60,6 +60,11 @@ export type LiveRoute = Readonly<{ process: string; target: string; title?: stri
 export type LiveView = Readonly<{ process: string; title: string; raise: boolean }> &
   (Readonly<{ kind: "route" }> | Readonly<{ kind: "pane" }>)
 const ROUTE_ADDRESS_MARKER = "[live route address — held only by the process registry]"
+/** The one public spelling of a process route: the machine door path the glass and a page use. */
+const routeDoor = (process: string): string => `/route/${encodeURIComponent(process)}/`
+const evidenceText = (upstream: RouteEvidence): string => "error" in upstream
+  ? `upstream did not answer: ${upstream.error} after ${upstream.ms} ms`
+  : `upstream answered ${upstream.status}${upstream.mediaType === undefined ? "" : ` ${upstream.mediaType}`} in ${upstream.ms} ms`
 export type SessionTerminal = "exit" | "lost" | "suspended"
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
 type SessionObservation = Readonly<{ content: Content; selected: boolean; outcome: "event" | "timeout" }>
@@ -83,12 +88,19 @@ export type ComputerSessionsOptions = Readonly<{
   /** The machine door's own loopback base (http://127.0.0.1:<port>) —
    * composition-stated; the pane drive wire absolutizes against it. */
   door?: string
+  /** Wall for the one GET the machine makes against a freshly published
+   * route: the upstream's answer is the liveness evidence in the record. */
+  routeProbeMs?: number
 }>
+
+/** What the upstream said to the machine's one GET, or why it said nothing. */
+type RouteEvidence = Readonly<{ status: number; mediaType?: string; ms: number }> | Readonly<{ error: string; ms: number }>
 
 type Delivery =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
   | Readonly<{ kind: "lost" | "suspended" | "revived" }>
+  | Readonly<{ kind: "route"; title?: string; upstream: RouteEvidence }>
 
 /** One awaited stdin capture: while it stands, the session's deliveries
  * hold here instead of entering the event road; the first accepted
@@ -308,6 +320,7 @@ export class ComputerSessions {
   readonly #launchWindow: number
   readonly #maxOutput: number
   readonly #door: string | undefined
+  readonly #probeMs: number
   readonly #lifetime = new AbortController()
   readonly #sessions = new Map<string, SessionState>()
   readonly #known = new Set<string>()
@@ -328,6 +341,7 @@ export class ComputerSessions {
     this.#launchWindow = options.launchWindowMs ?? 50
     this.#maxOutput = options.maxOutputBytes ?? 16 * 1024 * 1024
     this.#door = options.door
+    this.#probeMs = options.routeProbeMs ?? 3_000
     const optionsToCheck = {
       inlineBytes: this.#inline,
       defaultTimeoutMs: this.#defaultTimeout,
@@ -711,7 +725,7 @@ export class ComputerSessions {
     // THE WRITE DEBT: a written-to terminal-policy session owes one waking
     // answer. An in-band capture may have carried only the command's echo, so
     // the debt survives it and rides this road.
-    const wakes = policy === "every" || (policy === "terminal" && (!stream || state.owed))
+    const wakes = delivery.kind !== "route" && (policy === "every" || (policy === "terminal" && (!stream || state.owed)))
     const wake = !this.#closing && !state.quiet && wakes
     if (wake && stream) state.owed = false
     this.#deliver?.({ content: notice, wake })
@@ -770,7 +784,7 @@ export class ComputerSessions {
       const selected = selectedRoute(value, policy.from)
       if (selected === undefined) return line
       const admitted = this.#admitRoute(process, selected.target, policy.title, policy.raise)
-      return admitted.ok ? JSON.stringify(selected.redacted) : admitted.message
+      return admitted.ok ? `${JSON.stringify(selected.redacted)}\n${admitted.message}` : admitted.message
     }).join("\n")
   }
 
@@ -802,8 +816,39 @@ export class ComputerSessions {
       return refuse("route_origin_invalid", "loopback http(s) with no userinfo — a process route is a local capability, never a remote address")
     }
     if (title !== undefined && this.#panes.has(process)) return refuse("route_pane_standing", "this process already presents a pane; omit title when the route is API-only")
-    this.#routes.set(process, { process, target: parsed.toString(), ...(title === undefined ? {} : { title, raise }) })
-    return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} — ${ROUTE_ADDRESS_MARKER}]` }
+    const endpoint = parsed.toString()
+    this.#routes.set(process, { process, target: endpoint, ...(title === undefined ? {} : { title, raise }) })
+    this.#probe(process, endpoint, title)
+    return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} at ${routeDoor(process)} — ${ROUTE_ADDRESS_MARKER}]` }
+  }
+
+  /** The machine holds the endpoint, so the machine makes the one GET a
+   * caller would make to see whether the server answers, and the answer
+   * enters the record as a route receipt: status and media type, or the
+   * refusal — evidence, never a gate, and stale once the route moved on. */
+  #probe(process: string, target: string, title?: string): void {
+    const state = this.#sessions.get(process)
+    if (state === undefined) return
+    const started = Date.now()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), this.#probeMs)
+    const describe = (error: unknown): string => {
+      const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined
+      if (typeof cause?.code === "string") return cause.code
+      if (error instanceof Error && error.name === "AbortError") return `no answer within ${this.#probeMs} ms`
+      return error instanceof Error ? error.message : String(error)
+    }
+    void fetch(target, { method: "GET", redirect: "manual", signal: controller.signal })
+      .then((response): RouteEvidence => {
+        void response.body?.cancel().catch(() => undefined)
+        const mediaType = response.headers.get("content-type")
+        return { status: response.status, ...(mediaType === null ? {} : { mediaType }), ms: Date.now() - started }
+      }, (error: unknown): RouteEvidence => ({ error: describe(error), ms: Date.now() - started }))
+      .then((upstream) => {
+        clearTimeout(timer)
+        if (this.#closing || state.ended || this.#routes.get(process)?.target !== target) return
+        void this.#receive(process, state, { kind: "route", ...(title === undefined ? {} : { title }), upstream })
+      })
   }
 
   #retire(process: string, state: SessionState): void {
@@ -848,6 +893,13 @@ export class ComputerSessions {
   #notice(process: string, state: SessionState, sequence: number, delivery: Delivery): Content {
     if (delivery.kind === "exit") return [{ kind: "json", value: { process, sequence, event: "exit", code: delivery.code, signal: delivery.signal } }]
     if (delivery.kind === "lost" || delivery.kind === "suspended" || delivery.kind === "revived") return [{ kind: "json", value: { process, sequence, event: delivery.kind } }]
+    if (delivery.kind === "route") {
+      const door = routeDoor(process)
+      return [
+        { kind: "json", value: { process, sequence, event: "route", door, ...(delivery.title === undefined ? {} : { title: delivery.title }), upstream: delivery.upstream } },
+        { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}]\n` },
+      ]
+    }
     if (!("bytes" in delivery)) throw new Error("unknown process delivery")
     let text = utf8Text(delivery.bytes)
     if (text !== undefined && delivery.kind === "stdout") text = this.#scanRoutes(process, state.launch, text)
@@ -950,7 +1002,7 @@ export class ComputerSessions {
   /** The accepted-event class of one awaited observation: the selected
    * stream kind, or any terminal — a terminal always settles the wait. */
   static #accepts(waitFor: SessionWait): (delivery: Delivery) => boolean {
-    return (delivery) => waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
+    return (delivery) => delivery.kind !== "route" && (waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended")
   }
 
 }

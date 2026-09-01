@@ -59,6 +59,21 @@ type StoredPart =
 type StoredBlock = Readonly<{ content: readonly StoredPart[] }>
 type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number; limit?: number }>
 
+/** The line span one character slice covers, in the coordinate a file
+ * preview or grep -n speaks: a line offset copied into a character offset
+ * is then visible at the first page instead of being read as content. */
+const lineSpan = (text: string, offset: number, end: number): Readonly<{ from: number; to: number; of: number }> => {
+  let at = 0
+  let from = 1
+  for (; at < offset && at < text.length; at += 1) if (text.charCodeAt(at) === 10) from += 1
+  let to = from
+  for (; at < end - 1 && at < text.length; at += 1) if (text.charCodeAt(at) === 10) to += 1
+  let of = to
+  for (; at < text.length; at += 1) if (text.charCodeAt(at) === 10 && at < text.length - 1) of += 1
+  if (text === "") of = 0
+  return { from, to, of }
+}
+
 /** The finite deterministic executor of one or more head-named computation
  * spaces through one Model port. */
 export class Processor {
@@ -979,7 +994,19 @@ export class Processor {
   #readPoints(source: Json | undefined, addresses: Resolver): readonly Address[] {
     const values = Array.isArray(source) ? source : [source]
     if (values.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
-    return Address.unique(values.map((held) => this.#operand(addresses, held)))
+    return Address.unique(values.map((held) => this.#point(addresses, held)))
+  }
+
+  /** One read point: a visible designation, or a path spelled under a
+   * visible binding — the binding's Tree folded by the remaining labels. */
+  #point(addresses: Resolver, value: unknown): Address {
+    let located: Readonly<{ address: Address; path: readonly string[] }>
+    try {
+      located = addresses.locate(value)
+    } catch (error) {
+      throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "address is not visible", { cause: error })
+    }
+    return located.path.length === 0 ? located.address : this.#treeSelection(located.address, [...located.path])
   }
 
   /** A Tree path is a derived graph selector, not another Resolver grammar.
@@ -1016,7 +1043,7 @@ export class Processor {
           { kind: "block" as const, block: from },
           ...block.content.flatMap((part) => part.kind === "block" && !part.block.equals(from) ? [{ kind: "block" as const, block: part.block }] : []),
         ]
-        return [{ kind: "json", value: { ok: true, at, offset, ...(selection.limit === undefined ? {} : { limit: window }), remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
+        return [{ kind: "json", value: { ok: true, at, offset, ...(selection.limit === undefined ? {} : { limit: window }), remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}), line: lineSpan(text, offset, end) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
       }
       return [{ kind: "json", value: { ok: true, at } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
     }

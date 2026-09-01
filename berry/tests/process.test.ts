@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { createServer } from "node:http"
 import { join } from "node:path"
 import { setTimeout as wait } from "node:timers/promises"
 import { test } from "node:test"
@@ -579,7 +580,7 @@ test("a launch route selects and redacts a third-party JSON endpoint even on a t
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('routine log\n{"type":"server-started","port":7319,"origin":"http://127.0.0.1:7319","key":"secret","url":"http://127.0.0.1:7319/?key=secret"}\n') })
-  await until(() => notices.length === 1)
+  await until(() => notices.length >= 1)
   assert.deepEqual(sessions.route(process), { process, target: "http://127.0.0.1:7319/?key=secret", title: "panel", raise: true })
   assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "panel", raise: true }])
   const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
@@ -587,9 +588,18 @@ test("a launch route selects and redacts a third-party JSON endpoint even on a t
   assert.match(spoken, /server-started/)
   assert.match(spoken, /live route address/)
   assert.match(spoken, /"port":"\[live route address/)
+  assert.match(spoken, /live route published: "panel" at \/route\/process%3A/)
   assert.doesNotMatch(spoken, /routine log/)
   assert.doesNotMatch(spoken, /7319/)
   assert.doesNotMatch(spoken, /secret/)
+  // the machine's own GET is the liveness evidence: a route event, admitted quietly, naming the door and never the endpoint
+  await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route")))
+  const evidence = notices.find((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route"))
+  assert.equal(evidence?.wake, false)
+  const status = evidence?.content[0]?.kind === "json" ? evidence.content[0].value as { door?: string; upstream?: { error?: string } } : undefined
+  assert.equal(status?.door, `/route/${encodeURIComponent(process)}/`)
+  const record = notices.flatMap((notice) => notice.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.doesNotMatch(record, /7319|secret/)
   await sessions.shutdown()
 })
 
@@ -808,6 +818,39 @@ test("a command the shell would run as nothing is refused before launch — with
   assert.deepEqual(computer.launches[0], { kind: "command", command: "#!/bin/sh\nprintf ready" })
   spawn.committed(invocation)
   await sessions.shutdown()
+})
+
+test("a published route's receipt carries the upstream's own answer to the machine's one GET", async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+    response.end("<h1>ready</h1>")
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 2_000 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"b".repeat(63)}c`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "site", notify: "never" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode(`{"route":{"url":"http://127.0.0.1:${address.port}/","title":"site"}}\n`) })
+  await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route")))
+  const evidence = notices.find((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route"))
+  const status = evidence?.content[0]?.kind === "json" ? evidence.content[0].value as Record<string, unknown> : undefined
+  assert.equal(status?.["title"], "site")
+  assert.equal(status?.["door"], `/route/${encodeURIComponent(process)}/`)
+  assert.deepEqual({ ...(status?.["upstream"] as Record<string, unknown>), ms: 0 }, { status: 200, mediaType: "text/html; charset=utf-8", ms: 0 })
+  const spoken = evidence?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
+  assert.match(spoken, /^\[live route "site" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8 in \d+ ms\]\n$/)
+  assert.doesNotMatch(spoken, new RegExp(String(address.port)))
+  await sessions.shutdown()
+  await new Promise<void>((resolve) => server.close(() => resolve()))
 })
 
 test("the composition lends its node_modules to the programs area as one symlink, so a program buys libraries instead of hand-rolling protocols", () => {

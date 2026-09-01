@@ -163,6 +163,14 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   assert.equal(occupied.resolve("#foo"), undefined)
   const addressWins = new Resolver([childSystem, other], [[shown, other]])
   assert.equal(addressWins.operand(shown).equals(childSystem), true)
+
+  // a path under a visible binding is that value plus the remaining labels; the longest binding is the root
+  assert.deepEqual(literal.locate("foo"), { address: childSystem, path: [] })
+  assert.deepEqual(literal.locate("foo/scripts/start-server.sh"), { address: childSystem, path: ["scripts", "start-server.sh"] })
+  const nested = new Resolver([childSystem, other], [["dir", childSystem], ["dir/sub", other]])
+  assert.deepEqual(nested.locate("dir/sub/x"), { address: other, path: ["x"] })
+  assert.deepEqual(nested.locate("dir/other/x"), { address: childSystem, path: ["other", "x"] })
+  assert.throws(() => literal.locate("nope/x"), /designation nope\/x is not visible — no visible binding is a prefix of this path/)
 })
 
 test("a tool result names immutable values and a later markdown target records that exact edge", async () => {
@@ -284,7 +292,7 @@ test("schema recovery unpacks numeric page bounds only after the exact address-v
   })
   assert.deepEqual(result?.body.kind === "result" ? result.body.content[0] : undefined, {
     kind: "json",
-    value: { ok: true, at: 0, offset: 0, limit: 8000, remaining: 0 },
+    value: { ok: true, at: 0, offset: 0, limit: 8000, remaining: 0, line: { from: 1, to: 1, of: 1 } },
   })
 })
 
@@ -1226,6 +1234,47 @@ test("LOAD reads an ordered vector in one result", async () => {
   ])
 })
 
+test("LOAD reads a workspace path under a visible binding as that Tree folded by the remaining labels", async () => {
+  const definition = { name: "admit", description: "admits one directory as a bound Tree", parameters: { type: "object" } }
+  const { memory, input } = boot([definition])
+  const leaf = memory.append(BlockDraft.data(text("#!/usr/bin/env bash\nprintf ready\n")))
+  const scripts = new Tree([{ label: "start-server.sh", address: leaf }]).write(memory)
+  const root = new Tree([{ label: "scripts", address: scripts }]).write(memory)
+  const tool: Tool = {
+    definition,
+    invoke: () => Promise.resolve([
+      { kind: "json", value: { ok: true, bindings: ["superpowers-src/skills/brainstorming"] } },
+      { kind: "block", block: root },
+    ]),
+  }
+  const seen: Address[] = []
+  const model = new TableModel((context, at) => {
+    if (at >= 2) {
+      const last = context.messages.findLast((message) => message.role === "tool")?.address
+      assert.ok(last)
+      seen.push(last)
+    }
+    return at === 0
+      ? instruction("admit", {})
+      : at === 1
+        ? instruction("load", { from: ["superpowers-src/skills/brainstorming/scripts/start-server.sh"] })
+        : at === 2
+          ? instruction("load", { from: ["superpowers-src/skills/nowhere/SKILL.md"] })
+          : halt("done")
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
+
+  const outcome = await processor.run({ maxSteps: 4 })
+  assert.equal(outcome.halted, true)
+  const [read, refused] = seen.map((address) => memory.get(address))
+  assert.deepEqual(read?.body.kind === "result" ? read.body.content : undefined, [
+    { kind: "json", value: { ok: true, at: 0 } },
+    { kind: "block", block: leaf },
+  ])
+  const fault = refused?.body.kind === "result" ? refused.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /no visible binding is a prefix of this path/)
+})
+
 test("LOAD derives one immutable Tree descendant without widening Resolver", async () => {
   const { memory, genesis } = boot()
   const leaf = memory.append(BlockDraft.data(text("nested doctrine")))
@@ -1375,8 +1424,8 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   assert.equal(plural?.body.kind, "result")
   const pluralStatuses = plural?.body.kind === "result" ? plural.body.content.filter((part) => part.kind === "json") : []
   assert.deepEqual(pluralStatuses, [
-    { kind: "json", value: { ok: true, at: 0, offset: 0, remaining: 0 } },
-    { kind: "json", value: { ok: true, at: 1, offset: 0, remaining: 0 } },
+    { kind: "json", value: { ok: true, at: 0, offset: 0, remaining: 0, line: { from: 1, to: 1, of: 1 } } },
+    { kind: "json", value: { ok: true, at: 1, offset: 0, remaining: 0, line: { from: 1, to: 1, of: 1 } } },
   ])
   const pluralRequest = requestOf(memory, plural)
   assert.deepEqual(pluralRequest?.body.kind === "output" ? pluralRequest.body.completion.call?.args : undefined, {
@@ -1420,7 +1469,7 @@ test("LOAD refuses an encoded selection and accepts only the published top-level
   await processor.step()
   const canonical = memory.get(processor.snapshot())
   assert.deepEqual(canonical?.body.kind === "result" ? canonical.body.content.slice(0, 2) : undefined, [
-    { kind: "json", value: { ok: true, at: 0, offset: 6, limit: 3, remaining: 1, next: 9 } },
+    { kind: "json", value: { ok: true, at: 0, offset: 6, limit: 3, remaining: 1, next: 9, line: { from: 1, to: 1, of: 1 } } },
     { kind: "text", text: "678" },
   ])
 })
@@ -1476,7 +1525,7 @@ test("LOAD continues the source when the model applies next to a page receipt", 
   })
   assert.deepEqual(result?.body.kind === "result" ? result.body.content[0] : undefined, {
     kind: "json",
-    value: { ok: true, at: 0, offset: 16_000, remaining: 0 },
+    value: { ok: true, at: 0, offset: 16_000, remaining: 0, line: { from: 1, to: 1, of: 1 } },
   })
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(source)), true)
 })

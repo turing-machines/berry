@@ -148,7 +148,11 @@ its loopback URL to the operator, or start a second presentation server.
    answers; it does not prove that the operator's framed Berry route rendered.
    Never promote that probe into “the screen works” or “the route is correct”.
    Route publication is a presentation request; browser feedback is the first
-   evidence about the rendered road.
+   evidence about the rendered road. The machine states publication itself:
+   the receipt names the `/route/<process>/` door, and a following `route`
+   event carries the upstream's own answer to the machine's one GET — its
+   status and media type, or its refusal. That event is the liveness
+   evidence; never re-derive it with your own probe.
    Lifecycle follows the same owner: stop the exact process name with `stop`;
    never offer a package stop script or PID search as equivalent cleanup.
    This live-program road and the immutable-surface road are distinct. Never

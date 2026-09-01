@@ -309,7 +309,9 @@ loading an instruction receipt reaches the value it returned without asking a
 model to peel transport envelopes. `load(x, offset)` deliberately reads the
 exact named Block's bounded representation instead. Its result is a typed
 continuation: the first carried Block is the source and the status names the
-next offset. Applying a later offset to that page receipt normalizes to the
+next offset in characters together with the line span `{from, to, of}` the
+page covers, so a line coordinate copied from a preview or `grep -n` is
+caught at the first page instead of being read as content. Applying a later offset to that page receipt normalizes to the
 source, so a transport receipt cannot accidentally become the document being
 paged. `store` returns only root names and never
 implicitly reads arbitrary stored content; when a returned root is a Tree, its
@@ -578,10 +580,14 @@ The four language instructions are `load`, `store`, `set_base`, and
   `Tree.at(Memory, resolve(from), path)`. The visible root remains the admitted
   capability and the selected descendant is a typed parent of the request;
   immutable Tree edges make the selection deterministic on replay. `path`
-  never enters Resolver, never parses slash-separated strings, never consults
-  FileSystem, and is exclusive with `to`. Thus a Tree already admitted from an
+  never enters Resolver, never consults FileSystem, and is exclusive with
+  `to`. A `from` spelled as a workspace path under one visible binding is the
+  same selection: Resolver takes the longest visible binding as the root and
+  the remaining segments as labels, so the path every file tool teaches a
+  model to write resolves through the admitted capability and never through
+  the file system. Thus a Tree already admitted from an
   external directory can be traversed without re-admitting each file, while a
-  mutable host path remains only an argument to the World `read` door.
+  mutable host path that no binding covers remains only an argument to the World `read` door.
   `to` names the inclusive final Address of one forward primary-lineage
   stretch and therefore requires point
   cardinality. `offset` is the pointwise map that reads one bounded text slice
@@ -911,7 +917,12 @@ result or event enters Memory; only `ComputerSessions` holds the endpoint.
 The launch retains the selector rather than the endpoint, so revival applies
 the same policy to the restarted process's new output. A route control is a
 control fact, not telemetry: its redacted marker remains admitted under every
-observation policy. Output that no transition selected is not
+observation policy. Publication is stated, never inferred from a marker: the
+receipt on both roads names the `/route/<process>/` door, and because only
+`ComputerSessions` holds the endpoint it makes the one GET a caller would
+make and admits the answer — status and media type, or the refusal — as a
+`route` event that wakes nobody. That event is the liveness evidence; a
+marker alone once sent a model hunting the port through host sockets. Output that no transition selected is not
 computational history, so a polling page cannot turn its service's access log
 into an unbounded primary lineage. Small admitted frames are inline; a large
 or binary frame is one typed
