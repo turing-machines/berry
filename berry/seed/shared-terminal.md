@@ -3,10 +3,17 @@
 One PTY, two operators — the tmux canon. The `shared-terminal` program
 runs one interactive shell on a real PTY and publishes its own live
 viewer; the operator types there directly, off the record, while your
-road is the machine's own. Do not call it as a bounded tool: spawn its
-address raw —
+road is the machine's own. Do not call it as a bounded tool. In `namespace
+entries`, locate `shared-terminal` and copy the exact visible `#` hex address
+shown beside it into `spawn.command`; pass `--title` and its value in
+`spawn.args`, and set `notify` to `terminal`. A positive call deliberately has
+no fake address example here.
 
-    spawn { "command": "#<shared-terminal>", "args": ["--title", "<name>"] }
+The program's label is not an outside-tool reference and adding `#` to the
+label does not make one. Never append arguments to the addressed command
+string. The spawn result is the launch acknowledgement; do not add a
+`waitFor` or timeout to the spawn. Read later terminal output through process
+events or an explicit `stdin` operation.
 
 Optional `--shell <command>` takes a full command line (`ssh user@host`,
 `docker exec -it app sh`); the default is `$SHELL`/bash. The program

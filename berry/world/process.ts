@@ -9,16 +9,14 @@ import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
 import { valueBytes } from "./files.ts"
 import { PaneSession } from "./pane.ts"
 
-/** The session's wake policy, chosen by the spawn's caller — the owner
- * of the process's meaning. `every` begins a pass per event on an idle
- * machine (the bounded default); `terminal` records stream output
- * quietly and wakes when the process ends — and once when output
- * follows the machine's own stdin write: a written-to session owes one
- * waking answer (a live model wrote to its quiet terminal, halted, and
- * slept on the answer it awaited); `never` records everything quietly
- * for the next pass to absorb. The policy rides the RECORDED launch, so
- * revival restores it — and a chatty server can no longer buy a model
- * pass per access-log line. */
+/** The session's observation policy, chosen by the spawn's caller — the owner
+ * of the process's meaning. `every` admits and wakes on every event (the
+ * bounded default). `terminal` omits unselected stream noise from the causal
+ * record and wakes on process end — and admits one answer after the machine's
+ * own stdin write. `never` likewise omits stream noise and records terminal
+ * state without waking. Explicit waits always carry what they select, and a
+ * live-view declaration remains a control fact rather than being discarded as
+ * stream noise. The policy rides the RECORDED launch, so revival restores it. */
 export type SessionNotify = "every" | "terminal" | "never"
 
 /** A pane ask on the recorded launch: this process presents as a real
@@ -361,7 +359,7 @@ export class ComputerSessions {
     if (verdict === "aborted") throw new DOMException("spawn interrupted", "AbortError")
     // A quiet wall is an outcome, never the session's death — the same law
     // the awaited stdin settles by: the session stands and its later output
-    // arrives on the ordinary event road (a live model read the killed
+    // follows the launch's observation policy (a live model read the killed
     // spawn as "shells are unavailable" and gave up the task).
     if (verdict === "timeout") return { content: [], selected: false, outcome: "timeout" }
     const through = state.pending.findIndex(accepts)
@@ -378,7 +376,7 @@ export class ComputerSessions {
   async write(process: string, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
     const state = this.#required(process)
     const written = await state.session.write(bytes, signal)
-    state.owed = true
+    if (state.launch.notify === "terminal") state.owed = true
     return written
   }
 
@@ -436,7 +434,7 @@ export class ComputerSessions {
     let written: number
     try {
       written = await state.session.write(bytes, signal)
-      state.owed = true
+      if (state.launch.notify === "terminal") state.owed = true
     } catch (error) {
       state.chain = state.chain.then(() => capture.settle("aborted"))
       await outcome
@@ -545,8 +543,8 @@ export class ComputerSessions {
         throw new Error(
           `computer run stopped at its ${timeout}ms foreground bound and the process was terminated. `
           + `A command that outlives the bound belongs in the background: re-run it with background true (bash) or spawn — `
-          + `it then keeps running as a named process and its output arrives as process words `
-          + `(a server that logs per request belongs on notify "terminal", or its every log line wakes the machine).`
+          + `it then keeps running as a named process whose recorded notify policy selects later observations `
+          + `(routine server telemetry belongs on notify "terminal"; use "every" only when every event is computational input).`
           + `${out === "" ? "" : `\nstdout tail: ${out}`}${err === "" ? "" : `\nstderr tail: ${err}`}`,
         )
       }
@@ -624,21 +622,47 @@ export class ComputerSessions {
   }
 
   #deliverNotice(process: string, state: SessionState, delivery: Delivery): void {
-    const notice = this.#notice(process, state.sequence++, delivery)
-    // The caller's wake policy: stream output under `terminal` or
-    // `never` is recorded without beginning a pass — the words absorb
-    // at the next cycle boundary like any staged machine-side word.
-    // THE WRITE DEBT: a written-to session owes one waking answer —
-    // under `terminal` everyone else's traffic stays quiet, but the
-    // output that follows the machine's own stdin write wakes it once
-    // (an in-band capture may carry only the command's echo, so the
-    // debt survives it and rides the road).
+    // Admission and wake are one caller-owned policy. Output that no future
+    // transition selected is not computational history: appending a server's
+    // access log every poll would make presentation traffic the machine state.
+    // Explicit spawn/stdin captures bypass this road and therefore retain the
+    // exact observed prefix regardless of policy.
     const policy = state.launch.notify ?? "every"
     const stream = delivery.kind === "stdout" || delivery.kind === "stderr"
+    const owed = policy === "terminal" && stream && state.owed
+    if (stream && policy !== "every" && !owed) {
+      // A view declaration is a control-plane fact even on a quiet stream. It
+      // changes the live registry and its redacted marker must stand in the
+      // record; ordinary stdout/stderr has no such effect and is omitted.
+      const declaration = delivery.kind === "stdout" ? this.#viewNotice(process, state, delivery.bytes) : undefined
+      if (declaration !== undefined) this.#deliver?.({ content: declaration, wake: false })
+      return
+    }
+    const notice = this.#notice(process, state.sequence++, delivery)
+    // THE WRITE DEBT: a written-to terminal-policy session owes one waking
+    // answer. An in-band capture may have carried only the command's echo, so
+    // the debt survives it and rides this road.
     const wakes = policy === "every" || (policy === "terminal" && (!stream || state.owed))
     const wake = !this.#closing && !state.quiet && wakes
     if (wake && stream) state.owed = false
     this.#deliver?.({ content: notice, wake })
+  }
+
+  /** Scan a suppressed stdout frame only for the live-view control language.
+   * Returning undefined proves the bytes had no machine-visible effect. */
+  #viewNotice(process: string, state: SessionState, bytes: Uint8Array): Content | undefined {
+    const text = utf8Text(bytes)
+    if (text === undefined || !text.includes('"view"')) return undefined
+    const controls = text.split("\n").flatMap((line) => {
+      const scanned = this.#scanViews(process, line)
+      return scanned === line ? [] : [scanned]
+    })
+    if (controls.length === 0) return undefined
+    const sequence = state.sequence++
+    return [
+      { kind: "json", value: { process, sequence, event: "stdout", bytes: bytes.length } },
+      { kind: "text", text: `${controls.join("\n")}\n` },
+    ]
   }
 
   /** The live registry's one reader: every published view of a live

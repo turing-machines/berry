@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Shared terminal PROGRAM — one PTY, two operators, the tmux canon.
-// Spawn its address raw (spawn {command: "#<shared-terminal>", args: [...]});
+// Spawn the exact visible # hex address shown beside shared-terminal in the
+// namespace; the label itself is not an outside-tool reference.
 // ordinary seed content on the live-view road: this program serves its
 // own viewer (xterm.js) and declares {"view": {"url": ...}} on stdout —
 // the machine registers, never rasterizes (shared-terminal.md teaches).

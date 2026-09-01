@@ -31,6 +31,13 @@ block merely because it exists.
    accepts only an explicit visible Block address and may take an `args` vector. Chain commands
    only when they form one operation whose later parts must not run after an
    earlier failure. Pass complete stdin through `input`; EOF follows it.
+   Separate Tool calls in one completion are concurrent siblings. Never place
+   a file write/edit beside a command that consumes or verifies that file, or
+   a process stop beside its replacement launch. Observe the first result and
+   make the dependent call in the next completion. Loading a routine because
+   this task needs its discipline is likewise a semantic dependency: observe
+   the load before the first outside act governed by it; a probe is not
+   independent merely because it consumes no bytes from the load result.
 3. Read the whole result. `exitCode` and `signal` are terminal truth;
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or
    missing exit code is not success even when useful text was printed. A large
@@ -57,14 +64,21 @@ block merely because it exists.
    pass;
    use `stop` to ensure termination; use `processes` when the live name is no
    longer visible. `bash` with `background: true` is the same session in shell
-   form. Never use `&`, `nohup`, sleep-and-tail polling, or another orphaning
-   mechanism as a substitute for a session. Choose the session's wake policy
-   with `notify`: a long-lived server or watcher whose stream is routine —
-   an access log, a heartbeat — belongs on `notify: "terminal"` (its output
-   is recorded quietly and only the process end wakes you); the default
-   `every` wakes a pass per event and suits short chatty work you are
-   actively steering. Also quiet what need not be spoken at all: a server
-   should not log every request to stdout when a file serves better.
+   form. The returned process name is the only identity for managing that
+   session: stop that exact name and observe its terminal before replacement.
+   Never substitute `pkill`, PID/command enumeration, or another ambient
+   pattern kill; it can select unrelated work, match its own command, and race
+   a sibling launch. Never use `&`, `nohup`, sleep-and-tail polling, or another
+   orphaning mechanism as a substitute for a session. Choose the session's
+   observation policy with `notify`: `every` (the default) admits and wakes on
+   every event; `terminal` omits unselected stdout/stderr from the causal
+   record and wakes on process end or one answer after your own stdin write;
+   `never` omits unselected streams and records process end quietly. Explicit
+   `waitFor` observations always ride their Tool result. A long-lived server or
+   watcher whose stream is routine belongs on `terminal`, but omission is not
+   a logging strategy: disable framework access logs and heartbeats on
+   stdout/stderr, or send a genuinely required audit stream to a bounded file.
+   Unselected telemetry must not become graph history.
 5. Keep artifacts as files and keep learned facts in memory. `read_file`
    admits one complete workspace file as an immutable media-agnostic typed
    payload and presents every view supported by the current consumer in the

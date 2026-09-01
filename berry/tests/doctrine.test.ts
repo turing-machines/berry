@@ -144,7 +144,7 @@ test("the call argument teaches the address road and the child teaches the store
   assert.match(writeFile, /It never reads bytes already present at path/)
   const ui = read("seed/ui.md")
   assert.match(ui, /never `store` the control/)
-  assert.match(ui, /never infer or invent an address/)
+  assert.match(ui, /never infer\s+or invent an address/)
   assert.match(ui, /`read_file` is\s+workspace-to-Memory; `write_file` is Memory\/new-text-to-workspace/)
   // the re-derivation loophole: a judge under research.md once re-authored
   // a 20k-word report its grandchild had just returned — the final-words
@@ -323,8 +323,63 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md", "seed/workflow/workflow.md", "seed/workflow/fanout.md", "seed/workflow/fanin.md", "seed/workflow/pipeline.md", "seed/workflow/branch.md", "seed/workflow/iteration.md", "seed/survey.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md", "seed/ui.md", "seed/shared-terminal.md", "seed/shared-browser.md", "seed/workflow/workflow.md", "seed/workflow/fanout.md", "seed/workflow/fanin.md", "seed/workflow/pipeline.md", "seed/workflow/branch.md", "seed/workflow/iteration.md", "seed/survey.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
+  assert.doesNotMatch(teachings, /#[0-9a-f]{12}/)
+})
+
+test("generated-interface teaching keeps controls, surfaces, and live programs on their lawful roads", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const system = read("seed/system.md")
+  const ui = read("seed/ui.md")
+  const terminal = read("seed/shared-terminal.md")
+  const browser = read("seed/shared-browser.md")
+  const terminalProgram = read("seed/shared-terminal")
+  const browserProgram = read("seed/shared-browser")
+  const computerTools = read("world/computer-tools.ts")
+  const files = read("world/files.ts")
+  assert.match(architecture, /file or Tree result prepares the exact returned value\s+designation/)
+  assert.match(architecture, /surface therefore names\s+the immutable Payload or Tree/)
+  assert.match(architecture, /positive declaration is a presentation request, not its own success receipt/)
+  assert.match(architecture, /The load and the first outside act governed by\s+that text cannot share one call bundle/)
+  assert.match(system, /A `load` and an outside\s+operation governed by its teaching never share one completion/)
+  assert.match(ui, /positive declaration deliberately has no\s+standalone example/)
+  assert.match(ui, /first positive declaration requests presentation; it is not a receipt/)
+  assert.match(ui, /silence proves nothing/)
+  assert.match(ui, /Never\s+spawn a shared browser or navigate it to `file:\/\/`/)
+  assert.match(architecture, /view door is already the static server for recorded interface content/)
+  assert.match(architecture, /a separate process may own only the\s+dynamic API/)
+  assert.match(ui, /Berry's `GET \/view` already\s+serves the immutable HTML and Tree assets/)
+  assert.match(ui, /`location\.origin` is Berry's `\/view` server, not the API/)
+  assert.match(ui, /opaque page\s+sends `Origin: null`/)
+  assert.match(files, /returned Payload or Tree itself/)
+  assert.match(files, /not its own success receipt/)
+  assert.match(terminal, /exact visible `#` hex address\s+shown beside it/)
+  assert.match(browser, /exact visible `#` hex address shown beside it/)
+  assert.doesNotMatch(`${terminal}\n${browser}\n${terminalProgram}\n${browserProgram}\n${computerTools}`, /#<?shared-(?:terminal|browser)>?/)
+  assert.match(computerTools, /namespace labels are not outside-tool references/)
+  for (const teaching of [terminal, browser]) {
+    assert.match(teaching, /Never append arguments to the addressed command\s+string/)
+    assert.match(teaching, /do not add\s+(?:a\s+)?`waitFor` or timeout to the spawn/)
+  }
+})
+
+test("tool bundles express concurrency while process identity expresses lifecycle", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const system = read("seed/system.md")
+  const computer = read("seed/computer.md")
+  const tools = read("world/computer-tools.ts")
+
+  assert.match(architecture, /Sibling slots have no model-visible\s+happens-before relation/)
+  assert.match(architecture, /A write and its read, an edit\s+and its verification, or a stop and its replacement launch therefore occupy\s+successive model completions/)
+  assert.match(system, /Bundle only independent calls: siblings run concurrently/)
+  assert.match(system, /Dependents wait for results/)
+  assert.match(system, /selected routine precedes\s+governed acts/)
+  assert.match(computer, /Separate Tool calls in one completion are concurrent siblings/)
+  assert.match(architecture, /returned process name is the sole lifecycle authority/)
+  assert.match(computer, /Never substitute `pkill`, PID\/command enumeration/)
+  assert.match(tools, /process name is this session's exact lifecycle identity/)
+  assert.match(tools, /exactly one Berry session/)
 })
 
 test("named routines have explicit open and closed composition forms", () => {
@@ -425,7 +480,7 @@ test("parallel closed calls are a minimal replayable fork and return merge", () 
   assert.match(walls, /Machine must compose at least one Processor/)
   assert.match(walls, /every declared Processor must be assembled exactly once/)
   assert.match(walls, /World\.identity must project Machine\.machineId/)
-  assert.match(system, /independent outside tools and closed calls together; they run concurrently/)
+  assert.match(system, /Bundle only independent calls: siblings run concurrently/)
 })
 
 test("the root system is the sole machine teaching", () => {
@@ -466,11 +521,13 @@ test("computer and MCP teachings preserve the external-device boundary", () => {
   const mcp = read("seed/mcp-stdio.md")
 
   assert.match(architecture, /`Computer` is the external port `spawn -> Process`/)
-  assert.match(architecture, /remaining process\s+event enters World as the ordinary `input` Block/)
+  assert.match(architecture, /process event admitted by the launch's\s+observation policy enters World as the ordinary `input` Block/)
+  assert.match(architecture, /`terminal` omits unselected\s+stdout\/stderr from the causal record/)
+  assert.match(architecture, /polling page cannot turn its service's access log\s+into an unbounded primary lineage/)
   assert.match(architecture, /spawn does not\s+publish output until its acknowledgement is committed/)
   assert.match(architecture, /event class under a finite wall/)
   assert.match(architecture, /physical terminal occurs first,\s+that same prefix and terminal become an unsuccessful spawn result/)
-  assert.match(architecture, /one physical event has one computational\s+receipt and cannot race its own spawn acknowledgement/)
+  assert.match(architecture, /either omitted by the recorded policy or has exactly one\s+computational receipt; an admitted event cannot race its own spawn\s+acknowledgement/)
   assert.match(architecture, /One physical terminal has one computational receipt/)
   assert.match(architecture, /closed stdin refuses only\s+the pending write or close operation/)
   assert.match(architecture, /host stream error is consumed at the\s+adapter boundary/)

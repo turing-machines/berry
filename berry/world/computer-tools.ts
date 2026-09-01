@@ -70,7 +70,7 @@ class LaunchProjection {
     const carried = { ...(notify === undefined ? {} : { notify }), ...this.#view(args) }
     if (address !== undefined) return { ...this.#program(args, address, command, cwd), ...carried }
     if (CanonicalCodec.isRecord(args) && args["args"] !== undefined) {
-      throw new Error('args requires an addressed command — one explicit visible address spelling, such as a namespace label with a leading # ("#shared-browser"); shell arguments belong inside a literal command string')
+      throw new Error("args requires an addressed program: command must be one exact visible # address; namespace labels are not outside-tool references, and program arguments belong only in args")
     }
     return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }), ...carried }
   }
@@ -278,7 +278,7 @@ export class RunTool implements Tool {
 export class BashTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "bash",
-    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, later output arrives as process input messages, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
+    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, its notify policy selects later observations, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
     parameters: {
       type: "object",
       properties: {
@@ -287,7 +287,7 @@ export class BashTool implements Tool {
         timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
         background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },
-        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Background only: the session's wake policy — every (default) wakes per event, terminal records stream output quietly and wakes on the process end or once when output follows your own stdin write, never records everything quietly. A long-lived server that logs per request belongs on terminal." },
+        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Background only: observation policy — every (default) admits and wakes per event; terminal omits unselected streams and wakes on process end or one answer after your stdin write; never omits unselected streams and records process end quietly. Explicit waits still carry what they select." },
       },
       required: ["command"],
       additionalProperties: false,
@@ -342,16 +342,16 @@ export class BashTool implements Tool {
 export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
-    description: "Start one persistent command. An explicit visible Block address executes its immutable bytes; any other string is a literal shell command. Output returns as ordinary process input messages unless the first event is explicitly awaited in this result; an earlier terminal makes the result unsuccessful and remains attached with its observed prefix. Use stdin and stop with the returned process name.",
+    description: "Start one persistent command. An exact visible # Block address executes immutable program bytes and takes program arguments only through args; a namespace label is not an outside-tool reference. Any other command string is one literal shell command containing its own arguments. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
     parameters: {
       type: "object",
       properties: {
-        command: { type: "string" },
-        args: { type: "array", items: { type: "string" } },
+        command: { type: "string", description: "One explicit visible # hex address of an immutable program, or one complete literal shell command." },
+        args: { type: "array", items: { type: "string" }, description: "Arguments for an addressed immutable program only." },
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
-        timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout — later output arrives as process input messages." },
-        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Wake policy for this session's events: every (default) begins a pass per event on an idle machine; terminal records stream output quietly and wakes when the process ends — or once when output follows your own stdin write; never records everything quietly for the next pass to absorb. A long-lived server that logs per request belongs on terminal." },
+        timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout." },
+        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Observation policy: every (default) admits and wakes per event; terminal omits unselected stdout/stderr and wakes on process end or one answer after your stdin write; never omits unselected streams and records process end quietly. Explicit waits always carry what they select; live-view declarations remain admitted control facts." },
         view: {
           type: "object",
           properties: { title: { type: "string" } },
@@ -388,7 +388,7 @@ export class SpawnTool implements Tool {
       const observation = waitFor === undefined ? undefined : await this.#sessions.waitForEvent(process, waitFor, timeoutMs, signal)
       // A wall that passed with nothing observed is an outcome on the
       // receipt, never the session's death: the process keeps running and
-      // its later output arrives as ordinary process words.
+      // its later output follows the recorded observation policy.
       const terminalBeforeEvent = observation?.outcome === "event" && !observation.selected
       const awaited = waitFor === "event" ? "event" : `${String(waitFor)} event`
       return [{
@@ -426,7 +426,7 @@ export class SpawnTool implements Tool {
 export class StdinTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "stdin",
-    description: "Write to one live process — exactly one of text and from; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output arrives on the ordinary event road.",
+    description: "Write to one live process — exactly one of text and from; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output follows the session's observation policy.",
     parameters: {
       type: "object",
       properties: {
@@ -489,7 +489,7 @@ export class StdinTool implements Tool {
 export class StopTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "stop",
-    description: "Ensure that one live process has terminated.",
+    description: "Ensure that exactly one Berry session, named by the process value returned from its launch, has terminated. This is the lifecycle operation for a spawned session; it never pattern-matches host PIDs or commands.",
     parameters: {
       type: "object",
       properties: { process: { type: "string" } },

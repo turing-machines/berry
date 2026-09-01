@@ -4,10 +4,17 @@ One page, two operators — the shared-terminal canon in a browser. The
 page is a REAL browser guest the desktop glass renders natively: the
 operator drives it there directly, off the record, with full fidelity —
 video, audio, logins that survive restarts. The `shared-browser` program
-is the other operator: your driver on the machine's own road. Do not
-call it as a bounded tool: spawn its address raw, with a view ask —
+is the other operator: your driver on the machine's own road. Do not call it
+as a bounded tool. In `namespace entries`, locate `shared-browser` and copy
+the exact visible `#` hex address shown beside it into `spawn.command`; put an
+initial URL in `spawn.args`, set the `view` title, and set `notify` to
+`terminal`. A positive call deliberately has no fake address example here.
 
-    spawn { "command": "#<shared-browser>", "view": {"title": "<name>"} }
+The program's label is not an outside-tool reference and adding `#` to the
+label does not make one. Never append arguments to the addressed command
+string. The spawn result is the launch acknowledgement; do not add
+`waitFor` or timeout to the spawn — readiness is a process event, while stdout
+is reserved for answers to later drive commands.
 
 The machine registers the pane at the spawn and hands the program its
 drive wire; the glass raises the pane as a dock tab. Optional

@@ -393,6 +393,19 @@ the child's intermediate trace is then not caller state. It isolates language
 context, never outside mutable effects. Loading does not grant system authority,
 and system authority is not required to use visible routine text in the open
 form.
+Open composition is causal: a routine can guide only a later completion that
+has observed its `load` result. The load and the first outside act governed by
+that text cannot share one call bundle; bundling them would make the act
+independent of the teaching it claims to follow.
+
+The same law governs every call bundle. Sibling slots have no model-visible
+happens-before relation: slot order identifies requests and landing order
+records completion timing; neither is an effect sequence. A bundle is lawful only when no sibling
+consumes another sibling's result or mutable effect and no two siblings rely
+on ordered access to the same outside resource. A write and its read, an edit
+and its verification, or a stop and its replacement launch therefore occupy
+successive model completions. The later completion observes the earlier
+result; no scheduler inference or ordered-batch primitive is introduced.
 
 Planning, wherever taught, states semantic progress, not another execution
 format. From the operator request and standing evidence it derives the smallest
@@ -797,28 +810,33 @@ without assigning it a readiness meaning. If a physical terminal occurs first,
 that same prefix and terminal become an unsuccessful spawn result rather than
 being erased by a generic Tool fault. A wall that passes with nothing observed
 is an outcome, never the session's death: the receipt states `outcome: timeout`
-and the session keeps running, its later output arriving on the ordinary
-road — an interactive shell that says nothing until fed is a lawful spawn. The same awaited-event contract is
+and the session keeps running, its later output following the recorded
+observation policy — an interactive shell that says nothing until fed is a
+lawful spawn. The same awaited-event contract is
 completed to `stdin` on a live session: a write may select an event class
 under a finite wall, arming its capture before the bytes land so the answer
 cannot slip past, and the observed prefix through the first accepted event is
 consumed from the stream and carried by the stdin result — one physical event
 keeps one computational receipt, and a writer reads its answer without a
 second pass. A timeout or abort releases every held event back onto the
-ordinary road in order. Afterwards each remaining process
-event enters World as the ordinary `input` Block the compiler and glass already
-render, distinguished only by `process` provenance. Thus one physical event has one computational
-receipt and cannot race its own spawn acknowledgement. Per-session order is
-observed order. The spawn's caller — the owner of the process's meaning —
-selects the session's wake policy on the recorded launch: `every` (the
-default) wakes per event, `terminal` records stream output quietly and wakes
-on the process end — and once for the output that follows the machine's own
-stdin write, because a written-to session owes one waking answer and an
-in-band capture may have carried only the command's echo — `never` records
-everything quietly for the next pass
-to absorb. The policy rides the recorded launch and revival restores it, so a
-chatty server cannot buy a model pass per access-log line unless its caller
-asked for exactly that. Small frames are inline; a large or binary frame is one typed
+ordinary road in order. Afterwards each process event admitted by the launch's
+observation policy enters World as the ordinary `input` Block the compiler and
+glass already render, distinguished only by `process` provenance. A physical
+event is therefore either omitted by the recorded policy or has exactly one
+computational receipt; an admitted event cannot race its own spawn
+acknowledgement. Per-session order is observed order. The spawn's caller — the
+owner of the process's meaning — selects that policy on the recorded launch:
+`every` (the default) admits and wakes per event; `terminal` omits unselected
+stdout/stderr from the causal record, admits and wakes on process end, and
+admits one waking answer after the machine's own stdin write; `never` likewise
+omits unselected stream output and records process end without waking. An
+explicit spawn/stdin wait always carries the exact prefix it selected. A
+stdout live-view declaration is a control fact, not telemetry: its redacted
+marker remains admitted under every policy. The policy rides the recorded
+launch and revival restores it. Output that no transition selected is not
+computational history, so a polling page cannot turn its service's access log
+into an unbounded primary lineage. Small admitted frames are inline; a large
+or binary frame is one typed
 `process` Payload. Stopping reaches the whole external process group and has a
 finite TERM/KILL wall. One physical terminal has one computational receipt: a
 natural terminal enters as a process event, while a terminal caused by the
@@ -831,6 +849,15 @@ the session. Graceful machine shutdown records `suspended`;
 a later start may recreate only a session whose committed launch and
 suspension both stand. A bounded call closes stdin and waits for exit under a
 finite wall; it never claims persistence.
+
+The returned process name is the sole lifecycle authority for a persistent
+session created through this algebra. Replacement is `stop(process)`, observe
+its terminal result, then launch the successor in a later completion. Host PID
+enumeration, command-name matching, and shell pattern killing cannot stand in
+for that identity: they may select an unrelated process, can match their own
+invocation, and race a sibling launch. Those host operations remain available
+only when manipulating independently existing host processes is itself the
+operator-authorized task.
 
 Each public Tool class owns exactly its own schema and argument validation.
 `RunTool` and `BashTool` are independent objects, not empty subclasses of a
@@ -1215,6 +1242,17 @@ in place, null takes it down, and the eye persists only the {context, name}
 key. A surface's `from` resolves solely through the declaring output's own
 typed edges; an unresolved designation grants nothing, and a naming raises
 the dock once per declaration — the eye never fights a user who closed it.
+A positive declaration is a presentation request, not its own success receipt.
+Its output may state which immutable face was prepared and which independent
+API boundary was verified, but cannot claim that the page loaded or works.
+Subsequent view feedback is evidence; absence of feedback is not. A separate
+mount-ack protocol would add no execution power and is not part of the machine.
+Teaching never demonstrates that capability with an address-shaped
+placeholder. A file or Tree result prepares the exact returned value
+designation; when a model output uses that visible designation, Processor
+records its typed target on the declaring output. The surface therefore names
+the immutable Payload or Tree, never a guessed result receipt, mutable path,
+or hidden presentation queue.
 
 A human interaction returns through the one `/send` door as a view act:
 `view` names the control and exactly one of `event` and `fault` carries the
@@ -1235,6 +1273,15 @@ History does not execute; presentation does. The feed and every reader keep
 showing HTML as source, while a presented face — a `text/html` Payload, or a
 Tree whose `index.html` and relative assets resolve along its own labels —
 runs live behind `GET /view`, the executable projection of immutable bytes.
+That view door is already the static server for recorded interface content.
+When such a face needs changing data, a separate process may own only the
+dynamic API: the immutable page names its observed absolute loopback endpoint,
+the opaque frame sends `Origin: null`, and the API explicitly consents with
+CORS. The process does not duplicate or serve the page, and the page does not
+become a live process view; one recorded face and one process service compose
+without a third presentation mechanism. A process-owned site is the other
+lawful form only when the whole interface is intentionally ephemeral with that
+process.
 Executable media types wear one wall at every door that serves them: one
 sandbox grant list rendered twice — the door's CSP `sandbox` directive and
 the frame's `sandbox` attribute — never `allow-same-origin`, because the

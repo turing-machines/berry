@@ -63,8 +63,10 @@ class FakeProcess implements ComputerProcess {
 
 class FakeComputer implements ComputerPort {
   readonly processes: FakeProcess[] = []
+  readonly launches: ComputerLaunch[] = []
 
-  spawn(_launch: ComputerLaunch): Promise<ComputerProcess> {
+  spawn(launch: ComputerLaunch): Promise<ComputerProcess> {
+    this.launches.push(launch)
     const process = new FakeProcess()
     this.processes.push(process)
     return Promise.resolve(process)
@@ -453,7 +455,7 @@ test("a foreground bound teaches the background gesture and carries the output t
   })
 })
 
-test("the caller's wake policy: terminal records stream output quietly and wakes only on the process end; the recorded launch carries it", async () => {
+test("the caller's observation policy: terminal omits unselected streams and wakes only on process end; the recorded launch carries it", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
@@ -467,9 +469,10 @@ test("the caller's wake policy: terminal records stream output quietly and wakes
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("GET /api 200\n") })
   external.emit({ kind: "stderr", bytes: new TextEncoder().encode("warn\n") })
   external.emit({ kind: "exit", code: 0, signal: null })
-  await until(() => notices.length === 3)
-  // a chatty stream cannot buy a pass per line; the terminal still wakes
-  assert.deepEqual(notices.map((notice) => notice.wake), [false, false, true])
+  await until(() => notices.length === 1)
+  // Presentation traffic is not causal history; the terminal still stands.
+  assert.deepEqual(notices.map((notice) => notice.wake), [true])
+  assert.deepEqual(notices[0]?.content[0], { kind: "json", value: { process, sequence: 0, event: "exit", code: 0, signal: null } })
   // the policy rides the recorded launch, so revival restores it
   assert.deepEqual(sessions.describe({ kind: "command", command: "server", notify: "terminal" }), { kind: "command", command: "server", notify: "terminal" })
   await sessions.shutdown()
@@ -487,21 +490,63 @@ test("a written-to terminal-policy session owes one waking answer: the next outp
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
 
-  // everyone else's traffic stays quiet
+  // everyone else's traffic is not admitted
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("operator typing\n") })
-  await until(() => notices.length === 1)
-  assert.equal(notices[0]?.wake, false)
+  await wait(0)
+  assert.equal(notices.length, 0)
 
   // the machine wrote: the next output is its owed waking answer
   await sessions.write(process, new TextEncoder().encode("date\n"))
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("$ date\nFri\n") })
-  await until(() => notices.length === 2)
-  assert.equal(notices[1]?.wake, true)
+  await until(() => notices.length === 1)
+  assert.equal(notices[0]?.wake, true)
 
   // the debt is one answer, not a subscription
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("more typing\n") })
-  await until(() => notices.length === 3)
-  assert.equal(notices[2]?.wake, false)
+  await wait(0)
+  assert.equal(notices.length, 1)
+  await sessions.shutdown()
+})
+
+test("never omits stream noise and records only terminal state without waking", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"c".repeat(63)}f`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "watcher", notify: "never" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("tick\n") })
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode("access\n") })
+  external.emit({ kind: "exit", code: 7, signal: null })
+  await until(() => notices.length === 1)
+  assert.equal(notices[0]?.wake, false)
+  assert.deepEqual(notices[0]?.content[0], { kind: "json", value: { process, sequence: 0, event: "exit", code: 7, signal: null } })
+  await sessions.shutdown()
+})
+
+test("a live-view declaration remains an admitted control fact on a terminal-policy stream", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"c".repeat(63)}a`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "viewer", notify: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('routine log\n{"view":{"url":"http://127.0.0.1:7319/","title":"panel"}}\n') })
+  await until(() => notices.length === 1)
+  assert.equal(notices[0]?.wake, false)
+  assert.equal(sessions.views()[0]?.kind, "url")
+  const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
+  assert.match(spoken, /live view published: "panel"/)
+  assert.doesNotMatch(spoken, /routine log/)
+  assert.doesNotMatch(spoken, /7319/)
   await sessions.shutdown()
 })
 
@@ -626,6 +671,35 @@ test("the tool key gate is the schema itself: spawn admits every schema key (not
     /spawn does not take "bogus" — its arguments are exactly .*notify/,
   )
   spawnTool.abandoned(invocation)
+  await sessions.shutdown()
+})
+
+test("addressed spawn carries program arguments only through one typed # address", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const programBytes = new TextEncoder().encode("#!/bin/sh\nprintf ready")
+  const program = Payload.fromBytes(memory, programBytes, "application/octet-stream", "world").descriptor
+  const command = `#${program.digest.slice(0, 12)}`
+  const output = Address.parse(`sha256:${"8".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "spawn", args: { command, args: ["--url", "http://127.0.0.1:7317/"] }, references: new Map([[command, program]]) }
+  const tool = new SpawnTool({ memory, sessions })
+
+  const content = await tool.invoke({ command, args: ["--url", "http://127.0.0.1:7317/"], notify: "terminal" }, undefined, invocation)
+  assert.deepEqual(computer.launches[0], { kind: "program", bytes: programBytes, args: ["--url", "http://127.0.0.1:7317/"] })
+  assert.deepEqual(content[0]?.kind === "json" ? content[0].value : undefined, {
+    ok: true,
+    process: sessions.name(output, 0),
+    state: "running",
+    launch: { kind: "program", program: program.value, args: ["--url", "http://127.0.0.1:7317/"], notify: "terminal" },
+  })
+  tool.committed(invocation)
+
+  await assert.rejects(
+    tool.invoke({ command: "#shared-browser", args: ["--url", "http://127.0.0.1:7317/"] }, undefined, { ...invocation, at: 1, references: new Map() }),
+    /namespace labels are not outside-tool references/,
+  )
   await sessions.shutdown()
 })
 

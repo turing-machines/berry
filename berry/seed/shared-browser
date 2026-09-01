@@ -8,7 +8,8 @@
 // and turns stdin commands into driving acts on the same page. Spawn it
 // with a view ask:
 //
-//   spawn { "command": "#<shared-browser>", "view": {"title": "<name>"} }
+//   copy the exact visible # hex address shown beside shared-browser in the
+//   namespace into spawn.command and attach the view ask
 //
 // The machine never parses the driving protocol and never rasterizes a
 // frame; the glass shell rasterizes natively and bridges its guest's
@@ -67,7 +68,7 @@ async function main() {
   options = parseArgs(process.argv.slice(2))
   const address = process.env.BERRY_VIEW_WIRE
   if (typeof address !== 'string' || address === '') {
-    fail('no drive wire in the environment — spawn this program with a view ask: spawn { "command": "#<shared-browser>", "view": {"title": "<pane caption>"} }; the machine mints BERRY_VIEW_WIRE at the spawn')
+    fail('no drive wire in the environment — copy the exact visible # hex address shown beside shared-browser in namespace entries into spawn.command and attach a view title; the machine mints BERRY_VIEW_WIRE at the spawn')
   }
   wire = new PaneWire(address)
   wire.onOpen = async () => {

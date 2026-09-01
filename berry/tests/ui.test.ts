@@ -426,12 +426,14 @@ test("the taught grammar and the executable reader cannot drift: every example t
   const lifted = reading.segments.filter((held) => held.kind !== "words")
   // every ```ui fence in the teaching is a readable example — a broken
   // example would teach the honest degrade instead of the control
-  assert.ok(reading.fences >= 4)
+  assert.ok(reading.fences >= 3)
   assert.equal(lifted.length, reading.fences)
   assert.ok(lifted.some((held) => held.kind === "control" && held.spec.kind === "choice"))
   assert.ok(lifted.some((held) => held.kind === "control" && held.spec.kind === "form"))
-  assert.ok(lifted.some((held) => held.kind === "surface" && held.spec.from !== null))
   assert.ok(lifted.some((held) => held.kind === "surface" && held.spec.from === null))
+  // A positive surface cannot have a truthful standalone example: its
+  // capability exists only in the typed edge of the actual preceding result.
+  assert.ok(!lifted.some((held) => held.kind === "surface" && held.spec.from !== null))
   // the live-interface road is taught with its one real wall: the
   // page's opaque origin means CORS consent, never a hidden port
   assert.match(teaching, /Origin: null/)
@@ -543,6 +545,7 @@ test("executable bytes wear the one wall at the door; every payload answer refus
   assert.equal(page.get("content-security-policy"), EXECUTABLE_WALL)
   assert.equal(page.get("x-content-type-options"), "nosniff")
   assert.doesNotMatch(EXECUTABLE_WALL, /allow-same-origin/)
+  assert.doesNotMatch(EXECUTABLE_WALL, /connect-src/)
   const vector = await headersOf(await upload("image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg'/>"))
   assert.equal(vector.get("content-security-policy"), EXECUTABLE_WALL)
   const picture = await headersOf(await upload("image/png", "not really pixels"))

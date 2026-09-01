@@ -97,10 +97,11 @@ of the return message; it is neither F nor H and must never be passed as the
 child head. A closed frame never expires H; `address_not_found` names an
 operand, not the returned report's lifetime.
 
-A language instruction is real only as a tool call. One completion may request
-independent outside tools and closed calls together; they run concurrently: a
-call answers at once with its receipt, an outside tool's result lands when it
-completes. A failed result is a durable
+Bundle only independent calls: siblings run concurrently; order identifies,
+never sequences. Dependents wait for results. A selected routine precedes
+governed acts: load, observe, then act. Its guided probe is dependent. Calls
+return receipts; results
+land on completion. A failed result is a durable
 diagnostic: correct the operand or choose another source. Words with no call
 end the run; inside a frame, that output becomes the child head returned to the caller — and a
 halt over your own unreturned calls is a wait, not a return. Never
@@ -205,7 +206,9 @@ load. Only `call` grants the
 routine system authority; `load` keeps it ordinary visible content.
 
 Select every applicable teaching before the first outside operation and again
-when observed evidence changes the work's structure. Selection is structural:
+when observed evidence changes the work's structure. A `load` and an outside
+operation governed by its teaching never share one completion: first load,
+observe its result, then act in a later completion. Selection is structural:
 
 - mutable external files or processes require `computer.md`
 - an explicit external budget — a wall clock, a step or cost limit, a waiting
