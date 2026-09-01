@@ -64,8 +64,8 @@ entries to stand. Repeating the same append is idempotent; different bytes at
 one address are impossible. Memory is therefore a set of facts, not a sequence
 of events: two identical transitions from one head are one Block. The primary
 line — the chain of leads — is the sequence: identical words after the head has
-moved are distinct Blocks, and the world stamps its words with their moment so
-that identical operator words at one head remain distinct facts.
+moved are distinct Blocks, and two words never share one head: each append
+moves the head the next one leads from.
 
 An installation may contain several complete immutable epochs, but exactly
 one is active. Inside an active or retained epoch every standing closure is
@@ -656,12 +656,16 @@ instructions and rejected operands — land inline in slot order; an outside
 tool slot starts concurrently and LANDS by arrival: its result appends to
 its line the moment it completes, quietly, carrying its slot number, and
 only the tool bundle's last landing wakes the line's continuation. THE SLOT
-LAW: one registry holds every open slot with the line that owns it, for the
-top line and every frame alike; a slot is served once — revival and a frame's
-wake serve only what the registry does not hold — and lands only for the
-owner the registry still names. The result stands on the line first, then
-the Tool learns commit; a late answer whose owner has closed is abandoned —
-the act may have happened outside, the record never carries its result.
+LAW: one registry holds every open slot with the owner that serves it, the
+top line and every frame alike, and every owner holds a lease — the
+processor lifetime for the top line, a closable lease for a frame. A slot
+holds at most one live service lease and accepts at most one landing:
+revival and a frame's wake serve only what the registry does not hold, and a
+torn lifetime serves the durable slot again under a new owner. A landing
+lands only for the owner the registry still names while its lease stands.
+The result stands on the line first, then the Tool learns commit; any other
+answer — a closed frame's, a stopped lifetime's — is abandoned: the act may
+have happened outside, the record never carries its result.
 Completion timing thus enters the record as arrival order while slot
 identity stays on every result; the window pairs answers by identity, never
 adjacency. A serviced bundle fixes its arity: every slot is validated
@@ -679,8 +683,9 @@ relaunch a broken child. A frame's terminal — a trap, an exhausted wall, any
 non-halt stop — closes its unfinished descendants: they lose the right to
 land or return, their late model and tool outcomes create no block, and
 outside cancellation is best-effort — an effect already performed is not
-undone. Every return therefore has exactly one live caller, and the work of a
-closed frame's descendant is at-most-once. A frame's own halt over unreturned
+undone. Every return therefore has exactly one live caller; a closed frame's
+descendant lands at most once, while its outside act may already have
+happened. A frame's own halt over unreturned
 forks is a wait, never a return: the unchanged immutable head parks once,
 without redispatching the same completion or refreshing the frame's finite
 patience wall. Nothing blocks and nothing suspends:
@@ -1116,9 +1121,10 @@ for a later declaration, while the first declaration grounds itself and opens
 an empty window. The declaration stores no derived register field. The
 capabilities declaration carries the assembly's window policy — the three
 finite windows and the fold budgets — and the projection identity, the
-content hash of the processor sources, so the logical context any cycle saw
-is reconstructible from the record and the sources it names; a changed policy
-or projection is a changed assembly and redeclares. The
+content hash of the compiler's source closure, named by the record and not
+stored in it, so the logical context any cycle saw is reconstructible from
+the record and the sources the identity names; a changed policy or closure is
+a changed assembly and redeclares. The
 record keeps every declaration; an unfinished call below a redeclaration
 stays unanswered in the record, the same fate a rebirth dealt it. A restored
 start still refuses a new startup argument.

@@ -1677,21 +1677,22 @@ class LateTools implements ToolPort {
   invocations = 0
   committed = 0
   abandoned = 0
-  #release: (() => void) | undefined
+  readonly #releases: Array<() => void> = []
 
   answer(): Promise<ToolAnswerPort> {
     this.invocations += 1
     return new Promise((resolve) => {
-      this.#release = () => resolve({
+      this.#releases.push(() => resolve({
         content: [{ kind: "json", value: { ok: true } }],
         commit: () => { this.committed += 1 },
         abandon: () => { this.abandoned += 1 },
-      })
+      }))
     })
   }
 
-  release(): void {
-    this.#release?.()
+  /** Release one invocation's answer — the newest by default. */
+  release(at = this.#releases.length - 1): void {
+    this.#releases[at]?.()
   }
 }
 
@@ -1861,6 +1862,69 @@ test("a model selection during a pass lands at the boundary: the pass finishes u
   world.send([{ kind: "text", text: "second" }])
   await until(() => !world.busy)
   assert.deepEqual(words(), ["old organ", "new organ"])
+  machine.stop()
+})
+
+test("a top-line answer arriving after stop is abandoned: the durable head stands, and a new lifetime serves the slot under its own owner", { timeout: 3_000 }, async () => {
+  const memory = volatileMemory()
+  const root = new VolatileHead()
+  const fixture = NamespaceFixture.create(volatileMemory(), "system")
+  const late = new LateTools()
+  const model = new ScriptedModel([ScriptedModel.call("late", {}), ScriptedModel.say("answered")])
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: late, head: root })
+  machine.start(fixture.export())
+  machine.input([{ kind: "text", text: "go" }])
+  const first = machine.run(4).catch(() => undefined)
+  await until(() => late.invocations === 1)
+  machine.stop()
+  await first
+  const standing = root.read()
+  assert.ok(standing !== undefined)
+  // the old lifetime's answer: no owner holds the slot any more
+  late.release(0)
+  await until(() => late.abandoned === 1)
+  assert.equal(late.committed, 0)
+  assert.equal(root.read()?.value, standing.value)
+  // a new lifetime revives the durable slot under its own owner, and the
+  // old answer, released only now, still cannot land
+  machine.start()
+  const second = machine.run(4)
+  await until(() => late.invocations === 2)
+  late.release(1)
+  const result = await second
+  assert.equal(result.halted, true)
+  assert.equal(late.committed, 1)
+  assert.equal(late.abandoned, 1)
+  const answers = blocksAt(memory, machine.projection()).filter((block) => block.body.kind === "result" && block.body.call !== undefined)
+  assert.equal(answers.length, 1)
+  machine.stop()
+})
+
+test("an answer served under the old lifetime cannot land in the slot a new lifetime serves", { timeout: 3_000 }, async () => {
+  const memory = volatileMemory()
+  const root = new VolatileHead()
+  const fixture = NamespaceFixture.create(volatileMemory(), "system")
+  const late = new LateTools()
+  const model = new ScriptedModel([ScriptedModel.call("late", {}), ScriptedModel.say("answered")])
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: late, head: root })
+  machine.start(fixture.export())
+  machine.input([{ kind: "text", text: "go" }])
+  const first = machine.run(4).catch(() => undefined)
+  await until(() => late.invocations === 1)
+  machine.stop()
+  await first
+  machine.start()
+  const second = machine.run(4)
+  await until(() => late.invocations === 2)
+  late.release(0) // the old lifetime's answer arrives while the new one serves the same slot
+  await until(() => late.abandoned === 1)
+  assert.equal(late.committed, 0)
+  late.release(1)
+  const result = await second
+  assert.equal(result.halted, true)
+  assert.equal(late.committed, 1)
+  const answers = blocksAt(memory, machine.projection()).filter((block) => block.body.kind === "result" && block.body.call !== undefined)
+  assert.equal(answers.length, 1)
   machine.stop()
 })
 

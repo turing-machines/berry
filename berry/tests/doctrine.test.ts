@@ -854,6 +854,7 @@ test("the register fold reads the record alone, and a slot has one owner, one se
   assert.match(processor, /Resolver\.recordedReferences\(call\.args, parents\)/)
   // one registry, one landing law, the closure of descendants
   assert.match(loop, /readonly #slots = new Map<string, Owner>\(\)/)
+  assert.match(loop, /if \(this\.#slots\.get\(key\) !== owner \|\| owner\.signal\.aborted\)/)
   assert.doesNotMatch(loop, /outstanding: number|#open = new Map/)
   assert.match(loop, /this\.#slots\.delete\(key\)\n\s*answer\.commit\(\)/)
   assert.match(loop, /answer\.abandon\(\)/)
@@ -865,7 +866,7 @@ test("the register fold reads the record alone, and a slot has one owner, one se
   // the declaration names the window policy and the projection identity
   assert.match(composition, /window: limits,/)
   assert.match(composition, /const projectionIdentity = /)
-  assert.match(architecture, /the projection identity, the\s+content hash of the processor sources/)
+  assert.match(architecture, /the projection identity, the\s+content hash of the compiler's source closure/)
   // the stated conventions: a set of facts, one writer, a declaration by shape
   assert.match(architecture, /Memory is therefore a set of facts, not a sequence\s+of events/)
   assert.match(architecture, /`Provenance` is the appender's own statement/)
@@ -874,4 +875,3 @@ test("the register fold reads the record alone, and a slot has one owner, one se
   const foundation = read("research/processor-foundation.md")
   assert.match(foundation, /вынуждено при требовании, не аксиомами/)
 })
-

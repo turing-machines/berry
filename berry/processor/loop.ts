@@ -18,12 +18,18 @@ const slotKey = (request: ToolRequest): string => `${request.output.value}#${req
  * own fault standing in for a broken tool. */
 const plain = (content: Content): ToolAnswerPort => ({ content, commit: () => undefined, abandon: () => undefined })
 
+/** THE TOP LINE as a slot owner: its lease is the processor lifetime, and a
+ * new lifetime is a new owner — an answer served under the old one finds no
+ * slot it may land in. */
+type Line = Readonly<{ kind: "line"; signal: AbortSignal }>
+
 /** One live frame and the head currently selected for its line. No
  * future/callback/caller copy is identity: every relation is read from the
  * frame entry the receipt names and the child head carried by the return.
  * `parent` is the live caller the fork ran under — the relation the record
  * derives, held here only so a terminal can close its descendants. */
 type FrameObservation = {
+  kind: "frame"
   frame: Address
   head: Address
   parent: FrameObservation | undefined
@@ -40,8 +46,9 @@ type FrameObservation = {
   driving: boolean
 }
 
-/** A slot's owner: the top line (null) or one live frame. */
-type Owner = FrameObservation | null
+/** A slot's owner: the top line under one lifetime, or one live frame.
+ * Every owner holds a lease; a landing lands only while it stands. */
+type Owner = Line | FrameObservation
 
 export type LoopOptions = Readonly<{
   tools: ToolPort
@@ -92,12 +99,16 @@ export type LoopOptions = Readonly<{
  * landing wakes. Nothing blocks and nothing suspends: a waiting line is
  * simply wakeable — by a landing, a return, or any word.
  *
- * THE SLOT LAW: one registry holds every open slot with the line that
- * owns it, for the top line and every frame alike. A slot is served once
- * — revival and a wake serve only what the registry does not hold — and
- * it lands only for the owner the registry still names: the result stands
- * on the line first, then the Tool learns commit; a late answer whose
- * owner has closed is abandoned. A frame's terminal closes its unfinished
+ * THE SLOT LAW: one registry holds every open slot with the owner that
+ * serves it, the top line and every frame alike, and every owner holds a
+ * lease — the lifetime for the top line, a closable lease for a frame. A
+ * slot holds at most one live service lease and accepts at most one
+ * landing: revival and a wake serve only what the registry does not hold,
+ * a torn lifetime serves the durable slot again under a new owner. A
+ * landing lands only for the owner the registry still names while its
+ * lease stands: the result stands on the line first, then the Tool learns
+ * commit; a late answer — a closed frame's, a stopped lifetime's — is
+ * abandoned. A frame's terminal closes its unfinished
  * descendants: they lose the right to land or return, their late outcomes
  * create no block, and outside cancellation is best-effort — an effect
  * already performed is not undone. Every return therefore has exactly one
@@ -109,8 +120,10 @@ export class Loop {
   readonly #log: LogPort | undefined
   readonly #listeners = new Set<() => void>()
   readonly #frames = new Map<string, FrameObservation>()
-  /** THE SLOT REGISTRY: every open slot by key, with the line that owns it. */
+  /** THE SLOT REGISTRY: every open slot by key, with the owner that serves it. */
   readonly #slots = new Map<string, Owner>()
+  /** the top line under the current lifetime — a new lifetime is a new owner */
+  #line: Line
   /** top landings deferred while a pass runs — the cycle is the atom */
   readonly #landings: Array<() => void> = []
   readonly #rests = new Set<() => void>()
@@ -124,6 +137,11 @@ export class Loop {
     this.#transition = options.transition
     this.#lifetime = options.lifetime
     this.#log = options.log
+    this.#line = this.#lineOf()
+  }
+
+  #lineOf(): Line {
+    return { kind: "line", signal: this.#lifetime?.() ?? new AbortController().signal }
   }
 
   /** A new processor lifetime derives live work from the standing record.
@@ -133,6 +151,7 @@ export class Loop {
     this.#slots.clear()
     this.#frames.clear()
     this.#landings.splice(0)
+    this.#line = this.#lineOf()
   }
 
   /** THE WAKE DOOR: a continuation-worthy result landed while no run stood;
@@ -214,7 +233,7 @@ export class Loop {
         // serviced again instead of stepped past; with no word above the open
         // work the run rests — the landings own the continuation
         const open = this.#transition.openAt(this.#transition.snapshot())
-        const revived = this.#startSlots(null, open.requests, maxSteps, run)
+        const revived = this.#startSlots(this.#line, open.requests, maxSteps, run)
         if (revived > 0) this.#log?.info("slots_revived", { slots: revived, ...(run === undefined ? {} : { run }) })
         if (open.requests.length > 0 && open.resting) {
           this.#log?.info("run_resting", this.#state({ steps, ...(run === undefined ? {} : { run }) }))
@@ -239,7 +258,7 @@ export class Loop {
         // its budget was nearly spent.
         if (!result.halted) observeStep?.(steps)
         if (result.requests !== undefined) {
-          this.#startSlots(null, result.requests, maxSteps, run)
+          this.#startSlots(this.#line, result.requests, maxSteps, run)
           drain(this.#landings) // receipts land here, at the cycle boundary
           const waiting = result.requests.some((held) => this.#slots.has(slotKey(held)))
           if (waiting) {
@@ -272,7 +291,7 @@ export class Loop {
     const fresh = requests.filter((request) => !this.#slots.has(slotKey(request)))
     for (const request of fresh) this.#slots.set(slotKey(request), owner)
     for (const request of fresh) this.#slot(request, owner, maxSteps, run)
-    if (owner !== null && fresh.length > 0) this.#publish()
+    if (owner.kind === "frame" && fresh.length > 0) this.#publish()
     return fresh.length
   }
 
@@ -310,19 +329,15 @@ export class Loop {
   #slot(request: ToolRequest, owner: Owner, maxSteps: number, run?: number): void {
     if (request.tool === "call") {
       const frame = this.#transition.fork(request)
-      this.#adopt(frame, frame, maxSteps, run, owner ?? undefined)
+      this.#adopt(frame, frame, maxSteps, run, owner.kind === "frame" ? owner : undefined)
       this.#land(request, owner, plain(valueContent(frame)))
       return
     }
     void this.#serve(request, owner)
   }
 
-  #signalOf(owner: Owner): AbortSignal | undefined {
-    return owner === null ? this.#lifetime?.() : owner.signal
-  }
-
   async #serve(request: ToolRequest, owner: Owner): Promise<void> {
-    const signal = this.#signalOf(owner)
+    const { signal } = owner
     try {
       const answer = await this.#tools.answer(request, signal)
       this.#land(request, owner, answer)
@@ -331,42 +346,37 @@ export class Loop {
       // the record and the next power-on restarts it; a closed frame's slot
       // died with its frame; any other tear is the port's own failure, and
       // the slot answers it: the record never shows an open slot nobody serves
-      if (signal?.aborted === true) return
+      if (signal.aborted) return
       this.#land(request, owner, plain(faultContent("tool_failed", error instanceof Error ? error.message : "tool failed")))
     }
   }
 
   /** THE LANDING: a result lands only for the owner the registry still
-   * names — the result stands on the line, then the Tool learns commit; a
-   * late answer whose owner has closed is abandoned. The top line lands at
-   * a cycle boundary, a frame at once. */
+   * names while its lease stands — the result stands on the line, then the
+   * Tool learns commit; any other answer is abandoned. The top line lands
+   * at a cycle boundary, a frame at once. */
   #land(request: ToolRequest, owner: Owner, answer: ToolAnswerPort): void {
-    if (owner === null) this.#atBoundary(() => this.#settleTop(request, answer))
-    else this.#settleFrame(owner, request, answer)
+    if (owner.kind === "line") this.#atBoundary(() => this.#settle(owner, request, answer))
+    else this.#settle(owner, request, answer)
   }
 
-  #settleTop(request: ToolRequest, answer: ToolAnswerPort): void {
+  #settle(owner: Owner, request: ToolRequest, answer: ToolAnswerPort): void {
     const key = slotKey(request)
-    if (this.#slots.get(key) !== null) {
+    if (this.#slots.get(key) !== owner || owner.signal.aborted) {
       answer.abandon()
       return
     }
-    const head = this.#transition.land(request.output, request.at, this.#transition.snapshot(), answer.content)
-    this.#transition.commit(head)
-    this.#slots.delete(key)
-    answer.commit()
-    const joined = ![...this.#slots].some(([held, owner]) => owner === null && held.startsWith(`${request.output.value}#`))
-    if (joined) {
-      this.#log?.info("join_landed", { request: request.output.value })
-      this.#wakeIdle()
-    }
-    this.#publish()
-  }
-
-  #settleFrame(owner: FrameObservation, request: ToolRequest, answer: ToolAnswerPort): void {
-    const key = slotKey(request)
-    if (this.#frames.get(owner.frame.value) !== owner || this.#slots.get(key) !== owner) {
-      answer.abandon()
+    if (owner.kind === "line") {
+      const head = this.#transition.land(request.output, request.at, this.#transition.snapshot(), answer.content)
+      this.#transition.commit(head)
+      this.#slots.delete(key)
+      answer.commit()
+      const joined = ![...this.#slots].some(([held, holder]) => holder.kind === "line" && held.startsWith(`${request.output.value}#`))
+      if (joined) {
+        this.#log?.info("join_landed", { request: request.output.value })
+        this.#wakeIdle()
+      }
+      this.#publish()
       return
     }
     owner.head = this.#transition.land(request.output, request.at, owner.head, answer.content)
@@ -404,6 +414,7 @@ export class Loop {
     const lifetime = this.#lifetime?.()
     const lease = new AbortController()
     const observation: FrameObservation = {
+      kind: "frame",
       frame,
       head,
       parent,

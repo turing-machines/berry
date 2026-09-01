@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { FileEpochs } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostClock } from "../adapters/host-clock.ts"
@@ -32,16 +32,23 @@ import { seedBundle } from "./seed.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
-/** THE PROJECTION IDENTITY: the content hash of the processor sources —
- * the compiler and everything it reads through. The declaration names it,
- * so the logical context a cycle saw is reconstructible from the record
- * and the sources it names; a changed projection is a changed assembly. */
+/** THE PROJECTION IDENTITY: the content hash of the compiler's source
+ * closure — `processor/compile.ts` and every module it reaches through its
+ * relative imports, transitively. The declaration names it, it does not
+ * store it: the logical context a cycle saw is reconstructible from the
+ * record and the sources the identity names; a changed closure is a
+ * changed assembly. Sources outside the closure change nothing here. */
 const projectionIdentity = (): string => {
-  const directory = join(ROOT, "processor")
-  const hash = createHash("sha256")
-  for (const name of readdirSync(directory).filter((held) => held.endsWith(".ts")).sort()) {
-    hash.update(name).update("\0").update(readFileSync(join(directory, name))).update("\0")
+  const sources = new Map<string, Buffer>()
+  const visit = (file: string): void => {
+    if (sources.has(file)) return
+    const bytes = readFileSync(file)
+    sources.set(file, bytes)
+    for (const match of bytes.toString("utf8").matchAll(/from\s+"(\.[^"]+)"/g)) visit(resolve(dirname(file), match[1] as string))
   }
+  visit(join(ROOT, "processor", "compile.ts"))
+  const hash = createHash("sha256")
+  for (const file of [...sources.keys()].sort()) hash.update(relative(ROOT, file)).update("\0").update(sources.get(file) as Buffer).update("\0")
   return `sha256:${hash.digest("hex")}`
 }
 
