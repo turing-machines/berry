@@ -9,7 +9,10 @@ class Application {
   #index: SemanticIndex | undefined
 
   constructor(values: Readonly<Record<string, string | undefined>>) {
-    this.#composition = new Composition(values)
+    // This application owns BerryServer, so the recorded assembly may
+    // truthfully advertise the presentation door before the first model pass.
+    // A server-listen failure exits before that claim can be used.
+    this.#composition = new Composition(values, undefined, { viewServer: true })
   }
 
   async start(): Promise<void> {

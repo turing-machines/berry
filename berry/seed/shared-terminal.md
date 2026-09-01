@@ -17,7 +17,7 @@ events or an explicit `stdin` operation.
 
 Optional `--shell <command>` takes a full command line (`ssh user@host`,
 `docker exec -it app sh`); the default is `$SHELL`/bash. The program
-declares its live view itself; the eye opens the terminal tab, and the
+declares its process route itself; Berry's server carries it to the terminal tab, and the
 operator's keystrokes go straight to the PTY, never into the record.
 Geometry is the viewer's, latest wins — never drive it.
 

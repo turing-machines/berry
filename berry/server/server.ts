@@ -1,5 +1,8 @@
-import { createServer } from "node:http"
-import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
+import { createServer, request as httpRequest } from "node:http"
+import type { IncomingMessage, OutgoingHttpHeaders, Server as HttpServer, ServerResponse } from "node:http"
+import { request as httpsRequest } from "node:https"
+import type { Socket } from "node:net"
+import type { Duplex } from "node:stream"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import { Address } from "../memory/address.ts"
@@ -37,6 +40,25 @@ export type ServerOptions = Readonly<{
 
 type ByteRange = Readonly<{ start: number; end: number }>
 
+type RouteOrigin = {
+  readonly process: string
+  readonly server: HttpServer
+  readonly sockets: Set<Socket>
+  readonly cookies: Map<string, string>
+  readonly port: number
+}
+
+type Routed = Readonly<{
+  process: string
+  prefix: string
+  target: URL
+  publicPath: string
+  publicSearch: string
+}>
+
+const ROUTE_ENTRY = "__berry_route_entry"
+const ROUTE_ENTRY_VALUE = "1"
+
 /** Loopback transport. It projects Memory and delegates every write to World. */
 export class BerryServer {
   readonly #world: World
@@ -48,8 +70,12 @@ export class BerryServer {
   readonly #sockets = new Set<WebSocket>()
   readonly #http: HttpServer
   readonly #webSockets: WebSocketServer
+  readonly #routeOrigins = new Map<string, RouteOrigin>()
+  readonly #openingRouteOrigins = new Map<string, Promise<RouteOrigin>>()
   readonly #unsubscribeMemory: () => void
   readonly #unsubscribeActivity: () => void
+  #listenHost: string | undefined
+  #closing = false
 
   constructor(options: ServerOptions) {
     this.#world = options.world
@@ -70,6 +96,10 @@ export class BerryServer {
     this.#webSockets = new WebSocketServer({ noServer: true })
     this.#http.on("upgrade", (request, socket, head) => {
       const url = new URL(request.url ?? "/", "http://berry")
+      if (url.pathname.startsWith("/route/")) {
+        this.#routeUpgrade(request, socket, head, url)
+        return
+      }
       if (url.pathname === "/events" && this.#originAllowed(request.headers.origin)) {
         this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => this.#connected(webSocket))
         return
@@ -97,10 +127,14 @@ export class BerryServer {
       socket.destroy()
     })
     this.#unsubscribeMemory = this.#world.subscribe((head) => this.#broadcast({ kind: "memory", head: head.value }))
-    this.#unsubscribeActivity = this.#world.subscribeActivity(() => this.#broadcast({ kind: "activity" }))
+    this.#unsubscribeActivity = this.#world.subscribeActivity(() => {
+      this.#retireRouteOrigins()
+      this.#broadcast({ kind: "activity" })
+    })
   }
 
   listen(port: number, host = "127.0.0.1"): Promise<void> {
+    this.#listenHost = host
     return new Promise((resolve, reject) => {
       const failed = (error: Error): void => reject(error)
       this.#http.once("error", failed)
@@ -117,15 +151,42 @@ export class BerryServer {
   }
 
   async close(): Promise<void> {
+    this.#closing = true
     await this.#world.shutdown()
     this.#unsubscribeMemory()
     this.#unsubscribeActivity()
     for (const socket of this.#sockets) socket.close()
     this.#webSockets.close()
+    await Promise.allSettled(this.#openingRouteOrigins.values())
+    await Promise.all([...this.#routeOrigins.values()].map((origin) => this.#closeRouteOrigin(origin)))
+    this.#routeOrigins.clear()
     await new Promise<void>((resolve, reject) => this.#http.close((error) => error === undefined ? resolve() : reject(error)))
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const url = new URL(request.url ?? "/", "http://berry")
+    if (url.pathname.startsWith("/route/")) {
+      if (request.headers.origin !== undefined && request.headers.origin !== "null" && !this.#originAllowed(request.headers.origin)) {
+        this.#fault(response, 403, "origin_forbidden", "a process route accepts its opaque live frame and configured origins")
+        return
+      }
+      const routed = this.#routed(url)
+      if (routed === undefined) {
+        this.#fault(response, 404, "route_gone", "the process is not live or has not published an HTTP route")
+        return
+      }
+      // A document needs a real origin root: a path-prefix proxy cannot
+      // preserve `location = "/"`, root-relative assets, cookie paths, or a
+      // service worker for an arbitrary application. Programmatic requests
+      // from an opaque recorded page stay on the named route; navigation is
+      // resolved once to the route's isolated Berry-owned origin.
+      if (this.#documentNavigation(request)) {
+        await this.#enterRoute(response, routed, request)
+      } else {
+        this.#proxyRoute(request, response, routed, routed.prefix)
+      }
+      return
+    }
     if (!this.#originAllowed(request.headers.origin)) {
       this.#fault(response, 403, "origin_forbidden", "this endpoint accepts loopback origins and configured origins")
       return
@@ -135,7 +196,6 @@ export class BerryServer {
       response.end()
       return
     }
-    const url = new URL(request.url ?? "/", "http://berry")
     const route = `${request.method} ${url.pathname}`
     this.#logger?.trace(route)
 
@@ -200,6 +260,309 @@ export class BerryServer {
       return
     }
     this.#fault(response, 404, "route_unknown")
+  }
+
+  /** THE PROCESS ROUTE: one reverse transport whose endpoint is owned by a
+   * live Computer session. The named `/route/<process>/` door resolves a
+   * document to one isolated Berry-owned origin; that origin makes an
+   * arbitrary site's `/` its own root rather than Berry's control root. The
+   * private loopback target never crosses the wire. */
+  #proxyRoute(request: IncomingMessage, response: ServerResponse, resolved: Routed, publicRoot: string, origin?: RouteOrigin): void {
+    const headers = this.#upstreamHeaders(request, resolved.target, origin?.cookies)
+    const send = resolved.target.protocol === "https:" ? httpsRequest : httpRequest
+    const upstream = send(resolved.target, { method: request.method, headers }, (received) => {
+      if (origin !== undefined) this.#rememberCookies(received.headers["set-cookie"], origin.cookies)
+      const projected = this.#downstreamHeaders(received.headers, { publicRoot, target: resolved.target, privateCookies: origin !== undefined })
+      response.writeHead(received.statusCode ?? 502, projected)
+      received.pipe(response)
+    })
+    upstream.on("error", (error) => {
+      this.#logger?.fault("process_route_unreachable", { process: resolved.process })
+      if (!response.headersSent) this.#fault(response, 502, "route_unreachable", "the process route is unreachable")
+      else response.destroy(error)
+    })
+    request.on("aborted", () => upstream.destroy())
+    request.pipe(upstream)
+  }
+
+  async #enterRoute(response: ServerResponse, routed: Routed, request: IncomingMessage): Promise<void> {
+    const origin = await this.#routeOrigin(routed.process)
+    if (origin === undefined) {
+      this.#fault(response, 404, "route_gone", "the process route disappeared before presentation")
+      return
+    }
+    // The published query is an entry capability, not a query to append to
+    // every later asset. The route origin's reserved marker distinguishes an
+    // entry request from the application's later root navigation without a
+    // pending table or per-opening state.
+    const location = new URL(`http://${request.headers.host ?? "127.0.0.1"}`)
+    location.port = String(origin.port)
+    location.pathname = routed.publicPath
+    location.search = routed.publicSearch
+    location.searchParams.set(ROUTE_ENTRY, ROUTE_ENTRY_VALUE)
+    response.writeHead(307, this.#headers({
+      location: location.toString(),
+      "cache-control": "no-store",
+      "access-control-allow-origin": "null",
+    }))
+    response.end()
+  }
+
+  async #routeOrigin(process: string): Promise<RouteOrigin | undefined> {
+    if (this.#closing || this.#world.route(process) === undefined || this.#listenHost === undefined) return undefined
+    const standing = this.#routeOrigins.get(process)
+    if (standing !== undefined) return standing
+    const opening = this.#openingRouteOrigins.get(process)
+    if (opening !== undefined) return opening
+    const created = new Promise<RouteOrigin>((resolve, reject) => {
+      const sockets = new Set<Socket>()
+      const cookies = new Map<string, string>()
+      let origin: RouteOrigin | undefined
+      const server = createServer((request, response) => {
+        const url = new URL(request.url ?? "/", "http://route")
+        if (request.headers.origin !== undefined && request.headers.origin !== "null") {
+          this.#fault(response, 403, "origin_forbidden", "a process origin accepts its opaque live frame")
+          return
+        }
+        const route = this.#world.route(process)
+        if (route === undefined || origin === undefined) {
+          this.#fault(response, 404, "route_gone", "the process is not live")
+          return
+        }
+        const askedEntry = url.searchParams.get(ROUTE_ENTRY)
+        if (askedEntry !== null && askedEntry !== ROUTE_ENTRY_VALUE) {
+          this.#fault(response, 404, "route_entry_unknown", "the process route entry does not stand")
+          return
+        }
+        const target = askedEntry === null ? this.#originTarget(route.target, url) : this.#entryTarget(route.target, url)
+        this.#proxyRoute(request, response, {
+          process,
+          prefix: "/",
+          target,
+          publicPath: url.pathname,
+          publicSearch: url.search,
+        }, "/", origin)
+      })
+      server.on("connection", (socket) => {
+        sockets.add(socket)
+        socket.once("close", () => sockets.delete(socket))
+      })
+      server.on("upgrade", (request, socket, head) => {
+        const url = new URL(request.url ?? "/", "http://route")
+        const route = this.#world.route(process)
+        if (route === undefined || origin === undefined || (request.headers.origin !== undefined && request.headers.origin !== "null")) {
+          socket.destroy()
+          return
+        }
+        this.#proxyUpgrade(request, socket, head, {
+          process,
+          prefix: "/",
+          target: this.#originTarget(route.target, url),
+          publicPath: url.pathname,
+          publicSearch: url.search,
+        }, origin.cookies)
+      })
+      const failed = (error: Error): void => reject(error)
+      server.once("error", failed)
+      server.listen(0, this.#listenHost, () => {
+        server.off("error", failed)
+        const address = server.address()
+        if (typeof address !== "object" || address === null) {
+          reject(new Error("route origin did not acquire an address"))
+          return
+        }
+        origin = { process, server, sockets, cookies, port: address.port }
+        this.#routeOrigins.set(process, origin)
+        resolve(origin)
+      })
+    }).finally(() => this.#openingRouteOrigins.delete(process))
+    this.#openingRouteOrigins.set(process, created)
+    return created
+  }
+
+  #originTarget(published: string, request: URL): URL {
+    const target = new URL(published)
+    target.pathname = request.pathname
+    const search = new URLSearchParams(request.search)
+    search.delete(ROUTE_ENTRY)
+    target.search = search.toString()
+    target.hash = ""
+    return target
+  }
+
+  #documentNavigation(request: IncomingMessage): boolean {
+    if (request.method !== "GET") return false
+    const destination = request.headers["sec-fetch-dest"]
+    if (destination === "document" || destination === "iframe") return true
+    return request.headers["sec-fetch-mode"] === "navigate"
+  }
+
+  #entryTarget(published: string, request: URL): URL {
+    const target = new URL(published)
+    target.pathname = request.pathname
+    for (const [name, value] of request.searchParams) if (name !== ROUTE_ENTRY) target.searchParams.set(name, value)
+    target.hash = ""
+    return target
+  }
+
+  #retireRouteOrigins(): void {
+    for (const [process, origin] of this.#routeOrigins) {
+      if (this.#world.route(process) !== undefined) continue
+      this.#routeOrigins.delete(process)
+      void this.#closeRouteOrigin(origin)
+    }
+  }
+
+  #closeRouteOrigin(origin: RouteOrigin): Promise<void> {
+    for (const socket of origin.sockets) socket.destroy()
+    if (!origin.server.listening) return Promise.resolve()
+    return new Promise((resolve) => origin.server.close(() => resolve()))
+  }
+
+  #routeUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
+    const resolved = this.#routed(url)
+    if (resolved === undefined || (request.headers.origin !== undefined && request.headers.origin !== "null" && !this.#originAllowed(request.headers.origin))) {
+      socket.destroy()
+      return
+    }
+    this.#proxyUpgrade(request, socket, head, resolved)
+  }
+
+  #proxyUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, resolved: Routed, cookies?: ReadonlyMap<string, string>): void {
+    const headers = this.#upstreamHeaders(request, resolved.target, cookies)
+    headers["connection"] = "Upgrade"
+    headers["upgrade"] = request.headers.upgrade ?? "websocket"
+    const send = resolved.target.protocol === "https:" ? httpsRequest : httpRequest
+    const upstream = send(resolved.target, { method: request.method, headers })
+    upstream.once("upgrade", (received, peer, peerHead) => {
+      const status = `HTTP/${received.httpVersion} ${received.statusCode ?? 101} ${received.statusMessage ?? "Switching Protocols"}\r\n`
+      const fields = received.rawHeaders.reduce((text, value, at) => text + (at % 2 === 0 ? `${value}: ` : `${value}\r\n`), "")
+      socket.write(`${status}${fields}\r\n`)
+      if (peerHead.length > 0) socket.write(peerHead)
+      if (head.length > 0) peer.write(head)
+      peer.pipe(socket)
+      socket.pipe(peer)
+    })
+    upstream.once("response", () => socket.destroy())
+    upstream.once("error", () => socket.destroy())
+    upstream.end()
+  }
+
+  #routed(url: URL): Routed | undefined {
+    const path = url.pathname.slice("/route/".length)
+    const slash = path.indexOf("/")
+    const spelled = slash < 0 ? path : path.slice(0, slash)
+    if (spelled === "") return undefined
+    let process: string
+    try {
+      process = decodeURIComponent(spelled)
+    } catch {
+      return undefined
+    }
+    const route = this.#world.route(process)
+    if (route === undefined) return undefined
+    const prefix = `/route/${encodeURIComponent(process)}/`
+    const suffix = slash < 0 ? "" : path.slice(slash + 1)
+    const target = new URL(route.target)
+    const rootPath = target.pathname.endsWith("/") ? target.pathname : `${target.pathname}/`
+    if (suffix !== "") target.pathname = `${rootPath}${suffix}`.replaceAll(/\/{2,}/g, "/")
+    if (url.search !== "") {
+      for (const [name, value] of url.searchParams) target.searchParams.set(name, value)
+    }
+    return { process, prefix, target, publicPath: target.pathname, publicSearch: url.search }
+  }
+
+  #upstreamHeaders(request: IncomingMessage, target: URL, cookies?: ReadonlyMap<string, string>): OutgoingHttpHeaders {
+    const headers: OutgoingHttpHeaders = {}
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (value === undefined || name === "host" || name === "connection" || name === "upgrade" || name === "origin" || name === "referer") continue
+      headers[name] = value
+    }
+    headers["host"] = target.host
+    if (request.headers.host !== undefined && headers["x-forwarded-host"] === undefined) headers["x-forwarded-host"] = request.headers.host
+    if (headers["x-forwarded-proto"] === undefined) headers["x-forwarded-proto"] = "http"
+    if (cookies !== undefined && cookies.size > 0) {
+      const carried = typeof headers["cookie"] === "string" ? headers["cookie"].split(";").map((part) => part.trim()).filter((part) => part !== "") : []
+      const merged = new Map(carried.flatMap((part): readonly [string, string][] => {
+        const split = part.indexOf("=")
+        return split <= 0 ? [] : [[part.slice(0, split), part.slice(split + 1)]]
+      }))
+      // The route transport, not an opaque page, owns the upstream session.
+      // A browser cookie with the same name cannot replace a cookie minted by
+      // the private endpoint.
+      for (const [name, value] of cookies) merged.set(name, value)
+      headers["cookie"] = [...merged].map(([name, value]) => `${name}=${value}`).join("; ")
+    }
+    if (request.headers.origin !== undefined) headers["origin"] = target.origin
+    if (request.headers.referer !== undefined) headers["referer"] = target.toString()
+    return headers
+  }
+
+  #rememberCookies(values: string | readonly string[] | undefined, cookies: Map<string, string>): void {
+    const spelled: readonly string[] = values === undefined ? [] : typeof values === "string" ? [values] : values
+    for (const cookie of spelled) {
+      const [pair = "", ...attributes] = cookie.split(";")
+      const split = pair.indexOf("=")
+      if (split <= 0) continue
+      const name = pair.slice(0, split).trim()
+      const value = pair.slice(split + 1).trim()
+      const expired = value === "" || attributes.some((attribute) => /^\s*max-age\s*=\s*0\s*$/i.test(attribute))
+      if (expired) cookies.delete(name)
+      else cookies.set(name, value)
+    }
+  }
+
+  #downstreamHeaders(headers: IncomingMessage["headers"], route: Readonly<{ publicRoot: string; target: URL; privateCookies: boolean }>): OutgoingHttpHeaders {
+    const projected: OutgoingHttpHeaders = {}
+    for (const [name, value] of Object.entries(headers)) {
+      // A process route is the operator's explicit consent to frame this
+      // process-owned site.  XFO, CSP frame-ancestors and CORP are three
+      // spellings of an upstream embedding refusal; forwarding only one of
+      // them made a successfully proxied document render as an empty frame.
+      // The opaque iframe and route-origin gate remain the authority wall.
+      if (value === undefined || name === "connection" || name === "transfer-encoding" || name === "x-frame-options" || name === "cross-origin-resource-policy") continue
+      if (name === "content-security-policy") {
+        const values = Array.isArray(value) ? value : [value]
+        const retained = values.map((policy) => policy.split(";").map((directive) => directive.trim()).filter((directive) => directive !== "" && !directive.toLowerCase().startsWith("frame-ancestors")).join("; ")).filter((policy) => policy !== "")
+        if (retained.length > 0) projected[name] = retained.join(", ")
+        continue
+      }
+      if (name === "location" && typeof value === "string") {
+        let moved: URL
+        try {
+          moved = new URL(value, route.target)
+        } catch {
+          continue
+        }
+        if (moved.origin !== route.target.origin) {
+          projected[name] = value
+          continue
+        }
+        for (const [secretName, secretValue] of route.target.searchParams) {
+          if (moved.searchParams.get(secretName) === secretValue) moved.searchParams.delete(secretName)
+        }
+        projected[name] = `${route.publicRoot}${moved.pathname.replace(/^\//, "")}${moved.search}${moved.hash}`
+        continue
+      }
+      if (name === "set-cookie") {
+        if (route.privateCookies) continue
+        const values = Array.isArray(value) ? value : [value]
+        projected[name] = values.map((cookie) => {
+          const withoutDomain = cookie.replace(/;\s*Domain=[^;]*/ig, "")
+          return route.publicRoot === "/"
+            ? withoutDomain
+            : /;\s*Path=/i.test(withoutDomain)
+              ? withoutDomain.replace(/;\s*Path=[^;]*/i, `; Path=${route.publicRoot}`)
+              : `${withoutDomain}; Path=${route.publicRoot}`
+        })
+        continue
+      }
+      projected[name] = value
+    }
+    projected["access-control-allow-origin"] = "null"
+    projected["access-control-allow-credentials"] = "true"
+    projected["referrer-policy"] = "no-referrer"
+    return projected
   }
 
   /** THE VIEW DOOR: the executable face of a standing graph value — a
@@ -373,8 +736,8 @@ export class BerryServer {
       frames,
       names,
       descriptors: [...descriptors.values()],
-      views: this.#world.views().map((held): ViewRow => held.kind === "url"
-        ? { kind: "url", process: held.process, url: held.url, title: held.title, raise: held.raise }
+      views: this.#world.views().map((held): ViewRow => held.kind === "route"
+        ? { kind: "route", process: held.process, title: held.title, raise: held.raise }
         : { kind: "pane", process: held.process, title: held.title, raise: held.raise }),
     }
   }

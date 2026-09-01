@@ -2,14 +2,14 @@
 // Shared terminal PROGRAM — one PTY, two operators, the tmux canon.
 // Spawn the exact visible # hex address shown beside shared-terminal in the
 // namespace; the label itself is not an outside-tool reference.
-// ordinary seed content on the live-view road: this program serves its
-// own viewer (xterm.js) and declares {"view": {"url": ...}} on stdout —
+// ordinary seed content on the live-route road: this program serves its
+// own viewer (xterm.js) and declares {"route": {"url": ...}} on stdout —
 // the machine registers, never rasterizes (shared-terminal.md teaches).
 //
 // ONE PTY, TWO PROJECTIONS:
 //  - the human: raw bytes over WebSocket into xterm.js (full fidelity,
 //    binary frames, ttyd's wire protocol); input returns the same way
-//    and NEVER touches the record — the live-view law.
+//    and NEVER touches the record — the live-route law.
 //  - the model: writes through ITS stdin (the stdin tool — every
 //    keystroke a recorded act, the safety canon's approval trail by
 //    construction) and reads a CLEANED projection on stdout: ANSI
@@ -269,9 +269,9 @@ async function main() {
   const { port } = httpServer.address()
 
   process.stdout.write(`${JSON.stringify({ event: 'ready', scope: 'terminal', shell: options.shell, pty: bridge.kind, resize: bridge.kind === 'python' })}\n`)
-  // The live-view law: this program serves its own interface; the
-  // address is a capability the live registry alone will hold.
-  process.stdout.write(`${JSON.stringify({ view: { url: `http://127.0.0.1:${port}/${token}/`, title: options.title, raise: true } })}\n`)
+  // The live-route law: this program serves its own interface; Berry's
+  // server proxies it and the private address stays in the process registry.
+  process.stdout.write(`${JSON.stringify({ route: { url: `http://127.0.0.1:${port}/${token}/`, title: options.title, raise: true } })}\n`)
 }
 
 // PTY road: python3 bridge first (full resize), `script` second (no
@@ -943,7 +943,7 @@ function viewerPage() {
 async function shutdown(code = 0) {
   if (closing) return
   closing = true
-  // No dying {"view": null}: the machine disconnects the view at the
+  // No dying {"route": null}: the machine disconnects the route at the
   // process's EXIT (death disconnects) — one mechanism for one question; dying
   // words race death by nature. The drain keeps the last output honest.
   try {

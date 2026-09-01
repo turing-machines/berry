@@ -5,6 +5,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool } from "../world/tool.ts"
+import { httpDiagnostic } from "./http-diagnostic.ts"
 
 type Hit = Readonly<{ address: string; kind: string; preview: string; score: number }>
 
@@ -45,7 +46,10 @@ export class RecallTool implements Tool {
     const limit = args["limit"] ?? 8
     if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 50) throw new Error("recall.limit must be between 1 and 50")
     const response = await this.#fetch(`${this.#url}/search?q=${encodeURIComponent(args["query"])}&k=${String(limit)}`, signal === undefined ? {} : { signal })
-    if (!response.ok) throw new Error(`recall service failed with HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`)
+    if (!response.ok) {
+      const diagnostic = await httpDiagnostic(response, ["error"])
+      throw new Error(`recall service failed with HTTP ${response.status}${diagnostic === undefined ? "" : `: ${diagnostic}`}`)
+    }
     const body: unknown = await response.json()
     if (!CanonicalCodec.isRecord(body) || body["machineId"] !== this.#machineId || !Array.isArray(body["hits"])) {
       throw new Error("recall service belongs to another machine or returned an invalid result")

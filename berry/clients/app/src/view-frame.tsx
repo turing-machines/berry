@@ -7,12 +7,11 @@ import { color } from "./theme.ts"
  * THE LIVE VIEW FRAME: a running program's OWN interface, framed. The
  * two natures never mix — this is the live one: direct input here goes
  * straight to the program and BYPASSES the record by design, and the
- * bar says so out loud. The frame carries `allow-same-origin` because
- * the site is the program's own loopback origin — same-origin to
- * itself, which is how its backend serves it; the profile is named
- * whole (LIVE_VIEW_GRANTS), callers never assemble grants. The URL
- * arrives re-resolved from the live registry on every render, so a
- * dead process's historical address never reaches this frame.
+ * bar says so out loud. Berry resolves the named route onto a dedicated live
+ * origin, and the frame deliberately lacks `allow-same-origin` even there:
+ * the process page cannot acquire ambient browser authority. The profile is named whole
+ * (LIVE_VIEW_GRANTS), callers never assemble grants. The URL derives from the
+ * standing process on every render, so a dead route never reaches this frame.
  */
 export const ViewFrame = ({ url, title }: { url: string; title: string }) => {
   if (Platform.OS !== "web") {

@@ -26,6 +26,8 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze({
   ".bmp": "image/bmp",
   ".csv": "text/csv",
   ".css": "text/css",
+  ".cjs": "text/javascript",
+  ".cts": "text/typescript",
   ".gif": "image/gif",
   ".htm": "text/html",
   ".html": "text/html",
@@ -36,6 +38,8 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = Object.freeze({
   ".json": "application/json",
   ".m4a": "audio/mp4",
   ".md": "text/markdown",
+  ".mjs": "text/javascript",
+  ".mts": "text/typescript",
   ".mov": "video/quicktime",
   ".mp3": "audio/mpeg",
   ".mp4": "video/mp4",
@@ -259,13 +263,13 @@ const presentationRoad = (node: FileNode, value: Address): Content => {
     : node.entries.some((entry) => entry.label === "index.html")
   if (!presents) return []
   const face = node.kind === "tree" ? "index.html and its relative assets" : "the page live in a sandbox"
-  return [{ kind: "text", text: `presents: speak \`\`\`ui {"surface":{"name":"<name>","from":"#${value.digest}"}}\`\`\` in chat words when this face should stand — choose only the name and keep the prepared designation exact. It names the returned Payload or Tree itself, never this result receipt or a mutable path. The operator's eye lifts it and the machine's own /view door serves ${face}; the declaration requests presentation and is not its own success receipt.` }]
+  return [{ kind: "text", text: `presents: speak \`\`\`ui {"surface":{"name":"<name>","from":"#${value.digest}"}}\`\`\` in chat words when this face should stand — choose only the name and keep the prepared designation exact. It names the returned Payload or Tree itself, never this result receipt or a mutable path. The operator's eye lifts it and the machine's own /view door serves ${face}; do not fetch it, rasterize it, install a browser, or hand out a loopback URL. The declaration requests presentation and is not its own success receipt.` }]
 }
 
 class ReadFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_file",
-    description: "Read one workspace file into graph memory as an immutable media-agnostic typed Payload. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit for the initial text page; load the returned value for later pages.",
+    description: "Read one workspace file at this call's own observation boundary into graph memory as an immutable media-agnostic typed Payload. Calls in one completion are concurrent: a sibling command that creates or changes the path cannot precede this read; observe its result, then read in the next completion. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit for the initial text page; load the returned value for later pages.",
     parameters: {
       type: "object",
       properties: {
@@ -512,7 +516,7 @@ class EditFile extends FileTool {
 class ReadDirectory extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_directory",
-    description: "Read one complete workspace directory into graph memory as a nested Tree of immutable typed Payloads.",
+    description: "Read one complete workspace directory at this call's own observation boundary into graph memory as a nested Tree of immutable typed Payloads. Calls in one completion are concurrent: observe a sibling creator's result before reading its path in the next completion.",
     parameters: {
       type: "object",
       properties: { path: { type: "string", description: "Directory path relative to the workspace." } },

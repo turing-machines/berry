@@ -3,6 +3,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool } from "../world/tool.ts"
+import { httpDiagnostic } from "./http-diagnostic.ts"
 
 export class WebSearch implements Tool {
   readonly definition: ToolDefinition = {
@@ -29,7 +30,10 @@ export class WebSearch implements Tool {
       body: JSON.stringify({ q: args["query"], num: limit }),
       ...(signal === undefined ? {} : { signal }),
     })
-    if (!response.ok) throw new Error(`web_search failed with HTTP ${response.status}`)
+    if (!response.ok) {
+      const diagnostic = await httpDiagnostic(response, ["message"])
+      throw new Error(`web_search failed with HTTP ${response.status}${diagnostic === undefined ? "" : `: ${diagnostic}`}`)
+    }
     const result = await response.json() as Json
     return [{ kind: "json", value: { ok: true, result } }]
   }

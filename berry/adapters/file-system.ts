@@ -31,7 +31,12 @@ export class FileSystem implements FilePort {
   }
 
   read(path = "."): FileNode {
-    return this.#read(this.#target(path))
+    try {
+      return this.#read(this.#target(path))
+    } catch (error) {
+      if (FileSystem.#missing(error)) throw new Error(`filesystem path did not stand at this read boundary: ${path}`)
+      throw error
+    }
   }
 
   write(path: string, node: FileNode): void {
@@ -137,5 +142,11 @@ export class FileSystem implements FilePort {
     if (label === "" || label === "." || label === ".." || label.includes("/") || label.includes("\\") || label.includes("\0")) {
       throw new Error(`filesystem label is not one segment: ${label}`)
     }
+  }
+
+  static #missing(error: unknown): boolean {
+    if (typeof error !== "object" || error === null || !("code" in error)) return false
+    const code = (error as Readonly<{ code?: unknown }>).code
+    return code === "ENOENT" || code === "ENOTDIR"
   }
 }

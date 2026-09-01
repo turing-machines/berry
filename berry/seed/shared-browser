@@ -3,7 +3,7 @@
 // The application is a REAL browser guest the desktop glass renders
 // natively: the human drives it directly there, off the record. This
 // program is the OTHER operator — the driver: it connects to the drive
-// wire the machine minted at its spawn (the BERRY_VIEW_WIRE environment
+// wire the machine minted at its spawn (the BERRY_PANE_WIRE environment
 // variable, Chrome DevTools Protocol as flat JSON over one WebSocket)
 // and turns stdin commands into driving acts on the same page. Spawn it
 // with a view ask:
@@ -66,9 +66,9 @@ async function main() {
   process.stdin.on('error', () => undefined)
   process.stdout.on('error', () => undefined)
   options = parseArgs(process.argv.slice(2))
-  const address = process.env.BERRY_VIEW_WIRE
+  const address = process.env.BERRY_PANE_WIRE
   if (typeof address !== 'string' || address === '') {
-    fail('no drive wire in the environment — copy the exact visible # hex address shown beside shared-browser in namespace entries into spawn.command and attach a view title; the machine mints BERRY_VIEW_WIRE at the spawn')
+    fail('no drive wire in the environment — copy the exact visible # hex address shown beside shared-browser in namespace entries into spawn.command and attach a pane title; the machine mints BERRY_PANE_WIRE at the spawn')
   }
   wire = new PaneWire(address)
   wire.onOpen = async () => {
@@ -459,7 +459,7 @@ function parseArgs(argv) {
     const flag = argv[i]
     const value = argv[++i]
     if (flag === '--url' && typeof value === 'string' && value !== '') url = value
-    else if (flag === '--title') fail('the pane\'s caption is the spawn\'s own view ask — spawn { ..., "view": {"title": "<caption>"} }; this program takes no --title')
+    else if (flag === '--title') fail('the pane\'s caption is the spawn\'s own pane ask — spawn { ..., "pane": {"title": "<caption>"} }; this program takes no --title')
     else fail(`unknown or invalid shared-browser option ${flag ?? '(missing)'}`)
   }
   return { url }

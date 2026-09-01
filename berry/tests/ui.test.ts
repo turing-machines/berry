@@ -437,10 +437,17 @@ test("the taught grammar and the executable reader cannot drift: every example t
   // A positive surface cannot have a truthful standalone example: its
   // capability exists only in the typed edge of the actual preceding result.
   assert.ok(!lifted.some((held) => held.kind === "surface" && held.spec.from !== null))
-  // the live-interface road is taught with its one real wall: the
-  // page's opaque origin means CORS consent, never a hidden port
-  assert.match(teaching, /Origin: null/)
-  assert.match(teaching, /Access-Control-Allow-Origin/)
+  // the live-interface road is taught through the process-owned Berry route:
+  // the private endpoint never becomes a client capability
+  assert.match(teaching, /`spawn\.route\.from`/)
+  assert.match(teaching, /private upstream/)
+  assert.match(teaching, /opaque page/)
+  assert.match(teaching, /do not guess a Berry\s+port/)
+  assert.match(teaching, /Preserve the owner until its\s+terminal/)
+  assert.match(teaching, /do not re-derive the hidden URL/)
+  assert.match(teaching, /private upstream proves only that the program\s+answers/)
+  assert.match(teaching, /Omit `--open`/)
+  assert.match(teaching, /stop the exact process name with `stop`/)
   // the act shape and the standing are taught in the same words the
   // machine speaks
   assert.match(teaching, /"view":\{"slot"/)

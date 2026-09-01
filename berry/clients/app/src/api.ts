@@ -51,6 +51,9 @@ export class Api {
   /** The view door: the executable face of a Payload page or a Tree site. */
   viewUrl = (address: string, path?: string): string => `${this.base}/view/${encodeURIComponent(address)}${path === undefined ? "" : `/${path.split("/").map(encodeURIComponent).join("/")}`}`
 
+  /** One live process route through Berry's server; the upstream stays in the session registry. */
+  processRouteUrl = (process: string): string => `${this.base}/route/${encodeURIComponent(process)}/`
+
   /** The envelope law, stated once: every non-2xx body is
    * { fault: { code, hint? } } — rethrown as a FaultError. */
   async #unwrap(res: Response): Promise<unknown> {

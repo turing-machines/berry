@@ -7,7 +7,7 @@ video, audio, logins that survive restarts. The `shared-browser` program
 is the other operator: your driver on the machine's own road. Do not call it
 as a bounded tool. In `namespace entries`, locate `shared-browser` and copy
 the exact visible `#` hex address shown beside it into `spawn.command`; put an
-initial URL in `spawn.args`, set the `view` title, and set `notify` to
+initial URL in `spawn.args`, set the `pane` title, and set `notify` to
 `terminal`. A positive call deliberately has no fake address example here.
 
 The program's label is not an outside-tool reference and adding `#` to the

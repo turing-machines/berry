@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
+import { createServer as createHttpServer } from "node:http"
 import { test } from "node:test"
-import WebSocket from "ws"
+import WebSocket, { WebSocketServer } from "ws"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -14,6 +15,7 @@ import type { Context } from "../processor/compile.ts"
 import { BerryServer } from "../server/server.ts"
 import { BUNDLE_TYPE, type LineagePage, type Notification, type SightPage, type TracePage, type WireMemoryEntry } from "../server/wire.ts"
 import { World } from "../world/port.ts"
+import type { SessionsPort } from "../world/port.ts"
 import { Tools } from "../world/tool.ts"
 import { NamespaceFixture } from "./namespace-fixture.ts"
 
@@ -76,6 +78,130 @@ class Lines implements LogSink {
   readonly values: string[] = []
   write(line: string): void { this.values.push(line) }
 }
+
+test("a process route gives an arbitrary site its own root, keeps entry secrets private, proxies APIs, and disappears with its owner", async (t) => {
+  const seen: Array<Readonly<{ method: string; url: string; body: string }>> = []
+  const upstreamSockets = new WebSocketServer({ noServer: true })
+  upstreamSockets.on("connection", (socket) => socket.on("message", (message) => socket.send(`echo:${String(message)}`)))
+  const upstream = createHttpServer((request, response) => {
+    const chunks: Uint8Array[] = []
+    request.on("data", (chunk: Buffer) => chunks.push(chunk))
+    request.on("end", () => {
+      seen.push({ method: request.method ?? "", url: request.url ?? "", body: Buffer.concat(chunks).toString() })
+      if (request.url === "/?key=secret") {
+        response.writeHead(200, {
+          "content-type": "text/html",
+          "set-cookie": "session=ok; Domain=127.0.0.1; Path=/; HttpOnly",
+          "x-frame-options": "DENY",
+          "content-security-policy": "frame-ancestors 'none'",
+          "cross-origin-resource-policy": "same-origin",
+        })
+        response.end("<script>location.replace('/')</script>")
+        return
+      }
+      if (request.url === "/" && request.headers.cookie?.includes("session=ok") === true) {
+        response.writeHead(200, { "content-type": "text/html", "x-frame-options": "DENY" })
+        response.end("<!doctype html><h1>ready at my root</h1>")
+        return
+      }
+      response.writeHead(200, { "content-type": "text/plain", "x-frame-options": "DENY" })
+      response.end(`upstream ${request.url ?? ""}`)
+    })
+  })
+  upstream.on("upgrade", (request, socket, head) => {
+    assert.ok(request.url === "/socket?key=secret" || request.url === "/socket")
+    upstreamSockets.handleUpgrade(request, socket, head, (webSocket) => upstreamSockets.emit("connection", webSocket, request))
+  })
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve))
+  t.after(() => upstream.listening
+    ? new Promise<void>((resolve, reject) => upstream.close((error) => error === undefined ? resolve() : reject(error)))
+    : Promise.resolve())
+  const upstreamAddress = upstream.address()
+  assert.ok(typeof upstreamAddress === "object" && upstreamAddress !== null)
+
+  const process = "process:route:0"
+  let alive = true
+  const sessions: SessionsPort = {
+    connect: () => undefined,
+    restore: () => undefined,
+    heard: () => undefined,
+    shutdown: () => Promise.resolve(),
+    quiet: () => true,
+    views: () => [],
+    route: (asked) => alive && asked === process ? { process, target: `http://127.0.0.1:${upstreamAddress.port}/?key=secret` } : undefined,
+    paneByToken: () => undefined,
+    paneByProcess: () => undefined,
+  }
+  const memory = volatileMemory()
+  const machine = new Machine({ machineId: "route-proxy", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
+  const fixture = NamespaceFixture.create(volatileMemory(), "system")
+  machine.start(fixture.export())
+  const world = new World(machine, { sessions })
+  const server = new BerryServer({ world })
+  await server.listen(0)
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const base = `http://127.0.0.1:${address.port}/route/${encodeURIComponent(process)}/`
+
+  const apiRead = await fetch(`${base}status`)
+  assert.equal(await apiRead.text(), "upstream /status?key=secret")
+  assert.deepEqual(seen[0], { method: "GET", url: "/status?key=secret", body: "" })
+
+  const named = await fetch(base, { redirect: "manual", headers: { "sec-fetch-dest": "iframe" } })
+  assert.equal(named.status, 307)
+  const live = named.headers.get("location")
+  assert.ok(live !== null)
+  assert.doesNotMatch(live, new RegExp(`${upstreamAddress.port}|secret|process:`))
+
+  // This is the shape that exposed the path-prefix fallacy in production:
+  // the entry page performs a JS root navigation. The root remains this
+  // route's isolated Berry origin, not Berry's API origin, while the upstream
+  // session cookie is carried by the transport even in an opaque iframe.
+  const bootstrap = await fetch(live)
+  assert.match(await bootstrap.text(), /location\.replace\('\/'\)/)
+  assert.equal(bootstrap.headers.get("x-frame-options"), null)
+  assert.equal(bootstrap.headers.get("content-security-policy"), null)
+  assert.equal(bootstrap.headers.get("cross-origin-resource-policy"), null)
+  assert.equal(bootstrap.headers.get("set-cookie"), null)
+  assert.deepEqual(seen[1], { method: "GET", url: "/?key=secret", body: "" })
+  const reloaded = await fetch(live)
+  assert.match(await reloaded.text(), /location\.replace\('\/'\)/)
+  assert.deepEqual(seen[2], { method: "GET", url: "/?key=secret", body: "" })
+  const unknownEntry = new URL(live)
+  unknownEntry.searchParams.set("__berry_route_entry", "not-the-entry")
+  assert.equal((await fetch(unknownEntry)).status, 404)
+  const rooted = new URL("/", live)
+  assert.equal(rooted.origin, new URL(live).origin)
+  const ready = await fetch(rooted)
+  assert.match(await ready.text(), /ready at my root/)
+  assert.equal(seen[3]?.url, "/")
+
+  const posted = await fetch(`${base}api?item=1`, { method: "POST", body: "hello" })
+  assert.equal(await posted.text(), "upstream /api?key=secret&item=1")
+  assert.deepEqual(seen[4], { method: "POST", url: "/api?key=secret&item=1", body: "hello" })
+
+  const socket = new WebSocket(new URL("/socket", live).toString().replace(/^http/, "ws"))
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve)
+    socket.once("error", reject)
+  })
+  socket.send("hello")
+  assert.equal(await new Promise<string>((resolve) => socket.once("message", (message) => resolve(String(message)))), "echo:hello")
+  const socketClosed = new Promise<void>((resolve) => socket.once("close", () => resolve()))
+  socket.close()
+  await socketClosed
+
+  await new Promise<void>((resolve, reject) => upstream.close((error) => error === undefined ? resolve() : reject(error)))
+  const unreachable = await fetch(rooted)
+  assert.equal(unreachable.status, 502)
+  const refused = JSON.stringify(await unreachable.json())
+  assert.doesNotMatch(refused, new RegExp(`${upstreamAddress.port}|secret|127\\.0\\.0\\.1`))
+
+  alive = false
+  assert.equal((await fetch(base)).status, 404)
+  assert.equal((await fetch(rooted)).status, 404)
+})
 
 const json = async (response: Response): Promise<unknown> => {
   const body = await response.json() as unknown

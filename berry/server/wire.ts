@@ -215,19 +215,19 @@ export const executableType = (mediaType: string): boolean => {
 
 /** A LIVE PROCESS VIEW: process authority projected, never memory, and
  * a dead process's view is already gone. Two faces, told apart by
- * `kind`: a `url` face is a program's own site (one stdout {"view":...}
- * declaration) the eye frames; a `pane` face is a real browser guest
+ * `kind`: a `route` face is a program's own site reached through Berry's
+ * process-owned reverse route; a `pane` face is a real browser guest
  * the desktop shell renders natively, provisioned at the spawn and
  * driven through the machine's opaque byte relay (`/attach`). Direct
  * input on either face goes straight to the application and BYPASSES
  * the record by design. */
 export type ViewRow = Readonly<{ process: string; title: string; raise: boolean }> &
-  (Readonly<{ kind: "url"; url: string }> | Readonly<{ kind: "pane" }>)
+  (Readonly<{ kind: "route" }> | Readonly<{ kind: "pane" }>)
 
-/** The live-view frame's grants: the page is the program's own site on
- * its own loopback origin — same-origin to itself, which is how its
- * backend serves it. Callers name a nature, never assemble grants. */
-export const LIVE_VIEW_GRANTS = `${SANDBOX_GRANTS} allow-same-origin`
+/** The routed live-view frame's grants: Berry resolves document navigation
+ * onto a route-dedicated origin, and the iframe makes even that origin opaque.
+ * Callers name a nature, never assemble grants. */
+export const LIVE_VIEW_GRANTS = SANDBOX_GRANTS
 
 /** THE APPEARANCE HAND-IN: the glass posts its resolved appearance into
  * a presented page — a theme and gated `--host-*` custom properties on

@@ -156,8 +156,8 @@ export const AuxDock = ({
       <View style={styles.content}>
       {content.kind === "view" ? (
         liveView !== undefined ? (
-          liveView.kind === "url" ? (
-            <ViewFrame url={liveView.url} title={content.title} />
+          liveView.kind === "route" ? (
+            <ViewFrame url={machine.api.processRouteUrl(liveView.process)} title={content.title} />
           ) : null /* a pane view presents through its persistent slot below */
         ) : (
           <View style={styles.body}>

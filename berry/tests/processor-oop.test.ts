@@ -1226,6 +1226,64 @@ test("LOAD reads an ordered vector in one result", async () => {
   ])
 })
 
+test("LOAD derives one immutable Tree descendant without widening Resolver", async () => {
+  const { memory, genesis } = boot()
+  const leaf = memory.append(BlockDraft.data(text("nested doctrine")))
+  const nested = new Tree([{ label: "#abcdefabcdef", address: leaf }]).write(memory)
+  const root = new Tree([{ label: "skills", address: nested }]).write(memory)
+  const input = memory.append(BlockDraft.input([{ kind: "block", block: root }], genesis))
+  const model = new TableModel((context) => {
+    const from = [...context.addresses].find(([, address]) => address.equals(root))?.[0]
+    assert.ok(from)
+    return instruction("load", { from, path: ["skills", "#abcdefabcdef"] })
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  assert.deepEqual(result?.body.kind === "result" ? result.body.content : undefined, [
+    { kind: "json", value: { ok: true, at: 0 } },
+    { kind: "block", block: leaf },
+  ])
+  const request = requestOf(memory, result)
+  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, {
+    from: `#${root.digest.slice(0, 12)}`,
+    path: ["skills", "#abcdefabcdef"],
+  })
+  assert.equal(request?.parents.some((parent) => parent.equals(root)), true)
+  assert.equal(request?.parents.some((parent) => parent.equals(leaf)), true)
+  assert.equal(request?.parents.some((parent) => parent.equals(nested)), false)
+})
+
+test("LOAD Tree selection refuses host-path sugar and ambiguous operations", async () => {
+  const { memory, genesis } = boot()
+  const leaf = memory.append(BlockDraft.data(text("nested doctrine")))
+  const root = new Tree([{ label: "SKILL.md", address: leaf }]).write(memory)
+  const other = new Tree([{ label: "other.md", address: leaf }]).write(memory)
+  const input = memory.append(BlockDraft.input([{ kind: "block", block: root }, { kind: "block", block: other }], genesis))
+  const word = `#${root.digest.slice(0, 12)}`
+  const otherWord = `#${other.digest.slice(0, 12)}`
+  const model = new TableModel((_context, at) => {
+    if (at === 0) return instruction("load", { from: word, path: "skills/SKILL.md" })
+    if (at === 1) return instruction("load", { from: word, path: ["SKILL.md"], to: word })
+    return instruction("load", { from: [word, otherWord], path: ["SKILL.md"] })
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+  let result = memory.get(processor.snapshot())
+  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /skills\/SKILL\.md.+does not stand/)
+
+  await processor.step()
+  result = memory.get(processor.snapshot())
+  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /load path is exclusive with to/)
+
+  await processor.step()
+  result = memory.get(processor.snapshot())
+  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /load path requires point cardinality/)
+})
+
 test("LOAD resolves a pair to its value through any depth of result shells", async () => {
   const { memory, input } = boot()
   let pair: string | undefined
@@ -1286,7 +1344,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   await processor.step()
   const obsolete = memory.get(processor.snapshot())
   const obsoleteFault = obsolete?.body.kind === "result" ? obsolete.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(obsoleteFault), /load does not take .+reads.+ — its arguments are exactly from, to, offset, limit/)
+  assert.match(JSON.stringify(obsoleteFault), /load does not take .+reads.+ — its arguments are exactly from, path, to, offset, limit/)
 
   await processor.step()
   const singleton = memory.get(processor.snapshot())

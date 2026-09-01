@@ -169,7 +169,11 @@ test("load accepts natural point cardinality and records one form per operation"
   assert.match(load.description, /to is exclusive with offset and limit/)
   assert.match(architecture, /Resolution turns that vector into an ordered set/)
   assert.match(architecture, /empty\s+`to`, a selection object, and a JSON string encoding such an object are not\s+alternate forms/)
-  assert.match(architecture, /A bare point is canonically recorded\s+as a vector; a singleton vector with `to`, `offset`, or `limit` is recorded as a scalar/)
+  assert.match(architecture, /A bare point is canonically recorded\s+as a vector; a singleton vector with `path`, `to`, `offset`, or `limit` is recorded as a scalar/)
+  assert.match(load.description, /path is a non-empty vector of exact labels selecting one descendant inside an immutable Tree/)
+  assert.match(architecture, /`Tree\.at\(Memory, resolve\(from\), path\)`/)
+  assert.match(architecture, /`path`\s+never enters Resolver, never parses slash-separated strings, never consults\s+FileSystem/)
+  assert.match(architecture, /selected descendant is a typed parent of the request/)
   assert.match(architecture, /`offset` is the pointwise map that reads one bounded text slice\s+from every selected Block/)
   assert.match(architecture, /A positive `limit` may reduce, but never enlarge,\s+that slice/)
   assert.match(architecture, /fail under the same published schema and operand laws/)
@@ -323,7 +327,7 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md", "seed/ui.md", "seed/shared-terminal.md", "seed/shared-browser.md", "seed/workflow/workflow.md", "seed/workflow/fanout.md", "seed/workflow/fanin.md", "seed/workflow/pipeline.md", "seed/workflow/branch.md", "seed/workflow/iteration.md", "seed/survey.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md", "seed/ui.md", "seed/shared-terminal.md", "seed/shared-browser.md", "seed/skill.md", "seed/workflow/workflow.md", "seed/workflow/fanout.md", "seed/workflow/fanin.md", "seed/workflow/pipeline.md", "seed/workflow/branch.md", "seed/workflow/iteration.md", "seed/survey.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
   assert.doesNotMatch(teachings, /#[0-9a-f]{12}/)
 })
@@ -342,7 +346,7 @@ test("generated-interface teaching keeps controls, surfaces, and live programs o
   assert.match(architecture, /surface therefore names\s+the immutable Payload or Tree/)
   assert.match(architecture, /positive declaration is a presentation request, not its own success receipt/)
   assert.match(architecture, /The load and the first outside act governed by\s+that text cannot share one call bundle/)
-  assert.match(system, /A `load` and an outside\s+operation governed by its teaching never share one completion/)
+  assert.match(system, /Its `load` and governed outside act never share\s+one completion/)
   assert.match(ui, /positive declaration deliberately has no\s+standalone example/)
   assert.match(ui, /first positive declaration requests presentation; it is not a receipt/)
   assert.match(ui, /silence proves nothing/)
@@ -350,10 +354,17 @@ test("generated-interface teaching keeps controls, surfaces, and live programs o
   assert.match(architecture, /view door is already the static server for recorded interface content/)
   assert.match(architecture, /a separate process may own only the\s+dynamic API/)
   assert.match(ui, /Berry's `GET \/view` already\s+serves the immutable HTML and Tree assets/)
-  assert.match(ui, /`location\.origin` is Berry's `\/view` server, not the API/)
-  assert.match(ui, /opaque page\s+sends `Origin: null`/)
+  assert.match(ui, /capabilities section names `presentation\.machineServer`/)
+  assert.match(ui, /Never fetch\s+that server's page merely to show it, install a browser to rasterize it, hand\s+its loopback URL to the operator, or start a second presentation server/)
+  assert.match(ui, /foreground form so one supervised `spawn` owns process, route and revival/)
+  assert.match(ui, /`web_fetch` observes content; it does not present a screen/)
+  assert.match(ui, /bake `\/route\/<percent-encoded process name>\/` into the face/)
+  assert.match(ui, /route proxy admits the opaque page without granting it the\s+machine's other doors/)
+  assert.match(ui, /`spawn\.route\.from` to the RFC 6901/)
+  assert.match(ui, /Never copy it to `stdin`/)
   assert.match(files, /returned Payload or Tree itself/)
   assert.match(files, /not its own success receipt/)
+  assert.match(files, /do not fetch it, rasterize it, install a browser, or hand out a loopback URL/)
   assert.match(terminal, /exact visible `#` hex address\s+shown beside it/)
   assert.match(browser, /exact visible `#` hex address shown beside it/)
   assert.doesNotMatch(`${terminal}\n${browser}\n${terminalProgram}\n${browserProgram}\n${computerTools}`, /#<?shared-(?:terminal|browser)>?/)
@@ -362,6 +373,18 @@ test("generated-interface teaching keeps controls, surfaces, and live programs o
     assert.match(teaching, /Never append arguments to the addressed command\s+string/)
     assert.match(teaching, /do not add\s+(?:a\s+)?`waitFor` or timeout to the spawn/)
   }
+})
+
+test("the application declares its own presentation server without teaching task-only compositions a false capability", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const runtime = read("composition/runtime.ts")
+  const main = read("main.ts")
+
+  assert.match(main, /new Composition\(values, undefined, \{ viewServer: true \}\)/)
+  assert.match(runtime, /features\.viewServer === true/)
+  assert.match(runtime, /machineServer:\s*\{\s*addressedValues: true,\s*liveLoopbackProcessViews: true/)
+  assert.match(architecture, /Composition records presentation capability only when the application really\s+attaches Berry's server/)
+  assert.match(architecture, /non-server task composition makes no such claim/)
 })
 
 test("tool bundles express concurrency while process identity expresses lifecycle", () => {
@@ -384,7 +407,7 @@ test("tool bundles express concurrency while process identity expresses lifecycl
 
 test("named routines have explicit open and closed composition forms", () => {
   const system = read("seed/system.md")
-  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md"), read("seed/terminal-work.md"), read("seed/workflow/workflow.md"), read("seed/workflow/fanout.md"), read("seed/workflow/fanin.md"), read("seed/workflow/pipeline.md"), read("seed/workflow/branch.md"), read("seed/workflow/iteration.md"), read("seed/survey.md")]
+  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md"), read("seed/skill.md"), read("seed/terminal-work.md"), read("seed/workflow/workflow.md"), read("seed/workflow/fanout.md"), read("seed/workflow/fanin.md"), read("seed/workflow/pipeline.md"), read("seed/workflow/branch.md"), read("seed/workflow/iteration.md"), read("seed/survey.md")]
 
   assert.match(system, /open composition uses `load`/)
   assert.match(system, /closed composition uses `call`/)
@@ -403,6 +426,43 @@ test("named routines have explicit open and closed composition forms", () => {
   assert.match(architecture, /Namespace routines are inert Blocks with two valid compositions/)
   assert.match(architecture, /Loading does not grant system authority/)
   assert.match(architecture, /closed composition is a lawful dependency boundary when its\s+argument is complete and its final value is sufficient for every caller\s+dependency/)
+})
+
+test("external Agent Skills are admitted as portable Trees without ambient host installation", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const system = read("seed/system.md")
+  const skill = read("seed/skill.md")
+
+  assert.match(system, /external Agent Skill requires\s+`skill\.md`/)
+  assert.match(skill, /portable value is one directory Tree rooted at `SKILL\.md`/)
+  assert.match(skill, /`load \{"from":"<returned Tree>","path":\["SKILL\.md"\]\}`/)
+  assert.match(skill, /never pack labels\s+into a slash string/)
+  assert.match(skill, /Never write to\s+`\$HOME`, `\.claude`, `\.codex`, or `\.agents`/)
+  assert.match(skill, /one search bundle and one source-inspection bundle/)
+  assert.match(skill, /stop crawling its remote API and\s+inspect the selected local directory instead/)
+  assert.match(skill, /second copy under a conventional workspace path changes neither its Tree nor\s+the namespace and must not be made/)
+  assert.match(skill, /A workspace copy is not an installed skill/i)
+  assert.match(skill, /never write “installed”/)
+  assert.match(skill, /Never `store` a prepared-skill summary/)
+  assert.match(skill, /`store` cannot\s+create the missing namespace binding/)
+  assert.match(skill, /Do not offer to perform that binding later/)
+  assert.match(skill, /ask for\s+that subject; never invent a demo topic/)
+  assert.match(architecture, /external Agent Skill has one portable Berry value: the closed directory\s+Tree rooted at its `SKILL\.md`/)
+  assert.match(architecture, /current\s+model door exposes no namespace-binding act/)
+  assert.match(architecture, /adds no package manager, routine type, or Processor instruction/)
+})
+
+test("workspace reads expose their own observation boundary instead of host paths or sibling order", () => {
+  const architecture = read("ARCHITECTURE.md")
+  const computer = read("seed/computer.md")
+  const files = read("world/files.ts")
+
+  assert.match(architecture, /file or directory read has its own observation\s+boundary/)
+  assert.match(architecture, /later\s+existence\s+cannot revise an earlier missing-path result/)
+  assert.match(architecture, /missing-path diagnostic names\s+the caller's workspace designation and observation boundary, never the\s+composition's private host path/)
+  assert.match(computer, /sibling command's file may stand when results are displayed but did not\s+stand when a concurrent `read_file` began/)
+  assert.match(files, /Calls in one completion are concurrent: a sibling command that creates or changes the path cannot precede this read/)
+  assert.match(files, /observe a sibling creator's result before reading its path in the next completion/)
 })
 
 test("a base cut requires one graph-closed sufficient continuation", () => {

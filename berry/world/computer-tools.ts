@@ -8,8 +8,8 @@ import type { ToolDefinition } from "../processor/port.ts"
 import { FileGraph, valueBytes } from "./files.ts"
 import type { Tool, ToolInvocation } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
-import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionResult, SessionView, SessionWait } from "./process.ts"
-import { utf8Text } from "./process.ts"
+import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionPane, SessionResult, SessionRoute, SessionWait } from "./process.ts"
+import { jsonPointerSegments, utf8Text } from "./process.ts"
 
 /** The one spelling of a tool's finite wall: absent, or a positive integer. */
 const positiveTimeout = (tool: string, timeout: Json | undefined): number | undefined => {
@@ -67,7 +67,8 @@ class LaunchProjection {
   spawn(args: Json, invocation?: ToolInvocation): SessionLaunch {
     const { command, cwd, notify } = this.#arguments(args, "spawn")
     const address = invocation?.references.get(command)
-    const carried = { ...(notify === undefined ? {} : { notify }), ...this.#view(args) }
+    const carried = { ...(notify === undefined ? {} : { notify }), ...this.#pane(args), ...this.#route(args) }
+    if (carried.pane !== undefined && carried.route?.title !== undefined) throw new Error("one process cannot present both a pane and a routed live view; omit route.title when the route is API-only")
     if (address !== undefined) return { ...this.#program(args, address, command, cwd), ...carried }
     if (CanonicalCodec.isRecord(args) && args["args"] !== undefined) {
       throw new Error("args requires an addressed program: command must be one exact visible # address; namespace labels are not outside-tool references, and program arguments belong only in args")
@@ -75,13 +76,27 @@ class LaunchProjection {
     return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }), ...carried }
   }
 
-  #view(args: Json): Readonly<{ view?: SessionView }> {
-    if (!CanonicalCodec.isRecord(args) || args["view"] === undefined) return {}
-    const asked = args["view"]
-    if (!CanonicalCodec.isRecord(asked)) throw new Error('view must be an object: {"title": "<pane caption>"}')
+  #pane(args: Json): Readonly<{ pane?: SessionPane }> {
+    if (!CanonicalCodec.isRecord(args) || args["pane"] === undefined) return {}
+    const asked = args["pane"]
+    if (!CanonicalCodec.isRecord(asked)) throw new Error('pane must be an object: {"title": "<pane caption>"}')
     const title = asked["title"]
-    if (title !== undefined && (typeof title !== "string" || title === "")) throw new Error("view.title must be a non-empty string")
-    return { view: { title: (title ?? "pane").slice(0, 64) } }
+    if (title !== undefined && (typeof title !== "string" || title === "")) throw new Error("pane.title must be a non-empty string")
+    return { pane: { title: (title ?? "pane").slice(0, 64) } }
+  }
+
+  #route(args: Json): Readonly<{ route?: SessionRoute }> {
+    if (!CanonicalCodec.isRecord(args) || args["route"] === undefined) return {}
+    const asked = args["route"]
+    if (!CanonicalCodec.isRecord(asked)) throw new Error('route must be an object: {"from":"/url","title":"optional live-view caption"}')
+    const from = asked["from"]
+    if (typeof from !== "string") throw new Error("route.from must be an RFC 6901 JSON Pointer")
+    jsonPointerSegments(from)
+    const title = asked["title"]
+    if (title !== undefined && (typeof title !== "string" || title === "")) throw new Error("route.title must be a non-empty string")
+    const raise = asked["raise"]
+    if (raise !== undefined && typeof raise !== "boolean") throw new Error("route.raise must be boolean")
+    return { route: { from, ...(title === undefined ? {} : { title: title.slice(0, 64) }), ...(raise === undefined ? {} : { raise }) } }
   }
 
   #arguments(args: Json, tool: "run" | "bash" | "spawn"): Readonly<{ command: string; cwd?: string; notify?: SessionNotify }> {
@@ -351,12 +366,23 @@ export class SpawnTool implements Tool {
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout." },
-        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Observation policy: every (default) admits and wakes per event; terminal omits unselected stdout/stderr and wakes on process end or one answer after your stdin write; never omits unselected streams and records process end quietly. Explicit waits always carry what they select; live-view declarations remain admitted control facts." },
-        view: {
+        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Observation policy: every (default) admits and wakes per event; terminal omits unselected stdout/stderr and wakes on process end or one answer after your stdin write; never omits unselected streams and records process end quietly. Explicit waits always carry what they select; live-route controls remain admitted facts." },
+        pane: {
           type: "object",
           properties: { title: { type: "string" } },
           additionalProperties: false,
-          description: "Present this process as a real browser pane on the glass: the client renders it natively, the operator drives it directly off the record, and the machine hands this process its drive wire as the BERRY_VIEW_WIRE environment variable (Chrome DevTools Protocol over WebSocket).",
+          description: "Present this process as a real browser pane on the glass: the client renders it natively, the operator drives it directly off the record, and the machine hands this process its drive wire as the BERRY_PANE_WIRE environment variable (Chrome DevTools Protocol over WebSocket).",
+        },
+        route: {
+          type: "object",
+          properties: {
+            from: { type: "string", description: "RFC 6901 JSON Pointer selecting the loopback http(s) URL from one complete JSON stdout line. The URL is redacted before it enters Memory." },
+            title: { type: "string", description: "When present, project the process route as a live view with this caption." },
+            raise: { type: "boolean", description: "Whether a newly published live view asks the glass to raise it; defaults to true." },
+          },
+          required: ["from"],
+          additionalProperties: false,
+          description: "Publish a process-owned HTTP route through Berry's server. The selector rides the recorded launch and is reapplied after revival; process death removes the route. This is transport, not stdin and not a copied URL.",
         },
       },
       required: ["command"],

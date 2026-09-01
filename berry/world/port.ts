@@ -6,7 +6,7 @@ import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Machine } from "../machine.ts"
 import type { LogPort } from "../processor/port.ts"
-import type { LiveView, SessionNotice } from "./process.ts"
+import type { LiveRoute, LiveView, SessionNotice } from "./process.ts"
 import type { PaneSession } from "./pane.ts"
 import { FileGraph } from "./files.ts"
 import { StepMonitor } from "./monitor.ts"
@@ -19,8 +19,10 @@ export type SessionsPort = Readonly<{
   shutdown(): Promise<void>
   /** No live external effect can still speak into the current epoch. */
   quiet(): boolean
-  /** the live registry's projection — capability addresses live here alone */
+  /** derived presentation of the standing route and pane leases */
   views(): readonly LiveView[]
+  /** resolve one process-owned route inside the server; never a public wire */
+  route(process: string): LiveRoute | undefined
   /** the pane relay: the drive side opens by minted token, the host
    * side by process behind the door's origin gate */
   paneByToken(token: string): PaneSession | undefined
@@ -356,10 +358,14 @@ export class World {
   }
 
   /** The live views of running sessions — process authority projected,
-   * never memory: the record keeps declaration facts, the registry the
-   * addresses, and a dead process's view is already gone. */
+   * never memory: the record keeps declaration facts, each lease owns its
+   * private capability, and a dead process's view is already gone. */
   views(): readonly LiveView[] {
     return this.#sessions?.views() ?? []
+  }
+
+  route(process: string): LiveRoute | undefined {
+    return this.#sessions?.route(process)
   }
 
   /** The pane relay's two lookups — transport asks, the registry owns. */

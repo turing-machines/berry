@@ -10,6 +10,7 @@ import { FileSystem } from "../adapters/file-system.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
+import { WebSearch } from "../adapters/serper.ts"
 import { Address } from "../memory/address.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
@@ -643,6 +644,29 @@ test("WebFetch returns semantic text, stores binary, and never admits an HTTP fa
   assert.ok(reference?.kind === "block" && memory.get(reference.block)?.body.kind === "bytes")
   const fault = await web.invoke({ url: "https://example.test/fault" })
   assert.deepEqual(fault, [{ kind: "json", value: { ok: false, status: 403, url: "https://example.test/fault", mediaType: "text/html", size: 36 } }])
+})
+
+test("structured remote refusals expose one bounded adapter-approved diagnostic and never raw fault markup", async () => {
+  const refused = new WebSearch("secret", (async () => new Response(JSON.stringify({ message: "Not enough credits", statusCode: 400 }), {
+    status: 400,
+    headers: { "content-type": "application/json" },
+  })) as typeof globalThis.fetch)
+  await assert.rejects(refused.invoke({ query: "berry" }), /web_search failed with HTTP 400: Not enough credits/)
+
+  const hostile = new WebSearch("secret", (async () => new Response("<html>secret upstream incident</html>", {
+    status: 503,
+    headers: { "content-type": "text/html" },
+  })) as typeof globalThis.fetch)
+  await assert.rejects(hostile.invoke({ query: "berry" }), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.equal(error.message, "web_search failed with HTTP 503")
+    return true
+  })
+
+  const torn = new WebSearch("secret", (async () => new Response(new ReadableStream({
+    start(controller) { controller.error(new Error("fault body tore")) },
+  }), { status: 502, headers: { "content-type": "application/json" } })) as typeof globalThis.fetch)
+  await assert.rejects(torn.invoke({ query: "berry" }), /web_search failed with HTTP 502$/)
 })
 
 test("the torn-stream signs cover every observed platform spelling", () => {

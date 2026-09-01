@@ -276,6 +276,11 @@ instruction or outside Tool: each consumer independently checks whether the
 resolved value inhabits its required domain. The projection adds no
 capability. It does not decide which system matches an operator's
 meaning; that semantic selection remains the Model transition.
+Composition records presentation capability only when the application really
+attaches Berry's server. Its `presentation.machineServer` fact states that the
+same server presents immutable addressed values and live loopback process
+views; it is assembly data, not a URL, authority, instruction, or second
+presentation mechanism. A non-server task composition makes no such claim.
 The rendered bindings and resolvable bindings are the same table. It never
 repeats `head`: the newest visible Block already names
 it, and placing a per-commit value before the history would destroy the
@@ -407,6 +412,18 @@ Open composition is causal: a routine can guide only a later completion that
 has observed its `load` result. The load and the first outside act governed by
 that text cannot share one call bundle; bundling them would make the act
 independent of the teaching it claims to follow.
+
+An external Agent Skill has one portable Berry value: the closed directory
+Tree rooted at its `SKILL.md`. Host discovery paths, interactive installers,
+frontmatter extensions, hooks, and capability declarations are outside
+conventions, not part of Memory or grants of authority. `FileGraph.read`
+admits the Tree and ordinary `load` uses its inert guidance. Durable
+installation is a distinct operator namespace binding; because the current
+model door exposes no namespace-binding act, a routine must not call a
+workspace copy or an admitted but unbound Tree installed. Copying a selected
+source directory to another conventional workspace path changes neither its
+value nor that namespace fact and is not an installation step. This compatibility
+profile adds no package manager, routine type, or Processor instruction.
 
 The same law governs every call bundle. Sibling slots have no model-visible
 happens-before relation: slot order identifies requests and landing order
@@ -540,7 +557,16 @@ The four language instructions are `load`, `store`, `set_base`, and
   of one Address collapse to their first position. Cardinality, not syntax,
   then determines the operation: a scalar and any vector resolving to one
   point are the same point. A bare point is canonically recorded
-  as a vector; a singleton vector with `to`, `offset`, or `limit` is recorded as a scalar.
+  as a vector; a singleton vector with `path`, `to`, `offset`, or `limit` is recorded as a scalar.
+  Optional `path` is one non-empty vector of non-empty labels and requires
+  point cardinality. It selects the descendant obtained by the finite fold
+  `Tree.at(Memory, resolve(from), path)`. The visible root remains the admitted
+  capability and the selected descendant is a typed parent of the request;
+  immutable Tree edges make the selection deterministic on replay. `path`
+  never enters Resolver, never parses slash-separated strings, never consults
+  FileSystem, and is exclusive with `to`. Thus a Tree already admitted from an
+  external directory can be traversed without re-admitting each file, while a
+  mutable host path remains only an argument to the World `read` door.
   `to` names the inclusive final Address of one forward primary-lineage
   stretch and therefore requires point
   cardinality. `offset` is the pointwise map that reads one bounded text slice
@@ -840,10 +866,21 @@ owner of the process's meaning — selects that policy on the recorded launch:
 stdout/stderr from the causal record, admits and wakes on process end, and
 admits one waking answer after the machine's own stdin write; `never` likewise
 omits unselected stream output and records process end without waking. An
-explicit spawn/stdin wait always carries the exact prefix it selected. A
-stdout live-view declaration is a control fact, not telemetry: its redacted
-marker remains admitted under every policy. The policy rides the recorded
-launch and revival restores it. Output that no transition selected is not
+explicit spawn/stdin wait always carries the exact prefix it selected.
+
+A live process may own one HTTP route. The private endpoint is either stated
+by the process as one exact single-key `{"route": ...}` stdout control or
+selected from a complete JSON stdout line by the recorded launch's
+`route.from`, an RFC 6901 JSON Pointer. The latter is the
+application-agnostic adapter for a
+third-party launcher: Berry knows neither its fields nor its port convention;
+the caller declares only the standard selector. The selected value must be
+loopback http(s) without userinfo. It is replaced by a marker before any
+result or event enters Memory; only `ComputerSessions` holds the endpoint.
+The launch retains the selector rather than the endpoint, so revival applies
+the same policy to the restarted process's new output. A route control is a
+control fact, not telemetry: its redacted marker remains admitted under every
+observation policy. Output that no transition selected is not
 computational history, so a polling page cannot turn its service's access log
 into an unbounded primary lineage. Small admitted frames are inline; a large
 or binary frame is one typed
@@ -938,7 +975,11 @@ other Model modality remains an opaque typed value. Line numbers are
 navigation metadata rather than file bytes; a missing textual preview never
 withholds the exact Payload. A later
 `load` re-reads that value or selects another text page, but is never required
-for its first presentation. `edit_file` applies a finite ordered set of exact
+for its first presentation. A file or directory read has its own observation
+boundary. A sibling creator has no happens-before edge, so later existence
+cannot revise an earlier missing-path result. A missing-path diagnostic names
+the caller's workspace designation and observation boundary, never the
+composition's private host path. `edit_file` applies a finite ordered set of exact
 replacements only after every match precondition holds, then admits the
 complete resulting file through `FileGraph`; the model supplies a delta while
 graph memory retains an immutable value. `read_directory` similarly admits one
@@ -975,7 +1016,11 @@ enters addressable Memory. In particular, a successful HTML fetch yields the
 document's readable text rather than its transport markup; executable, style,
 and navigation subtrees do not become model input. The returned media type and
 size describe that representation; the source media type and size remain
-metadata. HTTP fault bodies never enter Memory.
+metadata. HTTP fault bodies never enter Memory. When a structured remote API
+refuses an operation, its adapter may select one bounded public diagnostic
+only from an explicitly named string field. Arbitrary markup, oversized
+bodies, parser failures, and unapproved fields reduce to status alone; outside
+fault data is never echoed merely because a server returned it.
 
 ## 11. Machine and root
 
@@ -1310,9 +1355,9 @@ Tree whose `index.html` and relative assets resolve along its own labels —
 runs live behind `GET /view`, the executable projection of immutable bytes.
 That view door is already the static server for recorded interface content.
 When such a face needs changing data, a separate process may own only the
-dynamic API: the immutable page names its observed absolute loopback endpoint,
-the opaque frame sends `Origin: null`, and the API explicitly consents with
-CORS. The process does not duplicate or serve the page, and the page does not
+dynamic API: the immutable page names `/route/<process>/`, the machine server
+resolves that process-owned endpoint, and its proxy consents to the opaque
+frame while withholding the upstream. The process does not duplicate or serve the page, and the page does not
 become a live process view; one recorded face and one process service compose
 without a third presentation mechanism. A process-owned site is the other
 lawful form only when the whole interface is intentionally ephemeral with that
@@ -1331,19 +1376,68 @@ state of its own.
 Live process views are the OTHER nature, and the two never mix: recorded
 content replays forever and answers through the record; a live view exists
 exactly as long as its process, and direct input there goes straight to the
-program, BYPASSING the record by design. A running program publishes its own
-interface with one stdout line that IS a single-key `{"view": ...}`
-declaration: a loopback http(s) `url` publishes, null withdraws, and anything
-else is refused out loud in the recorded event — a silent refusal teaches a
-false law. The live registry inside `ComputerSessions` is the sole holder of
-the address; the record keeps the declaration fact with the address replaced
-by a marker, so an exported closure never carries a live capability. The
-registry projects onto the trace page whole on every read and is never a
-state channel; the eye's frame carries `allow-same-origin` because the site
-is the program's own loopback origin, holds only the process identity, and
-re-resolves the address every render — death disconnects, and a dead address
-never shows again. The machine never rasterizes: it registers, and the eye or
-the program's own renderer draws.
+program, BYPASSING the record by design. The process route above is the one
+transport for such an interface and for a process API. Berry Server reverse
+proxies its stable name at `/route/<process>/...`. A programmatic request —
+including a plain HTTP client with no `Origin` — stays on that named door. A
+browser document navigation, identified by its Fetch Metadata rather than by
+guessing from absent headers, resolves once to an ephemeral Berry-owned origin dedicated to the route,
+because a path-prefix proxy cannot preserve the semantics of an arbitrary
+site's root-relative navigation, assets, cookies, or service worker. On that
+origin the application's `/` is its own root, redirects and WebSocket upgrades
+remain inside it, and upstream cookies are carried by the transport rather
+than exposed to the browser's cross-port cookie jar. One reserved transport entry
+marker distinguishes entry from later root navigation without a pending
+request table. The published URL's query is applied only on entry instead of
+being repeated onto every later asset; the route projection emits neither it
+nor the private endpoint. A structured readiness control may repeat components
+of the selected URL beside it; exact copies of its origin, host-with-port,
+explicit port, and query values are one capability footprint and are redacted
+in that same control without depending on application field names. An application can independently print the same
+bytes into its own page, stream, or workspace; that is a separate outside
+observation, and no reverse proxy can promise global information-flow secrecy
+for arbitrary application content. The process name derives the stable public
+name while the private upstream remains in `ComputerSessions`; route facts in
+a trace, exported closure, or client contain no port, token, or query. Lookup itself is the
+lease: the one route row contains its private endpoint and optional
+presentation metadata; process death deletes that row, making every derived
+origin answer `gone` in the same lifecycle transition. The server then retires
+the derived listener and its transport cookies; they decide no liveness and
+are not another registry, health table, mutable owner reference, or memory
+state. The public live-view vector is derived from standing route and pane
+leases rather than stored independently.
+
+Publishing the route is the operator's explicit consent to frame that site.
+The proxy therefore removes every upstream embedding refusal it can lawfully
+project: `X-Frame-Options`, CSP `frame-ancestors`, and
+`Cross-Origin-Resource-Policy`. Keeping any one of the three can turn a valid
+proxied document into an empty frame after the route has already isolated it.
+This does not weaken the authority boundary: the dedicated origin exposes no
+machine control doors, the iframe remains opaque, and the origin gate admits
+only that opaque frame.
+This is the local analogue of a supervisor-owned Service/Endpoint, not a CRDT;
+replicated convergence becomes relevant only if a later federation projects
+these ephemeral leases across machines.
+
+Presentation is an optional projection of the same route, selected by its
+`title`; it is not another transport. A recorded `pane` launch ask is the
+distinct client-rasterized lease and receives its private drive capability as
+`BERRY_PANE_WIRE`; no `view` launch alias exists. The trace exposes only `kind: route`,
+process identity and caption, and Glass derives the Berry route from its own
+connected server. Navigation resolves to the derived route origin, which
+serves no machine control doors; the iframe additionally keeps it opaque. A
+pane remains the client-rasterized alternative provisioned at spawn.
+The machine never rasterizes either face: it routes, and the eye or program's
+own renderer draws.
+Consequently an already serving loopback application is presented by its
+supervised process route. Fetching it, installing a browser, or taking a
+screenshot cannot open that screen and must not be used as a presentation
+fallback; giving its loopback URL to the operator would leak a host-local
+capability instead of asking the machine's own server and eye to frame it.
+Likewise no diagnostic may guess a machine-server port: a response from an
+unrelated listener proves nothing about the named route. A registered route is
+replaced only by evidence about its owning process or by the operator, never by
+speculation followed by a second server.
 
 Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold

@@ -32,6 +32,11 @@ import { Seed } from "./seed.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
+export type CompositionFeatures = Readonly<{
+  /** The application really attaches BerryServer to this composition. */
+  viewServer?: true
+}>
+
 /** The one authority that turns host configuration into a running World. */
 export class Composition {
   readonly environment: Environment
@@ -43,7 +48,7 @@ export class Composition {
   /** the peer door's admission (§12) — present when the roster file stands */
   readonly peers: PeerDoor | undefined
 
-  constructor(values: Readonly<Record<string, string | undefined>>, argument?: Content) {
+  constructor(values: Readonly<Record<string, string | undefined>>, argument?: Content, features: CompositionFeatures = {}) {
     this.environment = new Environment(values)
     this.environment.load(join(ROOT, "..", ".env"))
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
@@ -174,6 +179,14 @@ export class Composition {
         arch: process.arch,
         node: process.version,
       },
+      ...(features.viewServer === true ? {
+        presentation: {
+          machineServer: {
+            addressedValues: true,
+            liveLoopbackProcessViews: true,
+          },
+        },
+      } : {}),
     }
     const machine = new Machine({
       machineId: root.identity,

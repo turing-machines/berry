@@ -15,43 +15,51 @@ import { PaneSession } from "./pane.ts"
  * record and wakes on process end — and admits one answer after the machine's
  * own stdin write. `never` likewise omits stream noise and records terminal
  * state without waking. Explicit waits always carry what they select, and a
- * live-view declaration remains a control fact rather than being discarded as
+ * live-route declaration remains a control fact rather than being discarded as
  * stream noise. The policy rides the RECORDED launch, so revival restores it. */
 export type SessionNotify = "every" | "terminal" | "never"
 
 /** A pane ask on the recorded launch: this process presents as a real
  * browser pane on the glass, and the machine mints the drive capability
  * into its environment. Riding the launch, revival re-provisions it. */
-export type SessionView = Readonly<{ title: string }>
+export type SessionPane = Readonly<{ title: string }>
+
+/** A process-owned HTTP route. `from` is one RFC 6901 JSON Pointer into a
+ * complete JSON line on stdout. The recorded launch carries only this
+ * selector and optional presentation metadata; the selected loopback URL is
+ * an ephemeral capability held by the live session registry. Revival applies
+ * the same selector to the restarted process's new output. */
+export type SessionRoute = Readonly<{ from: string; title?: string; raise?: boolean }>
 
 export type SessionLaunch =
-  | Readonly<{ kind: "command"; command: string; cwd?: string; notify?: SessionNotify; view?: SessionView }>
-  | Readonly<{ kind: "bash"; command: string; cwd?: string; notify?: SessionNotify; view?: SessionView }>
-  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string; notify?: SessionNotify; view?: SessionView }>
+  | Readonly<{ kind: "command"; command: string; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
+  | Readonly<{ kind: "bash"; command: string; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
+  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 
-/** THE LIVE VIEW SEAM: a running program may publish its OWN interface
- * for direct human viewing and operation — one stdout line that IS a
- * single-key {"view": ...} JSON object. An object with a loopback
+/** THE LIVE ROUTE SEAM: a running program may publish one loopback HTTP
+ * endpoint — either by a single-key {"route": ...} stdout control or by
+ * the recorded launch's JSON Pointer over structured stdout. A loopback
  * http(s) `url` publishes; null withdraws; anything else is refused OUT
  * LOUD in the recorded event, because a silent refusal is
  * indistinguishable from agreement and teaches a false law. The
- * registry alone holds the live address: the record keeps the
+ * process registry alone holds the upstream: the record keeps the
  * declaration fact with the address replaced by a marker, so an
- * exported closure never carries a live capability. Death disconnects —
- * a session's end forgets its view, and a dead address never shows
- * again. The machine never rasterizes: it registers, and the eye's
- * frame renders the program's own site. Direct input on a live view
- * goes straight to the program and BYPASSES the record by design.
+ * exported closure never carries a live capability. Berry's server reverse
+ * proxies the endpoint at a path derived from process identity. Death
+ * disconnects without GC: a session's end forgets its route, and lookup then
+ * fails. Direct input on a presented route goes straight to the program and
+ * BYPASSES the record by design.
  *
  * A live view has two faces, told apart by `kind`: a program-rasterized
- * `url` face (the program serves its own site on loopback) and a
+ * `route` face (Berry proxies the program's loopback site) and a
  * client-rasterized `pane` face (a real browser guest the glass shell
  * renders; the machine only relays opaque driving bytes — see pane.ts). */
+export type LiveRoute = Readonly<{ process: string; target: string; title?: string; raise?: boolean }>
 export type LiveView = Readonly<{ process: string; title: string; raise: boolean }> &
-  (Readonly<{ kind: "url"; url: string }> | Readonly<{ kind: "pane" }>)
-export const VIEW_ADDRESS_MARKER = "[live view address — held only by the live registry]"
+  (Readonly<{ kind: "route" }> | Readonly<{ kind: "pane" }>)
+export const ROUTE_ADDRESS_MARKER = "[live route address — held only by the process registry]"
 export type SessionTerminal = "exit" | "lost" | "suspended"
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
 export type SessionObservation = Readonly<{ content: Content; selected: boolean; outcome: "event" | "timeout" }>
@@ -121,6 +129,8 @@ type SessionState = Readonly<{
   pending: Delivery[]
   waiters: Set<() => void>
 }> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number; capture: CaptureState | undefined; owed: boolean }
+
+type PaneLease = Readonly<{ session: PaneSession; title: string; raise: boolean }>
 
 class ProcessSession {
   readonly #process: ComputerProcess
@@ -229,6 +239,64 @@ export const utf8Text = (bytes: Uint8Array): string | undefined => {
   }
 }
 
+/** RFC 6901 is the standing selector for structured process output. Keeping
+ * the spelling standard avoids inventing an application-specific readiness
+ * grammar. */
+export const jsonPointerSegments = (pointer: string): readonly string[] => {
+  if (pointer === "") return []
+  if (!pointer.startsWith("/")) throw new Error("route.from must be an RFC 6901 JSON Pointer")
+  return pointer.slice(1).split("/").map((segment) => {
+    if (/~(?:[^01]|$)/.test(segment)) throw new Error("route.from contains an invalid JSON Pointer escape")
+    return segment.replaceAll("~1", "/").replaceAll("~0", "~")
+  })
+}
+
+const selectedRoute = (value: Json, pointer: string): Readonly<{ target: string; redacted: Json }> | undefined => {
+  const segments = jsonPointerSegments(pointer)
+  const descend = (held: Json, at: number): Readonly<{ selected: Json; redacted: Json }> | undefined => {
+    if (at === segments.length) return { selected: held, redacted: ROUTE_ADDRESS_MARKER }
+    const segment = segments[at]
+    if (segment === undefined) return undefined
+    if (Array.isArray(held)) {
+      if (!/^(0|[1-9]\d*)$/.test(segment)) return undefined
+      const index = Number(segment)
+      const child = held[index]
+      if (child === undefined) return undefined
+      const next = descend(child, at + 1)
+      if (next === undefined) return undefined
+      const redacted = [...held]
+      redacted[index] = next.redacted
+      return { selected: next.selected, redacted }
+    }
+    if (!CanonicalCodec.isRecord(held) || !(segment in held)) return undefined
+    const child = held[segment]
+    if (child === undefined) return undefined
+    const next = descend(child, at + 1)
+    if (next === undefined) return undefined
+    return { selected: next.selected, redacted: { ...held, [segment]: next.redacted } }
+  }
+  const found = descend(value, 0)
+  if (found === undefined || typeof found.selected !== "string" || found.selected === "") return undefined
+  let target: URL
+  try {
+    target = new URL(found.selected)
+  } catch {
+    return { target: found.selected, redacted: found.redacted }
+  }
+  // Readiness objects commonly repeat pieces of their selected URL beside
+  // the URL (`port`, `origin`, `key`). They are one capability, regardless of
+  // application field names, and leave this structured control as one marker.
+  const privateStrings = new Set([target.toString(), target.origin, target.host, target.port, ...target.searchParams.values()].filter((held) => held !== ""))
+  const redact = (held: Json): Json => {
+    if (typeof held === "string") return privateStrings.has(held) ? ROUTE_ADDRESS_MARKER : held
+    if (typeof held === "number" && target.port !== "" && held === Number(target.port)) return ROUTE_ADDRESS_MARKER
+    if (Array.isArray(held)) return held.map(redact)
+    if (CanonicalCodec.isRecord(held)) return Object.fromEntries(Object.entries(held).map(([name, child]) => [name, redact(child)]))
+    return held
+  }
+  return { target: found.selected, redacted: redact(found.redacted) }
+}
+
 /** The sole owner of live Computer processes and their ordered drains. */
 export class ComputerSessions {
   readonly #computer: Computer
@@ -243,8 +311,8 @@ export class ComputerSessions {
   readonly #lifetime = new AbortController()
   readonly #sessions = new Map<string, SessionState>()
   readonly #known = new Set<string>()
-  readonly #views = new Map<string, LiveView>()
-  readonly #panes = new Map<string, PaneSession>()
+  readonly #routes = new Map<string, LiveRoute>()
+  readonly #panes = new Map<string, PaneLease>()
   readonly #paneTokens = new Map<string, PaneSession>()
   #deliver: ((notice: SessionNotice) => void) | undefined
   #closing = false
@@ -286,11 +354,12 @@ export class ComputerSessions {
 
   describe(launch: SessionLaunch): Json {
     const notify = launch.notify === undefined ? {} : { notify: launch.notify }
-    const view = launch.view === undefined ? {} : { view: { title: launch.view.title } }
+    const pane = launch.pane === undefined ? {} : { pane: { title: launch.pane.title } }
+    const route = launch.route === undefined ? {} : { route: { from: launch.route.from, ...(launch.route.title === undefined ? {} : { title: launch.route.title }), ...(launch.route.raise === undefined ? {} : { raise: launch.route.raise }) } }
     if (launch.kind === "command" || launch.kind === "bash") {
-      return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...view }
+      return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...pane, ...route }
     }
-    return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...view }
+    return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...pane, ...route }
   }
 
   async open(process: string, launch: SessionLaunch, restored = false, sequence = 0): Promise<"running" | "exited"> {
@@ -301,7 +370,7 @@ export class ComputerSessions {
     // capability minted into the program's environment alone — never a
     // block, never stdout — so the record cannot carry it. Revival
     // passes here again and re-provisions with a fresh capability.
-    const wire = launch.view === undefined ? undefined : this.#provisionPane(process, launch.view)
+    const wire = launch.pane === undefined ? undefined : this.#provisionPane(process, launch.pane)
     let external: ComputerProcess
     try {
       external = await this.#computer.spawn(this.#external(launch, wire), this.#lifetime.signal)
@@ -320,7 +389,7 @@ export class ComputerSessions {
       state.ended = true
       // death disconnects: the registry forgets, a dead address never
       // shows again, and a pane's relay severs both wires
-      this.#views.delete(process)
+      this.#routes.delete(process)
       this.#endPane(process)
       this.#wake(state)
       if (state.announced) this.#retire(process, state)
@@ -341,7 +410,7 @@ export class ComputerSessions {
     const state = this.#sessions.get(process)
     if (state === undefined) return
     state.pending.splice(0)
-    this.#views.delete(process)
+    this.#routes.delete(process)
     this.#endPane(process)
     await state.session.stop(this.#grace).catch(() => "lost")
     this.#sessions.delete(process)
@@ -367,7 +436,7 @@ export class ComputerSessions {
     const observed = state.pending[through]
     if (observed === undefined) throw new Error("process observation disappeared")
     return {
-      content: state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state.sequence++, delivery)),
+      content: state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state, state.sequence++, delivery)),
       selected: waitFor === "event" || observed.kind === waitFor,
       outcome: "event",
     }
@@ -413,7 +482,7 @@ export class ComputerSessions {
           if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort)
           state.capture = undefined
           if (verdict === "event") {
-            capture.content = capture.held.splice(0).flatMap((delivery) => this.#notice(process, state.sequence++, delivery))
+            capture.content = capture.held.splice(0).flatMap((delivery) => this.#notice(process, state, state.sequence++, delivery))
           } else {
             for (const delivery of capture.held.splice(0)) this.#deliverNotice(process, state, delivery)
           }
@@ -494,7 +563,6 @@ export class ComputerSessions {
   async shutdown(): Promise<void> {
     if (this.#closing) return
     this.#closing = true
-    this.#views.clear()
     for (const process of [...this.#panes.keys()]) this.#endPane(process)
     await Promise.all([...this.#sessions.values()].map((state) => state.session.stop(this.#grace, { suspending: true }).catch(() => "lost")))
     await Promise.all([...this.#sessions.values()].map((state) => state.chain.catch(() => undefined)))
@@ -635,14 +703,14 @@ export class ComputerSessions {
     const stream = delivery.kind === "stdout" || delivery.kind === "stderr"
     const owed = policy === "terminal" && stream && state.owed
     if (stream && policy !== "every" && !owed) {
-      // A view declaration is a control-plane fact even on a quiet stream. It
+      // A route declaration is a control-plane fact even on a quiet stream. It
       // changes the live registry and its redacted marker must stand in the
       // record; ordinary stdout/stderr has no such effect and is omitted.
-      const declaration = delivery.kind === "stdout" ? this.#viewNotice(process, state, delivery.bytes) : undefined
+      const declaration = delivery.kind === "stdout" ? this.#routeNotice(process, state, delivery.bytes) : undefined
       if (declaration !== undefined) this.#deliver?.({ content: declaration, wake: false })
       return
     }
-    const notice = this.#notice(process, state.sequence++, delivery)
+    const notice = this.#notice(process, state, state.sequence++, delivery)
     // THE WRITE DEBT: a written-to terminal-policy session owes one waking
     // answer. An in-band capture may have carried only the command's echo, so
     // the debt survives it and rides this road.
@@ -652,13 +720,13 @@ export class ComputerSessions {
     this.#deliver?.({ content: notice, wake })
   }
 
-  /** Scan a suppressed stdout frame only for the live-view control language.
+  /** Scan a suppressed stdout frame only for the live-route control language.
    * Returning undefined proves the bytes had no machine-visible effect. */
-  #viewNotice(process: string, state: SessionState, bytes: Uint8Array): Content | undefined {
+  #routeNotice(process: string, state: SessionState, bytes: Uint8Array): Content | undefined {
     const text = utf8Text(bytes)
-    if (text === undefined || !text.includes('"view"')) return undefined
+    if (text === undefined || (state.launch.route === undefined && !text.includes('"route"'))) return undefined
     const controls = text.split("\n").flatMap((line) => {
-      const scanned = this.#scanViews(process, line)
+      const scanned = this.#scanRoutes(process, state.launch, line)
       return scanned === line ? [] : [scanned]
     })
     if (controls.length === 0) return undefined
@@ -669,64 +737,76 @@ export class ComputerSessions {
     ]
   }
 
-  /** The live registry's one reader: every published view of a live
-   * session, capability addresses included — never copied into records. */
-  views(): readonly LiveView[] {
-    return [...this.#views.values()]
+  /** Resolve one private upstream by its owning process. */
+  route(process: string): LiveRoute | undefined {
+    return this.#routes.get(process)
   }
 
-  /** The declaration scan over one stdout frame: a whole line that IS a
-   * single-key {"view": ...} object is consumed as the declaration and
-   * its recorded spelling replaced — accepted views land as a marker
-   * fact, refusals state their code and the expected shape. Any other
-   * line is ordinary output. */
-  #scanViews(process: string, text: string): string {
-    if (!text.includes('"view"')) return text
+  views(): readonly LiveView[] {
+    const routed = [...this.#routes.values()].flatMap((route): readonly LiveView[] => route.title === undefined
+      ? []
+      : [{ kind: "route", process: route.process, title: route.title, raise: route.raise ?? true }])
+    const panes = [...this.#panes.entries()].map(([process, pane]): LiveView => ({ kind: "pane", process, title: pane.title, raise: pane.raise }))
+    return [...routed, ...panes]
+  }
+
+  /** A route is either declared by the program with one exact control line or
+   * selected from arbitrary structured launcher output by the launch's RFC
+   * 6901 pointer. In both cases the upstream is replaced before admission. */
+  #scanRoutes(process: string, launch: SessionLaunch, text: string): string {
+    if (launch.route === undefined && !text.includes('"route"')) return text
     return text.split("\n").map((line) => {
       const lead = line.trim()
-      if (!lead.startsWith("{") || !lead.endsWith("}")) return line
+      if (!(lead.startsWith("{") && lead.endsWith("}")) && !(lead.startsWith('"') && lead.endsWith('"'))) return line
       let value: Json
       try {
         value = JSON.parse(lead) as Json
       } catch {
         return line
       }
-      if (!CanonicalCodec.isRecord(value)) return line
-      const keys = Object.keys(value)
-      if (keys.length !== 1 || keys[0] !== "view") return line
-      return this.#admitView(process, value["view"] as Json)
+      if (CanonicalCodec.isRecord(value)) {
+        const keys = Object.keys(value)
+        if (keys.length === 1 && keys[0] === "route") return this.#admitRouteDeclaration(process, value["route"] as Json)
+      }
+      const policy = launch.route
+      if (policy === undefined) return line
+      const selected = selectedRoute(value, policy.from)
+      if (selected === undefined) return line
+      const admitted = this.#admitRoute(process, selected.target, policy.title, policy.raise)
+      return admitted.ok ? JSON.stringify(selected.redacted) : admitted.message
     }).join("\n")
   }
 
-  #admitView(process: string, declared: Json): string {
+  #admitRouteDeclaration(process: string, declared: Json): string {
     if (declared === null) {
-      this.#views.delete(process)
-      this.#endPane(process)
-      return "[live view withdrawn]"
-    }
-    const refuse = (code: string, expected: string): string => `[view declaration refused: ${code} — ${expected}]`
-    if (this.#panes.has(process)) {
-      return refuse("view_pane_standing", "this process already presents the pane view provisioned at its spawn; withdraw with {\"view\":null} before declaring a url view")
+      this.#routes.delete(process)
+      return "[live route withdrawn]"
     }
     if (!CanonicalCodec.isRecord(declared)) {
-      return refuse("view_invalid", 'one JSON object {"view":{"url":"http://127.0.0.1:<port>","title":"...","raise":true}} or {"view":null}')
+      return '[route declaration refused: route_invalid — one JSON object {"route":{"url":"http://127.0.0.1:<port>","title":"...","raise":true}} or {"route":null}]'
     }
     const url = declared["url"]
-    if (typeof url !== "string" || url === "") return refuse("view_invalid", "url must be a non-empty string")
+    if (typeof url !== "string" || url === "") return "[route declaration refused: route_invalid — url must be a non-empty string]"
+    const title = typeof declared["title"] === "string" && declared["title"] !== "" ? declared["title"].slice(0, 64) : undefined
+    const admitted = this.#admitRoute(process, url, title, declared["raise"] !== false)
+    return admitted.message
+  }
+
+  #admitRoute(process: string, target: string, title?: string, raise = true): Readonly<{ ok: boolean; message: string }> {
+    const refuse = (code: string, expected: string): Readonly<{ ok: false; message: string }> => ({ ok: false, message: `[route declaration refused: ${code} — ${expected}]` })
     let parsed: URL
     try {
-      parsed = new URL(url)
+      parsed = new URL(target)
     } catch {
-      return refuse("view_origin_invalid", "url must be a valid absolute URL")
+      return refuse("route_origin_invalid", "url must be a valid absolute URL")
     }
     const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1"
     if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !loopback || parsed.username !== "" || parsed.password !== "") {
-      return refuse("view_origin_invalid", "loopback http(s) with no userinfo — a live view is a local capability, never a remote address")
+      return refuse("route_origin_invalid", "loopback http(s) with no userinfo — a process route is a local capability, never a remote address")
     }
-    const title = typeof declared["title"] === "string" && declared["title"] !== "" ? declared["title"].slice(0, 64) : "view"
-    const raise = declared["raise"] !== false
-    this.#views.set(process, { kind: "url", process, url, title, raise })
-    return `[live view published: "${title}" — ${VIEW_ADDRESS_MARKER}]`
+    if (title !== undefined && this.#panes.has(process)) return refuse("route_pane_standing", "this process already presents a pane; omit title when the route is API-only")
+    this.#routes.set(process, { process, target: parsed.toString(), ...(title === undefined ? {} : { title, raise }) })
+    return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} — ${ROUTE_ADDRESS_MARKER}]` }
   }
 
   #retire(process: string, state: SessionState): void {
@@ -768,12 +848,12 @@ export class ComputerSessions {
     })
   }
 
-  #notice(process: string, sequence: number, delivery: Delivery): Content {
+  #notice(process: string, state: SessionState, sequence: number, delivery: Delivery): Content {
     if (delivery.kind === "exit") return [{ kind: "json", value: { process, sequence, event: "exit", code: delivery.code, signal: delivery.signal } }]
     if (delivery.kind === "lost" || delivery.kind === "suspended" || delivery.kind === "revived") return [{ kind: "json", value: { process, sequence, event: delivery.kind } }]
     if (!("bytes" in delivery)) throw new Error("unknown process delivery")
     let text = utf8Text(delivery.bytes)
-    if (text !== undefined && delivery.kind === "stdout") text = this.#scanViews(process, text)
+    if (text !== undefined && delivery.kind === "stdout") text = this.#scanRoutes(process, state.launch, text)
     if (text !== undefined && delivery.bytes.length <= this.#inline) {
       return [
         { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length } },
@@ -788,7 +868,7 @@ export class ComputerSessions {
   }
 
   #external(launch: SessionLaunch, wire?: string): ComputerLaunch {
-    const environment = wire === undefined ? {} : { environment: { BERRY_VIEW_WIRE: wire } }
+    const environment = wire === undefined ? {} : { environment: { BERRY_PANE_WIRE: wire } }
     if (launch.kind === "program") {
       return { kind: "program", bytes: launch.bytes, args: launch.args, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
     }
@@ -798,15 +878,14 @@ export class ComputerSessions {
   /** Provision the pane relay for one process: mint the drive token,
    * register the session, and answer the absolute drive wire. The token
    * lives in the register and the program's environment alone. */
-  #provisionPane(process: string, view: SessionView): string {
+  #provisionPane(process: string, pane: SessionPane): string {
     if (this.#door === undefined) throw new Error("a pane view needs the machine door — this composition stated none")
     this.#endPane(process)
     let token = randomBytes(24).toString("hex")
     while (this.#paneTokens.has(token)) token = randomBytes(24).toString("hex")
     const session = new PaneSession(process)
-    this.#panes.set(process, session)
+    this.#panes.set(process, { session, title: pane.title.slice(0, 64), raise: true })
     this.#paneTokens.set(token, session)
-    this.#views.set(process, { kind: "pane", process, title: view.title.slice(0, 64), raise: true })
     return `${this.#door.replace(/^http/, "ws")}/attach/${token}`
   }
 
@@ -814,14 +893,13 @@ export class ComputerSessions {
    * row, so ending the pane forgets both — a spawn that failed after
    * provisioning must not leave a dead pane view standing. */
   #endPane(process: string): void {
-    const session = this.#panes.get(process)
-    if (session === undefined) return
+    const lease = this.#panes.get(process)
+    if (lease === undefined) return
     this.#panes.delete(process)
-    if (this.#views.get(process)?.kind === "pane") this.#views.delete(process)
     for (const [token, held] of this.#paneTokens) {
-      if (held === session) this.#paneTokens.delete(token)
+      if (held === lease.session) this.#paneTokens.delete(token)
     }
-    session.end()
+    lease.session.end()
   }
 
   paneByToken(token: string): PaneSession | undefined {
@@ -829,7 +907,7 @@ export class ComputerSessions {
   }
 
   paneByProcess(process: string): PaneSession | undefined {
-    return this.#panes.get(process)
+    return this.#panes.get(process)?.session
   }
 
   #required(process: string, announced = true): SessionState {
@@ -845,19 +923,31 @@ export class ComputerSessions {
     const notify: { notify?: SessionNotify } = spoken === "every" || spoken === "terminal" || spoken === "never" ? { notify: spoken } : {}
     // The recorded pane ask revives with the launch; provision then
     // mints a FRESH capability — the reservation is never weakened.
-    const asked = value["view"]
-    const view: { view?: SessionView } = CanonicalCodec.isRecord(asked) && typeof asked["title"] === "string" ? { view: { title: asked["title"] } } : {}
+    const asked = value["pane"]
+    const pane: { pane?: SessionPane } = CanonicalCodec.isRecord(asked) && typeof asked["title"] === "string" ? { pane: { title: asked["title"] } } : {}
+    const routed = value["route"]
+    let route: { route?: SessionRoute } = {}
+    if (CanonicalCodec.isRecord(routed) && typeof routed["from"] === "string") {
+      try {
+        jsonPointerSegments(routed["from"])
+        const title = typeof routed["title"] === "string" && routed["title"] !== "" ? routed["title"].slice(0, 64) : undefined
+        const raise = typeof routed["raise"] === "boolean" ? routed["raise"] : undefined
+        route = { route: { from: routed["from"], ...(title === undefined ? {} : { title }), ...(raise === undefined ? {} : { raise }) } }
+      } catch {
+        route = {}
+      }
+    }
     if (value["kind"] === "command" && typeof value["command"] === "string") {
-      return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...view }
+      return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
     }
     if (value["kind"] === "bash" && typeof value["command"] === "string") {
-      return { kind: "bash", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...view }
+      return { kind: "bash", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
     }
     if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
     const program = result.parents.find((parent) => parent.value === value["program"])
     if (program === undefined) return undefined
     const bytes = valueBytes(this.#memory, program)
-    return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify, ...view }
+    return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
   }
 
   /** The accepted-event class of one awaited observation: the selected

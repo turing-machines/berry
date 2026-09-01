@@ -134,11 +134,11 @@ export default function App() {
     const line = machine.page.machineId
     const now = new Map<string, string>([
       ...surfaces.map((held) => [surfaceKey(held.context, held.name), `${held.output}#${held.slot}`] as const),
-      // a live view raises once per published address — `raise` is a
+      // a live view raises once per published route kind — `raise` is a
       // request, not a command: the eye never fights a user who closed
-      // the tab until the process republishes a different address (a
-      // pane view has no address to republish: one raise at the spawn)
-      ...machine.page.views.map((held) => [`view ${held.process}`, held.kind === "url" ? held.url : "pane"] as const),
+      // the tab until the process changes its face (a republished route has
+      // the same process identity and therefore does not fight that choice)
+      ...machine.page.views.map((held) => [`view ${held.process}`, held.kind] as const),
     ])
     const prior = raised.current
     raised.current = { line, seen: now }
@@ -150,7 +150,7 @@ export default function App() {
       setUi((state) => openTab(state, { kind: "surface", context: held.context, name: held.name }))
     }
     for (const held of machine.page.views) {
-      if (!held.raise || prior.seen.get(`view ${held.process}`) === (held.kind === "url" ? held.url : "pane")) continue
+      if (!held.raise || prior.seen.get(`view ${held.process}`) === held.kind) continue
       setUi((state) => openTab(state, { kind: "view", process: held.process, title: held.title }))
     }
   }, [surfaces, machine.page])

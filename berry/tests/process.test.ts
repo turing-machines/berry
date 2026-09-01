@@ -8,6 +8,7 @@ import { HostComputer } from "../adapters/host-computer.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
+import type { Json } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
 import { RunTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
@@ -307,6 +308,40 @@ test("power-on revives each session alive in the record, quietly, with its seque
   await sessions.shutdown()
 })
 
+test("revival reapplies the recorded route selector to the restarted process instead of reviving an old endpoint", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const tag = memory.append(BlockDraft.data([], "world"))
+  const output = memory.append(BlockDraft.output({ stop: "halt", content: [], call: { tool: "spawn", args: { command: "server" } } }, tag))
+  const process = `process:${output.digest}:0`
+  const receipt = memory.append(BlockDraft.result(output, [{
+    kind: "json",
+    value: {
+      ok: true,
+      process,
+      state: "running",
+      launch: { kind: "command", command: "server", notify: "terminal", route: { from: "/endpoint", title: "service" } },
+    },
+  }]))
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const recorded = memory.get(receipt)
+  assert.ok(recorded !== undefined)
+  sessions.restore([recorded])
+  await until(() => computer.processes.length === 1)
+
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"endpoint":"http://127.0.0.1:7444/?new=lease"}\n') })
+  await until(() => sessions.route(process) !== undefined)
+  assert.deepEqual(sessions.route(process), { process, target: "http://127.0.0.1:7444/?new=lease", title: "service", raise: true })
+  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "service", raise: true }])
+  await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "text" && part.text.includes("live route address"))))
+  const record = notices.flatMap((notice) => notice.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.doesNotMatch(record, /7444|lease/)
+  await sessions.shutdown()
+})
+
 test("the seeded MCP gateway owns one persistent stdio server and bounded clients share it", { timeout: 10_000 }, async (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-mcp-"))
   t.after(() => rmSync(workspace, { recursive: true, force: true }))
@@ -528,7 +563,7 @@ test("never omits stream noise and records only terminal state without waking", 
   await sessions.shutdown()
 })
 
-test("a live-view declaration remains an admitted control fact on a terminal-policy stream", async () => {
+test("a launch route selects and redacts a third-party JSON endpoint even on a terminal-policy stream", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
@@ -536,17 +571,21 @@ test("a live-view declaration remains an admitted control fact on a terminal-pol
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"c".repeat(63)}a`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "viewer", notify: "terminal" })
+  await sessions.open(process, { kind: "command", command: "viewer", notify: "terminal", route: { from: "/url", title: "panel" } })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
-  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('routine log\n{"view":{"url":"http://127.0.0.1:7319/","title":"panel"}}\n') })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('routine log\n{"type":"server-started","port":7319,"origin":"http://127.0.0.1:7319","key":"secret","url":"http://127.0.0.1:7319/?key=secret"}\n') })
   await until(() => notices.length === 1)
-  assert.equal(notices[0]?.wake, false)
-  assert.equal(sessions.views()[0]?.kind, "url")
+  assert.deepEqual(sessions.route(process), { process, target: "http://127.0.0.1:7319/?key=secret", title: "panel", raise: true })
+  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "panel", raise: true }])
   const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
-  assert.match(spoken, /live view published: "panel"/)
+  assert.equal(notices[0]?.wake, false)
+  assert.match(spoken, /server-started/)
+  assert.match(spoken, /live route address/)
+  assert.match(spoken, /"port":"\[live route address/)
   assert.doesNotMatch(spoken, /routine log/)
   assert.doesNotMatch(spoken, /7319/)
+  assert.doesNotMatch(spoken, /secret/)
   await sessions.shutdown()
 })
 
@@ -612,7 +651,7 @@ test("an empty-text awaited stdin is the pull: nothing is written and the result
   await sessions.shutdown()
 })
 
-test("a stdout line that IS a view declaration publishes to the live registry: the record keeps a marker, a refusal states itself, withdrawal and death forget the view", async () => {
+test("a stdout route declaration publishes one process-owned route: the record keeps a marker, refusal states itself, withdrawal and death forget it", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
@@ -626,27 +665,31 @@ test("a stdout line that IS a view declaration publishes to the live registry: t
   const spoken = (): string => notices.flatMap((notice) => notice.content.flatMap((part) => part.kind === "text" ? [part.text] : [])).join("\n")
 
   // a foreign origin is refused OUT LOUD; nothing registers
-  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"view":{"url":"https://example.com/x","title":"evil"}}\n') })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"route":{"url":"https://example.com/x","title":"evil"}}\n') })
   await until(() => notices.length === 1)
   assert.equal(sessions.views().length, 0)
-  assert.match(spoken(), /view declaration refused: view_origin_invalid/)
+  assert.equal(sessions.route(process), undefined)
+  assert.match(spoken(), /route declaration refused: route_origin_invalid/)
 
   // a loopback declaration publishes; the address lives in the registry alone
-  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('serving\n{"view":{"url":"http://127.0.0.1:7311/","title":"terminal"}}\n') })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('serving\n{"route":{"url":"http://127.0.0.1:7311/","title":"terminal"}}\n') })
   await until(() => sessions.views().length === 1)
-  assert.deepEqual(sessions.views(), [{ kind: "url", process, url: "http://127.0.0.1:7311/", title: "terminal", raise: true }])
-  assert.match(spoken(), /live view published: "terminal"/)
+  assert.deepEqual(sessions.route(process), { process, target: "http://127.0.0.1:7311/", title: "terminal", raise: true })
+  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "terminal", raise: true }])
+  assert.match(spoken(), /live route published: "terminal"/)
   assert.doesNotMatch(spoken(), /7311/)
 
   // null withdraws; death would forget likewise
-  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"view":null}\n') })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"route":null}\n') })
   await until(() => sessions.views().length === 0)
-  assert.match(spoken(), /live view withdrawn/)
+  assert.equal(sessions.route(process), undefined)
+  assert.match(spoken(), /live route withdrawn/)
 
-  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"view":{"url":"http://localhost:7311/"}}\n') })
-  await until(() => sessions.views().length === 1)
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"route":{"url":"http://localhost:7311/","title":"again"}}\n') })
+  await until(() => sessions.route(process) !== undefined)
   external.emit({ kind: "exit", code: 0, signal: null })
-  await until(() => sessions.views().length === 0)
+  await until(() => sessions.route(process) === undefined)
+  assert.equal(sessions.views().length, 0)
   await sessions.shutdown()
 })
 
@@ -658,16 +701,30 @@ test("the tool key gate is the schema itself: spawn admits every schema key (not
   const spawnTool = new SpawnTool({ memory, sessions })
   const invocation = { output: Address.parse(`sha256:${"e".repeat(64)}`), at: 0, tool: "spawn", args: null, references: new Map<string, Address>() }
 
-  const content = await spawnTool.invoke({ command: "fixture", notify: "terminal" }, undefined, invocation)
+  const content = await spawnTool.invoke({ command: "fixture", notify: "terminal", route: { from: "/url", title: "service", raise: false } }, undefined, invocation)
   const receipt = content[0]
   assert.ok(receipt?.kind === "json" && typeof receipt.value === "object" && receipt.value !== null && !Array.isArray(receipt.value))
-  const record = receipt.value as Readonly<{ ok: boolean; launch: Readonly<{ notify?: string }> }>
+  const record = receipt.value as Readonly<{ ok: boolean; launch: Readonly<{ notify?: string; route?: Json }> }>
   assert.equal(record.ok, true)
   // the policy rides the recorded launch
   assert.equal(record.launch.notify, "terminal")
+  assert.deepEqual(record.launch.route, { from: "/url", title: "service", raise: false })
 
   await assert.rejects(
-    spawnTool.invoke({ command: "fixture", bogus: 1 }, undefined, { ...invocation, at: 1 }),
+    spawnTool.invoke({ command: "fixture", route: { from: "url" } }, undefined, { ...invocation, at: 1 }),
+    /RFC 6901/,
+  )
+  await assert.rejects(
+    spawnTool.invoke({ command: "fixture", pane: { title: "pane" }, route: { from: "/url", title: "site" } }, undefined, { ...invocation, at: 2 }),
+    /cannot present both/,
+  )
+  await assert.rejects(
+    spawnTool.invoke({ command: "fixture", view: { title: "legacy" } }, undefined, { ...invocation, at: 3 }),
+    /spawn does not take "view"/,
+  )
+
+  await assert.rejects(
+    spawnTool.invoke({ command: "fixture", bogus: 1 }, undefined, { ...invocation, at: 4 }),
     /spawn does not take "bogus" — its arguments are exactly .*notify/,
   )
   spawnTool.abandoned(invocation)

@@ -5,7 +5,10 @@ watch a standing panel instead of reading prose — a bounded ask, a running
 dashboard, a document with its own interface. When this Block is loaded,
 continue the work in the current frame. A generated interface is content:
 the machine gains no instruction for it, and the eye lifts what your words
-declare.
+declare. When the capabilities section names `presentation.machineServer`,
+Berry already owns the presentation server: use the roads below. Never fetch
+that server's page merely to show it, install a browser to rasterize it, hand
+its loopback URL to the operator, or start a second presentation server.
 
 1. A fenced ```ui block in your words is a declaration the operator's eye
    lifts at its own place. The body is one JSON object whose single key is
@@ -99,19 +102,55 @@ declare.
    self-contained file needs no directory.
 
 6. A screen that must LIVE — a terminal, an app with its own backend —
-   is the other nature: your program publishes its own interface by
-   printing one line, alone, on stdout:
+   is the other nature: its supervised process owns one HTTP route and Berry's
+   server proxies it. A program you control publishes by printing one line,
+   alone, on stdout:
 
-   {"view":{"url":"http://127.0.0.1:<port>/","title":"..."}}
+   {"route":{"url":"http://127.0.0.1:<port>/","title":"..."}}
 
-   The machine registers it and the eye opens a live tab framing your
-   program's own site; the operator's input there goes straight to the
-   program, never into the record. `{"view":null}` withdraws; the view
-   dies with the process; only loopback http(s) is lawful. Spawn such a
-   program with `notify: "terminal"` and print the declaration only
-   after the server actually answers. A ready-made shared terminal
+   A third-party launcher need not know Berry. When it prints a complete JSON
+   readiness line containing its URL, set `spawn.route.from` to the RFC 6901
+   JSON Pointer for that field and `spawn.route.title` to the live-tab caption;
+   for `{"type":"server-started","url":"..."}`, use `{"from":"/url",
+   "title":"..."}`. The selector rides the recorded launch, so revival applies
+   it to the restarted process's new endpoint. The selected URL is redacted
+   before Memory sees the line. Never copy it to `stdin`, chat, a file, or a
+   second tool call: stdin is input to the program and cannot publish output.
+   Once that redacted receipt stands, do not re-derive the hidden URL by reading
+   the package's token files, server-info files, host sockets, or process list.
+   Those are separate outside observations and can leak the application's own
+   capability back into the durable trace; route registration already supplied
+   every fact needed for presentation.
+
+   The machine registers the route and the eye opens a live tab framing the
+   Berry route, never the private upstream; operator input goes through the
+   proxy to the program and never into the record. `{"route":null}` withdraws;
+   process death removes it without a cleanup pass; only loopback http(s) is
+   lawful. Spawn with `notify: "terminal"` and publish only after the server
+   actually answers. A third-party launcher that daemonizes, uses `nohup`, or
+   returns while its server continues must not own this lifecycle: select its
+   foreground form so one supervised `spawn` owns process, route and revival.
+   Omit `--open`, “share URL”, and equivalent host-browser flags even when the
+   package recommends them: the Berry route is already the presentation act.
+   `web_fetch` observes content; it does not present a screen. A screenshot is
+   an image artifact, not a substitute for an interactive live view. A ready-made shared terminal
    ships as the `shared-terminal` program — `shared-terminal.md`
    teaches its roads.
+   If the operator reports a blank or broken live tab, do not guess a Berry
+   port, inspect unrelated host listeners, stop a still-running owner, or
+   replace it with a second preview server. The spawn receipt and `processes`
+   state identify the one owner; its admitted process events and source are
+   the diagnostic evidence. Berry's named route deliberately withholds both
+   its private upstream and its derived presentation origin. A response from
+   another port says nothing about this route. Preserve the owner until its
+   terminal, an explicit route refusal, or the operator authorizes replacement.
+   A direct request to the private upstream proves only that the program
+   answers; it does not prove that the operator's framed Berry route rendered.
+   Never promote that probe into “the screen works” or “the route is correct”.
+   Route publication is a presentation request; browser feedback is the first
+   evidence about the rendered road.
+   Lifecycle follows the same owner: stop the exact process name with `stop`;
+   never offer a package stop script or PID search as equivalent cleanup.
    This live-program road and the immutable-surface road are distinct. Never
    spawn a shared browser or navigate it to `file://`, a workspace path, or a
    data URL merely to present an authored page; declare that page's returned
@@ -119,10 +158,10 @@ declare.
 
 7. A recorded page may poll a separate process. Berry's `GET /view` already
    serves the immutable HTML and Tree assets, so that process owns only the
-   dynamic API; it does not duplicate the page. Observe the API's absolute
-   loopback endpoint, bake it into the face, then write and declare that face.
-   `location.origin` is Berry's `/view` server, not the API. The opaque page
-   sends `Origin: null`, so the API consents with
-   `Access-Control-Allow-Origin: *` and answers preflight when required. An API
+   dynamic API; it does not duplicate the page. Publish the API as a process
+   route, then bake `/route/<percent-encoded process name>/` into the face —
+   never its private loopback endpoint. `location.origin` is Berry's `/view`
+   server, and the route proxy admits the opaque page without granting it the
+   machine's other doors. An API
    probe proves only the API; the surface
    declaration requests page execution, and a later view fault is its evidence.

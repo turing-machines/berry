@@ -114,13 +114,19 @@ const STORE_DRAFT: Json = {
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Reading a named value is always cheaper and truer than recalling or guessing it: page a large payload slice by slice instead of assuming its content, and re-read any record the window no longer shows. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point; optional positive limit bounds that slice at or below the machine window. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to is exclusive with offset and limit. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read visible blocks from one address or an ordered address vector. Reading a named value is always cheaper and truer than recalling or guessing it: page a large payload slice by slice instead of assuming its content, and re-read any record the window no longer shows. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional path is a non-empty vector of exact labels selecting one descendant inside an immutable Tree rooted at the single from point; it is graph selection, never a filesystem lookup or slash-separated alias, and is exclusive with to. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point; optional positive limit bounds that slice at or below the machine window. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to is exclusive with offset and limit. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
         from: {
           description: "One exact visible Tree label/address/register word, or an ordered non-empty vector of them.",
           anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
+        },
+        path: {
+          type: "array",
+          minItems: 1,
+          items: { type: "string", minLength: 1 },
+          description: "Exact Tree labels from the one visible root to one descendant. Labels are separate array items; this never reads a host path.",
         },
         to: { type: "string", description: "Inclusive exact visible Tree label, address or register word ending a forward primary-lineage stretch; never a count. Requires point cardinality." },
         offset: { type: "integer", minimum: 0, description: "Optional text offset applied independently to every selected point." },

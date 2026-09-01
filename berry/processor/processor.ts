@@ -532,8 +532,14 @@ export class Processor {
     const args = call.args as { readonly [key: string]: Json }
     if (call.tool !== "store") {
       try {
-        if (this.#builtin(call.tool)) addresses.assertVisibleReferences(call.args)
-        else addresses.argumentReferences(call.args)
+        // LOAD owns its exact operand positions. Tree path labels are data
+        // even when one happens to look address-like; scanning the whole
+        // argument would create a second, accidental reference grammar.
+        if (this.#builtin(call.tool)) {
+          if (call.tool !== "load") addresses.assertVisibleReferences(call.args)
+        } else {
+          addresses.argumentReferences(call.args)
+        }
       } catch (error) {
         throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "an argument names an invisible address", { cause: error })
       }
@@ -802,6 +808,7 @@ export class Processor {
       switch (call.tool) {
         case "load": {
           const from = args["from"]
+          const modified = args["path"] !== undefined || args["to"] !== undefined || args["offset"] !== undefined || args["limit"] !== undefined
           const relocateFrom = (value: Json): Json => {
             if (typeof value !== "string") return value
             const address = resolve(value)
@@ -815,12 +822,12 @@ export class Processor {
               const spelling = this.#json.stringify(value)
               return relocated.findIndex((held) => this.#json.stringify(held) === spelling) === at
             })
-            args["from"] = recorded.length === 1 && (args["to"] !== undefined || args["offset"] !== undefined || args["limit"] !== undefined)
+            args["from"] = recorded.length === 1 && modified
               ? recorded[0] as Json
               : recorded
           } else if (typeof from === "string") {
             const value = relocateFrom(from)
-            args["from"] = args["to"] === undefined && args["offset"] === undefined && args["limit"] === undefined ? [value] : value
+            args["from"] = modified ? value : [value]
           }
           operand("to")
           break
@@ -964,19 +971,23 @@ export class Processor {
 
   #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
     const source = args["from"]
+    const path = args["path"]
     const to = args["to"]
     if (to !== undefined && (args["offset"] !== undefined || args["limit"] !== undefined)) throw new ProcessorFault("parse_failure", "load to is exclusive with offset and limit")
+    if (path !== undefined && to !== undefined) throw new ProcessorFault("parse_failure", "load path is exclusive with to")
     const { offset: topOffset, limit: topLimit } = Processor.#pageBounds(args["offset"], args["limit"])
+    const points = this.#readPoints(source, addresses)
     if (Array.isArray(source)) {
-      if (source.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
-      const points: Address[] = []
-      for (const held of source) {
-        const point = this.#operand(addresses, held)
-        if (!points.some((existing) => existing.equals(point))) points.push(point)
-      }
       if (to !== undefined) {
         if (points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")
         return [{ from: points[0] as Address, to: this.#operand(addresses, to) }]
+      }
+      if (path !== undefined) {
+        if (points.length !== 1) throw new ProcessorFault("parse_failure", "load path requires point cardinality")
+        const point = this.#treeSelection(points[0] as Address, path)
+        const offset = topOffset ?? (topLimit === undefined ? undefined : 0)
+        const from = offset === undefined ? point : this.#pageSource(point)
+        return [{ from, to: from, ...(offset === undefined ? {} : { offset }), ...(topLimit === undefined ? {} : { limit: topLimit }) }]
       }
       const offset = topOffset ?? (topLimit === undefined ? undefined : 0)
       return points.map((point): ReadSelection => {
@@ -984,8 +995,9 @@ export class Processor {
         return { from, to: from, ...(offset === undefined ? {} : { offset }), ...(topLimit === undefined ? {} : { limit: topLimit }) }
       })
     }
-    const point = this.#operand(addresses, source)
-    if (to === undefined && topOffset === undefined && topLimit === undefined) {
+    let point = points[0] as Address
+    if (path !== undefined) point = this.#treeSelection(point, path)
+    if (path === undefined && to === undefined && topOffset === undefined && topLimit === undefined) {
       throw new ProcessorFault("parse_failure", "point load must record from as a vector")
     }
     const selectedOffset = topOffset ?? (topLimit === undefined ? undefined : 0)
@@ -997,6 +1009,35 @@ export class Processor {
       ...(selectedOffset === undefined ? {} : { offset: selectedOffset }),
       ...(topLimit === undefined ? {} : { limit: topLimit }),
     }]
+  }
+
+  #readPoints(source: Json | undefined, addresses: Resolver): readonly Address[] {
+    const values = Array.isArray(source) ? source : [source]
+    if (values.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
+    const points: Address[] = []
+    for (const held of values) {
+      const point = this.#operand(addresses, held)
+      if (!points.some((existing) => existing.equals(point))) points.push(point)
+    }
+    return points
+  }
+
+  /** A Tree path is a derived graph selector, not another Resolver grammar.
+   * Its root is the sole admitted capability; immutable labelled edges make
+   * the selected address deterministic and replayable without host names. */
+  #treeSelection(root: Address, value: Json): Address {
+    if (!Array.isArray(value) || value.length === 0 || value.some((label) => typeof label !== "string" || label === "")) {
+      throw new ProcessorFault("parse_failure", "load path must be a non-empty array of non-empty Tree labels")
+    }
+    const path = value as readonly string[]
+    let selected: Address | undefined
+    try {
+      selected = Tree.at(this.#memory, root, path)
+    } catch (error) {
+      throw new ProcessorFault("parse_failure", "load path crosses a value that is not a Tree", { cause: error })
+    }
+    if (selected === undefined) throw new ProcessorFault("address_not_found", `load path ${this.#json.stringify(path)} does not stand in the selected Tree`)
+    return selected
   }
 
   #read(selection: ReadSelection, at: number, output: Block): Content {
@@ -1071,6 +1112,22 @@ export class Processor {
 
   #callReferences(call: Call, addresses: Resolver): readonly Address[] {
     if (!this.#builtin(call.tool)) return [...addresses.argumentReferences(call.args).values()]
+    if (call.tool === "load" && CanonicalCodec.isRecord(call.args)) {
+      try {
+        const roots = this.#readPoints(call.args["from"], addresses)
+        const selections = this.#readSelections(call.args, addresses)
+        return Address.unique([...roots, ...selections.flatMap((selection) => [selection.from, selection.to])])
+      } catch {
+        // A malformed call still becomes an observable slot fault. Recording
+        // that request must not execute its selector a second time and abort
+        // the whole model transition; retain only operands that already
+        // resolve independently of the rejected operation.
+        return addresses.references([
+          ...(call.args["from"] === undefined ? [] : [call.args["from"]]),
+          ...(call.args["to"] === undefined ? [] : [call.args["to"]]),
+        ])
+      }
+    }
     if (call.tool !== "store" || !CanonicalCodec.isRecord(call.args) || !Array.isArray(call.args["blocks"])) return addresses.references(call.args)
     return Address.unique(call.args["blocks"].flatMap((block) => {
       if (!CanonicalCodec.isRecord(block) || !Array.isArray(block["content"])) return []

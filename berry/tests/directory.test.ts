@@ -13,6 +13,7 @@ import { Bundle } from "../memory/bundle.ts"
 import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
+import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 import { Tools } from "../world/tool.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
@@ -78,6 +79,20 @@ test("the workflow library is one nested namespace Tree with a minimal concrete 
   ])
 })
 
+test("the seed exposes the external Agent Skill compatibility routine as one inert Block", () => {
+  const memory = volatileMemory()
+  const seed = fileURLToPath(new URL("../seed", import.meta.url))
+  const root = new FileGraph(memory).read(new FileSystem({ root: seed, mediaType: mediaTypeOf }).read("."))
+  const rootBlock = memory.get(root)
+  assert.ok(rootBlock !== undefined)
+  const namespace = Tree.from(rootBlock)
+  const skill = namespace.entries.find((entry) => entry.label === "skill.md")
+  assert.ok(skill !== undefined)
+  const payload = Payload.open(memory, skill.address)
+  assert.equal(payload.mediaType, "text/markdown")
+  assert.match(payload.text(), /one directory Tree rooted at `SKILL\.md`/)
+})
+
 test("the workspace file door reads the sandbox's own /workspace spelling", (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-alias-"))
   t.after(() => rmSync(workspace, { recursive: true }))
@@ -91,6 +106,12 @@ test("the workspace file door reads the sandbox's own /workspace spelling", (t) 
   files.write("/workspace/out.txt", { kind: "file", mediaType: "text/plain", size: bytes.length, chunks: () => [bytes] })
   assert.equal(readFileSync(join(workspace, "out.txt"), "utf8"), "hello")
   assert.equal(files.read("/workspace").kind, "tree")
+  assert.throws(
+    () => files.read("/workspace/missing.md"),
+    (error: unknown) => error instanceof Error
+      && error.message === "filesystem path did not stand at this read boundary: /workspace/missing.md"
+      && !error.message.includes(workspace),
+  )
   // the alias is one exact name, never a prefix guess
   assert.throws(() => files.read("/workspaceX"), /escapes its root/)
 })
@@ -335,10 +356,13 @@ test("write_file from takes a value by address: data and a previous output becom
 })
 
 test("program sources carry textual media types, never opaque bytes", () => {
-  // a live model wrote dash/server.py and its own program became an
-  // unreadable octet-stream: no preview, no text load, a binary tile
+  // A source spelling chooses the language family, not the module loader:
+  // live traces have hit both Python and CommonJS omissions and then escaped
+  // through shell readers even though the exact UTF-8 file already stood.
   assert.equal(mediaTypeOf("dash/server.py"), "text/x-python")
   assert.equal(mediaTypeOf("run.sh"), "text/x-shellscript")
+  for (const extension of ["js", "cjs", "mjs"]) assert.equal(mediaTypeOf(`server.${extension}`), "text/javascript")
+  for (const extension of ["ts", "cts", "mts"]) assert.equal(mediaTypeOf(`server.${extension}`), "text/typescript")
 })
 
 test("a presentable value's ack names the presentation road; plain files stay quiet", async (t) => {

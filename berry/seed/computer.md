@@ -37,7 +37,10 @@ block merely because it exists.
    make the dependent call in the next completion. Loading a routine because
    this task needs its discipline is likewise a semantic dependency: observe
    the load before the first outside act governed by it; a probe is not
-   independent merely because it consumes no bytes from the load result.
+   independent merely because it consumes no bytes from the load result. A
+   sibling command's file may stand when results are displayed but did not
+   stand when a concurrent `read_file` began; later existence cannot rewrite
+   that earlier observation.
 3. Read the whole result. `exitCode` and `signal` are terminal truth;
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or
    missing exit code is not success even when useful text was printed. A large
@@ -79,6 +82,12 @@ block merely because it exists.
    a logging strategy: disable framework access logs and heartbeats on
    stdout/stderr, or send a genuinely required audit stream to a bounded file.
    Unselected telemetry must not become graph history.
+   A third-party start script's background, daemon, or `nohup` mode grants no
+   exception: a server the operator must keep using runs in foreground under
+   one `spawn`, so its process identity, terminal, revival, and HTTP route all
+   have the same owner. When structured stdout contains a dynamic loopback URL,
+   `spawn.route.from` selects it by RFC 6901 JSON Pointer and Berry's server
+   proxies it; never write a route declaration into that process's stdin.
 5. Keep artifacts as files and keep learned facts in memory. `read_file`
    admits one complete workspace file as an immutable media-agnostic typed
    payload and presents every view supported by the current consumer in the

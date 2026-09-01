@@ -110,12 +110,15 @@ npm run spec:check       # independent Python interoperability witness
 npm run check            # typecheck + test + spec
 npm run dev              # development stack
 npm run dev:fresh        # explicitly discard the selected runtime state
-npm run desktop          # desktop shell
-npm run desktop:renderer # rebuild desktop renderer
+npm run desktop          # rebuild and deploy the packaged Desktop
+npm run desktop:renderer # rebuild only the loose renderer (not app.asar)
 ```
 
-Run `npm run check` before finishing. After any `clients/app` rendering change,
-also run `npm run desktop:renderer`; typecheck does not replace that rebuild.
+Run `npm run check` before finishing. After every `clients/app` / Glass change,
+always run the full `npm run desktop` build and deployment. The packaged
+Desktop embeds its renderer in `app.asar`; `npm run desktop:renderer` updates
+only the loose source tree and can never be the final validation or delivery
+of a Glass fix. Typecheck does not replace either build.
 
 Boot configuration and defaults are documented in `berry/README.md` and
 assembled in `berry/composition/runtime.ts`. Never print or commit `.env` or
