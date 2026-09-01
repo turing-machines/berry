@@ -103,6 +103,7 @@ export class SemanticIndex {
   #port = 0
   #sidecar: SemanticSidecar | undefined
   #machineId: string | undefined
+  #epoch: string | undefined
   #sourceHead: string | undefined
   #error: string | undefined
   #requested = 0
@@ -242,8 +243,9 @@ export class SemanticIndex {
   async #synchronize(): Promise<void> {
     const snapshot = await this.#feed.snapshot(this.#lifetime.signal)
     this.#machineId = snapshot.machineId
+    this.#epoch = snapshot.epoch
     this.#sourceHead = snapshot.head
-    const scope = `${snapshot.machineId}|${PROJECTOR}|${this.#embedder.id}`
+    const scope = `${snapshot.machineId}|${snapshot.epoch}|${PROJECTOR}|${this.#embedder.id}`
     if (this.#sidecar === undefined || this.#sidecar.scope !== scope) this.#sidecar = SemanticSidecar.open(this.#options.directory, scope)
     const sidecar = this.#sidecar
     const beforeBlocks = sidecar.blocks
@@ -327,6 +329,7 @@ export class SemanticIndex {
     return {
       projector: `${PROJECTOR}|${this.#embedder.id}`,
       ...(this.#machineId === undefined ? {} : { machineId: this.#machineId }),
+      ...(this.#epoch === undefined ? {} : { epoch: this.#epoch }),
       ...(this.#sourceHead === undefined ? {} : { sourceHead: this.#sourceHead }),
       ...(this.#sidecar?.indexedHead === undefined ? {} : { indexedHead: this.#sidecar.indexedHead }),
       blocks: this.#sidecar?.blocks ?? 0,

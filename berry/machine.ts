@@ -1,7 +1,7 @@
 import { Address } from "./memory/address.ts"
 import type { Content, Provenance } from "./memory/block.ts"
-import { BlockDraft } from "./memory/block.ts"
-import type { Bundle } from "./memory/bundle.ts"
+import { Block, BlockDraft } from "./memory/block.ts"
+import { Bundle } from "./memory/bundle.ts"
 import type { Json } from "./memory/codec.ts"
 import { CanonicalCodec } from "./memory/codec.ts"
 import type { Memory } from "./memory/memory.ts"
@@ -23,6 +23,9 @@ export type MachineOptions = Readonly<{
   modelName?: string
   tools: ToolPort
   head: HeadPort
+  /** Installation lifecycle for a fresh complete physical namespace. Memory
+   * and head remain the active delegates after stage activation. */
+  epochs?: EpochPort
   log?: LogPort
   limits: CompilerLimits & Readonly<{ outputWindow: number }>
   /** THE CAPABILITIES DECLARATION (the canon of the era: a session opens
@@ -34,32 +37,93 @@ export type MachineOptions = Readonly<{
   capabilities?: Json
 }>
 
+export type EpochStage = Readonly<{
+  memory: Memory
+  head: HeadPort
+  activate(): void
+}>
+
+export interface EpochPort extends HeadPort {
+  readonly active: string
+  stage(): EpochStage
+}
+
 /** One installation that composes Memory, Processor and connected ports. */
 export class Machine {
   readonly machineId: string
   readonly memory: Memory
+  readonly #model: Model
   readonly #modelName: string
   readonly #tools: ToolPort
+  readonly #epochs: EpochPort | undefined
+  readonly #log: LogPort | undefined
+  readonly #limits: CompilerLimits & Readonly<{ outputWindow: number }>
   readonly #capabilities: Json | undefined
-  readonly #processor: Processor
+  #processor: Processor
+  readonly #listeners = new Set<(head: Address) => void>()
+  readonly #projectionListeners = new Set<() => void>()
+  #releaseHead: (() => void) | undefined
+  #releaseProjection: (() => void) | undefined
+  #absorbDoor: (() => void) | undefined
+  #wakeDoor: (() => void) | undefined
   #running = false
 
   constructor(options: MachineOptions) {
     if (options.machineId === "") throw new Error("machineId must not be empty")
     this.machineId = options.machineId
     this.memory = options.memory
+    this.#model = options.model
     this.#modelName = options.modelName ?? "model"
     this.#tools = options.tools
+    this.#epochs = options.epochs
+    this.#log = options.log
+    this.#limits = options.limits
     this.#capabilities = options.capabilities
-    this.#processor = new Processor({
-      memory: options.memory,
-      model: options.model,
-      tools: options.tools,
-      head: options.head,
-      ...(options.log === undefined ? {} : { log: options.log }),
-      limits: options.limits,
-    })
+    this.#processor = this.#newProcessor(this.memory, options.head)
+    this.#observeProcessor()
     if (this.#modelName === "") throw new Error("modelName must not be empty")
+  }
+
+  #newProcessor(memory: Memory, head: HeadPort): Processor {
+    return new Processor({
+      memory,
+      model: this.#model,
+      tools: this.#tools,
+      head,
+      ...(this.#log === undefined ? {} : { log: this.#log }),
+      limits: this.#limits,
+    })
+  }
+
+  /** Machine owns observer continuity across an epoch processor replacement;
+   * clients subscribe to the installation, never one ephemeral executor. */
+  #observeProcessor(): void {
+    this.#releaseHead?.()
+    this.#releaseProjection?.()
+    this.#releaseHead = this.#processor.subscribe((head) => this.#publishHead(head))
+    this.#releaseProjection = this.#processor.subscribeProjection(() => this.#publishProjection())
+    if (this.#absorbDoor !== undefined) this.#processor.absorb(this.#absorbDoor)
+    if (this.#wakeDoor !== undefined) this.#processor.wake(this.#wakeDoor)
+  }
+
+  #publishHead(head: Address): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener(head)
+      } catch {
+        /* observers do not participate in lifecycle */
+      }
+    }
+  }
+
+  #publishProjection(): void {
+    for (const listener of this.#projectionListeners) {
+      try {
+        listener()
+      } catch {
+        /* observers do not participate in lifecycle */
+      }
+    }
   }
 
   start(bundle?: Bundle, argument?: Content): Registers {
@@ -164,8 +228,66 @@ export class Machine {
     this.#processor.stop()
   }
 
+  /** Start a new complete execution epoch from one independent namespace
+   * value closure. All fallible graph construction happens before the active
+   * selector moves; after activation this installation's Memory and HeadPort
+   * delegates expose the staged namespace. */
+  rotate(namespace: Address): Registers {
+    if (!this.#running) throw new Error("machine is not running")
+    if (this.#epochs === undefined) throw new Error("machine has no epoch lifecycle")
+    if (!this.#processor.quiescent) throw new Error("epoch rotation requires a quiescent processor")
+
+    const namespaceBlock = this.memory.get(namespace)
+    if (namespaceBlock === undefined) throw new Error("epoch namespace does not stand")
+    Tree.from(namespaceBlock)
+    const bundle = Bundle.export(this.memory, [namespace])
+    for (const entry of bundle.closure.entries) {
+      if (entry instanceof Block && entry.body.kind !== "data" && entry.body.kind !== "bytes") {
+        throw new Error(`epoch namespace reaches trace block ${entry.address}`)
+      }
+    }
+
+    const stage = this.#epochs.stage()
+    const staged = new Machine({
+      machineId: this.machineId,
+      memory: stage.memory,
+      model: this.#model,
+      modelName: this.#modelName,
+      tools: this.#tools,
+      head: stage.head,
+      ...(this.#capabilities === undefined ? {} : { capabilities: this.#capabilities }),
+      ...(this.#log === undefined ? {} : { log: this.#log }),
+      limits: this.#limits,
+    })
+    const prepared = staged.start(bundle)
+    staged.stop()
+
+    stage.activate()
+    this.#processor.stop()
+    const selected = this.#epochs.read()
+    if (selected?.equals(prepared.head) !== true || !this.memory.contains(prepared.head)) {
+      throw new Error("activated epoch does not expose its prepared head")
+    }
+    this.#processor = this.#newProcessor(this.memory, this.#epochs)
+    this.#observeProcessor()
+    const registers = this.#processor.start(prepared.head)
+    this.#publishHead(registers.head)
+    this.#publishProjection()
+    return registers
+  }
+
+  get quiescent(): boolean {
+    return this.#running && this.#processor.quiescent
+  }
+
   get modelName(): string {
     return this.#modelName
+  }
+
+  /** Physical availability domain, not a Processor register. Ephemeral
+   * compositions use their nominal machine identity as their one epoch. */
+  get epoch(): string {
+    return this.#epochs?.active ?? this.machineId
   }
 
   get registers(): Registers {
@@ -177,7 +299,8 @@ export class Machine {
   }
 
   subscribe(listener: (head: Address) => void): () => void {
-    return this.#processor.subscribe(listener)
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
   }
 
   projection(): readonly Address[] {
@@ -186,7 +309,8 @@ export class Machine {
 
 
   subscribeProjection(listener: () => void): () => void {
-    return this.#processor.subscribeProjection(listener)
+    this.#projectionListeners.add(listener)
+    return () => this.#projectionListeners.delete(listener)
   }
 
   context(): Context {
@@ -198,10 +322,14 @@ export class Machine {
   }
 
   absorb(door: () => void): void {
+    if (this.#absorbDoor !== undefined) throw new Error("the absorb door is already connected")
+    this.#absorbDoor = door
     this.#processor.absorb(door)
   }
 
   wake(door: () => void): void {
+    if (this.#wakeDoor !== undefined) throw new Error("the wake door is already connected")
+    this.#wakeDoor = door
     this.#processor.wake(door)
   }
 

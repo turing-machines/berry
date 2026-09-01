@@ -68,6 +68,21 @@ export class Bundle {
 
   constructor(closure: Closure) {
     if (closure.roots.length === 0) throw new Error("bundle requires a non-empty rooted closure")
+    const byAddress = new Map(closure.entries.map((entry) => [entry.address.value, entry] as const))
+    const seen = new Set<string>()
+    const canonical: Address[] = []
+    const visit = (address: Address): void => {
+      if (seen.has(address.value)) return
+      seen.add(address.value)
+      const entry = byAddress.get(address.value)
+      if (entry === undefined) throw new Error(`bundle closure misses ${address}`)
+      if (!(entry instanceof Blob)) for (const parent of entry.parents) visit(parent)
+      canonical.push(address)
+    }
+    for (const root of closure.roots) visit(root)
+    if (!Address.same(canonical, closure.addresses)) {
+      throw new Error("bundle closure is not in canonical parent-before-child order")
+    }
     this.closure = closure
   }
 

@@ -243,7 +243,7 @@ test("memory defines immutable graph values while processor interprets completio
   assert.match(completion, /export const callsOf/)
   assert.match(completion, /completion\.calls \?\? \(completion\.call/)
   assert.doesNotMatch(completion, /class CompletionView/)
-  assert.match(architecture, /partial function `sigma : Address ⇀ \(Block \| Blob\)`/)
+  assert.match(architecture, /partial function `sigma_E : Address ⇀ \(Block \| Blob\)`/)
   assert.match(architecture, /fork is two Block appends from one ancestor/)
   assert.match(architecture, /Processor is one reentrant execution system over Memory/)
   assert.match(memory, /append\(draft: BlockDraft\)/)

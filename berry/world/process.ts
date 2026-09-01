@@ -487,6 +487,10 @@ export class ComputerSessions {
     for (const state of this.#sessions.values()) state.quiet = false
   }
 
+  quiet(): boolean {
+    return this.#sessions.size === 0
+  }
+
   async shutdown(): Promise<void> {
     if (this.#closing) return
     this.#closing = true

@@ -1,13 +1,15 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { FileRoot } from "../adapters/file-storage.ts"
+import { FileEpochs, FileRoot, FileStorage } from "../adapters/file-storage.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger } from "../infra/log.ts"
 import type { LogSink } from "../infra/log.ts"
 import { ModelCatalog } from "../model/catalog.ts"
+import { BlockDraft } from "../memory/block.ts"
+import { Memory } from "../memory/memory.ts"
 
 class Lines implements LogSink {
   readonly values: string[] = []
@@ -30,6 +32,73 @@ test("FileRoot persists one nominal installation identity outside memory", (t) =
   assert.equal(reopened.identity, first.identity)
   assert.notEqual(second.identity, first.identity)
   assert.equal(first.read(), undefined)
+})
+
+test("FileEpochs switches Memory and head together only after a staged head stands", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-epochs-"))
+  t.after(() => rmSync(directory, { recursive: true }))
+  const names = ["epoch-one", "epoch-two"]
+  const epochs = new FileEpochs(directory, () => "installation", () => names.shift() ?? "epoch-extra")
+  const memory = new Memory(epochs)
+  const old = memory.append(BlockDraft.data([{ kind: "text", text: "old" }]))
+  epochs.write(old)
+
+  assert.equal(epochs.active, "epoch-one")
+  assert.equal(memory.contains(old), true)
+  const stage = epochs.stage()
+  const fresh = stage.memory.append(BlockDraft.data([{ kind: "text", text: "fresh" }]))
+  stage.head.write(fresh)
+  assert.equal(memory.contains(old), true)
+  assert.equal(memory.contains(fresh), false)
+
+  stage.activate()
+
+  assert.equal(epochs.active, "epoch-two")
+  assert.equal(epochs.read()?.equals(fresh), true)
+  assert.equal(memory.contains(fresh), true)
+  assert.equal(memory.contains(old), false)
+  assert.equal(existsSync(join(directory, "epochs", "epoch-one", "memory", old.digest)), true)
+  assert.equal(readFileSync(join(directory, "epoch"), "utf8"), "epoch-two\n")
+
+  const reopened = new FileEpochs(directory, () => "must-not-replace", () => "must-not-mint")
+  assert.equal(reopened.identity, "installation")
+  assert.equal(reopened.active, "epoch-two")
+  assert.equal(reopened.read()?.equals(fresh), true)
+})
+
+test("FileEpochs keeps the old epoch authoritative when a stage is incomplete", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-epochs-failed-"))
+  t.after(() => rmSync(directory, { recursive: true }))
+  const names = ["epoch-one", "epoch-two"]
+  const epochs = new FileEpochs(directory, () => "installation", () => names.shift() ?? "epoch-extra")
+  const memory = new Memory(epochs)
+  const old = memory.append(BlockDraft.data([{ kind: "text", text: "old" }]))
+  epochs.write(old)
+  const stage = epochs.stage()
+  stage.memory.append(BlockDraft.data([{ kind: "text", text: "unselected" }]))
+
+  assert.throws(() => stage.activate(), /no selected head/)
+  assert.equal(epochs.active, "epoch-one")
+  assert.equal(epochs.read()?.equals(old), true)
+  assert.equal(memory.contains(old), true)
+})
+
+test("FileEpochs admits a pre-epoch installation as one complete legacy epoch", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-epochs-legacy-"))
+  t.after(() => rmSync(directory, { recursive: true }))
+  const legacyMemory = new Memory(new FileStorage(join(directory, "memory")))
+  const old = legacyMemory.append(BlockDraft.data([{ kind: "text", text: "legacy" }]))
+  const legacyRoot = new FileRoot(directory, () => "legacy-installation")
+  legacyRoot.write(old)
+
+  const epochs = new FileEpochs(directory, () => "must-not-replace", () => "epoch-fresh")
+  const memory = new Memory(epochs)
+
+  assert.equal(epochs.identity, "legacy-installation")
+  assert.equal(epochs.active, "legacy")
+  assert.equal(epochs.read()?.equals(old), true)
+  assert.equal(memory.contains(old), true)
+  assert.equal(readFileSync(join(directory, "epoch"), "utf8"), "legacy\n")
 })
 
 test("Environment admits a file without overriding explicit authority", (t) => {

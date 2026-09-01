@@ -1,11 +1,15 @@
 # Memory retention, cryptographic erasure, and epoch boundaries
 
-> **Status — research, 2026-09-01.** This document does not change the Berry
-> architecture contract or runtime behavior. The current contract still says
-> that a Block is never deleted, every referenced value stands, payload cannot
-> disappear, and `set_base` changes projection rather than Memory. This report
-> identifies the smallest coherent law change if bounded retention becomes a
-> product requirement.
+> **Status — implementation begun, 2026-09-01.** The first adopted slice is
+> the hot-epoch lifecycle: complete physical namespaces, an atomic active
+> selector, quiescent rotation, and transfer of independently complete inert
+> value closures. Cold encrypted archives, key destruction, and physical
+> collection remain research until their key-management and backup domains are
+> implemented explicitly; ordinary deletion is not treated as crypto-erasure.
+> The owner-facing selection and exchange law is derived separately in
+> `research/closure-exchange-and-consumer-namespace.md`: a portable value is
+> retained by a human path in the standing namespace Tree itself, not by a
+> reserved wrapper or another mutable root catalog.
 
 ## 1. Question
 

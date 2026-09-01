@@ -115,11 +115,12 @@ export default function App() {
   // references the dead line drops (the pane, the draft); the eye's own
   // preferences stand
   const machineId = machine.page?.machineId
+  const epoch = machine.page?.epoch
   useEffect(() => {
-    if (machineId === undefined || machineId === "" || machineId === ui.machineId) return
+    if (machineId === undefined || machineId === "" || epoch === undefined || epoch === "" || (machineId === ui.machineId && epoch === ui.epoch)) return
     if (ui.machineId !== "") draftStore.flush("")
-    setUi((prior) => rebindMachine(prior, machineId))
-  }, [machineId, ui.machineId])
+    setUi((prior) => rebindMachine(prior, machineId, epoch))
+  }, [epoch, machineId, ui.epoch, ui.machineId])
 
   // THE RAISE LAW (the legacy's): a naming raises the dock once per
   // declaration — on boot the standing names do not storm the dock, and

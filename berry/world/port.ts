@@ -17,6 +17,8 @@ export type SessionsPort = Readonly<{
   restore(blocks: readonly Block[]): void
   heard(): void
   shutdown(): Promise<void>
+  /** No live external effect can still speak into the current epoch. */
+  quiet(): boolean
   /** the live registry's projection — capability addresses live here alone */
   views(): readonly LiveView[]
   /** the pane relay: the drive side opens by minted token, the host
@@ -97,6 +99,10 @@ export class World {
     return this.#machine.modelName
   }
 
+  get epoch(): string {
+    return this.#machine.epoch
+  }
+
   get registers() {
     return this.#machine.registers
   }
@@ -107,6 +113,16 @@ export class World {
 
   get halted(): boolean {
     return this.#machine.halted
+  }
+
+  /** Owner-authorized epoch rotation. The outside door proves that no queued
+   * word, run, direct drive, or Computer session can cross the boundary; the
+   * Machine then proves the graph-side quiescence and value-only closure. */
+  rotate(namespace: Address): Address {
+    if (this.#busy || this.#direct > 0 || this.#staged.length > 0) throw new Error("epoch rotation requires a quiet World door")
+    if (this.#sessions?.quiet() === false) throw new Error("epoch rotation requires no live Computer sessions")
+    if (!this.#machine.quiescent) throw new Error("epoch rotation requires a quiescent machine")
+    return this.#machine.rotate(namespace).head
   }
 
   context() {

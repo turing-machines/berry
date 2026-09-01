@@ -64,6 +64,8 @@ export type UiState = Readonly<{
   /** §5.13: the record line this arrangement references — "" until the
    * first page binds it. */
   machineId: string
+  /** Physical availability domain inside the installation. */
+  epoch: string
 }>
 
 /** Dock width bounds for STORAGE sanity: a persisted width outside
@@ -84,6 +86,7 @@ export const DEFAULT_UI_STATE: UiState = {
   theme: "system",
   server: "",
   machineId: "",
+  epoch: "",
 }
 
 /** §5.13: the machine is the SSOT of what is shown — the page BINDS the
@@ -91,8 +94,10 @@ export const DEFAULT_UI_STATE: UiState = {
  * machine was reset: every tab references the dead line and drops; the
  * eye's own preferences (theme, the width) are nobody's record and
  * stand. */
-export const rebindMachine = (state: UiState, machineId: string): UiState =>
-  machineId === "" || state.machineId === machineId ? state : { ...state, machineId, tabs: [], active: 0, aux: { ...state.aux, open: false } }
+export const rebindMachine = (state: UiState, machineId: string, epoch: string): UiState =>
+  machineId === "" || epoch === "" || (state.machineId === machineId && state.epoch === epoch)
+    ? state
+    : { ...state, machineId, epoch, tabs: [], active: 0, aux: { ...state.aux, open: false } }
 
 /** Tab identity is the content's KEY, never its caption: the same frame
  * under two labels is one tab, the same sight likewise, and one gallery
@@ -231,6 +236,7 @@ export const readUiState = (text: string | null): UiState => {
     theme: parsed["theme"] === "light" || parsed["theme"] === "dark" ? parsed["theme"] : DEFAULT_UI_STATE.theme,
     server: typeof parsed["server"] === "string" ? parsed["server"] : DEFAULT_UI_STATE.server,
     machineId: typeof parsed["machineId"] === "string" ? parsed["machineId"] : DEFAULT_UI_STATE.machineId,
+    epoch: typeof parsed["epoch"] === "string" ? parsed["epoch"] : DEFAULT_UI_STATE.epoch,
   }
 }
 

@@ -113,6 +113,10 @@ export class Loop {
     return this.#open.size === 0 && this.#frames.size === 0
   }
 
+  get running(): boolean {
+    return this.#running
+  }
+
   /** The count of continuation-worthy moments so far — a tool bundle's
    * join, a frame's return, quiet. A rest taken with a stale count wakes
    * at once: the moment fired during the leg, at its landing drain. */

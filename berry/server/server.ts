@@ -354,6 +354,7 @@ export class BerryServer {
     return {
       model: this.#world.modelName,
       machineId: this.#world.identity,
+      epoch: this.#world.epoch,
       status: "open",
       tip: registers.head.value,
       trace,

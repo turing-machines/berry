@@ -149,6 +149,23 @@ test("Bundle is the deterministic byte form of a graph closure", () => {
   assert.throws(() => Bundle.decode(damaged))
 })
 
+test("Bundle refuses a different topological spelling of the same closure", () => {
+  const memory = volatileMemory()
+  const first = memory.appendBlob(new Uint8Array([1]))
+  const second = memory.appendBlob(new Uint8Array([2]))
+  const root = memory.append(BlockDraft.data([
+    { kind: "block", block: first },
+    { kind: "block", block: second },
+  ], "world"))
+  const rootBlock = memory.get(root)
+  assert.ok(rootBlock !== undefined)
+
+  assert.throws(
+    () => new Bundle(new Closure([root], [memory.getBlob(second), memory.getBlob(first), rootBlock])),
+    /canonical parent-before-child order/,
+  )
+})
+
 test("Bundle exchange requires at least one rooted value", () => {
   const memory = volatileMemory()
   assert.throws(() => Bundle.export(memory, []), /non-empty rooted closure/)

@@ -108,6 +108,10 @@ export type TracePage = Readonly<{
    * its directory but absent from content-addressed Memory. A different value
    * means the client must drop references to the former installation. */
   machineId: string
+  /** The selected complete availability domain (§11). It may change while
+   * machineId stays stable, and a client must then drop addresses from the
+   * former epoch even when the new genesis has an equal content hash. */
+  epoch: string
   status: "open" | "closed"
   /** The chain's tip; absent until the first output starts the chain. */
   tip?: string

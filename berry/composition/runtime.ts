@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { join, resolve } from "node:path"
-import { FileRoot, FileStorage } from "../adapters/file-storage.ts"
+import { FileEpochs } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostClock } from "../adapters/host-clock.ts"
 import { HostComputer, SANDBOX_WORKSPACE } from "../adapters/host-computer.ts"
@@ -52,7 +52,8 @@ export class Composition {
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
-    const memory = new Memory(new FileStorage(join(directory, "memory")))
+    const epochs = new FileEpochs(directory, randomUUID, randomUUID)
+    const memory = new Memory(epochs)
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     const modelEntry = catalog.entry(this.modelName)
     const inputWindow = modelEntry.contextWindow - modelEntry.maxOutput
@@ -109,7 +110,7 @@ export class Composition {
         },
       }),
     })
-    const root = new FileRoot(directory, randomUUID)
+    const root = epochs
     const externalValue = this.environment.get("BERRY_RECALL_URL")
     const portValue = this.environment.get("BERRY_RECALL_PORT")
     const externalIndex = externalValue === undefined || externalValue === "" ? undefined : externalValue
@@ -181,6 +182,7 @@ export class Composition {
       modelName: this.modelName,
       tools: new Tools(tools),
       head: root,
+      epochs,
       capabilities,
       log: this.logger.channel("machine"),
       // The advertised window contains prompt and completion. Reserving the

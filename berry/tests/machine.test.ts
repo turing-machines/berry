@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import { ChatWire } from "../adapters/chat-wire.ts"
+import { FileEpochs } from "../adapters/file-storage.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -22,6 +26,7 @@ import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
 import { NamespaceFixture } from "./namespace-fixture.ts"
+import { Memory } from "../memory/memory.ts"
 
 const MACHINE_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
 
@@ -288,6 +293,97 @@ test("Machine lifecycle stops and restores the same Processor head", () => {
   const restored = machine.start().head
 
   assert.equal(restored.equals(started), true)
+})
+
+test("a quiescent epoch rotation starts from one independent inert namespace and forgets trace", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-machine-epoch-"))
+  t.after(() => rmSync(directory, { recursive: true }))
+  const names = ["epoch-one", "epoch-two"]
+  const epochs = new FileEpochs(directory, () => "installation", () => names.shift() ?? "epoch-extra")
+  const memory = new Memory(epochs)
+  const model = new ScriptedModel([ScriptedModel.say("old terminal")])
+  const machine = new Machine({
+    machineId: epochs.identity,
+    limits: MACHINE_LIMITS,
+    memory,
+    model,
+    tools: new Tools([]),
+    head: epochs,
+    epochs,
+  })
+  const first = NamespaceFixture.create(volatileMemory(), "old system")
+  machine.start(first.export(), [{ kind: "text", text: "old task" }])
+  const world = new World(machine, {})
+  const old = await world.run()
+  assert.equal(old.halted, true)
+  const oldHead = Address.parse(old.head)
+
+  const retained = NamespaceFixture.create(volatileMemory(), "new system", {
+    "artifact.md": [{ kind: "text", text: "retained value" }],
+  })
+  retained.export().import(memory)
+  const notifications: Address[] = []
+  const release = world.subscribe((head) => notifications.push(head))
+  const head = world.rotate(retained.namespace)
+  release()
+
+  assert.equal(epochs.active, "epoch-two")
+  assert.equal(machine.machineId, "installation")
+  assert.equal(machine.registers.head.equals(head), true)
+  assert.equal(machine.quiescent, true)
+  assert.equal(memory.contains(oldHead), false)
+  assert.equal(memory.contains(retained.namespace), true)
+  assert.match(machine.context().system.text, /new system/)
+  assert.match(machine.context().system.text, /artifact\.md/)
+  assert.equal(notifications.at(-1)?.equals(head), true)
+
+  machine.stop()
+  const reopened = new FileEpochs(directory, () => "must-not-replace", () => "must-not-mint")
+  const restored = new Machine({ machineId: reopened.identity, limits: MACHINE_LIMITS, memory: new Memory(reopened), model: new ScriptedModel([]), tools: new Tools([]), head: reopened, epochs: reopened })
+  restored.start()
+  assert.equal(restored.registers.head.equals(head), true)
+  assert.match(restored.context().system.text, /new system/)
+})
+
+test("epoch rotation refuses unfinished work and a namespace that reaches trace", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-machine-epoch-refusal-"))
+  t.after(() => rmSync(directory, { recursive: true }))
+  const names = ["epoch-one", "epoch-two"]
+  const epochs = new FileEpochs(directory, () => "installation", () => names.shift() ?? "epoch-extra")
+  const memory = new Memory(epochs)
+  const machine = new Machine({
+    machineId: epochs.identity,
+    limits: MACHINE_LIMITS,
+    memory,
+    model: new ScriptedModel([ScriptedModel.say("terminal")]),
+    tools: new Tools([]),
+    head: epochs,
+    epochs,
+  })
+  machine.start(undefined, [{ kind: "text", text: "pending" }])
+  machine.input([{ kind: "text", text: "pending word" }])
+  const clean = new Tree().write(memory)
+  assert.throws(() => machine.rotate(clean), /quiescent processor/)
+  assert.equal(epochs.active, "epoch-one")
+
+  await machine.run(1)
+  const world = new World(machine, {
+    sessions: {
+      connect: () => undefined,
+      restore: () => undefined,
+      heard: () => undefined,
+      shutdown: () => Promise.resolve(),
+      quiet: () => false,
+      views: () => [],
+      paneByToken: () => undefined,
+      paneByProcess: () => undefined,
+    },
+  })
+  assert.throws(() => world.rotate(clean), /no live Computer sessions/)
+  const traceTree = new Tree([{ label: "trace", address: machine.registers.head }]).write(memory)
+  assert.throws(() => machine.rotate(traceTree), /reaches trace block/)
+  assert.equal(epochs.active, "epoch-one")
+  assert.equal(memory.contains(machine.registers.head), true)
 })
 
 test("tag is extensional while Machine identity is nominal", () => {
@@ -1496,6 +1592,7 @@ test("a process notice during an active pass is staged and lands when the pass y
       restore: () => undefined,
       heard: () => undefined,
       shutdown: () => Promise.resolve(),
+      quiet: () => true,
       views: () => [],
       paneByToken: () => undefined,
       paneByProcess: () => undefined,

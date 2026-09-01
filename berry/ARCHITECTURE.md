@@ -35,8 +35,10 @@ Block = Address × Parents × Body × Provenance
 
 `BlockDraft` derives every semantic reference in `Body` into `Parents`.
 `BlockCodec` alone maps the envelope to canonical bytes and verifies that
-the bytes derive the claimed address. A block is never edited or deleted;
-a later fact is another block that refers to what it supersedes.
+the bytes derive the claimed address. A block is never edited. While its
+complete epoch is active or retained it never disappears; a later fact is
+another block that refers to what it supersedes. Expiring a whole sealed epoch
+changes availability, never the identity or bytes of an individual Block.
 
 `Body` records only the event's own information. It never repeats a snapshot
 of execution state. In particular `input`, `output`, and `result` contain no
@@ -46,8 +48,8 @@ of the same fact.
 
 ## 5. Memory
 
-`Memory` is the partial function `sigma : Address ⇀ (Block | Blob)` over one
-content-addressed namespace. Its irreducible Block algebra is `append(draft)`
+`Memory` is the partial function `sigma_E : Address ⇀ (Block | Blob)` over one
+complete epoch namespace. Its irreducible Block algebra is `append(draft)`
 and `get(address)`; Blobs have the same domain-separated operations
 `appendBlob(bytes)` and `getBlob(address)`. `contains` and `inspect` are
 verified observations of that same partial function, never competing indexes.
@@ -55,6 +57,14 @@ Physical bytes cross only the two-operation `ByteStorage` port. Every
 observation re-derives identity. Every Block append requires all referenced
 entries to stand. Repeating the same append is idempotent; different bytes at
 one address are impossible.
+
+An installation may contain several complete immutable epochs, but exactly
+one is active. Inside an active or retained epoch every standing closure is
+complete and append-only; no missing-parent, promisor, tombstone, graft, or
+cross-epoch fallback semantics enter `Memory`. Equal immutable values may
+stand independently in several physical epoch namespaces with the same
+Address. Identity is permanent; availability is guaranteed only by the
+lifetime policy of an epoch that actually stores the complete value.
 
 Memory accepts resolved `BlockDraft` values and returns derived identities. It
 never parses a language instruction, resolves a designation, selects a
@@ -981,6 +991,29 @@ Every durable-head notification happens after Processor's `HeadPort` accepts
 the new head. A live fork-head movement emits only an activity invalidation
 after its Block stands and never claims the durable primary head moved.
 
+Bounded retention is a Machine lifecycle act, never a Processor instruction or
+a Memory deletion verb. The first epoch form rotates only at a quiescent
+boundary: the selected top line is either its fresh declaration or terminal,
+and no model cycle, tool slot, frame, staged World word, or live Computer session may stand. The operator
+selects one namespace Tree whose complete
+closure contains only inert `data`, `bytes`, and Blob values. That closure is
+admitted into a fresh physical namespace, a fresh origin and declaration are
+completed there, and only then does the installation's one durable epoch
+selector move atomically. The old head remains authoritative on every failure
+before that selector commit. A typed trace Block can never cross this value
+boundary, and the new Memory never falls back to the old namespace to satisfy
+a missing parent.
+
+The installation identity remains outside epochs. Each epoch owns its own
+physical Memory and head, while the installation-level selector names exactly
+one active epoch; this selector and the selected head are one lifecycle
+responsibility, not two state owners. Existing pre-epoch installations are
+admitted as the complete `legacy` epoch without rewriting any object. The
+initial implementation retains sealed old epoch directories as hot storage.
+Cold encrypted archives, key destruction, and physical collection require
+their own explicit lifecycle law; ordinary filesystem deletion must not
+pretend to be cryptographic erasure.
+
 On first start Machine may start without transferred state or from one graph
 closure. A naked start creates the empty Tree as its namespace. A transferred
 closure is admitted before its selected namespace root is resolved; `Bundle`
@@ -1366,21 +1399,23 @@ compatibility path, or duplicating a source of truth is not a fix.
 ## 16. Derived indexes
 
 Finding by meaning is a projection over Memory, never a Memory operation.
-An indexer is an HTTP client of the sealed wire: it samples `machineId` and
-`head`, reads immutable entries by Address, and follows only their typed parent
+An indexer is an HTTP client of the sealed wire: it samples `machineId`, epoch,
+and `head`, reads immutable entries by Address, and follows only their typed parent
 edges. It does not import Memory, Processor, Machine, World, their adapters, or
 physical storage. Memory therefore retains exactly the algebra in §5; vector
 spaces, tokenization, ranking, chunking, extraction policy, and index files
 remain outside it.
 
-For one projector identity `p` and installation identity `m`, an index is
-derived state `I_(m,p)(head)`. Its coverage law is graph closure: an Address may
+For one projector identity `p`, installation identity `m`, and selected epoch
+identity `e`, an index is derived state `I_(m,e,p)(head)`. Epoch identity is
+required even when two epochs have an equal content head: availability, not
+hash identity, changed. Its coverage law is graph closure: an Address may
 be marked covered only after all of its parents are covered. Thus a covered
 root proves that its complete down-set was considered, and a restart can walk
 from the standing head until it reaches covered vertices without a stored
 queue, global commit position, storage enumeration, or chosen linearization of
 the DAG. Index entries and coverage checkpoints are disposable; deleting them
-loses time, never machine state. A changed `machineId` or projector identity
+loses time, never machine state. A changed `machineId`, epoch, or projector identity
 opens a different derived space.
 
 An embedding adapter maps one finite ordered vector request onto the capacity

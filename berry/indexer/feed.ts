@@ -1,7 +1,7 @@
 import { HEARTBEAT_TIMEOUT_MS } from "../server/wire.ts"
 import type { Notification, TracePage, WireMemoryEntry } from "../server/wire.ts"
 
-export type FeedSnapshot = Readonly<{ machineId: string; head: string }>
+export type FeedSnapshot = Readonly<{ machineId: string; epoch: string; head: string }>
 
 export const isCanonicalAddress = (value: unknown): value is string => typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value)
 
@@ -23,8 +23,8 @@ export class GraphFeed {
   async snapshot(signal?: AbortSignal): Promise<FeedSnapshot> {
     const value = await this.#json<unknown>("/trace", signal)
     const page = record(value) as TracePage | undefined
-    if (page === undefined || typeof page.machineId !== "string" || page.machineId === "" || !isCanonicalAddress(page.tip)) throw new Error("machine trace has no identity or canonical head")
-    return { machineId: page.machineId, head: page.tip }
+    if (page === undefined || typeof page.machineId !== "string" || page.machineId === "" || typeof page.epoch !== "string" || page.epoch === "" || !isCanonicalAddress(page.tip)) throw new Error("machine trace has no epoch identity or canonical head")
+    return { machineId: page.machineId, epoch: page.epoch, head: page.tip }
   }
 
   async read(address: string, signal?: AbortSignal): Promise<WireMemoryEntry> {

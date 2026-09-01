@@ -192,6 +192,14 @@ export class Processor {
     return this.#loop.quiet
   }
 
+  /** No cycle, slot, frame, or recorded obligation can still advance this
+   * execution. This is the Machine lifecycle boundary for epoch rotation. */
+  get quiescent(): boolean {
+    const selected = this.#head.read()
+    const atGenesis = selected !== undefined && this.#memory.get(selected)?.body.kind === "data"
+    return !this.#loop.running && this.#loop.quiet && !this.openWork() && (this.halted || atGenesis)
+  }
+
   /** The RECORD's open work at the selected head: a request awaiting its
    * dispatch, or a trailing bundle with unanswered slots — what power-on
    * must resume. */
