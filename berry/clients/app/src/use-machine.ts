@@ -4,7 +4,6 @@ import type { Activity, Transient } from "./activity.ts"
 import { activityOf, transientOf } from "./activity.ts"
 import { Api, FaultError, type MediaRef } from "./api.ts"
 import { NotificationConnection, RefreshPump } from "./notifications.ts"
-import { recordOf } from "./record.ts"
 
 /**
  * The machine handle: one Api, one notification wire, one trace page. Every memory
@@ -21,18 +20,13 @@ export type MachineHandle = Readonly<{
   descriptors: ReadonlyMap<string, WireBlock>
   diagnostic: string | undefined
   clearDiagnostic: () => void
-  /** The model catalog, read from Memory's own `models` tree. */
-  models: readonly string[]
-  /** The model answering now: the pinned name, else the operator's default. */
+  /** The model answering now — the machine's own fact from the page. */
   currentModel: string
   /** THE ACTIVITY (activity.ts): what the machine is doing now — one
    * derivation from the page (Memory's truth) and the transient (the
    * cycle in flight); provisional where the transient is, exact where the
    * memory is. Every gauge draws through here. */
   activity: Activity
-  /** Ask the machine to move its compute model — the operator's words,
-   * the machine's own bind: the trace records the act. */
-  pickModel: (name: string) => void
   send: (text: string, attachments?: readonly MediaRef[]) => Promise<boolean>
   /** An act on the one door: an `{event}` husk is the human speaking
    * through the presented control, a `{fault}` husk is the frame's
@@ -80,38 +74,6 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     return () => connection.dispose()
   }, [api, refresh])
 
-  // the model catalog root is one addressed block. The client reads that
-  // entry and inverts its manifest so a pinned leaf resolves to its name.
-  const [catalogTree, setCatalogTree] = useState<Readonly<{ names: readonly string[]; byLeaf: Readonly<{ [hash: string]: string }> }>>({
-    names: [],
-    byLeaf: {},
-  })
-  const modelsRoot = page?.state.bindings["models"]
-  useEffect(() => {
-    if (modelsRoot === undefined) return
-    let stale = false
-    void api
-      .memory(modelsRoot)
-      .then((entry) => {
-        if (stale) return
-        if (entry.kind !== "block") return
-        const root = entry.block
-        if (root.body.kind !== "data") return
-        for (const part of root.body.content) {
-          const manifest = part.kind === "json" ? (recordOf(recordOf(part.value)?.["tree"]) as { [name: string]: string } | undefined) : undefined
-          if (manifest === undefined) continue
-          setCatalogTree({
-            names: Object.keys(manifest).sort(),
-            byLeaf: Object.fromEntries(Object.entries(manifest).map(([name, leaf]) => [leaf, name])),
-          })
-          return
-        }
-      })
-      .catch(() => undefined) // the bar shows the default model; the next page retries
-    return () => {
-      stale = true
-    }
-  }, [api, modelsRoot])
   // the stream endpoint: server-sent events where the platform has them;
   // a native client without EventSource sees Memory's truth alone
   const [transient, setTransient] = useState<Transient>()
@@ -137,8 +99,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   }, [page, transient])
   const activity = useMemo(() => activityOf(page, transient), [page, transient])
   const descriptors = useMemo(() => new Map((page?.descriptors ?? []).map((block) => [block.id, block])), [page])
-  const pinned = page?.state.config.model
-  const currentModel = pinned !== undefined ? (catalogTree.byLeaf[pinned] ?? pinned.replace("sha256:", "").slice(0, 8)) : (page?.model ?? "…")
+  const currentModel = page?.model ?? "…"
 
   const diagnose = (error: unknown): void => {
     setDiagnostic(error instanceof FaultError ? error.message : String(error))
@@ -151,12 +112,8 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     descriptors,
     diagnostic,
     clearDiagnostic: () => setDiagnostic(undefined),
-    models: catalogTree.names,
     currentModel,
     activity,
-    pickModel: (name) => {
-      void api.send(`bind model models/${name}`).catch((error: unknown) => diagnose(error))
-    },
     send: async (text, attachments) => {
       try {
         await api.send(text, attachments)

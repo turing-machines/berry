@@ -3,7 +3,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
-import type { AttachmentEntry } from "./src/attachments.tsx"
+import type { AttachmentEntry } from "./src/entry.ts"
 import { AuxDock } from "./src/aux-dock.tsx"
 import { ChatPane } from "./src/chat-pane.tsx"
 import { MemoryScreen } from "./src/memory-screen.tsx"
@@ -12,14 +12,14 @@ import { useGlassNavigation } from "./src/navigation.ts"
 import { SettingsSheet } from "./src/settings-sheet.tsx"
 import { Splitter } from "./src/splitter-view.tsx"
 import { settleWidth } from "./src/splitter.ts"
-import { DARK, LIGHT } from "./src/palette.ts"
+import { tokensOf } from "./src/palette.ts"
 import { PROSE_CSS } from "./src/prose.ts"
 import { color, THEME_CSS } from "./src/theme.ts"
 import { draftStore } from "./src/composer.tsx"
-import { documentOf, useKeydown } from "./src/dom.ts"
+import { darkMedia, documentOf, useKeydown } from "./src/dom.ts"
 import { foldSurfaces, surfaceKey } from "./src/feed.ts"
 import { shellOf } from "./src/shell.ts"
-import { DEFAULT_UI_STATE, activateTab, closeTab, foldDock, loadUiState, openTab, rebindMachine, saveUiState, stepTab, unfoldDock, withActiveTab, type PaneJson, type UiState } from "./src/ui-state.ts"
+import { DEFAULT_UI_STATE, activateTab, closeTab, foldDock, openTab, rebindMachine, stepTab, unfoldDock, withActiveTab, type PaneJson, type UiState, uiStore } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
 /**
@@ -47,8 +47,11 @@ const SHELL_CHROME_CSS = [
 
 const DEFAULT_URL = "http://localhost:8787" // native clients edit this to the server's LAN address
 
+/** Reveal the dock: unfold what stands, else open the register file. */
+const reveal = (prior: UiState): UiState => (prior.tabs.length > 0 ? unfoldDock(prior) : openTab(prior, { kind: "state" }))
+
 export default function App() {
-  const [ui, setUi] = useState<UiState>(loadUiState)
+  const [ui, setUi] = useState<UiState>(() => uiStore.held())
   const [container, setContainer] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const navigation = useGlassNavigation()
@@ -70,7 +73,7 @@ export default function App() {
   const serverUrl = ui.server === "" ? DEFAULT_URL : ui.server
   const machine = useMachine(serverUrl)
 
-  useEffect(() => saveUiState(ui), [ui])
+  useEffect(() => uiStore.save(ui), [ui])
 
   // A pinned color scheme rides the root attribute; "system" removes it and the
   // media query decides (palette.ts states the resolution order).
@@ -88,10 +91,10 @@ export default function App() {
   useEffect(() => {
     const held = shellOf()
     if (held?.theme === undefined) return
-    const media = (globalThis as { matchMedia?: (query: string) => MediaQueryList }).matchMedia?.("(prefers-color-scheme: dark)")
+    const media = darkMedia()
     const report = (): void => {
       const scheme = ui.theme === "system" ? (media?.matches === true ? "dark" : "light") : ui.theme
-      const tokens = scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
+      const tokens = tokensOf(scheme)
       // mode rides beside the resolved colors: the shell pins Chromium's
       // themeSource to the CHOICE, so under "system" the OS stays the
       // authority and every browser guest's prefers-color-scheme follows
@@ -169,7 +172,7 @@ export default function App() {
       const key = event.key.toLowerCase()
       if (key === "j") {
         event.preventDefault()
-        setUi((prior) => (prior.aux.open && prior.tabs.length > 0 ? foldDock(prior) : prior.tabs.length > 0 ? unfoldDock(prior) : openTab(prior, { kind: "state" })))
+        setUi((prior) => (prior.aux.open && prior.tabs.length > 0 ? foldDock(prior) : reveal(prior)))
       }
       if (key === ",") {
         event.preventDefault()
@@ -203,7 +206,6 @@ export default function App() {
   // different content takes the slot
   const mediaDock = (entries: readonly AttachmentEntry[], index: number): void =>
     openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
-  const openMemory = (address?: string): void => navigation.openMemory(address)
   const openState = (): void => {
     if (navigation.route.kind === "memory") {
       openDock({ kind: "state" })
@@ -215,12 +217,12 @@ export default function App() {
   }
   const toggleDock = (): void => {
     if (navigation.route.kind === "memory") {
-      if (!auxOpen) setUi((prior) => (prior.tabs.length > 0 ? unfoldDock(prior) : openTab(prior, { kind: "state" })))
+      if (!auxOpen) setUi((prior) => (reveal(prior)))
       navigation.openChat()
       return
     }
     if (auxOpen) closeDock()
-    else setUi((prior) => (prior.tabs.length > 0 ? unfoldDock(prior) : openTab(prior, { kind: "state" })))
+    else setUi((prior) => (reveal(prior)))
   }
   // the dock's ✕ FOLDS the arrangement away — the content unmounts whole
   // (nothing hidden stays alive), the tabs remain and reopening shows
@@ -243,7 +245,7 @@ export default function App() {
         onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
         onFrame={openFrame}
         onMedia={mediaDock}
-        onOpenMemory={openMemory}
+        onOpenMemory={navigation.openMemory}
       />
     )
 
@@ -274,7 +276,7 @@ export default function App() {
                 accessibilityLabel="open memory"
                 accessibilityState={{ selected: navigation.route.kind === "memory" }}
                 style={[styles.route, navigation.route.kind === "memory" && styles.routeActive]}
-                onPress={() => openMemory()}
+                onPress={() => navigation.openMemory()}
               >
                 <Ionicons name="git-network-outline" size={16} color={navigation.route.kind === "memory" ? color.accent : color.inkSecondary} />
                 <Text style={[styles.routeText, navigation.route.kind === "memory" && styles.routeTextActive]}>Memory</Text>
@@ -314,7 +316,7 @@ export default function App() {
         />
       )}
       {navigation.route.kind === "memory" ? (
-        <MemoryScreen machine={machine} {...(navigation.route.address === undefined ? {} : { address: navigation.route.address })} onOpen={openMemory} />
+        <MemoryScreen machine={machine} {...(navigation.route.address === undefined ? {} : { address: navigation.route.address })} onOpen={navigation.openMemory} />
       ) : (
         <>
           <View style={styles.row} onLayout={(event) => setContainer(event.nativeEvent.layout.width)}>
@@ -322,7 +324,7 @@ export default function App() {
               {/* keyed by the line: a reset machine remounts the surface
                   whole — the composer re-reads the (cleared) draft, the
                   feed starts fresh */}
-              <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onFrame={openFrame} onOpenMemory={openMemory} />
+              <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onFrame={openFrame} onOpenMemory={navigation.openMemory} />
             </View>
             {!narrow && auxOpen && (
               <Splitter

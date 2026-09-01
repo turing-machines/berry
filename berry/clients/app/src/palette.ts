@@ -40,32 +40,19 @@ export const LIGHT = {
   border: "#e3e7ee",
   grip: "#c6ccd6",
 
-  ok: "#1d7a4f",
   okDot: "#2fa36b",
   danger: "#c94f3f",
-  dangerDeep: "#b3382e",
   warn: "#d9822b",
-  amber: "#b07d1e",
 
   noticeText: "#a13a2c",
   noticeBg: "#fbeae7",
   noticeEdge: "#eed4cf",
 
-  bundle: "#5b4fc7",
-  bundleFill: "#eceafc",
-  bundleBright: "#8f86e8",
-  bundleSoft: "#c9c3f5",
-
   onAccent: "#ffffff",
 
   overlayBackdrop: "rgba(12,14,18,0.94)",
-  overlayCard: "rgba(255,255,255,0.07)",
   overlayInk: "#ffffff",
-  overlayText: "#e2e5ea",
   overlayMuted: "#98a0ac",
-  overlaySection: "#7d8595",
-  overlayFaint: "#6b7280",
-  bundleGlow: "rgba(143,134,232,0.18)",
   scrim: "rgba(28,31,38,0.45)",
   /** The overlays' committed black lift (side overlay, call panel,
    * model menu) — the alpha rides IN the value, because consumers
@@ -86,7 +73,7 @@ export const LIGHT = {
 export type ColorTokens = { readonly [K in keyof typeof LIGHT]: string }
 
 /** What flips under the dark color scheme. Committed families (overlay*,
- * media*, scrim*, shadow, the bundle tints drawn on the dark viewer)
+ * media*, scrim*, shadow)
  * are deliberately absent — same look under either scheme. `onAccent`
  * is NOT committed: the dark accent is near-white, and white ink on
  * it would vanish. */
@@ -124,25 +111,22 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
   border: "#2d3542",
   grip: "#4b5563",
 
-  ok: "#43c17d",
   okDot: "#34b46e",
   danger: "#e2604e",
-  dangerDeep: "#f28b7d",
   warn: "#e09a49",
-  amber: "#d3a94e",
 
   noticeText: "#ffa294",
   noticeBg: "#39201b",
   noticeEdge: "#57302a",
-
-  bundle: "#9d94f0",
-  bundleFill: "#272348",
 
   shadowSoft: "rgba(0,0,0,0.34)",
 
   /** Ink on the near-white dark accent — dark, or the label vanishes. */
   onAccent: "#171b22",
 }
+
+/** The resolved tokens of one scheme: dark overrides ride on light. */
+export const tokensOf = (scheme: "light" | "dark"): ColorTokens => (scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT)
 
 const varName = (key: string): string => `--berry-${key}`
 

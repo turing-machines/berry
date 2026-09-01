@@ -3,8 +3,9 @@ import { useState } from "react"
 import { Pressable, StyleSheet, Text, View } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { BubbleSegment, WorkPiece } from "./feed.ts"
-import type { AttachmentEntry } from "./attachments.tsx"
-import { Gallery, entriesOf, sizeLabel } from "./attachments.tsx"
+import type { AttachmentEntry } from "./entry.ts"
+import { entriesOf, sizeLabel } from "./entry.ts"
+import { Gallery } from "./attachments.tsx"
 import { color, font } from "./theme.ts"
 
 /**

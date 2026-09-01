@@ -9,13 +9,10 @@ export type Fault = Readonly<{ code: string; hint?: string }>
  * address and the name it wore. */
 export type MediaRef = Readonly<{ block: string; name?: string }>
 
-/** A fault's one human line — the error message and the notification bar share it. */
-export const faultLine = (fault: Fault): string => (fault.hint === undefined ? fault.code : `${fault.code} — ${fault.hint}`)
-
 export class FaultError extends Error {
   readonly fault: Fault
   constructor(fault: Fault) {
-    super(faultLine(fault))
+    super(fault.hint === undefined ? fault.code : `${fault.code} — ${fault.hint}`)
     this.fault = fault
   }
 }
@@ -85,12 +82,8 @@ export class Api {
   }
 
   /** One page of the primary lineage, newest first — the memory spine. */
-  lineage(from?: string, count?: number): Promise<LineagePage> {
-    const params = new URLSearchParams()
-    if (from !== undefined) params.set("from", from)
-    if (count !== undefined) params.set("count", String(count))
-    const query = params.toString()
-    return this.#call(`/lineage${query === "" ? "" : `?${query}`}`) as Promise<LineagePage>
+  lineage(from: string, count: number): Promise<LineagePage> {
+    return this.#call(`/lineage?from=${encodeURIComponent(from)}&count=${count}`) as Promise<LineagePage>
   }
 
   /** The blob endpoint's write side: the browser streams the file's body —

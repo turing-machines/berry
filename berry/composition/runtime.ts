@@ -32,6 +32,11 @@ import { seedBundle } from "./seed.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
+/** The host a loopback client dials to reach a server bound at `bind`:
+ * a wildcard bind answers on loopback, a bare IPv6 literal needs brackets. */
+const doorHostOf = (bind: string): string =>
+  bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "[::1]" : bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind
+
 export type CompositionFeatures = Readonly<{
   /** The application really attaches BerryServer to this composition. */
   viewServer?: true
@@ -44,6 +49,11 @@ export class Composition {
   readonly events: ModelEvents
   readonly modelName: string
   readonly semanticIndex: Readonly<{ url: string; directory: string; port?: number; embedUrl?: string }> | undefined
+  /** Where the server listens (BERRY_BIND, BERRY_PORT) and the one URL a
+   * loopback client — the pane drive wire, the indexer — dials to reach it. */
+  readonly bind: string
+  readonly port: number
+  readonly door: string
   readonly world: World
   /** the peer door's admission (§12) — present when the roster file stands */
   readonly peers: PeerDoor | undefined
@@ -54,6 +64,9 @@ export class Composition {
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
     this.events = new ModelEvents()
     this.modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
+    this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
+    this.port = this.environment.integer("BERRY_PORT", 8787)
+    this.door = `http://${doorHostOf(this.bind)}:${this.port}`
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))
     const workspace = resolve(this.environment.get("BERRY_WORKSPACE") ?? join(directory, "workspace"))
@@ -62,6 +75,7 @@ export class Composition {
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
     const modelEntry = catalog.entry(this.modelName)
     const inputWindow = modelEntry.contextWindow - modelEntry.maxOutput
+    const modelLog = this.logger.channel("model")
     const assembler = new ModelAssembler({
       catalog,
       environment: this.environment.snapshot(),
@@ -74,7 +88,7 @@ export class Composition {
       attemptTimeoutMs: this.environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
       idleTimeoutMs: this.environment.integer("BERRY_MODEL_IDLE_MS", 60_000),
       retryDelayMs: this.environment.integer("BERRY_MODEL_RETRY_MS", 1_000),
-      log: this.logger.channel("model"),
+      log: modelLog,
     })
     const calm = this.environment.get("BERRY_EFFORT_CALM")
     if (calm !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(calm)) {
@@ -85,7 +99,7 @@ export class Composition {
       : new EffortGovernor({
         calm: assembler.model(this.modelName, { reasoningEffort: calm as ReasoningEffort }),
         sharp: assembler.model(this.modelName),
-        log: this.logger.channel("model"),
+        log: modelLog,
       })
     const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", 65_536)
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
@@ -96,9 +110,8 @@ export class Composition {
     const sessions = new ComputerSessions({
       memory,
       inlineBytes,
-      // The pane drive wire absolutizes against the machine's own
-      // loopback door — the same configured port the server binds.
-      door: `http://127.0.0.1:${this.environment.integer("BERRY_PORT", 8787)}`,
+      // The pane drive wire absolutizes against the machine's own door.
+      door: this.door,
       computer: new HostComputer({
         root: workspace,
         temporary: join(workspace, ".tmp"),
@@ -115,20 +128,22 @@ export class Composition {
         },
       }),
     })
+    const indexDirectory = join(directory, "indexes", "semantic")
+    const httpMs = this.environment.integer("BERRY_HTTP_MS", 30_000)
     const externalValue = this.environment.get("BERRY_RECALL_URL")
     const portValue = this.environment.get("BERRY_RECALL_PORT")
     const externalIndex = externalValue === undefined || externalValue === "" ? undefined : externalValue
     const indexPort = portValue === undefined || portValue === "" || portValue === "off" ? undefined : portValue
     if (externalIndex !== undefined && indexPort !== undefined) throw new Error("set either BERRY_RECALL_URL or BERRY_RECALL_PORT, not both")
     if (externalIndex !== undefined) {
-      this.semanticIndex = { url: externalIndex, directory: join(directory, "indexes", "semantic") }
+      this.semanticIndex = { url: externalIndex, directory: indexDirectory }
     } else if (indexPort !== undefined) {
       const port = this.environment.integer("BERRY_RECALL_PORT", 7787)
       if (port > 65_535) throw new Error("BERRY_RECALL_PORT must be at most 65535")
       const embedUrl = this.environment.get("BERRY_EMBED_URL")
       this.semanticIndex = {
         url: `http://127.0.0.1:${port}`,
-        directory: join(directory, "indexes", "semantic"),
+        directory: indexDirectory,
         port,
         ...(embedUrl === undefined || embedUrl === "" ? {} : { embedUrl }),
       }
@@ -137,7 +152,7 @@ export class Composition {
       new Clock(new HostClock()),
       new WebFetch({
         memory,
-        timeoutMs: this.environment.integer("BERRY_HTTP_MS", 30_000),
+        timeoutMs: httpMs,
         inlineBytes,
         maxBytes: this.environment.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
         files: workspaceFiles,
@@ -155,7 +170,7 @@ export class Composition {
     const identity = federated ? peerIdentity(directory) : undefined
     const roster = federated ? rosterOf(directory) : undefined
     if (identity !== undefined && roster !== undefined) {
-      tools.push(new Deliver({ identity, roster, memory, timeoutMs: this.environment.integer("BERRY_HTTP_MS", 30_000) }))
+      tools.push(new Deliver({ identity, roster, memory, timeoutMs: httpMs }))
       tools.push(new Peers({ identity, roster }))
     }
     // THE CAPABILITIES DECLARATION: composition derives what this assembly
@@ -187,6 +202,8 @@ export class Composition {
         },
       } : {}),
     }
+    const fold = this.environment.integer("BERRY_COMPACT_CHARS", 131_072)
+    const mediaFold = this.environment.integer("BERRY_MEDIA_CHARS", 20_971_520)
     const machine = new Machine({
       machineId: epochs.identity,
       memory,
@@ -211,8 +228,8 @@ export class Composition {
         contextWindow: inputWindow,
         outputWindow: modelEntry.maxOutput,
         zipper: Math.min(inputWindow, modelEntry.maxOutput),
-        ...(this.environment.integer("BERRY_COMPACT_CHARS", 131_072) > 0 ? { fold: this.environment.integer("BERRY_COMPACT_CHARS", 131_072) } : {}),
-        ...(this.environment.integer("BERRY_MEDIA_CHARS", 20_971_520) > 0 ? { mediaFold: this.environment.integer("BERRY_MEDIA_CHARS", 20_971_520) } : {}),
+        ...(fold > 0 ? { fold } : {}),
+        ...(mediaFold > 0 ? { mediaFold } : {}),
       },
     })
     // The bundle rides EVERY power-on, not birth alone: a standing
@@ -222,7 +239,7 @@ export class Composition {
     const bundlePath = this.environment.get("BERRY_BUNDLE")
     const bundle = bundlePath === undefined || bundlePath === ""
       ? seedBundle(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf }))
-      : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
+      : Bundle.decode(readFileSync(resolve(bundlePath)))
     machine.start(bundle, argument)
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_BUDGET", 256),

@@ -1,8 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useState } from "react"
+import { useState } from "react"
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native"
 
-import { useKeydown } from "./dom.ts"
 import { color, font } from "./theme.ts"
 import type { UiState } from "./ui-state.ts"
 
@@ -39,15 +38,6 @@ export const SettingsSheet = ({
   onClose: () => void
 }) => {
   const [urlDraft, setUrlDraft] = useState(serverUrl)
-  useKeydown(
-    useCallback(
-      (event: KeyboardEvent) => {
-        if (event.key === "Escape") onClose()
-      },
-      [onClose],
-    ),
-  )
-
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <Pressable accessibilityLabel="dismiss settings" style={styles.backdrop} onPress={onClose}>

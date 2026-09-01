@@ -8,7 +8,7 @@ import { activityLabel, activityOf, transientOf } from "../clients/app/src/activ
 import { closeTab, DEFAULT_UI_STATE, foldDock, openTab, readUiState, stepTab, unfoldDock, writeUiState } from "../clients/app/src/ui-state.ts"
 import { piecesOf, spell } from "../clients/app/src/address.ts"
 import { MemorySelection } from "../clients/app/src/memory-entry.ts"
-import { GlassRoute } from "../clients/app/src/route.ts"
+import { GlassRoute, isCanonicalAddress } from "../clients/app/src/route.ts"
 import { entriesOf } from "../clients/app/src/entry.ts"
 import { presentedBindings, resultBindings } from "../clients/app/src/bindings.ts"
 
@@ -817,8 +817,8 @@ test("/memory is a first-class route and stale record-pane state has no represen
   const memory = GlassRoute.memory(address)
   assert.equal(memory.href, `/memory?address=${encodeURIComponent(address)}`)
   assert.deepEqual(GlassRoute.parse("/memory", `?address=${encodeURIComponent(address)}`), memory)
-  assert.equal(memory.canonicalAddress, address)
-  assert.equal(GlassRoute.parse("/memory", "?address=short").canonicalAddress, undefined)
+  assert.equal(isCanonicalAddress(memory.address ?? ""), true)
+  assert.equal(isCanonicalAddress(GlassRoute.parse("/memory", "?address=short").address ?? ""), false)
   assert.equal(GlassRoute.parse("/").kind, "chat")
   assert.deepEqual(readUiState(JSON.stringify({ v: 1, pane: { kind: "record", address } })).tabs, [])
 })

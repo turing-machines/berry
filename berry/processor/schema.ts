@@ -18,6 +18,10 @@ const kindOf = (value: Json): "null" | "boolean" | "number" | "string" | "array"
 const record = (value: Json): Readonly<Record<string, Json>> | undefined =>
   CanonicalCodec.isRecord(value) ? value : undefined
 
+/** An object schema's property table; absent or malformed reads as empty. */
+const propertiesOf = (schema: Readonly<Record<string, Json>> | undefined): Readonly<Record<string, Json>> =>
+  record(schema?.["properties"] ?? {}) ?? {}
+
 const valid = (schema: Json, value: Json): boolean => {
   try {
     assertValue(schema, value)
@@ -67,7 +71,7 @@ const assertValue = (schema: Json, value: Json, path = "$args"): void => {
   }
 
   if (CanonicalCodec.isRecord(value)) {
-    const properties = record(held["properties"] ?? {}) ?? {}
+    const properties = propertiesOf(held)
     const required = held["required"]
     if (Array.isArray(required)) for (const key of required) {
       if (typeof key === "string" && !Object.hasOwn(value, key)) throw new Error(`${path}.${key} is required`)
@@ -151,7 +155,7 @@ const asType = (type: string, value: Json, schema: Readonly<Record<string, Json>
     case "object": {
       let source: Readonly<Record<string, Json>> | undefined = record(value)
       if (source === undefined && typeof value === "string") source = record(parsed(value) ?? null)
-      const properties = record(schema["properties"] ?? {}) ?? {}
+      const properties = propertiesOf(schema)
       if (source === undefined && Object.keys(properties).length === 1) source = { [Object.keys(properties)[0] as string]: value }
       if (source === undefined) return value
       return Object.fromEntries(Object.entries(source).map(([key, item]) => [key, properties[key] === undefined ? item : normalizeValue(properties[key] as Json, item)]))
@@ -194,7 +198,7 @@ const normalizeValue = (schema: Json, value: Json): Json => {
   }
 
   if (CanonicalCodec.isRecord(value)) {
-    const properties = record(held["properties"] ?? {}) ?? {}
+    const properties = propertiesOf(held)
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, properties[key] === undefined ? item : normalizeValue(properties[key] as Json, item)]))
   }
   if (Array.isArray(value) && held["items"] !== undefined) return value.map((item) => normalizeValue(held["items"] as Json, item))
@@ -219,7 +223,7 @@ export const argumentCandidates = (definition: ToolDefinition, args: Json): read
   const out: Json[] = [normalized]
   const schema = record(definition.parameters)
   const source = record(normalized)
-  const properties = record(schema?.["properties"] ?? {}) ?? {}
+  const properties = propertiesOf(schema)
   if (source === undefined) return out
 
   const keys = Object.keys(properties)
@@ -244,7 +248,7 @@ export const argumentCandidates = (definition: ToolDefinition, args: Json): read
 export const assertArgumentKeys = (definition: ToolDefinition, args: Json): void => {
   if (!CanonicalCodec.isRecord(args)) throw new Error(`${definition.name} arguments must be an object`)
   const schema = record(definition.parameters)
-  const properties = record(schema?.["properties"] ?? {}) ?? {}
+  const properties = propertiesOf(schema)
   if (schema?.["additionalProperties"] === false) {
     const foreign = Object.keys(args).find((key) => properties[key] === undefined)
     if (foreign !== undefined) throw new Error(`${definition.name} does not take "${foreign}" — its arguments are exactly ${Object.keys(properties).join(", ")}`)

@@ -49,16 +49,15 @@ export class GraphFeed {
 
   /** Notifications only wake a fresh snapshot. Reconnect does the same, so
    * no missed event can become missed graph state. */
-  listen(wake: () => void, fault: (error: unknown) => void = () => undefined): Readonly<{ close(): void }> {
+  listen(wake: () => void, fault: (error: unknown) => void): Readonly<{ close(): void }> {
     let stopped = false
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let silence: ReturnType<typeof setTimeout> | undefined
-    const unref = (timer: ReturnType<typeof setTimeout>): void => (timer as unknown as { unref?: () => void }).unref?.()
     const arm = (): void => {
       if (silence !== undefined) clearTimeout(silence)
       silence = setTimeout(() => socket?.close(), HEARTBEAT_TIMEOUT_MS)
-      unref(silence)
+      silence.unref()
     }
     const connect = (): void => {
       if (stopped) return
@@ -83,7 +82,7 @@ export class GraphFeed {
         if (stopped || socket !== held) return
         socket = undefined
         retry = setTimeout(connect, 1_000)
-        unref(retry)
+        retry.unref()
       })
     }
     connect()

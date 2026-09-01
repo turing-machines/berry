@@ -1,3 +1,4 @@
+import { CanonicalCodec } from "../memory/codec.ts"
 const MAX_FAULT_BYTES = 2_048
 const MAX_DIAGNOSTIC_LENGTH = 300
 
@@ -45,7 +46,7 @@ export const httpDiagnostic = async (response: Response, fields: readonly string
   } catch {
     return undefined
   }
-  if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) return undefined
+  if (!CanonicalCodec.isRecord(decoded)) return undefined
   const record = decoded as Readonly<Record<string, unknown>>
   for (const field of fields) {
     const value = record[field]

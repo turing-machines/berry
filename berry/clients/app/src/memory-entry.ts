@@ -1,8 +1,8 @@
 import type { WireBlock, WireContent, WireMemoryEntry } from "../../../server/wire.ts"
 import { isCanonicalAddress } from "./route.ts"
 
-export type AddressResolution = Readonly<{ address?: string; fault?: "address_invalid" | "address_unknown" | "address_ambiguous" }>
-export type MemoryEdge = Readonly<{ role: string; address: string }>
+type AddressResolution = Readonly<{ address?: string; fault?: "address_invalid" | "address_unknown" | "address_ambiguous" }>
+type MemoryEdge = Readonly<{ role: string; address: string }>
 
 /** The verified client view of exactly one immutable memory entry. */
 export class MemorySelection {
@@ -55,8 +55,6 @@ export class MemorySelection {
     }
     switch (block.body.kind) {
       case "input":
-        content(block.body.content)
-        break
       case "data":
         content(block.body.content)
         break

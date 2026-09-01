@@ -19,6 +19,20 @@ export type Content = readonly Part[]
 export const valueContent = (...blocks: readonly Address[]): Content =>
   [{ kind: "json", value: { ok: true } }, ...blocks.map((block): Part => ({ kind: "block", block }))]
 
+/** THE FAULT RESULT: the one envelope a refused, absent, or failed call
+ * lands as — the receipt says no and names the law and the mending act. */
+export const faultContent = (code: string, message: string): Content =>
+  [{ kind: "json", value: { ok: false, error: { code, message } } }]
+
+/** A content's JSON notation: block parts by address value, the rest as
+ * they stand — the one spelling every serializer and projection reads. */
+export const contentJson = (content: Content): Json =>
+  content.map((part) => part.kind === "block" ? { kind: "block", block: part.block.value } : part as unknown as Json)
+
+/** The trace partition of the record: the machine's own thinking — what a
+ * peer never carries and a lineage projection alone shows. */
+export const isTrace = (body: Body): boolean => body.kind === "input" || body.kind === "output" || body.kind === "result"
+
 export type Call = Readonly<{ tool: string; args: Json }>
 export type Completion = Readonly<{
   stop: "halt" | "trap" | "watchdog" | "policy"
@@ -197,21 +211,20 @@ export class BlockCodec {
   }
 
   #bodyToJson(body: Body): Json {
-    const content = (held: Content): Json => held.map((part) => part.kind === "block" ? { kind: "block", block: part.block.value } : part as unknown as Json)
     switch (body.kind) {
-      case "input": return { kind: "input", content: content(body.content) }
-      case "data": return { kind: "data", content: content(body.content) }
+      case "input": return { kind: "input", content: contentJson(body.content) }
+      case "data": return { kind: "data", content: contentJson(body.content) }
       case "output": return {
         kind: "output",
         completion: {
           stop: body.completion.stop,
-          content: content(body.completion.content),
+          content: contentJson(body.completion.content),
           ...(body.completion.call === undefined ? {} : { call: body.completion.call as unknown as Json }),
           ...(body.completion.calls === undefined ? {} : { calls: body.completion.calls as unknown as Json }),
           ...(body.completion.reasoning === undefined ? {} : { reasoning: body.completion.reasoning }),
         },
       }
-      case "result": return { kind: "result", content: content(body.content), ...(body.call === undefined ? {} : { call: body.call.value }), ...(body.at === undefined ? {} : { at: body.at }) }
+      case "result": return { kind: "result", content: contentJson(body.content), ...(body.call === undefined ? {} : { call: body.call.value }), ...(body.at === undefined ? {} : { at: body.at }) }
       case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
     }
   }

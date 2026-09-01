@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useMemo } from "react"
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import { entriesOf, MediaSurface, metaLabel, Pager } from "./attachments.tsx"
-import type { AttachmentEntry } from "./attachments.tsx"
+import { MediaSurface, metaLabel, Pager } from "./attachments.tsx"
+import type { AttachmentEntry } from "./entry.ts"
+import { entriesOf } from "./entry.ts"
 import { ChatPane } from "./chat-pane.tsx"
 import { foldSurfaces, viewEventsOf } from "./feed.ts"
 import { PageFrame } from "./page-frame.tsx"
@@ -60,15 +61,15 @@ export const AuxDock = ({
   onIndex: (index: number) => void
   /** the feed's context lens, handed through to the state panel's rows */
   view?: string
-  onView?: (key: string, label: string) => void
+  onView: (key: string, label: string) => void
   /** open a context's sight — handed through to the state panel's rows */
-  onSight?: (process: string | undefined, label: string) => void
+  onSight: (process: string | undefined, label: string) => void
   /** open a frame's pane — the stack's rows and a thread's call cards */
-  onFrame?: (key: string, label: string) => void
+  onFrame: (key: string, label: string) => void
   /** media out of a thread: different content takes the slot */
-  onMedia?: (entries: readonly AttachmentEntry[], index: number) => void
+  onMedia: (entries: readonly AttachmentEntry[], index: number) => void
   /** Open an address target on the routed memory screen. */
-  onOpenMemory?: (address: string) => void
+  onOpenMemory: (address: string) => void
 }) => {
   const entries = useMemo(
     () => (content.kind === "media" ? entriesOf(content.refs, machine.descriptors, { payload: machine.api.payloadUrl, bundle: machine.api.bundleUrl }) : []),
@@ -89,6 +90,8 @@ export const AuxDock = ({
       : entriesOf([{ block: surface.face, name: content.kind === "surface" ? content.name : "" }], machine.descriptors, { payload: machine.api.payloadUrl, bundle: machine.api.bundleUrl })[0]),
     [surface, content, machine.descriptors, machine.api.payloadUrl, machine.api.bundleUrl],
   )
+  // a presented page: an HTML face executes in the frame; a tree carrying index.html enters at it
+  const pagePath = face === undefined ? undefined : face.mediaType?.toLowerCase().startsWith("text/html") === true ? "" : face.kind === "tree" && face.children?.some((child) => child.name === "index.html") === true ? "index.html" : undefined
   // THE VIEW PANE holds the process identity only: the URL re-resolves
   // from the live registry's page row on every render, so a dead
   // process's historical address never returns.
@@ -171,17 +174,9 @@ export const AuxDock = ({
           // A PRESENTED page executes here — the model's deliberate naming,
           // never the feed's reading; every other face keeps its ordinary
           // reader, and history still does not execute.
-          face.mediaType?.toLowerCase().startsWith("text/html") === true ? (
+          pagePath !== undefined ? (
             <PageFrame
-              uri={machine.api.viewUrl(surface.face)}
-              title={content.name}
-              view={{ source: surface.output, slot: surface.slot }}
-              events={machine.page === undefined ? [] : viewEventsOf(machine.page, { source: surface.output, slot: surface.slot })}
-              onReport={(report) => machine.act({ source: surface.output, slot: surface.slot }, report)}
-            />
-          ) : face.kind === "tree" && face.children?.some((child) => child.name === "index.html") === true ? (
-            <PageFrame
-              uri={machine.api.viewUrl(surface.face, "index.html")}
+              uri={pagePath === "" ? machine.api.viewUrl(surface.face) : machine.api.viewUrl(surface.face, pagePath)}
               title={content.name}
               view={{ source: surface.output, slot: surface.slot }}
               events={machine.page === undefined ? [] : viewEventsOf(machine.page, { source: surface.output, slot: surface.slot })}
@@ -209,12 +204,12 @@ export const AuxDock = ({
         <ChatPane
           machine={machine}
           frame={content.key}
-          onFrame={onFrame ?? (() => undefined)}
-          onDock={onMedia ?? (() => undefined)}
-          onOpenMemory={onOpenMemory ?? (() => undefined)}
+          onFrame={onFrame}
+          onDock={onMedia}
+          onOpenMemory={onOpenMemory}
         />
       ) : entry === undefined ? (
-        <StatePanel machine={machine} {...(view === undefined ? {} : { view })} {...(onView === undefined ? {} : { onView })} {...(onSight === undefined ? {} : { onSight })} {...(onOpenMemory === undefined ? {} : { onOpenMemory })} />
+        <StatePanel machine={machine} {...(view === undefined ? {} : { view })} onView={onView} onSight={onSight} onOpenMemory={onOpenMemory} />
       ) : (
         <View style={styles.body} pointerEvents="box-none">
           <MediaSurface entry={entry} tone="panel" api={machine.api} />

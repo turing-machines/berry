@@ -46,7 +46,6 @@ export const highlightCode = (source: string, name: string): string => {
 }
 
 const color = varTokens()
-const MONO = MONO_STACK
 
 /** The prose typography and the highlight palette (github theme values
  * from highlight.js, stated once) — scoped under .doc so the page
@@ -61,9 +60,9 @@ const DOC_CSS = `
 .doc p, .doc ul, .doc ol { margin: 0.5em 0; }
 .doc ul, .doc ol { padding-left: 1.5em; }
 .doc a { color: ${color.accent}; text-decoration: underline; text-underline-offset: 2px; }
-.doc a.addr { font-family: ${MONO}; font-size: 0.9em; text-decoration: none; }
+.doc a.addr { font-family: ${MONO_STACK}; font-size: 0.9em; text-decoration: none; }
 .doc blockquote { margin: 0.6em 0; padding: 0.1em 1em; border-left: 3px solid ${color.border}; color: ${color.inkSecondary}; }
-.doc code { font-family: ${MONO}; font-size: 0.9em; background: ${color.codeFill}; border-radius: 4px; padding: 0.1em 0.35em; }
+.doc code { font-family: ${MONO_STACK}; font-size: 0.9em; background: ${color.codeFill}; border-radius: 4px; padding: 0.1em 0.35em; }
 .doc pre { background: ${color.codeFill}; border-radius: 10px; padding: 12px; overflow-x: auto; }
 .doc pre code { background: none; padding: 0; font-size: 12.5px; line-height: 1.55; }
 .doc table { border-collapse: collapse; margin: 0.6em 0; display: block; overflow-x: auto; max-width: 100%; }
@@ -72,9 +71,9 @@ const DOC_CSS = `
 .doc hr { border: none; border-top: 1px solid ${color.border}; margin: 1em 0; }
 .doc.chat > :first-child { margin-top: 0; }
 .doc.chat > :last-child { margin-bottom: 0; }
-.code { font-family: ${MONO}; font-size: 12.5px; line-height: 1.55; color: ${color.ink}; white-space: pre; }
+.code { font-family: ${MONO_STACK}; font-size: 12.5px; line-height: 1.55; color: ${color.ink}; white-space: pre; }
 .codewrap { display: flex; align-items: flex-start; }
-.gutter { font-family: ${MONO}; font-size: 12.5px; line-height: 1.55; color: ${color.inkFaint}; text-align: right; white-space: pre; user-select: none; padding-right: 10px; margin-right: 12px; border-right: 1px solid ${color.border}; flex-shrink: 0; }
+.gutter { font-family: ${MONO_STACK}; font-size: 12.5px; line-height: 1.55; color: ${color.inkFaint}; text-align: right; white-space: pre; user-select: none; padding-right: 10px; margin-right: 12px; border-right: 1px solid ${color.border}; flex-shrink: 0; }
 .codepane { flex: 1; overflow-x: auto; min-width: 0; }
 .hljs-comment,.hljs-quote{color:#6a737d}
 .hljs-keyword,.hljs-selector-tag{color:#d73a49}

@@ -13,6 +13,8 @@ import { isCanonicalAddress } from "./route.ts"
 import { Splitter } from "./splitter-view.tsx"
 import { settleWidth } from "./splitter.ts"
 import type { MachineHandle } from "./use-machine.ts"
+import { treeChildren } from "./entry.ts"
+import { recordOf } from "./record.ts"
 import { color, font } from "./theme.ts"
 
 /**
@@ -48,10 +50,6 @@ const readArrangement = (text: string | null): number => {
 }
 const arrangement = new CoalescedStore<number>("berry:memory-arrangement", readArrangement, (width) => JSON.stringify({ width }))
 
-const bodyCaption = (block: WireBlock): string => block.body.kind === "output"
-  ? `${block.body.kind} · ${block.body.completion.stop} · ${block.provenance}`
-  : `${block.body.kind} · ${block.provenance}`
-
 const PartView = ({ part, targets, onOpen }: { part: Exclude<WirePart, { kind: "block" }>; targets: readonly string[]; onOpen: (address: string) => void }) => {
   const text = part.kind === "text" ? part.text : JSON.stringify(part.value, null, 2)
   return <Text style={part.kind === "text" ? styles.words : styles.json} selectable><Pieces pieces={piecesOf(text, targets)} onOpen={onOpen} /></Text>
@@ -74,18 +72,12 @@ const glyphOf = (row: LineageRow): Readonly<{ icon: keyof typeof Ionicons.glyphM
  * entries, never as raw JSON — labels paired with the block parts that
  * follow the manifest in content order. */
 const structureOf = (block: WireBlock): Readonly<{ kind: "tree" | "sequence"; entries: readonly Readonly<{ label: string; address: string }>[] }> | undefined => {
+  const children = treeChildren(block)
+  if (children !== undefined) return { kind: "tree", entries: children.map((child) => ({ label: child.name, address: child.block })) }
   if (block.body.kind !== "data") return undefined
   const [manifest, ...rest] = block.body.content
-  if (manifest?.kind !== "json" || typeof manifest.value !== "object" || manifest.value === null || Array.isArray(manifest.value)) return undefined
-  const held = manifest.value as Readonly<{ tree?: unknown; sequence?: unknown }>
-  const targets = rest.flatMap((part) => (part.kind === "block" ? [part.block] : []))
-  if (Array.isArray(held.tree) && held.tree.every((label) => typeof label === "string")) {
-    return { kind: "tree", entries: held.tree.map((label, at) => ({ label, address: targets[at] ?? "" })).filter((entry) => entry.address !== "") }
-  }
-  if (held.sequence === true) {
-    return { kind: "sequence", entries: targets.map((address, at) => ({ label: String(at), address })) }
-  }
-  return undefined
+  if (manifest?.kind !== "json" || recordOf(manifest.value)?.["sequence"] !== true) return undefined
+  return { kind: "sequence", entries: rest.flatMap((part) => (part.kind === "block" ? [part.block] : [])).map((address, at) => ({ label: String(at), address })) }
 }
 
 export const MemoryScreen = ({ machine, address, onOpen }: { machine: MachineHandle; address?: string; onOpen: (address: string) => void }) => {
@@ -245,7 +237,7 @@ export const MemoryScreen = ({ machine, address, onOpen }: { machine: MachineHan
       <Text style={styles.words}>{selection.entry.size} bytes · immutable byte value</Text>
       <Text style={styles.muted}>Payload bytes are read through the descriptor Block that names this Blob.</Text>
     </> : block === undefined ? null : <>
-      <Text style={styles.caption}>{bodyCaption(block)} · {selection.entry.size} bytes</Text>
+      <Text style={styles.caption}>{block.body.kind}{block.body.kind === "output" ? ` · ${block.body.completion.stop}` : ""} · {block.provenance} · {selection.entry.size} bytes</Text>
       <Text style={styles.address} selectable>{block.id}</Text>
 
       {block.parents.length > 0 && <>

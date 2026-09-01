@@ -258,7 +258,7 @@ system projection. It is never an `input` Block or a message. Operator inputs
 remain ordinary messages and have no part in argument derivation.
 
 An MMI system or message carries its owning `Address` as an envelope field,
-never inside its content. `ChatWire` alone renders that field as the leading
+never inside its content. `chat-wire.ts` alone renders that field as the leading
 `[#local]` column required by a text model. A model completion contains words
 only; the machine assigns the output block and therefore owns its column.
 A completion may additionally hold the provider's verbatim `reasoning`
@@ -762,7 +762,7 @@ Context → Completion
 ```
 
 Provider protocols, keys, endpoints, streaming folds, modalities, and
-sampling policy live outside the processor. `ChatWire` is the one mapping
+sampling policy live outside the processor. `chat-wire.ts` is the one mapping
 between a compiled context and provider chat notation. Stream events are
 withdrawable observations; the committed output remains the truth.
 

@@ -1,6 +1,6 @@
 import { Address } from "../memory/address.ts"
 import { Blob } from "../memory/blob.ts"
-import { Block, type Content, type Provenance } from "../memory/block.ts"
+import { Block, isTrace, type Content, type Provenance } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
@@ -123,7 +123,6 @@ export class World {
   rotate(namespace: Address): Address {
     if (this.#busy || this.#direct > 0 || this.#staged.length > 0) throw new Error("epoch rotation requires a quiet World door")
     if (this.#sessions?.quiet() === false) throw new Error("epoch rotation requires no live Computer sessions")
-    if (!this.#machine.quiescent) throw new Error("epoch rotation requires a quiescent machine")
     return this.#machine.rotate(namespace).head
   }
 
@@ -131,12 +130,11 @@ export class World {
     return this.#machine.context()
   }
 
-  read(value: string | Address): Block | undefined {
-    return this.memory.get(typeof value === "string" ? Address.parse(value) : value)
+  read(address: Address): Block | undefined {
+    return this.memory.get(address)
   }
 
-  inspect(value: string | Address): WorldMemoryEntry | undefined {
-    const address = typeof value === "string" ? Address.parse(value) : value
+  inspect(address: Address): WorldMemoryEntry | undefined {
     const entry = this.memory.inspect(address)
     if (entry === undefined) return undefined
     if (entry instanceof Blob) return { kind: "blob", blob: entry }
@@ -346,7 +344,7 @@ export class World {
   lineage(roots: readonly Address[] = [this.registers.head]): readonly Block[] {
     return new Graph(this.memory).closure(roots).entries
       .filter((entry): entry is Block => entry instanceof Block)
-      .filter((block) => block.body.kind === "input" || block.body.kind === "output" || block.body.kind === "result")
+      .filter((block) => isTrace(block.body))
   }
 
   payload(descriptor: Address): Payload {

@@ -2,8 +2,8 @@ import { createElement, useCallback, useEffect, useRef } from "react"
 import { Platform, StyleSheet, Text, View } from "react-native"
 import type { HostAppearance } from "../../../server/wire.ts"
 import { SANDBOX_GRANTS } from "../../../server/wire.ts"
-import { documentOf } from "./dom.ts"
-import { DARK, LIGHT } from "./palette.ts"
+import { darkMedia, documentOf } from "./dom.ts"
+import { tokensOf } from "./palette.ts"
 import type { PageReport } from "./page-report.ts"
 import { faultGate, reportOf } from "./page-report.ts"
 import { color } from "./theme.ts"
@@ -25,7 +25,7 @@ import { color } from "./theme.ts"
  * follow the glass's look references them; a page with its own art
  * direction leaves them out. */
 const hostTokens = (scheme: "light" | "dark"): Readonly<{ [name: string]: string }> => {
-  const tokens = scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
+  const tokens = tokensOf(scheme)
   return {
     background: tokens.ground,
     surface: tokens.surface,
@@ -45,8 +45,7 @@ const schemeOf = (): "light" | "dark" => {
   const doc = documentOf()
   const pinned = doc?.documentElement.getAttribute("data-theme")
   if (pinned === "light" || pinned === "dark") return pinned
-  const media = (globalThis as { matchMedia?: (query: string) => MediaQueryList }).matchMedia?.("(prefers-color-scheme: dark)")
-  return media?.matches === true ? "dark" : "light"
+  return darkMedia()?.matches === true ? "dark" : "light"
 }
 
 export const PageFrame = ({
@@ -59,10 +58,10 @@ export const PageFrame = ({
   uri: string
   title: string
   /** the presenting declaration's act identity — the page's own name on the act road */
-  view?: Readonly<{ source: string; slot: number }>
+  view: Readonly<{ source: string; slot: number }>
   /** the fold of the view's landed events, handed in on every appearance post */
-  events?: readonly unknown[]
-  onReport?: (report: PageReport) => void
+  events: readonly unknown[]
+  onReport: (report: PageReport) => void
 }) => {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const gate = useRef(faultGate())
@@ -77,8 +76,8 @@ export const PageFrame = ({
       host: {
         theme: scheme,
         tokens: hostTokens(scheme),
-        ...(view === undefined ? {} : { view }),
-        ...(events === undefined ? {} : { events: events as HostAppearance["host"]["events"] }),
+        view,
+        events: events as HostAppearance["host"]["events"],
       },
     }
     target.postMessage(message, "*")
@@ -99,7 +98,7 @@ export const PageFrame = ({
       if (frame.current === null || event.source !== frame.current.contentWindow) return
       const held = reportOf(event.data)
       if ("fault" in held && !gate.current(held.fault)) return
-      report.current?.(held)
+      report.current(held)
     }
     win.addEventListener("message", onMessage)
     return () => win.removeEventListener("message", onMessage)
@@ -113,7 +112,7 @@ export const PageFrame = ({
     if (doc === undefined) return
     const observer = new MutationObserver(post)
     observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] })
-    const media = (globalThis as { matchMedia?: (query: string) => MediaQueryList }).matchMedia?.("(prefers-color-scheme: dark)")
+    const media = darkMedia()
     media?.addEventListener("change", post)
     return () => {
       observer.disconnect()

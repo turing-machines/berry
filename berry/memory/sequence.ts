@@ -58,22 +58,10 @@ export class Sequence {
     }
   }
 
-  get length(): number {
-    return this.values.length
-  }
-
-  get(at: number): Address | undefined {
-    return Number.isSafeInteger(at) && at >= 0 ? this.values[at] : undefined
-  }
-
-  draft(provenance: Provenance = "world"): BlockDraft {
-    return BlockDraft.data([
+  write(memory: Memory, provenance: Provenance = "world"): Address {
+    return memory.append(BlockDraft.data([
       { kind: "json", value: { sequence: true } },
       ...this.values.map((block) => ({ kind: "block" as const, block })),
-    ], provenance)
-  }
-
-  write(memory: Memory, provenance: Provenance = "world"): Address {
-    return memory.append(this.draft(provenance))
+    ], provenance))
   }
 }

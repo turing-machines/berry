@@ -13,52 +13,41 @@ import { mediaTypeOf } from "./world/files.ts"
 import { Tools } from "./world/tool.ts"
 import { seedBundle } from "./composition/seed.ts"
 
-class LiveRun {
-  readonly #model: string
-  readonly #prompt: string
-  readonly #environment: Environment
+const textOf = (content: Content): string =>
+  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block.value : JSON.stringify(part.value)).join(" ")
 
-  constructor(args: readonly string[], values: Readonly<Record<string, string | undefined>>) {
-    this.#model = args[0] ?? ""
-    this.#prompt = args.slice(1).join(" ")
-    this.#environment = new Environment(values)
-    this.#environment.load(join(import.meta.dirname, "..", ".env"))
-    if (this.#model === "" || this.#prompt === "") throw new Error('usage: node live.ts <catalog-model> "<prompt>"')
-  }
-
-  async run(): Promise<void> {
-    const memory = volatileMemory()
-    const catalog = ModelCatalog.fromFile(join(import.meta.dirname, "catalog", "models.yaml"))
-    const entry = catalog.entry(this.#model)
-    const inputWindow = entry.contextWindow - entry.maxOutput
-    const model = new ModelAssembler({
-      catalog,
-      environment: this.#environment.snapshot(),
-      memory,
-      maxAttempts: this.#environment.integer("BERRY_MODEL_ATTEMPTS", 3),
-      attemptTimeoutMs: this.#environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
-      idleTimeoutMs: this.#environment.integer("BERRY_MODEL_IDLE_MS", 60_000),
-      retryDelayMs: this.#environment.integer("BERRY_MODEL_RETRY_MS", 1_000),
-    }).model(this.#model)
-    const machine = new Machine({
-      machineId: randomUUID(),
-      memory,
-      model,
-      tools: new Tools([]),
-      head: new VolatileHead(),
-      limits: { contextWindow: inputWindow, outputWindow: entry.maxOutput, zipper: Math.min(inputWindow, entry.maxOutput) },
-    })
-    const bundle = seedBundle(new FileSystem({ root: join(import.meta.dirname, "seed"), mediaType: mediaTypeOf }))
-    machine.start(bundle)
-    const world = new World(machine, {})
-    world.input([{ kind: "text", text: this.#prompt }])
-    await world.run()
-    for (const block of world.lineage()) console.log(`${block.address.value} ${block.body.kind} ${this.#text(block.content)}`)
-  }
-
-  #text(content: Content): string {
-    return content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block.value : JSON.stringify(part.value)).join(" ")
-  }
+const run = async (args: readonly string[], values: Readonly<Record<string, string | undefined>>): Promise<void> => {
+  const modelName = args[0] ?? ""
+  const prompt = args.slice(1).join(" ")
+  const environment = new Environment(values)
+  environment.load(join(import.meta.dirname, "..", ".env"))
+  if (modelName === "" || prompt === "") throw new Error('usage: node live.ts <catalog-model> "<prompt>"')
+  const memory = volatileMemory()
+  const catalog = ModelCatalog.fromFile(join(import.meta.dirname, "catalog", "models.yaml"))
+  const entry = catalog.entry(modelName)
+  const inputWindow = entry.contextWindow - entry.maxOutput
+  const model = new ModelAssembler({
+    catalog,
+    environment: environment.snapshot(),
+    memory,
+    maxAttempts: environment.integer("BERRY_MODEL_ATTEMPTS", 3),
+    attemptTimeoutMs: environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
+    idleTimeoutMs: environment.integer("BERRY_MODEL_IDLE_MS", 60_000),
+    retryDelayMs: environment.integer("BERRY_MODEL_RETRY_MS", 1_000),
+  }).model(modelName)
+  const machine = new Machine({
+    machineId: randomUUID(),
+    memory,
+    model,
+    tools: new Tools([]),
+    head: new VolatileHead(),
+    limits: { contextWindow: inputWindow, outputWindow: entry.maxOutput, zipper: Math.min(inputWindow, entry.maxOutput) },
+  })
+  machine.start(seedBundle(new FileSystem({ root: join(import.meta.dirname, "seed"), mediaType: mediaTypeOf })))
+  const world = new World(machine, {})
+  world.input([{ kind: "text", text: prompt }])
+  await world.run()
+  for (const block of world.lineage()) console.log(`${block.address.value} ${block.body.kind} ${textOf(block.content)}`)
 }
 
-await new LiveRun(process.argv.slice(2), process.env).run()
+await run(process.argv.slice(2), process.env)

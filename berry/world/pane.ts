@@ -97,9 +97,7 @@ export class PaneSession {
       sink.close(PANE_ENDED, ENDED_REASON)
       return undefined
     }
-    this.#driver?.close(PANE_REPLACED, "pane driver replaced")
-    this.#driver = undefined
-    this.#dropPending(PANE_REPLACED, "pane driver replaced")
+    this.#severDriver(PANE_REPLACED, "pane driver replaced")
     if (this.#host !== undefined) {
       this.#driver = sink
       return () => {
@@ -147,10 +145,6 @@ export class PaneSession {
 
   fromHost(message: PaneMessage): void {
     this.#driver?.relay(message)
-  }
-
-  hostConnected(): boolean {
-    return this.#host !== undefined
   }
 
   /** Death disconnects: both sides learn the end and their transports

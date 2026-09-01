@@ -6,7 +6,8 @@ import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import { FileGraph, valueBytes } from "./files.ts"
-import type { Tool, ToolInvocation } from "./tool.ts"
+import type { ToolRequest } from "../processor/port.ts"
+import type { Tool } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
 import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionPane, SessionResult, SessionRoute, SessionWait } from "./process.ts"
 import { jsonPointerSegments, utf8Text } from "./process.ts"
@@ -53,6 +54,9 @@ type ProjectedOutput = Readonly<{
   declaration?: Readonly<{ value: Json; blocks: readonly Address[] }>
 }>
 
+/** The validated argument record every launch reads — the schema gate (toolArguments) already refused anything else. */
+type Fields = Readonly<Record<string, Json>>
+
 class LaunchProjection {
   readonly #memory: Memory
 
@@ -60,44 +64,44 @@ class LaunchProjection {
     this.#memory = memory
   }
 
-  run(args: Json, invocation?: ToolInvocation): SessionLaunch {
-    const { command, cwd } = this.#arguments(args, "run")
+  run(fields: Fields, invocation?: ToolRequest): SessionLaunch {
+    const { command, cwd } = this.#arguments(fields)
     const address = invocation?.references.get(command)
     if (address === undefined) throw new Error("run.command must be one explicit visible Block address")
-    return this.#program(args, address, command, cwd)
+    return this.#program(fields, address, command, cwd)
   }
 
-  bash(args: Json, invocation?: ToolInvocation): SessionLaunch {
-    const { command, cwd } = this.#arguments(args, "bash")
+  bash(fields: Fields, invocation?: ToolRequest): SessionLaunch {
+    const { command, cwd } = this.#arguments(fields)
     const address = invocation?.references.get(command)
     const text = address === undefined ? command : this.#text(address)
     return { kind: "bash", command: text, ...(cwd === undefined ? {} : { cwd }) }
   }
 
-  spawn(args: Json, invocation?: ToolInvocation): SessionLaunch {
-    const { command, cwd, notify } = this.#arguments(args, "spawn")
+  spawn(fields: Fields, invocation?: ToolRequest): SessionLaunch {
+    const { command, cwd, notify } = this.#arguments(fields)
     const address = invocation?.references.get(command)
-    const carried = { ...(notify === undefined ? {} : { notify }), ...this.#pane(args), ...this.#route(args) }
+    const carried = { ...(notify === undefined ? {} : { notify }), ...this.#pane(fields), ...this.#route(fields) }
     if (carried.pane !== undefined && carried.route?.title !== undefined) throw new Error("one process cannot present both a pane and a routed live view; omit route.title when the route is API-only")
-    if (address !== undefined) return { ...this.#program(args, address, command, cwd), ...carried }
-    if (CanonicalCodec.isRecord(args) && args["args"] !== undefined) {
+    if (address !== undefined) return { ...this.#program(fields, address, command, cwd), ...carried }
+    if (fields["args"] !== undefined) {
       throw new Error("args requires an addressed program: command must be one exact visible # address; namespace labels are not outside-tool references, and program arguments belong only in args")
     }
     return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }), ...carried }
   }
 
-  #pane(args: Json): Readonly<{ pane?: SessionPane }> {
-    if (!CanonicalCodec.isRecord(args) || args["pane"] === undefined) return {}
-    const asked = args["pane"]
+  #pane(fields: Fields): Readonly<{ pane?: SessionPane }> {
+    const asked = fields["pane"]
+    if (asked === undefined) return {}
     if (!CanonicalCodec.isRecord(asked)) throw new Error('pane must be an object: {"title": "<pane caption>"}')
     const title = asked["title"]
     if (title !== undefined && (typeof title !== "string" || title === "")) throw new Error("pane.title must be a non-empty string")
     return { pane: { title: (title ?? "pane").slice(0, 64) } }
   }
 
-  #route(args: Json): Readonly<{ route?: SessionRoute }> {
-    if (!CanonicalCodec.isRecord(args) || args["route"] === undefined) return {}
-    const asked = args["route"]
+  #route(fields: Fields): Readonly<{ route?: SessionRoute }> {
+    const asked = fields["route"]
+    if (asked === undefined) return {}
     if (!CanonicalCodec.isRecord(asked)) throw new Error('route must be an object: {"from":"/url","title":"optional live-view caption"}')
     const from = asked["from"]
     if (typeof from !== "string") throw new Error("route.from must be an RFC 6901 JSON Pointer")
@@ -109,20 +113,18 @@ class LaunchProjection {
     return { route: { from, ...(title === undefined ? {} : { title: title.slice(0, 64) }), ...(raise === undefined ? {} : { raise }) } }
   }
 
-  #arguments(args: Json, tool: "run" | "bash" | "spawn"): Readonly<{ command: string; cwd?: string; notify?: SessionNotify }> {
-    if (!CanonicalCodec.isRecord(args)) throw new Error(`${tool} arguments must be an object`)
-    const command = args["command"]
+  #arguments(fields: Fields): Readonly<{ command: string; cwd?: string; notify?: SessionNotify }> {
+    const command = fields["command"]
     if (typeof command !== "string" || command === "") throw new Error("command must be a non-empty string")
-    const cwd = args["cwd"]
+    const cwd = fields["cwd"]
     if (cwd !== undefined && typeof cwd !== "string") throw new Error("cwd must be a string")
-    const notify = args["notify"]
+    const notify = fields["notify"]
     if (notify !== undefined && notify !== "every" && notify !== "terminal" && notify !== "never") throw new Error("notify must be every, terminal or never")
     return { command, ...(cwd === undefined ? {} : { cwd }), ...(notify === undefined ? {} : { notify }) }
   }
 
-  #program(args: Json, address: Address, command: string, cwd?: string): SessionLaunch {
-    if (!CanonicalCodec.isRecord(args)) throw new Error("program arguments must be an object")
-    const argv = args["args"] ?? []
+  #program(fields: Fields, address: Address, command: string, cwd?: string): SessionLaunch {
+    const argv = fields["args"] ?? []
     if (!Array.isArray(argv) || !argv.every((held) => typeof held === "string")) throw new Error("args must be an array of strings")
     const bytes = valueBytes(this.#memory, address)
     if (bytes === undefined) throw new Error(`command ${command} does not address bytes or text`)
@@ -281,7 +283,7 @@ export class RunTool implements Tool {
     this.#output = new OutputProjection(options)
   }
 
-  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const input = fields["input"]
     const timeout = positiveTimeout("run", fields["timeoutMs"])
@@ -291,7 +293,7 @@ export class RunTool implements Tool {
     if (framing !== undefined && framing !== "files" && framing !== "tree") throw new Error("run.framing must be files or tree")
     if (stdoutMediaType !== undefined && (typeof stdoutMediaType !== "string" || stdoutMediaType === "")) throw new Error("run.stdoutMediaType must be a non-empty string")
     if (framing !== undefined && stdoutMediaType !== undefined) throw new Error("run.framing and run.stdoutMediaType are exclusive")
-    const result = await this.#sessions.run(this.#launches.run(args, invocation), {
+    const result = await this.#sessions.run(this.#launches.run(fields, invocation), {
       ...(input === undefined ? {} : { input }),
       ...(timeout === undefined ? {} : { timeoutMs: timeout }),
       ...(signal === undefined ? {} : { signal }),
@@ -323,14 +325,14 @@ export class BashTool implements Tool {
   readonly #output: OutputProjection
   readonly #spawn: SpawnTool
 
-  constructor(options: ComputerToolsOptions, spawn?: SpawnTool) {
+  constructor(options: ComputerToolsOptions, spawn: SpawnTool) {
     this.#sessions = options.sessions
     this.#launches = new LaunchProjection(options.memory)
     this.#output = new OutputProjection(options)
-    this.#spawn = spawn ?? new SpawnTool(options)
+    this.#spawn = spawn
   }
 
-  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const timeout = positiveTimeout("bash", fields["timeoutMs"])
     const background = fields["background"]
@@ -345,7 +347,7 @@ export class BashTool implements Tool {
       if (timeout !== undefined) forwarded["timeoutMs"] = timeout
       return this.#spawn.invoke(forwarded, signal, invocation)
     }
-    const result = await this.#sessions.run(this.#launches.bash(args, invocation), {
+    const result = await this.#sessions.run(this.#launches.bash(fields, invocation), {
       ...(timeout === undefined ? {} : { timeoutMs: timeout }),
       ...(signal === undefined ? {} : { signal }),
     })
@@ -355,11 +357,11 @@ export class BashTool implements Tool {
   /** A background bash rides the spawn contract whole: the session pending
    * under this invocation settles through the same hooks. A foreground bash
    * leaves no pending session, so the forward is a no-op. */
-  committed(invocation: ToolInvocation): void {
+  committed(invocation: ToolRequest): void {
     this.#spawn.committed(invocation)
   }
 
-  abandoned(invocation: ToolInvocation): void {
+  abandoned(invocation: ToolRequest): void {
     this.#spawn.abandoned(invocation)
   }
 }
@@ -408,11 +410,11 @@ export class SpawnTool implements Tool {
     this.#projection = new LaunchProjection(options.memory)
   }
 
-  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
     if (invocation === undefined) throw new Error("spawn needs a recorded tool invocation")
     const fields = toolArguments(this.definition, args)
     const { waitFor, timeoutMs } = awaitedEvent("spawn", fields)
-    const launch = this.#projection.spawn(args, invocation)
+    const launch = this.#projection.spawn(fields, invocation)
     const process = this.#sessions.name(invocation.output, invocation.at)
     const state = await this.#sessions.open(process, launch)
     const key = invocationKey(invocation)
@@ -440,12 +442,12 @@ export class SpawnTool implements Tool {
     }
   }
 
-  committed(invocation: ToolInvocation): void {
+  committed(invocation: ToolRequest): void {
     const held = takePending(this.#pending, invocationKey(invocation))
     if (held !== undefined) this.#sessions.commit(held.process)
   }
 
-  abandoned(invocation: ToolInvocation): void {
+  abandoned(invocation: ToolRequest): void {
     const held = takePending(this.#pending, invocationKey(invocation))
     if (held !== undefined) void this.#sessions.abandon(held.process)
   }
@@ -480,7 +482,7 @@ export class StdinTool implements Tool {
     this.#memory = memory
   }
 
-  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const process = fields["process"]
     const text = fields["text"]
@@ -533,7 +535,7 @@ export class StopTool implements Tool {
     this.#sessions = sessions
   }
 
-  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
     if (invocation === undefined) throw new Error("stop needs a recorded tool invocation")
     const process = toolArguments(this.definition, args)["process"]
     if (typeof process !== "string") throw new Error("stop needs one process")
@@ -550,11 +552,11 @@ export class StopTool implements Tool {
     return [{ kind: "json", value: { ok: terminal === "exit" || terminal === "gone", process, terminal } }]
   }
 
-  committed(invocation: ToolInvocation): void {
+  committed(invocation: ToolRequest): void {
     takePending(this.#pending, invocationKey(invocation))?.prepared.commit()
   }
 
-  abandoned(invocation: ToolInvocation): void {
+  abandoned(invocation: ToolRequest): void {
     this.#abandonKey(invocationKey(invocation))
   }
 

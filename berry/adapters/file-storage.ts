@@ -104,28 +104,7 @@ const installationIdentity = (directory: string, mint: () => string): string => 
   return oneLine(readFileSync(path, "utf8").trim(), "installation identity")
 }
 
-/** The one durable mutable root outside content-addressed memory. */
-export class FileRoot implements HeadPort {
-  readonly identity: string
-  readonly #head: FileHead
-
-  constructor(directory: string, mintIdentity: () => string) {
-    mkdirSync(directory, { recursive: true })
-    this.#head = new FileHead(directory)
-    this.identity = installationIdentity(directory, mintIdentity)
-  }
-
-  read(): Address | undefined {
-    return this.#head.read()
-  }
-
-  write(address: Address): void {
-    this.#head.write(address)
-  }
-}
-
 export type FileEpochStage = Readonly<{
-  id: string
   memory: Memory
   head: HeadPort
   activate(): void
@@ -191,7 +170,6 @@ export class FileEpochs implements ByteStorage, HeadPort {
     const memory = new Memory(storage)
     let activated = false
     return Object.freeze({
-      id,
       memory,
       head,
       activate: () => {

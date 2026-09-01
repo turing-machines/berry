@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { ChatWire } from "../adapters/chat-wire.ts"
+import { wireMessages } from "../adapters/chat-wire.ts"
 import { FileEpochs } from "../adapters/file-storage.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
@@ -21,7 +21,7 @@ import type { Context, MessageBlock } from "../processor/compile.ts"
 import { callsOf } from "../processor/completion.ts"
 import { forkOf, frameOf } from "../processor/fork.ts"
 import type { Model } from "../model/model.ts"
-import { ProcessorFault } from "../processor/processor.ts"
+import { ProcessorFault } from "../processor/fault.ts"
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
@@ -1071,7 +1071,7 @@ test("CALL is only receipt plus late return: the parent stays writable, and the 
   assert.ok(named?.kind === "block")
   const frame = named.block
   assert.equal(returnFor(memory, line(), frame), undefined)
-  const receiptWire = ChatWire.messages(rootContexts[1] as Context)
+  const receiptWire = wireMessages(rootContexts[1] as Context)
   assert.equal(receiptWire.filter((message) => message["role"] === "tool").length, 1)
 
   const operator = world.send([{ kind: "text", text: "operator update while the frames run" }])
@@ -1081,7 +1081,7 @@ test("CALL is only receipt plus late return: the parent stays writable, and the 
   releaseChild?.(ScriptedModel.say("child output"))
   for (let at = 0; at < 200 && rootPasses < 4; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(rootPasses, 4) // the late return itself woke exactly one parent step
-  const returnWire = ChatWire.messages(rootContexts[3] as Context)
+  const returnWire = wireMessages(rootContexts[3] as Context)
   const delivered = returnWire.filter((message) => message["role"] === "user").at(-1)
   assert.match(String(delivered?.["content"]), /frame #.* returned head #.*/)
   assert.doesNotMatch(String(delivered?.["content"]), /child output/)
@@ -1448,7 +1448,7 @@ test("a completion's reasoning survives the record and replays on the last assis
   const output = closure.find((block) => block.body.kind === "output")
   assert.ok(output?.body.kind === "output")
   assert.deepEqual(output.body.completion.reasoning, reasoning)
-  const wire = ChatWire.messages(machine.context())
+  const wire = wireMessages(machine.context())
   const assistant = wire.filter((message) => message["role"] === "assistant").at(-1)
   assert.deepEqual(assistant?.["reasoning_details"], reasoning)
 })

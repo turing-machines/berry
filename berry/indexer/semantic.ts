@@ -81,7 +81,6 @@ export type SemanticIndexOptions = Readonly<{
   directory: string
   port?: number
   embedder?: Embedder
-  fetch?: typeof globalThis.fetch
   log?: Log
   retryMs?: number
 }>
@@ -116,7 +115,7 @@ export class SemanticIndex {
 
   private constructor(options: SemanticIndexOptions) {
     this.#options = options
-    this.#feed = new GraphFeed(options.door, options.fetch)
+    this.#feed = new GraphFeed(options.door)
     this.#embedder = options.embedder ?? new TrigramEmbedder()
     this.#log = options.log ?? SILENT
     this.#retryMs = options.retryMs ?? 5_000
@@ -135,20 +134,13 @@ export class SemanticIndex {
     return `http://127.0.0.1:${this.#port}`
   }
 
-  get port(): number {
-    return this.#port
-  }
-
   caughtUp(): Promise<void> {
     return this.#pump()
   }
 
   async close(): Promise<void> {
     this.#log.info("index_closing", {
-      ...(this.#sourceHead === undefined ? {} : { sourceHead: this.#sourceHead }),
-      ...(this.#sidecar?.indexedHead === undefined ? {} : { indexedHead: this.#sidecar.indexedHead }),
-      blocks: this.#sidecar?.blocks ?? 0,
-      chunks: this.#sidecar?.chunks ?? 0,
+      ...this.#coverage(),
       active: this.#active !== undefined,
       ...(this.#projecting === undefined ? {} : { address: this.#projecting.address, completedChunks: this.#projecting.completed, totalChunks: this.#projecting.total }),
     })
@@ -163,17 +155,22 @@ export class SemanticIndex {
         server.closeAllConnections()
       })
     }
-    this.#log.info("index_closed", {
+    this.#log.info("index_closed", this.#coverage())
+  }
+
+  /** What the index has covered: the source head seen, the head indexed, and the counts. */
+  #coverage(): Readonly<Record<string, unknown>> {
+    return {
       ...(this.#sourceHead === undefined ? {} : { sourceHead: this.#sourceHead }),
       ...(this.#sidecar?.indexedHead === undefined ? {} : { indexedHead: this.#sidecar.indexedHead }),
       blocks: this.#sidecar?.blocks ?? 0,
       chunks: this.#sidecar?.chunks ?? 0,
-    })
+    }
   }
 
-  async #semanticChunks(block: WireBlock, target: SemanticSidecar): Promise<readonly SemanticChunk[]> {
+  async #semanticChunks(block: WireBlock, target: SemanticSidecar): Promise<void> {
     const text = await blockText(block, this.#feed, this.#lifetime.signal)
-    if (text === undefined) return []
+    if (text === undefined) return
     const pieces = chunksOf(text)
     const staged = target.staged(block.id)
     if (staged > pieces.length) throw new Error(`semantic prefix exceeds block ${block.id}`)
@@ -204,7 +201,6 @@ export class SemanticIndex {
       this.#projecting = undefined
     }
     if (target.staged(block.id) !== pieces.length) throw new Error("embedder left an incomplete semantic prefix")
-    return []
   }
 
   async #walk(head: string, target: SemanticSidecar): Promise<void> {
@@ -232,8 +228,8 @@ export class SemanticIndex {
         }
         continue
       }
-      const chunks = frame.entry?.kind === "block" ? await this.#semanticChunks(frame.entry.block, target) : []
-      target.cover(frame.address, chunks)
+      if (frame.entry?.kind === "block") await this.#semanticChunks(frame.entry.block, target)
+      target.cover(frame.address)
       visiting.delete(frame.address)
       stack.pop()
     }
@@ -258,8 +254,7 @@ export class SemanticIndex {
       chunks: this.#sidecar?.chunks ?? beforeChunks,
       ...(this.#projecting === undefined ? {} : { address: this.#projecting.address, completedChunks: this.#projecting.completed, totalChunks: this.#projecting.total }),
     }), 30_000)
-    const progressTimer = progress as unknown as { unref?: () => void }
-    progressTimer.unref?.()
+    progress.unref()
     try {
       await this.#walk(snapshot.head, sidecar)
     } finally {
@@ -308,8 +303,7 @@ export class SemanticIndex {
               this.#retry = undefined
               void this.#pump()
             }, retryInMs)
-            const timer = this.#retry as unknown as { unref?: () => void }
-            timer.unref?.()
+            this.#retry.unref()
           }
         }
         this.#completed = target
@@ -330,10 +324,7 @@ export class SemanticIndex {
       projector: `${PROJECTOR}|${this.#embedder.id}`,
       ...(this.#machineId === undefined ? {} : { machineId: this.#machineId }),
       ...(this.#epoch === undefined ? {} : { epoch: this.#epoch }),
-      ...(this.#sourceHead === undefined ? {} : { sourceHead: this.#sourceHead }),
-      ...(this.#sidecar?.indexedHead === undefined ? {} : { indexedHead: this.#sidecar.indexedHead }),
-      blocks: this.#sidecar?.blocks ?? 0,
-      chunks: this.#sidecar?.chunks ?? 0,
+      ...this.#coverage(),
       ...(this.#error === undefined ? {} : { error: this.#error }),
     }
   }

@@ -3,7 +3,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-nat
 import type { SightPage, WireContent } from "../../../server/wire.ts"
 import type { MachineHandle } from "./use-machine.ts"
 import { FaultError } from "./api.ts"
-import { recordOf } from "./record.ts"
+import { spell } from "./address.ts"
 import { color, font } from "./theme.ts"
 
 /**
@@ -16,17 +16,8 @@ import { color, font } from "./theme.ts"
 
 /** A message content's plain reading: text speaks, json writes itself,
  * a block part writes its address — the compiled vocabulary, verbatim. */
-const textOfContent = (content: WireContent): string => {
-  const out: string[] = []
-  for (const part of content) {
-    const held = recordOf(part)
-    if (held === undefined) continue
-    if (held["kind"] === "text" && typeof held["text"] === "string") out.push(held["text"])
-    else if (held["kind"] === "json") out.push(JSON.stringify(held["value"], null, 1))
-    else if (held["kind"] === "block" && typeof held["block"] === "string") out.push(held["block"])
-  }
-  return out.join("\n")
-}
+const textOfContent = (content: WireContent): string =>
+  content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? JSON.stringify(part.value, null, 1) : part.block)).join("\n")
 
 export const SightPanel = ({ machine, process }: { machine: MachineHandle; process?: string }) => {
   const [sight, setSight] = useState<SightPage>()
@@ -68,7 +59,7 @@ export const SightPanel = ({ machine, process }: { machine: MachineHandle; proce
   const messages = sight.messages
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
-      <Text style={styles.caption}>system · #{sight.system.address.slice("sha256:".length, "sha256:".length + 12)}</Text>
+      <Text style={styles.caption}>system · {spell(sight.system.address)}</Text>
       <Text style={styles.body}>{textOfContent(sight.system.content)}</Text>
       <Text style={[styles.caption, styles.later]}>
         window · {messages.length} message{messages.length === 1 ? "" : "s"}
@@ -76,7 +67,7 @@ export const SightPanel = ({ machine, process }: { machine: MachineHandle; proce
       </Text>
       {messages.map((message, at) => (
         <View key={at} style={styles.message}>
-          <Text style={styles.role}>#{message.address.slice("sha256:".length, "sha256:".length + 12)} · {message.role}</Text>
+          <Text style={styles.role}>{spell(message.address)} · {message.role}</Text>
           <Text style={styles.body}>{textOfContent(message.content)}</Text>
         </View>
       ))}

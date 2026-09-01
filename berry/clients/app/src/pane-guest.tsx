@@ -1,8 +1,10 @@
 import { createElement, useEffect, useRef, useState } from "react"
-import { Platform, StyleSheet, Text, View } from "react-native"
+import { Platform, StyleSheet, View } from "react-native"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { shellOf } from "./shell.ts"
+import { recordOf } from "./record.ts"
 import { color } from "./theme.ts"
+import { LiveBar, LiveTile } from "./view-frame.tsx"
 
 /**
  * THE PANE GUEST: the client-rasterized face of a live view — a REAL
@@ -67,8 +69,7 @@ const START_PAGE_URL = `data:text/html;charset=utf-8,${encodeURIComponent(START_
 const WAKE_CAP = 20
 const readWake = (text: string | null): Record<string, string> => {
   try {
-    const held: unknown = JSON.parse(text ?? "{}")
-    return typeof held === "object" && held !== null && !Array.isArray(held) ? (held as Record<string, string>) : {}
+    return (recordOf(JSON.parse(text ?? "{}")) ?? {}) as Record<string, string>
   } catch {
     return {}
   }
@@ -147,19 +148,12 @@ export const PaneGuest = ({ process, wireUrl, title }: { process: string; wireUr
   }, [paneHost, wireUrl, process])
   if (Platform.OS !== "web" || paneHost === undefined) {
     return (
-      <View style={styles.tile}>
-        <Text style={styles.tileText}>this pane is a native browser guest — it presents on the desktop glass; the process keeps running</Text>
-      </View>
+      <LiveTile text="this pane is a native browser guest — it presents on the desktop glass; the process keeps running" />
     )
   }
   return (
     <View style={styles.host}>
-      <View style={styles.bar}>
-        <View style={styles.liveDot} />
-        <Text style={styles.barText} numberOfLines={1}>
-          {fault ?? `${contentTitle === undefined || contentTitle === "" ? title : contentTitle} — shared: your input is native and off the record`}
-        </Text>
-      </View>
+      <LiveBar text={fault ?? `${contentTitle === undefined || contentTitle === "" ? title : contentTitle} — shared: your input is native and off the record`} />
       <View style={styles.fill}>
         {createElement("webview", {
           ref: guestRef,
@@ -180,18 +174,4 @@ export const PaneGuest = ({ process, wireUrl, title }: { process: string; wireUr
 const styles = StyleSheet.create({
   host: { flex: 1, minHeight: 0, alignSelf: "stretch" },
   fill: { flex: 1, minHeight: 0 },
-  bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: color.border,
-    backgroundColor: color.panel,
-  },
-  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: color.okDot },
-  barText: { fontSize: 10, color: color.inkMuted, flexShrink: 1 },
-  tile: { flex: 1, alignItems: "center", justifyContent: "center", padding: 16 },
-  tileText: { color: color.inkMuted, fontSize: 12, textAlign: "center" },
 })

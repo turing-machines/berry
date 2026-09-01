@@ -37,7 +37,7 @@ export class DeadlineMonitor {
    * only when it lands before the convergence call; the convergence call one
    * margin before the wall. The final third belongs to the measure-refine
    * loop on a standing candidate — the phase where a task is won. */
-  static schedule(budgetMs: number): readonly Readonly<{ at: number; call: "bearing" | "loop" | "convergence" }>[] {
+  static schedule(budgetMs: number): readonly Readonly<{ at: number; call: BudgetCall }>[] {
     const margin = DeadlineMonitor.margin(budgetMs)
     const loop = Math.round((budgetMs * 2) / 3)
     const convergence = budgetMs - margin
@@ -51,7 +51,7 @@ export class DeadlineMonitor {
   arm(): void {
     if (this.#armed) throw new Error("the alarm is already armed")
     this.#armed = true
-    const phrases: Record<"bearing" | "loop" | "convergence", (remainingS: number) => string> = {
+    const phrases: Record<BudgetCall, (remainingS: number) => string> = {
       bearing: (remainingS) =>
         `Half of the wall-clock budget is spent: about ${remainingS}s remain. Keep the remaining plan sized to that.`,
       loop: (remainingS) =>
@@ -96,7 +96,6 @@ export class StepMonitor {
    * the stronger later phase owns that boundary, so one cycle receives one
    * budget observation. */
   static schedule(budgetSteps: number): readonly Readonly<{ at: number; call: BudgetCall }>[] {
-    StepMonitor.#assertBudget(budgetSteps)
     const convergence = budgetSteps - StepMonitor.margin(budgetSteps)
     const candidates: readonly Readonly<{ at: number; call: BudgetCall }>[] = [
       { at: Math.ceil(budgetSteps / 2), call: "bearing" },
@@ -112,7 +111,6 @@ export class StepMonitor {
 
   /** Zero or one durable observations owed after this committed model cycle. */
   static at(budgetSteps: number, spentSteps: number): readonly Content[] {
-    StepMonitor.#assertBudget(budgetSteps)
     if (!Number.isSafeInteger(spentSteps) || spentSteps < 0 || spentSteps > budgetSteps) throw new Error("spentSteps must be within the step budget")
     const mark = StepMonitor.schedule(budgetSteps).find((held) => held.at === spentSteps)
     if (mark === undefined) return []

@@ -24,15 +24,13 @@ class Application {
       uploadLimit: this.#composition.environment.integer("BERRY_BLOB_MAX", 64 * 1024 * 1024),
       ...(this.#composition.peers === undefined ? {} : { peers: this.#composition.peers }),
     })
-    const port = this.#composition.environment.integer("BERRY_PORT", 8787)
-    const host = this.#composition.environment.get("BERRY_BIND") ?? "127.0.0.1"
+    const { bind: host, port } = this.#composition
     await this.#server.listen(port, host)
     const index = this.#composition.semanticIndex
     if (index?.port !== undefined) {
-      const doorHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
       try {
         this.#index = await SemanticIndex.start({
-          door: `http://${doorHost}:${port}`,
+          door: this.#composition.door,
           directory: index.directory,
           port: index.port,
           ...(index.embedUrl === undefined ? {} : { embedder: new TeiEmbedder(index.embedUrl) }),

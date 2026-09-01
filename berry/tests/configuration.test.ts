@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { FileEpochs, FileRoot, FileStorage } from "../adapters/file-storage.ts"
+import { FileEpochs, FileStorage } from "../adapters/file-storage.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger } from "../infra/log.ts"
 import type { LogSink } from "../infra/log.ts"
@@ -16,7 +16,7 @@ class Lines implements LogSink {
   write(line: string): void { this.values.push(line) }
 }
 
-test("FileRoot persists one nominal installation identity outside memory", (t) => {
+test("FileEpochs persists one nominal installation identity outside memory", (t) => {
   const firstDirectory = mkdtempSync(join(tmpdir(), "berry-identity-"))
   const secondDirectory = mkdtempSync(join(tmpdir(), "berry-identity-"))
   t.after(() => {
@@ -24,9 +24,9 @@ test("FileRoot persists one nominal installation identity outside memory", (t) =
     rmSync(secondDirectory, { recursive: true })
   })
 
-  const first = new FileRoot(firstDirectory, () => "installation-one")
-  const reopened = new FileRoot(firstDirectory, () => "must-not-replace")
-  const second = new FileRoot(secondDirectory, () => "installation-two")
+  const first = new FileEpochs(firstDirectory, () => "installation-one", () => "epoch-one")
+  const reopened = new FileEpochs(firstDirectory, () => "must-not-replace", () => "must-not-mint")
+  const second = new FileEpochs(secondDirectory, () => "installation-two", () => "epoch-two")
 
   assert.equal(first.identity, "installation-one")
   assert.equal(reopened.identity, first.identity)
@@ -88,8 +88,8 @@ test("FileEpochs admits a pre-epoch installation as one complete legacy epoch", 
   t.after(() => rmSync(directory, { recursive: true }))
   const legacyMemory = new Memory(new FileStorage(join(directory, "memory")))
   const old = legacyMemory.append(BlockDraft.data([{ kind: "text", text: "legacy" }]))
-  const legacyRoot = new FileRoot(directory, () => "legacy-installation")
-  legacyRoot.write(old)
+  writeFileSync(join(directory, "identity"), "legacy-installation\n")
+  writeFileSync(join(directory, "head"), `${old.value}\n`)
 
   const epochs = new FileEpochs(directory, () => "must-not-replace", () => "epoch-fresh")
   const memory = new Memory(epochs)

@@ -24,6 +24,16 @@ export class Address {
     return new Address(`sha256:${digest}`)
   }
 
+  /** The total reader: a canonical spelling's Address, undefined for any
+   * other text — the one place a doubtful spelling is tried. */
+  static of(text: string): Address | undefined {
+    try {
+      return Address.parse(text)
+    } catch {
+      return undefined
+    }
+  }
+
   /** First-occurrence unique run — the one dedup law for address lists. */
   static unique(addresses: Iterable<Address>): readonly Address[] {
     const seen = new Set<string>()

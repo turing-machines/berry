@@ -5,17 +5,9 @@ export class CommandLine {
     this.#args = args
   }
 
-  values(name: string): readonly string[] {
-    const out: string[] = []
-    for (let at = 0; at < this.#args.length; at += 1) {
-      const value = this.#args[at + 1]
-      if (this.#args[at] === name && value !== undefined) out.push(value)
-    }
-    return out
-  }
-
   value(name: string): string | undefined {
-    return this.values(name)[0]
+    const at = this.#args.indexOf(name)
+    return at === -1 ? undefined : this.#args[at + 1]
   }
 
   fail(diagnostic: string): never {

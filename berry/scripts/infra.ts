@@ -11,9 +11,9 @@ const SERVICE = "berry-embed"
 const say = (message: string): void => void process.stderr.write(`  infra: ${message}\n`)
 const answer = (url: string): void => void process.stdout.write(url)
 
-const probe = async (url: string, timeout = 2_000): Promise<boolean> => {
+const probe = async (url: string): Promise<boolean> => {
   try {
-    return (await fetch(url, { signal: AbortSignal.timeout(timeout) })).ok
+    return (await fetch(url, { signal: AbortSignal.timeout(2_000) })).ok
   } catch {
     return false
   }
@@ -26,8 +26,8 @@ const status = (): string | undefined => {
   return inspected.status === 0 ? inspected.stdout.trim() : undefined
 }
 
-const recentLog = (since: string): string => {
-  const held = docker(["logs", "--since", since, SERVICE])
+const recentLog = (): string => {
+  const held = docker(["logs", "--since", "300s", SERVICE])
   return `${held.stdout ?? ""}${held.stderr ?? ""}`.replace(/\u001b\[[0-9;]*m/g, "").trim()
 }
 
@@ -71,7 +71,7 @@ const run = async (): Promise<void> => {
       say("embedder is alive and busy; the machine can start while indexing catches up")
       return answer(url)
     }
-    if (recentLog("300s") !== "") {
+    if (recentLog() !== "") {
       say("embedder is warming; leaving the live container untouched")
       return answer(url)
     }
@@ -89,7 +89,7 @@ const run = async (): Promise<void> => {
     }
     const held = status()
     if (held !== undefined && ["exited", "dead"].includes(held)) {
-      const lines = recentLog("300s").split("\n").map((line) => line.trim()).filter(Boolean)
+      const lines = recentLog().split("\n").map((line) => line.trim()).filter(Boolean)
       const cause = lines.find((line) => /error/i.test(line)) ?? lines.at(-1)
       say(`${SERVICE} is ${held}${cause === undefined ? "" : `: ${cause.slice(0, 160)}`}`)
       say("starting the machine without waiting; fix the container and the indexer will retry")

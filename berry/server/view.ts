@@ -12,7 +12,7 @@ import { HOST_TOKEN_PREFIX } from "./wire.ts"
  * appearance: token names and values are gated, so a foreign message
  * can never plant arbitrary style.
  */
-export const PAGE_FAULT_CAP = 8
+const PAGE_FAULT_CAP = 8
 
 export const PRELUDE =
   `<script>(()=>{let left=${PAGE_FAULT_CAP};const post=(fault)=>{if(left-->0)try{parent.postMessage({fault},"*")}catch{}};` +

@@ -4,11 +4,11 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Completion } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/compile.ts"
-import { ProcessorFault } from "../processor/processor.ts"
+import { ProcessorFault } from "../processor/fault.ts"
 import type { Model, Listener } from "../model/model.ts"
 import type { Protocol, ReasoningEffort } from "../model/catalog.ts"
 import { Logger } from "../infra/log.ts"
-import { ChatWire } from "./chat-wire.ts"
+import { carrierOf, foldStream, readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
 
 
 /**
@@ -126,7 +126,7 @@ const writtenCauseChain = (error: unknown): string => {
 
 /** A chunk advances the stream when it carries any completion matter — a
  * non-empty delta field, a finish reason, or the closing usage word. */
-export const advances = (chunk: Json): boolean => {
+const advances = (chunk: Json): boolean => {
   if (!CanonicalCodec.isRecord(chunk)) return false
   const record = chunk as { [key: string]: unknown }
   if (record["usage"] !== null && record["usage"] !== undefined) return true
@@ -228,8 +228,8 @@ export class ChatModel implements Model {
     const options = this.#options
     const listener = observe ? options.listener : undefined
     const dialect = DIALECTS[options.protocol]
-    const tools = ChatWire.tools(context.tools)
-    const rendered = ChatWire.messages(context, options.memory === undefined ? undefined : ChatWire.carrier(options.inputModalities ?? ["text"], options.memory))
+    const tools = wireTools(context.tools)
+    const rendered = wireMessages(context, options.memory === undefined ? undefined : carrierOf(options.inputModalities ?? ["text"], options.memory))
     const request: { [key: string]: unknown } = {
       model: options.wire,
       messages: dialect.caches === true ? withCache(rendered) : rendered,
@@ -270,7 +270,7 @@ export class ChatModel implements Model {
               yield chunk
             }
           })()
-          return ChatWire.fold(alive, attemptListener)
+          return foldStream(alive, attemptListener)
         })()
         const { payload, unconsumed } = await interruptible(folded, attemptSignal)
         listener?.({ kind: "done" })
@@ -282,7 +282,7 @@ export class ChatModel implements Model {
           ms: Date.now() - started,
           ...(usage === undefined ? {} : { prompt: usage.prompt_tokens, completion: usage.completion_tokens }),
         })
-        return ChatWire.completion(payload)
+        return readCompletion(payload)
       } catch (error) {
         listener?.({ kind: "abort" })
         if (signal?.aborted === true) {

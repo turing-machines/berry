@@ -1,9 +1,14 @@
 import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
-import { valueContent } from "../memory/block.ts"
+import { faultContent, valueContent } from "../memory/block.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { RunResult, StepResult } from "./processor.ts"
 import type { LogPort, ToolPort, ToolRequest } from "./port.ts"
+
+/** The landings owed at a boundary run in arrival order and once. */
+const drain = (landings: Array<() => void>): void => {
+  for (const settle of landings.splice(0)) settle()
+}
 
 /** One live frame and the head currently selected for its line. No
  * future/callback/caller copy is identity: every relation is read from the
@@ -171,18 +176,17 @@ export class Loop {
       // Recovery is a read of the standing line, once per run. Fresh calls
       // are adopted directly by #slot; the map makes this scan idempotent.
       this.#transition.absorb?.()
-      this.#drain()
+      drain(this.#landings)
       for (const frame of this.#transition.framesAt(this.#transition.snapshot())) this.#adopt(frame, frame, maxSteps, run)
       while (steps < maxSteps) {
         this.#transition.absorb?.()
-        this.#drain()
+        drain(this.#landings)
         // revival at the line's tip: slots a dead host left unanswered are
         // serviced again instead of stepped past; with no word above the open
         // work the run rests — the landings own the continuation
         const open = this.#transition.openAt(this.#transition.snapshot())
         const missing = open.requests.filter((request) => !(this.#open.get(request.output.value)?.has(request.at) ?? false))
-        for (const request of missing) this.#track(request)
-        for (const request of missing) this.#slot(request, (content) => this.#landTop(request, content), maxSteps, run)
+        this.#startTopSlots(missing, maxSteps, run)
         if (missing.length > 0) this.#log?.info("slots_revived", { slots: missing.length, ...(run === undefined ? {} : { run }) })
         if (open.requests.length > 0 && open.resting) {
           this.#log?.info("run_resting", this.#state({ steps, ...(run === undefined ? {} : { run }) }))
@@ -208,7 +212,7 @@ export class Loop {
         if (!result.halted) observeStep?.(steps)
         if (result.requests !== undefined) {
           this.#startTopSlots(result.requests, maxSteps, run)
-          this.#drain() // receipts land here, at the cycle boundary
+          drain(this.#landings) // receipts land here, at the cycle boundary
           const waiting = result.requests.some((held) => this.#open.get(held.output.value)?.has(held.at) ?? false)
           if (waiting) {
             this.#log?.info("run_yielded", this.#state({ steps, slots: result.requests.length, ...(run === undefined ? {} : { run }) }))
@@ -230,7 +234,7 @@ export class Loop {
       return { head, halted: this.#transition.haltedAt(head), steps }
     } finally {
       this.#running = false
-      this.#drain()
+      drain(this.#landings)
     }
   }
 
@@ -249,14 +253,10 @@ export class Loop {
         const head = this.#transition.returnAt(this.#transition.snapshot(), childHead)
         this.#transition.commit(head)
         this.#log?.info("return_landed", { frame: frame.value, head: childHead.value })
-        if (!this.#running) {
-          this.#continue()
-          this.#wake?.()
-        }
+        this.#wakeIdle()
         this.#publish()
       }
-      if (this.#running) this.#landings.push(settle)
-      else settle()
+      this.#atBoundary(settle)
       return
     }
     const parent = this.#frames.get(caller.value)
@@ -301,7 +301,7 @@ export class Loop {
       // own failure, and the slot answers it: the record never shows an
       // open slot nobody serves
       if (lifetime?.aborted === true) return
-      land([{ kind: "json", value: { ok: false, error: { code: "tool_failed", message: error instanceof Error ? error.message : "tool failed" } } }])
+      land(faultContent("tool_failed", error instanceof Error ? error.message : "tool failed"))
     }
   }
 
@@ -316,19 +316,26 @@ export class Loop {
       if (held !== undefined && held.size === 0) {
         this.#open.delete(request.output.value)
         this.#log?.info("join_landed", { request: request.output.value })
-        if (!this.#running) {
-          this.#continue()
-          this.#wake?.()
-        }
+        this.#wakeIdle()
       }
       this.#publish()
     }
+    this.#atBoundary(settle)
+  }
+
+  /** A top landing appends at a cycle boundary: behind the pass in flight,
+   * or at once on an idle loop. */
+  #atBoundary(settle: () => void): void {
     if (this.#running) this.#landings.push(settle)
     else settle()
   }
 
-  #drain(): void {
-    for (const settle of this.#landings.splice(0)) settle()
+  /** An idle loop resumes on the landing; a running one reaches it at its
+   * next boundary. */
+  #wakeIdle(): void {
+    if (this.#running) return
+    this.#continue()
+    this.#wake?.()
   }
 
   /** Fresh and restored frames take the same road. A restored frame starts
@@ -361,11 +368,11 @@ export class Loop {
     const { frame } = observation
     const signal = this.#lifetime?.()
     try {
-      for (const settle of observation.landings.splice(0)) settle()
+      drain(observation.landings)
       const open = this.#transition.openAt(observation.head)
       if (open.requests.length > 0) this.#startFrameSlots(observation, open.requests, run)
       while (observation.remaining > 0) {
-        for (const settle of observation.landings.splice(0)) settle()
+        drain(observation.landings)
         if (observation.outstanding > 0) return // slots pending: the last landing resumes the drive
         const standing = this.#transition.returnedAt(observation.head, frame)
         if (standing !== undefined) {
@@ -393,7 +400,7 @@ export class Loop {
         // are dispatched. Draining here also closes the wait/return race:
         // an unchanged waiting head cannot park over an already-arrived
         // child value.
-        for (const settle of observation.landings.splice(0)) settle()
+        drain(observation.landings)
         if (result.requests !== undefined) {
           this.#startFrameSlots(observation, result.requests, run)
           continue // receipts may have answered every slot at once; the loop top parks if any remain

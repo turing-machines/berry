@@ -1,6 +1,6 @@
 import { Address } from "./memory/address.ts"
 import type { Content, Provenance } from "./memory/block.ts"
-import { Block, BlockDraft } from "./memory/block.ts"
+import { Block, BlockDraft, isTrace } from "./memory/block.ts"
 import { Bundle } from "./memory/bundle.ts"
 import type { Json } from "./memory/codec.ts"
 import { CanonicalCodec } from "./memory/codec.ts"
@@ -16,7 +16,7 @@ import {
 } from "./processor/processor.ts"
 import type { HeadPort, LogPort, ToolPort } from "./processor/port.ts"
 
-export type MachineOptions = Readonly<{
+type MachineOptions = Readonly<{
   machineId: string
   memory: Memory
   model: Model
@@ -100,26 +100,18 @@ export class Machine {
   #observeProcessor(): void {
     this.#releaseHead?.()
     this.#releaseProjection?.()
-    this.#releaseHead = this.#processor.subscribe((head) => this.#publishHead(head))
-    this.#releaseProjection = this.#processor.subscribeProjection(() => this.#publishProjection())
+    this.#releaseHead = this.#processor.subscribe((head) => this.#publish(this.#listeners, head))
+    this.#releaseProjection = this.#processor.subscribeProjection(() => this.#publish(this.#projectionListeners, undefined))
     if (this.#absorbDoor !== undefined) this.#processor.absorb(this.#absorbDoor)
     if (this.#wakeDoor !== undefined) this.#processor.wake(this.#wakeDoor)
   }
 
-  #publishHead(head: Address): void {
-    for (const listener of this.#listeners) {
+  /** Observers do not participate in lifecycle: a throwing listener loses
+   * that one notification and nothing else. */
+  #publish<T>(listeners: Iterable<(value: T) => void>, value: T): void {
+    for (const listener of listeners) {
       try {
-        listener(head)
-      } catch {
-        /* observers do not participate in lifecycle */
-      }
-    }
-  }
-
-  #publishProjection(): void {
-    for (const listener of this.#projectionListeners) {
-      try {
-        listener()
+        listener(value)
       } catch {
         /* observers do not participate in lifecycle */
       }
@@ -171,9 +163,8 @@ export class Machine {
     const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
     const capabilityBlock = this.#capabilities === undefined ? undefined : this.memory.append(BlockDraft.data([{ kind: "json", value: { capabilities: this.#capabilities } }], "world"))
     const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
-    const edges = [system, namespace, toolTable, capabilityBlock, argumentBlock]
-      .filter((held): held is Address => held !== undefined)
-      .filter((held, at, all) => all.findIndex((other) => other.equals(held)) === at && !held.equals(ground))
+    const edges = Address.unique([system, namespace, toolTable, capabilityBlock, argumentBlock].filter((held): held is Address => held !== undefined))
+      .filter((held) => !held.equals(ground))
     return this.memory.append(BlockDraft.data([
       { kind: "json", value: {
         system: system.value,
@@ -242,7 +233,7 @@ export class Machine {
     Tree.from(namespaceBlock)
     const bundle = Bundle.export(this.memory, [namespace])
     for (const entry of bundle.closure.entries) {
-      if (entry instanceof Block && entry.body.kind !== "data" && entry.body.kind !== "bytes") {
+      if (entry instanceof Block && isTrace(entry.body)) {
         throw new Error(`epoch namespace reaches trace block ${entry.address}`)
       }
     }
@@ -271,8 +262,8 @@ export class Machine {
     this.#processor = this.#newProcessor(this.memory, this.#epochs)
     this.#observeProcessor()
     const registers = this.#processor.start(prepared.head)
-    this.#publishHead(registers.head)
-    this.#publishProjection()
+    this.#publish(this.#listeners, registers.head)
+    this.#publish(this.#projectionListeners, undefined)
     return registers
   }
 
@@ -333,10 +324,6 @@ export class Machine {
     this.#processor.wake(door)
   }
 
-  get quiet(): boolean {
-    return this.#processor.quiet
-  }
-
   openWork(): boolean {
     return this.#running && this.#processor.openWork()
   }
@@ -362,7 +349,7 @@ export class Machine {
   #verifySystem(tag: Address, expectedNamespace?: Address): void {
     const block = this.memory.get(tag)
     const value = block?.content.find((part) => part.kind === "json")
-    if (value?.kind !== "json" || typeof value.value !== "object" || value.value === null || Array.isArray(value.value)) throw new Error("root system has no configuration")
+    if (value?.kind !== "json" || !CanonicalCodec.isRecord(value.value)) throw new Error("root system has no configuration")
     const configured = value.value as Readonly<Record<string, Json>>
     const codec = new CanonicalCodec()
     // One law for every root field: it names an address recorded as a
@@ -371,12 +358,8 @@ export class Machine {
       const held = configured[name]
       if (held === undefined) throw new Error(`root has no ${name} address`)
       if (typeof held !== "string") throw new Error(`root ${name} is not an address`)
-      let address: Address
-      try {
-        address = Address.parse(held)
-      } catch {
-        throw new Error(`root ${name} is not an address`)
-      }
+      const address = Address.of(held)
+      if (address === undefined) throw new Error(`root ${name} is not an address`)
       if (!block?.parents.some((parent) => parent.equals(address))) throw new Error(`root ${name} is not a typed edge`)
       return address
     }
@@ -409,15 +392,9 @@ export class Machine {
     if (codec.stringify(stored.value["tools"] ?? null) !== codec.stringify(tools)) throw new Error("connected tools differ from the root system")
   }
 
+  /** A value the window can speak: data, or a payload of a textual media type. */
   #textual(address: Address): boolean {
     const block = this.memory.get(address)
-    if (block?.body.kind === "data") return true
-    if (block?.body.kind !== "bytes") return false
-    try {
-      Payload.open(this.memory, address).text()
-      return true
-    } catch {
-      return false
-    }
+    return block?.body.kind === "data" || (block?.body.kind === "bytes" && Payload.textual(block.body.mediaType))
   }
 }

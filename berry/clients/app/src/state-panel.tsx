@@ -25,12 +25,12 @@ export const StatePanel = ({
   machine: MachineHandle
   /** the attached view's key, for the highlight */
   view?: string
-  onView?: (key: string, label: string) => void
+  onView: (key: string, label: string) => void
   /** open the sight — what this context sees when it next runs; absent
    * process means the register file's own */
-  onSight?: (process: string | undefined, label: string) => void
+  onSight: (process: string | undefined, label: string) => void
   /** Open a register or binding address on `/memory`. */
-  onOpenMemory?: (address: string) => void
+  onOpenMemory: (address: string) => void
 }) => {
   const page = machine.page
   const state = page?.state
@@ -39,7 +39,7 @@ export const StatePanel = ({
   const nameOf = (address: string): string => labelOf(page?.names, address)
   const register = (name: string, address: string | undefined) => address === undefined
     ? null
-    : <StateRow name={name} value={nameOf(address)} {...(onOpenMemory === undefined ? {} : { onPress: () => onOpenMemory(address) })} />
+    : <StateRow name={name} value={nameOf(address)} onPress={() => onOpenMemory(address)} />
 
   return (
     <ScrollView style={styles.pane} contentContainerStyle={styles.inner}>
@@ -50,7 +50,6 @@ export const StatePanel = ({
       {register("base", state?.config.base)}
       {register("tag", state?.config.tag)}
       {register("frame", state?.config.frame)}
-      {register("model", state?.config.model)}
       {state?.config.tools !== undefined ? <StateRow name="tools" value={state.config.tools.join(" ")} /> : null}
       {page !== undefined && page.frames.length > 0 ? (
         <>
@@ -68,12 +67,11 @@ export const StatePanel = ({
                 <Pressable
                   style={styles.processLens}
                   accessibilityLabel={`open the ${label} frame`}
-                  disabled={onView === undefined}
-                  onPress={onView === undefined ? undefined : () => onView(key, label)}
+                  onPress={() => onView(key, label)}
                 >
-                  <StateRow name={row.state} value={row.system === undefined ? "top" : nameOf(row.system)} selected={view === key} />
+                  <StateRow name={row.state} value={label} selected={view === key} />
                 </Pressable>
-                {onSight !== undefined && row.state === "current" && (row.frame === undefined || row.frame === state?.config.frame) && (
+                {row.state === "current" && (row.frame === undefined || row.frame === state?.config.frame) && (
                   <Pressable accessibilityLabel="the current frame's sight" onPress={() => onSight(undefined, label)} hitSlop={6} style={styles.sight}>
                     <Ionicons name="eye-outline" size={13} color={color.inkSecondary} />
                   </Pressable>
@@ -87,7 +85,7 @@ export const StatePanel = ({
         <>
           <Text style={[styles.title, styles.later]}>bindings</Text>
           {bindings.map(([name, pin]) => (
-            <StateRow key={name} name={name} value={spell(pin)} {...(onOpenMemory === undefined ? {} : { onPress: () => onOpenMemory(pin) })} />
+            <StateRow key={name} name={name} value={spell(pin)} onPress={() => onOpenMemory(pin)} />
           ))}
         </>
       ) : null}

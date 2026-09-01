@@ -20,7 +20,6 @@ export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "x
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 
 export type Provider = Readonly<{
-  name: string
   protocol: Protocol
   authEnv: string
   /** Optional endpoint override: an OpenAI-compatible self-hosted server
@@ -46,11 +45,6 @@ export type ModelEntry = Readonly<{
   upstream?: readonly string[]
 }>
 
-type CatalogData = Readonly<{
-  providers: ReadonlyMap<string, Provider>
-  models: ReadonlyMap<string, ModelEntry>
-}>
-
 const refuse = (path: string, diagnostic: string): never => {
   throw new Error(`catalog ${path}: ${diagnostic}`)
 }
@@ -73,7 +67,7 @@ const wordsOr = (path: string, value: unknown, expected: string): readonly strin
 }
 const modalitiesOr = (path: string, value: unknown): readonly string[] | undefined => wordsOr(path, value, "a non-empty list of modality words (text, image, …)")
 
-const parseCatalog = (text: string): CatalogData => {
+const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
   const root: unknown = parse(text)
   if (!CanonicalCodec.isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
   const doc = root as { [key: string]: unknown }
@@ -97,7 +91,6 @@ const parseCatalog = (text: string): CatalogData => {
       refuse(`providers.${name}.base_url`, "the endpoint URL, or omit for the vendor default")
     }
     providers.set(name, {
-      name,
       protocol: protocol as Protocol,
       authEnv: authEnv as string,
       ...(baseUrl === undefined ? {} : { baseUrl: (baseUrl as string).replace(/\/$/, "") }),
@@ -145,16 +138,14 @@ const parseCatalog = (text: string): CatalogData => {
     })
   }
 
-  return { providers, models }
+  return models
 }
 
 export class ModelCatalog {
-  readonly providers: ReadonlyMap<string, Provider>
-  readonly models: ReadonlyMap<string, ModelEntry>
+  readonly #models: ReadonlyMap<string, ModelEntry>
 
-  private constructor(data: CatalogData) {
-    this.providers = data.providers
-    this.models = data.models
+  private constructor(models: ReadonlyMap<string, ModelEntry>) {
+    this.#models = models
   }
 
   static fromText(text: string): ModelCatalog {
@@ -166,8 +157,8 @@ export class ModelCatalog {
   }
 
   entry(name: string): ModelEntry {
-    const entry = this.models.get(name)
-    if (entry === undefined) throw new Error(`model ${name} is not in the catalog — listed: ${[...this.models.keys()].join(", ")}`)
+    const entry = this.#models.get(name)
+    if (entry === undefined) throw new Error(`model ${name} is not in the catalog — listed: ${[...this.#models.keys()].join(", ")}`)
     return entry
   }
 }

@@ -1,11 +1,13 @@
 import type { Address } from "../memory/address.ts"
 import type { Content, Provenance } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "../processor/port.ts"
-import type { Tool, ToolInvocation } from "./tool.ts"
+import type { ToolRequest } from "../processor/port.ts"
+import type { Tool } from "./tool.ts"
 import { toolArguments } from "./tool.ts"
 
 export type FileNode =
@@ -230,11 +232,7 @@ abstract class FileTool implements Tool {
     this.graph = options.graph
   }
 
-  abstract invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content>
-
-  arguments(args: Json): Readonly<Record<string, Json>> {
-    return toolArguments(this.definition, args)
-  }
+  abstract invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content>
 
   path(fields: Readonly<Record<string, Json>>): string {
     const path = fields["path"]
@@ -242,7 +240,7 @@ abstract class FileTool implements Tool {
     return path
   }
 
-  address(fields: Readonly<Record<string, Json>>, invocation?: ToolInvocation): Address {
+  address(fields: Readonly<Record<string, Json>>, invocation?: ToolRequest): Address {
     const from = fields["from"]
     if (typeof from !== "string" || from === "") throw new Error(`${this.definition.name}.from must be one visible address`)
     const address = invocation?.references.get(from)
@@ -283,7 +281,7 @@ class ReadFile extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const fields = this.arguments(args)
+    const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
     const offset = fields["offset"] ?? 1
     const limit = fields["limit"] ?? 200
@@ -393,7 +391,7 @@ class EditFile extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const fields = this.arguments(args)
+    const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
     const edits = this.#edits(fields["edits"])
     const source = this.files.read(path)
@@ -445,8 +443,8 @@ class EditFile extends FileTool {
   #edits(value: Json | undefined): readonly ExactEdit[] {
     if (!Array.isArray(value) || value.length === 0) throw new Error("edit_file.edits must be a non-empty array")
     return value.map((held, at): ExactEdit => {
-      if (typeof held !== "object" || held === null || Array.isArray(held)) throw new Error(`edit_file edit ${at + 1} must be an object`)
-      const edit = held as Readonly<Record<string, Json>>
+      if (!CanonicalCodec.isRecord(held)) throw new Error(`edit_file edit ${at + 1} must be an object`)
+      const edit = held
       if (Object.keys(edit).some((key) => !["old", "new", "all", "expect"].includes(key))) throw new Error(`edit_file edit ${at + 1} has an unknown argument`)
       const old = edit["old"]
       const replacement = edit["new"]
@@ -526,7 +524,7 @@ class ReadDirectory extends FileTool {
   }
 
   async invoke(args: Json): Promise<Content> {
-    const fields = this.arguments(args)
+    const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
     const node = this.files.read(path)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
@@ -551,8 +549,8 @@ class WriteFile extends FileTool {
     },
   }
 
-  async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    const fields = this.arguments(args)
+  async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
+    const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
     const text = fields["text"]
     if ((text === undefined) === (fields["from"] === undefined)) throw new Error("write_file takes exactly one of text and from")
@@ -591,8 +589,8 @@ class WriteDirectory extends FileTool {
     },
   }
 
-  async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
-    const fields = this.arguments(args)
+  async invoke(args: Json, _signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
+    const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
     const root = this.address(fields, invocation)
     const node = this.graph.write(root)

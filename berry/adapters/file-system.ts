@@ -30,7 +30,7 @@ export class FileSystem implements FilePort {
     this.#alias = options.alias
   }
 
-  read(path = "."): FileNode {
+  read(path: string): FileNode {
     try {
       return this.#read(this.#target(path))
     } catch (error) {

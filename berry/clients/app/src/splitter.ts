@@ -31,7 +31,7 @@ export const dockWidthCap = (container: number): number => Math.max(DOCK_MIN_WID
 export const resolveDrag = (startWidth: number, delta: number, container: number): DragResolution => {
   const raw = startWidth + delta
   if (raw < DOCK_MIN_WIDTH - SNAP_CLOSE_PX) return { kind: "close" }
-  return { kind: "size", width: Math.round(Math.min(dockWidthCap(container), Math.max(DOCK_MIN_WIDTH, raw))) }
+  return { kind: "size", width: settleWidth(raw, container) }
 }
 
 /** A persisted or restored width re-enters the current container

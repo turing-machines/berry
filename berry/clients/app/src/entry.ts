@@ -43,7 +43,7 @@ export const sizeLabel = (size: number | undefined): string => {
   return `${(size / 1024 ** 3).toFixed(2)} GB`
 }
 
-const treeChildren = (block: WireBlock): readonly TreeChild[] | undefined => {
+export const treeChildren = (block: WireBlock): readonly TreeChild[] | undefined => {
   if (block.body.kind !== "data") return undefined
   const content = block.body.content
   const manifest = content[0]

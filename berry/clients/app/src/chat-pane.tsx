@@ -10,16 +10,16 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native"
-import type { AttachmentEntry } from "./attachments.tsx"
+import type { AttachmentEntry } from "./entry.ts"
 import { Viewer } from "./attachments.tsx"
 import { AddressLink } from "./address-link.tsx"
-import type { MediaRef } from "./api.ts"
 import { FaultError } from "./api.ts"
 import { buildFeed, collapsedFeed, foldWork, transientSegments } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
+import { MemorySelection } from "./memory-entry.ts"
 import { color, layout } from "./theme.ts"
 
 /** The air between the last message and the floating composer. */
@@ -66,7 +66,6 @@ export const ChatPane = ({
   // THE COMPOSER SPEAKS TO THE MACHINE: the world's words are appended to the chain wherever the head stands — under a
   // child's run the loop takes them into the child's window (the inbox); the document IS the top frame's thread, the
   // words go to the machine all the same
-  const send = useCallback(async (text: string, attachments: readonly MediaRef[]): Promise<boolean> => machine.send(text, attachments), [machine])
   const closed = machine.page?.status === "closed"
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
   const scroll = useRef<ScrollView>(null)
@@ -91,6 +90,7 @@ export const ChatPane = ({
   const paneActivity = selectedFrameAddress !== undefined && frameRow?.state === "current"
     ? ({ kind: "pending" } as const)
     : machine.activity
+  const tailLabel = liveTail ? activityLabel(paneActivity, machine.currentModel) : undefined
   const [systemTitle, setSystemTitle] = useState<string>()
   useEffect(() => {
     setSystemTitle(undefined)
@@ -103,8 +103,7 @@ export const ChatPane = ({
         if (stale) return
         if (entry.kind !== "block") return
         const root = entry.block
-        const content = root.body.kind === "bytes" ? [] : root.body.kind === "output" ? root.body.completion.content : root.body.content
-        const text = content.map((part) => part.kind === "text" ? part.text : "").join("")
+        const text = MemorySelection.content(root).map((part) => part.kind === "text" ? part.text : "").join("")
         const line = text.split("\n").find((held) => held.trim() !== "")?.trim()
         if (line !== undefined) setSystemTitle(line.length > 80 ? `${line.slice(0, 77)}…` : line)
       })
@@ -133,7 +132,7 @@ export const ChatPane = ({
         </Pressable>
       )}
 
-      <View style={styles.feedHost}>
+      <View style={styles.feed}>
         <ScrollView
           ref={scroll}
           style={styles.feed}
@@ -202,13 +201,13 @@ export const ChatPane = ({
               onOpen={open}
             />
           ) : null}
-          {liveTail && activityLabel(paneActivity, machine.currentModel) !== undefined ? (
+          {tailLabel !== undefined ? (
             <FeedRow
               item={{
                 kind: "chip",
                 id: "activity",
                 context: frame,
-                label: activityLabel(paneActivity, machine.currentModel) as string,
+                label: tailLabel,
                 busy: true,
               }}
               blob={machine.api.payloadUrl}
@@ -237,7 +236,7 @@ export const ChatPane = ({
           </View>
         )}
 
-        <Composer closed={closed} busy={busy} onSend={send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
+        <Composer closed={closed} busy={busy} onSend={machine.send} onStop={machine.interrupt} upload={machine.api.upload.bind(machine.api)} onHeight={setComposerHeight} />
       </View>
 
       {viewing !== undefined && (
@@ -255,7 +254,6 @@ export const ChatPane = ({
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: color.ground },
-  feedHost: { flex: 1 },
   feed: { flex: 1 },
   feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },
   contextHead: { gap: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: color.border },

@@ -4,38 +4,29 @@ import { CommandLine } from "../infra/cli.ts"
 import type { WireContent } from "../server/wire.ts"
 import { MachineClient } from "./client.ts"
 
-class Console {
-  readonly #client: MachineClient
+const textOf = (content: WireContent): string =>
+  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block : JSON.stringify(part.value)).join(" ")
 
-  constructor(args: readonly string[]) {
-    const line = new CommandLine(args)
-    this.#client = new MachineClient(line.value("--server") ?? "http://127.0.0.1:8787")
-  }
-
-  async run(): Promise<void> {
-    const lines = createInterface({ input: stdin, output: stdout })
-    try {
-      for (;;) {
-        const input = (await lines.question("> ")).trim()
-        if (input === "/quit" || input === "/exit") return
-        if (input === "/interrupt") {
-          await this.#client.interrupt()
-          continue
-        }
-        if (input === "") continue
-        await this.#client.send(input)
-        const page = await this.#client.settle()
-        const output = [...page.trace].reverse().find((block) => block.body.kind === "output")
-        if (output?.body.kind === "output") console.log(this.#text(output.body.completion.content))
+const run = async (args: readonly string[]): Promise<void> => {
+  const client = new MachineClient(new CommandLine(args).value("--server") ?? "http://127.0.0.1:8787")
+  const lines = createInterface({ input: stdin, output: stdout })
+  try {
+    for (;;) {
+      const input = (await lines.question("> ")).trim()
+      if (input === "/quit" || input === "/exit") return
+      if (input === "/interrupt") {
+        await client.interrupt()
+        continue
       }
-    } finally {
-      lines.close()
+      if (input === "") continue
+      await client.send(input)
+      const page = await client.settle()
+      const output = page.trace.findLast((block) => block.body.kind === "output")
+      if (output?.body.kind === "output") console.log(textOf(output.body.completion.content))
     }
-  }
-
-  #text(content: WireContent): string {
-    return content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block : JSON.stringify(part.value)).join(" ")
+  } finally {
+    lines.close()
   }
 }
 
-await new Console(process.argv.slice(2)).run()
+await run(process.argv.slice(2))

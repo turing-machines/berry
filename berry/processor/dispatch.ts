@@ -1,5 +1,6 @@
 import type { Address } from "../memory/address.ts"
 import type { Block, Call, Completion, Content } from "../memory/block.ts"
+import { faultContent } from "../memory/block.ts"
 import type { Context, Registers } from "./compile.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { Resolver } from "./resolver.ts"
@@ -23,7 +24,7 @@ export type DispatchResult = Readonly<{
 
 export type DispatcherOptions = Readonly<{
   semantics: Readonly<{
-    appendFault(output: Block, at: number, fault: ProcessorFault, lead?: Address): Registers
+    appendFault(output: Block, at: number, fault: ProcessorFault): Registers
     appendResult(output: Block, at: number, lead: Address, content: Content, references?: readonly Address[]): Address
     block(address: Address): Block
     builtin(tool: string): boolean
@@ -106,7 +107,7 @@ export class Dispatcher {
     for (const [at, call] of decoded.calls.entries()) {
       const rejected = decoded.faults.get(at)
       if (rejected !== undefined) {
-        lead = this.#semantics.appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: rejected.code, message: rejected.message } } }])
+        lead = this.#semantics.appendResult(output, at, lead, faultContent(rejected.code, rejected.message))
         settled = this.#semantics.derive(lead)
         continue
       }
@@ -118,7 +119,7 @@ export class Dispatcher {
         const fault = error instanceof ProcessorFault
           ? error
           : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
-        lead = this.#semantics.appendResult(output, at, lead, [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }])
+        lead = this.#semantics.appendResult(output, at, lead, faultContent(fault.code, fault.message))
       }
       settled = this.#semantics.derive(lead)
     }

@@ -5,13 +5,16 @@ import { CanonicalCodec } from "../memory/codec.ts"
 
 /** The one traversal every reference law shares: visit each string leaf of
  * an argument tree or content value; only the leaf rule differs. */
-const eachString = (value: unknown, leaf: (held: string) => void): void => {
+export const eachString = (value: unknown, leaf: (held: string) => void): void => {
   if (typeof value === "string") leaf(value)
   else if (Array.isArray(value)) for (const item of value) eachString(item, leaf)
   else if (typeof value === "object" && value !== null) for (const item of Object.values(value)) eachString(item, leaf)
 }
 
 const TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?|sha256:[0-9a-f]{64}/g
+
+/** The short designation: the twelve-hex prefix under the local mark. */
+const shortWord = (address: Address): string => `#${address.digest.slice(0, 12)}`
 
 /** The road back, stated in the refusal itself: a designation that left
  * the bounded window is not gone, and the fault must not read as loss
@@ -41,7 +44,7 @@ export class Resolver {
       .sort((left, right) => left.value < right.value ? -1 : left.value > right.value ? 1 : 0)
     const prefixes = new Map<string, Address[]>()
     for (const address of unique) {
-      const short = `#${address.digest.slice(0, 12)}`
+      const short = shortWord(address)
       const held = prefixes.get(short) ?? []
       held.push(address)
       prefixes.set(short, held)
@@ -56,7 +59,7 @@ export class Resolver {
     const byValue = new Map<string, string>()
     const addressSyntax = new Map<string, Address>()
     for (const address of unique) {
-      const short = `#${address.digest.slice(0, 12)}`
+      const short = shortWord(address)
       const word = (prefixes.get(short)?.length ?? 0) === 1 ? short : `#${address.digest}`
       add(word, address)
       byValue.set(address.value, word)
@@ -161,13 +164,6 @@ export class Resolver {
       throw new Error(`designation ${value} is not visible — ${RECOVERY}`)
     }
     return address
-  }
-
-  text(text: string): string {
-    return text.replace(TOKEN, (token) => {
-      if (this.resolve(token) !== undefined) return token
-      return `address-like(${localWord(token)?.slice(1) ?? token})`
-    })
   }
 
   static recorded(address: unknown, parents: readonly Address[]): Address | undefined {

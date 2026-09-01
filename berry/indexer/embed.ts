@@ -23,14 +23,8 @@ const normalize = (vector: Float32Array): Float32Array => {
 
 /** Deterministic lexical projection used when no vector service is seated. */
 export class TrigramEmbedder implements Embedder {
-  readonly id: string
-  readonly #dimensions: number
-
-  constructor(dimensions = 256) {
-    if (!Number.isSafeInteger(dimensions) || dimensions <= 0) throw new Error("trigram dimensions must be a positive integer")
-    this.#dimensions = dimensions
-    this.id = `trigram-${dimensions}`
-  }
+  readonly #dimensions = 256
+  readonly id = `trigram-${this.#dimensions}`
 
   embed(texts: readonly string[], signal?: AbortSignal): Promise<readonly Float32Array[]> {
     return Promise.resolve(texts.map((text) => {

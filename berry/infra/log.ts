@@ -1,6 +1,6 @@
 import { appendFileSync } from "node:fs"
 
-export type Level = "trace" | "info" | "warn" | "fault"
+type Level = "trace" | "info" | "warn" | "fault"
 const RANK: Readonly<Record<string, number>> = { trace: 0, info: 1, warn: 2, fault: 3, off: 4 }
 
 export interface LogSink {

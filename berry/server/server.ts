@@ -24,7 +24,7 @@ import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { PaneMessage, PaneSink } from "../world/pane.ts"
 import type { PeerDoor } from "../world/peer.ts"
-import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, SightMessage, SightPage, TracePage, ViewRow, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
+import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
 import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
@@ -166,7 +166,7 @@ export class BerryServer {
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://berry")
     if (url.pathname.startsWith("/route/")) {
-      if (request.headers.origin !== undefined && request.headers.origin !== "null" && !this.#originAllowed(request.headers.origin)) {
+      if (!this.#routeOriginAllowed(request.headers.origin)) {
         this.#fault(response, 403, "origin_forbidden", "a process route accepts its opaque live frame and configured origins")
         return
       }
@@ -183,7 +183,7 @@ export class BerryServer {
       if (this.#documentNavigation(request)) {
         await this.#enterRoute(response, routed, request)
       } else {
-        this.#proxyRoute(request, response, routed, routed.prefix)
+        this.#proxyRoute(request, response, routed)
       }
       return
     }
@@ -267,12 +267,12 @@ export class BerryServer {
    * document to one isolated Berry-owned origin; that origin makes an
    * arbitrary site's `/` its own root rather than Berry's control root. The
    * private loopback target never crosses the wire. */
-  #proxyRoute(request: IncomingMessage, response: ServerResponse, resolved: Routed, publicRoot: string, origin?: RouteOrigin): void {
+  #proxyRoute(request: IncomingMessage, response: ServerResponse, resolved: Pick<Routed, "process" | "prefix" | "target">, origin?: RouteOrigin): void {
     const headers = this.#upstreamHeaders(request, resolved.target, origin?.cookies)
     const send = resolved.target.protocol === "https:" ? httpsRequest : httpRequest
     const upstream = send(resolved.target, { method: request.method, headers }, (received) => {
       if (origin !== undefined) this.#rememberCookies(received.headers["set-cookie"], origin.cookies)
-      const projected = this.#downstreamHeaders(received.headers, { publicRoot, target: resolved.target, privateCookies: origin !== undefined })
+      const projected = this.#downstreamHeaders(received.headers, { publicRoot: resolved.prefix, target: resolved.target, privateCookies: origin !== undefined })
       response.writeHead(received.statusCode ?? 502, projected)
       received.pipe(response)
     })
@@ -320,7 +320,7 @@ export class BerryServer {
       let origin: RouteOrigin | undefined
       const server = createServer((request, response) => {
         const url = new URL(request.url ?? "/", "http://route")
-        if (request.headers.origin !== undefined && request.headers.origin !== "null") {
+        if (!this.#opaqueOrigin(request.headers.origin)) {
           this.#fault(response, 403, "origin_forbidden", "a process origin accepts its opaque live frame")
           return
         }
@@ -335,13 +335,7 @@ export class BerryServer {
           return
         }
         const target = askedEntry === null ? this.#originTarget(route.target, url) : this.#entryTarget(route.target, url)
-        this.#proxyRoute(request, response, {
-          process,
-          prefix: "/",
-          target,
-          publicPath: url.pathname,
-          publicSearch: url.search,
-        }, "/", origin)
+        this.#proxyRoute(request, response, { process, prefix: "/", target }, origin)
       })
       server.on("connection", (socket) => {
         sockets.add(socket)
@@ -350,17 +344,11 @@ export class BerryServer {
       server.on("upgrade", (request, socket, head) => {
         const url = new URL(request.url ?? "/", "http://route")
         const route = this.#world.route(process)
-        if (route === undefined || origin === undefined || (request.headers.origin !== undefined && request.headers.origin !== "null")) {
+        if (route === undefined || origin === undefined || !this.#opaqueOrigin(request.headers.origin)) {
           socket.destroy()
           return
         }
-        this.#proxyUpgrade(request, socket, head, {
-          process,
-          prefix: "/",
-          target: this.#originTarget(route.target, url),
-          publicPath: url.pathname,
-          publicSearch: url.search,
-        }, origin.cookies)
+        this.#proxyUpgrade(request, socket, head, this.#originTarget(route.target, url), origin.cookies)
       })
       const failed = (error: Error): void => reject(error)
       server.once("error", failed)
@@ -421,19 +409,19 @@ export class BerryServer {
 
   #routeUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
     const resolved = this.#routed(url)
-    if (resolved === undefined || (request.headers.origin !== undefined && request.headers.origin !== "null" && !this.#originAllowed(request.headers.origin))) {
+    if (resolved === undefined || !this.#routeOriginAllowed(request.headers.origin)) {
       socket.destroy()
       return
     }
-    this.#proxyUpgrade(request, socket, head, resolved)
+    this.#proxyUpgrade(request, socket, head, resolved.target)
   }
 
-  #proxyUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, resolved: Routed, cookies?: ReadonlyMap<string, string>): void {
-    const headers = this.#upstreamHeaders(request, resolved.target, cookies)
+  #proxyUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, target: URL, cookies?: ReadonlyMap<string, string>): void {
+    const headers = this.#upstreamHeaders(request, target, cookies)
     headers["connection"] = "Upgrade"
     headers["upgrade"] = request.headers.upgrade ?? "websocket"
-    const send = resolved.target.protocol === "https:" ? httpsRequest : httpRequest
-    const upstream = send(resolved.target, { method: request.method, headers })
+    const send = target.protocol === "https:" ? httpsRequest : httpRequest
+    const upstream = send(target, { method: request.method, headers })
     upstream.once("upgrade", (received, peer, peerHead) => {
       const status = `HTTP/${received.httpVersion} ${received.statusCode ?? 101} ${received.statusMessage ?? "Switching Protocols"}\r\n`
       const fields = received.rawHeaders.reduce((text, value, at) => text + (at % 2 === 0 ? `${value}: ` : `${value}\r\n`), "")
@@ -575,10 +563,8 @@ export class BerryServer {
   #view(response: ServerResponse, url: URL): void {
     const [spelled = "", ...rawLabels] = url.pathname.slice("/view/".length).split("/")
     const labels = rawLabels.map((label) => decodeURIComponent(label)).filter((label) => label !== "")
-    let address: Address
-    try {
-      address = Address.parse(decodeURIComponent(spelled))
-    } catch {
+    const address = Address.of(decodeURIComponent(spelled))
+    if (address === undefined) {
       this.#fault(response, 404, "view_unknown", "the view door serves /view/<address>[/<path>]")
       return
     }
@@ -736,9 +722,7 @@ export class BerryServer {
       frames,
       names,
       descriptors: [...descriptors.values()],
-      views: this.#world.views().map((held): ViewRow => held.kind === "route"
-        ? { kind: "route", process: held.process, title: held.title, raise: held.raise }
-        : { kind: "pane", process: held.process, title: held.title, raise: held.raise }),
+      views: this.#world.views(),
     }
   }
 
@@ -752,7 +736,7 @@ export class BerryServer {
   }
 
   async #send(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const body = await this.#readJson(request, 1_000_000)
+    const body = await this.#readJson(request)
     if (!CanonicalCodec.isRecord(body)) {
       this.#fault(response, 400, "send_invalid")
       return
@@ -799,13 +783,18 @@ export class BerryServer {
     this.#answer(response, 202, { address: address.value })
   }
 
-  /** THE VIEW ACT: a human interaction on a presented control returns as
-   * one ordinary input Block. The whole request refuses rather than
-   * half-lands; the source block part makes the control's output a
-   * machine-authored typed parent the control cannot forge. The machine
-   * gains no vocabulary here: the slot is the eye's number, never parsed
-   * against the words. An event supersedes like any operator word; a
-   * fault is a machine-side word staged at the cycle boundary. */
+  /** THE VIEW ACT (POST /send): a human interaction on a presented control
+   * returns as one ordinary input Block. `view` names the control — the
+   * output that spoke its ```ui fence and the fence's zero-based physical
+   * ordinal, so a client upgrade never renumbers the past — and exactly one
+   * of `event` and `fault` carries the content. The whole request refuses
+   * rather than half-lands; the act normalizes to [{json:{view:{slot,
+   * event|fault}}}, {block: source}], so the source block part makes the
+   * control's output a machine-authored typed parent the control cannot
+   * forge. The machine gains no vocabulary here: the slot is the eye's
+   * number, never parsed against the words. An event supersedes like any
+   * operator word; a fault is a machine-side word staged at the cycle
+   * boundary. */
   #act(response: ServerResponse, body: Readonly<{ [key: string]: WireJson }>): void {
     const expected = "{ view: { source: sha256:<hex>, slot: <int> }, event } | { view: { source, slot }, fault }"
     const view = body["view"]
@@ -823,10 +812,8 @@ export class BerryServer {
       this.#fault(response, 400, "view_act_invalid", expected)
       return
     }
-    let source: Address
-    try {
-      source = Address.parse(view["source"])
-    } catch {
+    const source = Address.of(view["source"])
+    if (source === undefined) {
       this.#fault(response, 400, "view_act_invalid", expected)
       return
     }
@@ -914,10 +901,8 @@ export class BerryServer {
   }
 
   #memory(response: ServerResponse, url: URL): void {
-    let address: Address
-    try {
-      address = Address.parse(url.searchParams.get("address") ?? "")
-    } catch {
+    const address = Address.of(url.searchParams.get("address") ?? "")
+    if (address === undefined) {
       this.#fault(response, 400, "address_invalid")
       return
     }
@@ -938,10 +923,8 @@ export class BerryServer {
    * whole. A pure projection: summaries are derived, nothing commits. */
   #lineage(response: ServerResponse, url: URL): void {
     const spoken = url.searchParams.get("from")
-    let from: Address
-    try {
-      from = spoken === null || spoken === "" ? this.#world.registers.head : Address.parse(spoken)
-    } catch {
+    const from = spoken === null || spoken === "" ? this.#world.registers.head : Address.of(spoken)
+    if (from === undefined) {
       this.#fault(response, 400, "address_invalid")
       return
     }
@@ -1156,6 +1139,16 @@ export class BerryServer {
     }
   }
 
+  /** A process origin accepts only its opaque live frame (no Origin, or the sandbox's "null"). */
+  #opaqueOrigin(origin: string | undefined): boolean {
+    return origin === undefined || origin === "null"
+  }
+
+  /** A process route accepts its opaque live frame and the configured origins. */
+  #routeOriginAllowed(origin: string | undefined): boolean {
+    return origin === "null" || this.#originAllowed(origin)
+  }
+
   #originAllowed(origin: string | undefined): boolean {
     if (origin === undefined || origin === "berry://app" || this.#origins.includes(origin)) return true
     try {
@@ -1181,8 +1174,8 @@ export class BerryServer {
     return !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || start >= end ? "unsatisfiable" : { start, end }
   }
 
-  async #readJson(request: IncomingMessage, limit: number): Promise<WireJson> {
-    const bytes = await this.#readBytes(request, limit)
+  async #readJson(request: IncomingMessage): Promise<WireJson> {
+    const bytes = await this.#readBytes(request, 1_000_000)
     try {
       return JSON.parse(bytes.length === 0 ? "{}" : new TextDecoder().decode(bytes)) as WireJson
     } catch {

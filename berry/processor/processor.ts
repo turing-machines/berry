@@ -6,12 +6,12 @@ import { ProcessorFault } from "./fault.ts"
 import { forkOf, frameOf } from "./fork.ts"
 import { Loop } from "./loop.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
-import { CompileFault, ContextCompiler, INSTRUCTIONS } from "./compile.ts"
+import { ContextCompiler, INSTRUCTIONS } from "./compile.ts"
 import type { HeadPort, LogPort, ToolPort, ToolRequest } from "./port.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
-import { BlockDraft, childHeadOf, valueContent } from "../memory/block.ts"
+import { BlockDraft, childHeadOf, contentJson, faultContent, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -20,9 +20,6 @@ import { Payload } from "../memory/payload.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import { argumentCandidates, assertArgumentKeys, assertArguments } from "./schema.ts"
-
-export { ProcessorFault } from "./fault.ts"
-export type { ProcessorFaultCode } from "./fault.ts"
 
 export type ProcessorOptions = Readonly<{
   memory: Memory
@@ -44,8 +41,6 @@ export type StepResult = Readonly<{
   halted: boolean
   requests?: readonly ToolRequest[]
 }>
-
-export type { HeadPort, LogPort, ToolAnswerPort, ToolPort, ToolRequest } from "./port.ts"
 
 export type RunResult = Readonly<{
   head: Address
@@ -90,11 +85,11 @@ export class Processor {
     if (!Number.isSafeInteger(this.#outputWindow) || this.#outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
     this.#dispatcher = new Dispatcher({
       semantics: {
-        appendFault: (output, at, fault, lead) => this.#appendFault(output, at, fault, lead ?? output.address),
+        appendFault: (output, at, fault) => this.#appendFault(output, at, fault),
         appendResult: (output, at, lead, content, references) => this.#appendResult(output, at, lead, content, references ?? []),
         block: (address) => this.#block(address),
         builtin: (tool) => this.#builtin(tool),
-        compile: (registers) => this.#compile(registers),
+        compile: (registers) => this.#compiler.compile(registers),
         decode: (completion, context) => this.#decode(completion, context),
         derive: (head) => this.#derive(head),
         execute: (output, call, addresses) => this.#execute(output, call, addresses),
@@ -161,7 +156,7 @@ export class Processor {
   }
 
   context(): Context {
-    return this.#compile(this.registers)
+    return this.#compiler.compile(this.registers)
   }
 
   subscribe(listener: (head: Address) => void): () => void {
@@ -288,7 +283,7 @@ export class Processor {
     }
     let decoded: DispatchDecoded
     try {
-      decoded = this.#decode(request.body.completion, this.#compile(this.#priorRegisters(request)))
+      decoded = this.#decode(request.body.completion, this.#compiler.compile(this.#priorRegisters(request)))
     } catch {
       return none
     }
@@ -379,7 +374,7 @@ export class Processor {
     if (request.tool !== "call") throw new ProcessorFault("invalid_registers", "fork requires a call request")
     const output = this.#block(request.output)
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "fork request is not an output Block")
-    const context = this.#compile(this.#priorRegisters(output))
+    const context = this.#compiler.compile(this.#priorRegisters(output))
     const decoded = this.#decode(output.body.completion, context)
     const call = decoded.calls[request.at]
     if (call?.tool !== "call" || decoded.faults.has(request.at)) throw new ProcessorFault("invalid_registers", "fork request does not name a valid call slot")
@@ -428,7 +423,7 @@ export class Processor {
     if (this.#halted(registers)) return { head: registers.head, halted: true }
 
     const cycle = registers
-    const context = this.#compile(cycle)
+    const context = this.#compiler.compile(cycle)
     let completion: Completion
     try {
       completion = await this.#infer(context, options.observe ?? true, options.signal)
@@ -477,17 +472,7 @@ export class Processor {
   #trapAt(headAddress: Address, fault: ProcessorFault): Address {
     const registers = this.#derive(headAddress)
     if (this.#halted(registers)) return registers.head
-    const content: Content = [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }]
-    return this.#memory.append(BlockDraft.output({ stop: "trap", content }, registers.head, "processor"))
-  }
-
-  #compile(registers: Registers): Context {
-    try {
-      return this.#compiler.compile(registers)
-    } catch (error) {
-      if (error instanceof CompileFault) throw new ProcessorFault(error.code, error.message, { cause: error })
-      throw error
-    }
+    return this.#memory.append(BlockDraft.output({ stop: "trap", content: faultContent(fault.code, fault.message) }, registers.head, "processor"))
   }
 
   async #infer(context: Context, observe: boolean, signal?: AbortSignal): Promise<Completion> {
@@ -610,10 +595,8 @@ export class Processor {
     return this.#memory.append(BlockDraft.result(output.address, content, { at, lead }, references))
   }
 
-  #appendFault(output: Block, at: number, fault: ProcessorFault, lead = output.address): Registers {
-    const content: Content = [{ kind: "json", value: { ok: false, error: { code: fault.code, message: fault.message } } }]
-    const head = this.#appendResult(output, at, lead, content)
-    return this.#derive(head)
+  #appendFault(output: Block, at: number, fault: ProcessorFault): Registers {
+    return this.#derive(this.#appendResult(output, at, output.address, faultContent(fault.code, fault.message)))
   }
 
   #derive(head: Address): Registers {
@@ -696,12 +679,8 @@ export class Processor {
     const completion = block.body.completion
     const entryCall = completion.call
     if (entryCall === undefined) return undefined
-    let callerAddress: Address
-    try {
-      callerAddress = Address.parse(fork.call)
-    } catch {
-      return undefined
-    }
+    const callerAddress = Address.of(fork.call)
+    if (callerAddress === undefined) return undefined
     const parents = this.#graph.parents(block.address)
     if (!parents.some((parent) => parent.equals(callerAddress))) return undefined
     const caller = this.#memory.get(callerAddress)
@@ -710,7 +689,7 @@ export class Processor {
       const prior = derivedPrior ?? this.#priorRegisters(block)
       const callerLead = this.#graph.parents(caller.address)[0]
       if (callerLead?.equals(prior.head) !== true || parents[0]?.equals(prior.head) !== true) return undefined
-      const decoded = this.#decode(caller.body.completion, this.#compile(prior))
+      const decoded = this.#decode(caller.body.completion, this.#compiler.compile(prior))
       const call = decoded.calls[fork.at]
       if (call?.tool !== "call" || decoded.faults.has(fork.at)) return undefined
       if (this.#json.stringify(call.args) !== this.#json.stringify(entryCall.args)) return undefined
@@ -764,7 +743,7 @@ export class Processor {
       case "input":
       case "data":
       case "result":
-        return this.#json.stringify(this.#contentJson(block.body.content))
+        return this.#json.stringify(contentJson(block.body.content))
       case "output":
         return this.#json.stringify(this.#completionJson(block.body.completion))
       case "bytes":
@@ -774,14 +753,10 @@ export class Processor {
     }
   }
 
-  #contentJson(content: Content): Json {
-    return content.map((part) => part.kind === "block" ? { kind: "block", block: part.block.value } : part as unknown as Json)
-  }
-
   #completionJson(completion: Completion): Json {
     return {
       stop: completion.stop,
-      content: this.#contentJson(completion.content),
+      content: contentJson(completion.content),
       ...(completion.call === undefined ? {} : { call: completion.call as unknown as Json }),
       ...(completion.calls === undefined ? {} : { calls: completion.calls as unknown as Json }),
     }

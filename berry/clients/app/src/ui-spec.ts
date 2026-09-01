@@ -33,7 +33,7 @@ export type FormSpec = Readonly<{ kind: "form"; ask: string; fields: readonly Fo
  * takes the face down. */
 export type SurfaceSpec = Readonly<{ kind: "surface"; name: string; from: string | null }>
 
-export type UiSpec = ChoiceSpec | FormSpec | SurfaceSpec
+type UiSpec = ChoiceSpec | FormSpec | SurfaceSpec
 
 /** The control's identity on the act road. */
 export type ViewKey = Readonly<{ source: string; slot: number }>
@@ -122,14 +122,14 @@ const FENCE = /^[ \t]*```ui[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm
 /** One slice of a message as the reading returns it: words, or a
  * declaration standing at its fence's own place between them. Every
  * segment born of a fence carries the fence's physical slot. */
-export type UiSegment =
+type UiSegment =
   | Readonly<{ kind: "words"; text: string }>
   | Readonly<{ kind: "control"; slot: number; spec: ChoiceSpec | FormSpec }>
   /** `raw` is the fence exactly as written: a declaration whose `from`
    * the record's own edges cannot prove degrades back to this code. */
   | Readonly<{ kind: "surface"; slot: number; spec: SurfaceSpec; raw: string }>
 
-export type UiReading = Readonly<{ segments: readonly UiSegment[]; fences: number }>
+type UiReading = Readonly<{ segments: readonly UiSegment[]; fences: number }>
 
 /** The fence reading: every ```ui fence whose body reads as a known
  * declaration lifts AT ITS PLACE — the message returns as ordered
@@ -214,7 +214,7 @@ export const foldAnswers = (events: readonly unknown[]): UiAnswers => {
  * [{kind:"json",value:{view:{slot,event|fault}}},{kind:"block",block:source}].
  * The reader is the compiler's structural twin (processor/compile.ts
  * isViewAct); the doctrine test pins the two against one wire. */
-export type ViewActFact = Readonly<{ source: string; slot: number; report: "event" | "fault"; value: WireJson }>
+type ViewActFact = Readonly<{ source: string; slot: number; report: "event" | "fault"; value: WireJson }>
 
 export const viewActOf = (content: WireContent): ViewActFact | undefined => {
   if (content.length !== 2) return undefined

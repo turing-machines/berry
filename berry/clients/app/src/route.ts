@@ -32,9 +32,6 @@ export class GlassRoute {
     return `/memory?address=${encodeURIComponent(this.address)}`
   }
 
-  get canonicalAddress(): string | undefined {
-    return this.address !== undefined && ADDRESS.test(this.address) ? this.address : undefined
-  }
 }
 
 export const isCanonicalAddress = (value: string): boolean => ADDRESS.test(value)

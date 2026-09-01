@@ -53,7 +53,7 @@ export type Carrier = (payload: Extract<MessageBlock, { type: "payload" }>) => J
 /** The chat dialect's carrier over a memory: `image/*` rides as an `image_url` data URI and `video/*` as a
  * `video_url` data URI (the router dialect's stated video shape) when the model's input modalities include that
  * kind; every other kind, or a model that does not read it, carries nothing. */
-const carrierOf = (inputModalities: readonly string[], memory: Memory): Carrier => (payload) => {
+export const carrierOf = (inputModalities: readonly string[], memory: Memory): Carrier => (payload) => {
   const kind = payload.mediaType.startsWith("image/") ? "image" : payload.mediaType.startsWith("video/") ? "video" : undefined
   if (kind === undefined || !inputModalities.includes(kind)) return undefined
   let bytes: Uint8Array
@@ -96,7 +96,7 @@ const addressed = (context: Context, address: Context["system"]["address"], cont
  * window tells the line's story in time order without pretending that a
  * Processor-authored return is World input.
  */
-const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
+export const wireMessages = (context: Context, carry: Carrier = () => undefined): readonly WireMessage[] => {
   const out: WireMessage[] = []
   // the model's own thinking rides back only on the window's LAST assistant
   // message — the open tool bundle it must continue; older reasoning is the
@@ -108,7 +108,7 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
   // beside its standing statement in the system words.
   if (context.argument !== undefined) out.push({ role: "user", content: addressed(context, context.argument.address, context.argument.text) })
   // the open bundle: the last assistant message's calls not yet answered on the wire, by wire id
-  let open: { at: number; calls: Map<string, { name: string; args: Json }> } | undefined
+  let open: { calls: Map<string, { name: string; args: Json }> } | undefined
   // payloads loaded by the open bundle's results: delivered as one user message once the bundle is answered, so the
   // dialect's adjacency (assistant tool_calls, then its tool messages, unbroken) holds
   let pending: Json[] = []
@@ -138,7 +138,7 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
       const tool_calls = uses.map((held): Json => ({ id: wireIdOf(held.id), type: "function", function: { name: held.name, arguments: json.stringify(held.args ?? {}) } }))
       out.push({ role: "assistant", content: addressed(context, message.address, text), ...(tool_calls.length === 0 ? {} : { tool_calls }) })
       lastAssistant = message.reasoning === undefined ? undefined : { at: out.length - 1, reasoning: message.reasoning }
-      open = uses.length === 0 ? undefined : { at: out.length - 1, calls: new Map(uses.map((held) => [wireIdOf(held.id), { name: held.name, args: held.args }])) }
+      open = uses.length === 0 ? undefined : { calls: new Map(uses.map((held) => [wireIdOf(held.id), { name: held.name, args: held.args }])) }
     } else {
       for (const held of message.blocks) {
         if (held.type !== "tool_result") continue
@@ -169,7 +169,7 @@ const wireMessages = (context: Context, carry: Carrier = () => undefined): reado
 }
 
 /** The step's tool definitions, projected as the dialect's functions. */
-const wireTools = (tools: readonly ToolDefinition[]): readonly Json[] =>
+export const wireTools = (tools: readonly ToolDefinition[]): readonly Json[] =>
   tools.map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
 
 /** The address column on the wire: the compile heads every message with its
@@ -217,7 +217,7 @@ const COLUMNS_AT_START = new RegExp(`^(?:\\s+|\\[#${COLUMN_WORD}\\])+`, "i")
  * caller can warn at the end — a silently vanished channel is the same
  * lie as a silent empty success.
  */
-const foldStream = async (
+export const foldStream = async (
   chunks: AsyncIterable<Json>,
   listener?: Listener,
 ): Promise<Readonly<{ payload: Json; unconsumed: Readonly<{ [field: string]: number }> }>> => {
@@ -415,7 +415,7 @@ const liftTrailingCall = (spoken: string): Readonly<{ text: string; call?: Call 
   }
 }
 
-const readCompletion = (payload: Json): Completion => {
+export const readCompletion = (payload: Json): Completion => {
   const root = CanonicalCodec.isRecord(payload) ? payload : {}
   const choices = root["choices"]
   const choice = Array.isArray(choices) && choices.length > 0 ? choices[0] : undefined
@@ -461,14 +461,4 @@ const readCompletion = (payload: Json): Completion => {
     return { ...completionOf("halt", words, [lifted.call]), ...carried }
   }
   return { stop: "halt", content, ...carried }
-}
-
-/** The one mapping between a compiled context and provider chat notation
- * (§9). Each member IS the module's one spelling — no delegating hop. */
-export class ChatWire {
-  static readonly carrier = carrierOf
-  static readonly messages = wireMessages
-  static readonly tools = wireTools
-  static readonly fold = foldStream
-  static readonly completion = readCompletion
 }

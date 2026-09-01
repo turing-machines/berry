@@ -135,10 +135,9 @@ export class SemanticSidecar {
   }
 
   /** Coverage is the commit: every semantic chunk must already stand. */
-  cover(address: string, chunks: readonly SemanticChunk[] = []): void {
+  cover(address: string): void {
     if (!isCanonicalAddress(address)) throw new Error("coverage requires a canonical address")
     if (this.#covered.has(address)) return
-    this.stage(address, chunks)
     appendFileSync(join(this.#directory, "covered"), `${address}\n`, { flush: true })
     this.#covered.add(address)
     this.#writeMeta()

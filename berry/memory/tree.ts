@@ -115,14 +115,10 @@ export class Tree {
     return this.#byLabel.get(label)
   }
 
-  draft(provenance: Provenance = "world"): BlockDraft {
-    return BlockDraft.data([
+  write(memory: Memory, provenance: Provenance = "world"): Address {
+    return memory.append(BlockDraft.data([
       { kind: "json", value: { tree: this.entries.map((entry) => entry.label) } },
       ...this.entries.map((entry) => ({ kind: "block" as const, block: entry.address })),
-    ], provenance)
-  }
-
-  write(memory: Memory, provenance: Provenance = "world"): Address {
-    return memory.append(this.draft(provenance))
+    ], provenance))
   }
 }

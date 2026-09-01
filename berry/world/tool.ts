@@ -1,9 +1,8 @@
 import type { Content } from "../memory/block.ts"
+import { faultContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { ToolDefinition, ToolRequest } from "../processor/port.ts"
-
-export type ToolInvocation = ToolRequest
 
 /** Processor has already normalized and validated ordinary recorded requests.
  * This schema-derived gate also protects direct Tool use in tests/compositions;
@@ -18,13 +17,13 @@ export const toolArguments = (definition: ToolDefinition, args: Json): Readonly<
 }
 
 /** A pending Tool settlement is keyed by its recorded call slot. */
-export const invocationKey = (invocation: ToolInvocation): string => `${invocation.output.value}:${invocation.at}`
+export const invocationKey = (invocation: ToolRequest): string => `${invocation.output.value}:${invocation.at}`
 
 export interface Tool {
   readonly definition: ToolDefinition
-  invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content>
-  committed?(invocation: ToolInvocation): void
-  abandoned?(invocation: ToolInvocation): void
+  invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content>
+  committed?(invocation: ToolRequest): void
+  abandoned?(invocation: ToolRequest): void
 }
 
 export class ToolAnswer {
@@ -74,7 +73,7 @@ export class Tools {
     if (signal?.aborted === true) throw new DOMException("tool bundle interrupted", "AbortError")
     const tool = this.#tools.get(request.tool)
     if (tool === undefined) {
-      return new ToolAnswer(request, [{ kind: "json", value: { ok: false, error: { code: "tool_absent", message: `no tool named ${request.tool}` } } }])
+      return new ToolAnswer(request, faultContent("tool_absent", `no tool named ${request.tool}`))
     }
     try {
       const content = await this.#interruptible(tool.invoke(request.args, signal, request), signal)
@@ -82,21 +81,16 @@ export class Tools {
       return new ToolAnswer(request, content, tool)
     } catch (error) {
       signal?.throwIfAborted()
-      return new ToolAnswer(request, [{
-        kind: "json",
-        value: { ok: false, error: { code: "tool_failed", message: error instanceof Error ? error.message : "tool failed" } },
-      }])
+      return new ToolAnswer(request, faultContent("tool_failed", error instanceof Error ? error.message : "tool failed"))
     }
   }
 
   async #interruptible<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal === undefined) return pending
-    if (signal.aborted) throw new DOMException("tool bundle interrupted", "AbortError")
     let rejectInterrupt: ((reason: DOMException) => void) | undefined
     const interrupted = new Promise<never>((_resolve, reject) => { rejectInterrupt = reject })
     const interrupt = (): void => rejectInterrupt?.(new DOMException("tool bundle interrupted", "AbortError"))
     signal.addEventListener("abort", interrupt, { once: true })
-    if (signal.aborted) interrupt()
     try {
       return await Promise.race([pending, interrupted])
     } finally {

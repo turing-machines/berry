@@ -29,19 +29,9 @@ const INPUT_MAX_HEIGHT = 148
 export const draftStore = new CoalescedStore<string>("berry/draft", (text) => text ?? "", (text) => text)
 const web = Platform.OS === "web"
 
-const objectUrlOf = (file: File): string | undefined => {
-  const scope = globalThis as { URL?: { createObjectURL?: (source: File) => string } }
-  try {
-    return typeof scope.URL?.createObjectURL === "function" ? scope.URL.createObjectURL(file) : undefined
-  } catch {
-    return undefined
-  }
-}
-
+/** Files enter only on the web (a document to pick, paste or drop into), where object URLs exist. */
 const revokeObjectUrl = (url: string | undefined): void => {
-  if (url === undefined) return
-  const scope = globalThis as { URL?: { revokeObjectURL?: (url: string) => void } }
-  if (typeof scope.URL?.revokeObjectURL === "function") scope.URL.revokeObjectURL(url)
+  if (url !== undefined) URL.revokeObjectURL(url)
 }
 
 export const Composer = ({
@@ -101,7 +91,7 @@ export const Composer = ({
         // octet-stream when it has none — written here once, never re-guessed
         const mediaType = file.type !== "" ? file.type : "application/octet-stream"
         const family = mediaType.split("/")[0]
-        const previewUrl = family === "image" || family === "video" ? objectUrlOf(file) : undefined
+        const previewUrl = family === "image" || family === "video" ? URL.createObjectURL(file) : undefined
         setStaged((prior) => [
           ...prior,
           {

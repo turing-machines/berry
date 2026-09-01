@@ -128,11 +128,7 @@ const proseOfJson = (value: unknown): string => JSON.stringify(value, null, 1)
  * record keeps every byte); blank runs collapse so a repainting TUI
  * reads as text, not as cursor arithmetic. */
 const CONTROL = /\u001b\[[0-9;?]*[ -\/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b[@-Z\\^_]|\r/g
-export const stripControl = (text: string): string => text.replace(CONTROL, "").replace(/\n{3,}/g, "\n\n").trim()
-
-/** A machine's name for the eye: the algorithm and the first hex of the
- * key — enough to tell two peers apart, never the whole 72 characters. */
-export const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)
+const stripControl = (text: string): string => text.replace(CONTROL, "").replace(/\n{3,}/g, "\n\n").trim()
 
 /** A content's words: text speaks, json writes itself, a block part
  * writes its HANDLE — the name the machine answered (a stored note's, a
@@ -192,32 +188,11 @@ const textSegments = (
   return out
 }
 
-/** An OUTPUT's segments in source order: prose splits around its drawn
- * addresses, a served typed part IS a media segment where it stands. The
- * record's other block parts are its provenance edges — the names its
- * words and calls designated, already written where they were designated
- * — so they draw only where the words cite them (a link over the written
- * handle), never as a row of chips after the text. */
-const segmentsOf = (content: WireContent, served: ReadonlyMap<string, string>, images: ReadonlySet<string>, names: Names, parents: readonly string[] = []): readonly BubbleSegment[] => {
-  const out: BubbleSegment[] = []
-  const typedTargets = typedTargetsOf(content, parents)
-  const drawn = new Set<string>()
-  for (const part of content) {
-    if (part.kind === "text") out.push(...textSegments(part.text, served, images, typedTargets, names))
-    else if (part.kind === "json") out.push({ kind: "text", text: proseOfJson(part.value) })
-    else {
-      const media = served.get(part.block)
-      if (media !== undefined && !drawn.has(media)) {
-        drawn.add(media)
-        out.push({ kind: "media", block: media })
-      }
-    }
-  }
-  return out
-}
 
 /** An OUTPUT's segments with its ```ui fences lifted: the words around a
- * fence keep the media and address laws, a readable control fence
+ * fence keep the media and address laws (a served typed part IS a media
+ * segment where it stands; the record's other block parts are provenance
+ * edges and draw only where the words cite them), a readable control fence
  * becomes a live control AT ITS PLACE carrying its act identity and the
  * fold of its landed answers, and a surface fence becomes the naming
  * fact stated in words — the address links exactly when the output's own
@@ -273,7 +248,7 @@ const liftedSegments = (
  * the trace, so a reload shows the present face and a revision replaces
  * it without client state. `from` resolves only through the declaring
  * output's own typed edges — an unresolved designation grants nothing. */
-export type SurfaceFace = Readonly<{
+type SurfaceFace = Readonly<{
   context: string
   name: string
   /** the present face — the resolved canonical address; absent when the
@@ -561,22 +536,6 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     namesByOutput.set(output.id, names)
     return names
   }
-  // Explicit output placement wins over the result gallery. This pre-pass
-  // lets a later final answer move an already landed value into its document
-  // without leaving the default tile behind; before that answer commits, the
-  // same pure fold still shows the result evidence immediately.
-  const explicitlyPlaced = new Set<string>()
-  const placementsByOutput = new Map<string, readonly MediaRef[]>()
-  for (const block of page.trace) {
-    if (block.body.kind !== "output" || block.provenance !== "model" || entries.has(block.id)) continue
-    const placements: MediaRef[] = []
-    for (const segment of segmentsOf(block.body.completion.content, served, images, namesOf(block), block.parents)) {
-      if (segment.kind !== "media") continue
-      explicitlyPlaced.add(segment.block)
-      if (!placements.some((held) => held.block === segment.block)) placements.push({ block: segment.block, ...(segment.name === undefined ? {} : { name: segment.name }) })
-    }
-    if (placements.length > 0) placementsByOutput.set(block.id, placements)
-  }
   // THE ACT FOLD: a control's state is a fold of the acts landed for it
   // (never client state) — events in trace order keyed by the control's
   // {source, slot} identity; a fault reports, it does not answer.
@@ -589,6 +548,29 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     const held = viewEvents.get(key) ?? []
     held.push(act.value)
     viewEvents.set(key, held)
+  }
+  // An OUTPUT's segments are read once (liftedSegments): the placement
+  // pre-pass and the bubble pass share one reading. Explicit output
+  // placement wins over the result gallery: this pre-pass lets a later
+  // final answer move an already landed value into its document without
+  // leaving the default tile behind; before that answer commits, the same
+  // pure fold still shows the result evidence immediately.
+  const explicitlyPlaced = new Set<string>()
+  const placementsByOutput = new Map<string, readonly MediaRef[]>()
+  const segmentsByOutput = new Map<string, readonly BubbleSegment[]>()
+  for (const block of page.trace) {
+    if (block.body.kind !== "output" || entries.has(block.id)) continue
+    const segments = liftedSegments(block.body.completion.content, served, images, namesOf(block), block.parents, block.id, (slot) =>
+      foldAnswers(viewEvents.get(`${block.id}#${slot}`) ?? []))
+    segmentsByOutput.set(block.id, segments)
+    if (block.provenance !== "model") continue
+    const placements: MediaRef[] = []
+    for (const segment of segments) {
+      if (segment.kind !== "media") continue
+      explicitlyPlaced.add(segment.block)
+      if (!placements.some((held) => held.block === segment.block)) placements.push({ block: segment.block, ...(segment.name === undefined ? {} : { name: segment.name }) })
+    }
+    if (placements.length > 0) placementsByOutput.set(block.id, placements)
   }
   const out: FeedItem[] = []
   const cards = new Map<string, FeedItem & { kind: "card" }>()
@@ -687,8 +669,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // gives one operation two handles and duplicates the entry argument.
       if (entries.has(block.id)) continue
       const completion = body.completion
-      const segments = liftedSegments(completion.content, served, images, namesOf(block), block.parents, block.id, (slot) =>
-        foldAnswers(viewEvents.get(`${block.id}#${slot}`) ?? []))
+      const segments = segmentsByOutput.get(block.id) ?? []
       const bundle = wireCalls(completion)
       if (bundle.length > 0) {
         // a turn that asks: its words, then one card per SLOT of the bundle
@@ -864,8 +845,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
     }
     const media = [...prior.segments, ...item.segments].filter((held): held is Extract<BubbleSegment, { kind: "media" }> => held.kind === "media")
     const distinct = [...new Map(media.map((held) => [held.block, held])).values()].slice(-4)
-    const preview = [...item.segments].reverse().find((held) => held.kind === "text")
-      ?? [...prior.segments].reverse().find((held) => held.kind === "text")
+    const preview = item.segments.findLast((held) => held.kind === "text")
+      ?? prior.segments.findLast((held) => held.kind === "text")
     folded[folded.length - 1] = {
       kind: "process",
       id: prior.id,

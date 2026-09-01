@@ -10,8 +10,6 @@ import { useKeydown } from "./dom.ts"
 import { color } from "./theme.ts"
 import { TreeView } from "./tree-view.tsx"
 
-export type { AttachmentEntry } from "./entry.ts"
-export { entriesOf, sizeLabel } from "./entry.ts"
 
 /**
  * THE ONE attachment surface: every place an attachment appears — a
@@ -77,7 +75,7 @@ const TileBody = ({
   large,
   onRatio,
 }: {
-  entry: Readonly<{ kind: AttachmentKind; name: string; uri?: string; size?: number; meta: string }>
+  entry: Readonly<{ kind: AttachmentKind; name: string; uri?: string; meta: string }>
   large: boolean
   onRatio?: (ratio: number) => void
 }) => {
@@ -229,7 +227,7 @@ export const ComposerStrip = ({
         {staged.map((item) => (
           <View key={item.id} style={styles.stripTile}>
             <TileBody
-              entry={{ kind: attachmentKindOf(item.mediaType), name: item.name, size: item.size, meta: `${sizeLabel(item.size)} · ${item.mediaType}`, ...(item.previewUrl === undefined ? {} : { uri: item.previewUrl }) }}
+              entry={{ kind: attachmentKindOf(item.mediaType), name: item.name, meta: `${sizeLabel(item.size)} · ${item.mediaType}`, ...(item.previewUrl === undefined ? {} : { uri: item.previewUrl }) }}
               large={false}
             />
             {item.status === "uploading" && (

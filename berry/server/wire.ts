@@ -84,7 +84,7 @@ export type LineagePage = Readonly<{ rows: readonly LineageRow[]; next?: string 
  * optional `model` is outside presentation state. */
 export type StateView = Readonly<{
   bindings: Readonly<{ [name: string]: string }>
-  config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; model?: string; tools?: readonly string[] }>
+  config: Readonly<{ head?: string; base?: string; tag?: string; frame?: string; tools?: readonly string[] }>
 }>
 
 /** One row of THE FRAME FOREST as the operator sees it:
@@ -169,20 +169,6 @@ export type SightPage = Readonly<{
   messages: readonly SightMessage[]
   tools?: readonly string[]
 }>
-
-/** THE VIEW ACT (POST /send): a human interaction on a presented control
- * returning through ordinary ingress as one input Block. `view` names the
- * control — the output Block that spoke its ```ui fence and the fence's
- * zero-based ordinal (physical fences, readable or not, so a client
- * upgrade never renumbers the past). Exactly one of `event` (the
- * control's own report) and `fault` (the frame's report of a page's
- * death) carries the content. The server normalizes the act into
- * [{kind:"json",value:{view:{slot,event|fault}}},{kind:"block",block:source}],
- * so the source becomes a machine-authored typed parent the control
- * cannot forge. An event is the human speaking and supersedes like any
- * operator word; a fault is a machine-side word — staged while a pass
- * runs, absorbed at the cycle boundary, waking only an idle machine. */
-export type ViewAct = Readonly<{ view: Readonly<{ source: string; slot: number }>; event: WireJson }> | Readonly<{ view: Readonly<{ source: string; slot: number }>; fault: WireJson }>
 
 /** The door's cap on one act's report, in JSON characters. */
 export const VIEW_EVENT_CAP = 64 * 1024

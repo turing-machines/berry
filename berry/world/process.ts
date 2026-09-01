@@ -59,12 +59,12 @@ export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 export type LiveRoute = Readonly<{ process: string; target: string; title?: string; raise?: boolean }>
 export type LiveView = Readonly<{ process: string; title: string; raise: boolean }> &
   (Readonly<{ kind: "route" }> | Readonly<{ kind: "pane" }>)
-export const ROUTE_ADDRESS_MARKER = "[live route address — held only by the process registry]"
+const ROUTE_ADDRESS_MARKER = "[live route address — held only by the process registry]"
 export type SessionTerminal = "exit" | "lost" | "suspended"
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
-export type SessionObservation = Readonly<{ content: Content; selected: boolean; outcome: "event" | "timeout" }>
+type SessionObservation = Readonly<{ content: Content; selected: boolean; outcome: "event" | "timeout" }>
 export type SessionResult = Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array }>
-export type LiveSession = Readonly<{ process: string; launch: Json }>
+type LiveSession = Readonly<{ process: string; launch: Json }>
 export type PreparedStop = Readonly<{
   terminal: SessionTerminal | "gone"
   commit(): void
@@ -422,7 +422,6 @@ export class ComputerSessions {
     const state = this.#required(process, false)
     if (state.announced) throw new Error("only an uncommitted spawn can await its first event")
     const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
-    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("spawn timeout must be a positive integer")
     const accepts = ComputerSessions.#accepts(waitFor)
     const verdict = await this.#waitForPending(state, accepts, timeout, signal)
     if (verdict === "aborted") throw new DOMException("spawn interrupted", "AbortError")
@@ -463,7 +462,6 @@ export class ComputerSessions {
     if (!state.announced) throw new Error("await stdin only on a committed session; an uncommitted spawn awaits through its own result")
     if (state.capture !== undefined) throw new Error("one awaited stdin at a time on a session")
     const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
-    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("stdin timeout must be a positive integer")
     const accepts = ComputerSessions.#accepts(waitFor)
     let timer: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
@@ -571,7 +569,6 @@ export class ComputerSessions {
 
   async run(launch: SessionLaunch, options: Readonly<{ input?: string; timeoutMs?: number; signal?: AbortSignal }>): Promise<SessionResult> {
     const timeout = Math.min(options.timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
-    if (!Number.isSafeInteger(timeout) || timeout <= 0) throw new Error("computer timeout must be a positive integer")
     const lifetime = new AbortController()
     const external = await this.#computer.spawn(this.#external(launch), lifetime.signal)
     const stdout: Uint8Array[] = []
@@ -724,7 +721,7 @@ export class ComputerSessions {
    * Returning undefined proves the bytes had no machine-visible effect. */
   #routeNotice(process: string, state: SessionState, bytes: Uint8Array): Content | undefined {
     const text = utf8Text(bytes)
-    if (text === undefined || (state.launch.route === undefined && !text.includes('"route"'))) return undefined
+    if (text === undefined) return undefined
     const controls = text.split("\n").flatMap((line) => {
       const scanned = this.#scanRoutes(process, state.launch, line)
       return scanned === line ? [] : [scanned]

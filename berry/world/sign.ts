@@ -55,11 +55,8 @@ export const readSignature = (value: unknown): Signature | undefined => {
   const key = value["key"]
   const sig = value["sig"]
   if (typeof over !== "string" || typeof key !== "string" || !KEY.test(key) || typeof sig !== "string" || !SIG.test(sig)) return undefined
-  try {
-    return { over: Address.parse(over), key, sig }
-  } catch {
-    return undefined
-  }
+  const address = Address.of(over)
+  return address === undefined ? undefined : { over: address, key, sig }
 }
 
 /** THE ONE PURE VERDICT: does `sig` verify over the tagged `over` under

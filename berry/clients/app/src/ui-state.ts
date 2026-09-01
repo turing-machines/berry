@@ -74,10 +74,10 @@ export type UiState = Readonly<{
  * grows until the center hits its minimum), and settleWidth clamps
  * the rest against the actual container. */
 export const DOCK_MIN_WIDTH = 280
-export const DOCK_MAX_WIDTH = 3840
+const DOCK_MAX_WIDTH = 3840
 
 /** How many tabs the strip holds; opening past the cap drops the oldest. */
-export const TAB_CAP = 12
+const TAB_CAP = 12
 
 export const DEFAULT_UI_STATE: UiState = {
   aux: { open: false, width: 400 },
@@ -244,9 +244,5 @@ export const writeUiState = (state: UiState): string => JSON.stringify({ v: 1, .
 
 const STORAGE_KEY = "berry.ui"
 
-const store = new CoalescedStore<UiState>(STORAGE_KEY, readUiState, writeUiState)
-
-export const loadUiState = (): UiState => store.held()
-
-/** Saves coalesce: a drag emits dozens of widths, the store sees one. */
-export const saveUiState = (state: UiState): void => store.save(state)
+/** The arrangement's store; saves coalesce: a drag emits dozens of widths, the store sees one. */
+export const uiStore = new CoalescedStore<UiState>(STORAGE_KEY, readUiState, writeUiState)

@@ -104,6 +104,16 @@ const memberName = (member: ts.ClassElement, source: ts.SourceFile): string | un
   return member.name.getText(source).replace(/^#/, "")
 }
 
+const memberNames = (cls: ts.ClassDeclaration, source: ts.SourceFile): Set<string> =>
+  new Set(cls.members.flatMap((member) => {
+    const name = memberName(member, source)
+    return name === undefined ? [] : [name]
+  }))
+
+/** The class's property declarations whose written type is exactly typeName. */
+const propertiesTyped = (cls: ts.ClassDeclaration, source: ts.SourceFile, typeName: string): readonly ts.ClassElement[] =>
+  cls.members.filter((member) => ts.isPropertyDeclaration(member) && member.type?.getText(source) === typeName)
+
 const visit = (root: ts.Node, accept: (node: ts.Node) => void): void => {
   const descend = (node: ts.Node): void => {
     accept(node)
@@ -205,6 +215,7 @@ const checkArchitecture = (): readonly string[] => {
 
   // SEALED ENDPOINT: the wire imports nothing — a client bundle stays repo-free
   const wire = join(ROOT, "server", "wire.ts")
+  const wireRelative = relative(ROOT, wire)
   if (readEdges(wire).length > 0) {
     violations.push("server/wire.ts: the wire is the sealed endpoint — it imports NOTHING, values or types")
   }
@@ -217,10 +228,10 @@ const checkArchitecture = (): readonly string[] => {
   }
   appFiles.push(join(appDir, "App.tsx"))
   for (const file of appFiles) {
-    const text = readFileSync(file, "utf8")
-    for (const match of text.matchAll(/from\s+"([^"]*\.\.\/\.\.\/\.\.[^"]*)"/g)) {
-      if (!String(match[1]).endsWith("server/wire.ts")) {
-        violations.push(`${relative(ROOT, file)}: the app reaches the repo only through server/wire.ts, not ${match[1]}`)
+    for (const edge of readEdges(file)) {
+      if (!edge.spec.startsWith(".") || !relative(appDir, edge.to).startsWith("..")) continue
+      if (relative(ROOT, edge.to) !== wireRelative) {
+        violations.push(`${relative(ROOT, file)}: the app reaches the repo only through server/wire.ts, not ${edge.spec}`)
       }
     }
   }
@@ -243,23 +254,16 @@ const checkArchitecture = (): readonly string[] => {
   if (processorClass === undefined) {
     violations.push("processor/processor.ts: Processor is the required execution owner")
   } else {
-    const names = new Set(processorClass.members.flatMap((member) => {
-      const name = memberName(member, processorSource)
-      return name === undefined ? [] : [name]
-    }))
+    const names = memberNames(processorClass, processorSource)
     for (const required of ["head", "stepAt", "fork", "landAt"]) {
       if (!names.has(required)) violations.push(`processor/processor.ts: Processor must own ${required} (§8, §11)`)
     }
-    const heads = processorClass.members.filter((member) => (
-      ts.isPropertyDeclaration(member) && member.type?.getText(processorSource) === "HeadPort"
-    ))
+    const heads = propertiesTyped(processorClass, processorSource, "HeadPort")
     if (heads.length !== 1 || memberName(heads[0] as ts.ClassElement, processorSource) !== "head") {
       violations.push("processor/processor.ts: Processor must own exactly one selected HeadPort")
     }
     for (const component of ["Loop", "Dispatcher"]) {
-      const fields = processorClass.members.filter((member) => (
-        ts.isPropertyDeclaration(member) && member.type?.getText(processorSource) === component
-      ))
+      const fields = propertiesTyped(processorClass, processorSource, component)
       if (fields.length !== 1) violations.push(`processor/processor.ts: Processor must compose exactly one ${component}`)
       let constructions = 0
       visit(processorClass, (node) => {
@@ -271,10 +275,7 @@ const checkArchitecture = (): readonly string[] => {
   if (loopClass === undefined) {
     violations.push("processor/loop.ts: Loop is the required computation-space scheduler")
   } else {
-    const names = new Set(loopClass.members.flatMap((member) => {
-      const name = memberName(member, loopSource)
-      return name === undefined ? [] : [name]
-    }))
+    const names = memberNames(loopClass, loopSource)
     for (const required of ["frames", "run", "slot", "drive"]) {
       if (!names.has(required)) violations.push(`processor/loop.ts: Loop must own ${required} (§8)`)
     }
@@ -287,10 +288,7 @@ const checkArchitecture = (): readonly string[] => {
   if (dispatcherClass === undefined) {
     violations.push("processor/dispatch.ts: Dispatcher is the required bundle reducer")
   } else {
-    const names = new Set(dispatcherClass.members.flatMap((member) => {
-      const name = memberName(member, dispatchSource)
-      return name === undefined ? [] : [name]
-    }))
+    const names = memberNames(dispatcherClass, dispatchSource)
     for (const required of ["settleRecordedOutput", "dispatch", "externals"]) {
       if (!names.has(required)) violations.push(`processor/dispatch.ts: Dispatcher must own ${required} (§8)`)
     }
@@ -303,19 +301,14 @@ const checkArchitecture = (): readonly string[] => {
   if (machineClass === undefined) {
     violations.push("machine.ts: Machine is the required installation composite")
   } else {
-    const names = new Set(machineClass.members.flatMap((member) => {
-      const name = memberName(member, machineSource)
-      return name === undefined ? [] : [name]
-    }))
+    const names = memberNames(machineClass, machineSource)
     for (const required of ["machineId", "start", "stop"]) {
       if (!names.has(required)) violations.push(`machine.ts: Machine must own ${required} (§11)`)
     }
     for (const forbidden of ["head", "frames", "selectedHead", "stepAt", "fork", "frame", "settle", "join", "joinAt", "commit", "loop", "dispatcher", "dispatch"]) {
       if (names.has(forbidden)) violations.push(`machine.ts: ${forbidden} is Processor execution state, not Machine composition (§8, §11)`)
     }
-    const processors = machineClass.members.filter((member) => (
-      ts.isPropertyDeclaration(member) && member.type?.getText(machineSource) === "Processor"
-    ))
+    const processors = propertiesTyped(machineClass, machineSource, "Processor")
     if (processors.length === 0) violations.push("machine.ts: Machine must compose at least one Processor")
     let constructions = 0
     let parallelJoins = 0
@@ -422,10 +415,7 @@ const checkArchitecture = (): readonly string[] => {
   if (fileGraph === undefined) {
     violations.push("world/files.ts: FileGraph is the required external-tree normalization seam")
   } else {
-    const names = new Set(fileGraph.members.flatMap((member) => {
-      const name = memberName(member, fileWorldSource)
-      return name === undefined ? [] : [name]
-    }))
+    const names = memberNames(fileGraph, fileWorldSource)
     for (const required of ["read", "readStream", "write"]) {
       if (!names.has(required)) violations.push(`world/files.ts: FileGraph must own ${required} (§5, §10)`)
     }

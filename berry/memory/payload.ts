@@ -100,6 +100,7 @@ export class Payload {
     }
   }
 
+  /** A plain Uint8Array, never a Buffer: the witness law pins the prototype. */
   bytes(): Uint8Array {
     const out = new Uint8Array(this.size)
     let at = 0

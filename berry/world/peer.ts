@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path"
 import { Address } from "../memory/address.ts"
 import type { Content, Part } from "../memory/block.ts"
-import { Block, BlockDraft } from "../memory/block.ts"
+import { Block, BlockDraft, faultContent, isTrace } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -12,7 +12,8 @@ import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import type { Signature } from "./sign.ts"
 import { isKeyName, preimageOf, signatureOf, signedDraft, verifySignature } from "./sign.ts"
-import type { Tool, ToolInvocation } from "./tool.ts"
+import type { ToolRequest } from "../processor/port.ts"
+import type { Tool } from "./tool.ts"
 import { toolArguments } from "./tool.ts"
 
 /**
@@ -168,17 +169,11 @@ export const senderOf = (block: Block): string | undefined => {
   return typeof held === "string" && isKeyName(held) ? held : undefined
 }
 
-/** A machine's thinking enters a record only through its own gesture: no
- * trace record — input, output, result — ever crosses the peer boundary. */
-const TRACE_KINDS: readonly string[] = ["input", "output", "result"]
-
-const fault = (code: string, message: string): Content => [{ kind: "json", value: { ok: false, error: { code, message } } }]
-
-export type PeerAdmission =
+type PeerAdmission =
   | Readonly<{ ok: true; message: string; already?: true }>
   | Readonly<{ refused: string; hint: string }>
 
-export type PeerDoorOptions = Readonly<{
+type PeerDoorOptions = Readonly<{
   memory: Memory
   roster: () => Roster
   /** the standing line's tip — the replay fence walks it */
@@ -242,7 +237,7 @@ export class PeerDoor {
     if (senderOf(message) !== signature.key) {
       return { refused: "peer_sender_mismatch", hint: "the message's { peer } name must equal the signing key" }
     }
-    const trace = bundle.closure.entries.find((entry) => entry instanceof Block && TRACE_KINDS.includes(entry.body.kind))
+    const trace = bundle.closure.entries.find((entry) => entry instanceof Block && isTrace(entry.body))
     if (trace !== undefined) {
       return { refused: "peer_content_invalid", hint: "a trace record never travels — a machine's thinking enters a record only through its own gesture; carry stored material alone" }
     }
@@ -278,7 +273,7 @@ export class PeerDoor {
   }
 }
 
-export type PeerToolOptions = Readonly<{
+type PeerToolOptions = Readonly<{
   identity: PeerIdentity
   roster: () => Roster
   memory: Memory
@@ -321,43 +316,43 @@ export class Deliver implements Tool {
     this.#options = options
   }
 
-  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolInvocation): Promise<Content> {
+  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const to = fields["to"]
     const input = fields["input"]
     if (typeof to !== "string" || !isKeyName(to)) {
-      return fault("deliver_target_missing", "to: a machine's name, ed25519:<64 hex> — `peers` lists the machines this one knows")
+      return faultContent("deliver_target_missing", "to: a machine's name, ed25519:<64 hex> — `peers` lists the machines this one knows")
     }
     if (typeof input !== "string" || input === "") {
-      return fault("deliver_input_missing", "input: the words to deliver — they commit on that machine's record as its input, wearing your name")
+      return faultContent("deliver_input_missing", "input: the words to deliver — they commit on that machine's record as its input, wearing your name")
     }
     const written = fields["blocks"]
     if (written !== undefined && (!Array.isArray(written) || written.some((held) => typeof held !== "string"))) {
-      return fault("deliver_blocks_invalid", 'blocks: ["sha256:…"] — exact visible addresses of stored values')
+      return faultContent("deliver_blocks_invalid", 'blocks: ["sha256:…"] — exact visible addresses of stored values')
     }
     const memory = this.#options.memory
     const carried: Address[] = []
     for (const spelling of (written ?? []) as readonly string[]) {
-      const resolved = invocation?.references.get(spelling) ?? this.#parsed(spelling)
+      const resolved = invocation?.references.get(spelling) ?? Address.of(spelling)
       if (resolved === undefined || memory.get(resolved) === undefined) {
-        return fault("deliver_block_unknown", `blocks: ${spelling.slice(0, 80)} does not name a standing Block — carry exact visible addresses`)
+        return faultContent("deliver_block_unknown", `blocks: ${spelling.slice(0, 80)} does not name a standing Block — carry exact visible addresses`)
       }
       if (!carried.some((held) => held.equals(resolved))) carried.push(resolved)
     }
     if (carried.length > 0) {
       const reach = new Graph(memory).closure(carried)
-      const trace = reach.entries.find((entry) => entry instanceof Block && TRACE_KINDS.includes(entry.body.kind))
+      const trace = reach.entries.find((entry) => entry instanceof Block && isTrace(entry.body))
       if (trace !== undefined) {
-        return fault("deliver_block_invalid", "the carried material reaches a trace record — a machine's thinking never travels; carry stored material alone")
+        return faultContent("deliver_block_invalid", "the carried material reaches a trace record — a machine's thinking never travels; carry stored material alone")
       }
     }
     const roster = this.#options.roster()
     const entry = roster[to]
     if (entry === undefined) {
-      return fault("peer_unknown", "this machine's roster holds no such name — `peers` lists the machines it knows; knowing one is the operator's act (peer.ts add)")
+      return faultContent("peer_unknown", "this machine's roster holds no such name — `peers` lists the machines it knows; knowing one is the operator's act (peer.ts add)")
     }
     if (entry.url === undefined) {
-      return fault("peer_unreachable", "the roster knows this machine's name but no place — it can write here; nothing can be sent there until the operator adds its url")
+      return faultContent("peer_unreachable", "the roster knows this machine's name but no place — it can write here; nothing can be sent there until the operator adds its url")
     }
     const message = memory.append(peerMessage(this.#options.identity.name, [
       { kind: "text", text: input },
@@ -377,11 +372,11 @@ export class Deliver implements Tool {
         signal: lease,
       })
     } catch (error) {
-      return fault("peer_unreachable", `the far door did not answer within the budget — ${error instanceof Error ? error.message.slice(0, 160) : "unreachable"}`)
+      return faultContent("peer_unreachable", `the far door did not answer within the budget — ${error instanceof Error ? error.message.slice(0, 160) : "unreachable"}`)
     }
     if (!answer.ok) {
       const observed = (await answer.text().catch(() => "")).slice(0, 200)
-      return fault("peer_refused", `the far door refused with HTTP ${answer.status}${observed === "" ? "" : ` — ${observed}`}`)
+      return faultContent("peer_refused", `the far door refused with HTTP ${answer.status}${observed === "" ? "" : ` — ${observed}`}`)
     }
     const receipt = (await answer.json().catch(() => ({}))) as Readonly<{ already?: boolean }>
     return [
@@ -399,13 +394,6 @@ export class Deliver implements Tool {
     ]
   }
 
-  #parsed(spelling: string): Address | undefined {
-    try {
-      return Address.parse(spelling)
-    } catch {
-      return undefined
-    }
-  }
 }
 
 /** The live roster as an ordinary read: the machines this one knows, and

@@ -6,10 +6,11 @@ import type { AddressPiece } from "./address.ts"
 import { Pieces } from "./address-link.tsx"
 import { weaveFlow, wovenHtml } from "./markdown.ts"
 import { renderMarkdown } from "./prose.ts"
-import type { AttachmentEntry } from "./attachments.tsx"
-import { Gallery, entriesOf } from "./attachments.tsx"
+import type { AttachmentEntry } from "./entry.ts"
+import { entriesOf } from "./entry.ts"
+import { Gallery } from "./attachments.tsx"
 import type { BubbleSegment, FeedItem } from "./feed.ts"
-import { shortName } from "./feed.ts"
+import {  } from "./feed.ts"
 import type { ViewKey } from "./ui-spec.ts"
 import { UiControl } from "./ui-cards.tsx"
 import { WorkRow } from "./work-row.tsx"
@@ -67,6 +68,9 @@ const MarkdownFlow = ({ pieces, onOpen }: { pieces: readonly AddressPiece[]; onO
  * accent GROUND with its own ink — a deep blue under the light color scheme, a
  * quiet raised neutral under the dark one (the palette's law, not this
  * file's). */
+/** A peer's name for the eye: enough of the key to tell two peers apart, never the whole 72 characters. */
+const shortName = (name: string): string => (name.length > 24 ? `${name.slice(0, 20)}…` : name)
+
 export const FeedRow = ({
   item,
   blob,

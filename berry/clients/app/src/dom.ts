@@ -5,6 +5,10 @@ import { useEffect } from "react"
  * globalThis on its own. */
 export const documentOf = (): Document | undefined => (globalThis as { document?: Document }).document
 
+/** The system's dark-scheme media query, where the platform has one. */
+export const darkMedia = (): MediaQueryList | undefined =>
+  (globalThis as { matchMedia?: (query: string) => MediaQueryList }).matchMedia?.("(prefers-color-scheme: dark)")
+
 /** The one keyboard subscription: a document-wide keydown for the
  * hook's lifetime — the shell's chords, a sheet's Escape, the viewer's
  * arrows. The handler's identity IS the subscription's: memoize it, or
