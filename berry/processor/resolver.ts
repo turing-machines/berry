@@ -1,4 +1,5 @@
 import type { Content } from "../memory/block.ts"
+import { blocksOf } from "../memory/block.ts"
 import { Address } from "../memory/address.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -89,9 +90,10 @@ export class Resolver {
       if (!Array.isArray(declared) || declared.some((label) => typeof label !== "string" || label === "")) continue
       const labels = declared as readonly string[]
       if (new Set(labels).size !== labels.length) continue
-      const values = content.slice(at + 1)
-      if (values.length !== labels.length || values.some((value) => value.kind !== "block")) continue
-      return labels.map((label, index) => ({ label, address: (values[index] as Extract<Content[number], { kind: "block" }>).block }))
+      const suffix = content.slice(at + 1)
+      const values = blocksOf(suffix)
+      if (suffix.length !== labels.length || values.length !== labels.length) continue
+      return labels.map((label, index) => ({ label, address: values[index] as Address }))
     }
     return []
   }

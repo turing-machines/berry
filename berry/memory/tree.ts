@@ -1,6 +1,6 @@
 import { Address } from "./address.ts"
 import type { Block, Provenance } from "./block.ts"
-import { BlockDraft } from "./block.ts"
+import { arrangementOf, BlockDraft } from "./block.ts"
 import { CanonicalCodec } from "./codec.ts"
 import type { Memory } from "./memory.ts"
 
@@ -11,19 +11,15 @@ const compare = (left: string, right: string): number => left < right ? -1 : lef
 /** A canonical finite labelled map expressed by one data Block (§5). */
 export class Tree {
   readonly entries: readonly TreeEntry[]
-  readonly #byLabel: ReadonlyMap<string, Address>
 
   constructor(entries: Iterable<TreeEntry> = []) {
     const ordered = [...entries].map((entry) => Object.freeze({ label: entry.label, address: entry.address }))
       .sort((left, right) => compare(left.label, right.label))
-    const byLabel = new Map<string, Address>()
-    for (const entry of ordered) {
+    for (const [at, entry] of ordered.entries()) {
       if (entry.label === "") throw new Error("tree label must not be empty")
-      if (byLabel.has(entry.label)) throw new Error(`tree label occurs twice: ${entry.label}`)
-      byLabel.set(entry.label, entry.address)
+      if (ordered[at - 1]?.label === entry.label) throw new Error(`tree label occurs twice: ${entry.label}`)
     }
     this.entries = Object.freeze(ordered)
-    this.#byLabel = byLabel
     Object.freeze(this)
   }
 
@@ -50,25 +46,21 @@ export class Tree {
   /** Parse the extensional pairs separately from their derived canonical
    * order, so an operand boundary can normalize representation (§5, §8). */
   static declaration(content: readonly unknown[]): Readonly<{ labels: readonly string[]; order: readonly number[] }> | undefined {
-    const at = content.findIndex((part) => CanonicalCodec.isRecord(part) && part["kind"] === "json" && CanonicalCodec.isRecord(part["value"]) && Object.hasOwn(part["value"], "tree"))
-    if (at < 0) return
-    if (at !== 0) throw new Error("tree manifest must be the first content part")
-    const [manifest, ...parts] = content
-    if (!CanonicalCodec.isRecord(manifest) || manifest["kind"] !== "json" || !CanonicalCodec.isRecord(manifest["value"]) || Object.keys(manifest["value"]).length !== 1) {
-      throw new Error("tree manifest is invalid")
-    }
-    const table = manifest["value"]["tree"]
+    const declared = arrangementOf(content, "tree")
+    if (declared === undefined) return
+    if (Object.keys(declared.manifest).length !== 1) throw new Error("tree manifest is invalid")
+    const table = declared.manifest["tree"]
     if (!Array.isArray(table) || table.some((label) => typeof label !== "string")) {
       throw new Error("tree manifest must contain one string array")
     }
     const labels = table as readonly string[]
-    if (labels.length !== parts.length) throw new Error("tree manifest does not name every part")
+    if (labels.length !== declared.parts.length) throw new Error("tree manifest does not name every part")
     const ordered = labels.map((label, position) => ({ label, position })).sort((left, right) => compare(left.label, right.label))
     for (const [order, entry] of ordered.entries()) {
       const { label } = entry
       if (label === "") throw new Error("tree label must not be empty")
       if (ordered[order - 1]?.label === label) throw new Error(`tree label occurs twice: ${label}`)
-      const part = parts[entry.position]
+      const part = declared.parts[entry.position]
       if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block") throw new Error(`tree label ${label} does not name a block part`)
     }
     return { labels, order: ordered.map((entry) => entry.position) }
@@ -90,8 +82,6 @@ export class Tree {
 
   static of(block: Block | undefined): Tree | undefined {
     if (block?.body.kind !== "data") return undefined
-    const manifest = block.body.content[0]
-    if (manifest?.kind !== "json" || !CanonicalCodec.isRecord(manifest.value) || manifest.value["tree"] === undefined) return undefined
     try {
       return Tree.from(block)
     } catch {
@@ -112,7 +102,7 @@ export class Tree {
   }
 
   get(label: string): Address | undefined {
-    return this.#byLabel.get(label)
+    return this.entries.find((entry) => entry.label === label)?.address
   }
 
   write(memory: Memory, provenance: Provenance = "world"): Address {

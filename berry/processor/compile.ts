@@ -5,7 +5,7 @@ import { callsOf } from "./completion.ts"
 import { frameOf } from "./fork.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
-import { childHeadOf } from "../memory/block.ts"
+import { blocksOf, childHeadOf } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
@@ -543,9 +543,8 @@ export class ContextCompiler {
 
   #payloads(content: Content): MessageBlock[] {
     const out: MessageBlock[] = []
-    for (const part of content) {
-      if (part.kind !== "block") continue
-      const block = this.#memory.get(part.block)
+    for (const address of blocksOf(content)) {
+      const block = this.#memory.get(address)
       if (block?.body.kind === "bytes") out.push({ type: "payload", descriptor: block.address, mediaType: block.body.mediaType, size: block.body.size })
     }
     return out
@@ -636,7 +635,7 @@ export class ContextCompiler {
     for (const block of visible) {
       add(block)
       if (block.body.kind === "result") {
-        for (const part of block.body.content) if (part.kind === "block") add(this.#memory.get(part.block))
+        for (const address of blocksOf(block.body.content)) add(this.#memory.get(address))
       }
     }
     return out
@@ -685,7 +684,7 @@ export class ContextCompiler {
     }
     const content = block.content
     eachString(content, leaf)
-    for (const part of content) if (part.kind === "block") out.push(part.block)
+    out.push(...blocksOf(content))
     if (block.body.kind === "output") for (const call of callsOf(block.body.completion)) eachString(call.args, leaf)
     if (block.body.kind === "result" && block.body.call !== undefined) out.push(block.body.call)
     return Address.unique(out.filter((held): held is Address => held !== undefined))
@@ -700,9 +699,8 @@ export class ContextCompiler {
       : undefined
     const expanded = block.body.kind !== "result" || block.body.call === undefined
       ? []
-      : block.body.content.flatMap((part) => {
-        if (part.kind !== "block") return []
-        const held = this.#memory.get(part.block)
+      : blocksOf(block.body.content).flatMap((address) => {
+        const held = this.#memory.get(address)
         return held === undefined ? [] : this.#recordedReferences(held)
       })
     return Address.unique([...this.#recordedReferences(block), ...(returnedFrame === undefined ? [] : [returnedFrame]), ...expanded])

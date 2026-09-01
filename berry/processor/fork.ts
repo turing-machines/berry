@@ -3,6 +3,7 @@ import type { Block } from "../memory/block.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
+import { Lineage } from "./lineage.ts"
 
 /** The exact local grammar of a processor-minted frame entry. The entry is
  * the child's initial head and stable frame identity; this record only names
@@ -24,15 +25,10 @@ export const forkOf = (block: Block): Readonly<{ call: string; at: number }> | u
  * A returned child head already authenticates this relation; storing the
  * frame again on the caller's return would be a second account of one fact. */
 export const frameOf = (memory: Memory, graph: Graph, head: Address): Address | undefined => {
-  const seen = new Set<string>()
-  let cursor: Address | undefined = head
-  while (cursor !== undefined) {
-    if (seen.has(cursor.value)) throw new Error("frame lineage is cyclic")
-    seen.add(cursor.value)
-    const block = memory.get(cursor)
-    if (block === undefined) throw new Error(`frame lineage reaches absent Block ${cursor}`)
-    if (forkOf(block) !== undefined) return block.address
-    cursor = graph.parents(block.address)[0]
+  try {
+    return new Lineage(memory, graph, head).blocks.findLast((block) => forkOf(block) !== undefined)?.address
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    throw new Error(error.message.replace(/^(?:the )?lineage/, "frame lineage"))
   }
-  return undefined
 }

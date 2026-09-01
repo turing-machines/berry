@@ -11,7 +11,7 @@ import type { HeadPort, LogPort, ToolPort, ToolRequest } from "./port.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
-import { BlockDraft, childHeadOf, contentJson, faultContent, valueContent } from "../memory/block.ts"
+import { BlockDraft, blocksOf, childHeadOf, contentJson, faultContent, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -235,10 +235,8 @@ export class Processor {
   #openFrames(tip: Address, root?: Address): readonly Address[] {
     const receipts: Address[] = []
     const returned = new Set<string>()
-    let cursor: Address | undefined = tip
-    while (cursor !== undefined && !(root !== undefined && cursor.equals(root))) {
-      const block = this.#memory.get(cursor)
-      if (block === undefined) break
+    for (const block of this.#lineage(tip).blocks.toReversed()) {
+      if (root?.equals(block.address) === true) break
       if (block.body.kind === "result") {
         if (block.body.call === undefined) {
           const head = childHeadOf(block.body)
@@ -257,7 +255,6 @@ export class Processor {
           }
         }
       }
-      cursor = this.#graph.parents(cursor)[0]
     }
     return receipts.filter((entry) => !returned.has(entry.value))
   }
@@ -525,7 +522,7 @@ export class Processor {
         if (definition === undefined) throw new ProcessorFault("unknown_tool", `tool ${call.tool} is not in the instruction set`)
         this.#validateCall(call, addresses, definition)
       } catch (error) {
-        faults.set(at, this.#fault(error))
+        faults.set(at, error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error }))
       }
     }
     return { calls, addresses, faults }
@@ -683,7 +680,8 @@ export class Processor {
     const calls = callsOf(callBlock.body.completion)
     const at = result.body.at ?? 0
     const call = calls[at]
-    if (call?.tool !== "set_base" || !this.#successful(result.body.content) || !CanonicalCodec.isRecord(call.args)) {
+    const status = result.body.content.find((held) => held.kind === "json")
+    if (call?.tool !== "set_base" || status?.kind !== "json" || !CanonicalCodec.isRecord(status.value) || status.value["ok"] !== true || !CanonicalCodec.isRecord(call.args)) {
       return { ...prior, head: result.address }
     }
     const target = Resolver.recorded(call.args["address"], this.#graph.parents(callBlock.address))
@@ -719,11 +717,6 @@ export class Processor {
     if (call?.tool !== "call" || this.#json.stringify(call.args) !== this.#json.stringify(entryCall.args)) return undefined
     const expected = this.#forkParents(caller, call)
     return expected !== undefined && Address.same(expected, this.#graph.parents(block.address)) ? entryCall : undefined
-  }
-
-  #successful(content: Content): boolean {
-    const part = content.find((held) => held.kind === "json")
-    return part?.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value["ok"] === true
   }
 
   #priorRegisters(output: Block): Registers {
@@ -966,51 +959,27 @@ export class Processor {
     const to = args["to"]
     if (to !== undefined && (args["offset"] !== undefined || args["limit"] !== undefined)) throw new ProcessorFault("parse_failure", "load to is exclusive with offset and limit")
     if (path !== undefined && to !== undefined) throw new ProcessorFault("parse_failure", "load path is exclusive with to")
-    const { offset: topOffset, limit: topLimit } = Processor.#pageBounds(args["offset"], args["limit"])
+    const { offset: explicitOffset, limit } = Processor.#pageBounds(args["offset"], args["limit"])
     const points = this.#readPoints(source, addresses)
-    if (Array.isArray(source)) {
-      if (to !== undefined) {
-        if (points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")
-        return [{ from: points[0] as Address, to: this.#operand(addresses, to) }]
-      }
-      if (path !== undefined) {
-        if (points.length !== 1) throw new ProcessorFault("parse_failure", "load path requires point cardinality")
-        const point = this.#treeSelection(points[0] as Address, path)
-        const offset = topOffset ?? (topLimit === undefined ? undefined : 0)
-        const from = offset === undefined ? point : this.#pageSource(point)
-        return [{ from, to: from, ...(offset === undefined ? {} : { offset }), ...(topLimit === undefined ? {} : { limit: topLimit }) }]
-      }
-      const offset = topOffset ?? (topLimit === undefined ? undefined : 0)
-      return points.map((point): ReadSelection => {
-        const from = offset === undefined ? point : this.#pageSource(point)
-        return { from, to: from, ...(offset === undefined ? {} : { offset }), ...(topLimit === undefined ? {} : { limit: topLimit }) }
-      })
-    }
-    let point = points[0] as Address
-    if (path !== undefined) point = this.#treeSelection(point, path)
-    if (path === undefined && to === undefined && topOffset === undefined && topLimit === undefined) {
+    if (to !== undefined && points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")
+    if (path !== undefined && points.length !== 1) throw new ProcessorFault("parse_failure", "load path requires point cardinality")
+    const selected = path === undefined ? points : [this.#treeSelection(points[0] as Address, path)]
+    if (to !== undefined) return [{ from: selected[0] as Address, to: this.#operand(addresses, to) }]
+
+    if (!Array.isArray(source) && path === undefined && explicitOffset === undefined && limit === undefined) {
       throw new ProcessorFault("parse_failure", "point load must record from as a vector")
     }
-    const selectedOffset = topOffset ?? (topLimit === undefined ? undefined : 0)
-    const from = selectedOffset === undefined ? point : this.#pageSource(point)
-    const end = to === undefined ? from : this.#operand(addresses, to)
-    return [{
-      from,
-      to: end,
-      ...(selectedOffset === undefined ? {} : { offset: selectedOffset }),
-      ...(topLimit === undefined ? {} : { limit: topLimit }),
-    }]
+    const offset = explicitOffset ?? (limit === undefined ? undefined : 0)
+    return selected.map((point): ReadSelection => {
+      const from = offset === undefined ? point : this.#pageSource(point)
+      return { from, to: from, ...(offset === undefined ? {} : { offset }), ...(limit === undefined ? {} : { limit }) }
+    })
   }
 
   #readPoints(source: Json | undefined, addresses: Resolver): readonly Address[] {
     const values = Array.isArray(source) ? source : [source]
     if (values.length === 0) throw new ProcessorFault("parse_failure", "load from must not be empty")
-    const points: Address[] = []
-    for (const held of values) {
-      const point = this.#operand(addresses, held)
-      if (!points.some((existing) => existing.equals(point))) points.push(point)
-    }
-    return points
+    return Address.unique(values.map((held) => this.#operand(addresses, held)))
   }
 
   /** A Tree path is a derived graph selector, not another Resolver grammar.
@@ -1063,7 +1032,7 @@ export class Processor {
    * Block — the zipper suffix names that exact continuation spelling. */
   #valuesOf(block: Block): readonly Address[] {
     if (block.body.kind !== "result") return [block.address]
-    const carried = block.body.content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+    const carried = blocksOf(block.body.content)
     if (carried.length === 0) return [block.address]
     return carried.flatMap((address) => this.#valuesOf(this.#block(address)))
   }
@@ -1147,11 +1116,6 @@ export class Processor {
     if (values.length !== 1) throw new ProcessorFault("parse_failure", `store block operand names ${values.length} values; one block part requires exactly one`)
     return values[0] as Address
   }
-
-  #fault(error: unknown): ProcessorFault {
-    return error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error })
-  }
-
 
   #builtin(tool: string): boolean {
     return INSTRUCTIONS.some((held) => held.name === tool)

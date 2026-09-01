@@ -25,14 +25,11 @@ type Line = Readonly<{ kind: "line"; signal: AbortSignal }>
 
 /** One live frame and the head currently selected for its line. No
  * future/callback/caller copy is identity: every relation is read from the
- * frame entry the receipt names and the child head carried by the return.
- * `parent` is the live caller the fork ran under — the relation the record
- * derives, held here only so a terminal can close its descendants. */
+ * frame entry the receipt names and the child head carried by the return. */
 type FrameObservation = {
   kind: "frame"
   frame: Address
   head: Address
-  parent: FrameObservation | undefined
   /** THE LEASE: the frame's own cancellation, composed under the caller's
    * and the lifetime's into `signal`. A closed frame loses the right to
    * land or return, and every descendant's signal closes with it. */
@@ -198,16 +195,11 @@ export class Loop {
     })
   }
 
-  #continue(): void {
-    this.#continues += 1
-    for (const woken of [...this.#rests]) woken()
-  }
-
   projection(): readonly Address[] {
-    return Object.freeze(Address.unique([
+    return Address.unique([
       this.#transition.snapshot(),
       ...[...this.#frames.values()].map((observation) => observation.head),
-    ]))
+    ])
   }
 
   subscribe(listener: () => void): () => void {
@@ -225,7 +217,7 @@ export class Loop {
       // are adopted directly by #slot; the map makes this scan idempotent.
       this.#transition.absorb?.()
       drain(this.#landings)
-      for (const frame of this.#transition.framesAt(this.#transition.snapshot())) this.#adopt(frame, frame, maxSteps, run, undefined)
+      for (const frame of this.#transition.framesAt(this.#transition.snapshot())) this.#adopt(frame, frame, maxSteps, run)
       while (steps < maxSteps) {
         this.#transition.absorb?.()
         drain(this.#landings)
@@ -329,7 +321,7 @@ export class Loop {
   #slot(request: ToolRequest, owner: Owner, maxSteps: number, run?: number): void {
     if (request.tool === "call") {
       const frame = this.#transition.fork(request)
-      this.#adopt(frame, frame, maxSteps, run, owner.kind === "frame" ? owner : undefined)
+      this.#adopt(frame, frame, maxSteps, run)
       this.#land(request, owner, plain(valueContent(frame)))
       return
     }
@@ -403,21 +395,23 @@ export class Loop {
    * next boundary. */
   #wakeIdle(): void {
     if (this.#running) return
-    this.#continue()
+    this.#continues += 1
+    for (const woken of [...this.#rests]) woken()
     this.#wake?.()
   }
 
   /** Fresh and restored frames take the same road. A restored frame starts
    * at its durable entry; no orphan descendant is searched or selected. */
-  #adopt(frame: Address, head: Address, maxSteps: number, run: number | undefined, parent: FrameObservation | undefined): void {
+  #adopt(frame: Address, head: Address, maxSteps: number, run: number | undefined): void {
     if (this.#frames.has(frame.value)) return
     const lifetime = this.#lifetime?.()
+    const caller = this.#transition.callerAt(frame)
+    const parent = caller === undefined ? undefined : this.#frames.get(caller.value)
     const lease = new AbortController()
     const observation: FrameObservation = {
       kind: "frame",
       frame,
       head,
-      parent,
       lease,
       signal: AbortSignal.any([...(lifetime === undefined ? [] : [lifetime]), ...(parent === undefined ? [] : [parent.signal]), lease.signal]),
       limit: maxSteps,
@@ -524,7 +518,7 @@ export class Loop {
     for (const [key, owner] of [...this.#slots]) if (owner === observation) this.#slots.delete(key)
     observation.lease.abort(new DOMException("frame closed", "AbortError"))
     for (const held of [...this.#frames.values()]) {
-      if (held.parent !== observation) continue
+      if (this.#transition.callerAt(held.frame)?.equals(observation.frame) !== true) continue
       this.#close(held, run)
       this.#log?.info("frame_closed", { frame: held.frame.value, by: observation.frame.value, ...(run === undefined ? {} : { run }) })
     }

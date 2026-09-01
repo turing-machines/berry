@@ -7,7 +7,6 @@ import type { Memory } from "../memory/memory.ts"
 export class Lineage {
   readonly blocks: readonly Block[]
   readonly #graph: Graph
-  readonly #positions: ReadonlyMap<string, number>
 
   constructor(memory: Memory, graph: Graph, head: Address) {
     const newest: Block[] = []
@@ -23,23 +22,22 @@ export class Lineage {
     }
     this.blocks = Object.freeze(newest.reverse())
     this.#graph = graph
-    this.#positions = new Map(this.blocks.map((block, at) => [block.address.value, at] as const))
     Object.freeze(this)
   }
 
   has(address: Address): boolean {
-    return this.#positions.has(address.value)
+    return this.blocks.some((block) => block.address.equals(address))
   }
 
   after(address: Address): readonly Block[] | undefined {
-    const at = this.#positions.get(address.value)
-    return at === undefined ? undefined : this.blocks.slice(at + 1)
+    const at = this.blocks.findIndex((block) => block.address.equals(address))
+    return at < 0 ? undefined : this.blocks.slice(at + 1)
   }
 
   stretch(from: Address, to: Address): readonly Block[] | undefined {
-    const start = this.#positions.get(from.value)
-    const end = this.#positions.get(to.value)
-    return start === undefined || end === undefined || end < start ? undefined : this.blocks.slice(start, end + 1)
+    const start = this.blocks.findIndex((block) => block.address.equals(from))
+    const end = this.blocks.findIndex((block) => block.address.equals(to))
+    return start < 0 || end < start ? undefined : this.blocks.slice(start, end + 1)
   }
 
   /** πL(x): the least lineage Block whose closure contains x (§7). */

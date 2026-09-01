@@ -35,6 +35,24 @@ export const faultContent = (code: string, message: string): Content =>
 export const contentJson = (content: Content): Json =>
   content.map((part) => part.kind === "block" ? { kind: "block", block: part.block.value } : part as unknown as Json)
 
+/** The typed value edges carried by Content, in extensional order. */
+export const blocksOf = (content: Content): readonly Address[] =>
+  content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+
+/** The shared arrangement discriminant: one named key in the first JSON
+ * part declares how the remaining Content is interpreted. */
+export const arrangementOf = (content: readonly unknown[], name: string): Readonly<{ manifest: Readonly<Record<string, Json>>; parts: readonly unknown[] }> | undefined => {
+  let manifest: Readonly<Record<string, Json>> | undefined
+  const at = content.findIndex((part) => {
+    if (!CanonicalCodec.isRecord(part) || part["kind"] !== "json" || !CanonicalCodec.isRecord(part["value"]) || !Object.hasOwn(part["value"], name)) return false
+    manifest = part["value"]
+    return true
+  })
+  if (at < 0) return undefined
+  if (at !== 0) throw new Error(`${name} manifest must be the first content part`)
+  return { manifest: manifest as Readonly<Record<string, Json>>, parts: content.slice(1) }
+}
+
 /** The trace partition of the record: the machine's own thinking — what a
  * peer never carries and a lineage projection alone shows. */
 export const isTrace = (body: Body): boolean => body.kind === "input" || body.kind === "output" || body.kind === "result"
@@ -70,38 +88,13 @@ export const childHeadOf = (body: Body): Address | undefined => {
   return head?.kind === "block" ? head.block : undefined
 }
 
-const frozenJson = (value: Json): Json => {
-  if (Array.isArray(value)) return Object.freeze(value.map(frozenJson))
-  if (typeof value === "object" && value !== null) {
-    return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, held]) => [key, frozenJson(held)])))
-  }
-  return value
-}
-
-const frozenContent = (content: Content): Content => Object.freeze(content.map((part): Part => {
-  if (part.kind === "text") return Object.freeze({ kind: "text", text: part.text })
-  if (part.kind === "json") return Object.freeze({ kind: "json", value: frozenJson(part.value) })
-  return Object.freeze({ kind: "block", block: part.block })
-}))
-
-const frozenCall = (call: Call): Call => Object.freeze({ tool: call.tool, args: frozenJson(call.args) })
-
-const frozenCompletion = (completion: Completion): Completion => Object.freeze({
-  stop: completion.stop,
-  content: frozenContent(completion.content),
-  ...(completion.call === undefined ? {} : { call: frozenCall(completion.call) }),
-  ...(completion.calls === undefined ? {} : { calls: Object.freeze(completion.calls.map(frozenCall)) }),
-  ...(completion.reasoning === undefined ? {} : { reasoning: frozenJson(completion.reasoning) }),
-})
-
-const frozenBody = (body: Body): Body => {
-  switch (body.kind) {
-    case "input": return Object.freeze({ kind: "input", content: frozenContent(body.content) })
-    case "data": return Object.freeze({ kind: "data", content: frozenContent(body.content) })
-    case "output": return Object.freeze({ kind: "output", completion: frozenCompletion(body.completion) })
-    case "result": return Object.freeze({ kind: "result", content: frozenContent(body.content), ...(body.call === undefined ? {} : { call: body.call }), ...(body.at === undefined ? {} : { at: body.at }) })
-    case "bytes": return Object.freeze({ kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: Object.freeze(body.chunks.map((chunk) => Object.freeze({ leaf: chunk.leaf, size: chunk.size }))) })
-  }
+/** One immutable copy operation for every Block value. Addresses are already
+ * frozen values; every container is copied so callers retain no write path. */
+const frozen = <T>(value: T): T => {
+  if (value instanceof Address || value === null || typeof value !== "object") return value
+  if (Array.isArray(value)) return Object.freeze(value.map(frozen)) as T
+  return Object.freeze(Object.fromEntries(Object.entries(value)
+    .map(([key, held]) => [key, frozen(held)]))) as T
 }
 
 export class BlockDraft {
@@ -110,7 +103,7 @@ export class BlockDraft {
   readonly provenance: Provenance
 
   constructor(body: Body, provenance: Provenance, leads: readonly Address[] = []) {
-    this.body = frozenBody(body)
+    this.body = frozen(body)
     this.provenance = provenance
     this.parents = Address.unique([...leads, ...BlockDraft.#references(this.body)])
     Object.freeze(this)
@@ -145,12 +138,11 @@ export class BlockDraft {
 
   /** Semantic references in body order; the constructor dedups the run. */
   static #references(body: Body): readonly Address[] {
-    const content = (held: Content): readonly Address[] => held.flatMap((part) => part.kind === "block" ? [part.block] : [])
     switch (body.kind) {
-      case "input": return content(body.content)
-      case "data": return content(body.content)
-      case "output": return content(body.completion.content)
-      case "result": return [...(body.call === undefined ? [] : [body.call]), ...content(body.content)]
+      case "input": return blocksOf(body.content)
+      case "data": return blocksOf(body.content)
+      case "output": return blocksOf(body.completion.content)
+      case "result": return [...(body.call === undefined ? [] : [body.call]), ...blocksOf(body.content)]
       case "bytes": return body.chunks.map((chunk) => chunk.leaf)
     }
   }

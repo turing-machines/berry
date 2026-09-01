@@ -1,6 +1,6 @@
 import { Address } from "./address.ts"
 import type { Block, Provenance } from "./block.ts"
-import { BlockDraft } from "./block.ts"
+import { arrangementOf, BlockDraft } from "./block.ts"
 import { CanonicalCodec } from "./codec.ts"
 import type { Memory } from "./memory.ts"
 
@@ -15,14 +15,12 @@ export class Sequence {
 
   static from(block: Block): Sequence {
     if (block.body.kind !== "data") throw new Error("sequence must be a data block")
-    Sequence.assertDeclaration(block.body.content)
-    const manifest = block.body.content[0]
-    if (manifest?.kind !== "json" || !CanonicalCodec.isRecord(manifest.value) || !Object.hasOwn(manifest.value, "sequence")) {
-      throw new Error("sequence manifest is invalid")
-    }
-    const values = block.body.content.slice(1).map((part): Address => {
-      if (part.kind !== "block") throw new Error("sequence element must be a block part")
-      return part.block
+    const parts = Sequence.#parts(block.body.content)
+    if (parts === undefined) throw new Error("sequence manifest is invalid")
+    const values = parts.map((part): Address => {
+      const held = part as { readonly kind: string; readonly block?: Address }
+      if (held.kind !== "block" || held.block === undefined) throw new Error("sequence element must be a block part")
+      return held.block
     })
     // An arrangement's parents are exactly its derived references — the law
     // BlockDraft owns; a decoded Sequence cannot smuggle extra lead edges.
@@ -35,22 +33,23 @@ export class Sequence {
   /** A `sequence` key declares the arrangement. Content without it remains
    * ordinary data; a malformed declaration never silently changes kind. */
   static assertDeclaration(content: readonly unknown[]): void {
-    const at = content.findIndex((part) => CanonicalCodec.isRecord(part) && part["kind"] === "json" && CanonicalCodec.isRecord(part["value"]) && Object.hasOwn(part["value"], "sequence"))
-    if (at < 0) return
-    if (at !== 0) throw new Error("sequence manifest must be the first content part")
-    const [manifest, ...parts] = content
-    if (!CanonicalCodec.isRecord(manifest) || manifest["kind"] !== "json" || !CanonicalCodec.isRecord(manifest["value"]) || Object.keys(manifest["value"]).length !== 1 || manifest["value"]["sequence"] !== true) {
+    Sequence.#parts(content)
+  }
+
+  static #parts(content: readonly unknown[]): readonly unknown[] | undefined {
+    const declared = arrangementOf(content, "sequence")
+    if (declared === undefined) return
+    if (Object.keys(declared.manifest).length !== 1 || declared.manifest["sequence"] !== true) {
       throw new Error("sequence manifest must be exactly { sequence: true }")
     }
-    for (const part of parts) {
+    for (const part of declared.parts) {
       if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block") throw new Error("every sequence element must be a block part")
     }
+    return declared.parts
   }
 
   static of(block: Block | undefined): Sequence | undefined {
     if (block?.body.kind !== "data") return undefined
-    const manifest = block.body.content[0]
-    if (manifest?.kind !== "json" || !CanonicalCodec.isRecord(manifest.value) || manifest.value["sequence"] === undefined) return undefined
     try {
       return Sequence.from(block)
     } catch {
