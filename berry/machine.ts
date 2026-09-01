@@ -62,7 +62,6 @@ export class Machine {
   readonly memory: Memory
   #assembly: ModelAssembly
   readonly #tools: ToolPort
-  readonly #headPort: HeadPort
   readonly #epochs: EpochPort | undefined
   readonly #log: LogPort | undefined
   #processor: Processor
@@ -85,7 +84,6 @@ export class Machine {
       ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
     }
     this.#tools = options.tools
-    this.#headPort = options.head
     this.#epochs = options.epochs
     this.#log = options.log
     this.#processor = this.#newProcessor(this.memory, options.head)
@@ -278,26 +276,23 @@ export class Machine {
     return registers
   }
 
-  /** THE MODEL SELECTION — the operator's act: the machine wears another
-   * assembly and states it as one fresh root declaration on the standing
-   * line, the shape power-on reconciliation appends (a restart under the
-   * selected assembly then reconciles to nothing). The executor is
-   * ephemeral (rotate's law) and is rebuilt around the new organ between
-   * passes, so no cycle straddles two models; the register fold keeps the
-   * window's ground, so the conversation continues under the new model. */
+  /** THE MODEL SELECTION — the operator's act, accepted at any moment: the
+   * machine wears another assembly and states it as one fresh root
+   * declaration on the standing line, the shape power-on reconciliation
+   * appends (a restart under the selected assembly then reconciles to
+   * nothing). The executor is not rebuilt: its organ moves in place, a
+   * cycle in flight keeps the organ it started under, and the next cycle on
+   * any line runs under the new one. The register fold keeps the window's
+   * ground, so the conversation continues under the new model. */
   select(assembly: ModelAssembly): Registers {
     if (!this.#running) throw new Error("machine is not running")
     if (assembly.modelName === "") throw new Error("modelName must not be empty")
-    if (!this.#processor.quiescent) throw new Error("model selection lands between passes: the processor is not quiescent")
     const registers = this.#processor.registers
     const spoken = this.#configuration(registers.tag)?.["namespace"]
     const namespace = typeof spoken === "string" ? Address.of(spoken) : undefined
     if (namespace === undefined) throw new Error("standing root names no namespace")
     this.#assembly = assembly
-    this.#processor.stop()
-    this.#processor = this.#newProcessor(this.memory, this.#headPort)
-    this.#observeProcessor()
-    this.#processor.start(registers.head)
+    this.#processor.assemble(assembly.model, assembly.limits)
     const declared = this.#processor.redeclare(this.#declare(namespace, registers.head))
     this.#publish(this.#projectionListeners, undefined)
     return declared

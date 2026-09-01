@@ -12,7 +12,6 @@ import { WebFetch } from "../adapters/web-fetch.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine, type ModelAssembly } from "../machine.ts"
-import type { Address } from "../memory/address.ts"
 import { Bundle } from "../memory/bundle.ts"
 import type { Content } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
@@ -306,7 +305,7 @@ export class Composition {
    * and hands it through the World door; the Machine states it on the
    * record. The catalog is read at assembly, so a name without its key
    * refuses with the key it wants. */
-  select(name: string): Address {
-    return this.world.select(this.#assemble(name))
+  select(name: string): void {
+    this.world.select(this.#assemble(name))
   }
 }

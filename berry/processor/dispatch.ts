@@ -31,7 +31,7 @@ export type DispatcherOptions = Readonly<{
     compile(registers: Registers): Context
     decode(completion: Completion, context: Context): DispatchDecoded
     derive(head: Address): Registers
-    execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome
+    execute(output: Block, call: Call, addresses: Resolver, page: number): InstructionOutcome
     halted(registers: Registers): boolean
     priorRegisters(output: Block): Registers
     /** The scalar value projection over one resolved reference: a result
@@ -77,7 +77,7 @@ export class Dispatcher {
       // terminal directly and appends its one return on the caller line.
       return { registers }
     }
-    const inline = this.#completeInline(output, decoded, registers)
+    const inline = this.#completeInline(output, decoded, context, registers)
     const external = this.externals(output, decoded, new Set())
     return external.length > 0 ? { registers: inline, requests: external } : { registers: inline }
   }
@@ -101,7 +101,7 @@ export class Dispatcher {
   /** The instantaneous slots land NOW, in slot order: builtin instructions
    * execute, rejected slots receive their faults; external slots leave no
    * record here — their results land by arrival. */
-  #completeInline(output: Block, decoded: DispatchDecoded, registers: Registers): Registers {
+  #completeInline(output: Block, decoded: DispatchDecoded, context: Context, registers: Registers): Registers {
     let lead = output.address
     let settled = registers
     for (const [at, call] of decoded.calls.entries()) {
@@ -113,7 +113,7 @@ export class Dispatcher {
       }
       if (!this.#semantics.builtin(call.tool) || call.tool === "call") continue
       try {
-        const outcome = this.#semantics.execute(output, call, decoded.addresses)
+        const outcome = this.#semantics.execute(output, call, decoded.addresses, context.page)
         lead = this.#semantics.appendResult(output, at, lead, outcome.content, outcome.references)
       } catch (error) {
         const fault = error instanceof ProcessorFault

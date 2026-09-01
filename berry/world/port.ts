@@ -29,6 +29,10 @@ export type SessionsPort = Readonly<{
   paneByProcess(process: string): PaneSession | undefined
 }>
 
+type Staged =
+  | Readonly<{ kind: "word"; content: Content; wake: boolean; provenance: Provenance }>
+  | Readonly<{ kind: "select"; assembly: ModelAssembly }>
+
 export type WorldOptions = Readonly<{
   maxSteps?: number
   fault?: (error: unknown) => void
@@ -48,7 +52,9 @@ export class World {
   readonly #fault: (error: unknown) => void
   readonly #log: LogPort | undefined
   readonly #activity = new Set<() => void>()
-  readonly #staged: { content: Content; wake: boolean; provenance: Provenance }[] = []
+  /** THE STAGE: what arrived while a pass ran — words, and the operator's
+   * model selection — absorbed in order at the next cycle boundary. */
+  readonly #staged: Staged[] = []
   #active: AbortController | undefined
   #tail: Promise<void> = Promise.resolve()
   #revision = 0
@@ -127,15 +133,22 @@ export class World {
   }
 
   /** THE MODEL SELECTION DOOR: the operator moves the machine onto another
-   * assembly. The door proves no word is staged and no run or direct drive
-   * stands; the Machine proves the executor is quiescent and states the
-   * selection on the record. Live Computer sessions may stand — they speak
-   * into the record, never into the model. */
-  select(assembly: ModelAssembly): Address {
-    if (this.#busy || this.#direct > 0 || this.#staged.length > 0) throw new Error("model selection lands between passes: the World door is not quiet")
+   * assembly, at any moment. While a pass runs the selection is staged like
+   * a word and lands at the next cycle boundary — the pass in flight
+   * finishes under its organ, the next cycle runs under the new one; on an
+   * idle machine the boundary is now. */
+  select(assembly: ModelAssembly): void {
+    if (this.#busy || this.#direct > 0) {
+      this.#staged.push({ kind: "select", assembly })
+      this.#log?.info("model_staged", { model: assembly.modelName, head: this.registers.head.value })
+      return
+    }
+    this.#select(assembly)
+  }
+
+  #select(assembly: ModelAssembly): void {
     const head = this.#machine.select(assembly).head
     this.#log?.info("model_selected", { model: assembly.modelName, head: head.value })
-    return head
   }
 
   context() {
@@ -287,7 +300,7 @@ export class World {
    * word supersedes a pass in flight. */
   notice(content: Content, provenance: Provenance = "process", wake = true): void {
     if (this.#busy || this.#direct > 0) {
-      this.#staged.push({ content, wake, provenance })
+      this.#staged.push({ kind: "word", content, wake, provenance })
       return
     }
     if (wake) this.send(content, provenance)
@@ -310,7 +323,8 @@ export class World {
       const notice = this.#staged.shift()
       if (notice === undefined) break
       try {
-        this.input(notice.content, notice.provenance)
+        if (notice.kind === "select") this.#select(notice.assembly)
+        else this.input(notice.content, notice.provenance)
       } catch (error) {
         this.#log?.fault("absorb_failed", { hint: error instanceof Error ? error.message : String(error) })
         this.#fault(error)
@@ -321,11 +335,14 @@ export class World {
   #flush(mayWake: boolean): void {
     if (this.#staged.length === 0) return
     const staged = this.#staged.splice(0)
-    const wake = mayWake && staged.some((notice) => notice.wake)
+    const words = staged.flatMap((notice) => (notice.kind === "word" ? [notice] : []))
+    const last = mayWake && words.some((word) => word.wake) ? words[words.length - 1] : undefined
     try {
-      for (const notice of staged.slice(0, wake ? -1 : staged.length)) this.input(notice.content, notice.provenance)
-      const last = staged[staged.length - 1]
-      if (wake && last !== undefined) this.send(last.content, last.provenance)
+      for (const notice of staged) {
+        if (notice.kind === "select") this.#select(notice.assembly)
+        else if (notice !== last) this.input(notice.content, notice.provenance)
+      }
+      if (last !== undefined) this.send(last.content, last.provenance)
     } catch (error) {
       this.#log?.fault("flush_failed", { staged: staged.length, hint: error instanceof Error ? error.message : String(error) })
       this.#fault(error)

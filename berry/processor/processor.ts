@@ -21,6 +21,8 @@ import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import { argumentCandidates, assertArgumentKeys, assertArguments } from "./schema.ts"
 
+type Organ = Readonly<{ model: Model; compiler: ContextCompiler; outputWindow: number }>
+
 export type ProcessorOptions = Readonly<{
   memory: Memory
   model: Model
@@ -62,14 +64,14 @@ type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number; lim
 export class Processor {
   readonly #memory: Memory
   readonly #graph: Graph
-  readonly #model: Model
   readonly #head: HeadPort
-  readonly #compiler: ContextCompiler
+  /** THE ORGAN: the model and the windows it answers under, moved as one
+   * by `assemble`. A cycle keeps the organ it started under; the next cycle
+   * on any line takes the standing one. */
+  #organ: Organ
   readonly #dispatcher: Dispatcher
   readonly #loop: Loop
   #absorb: (() => void) | undefined
-  readonly #outputWindow: number
-  readonly #loadWindow: number
   readonly #json = new CanonicalCodec()
   readonly #listeners = new Set<(head: Address) => void>()
   #lifetime = new AbortController()
@@ -77,22 +79,18 @@ export class Processor {
   constructor(options: ProcessorOptions) {
     this.#memory = options.memory
     this.#graph = new Graph(options.memory)
-    this.#model = options.model
     this.#head = options.head
-    this.#compiler = new ContextCompiler(options.memory, this.#graph, options.limits)
-    this.#outputWindow = options.limits.outputWindow
-    this.#loadWindow = options.limits.zipper
-    if (!Number.isSafeInteger(this.#outputWindow) || this.#outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
+    this.#organ = this.#organOf(options.model, options.limits)
     this.#dispatcher = new Dispatcher({
       semantics: {
         appendFault: (output, at, fault) => this.#appendFault(output, at, fault),
         appendResult: (output, at, lead, content, references) => this.#appendResult(output, at, lead, content, references ?? []),
         block: (address) => this.#block(address),
         builtin: (tool) => this.#builtin(tool),
-        compile: (registers) => this.#compiler.compile(registers),
+        compile: (registers) => this.#organ.compiler.compile(registers),
         decode: (completion, context) => this.#decode(completion, context),
         derive: (head) => this.#derive(head),
-        execute: (output, call, addresses) => this.#execute(output, call, addresses),
+        execute: (output, call, addresses, page) => this.#execute(output, call, addresses, page),
         halted: (registers) => this.#halted(registers),
         priorRegisters: (output) => this.#priorRegisters(output),
         transported: (address) => this.#transported(address),
@@ -123,6 +121,18 @@ export class Processor {
 
   get started(): boolean {
     return this.#head.read() !== undefined
+  }
+
+  #organOf(model: Model, limits: ProcessorOptions["limits"]): Organ {
+    if (!Number.isSafeInteger(limits.outputWindow) || limits.outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
+    return { model, compiler: new ContextCompiler(this.#memory, this.#graph, limits), outputWindow: limits.outputWindow }
+  }
+
+  /** THE ORGAN SWAP: the model and its windows move as one, at any moment.
+   * A cycle in flight keeps the organ it started under; the next cycle on
+   * any line takes this one. The executor is never rebuilt. */
+  assemble(model: Model, limits: ProcessorOptions["limits"]): void {
+    this.#organ = this.#organOf(model, limits)
   }
 
   /** Select the first primary computation space. A standing selection is
@@ -156,7 +166,7 @@ export class Processor {
   }
 
   context(): Context {
-    return this.#compiler.compile(this.registers)
+    return this.#organ.compiler.compile(this.registers)
   }
 
   subscribe(listener: (head: Address) => void): () => void {
@@ -283,7 +293,7 @@ export class Processor {
     }
     let decoded: DispatchDecoded
     try {
-      decoded = this.#decode(request.body.completion, this.#compiler.compile(this.#priorRegisters(request)))
+      decoded = this.#decode(request.body.completion, this.#organ.compiler.compile(this.#priorRegisters(request)))
     } catch {
       return none
     }
@@ -435,10 +445,11 @@ export class Processor {
     if (this.#halted(registers)) return { head: registers.head, halted: true }
 
     const cycle = registers
-    const context = this.#compiler.compile(cycle)
+    const organ = this.#organ
+    const context = organ.compiler.compile(cycle)
     let completion: Completion
     try {
-      completion = await this.#infer(context, options.observe ?? true, options.signal)
+      completion = await this.#infer(organ.model, context, options.observe ?? true, options.signal)
     } catch (error) {
       if (options.signal?.aborted === true || options.isCurrent?.() === false) throw new DOMException("cycle superseded", "AbortError")
       if (error instanceof ProcessorFault) throw error
@@ -451,7 +462,7 @@ export class Processor {
     if (recorded.stop !== "halt" && calls.length > 0) {
       throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
     }
-    if (this.#json.stringify(this.#completionJson(recorded)).length > this.#outputWindow) {
+    if (this.#json.stringify(this.#completionJson(recorded)).length > organ.outputWindow) {
       throw new ProcessorFault("output_overflow", "the model completion exceeds the output window")
     }
 
@@ -487,15 +498,15 @@ export class Processor {
     return this.#memory.append(BlockDraft.output({ stop: "trap", content: faultContent(fault.code, fault.message) }, registers.head, "processor"))
   }
 
-  async #infer(context: Context, observe: boolean, signal?: AbortSignal): Promise<Completion> {
-    if (signal === undefined) return this.#model.complete(context, undefined, observe)
+  async #infer(model: Model, context: Context, observe: boolean, signal?: AbortSignal): Promise<Completion> {
+    if (signal === undefined) return model.complete(context, undefined, observe)
     if (signal.aborted) throw new DOMException("cycle superseded", "AbortError")
     let rejectAbort: ((reason: DOMException) => void) | undefined
     const interrupted = new Promise<never>((_resolve, reject) => { rejectAbort = reject })
     const abort = (): void => rejectAbort?.(new DOMException("cycle superseded", "AbortError"))
     signal.addEventListener("abort", abort, { once: true })
     try {
-      return await Promise.race([this.#model.complete(context, signal, observe), interrupted])
+      return await Promise.race([model.complete(context, signal, observe), interrupted])
     } finally {
       signal.removeEventListener("abort", abort)
     }
@@ -565,7 +576,7 @@ export class Processor {
     }
   }
 
-  #execute(output: Block, call: Call, addresses: Resolver): InstructionOutcome {
+  #execute(output: Block, call: Call, addresses: Resolver, page: number): InstructionOutcome {
     if (output.body.kind !== "output" || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction Block")
     const args = call.args
     switch (call.tool) {
@@ -587,7 +598,7 @@ export class Processor {
       }
       case "load": {
         const content: Part[] = []
-        for (const [at, selection] of this.#readSelections(args, addresses).entries()) content.push(...this.#read(selection, at, output))
+        for (const [at, selection] of this.#readSelections(args, addresses).entries()) content.push(...this.#read(selection, at, output, page))
         return { content }
       }
       case "set_base": {
@@ -1020,7 +1031,7 @@ export class Processor {
     return selected
   }
 
-  #read(selection: ReadSelection, at: number, output: Block): Content {
+  #read(selection: ReadSelection, at: number, output: Block, page: number): Content {
     const { from, to } = selection
     if (from.equals(to)) {
       const block = this.#block(from)
@@ -1030,7 +1041,7 @@ export class Processor {
       if (selection.offset !== undefined || (block.body.kind === "bytes" && Payload.textual(block.body.mediaType))) {
         const offset = selection.offset ?? 0
         const text = this.#readable(block)
-        const window = Math.min(selection.limit ?? this.#loadWindow, this.#loadWindow)
+        const window = Math.min(selection.limit ?? page, page)
         const end = Math.min(text.length, offset + window)
         const references = [
           { kind: "block" as const, block: from },

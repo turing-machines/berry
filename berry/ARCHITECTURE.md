@@ -1124,16 +1124,18 @@ stays unanswered in the record, the same fate a rebirth dealt it. A restored
 start still refuses a new startup argument.
 
 The operator may move a running machine onto another catalog entry — the
-model-selection act, `POST /model`. Composition assembles the entry once as
-one assembly (the wire, the compiler's windows, the declared capabilities);
-the World door proves no word is staged and no run stands; the Machine proves
-the executor is quiescent, rebuilds the executor around the new organ (the
-executor is ephemeral, the installation is not), and appends the same fresh
-declaration reconciliation would, with the standing head as its predecessor.
-The window's ground survives, so the conversation continues under the new
-model, and the next power-on under that assembly reconciles to nothing. The
-catalog's names ride the trace page. A selection lands between passes only:
-a busy door refuses with the reason rather than queueing.
+model-selection act, `POST /model`, accepted at any moment. Composition
+assembles the entry once as one assembly (the wire, the compiler's windows,
+the declared capabilities). The executor is not rebuilt: its organ — the
+model and the windows it answers under — moves in place, a cycle in flight
+keeps the organ it started under, and the next cycle on any line runs under
+the new one. The World lands the selection where it lands a word: at once on
+an idle machine, at the next cycle boundary while a pass runs, as the same
+fresh declaration reconciliation would append, with the standing head as its
+predecessor. The window's ground survives, so the conversation continues under
+the new model, and the next power-on under that assembly reconciles to
+nothing. The catalog's names ride the trace page; only an assembly the catalog
+cannot build refuses.
 
 While Processor advances forked spaces, the durable primary head remains at
 their common request. Processor publishes their current immutable heads as a

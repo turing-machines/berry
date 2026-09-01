@@ -1624,14 +1624,13 @@ test("a process notice during an active pass is staged and lands when the pass y
 test("the operator's model selection redeclares the standing line and the selected assembly restores", async () => {
   const memory = volatileMemory()
   const root = new VolatileHead()
-  const first = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([ScriptedModel.say("done")]), modelName: "one", tools: new Tools([]), head: root })
+  const first = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), modelName: "one", tools: new Tools([]), head: root })
   const namespace = NamespaceFixture.create(volatileMemory(), "system")
   first.start(namespace.export())
   first.input([{ kind: "text", text: "go" }])
-  // a queued word is open work: a selection lands between passes only
-  assert.throws(() => first.select({ modelName: "two", model: new ScriptedModel([]), limits: MACHINE_LIMITS }), /between passes/)
-  await first.run(1)
   const standing = first.registers
+  // a selection lands at once on a machine between cycles — over the queued
+  // word, before the pass that answers it, which then runs under the new organ
   const selected = first.select({ modelName: "two", model: new ScriptedModel([ScriptedModel.say("again")]), limits: MACHINE_LIMITS })
   // one fresh declaration on the standing line, parents[0] the prior head; the window ground survives
   assert.notEqual(selected.tag.value, standing.tag.value)
@@ -1641,8 +1640,7 @@ test("the operator's model selection redeclares the standing line and the select
   const declaration = memory.get(selected.tag)?.content.find((part) => part.kind === "json")
   assert.equal(declaration?.kind === "json" && CanonicalCodec.isRecord(declaration.value) ? declaration.value["model"] : undefined, "two")
   assert.equal(first.modelName, "two")
-  // the conversation continues under the new organ
-  first.input([{ kind: "text", text: "more" }])
+  // the queued word is answered under the new organ
   await first.run(1)
   const context = first.context()
   assert.equal(context.messages.some((message) => JSON.stringify(message.blocks).includes("go")), true)
@@ -1821,3 +1819,48 @@ test("a frame's terminal closes its descendants: a late tool answer of a closed 
   await until(() => machine.quiescent)
   machine.stop()
 })
+
+/** A model that enters on its first call and answers only when released. */
+class GatedModel implements Model {
+  readonly entered: Promise<void>
+  #enter: (() => void) | undefined
+  #release: ((completion: Completion) => void) | undefined
+
+  constructor() {
+    this.entered = new Promise((resolve) => { this.#enter = resolve })
+  }
+
+  complete(): Promise<Completion> {
+    this.#enter?.()
+    return new Promise((resolve) => { this.#release = resolve })
+  }
+
+  release(text: string): void {
+    this.#release?.(ScriptedModel.say(text))
+  }
+}
+
+test("a model selection during a pass lands at the boundary: the pass finishes under its organ, the next pass runs under the new one", { timeout: 3_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "system")
+  const old = new GatedModel()
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: old, modelName: "old", tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export())
+  const world = new World(machine, {})
+  world.send([{ kind: "text", text: "first" }])
+  await old.entered
+  world.select({ modelName: "new", model: new ScriptedModel([ScriptedModel.say("new organ")]), limits: MACHINE_LIMITS })
+  assert.equal(machine.modelName, "old") // staged: the pass in flight keeps its organ
+  old.release("old organ")
+  await until(() => !world.busy && machine.modelName === "new")
+  const words = () => world.lineage().flatMap((block) => (block.body.kind === "output" ? block.body.completion.content : [])).flatMap((part) => (part.kind === "text" ? [part.text] : []))
+  assert.deepEqual(words(), ["old organ"])
+  // the declaration stands right above the old organ's answer
+  const oldAnswer = world.lineage().findLast((block) => block.body.kind === "output")
+  assert.equal(memory.get(machine.registers.tag)?.parents[0]?.value, oldAnswer?.address.value)
+  world.send([{ kind: "text", text: "second" }])
+  await until(() => !world.busy)
+  assert.deepEqual(words(), ["old organ", "new organ"])
+  machine.stop()
+})
+

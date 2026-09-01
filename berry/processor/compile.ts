@@ -48,6 +48,10 @@ export type Context = Readonly<{
   tools: readonly ToolDefinition[]
   addresses: ReadonlyMap<string, Address>
   size: number
+  /** THE PAGE: the finite read window — the compiler's zipper, the one
+   * bound a `load` page and a zipped Block share; it rides the context so
+   * the cycle that compiled under it reads under it. */
+  page: number
 }>
 
 export type CompilerLimits = Readonly<{
@@ -321,7 +325,7 @@ export class ContextCompiler {
 
     const size = system.text.length + addresses.addressOf(system.address).length + 2 + this.#json.stringify(tools as unknown as Json).length + this.#json.stringify(messages as unknown as Json).length
       + (argumentMessage === undefined ? 0 : argumentMessage.text.length + addresses.addressOf(argumentMessage.address).length + 2)
-    return { system, ...(argumentMessage === undefined ? {} : { argument: argumentMessage }), messages, tools, addresses: addresses.table, size }
+    return { system, ...(argumentMessage === undefined ? {} : { argument: argumentMessage }), messages, tools, addresses: addresses.table, size, page: this.#limits.zipper }
   }
 
   /** CompactPolicy: the window is a cache over the record. Result pages older

@@ -749,9 +749,10 @@ export class BerryServer {
   }
 
   /** THE MODEL SELECTION DOOR (POST /model { name }): the operator moves
-   * the machine onto a catalog entry and receives the authoritative
-   * post-selection page. A selection lands between passes only: a busy
-   * door refuses with the reason rather than queueing. */
+   * the machine onto a catalog entry and receives the page. A selection is
+   * accepted at any moment: it lands at once on an idle machine and at the
+   * next cycle boundary of a running pass; only an assembly the catalog
+   * cannot build — an unknown name, a missing key — refuses. */
   async #selectModel(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const models = this.#models
     if (models === undefined) {

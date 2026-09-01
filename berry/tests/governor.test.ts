@@ -21,6 +21,7 @@ const context = (messages: readonly Message[]): Context => ({
   tools: [],
   addresses: new Map(),
   size: 0,
+  page: 16_000,
 })
 
 const assistant = (): Message => ({ address: ADDRESS, role: "assistant", blocks: [{ type: "text", text: "thinking" }] })
