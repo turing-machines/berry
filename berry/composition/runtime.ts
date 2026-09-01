@@ -11,7 +11,8 @@ import { WebSearch } from "../adapters/serper.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
-import { Machine } from "../machine.ts"
+import { Machine, type ModelAssembly } from "../machine.ts"
+import type { Address } from "../memory/address.ts"
 import { Bundle } from "../memory/bundle.ts"
 import type { Content } from "../memory/block.ts"
 import { Memory } from "../memory/memory.ts"
@@ -47,7 +48,9 @@ export class Composition {
   readonly environment: Environment
   readonly logger: Logger
   readonly events: ModelEvents
-  readonly modelName: string
+  /** The catalog's names — what the operator may move the machine onto. */
+  readonly models: readonly string[]
+  readonly #assemble: (name: string) => ModelAssembly
   readonly semanticIndex: Readonly<{ url: string; directory: string; port?: number; embedUrl?: string }> | undefined
   /** Where the server listens (BERRY_BIND, BERRY_PORT) and the one URL a
    * loopback client — the pane drive wire, the indexer — dials to reach it. */
@@ -63,7 +66,7 @@ export class Composition {
     this.environment.load(join(ROOT, "..", ".env"))
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), new StderrSink(this.environment.get("LOG_FILE")))
     this.events = new ModelEvents()
-    this.modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
+    const modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
     this.port = this.environment.integer("BERRY_PORT", 8787)
     this.door = `http://${doorHostOf(this.bind)}:${this.port}`
@@ -73,8 +76,7 @@ export class Composition {
     const epochs = new FileEpochs(directory, randomUUID, randomUUID)
     const memory = new Memory(epochs)
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
-    const modelEntry = catalog.entry(this.modelName)
-    const inputWindow = modelEntry.contextWindow - modelEntry.maxOutput
+    this.models = catalog.names
     const modelLog = this.logger.channel("model")
     const assembler = new ModelAssembler({
       catalog,
@@ -94,13 +96,6 @@ export class Composition {
     if (calm !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(calm)) {
       throw new Error(`BERRY_EFFORT_CALM: expected ${REASONING_EFFORTS.join(", ")}`)
     }
-    const model = calm === undefined
-      ? assembler.model(this.modelName)
-      : new EffortGovernor({
-        calm: assembler.model(this.modelName, { reasoningEffort: calm as ReasoningEffort }),
-        sharp: assembler.model(this.modelName),
-        log: modelLog,
-      })
     const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", 65_536)
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
     const fileGraph = new FileGraph(memory)
@@ -178,14 +173,7 @@ export class Composition {
     // hand-written — and the machine records it at birth beside the tool
     // table, so the model reads its modalities instead of guessing them
     // (a live model refused to look at a scan, sure it had no eyes).
-    const capabilities = {
-      model: {
-        name: this.modelName,
-        inputModalities: [...modelEntry.inputModalities],
-        outputModalities: [...modelEntry.outputModalities],
-        contextWindow: modelEntry.contextWindow,
-        maxOutput: modelEntry.maxOutput,
-      },
+    const assembled = {
       computer: {
         isolated,
         workspace: isolated ? SANDBOX_WORKSPACE : workspace,
@@ -204,33 +192,59 @@ export class Composition {
     }
     const fold = this.environment.integer("BERRY_COMPACT_CHARS", 131_072)
     const mediaFold = this.environment.integer("BERRY_MEDIA_CHARS", 20_971_520)
+    // THE ASSEMBLY of one catalog entry, spelled once for birth and for
+    // every later selection: the wire (under the effort governor when one
+    // is configured), the compiler's windows, and the capabilities record.
+    // The advertised window contains prompt and completion. Reserving the
+    // configured completion cap leaves the compiler its lawful input side.
+    // The fold budget is the economic window: past it, stale result pages
+    // render as address stubs (BERRY_COMPACT_CHARS, 0 turns folding off).
+    // Carried media (image and video) are budgeted at wire weight the
+    // same way (BERRY_MEDIA_CHARS, base64 characters): past the budget a
+    // stale one folds to its stub, so the carried window stays under
+    // provider byte caps by law. 20 MiB is the legacy's provider-ceiling
+    // guess; a two-video operator turn (≈15.6M chars) once split under
+    // the old 8M and the model described the unseen half.
+    this.#assemble = (name: string): ModelAssembly => {
+      const modelEntry = catalog.entry(name)
+      const inputWindow = modelEntry.contextWindow - modelEntry.maxOutput
+      const model = calm === undefined
+        ? assembler.model(name)
+        : new EffortGovernor({
+          calm: assembler.model(name, { reasoningEffort: calm as ReasoningEffort }),
+          sharp: assembler.model(name),
+          log: modelLog,
+        })
+      return {
+        modelName: name,
+        model,
+        limits: {
+          contextWindow: inputWindow,
+          outputWindow: modelEntry.maxOutput,
+          zipper: Math.min(inputWindow, modelEntry.maxOutput),
+          ...(fold > 0 ? { fold } : {}),
+          ...(mediaFold > 0 ? { mediaFold } : {}),
+        },
+        capabilities: {
+          model: {
+            name,
+            inputModalities: [...modelEntry.inputModalities],
+            outputModalities: [...modelEntry.outputModalities],
+            contextWindow: modelEntry.contextWindow,
+            maxOutput: modelEntry.maxOutput,
+          },
+          ...assembled,
+        },
+      }
+    }
     const machine = new Machine({
       machineId: epochs.identity,
       memory,
-      model,
-      modelName: this.modelName,
+      ...this.#assemble(modelName),
       tools: new Tools(tools),
       head: epochs,
       epochs,
-      capabilities,
       log: this.logger.channel("machine"),
-      // The advertised window contains prompt and completion. Reserving the
-      // configured completion cap leaves the compiler its lawful input side.
-      // The fold budget is the economic window: past it, stale result pages
-      // render as address stubs (BERRY_COMPACT_CHARS, 0 turns folding off).
-      // Carried media (image and video) are budgeted at wire weight the
-      // same way (BERRY_MEDIA_CHARS, base64 characters): past the budget a
-      // stale one folds to its stub, so the carried window stays under
-      // provider byte caps by law. 20 MiB is the legacy's provider-ceiling
-      // guess; a two-video operator turn (≈15.6M chars) once split under
-      // the old 8M and the model described the unseen half.
-      limits: {
-        contextWindow: inputWindow,
-        outputWindow: modelEntry.maxOutput,
-        zipper: Math.min(inputWindow, modelEntry.maxOutput),
-        ...(fold > 0 ? { fold } : {}),
-        ...(mediaFold > 0 ? { mediaFold } : {}),
-      },
     })
     // The bundle rides EVERY power-on, not birth alone: a standing
     // machine reconciles a changed seed (or tool table, capabilities,
@@ -262,5 +276,18 @@ export class Composition {
         deliver: (content) => this.world.notice(content, "monitor"),
       }).arm()
     }
+  }
+
+  /** The model answering now — the machine's own fact, moved by selection. */
+  get modelName(): string {
+    return this.world.modelName
+  }
+
+  /** THE MODEL SELECTION: composition assembles the named catalog entry
+   * and hands it through the World door; the Machine states it on the
+   * record. The catalog is read at assembly, so a name without its key
+   * refuses with the key it wants. */
+  select(name: string): Address {
+    return this.world.select(this.#assemble(name))
   }
 }

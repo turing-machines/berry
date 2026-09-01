@@ -4,7 +4,7 @@ import { Block, isTrace, type Content, type Provenance } from "../memory/block.t
 import { Bundle } from "../memory/bundle.ts"
 import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
-import type { Machine } from "../machine.ts"
+import type { Machine, ModelAssembly } from "../machine.ts"
 import type { LogPort } from "../processor/port.ts"
 import type { LiveRoute, LiveView, SessionNotice } from "./process.ts"
 import type { PaneSession } from "./pane.ts"
@@ -124,6 +124,18 @@ export class World {
     if (this.#busy || this.#direct > 0 || this.#staged.length > 0) throw new Error("epoch rotation requires a quiet World door")
     if (this.#sessions?.quiet() === false) throw new Error("epoch rotation requires no live Computer sessions")
     return this.#machine.rotate(namespace).head
+  }
+
+  /** THE MODEL SELECTION DOOR: the operator moves the machine onto another
+   * assembly. The door proves no word is staged and no run or direct drive
+   * stands; the Machine proves the executor is quiescent and states the
+   * selection on the record. Live Computer sessions may stand — they speak
+   * into the record, never into the model. */
+  select(assembly: ModelAssembly): Address {
+    if (this.#busy || this.#direct > 0 || this.#staged.length > 0) throw new Error("model selection lands between passes: the World door is not quiet")
+    const head = this.#machine.select(assembly).head
+    this.#log?.info("model_selected", { model: assembly.modelName, head: head.value })
+    return head
   }
 
   context() {

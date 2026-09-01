@@ -192,6 +192,7 @@ const pageOf = (
   descriptors: TracePage["descriptors"] = [],
 ): TracePage => ({
   model: "scripted",
+  models: [],
   machineId: "line",
   epoch: "epoch",
   status: "open",

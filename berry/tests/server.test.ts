@@ -470,3 +470,49 @@ test("the frame stack excludes a refused call because syntax alone is not a clos
   assert.equal(trace.frames[0]?.frame, undefined)
   assert.match(JSON.stringify(trace.trace), /address_not_found/)
 })
+
+test("POST /model moves the machine onto a catalog entry and answers with the page", async (t) => {
+  const memory = volatileMemory()
+  const machine = new Machine({ machineId: "select", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), modelName: "scripted", tools: new Tools([]), head: new VolatileHead() })
+  machine.start(NamespaceFixture.create(volatileMemory(), "system").export())
+  const world = new World(machine, {})
+  const names = ["scripted", "other"]
+  const server = new BerryServer({
+    world,
+    models: { names, select: (name) => void world.select({ modelName: name, model: new ScriptedModel([]), limits: MACHINE_LIMITS }) },
+  })
+  await server.listen(0)
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const base = `http://127.0.0.1:${address.port}`
+  const before = await json(await fetch(`${base}/trace`)) as TracePage
+  assert.deepEqual(before.models, names)
+  assert.equal(before.model, "scripted")
+
+  const unknown = await fetch(`${base}/model`, { method: "POST", body: JSON.stringify({ name: "nowhere" }) })
+  assert.equal(unknown.status, 404)
+  const invalid = await fetch(`${base}/model`, { method: "POST", body: "{}" })
+  assert.equal(invalid.status, 400)
+
+  const response = await fetch(`${base}/model`, { method: "POST", body: JSON.stringify({ name: "other" }) })
+  assert.equal(response.status, 200)
+  const selected = await json(response) as TracePage
+  assert.equal(selected.model, "other")
+  // the page is the post-selection truth: the head IS the fresh declaration
+  assert.notEqual(selected.state.config.tag, before.state.config.tag)
+  assert.equal(selected.tip, selected.state.config.tag)
+})
+
+test("POST /model refuses on a server assembled without a catalog", async (t) => {
+  const machine = new Machine({ machineId: "fixed", limits: MACHINE_LIMITS, memory: volatileMemory(), model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
+  machine.start(NamespaceFixture.create(volatileMemory(), "system").export())
+  const server = new BerryServer({ world: new World(machine, {}) })
+  await server.listen(0)
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const response = await fetch(`http://127.0.0.1:${address.port}/model`, { method: "POST", body: JSON.stringify({ name: "other" }) })
+  assert.equal(response.status, 409)
+  assert.deepEqual((await json(await fetch(`http://127.0.0.1:${address.port}/trace`)) as TracePage).models, [])
+})

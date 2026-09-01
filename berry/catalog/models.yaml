@@ -94,3 +94,15 @@ models:
     provider: openrouter
     wire: deepseek/deepseek-chat
     max_output: 16000
+  kimi-k3:
+    context_window: 1048576
+    provider: openrouter
+    wire: moonshotai/kimi-k3
+    # 2026-09-01: eighteen router hosts at fp4/mxfp4/bf16 — Chutes serves it without `tools` at all, DeepInfra caps
+    # completion at 16384; the vendor's own host is the one whose serving stack the model was shipped on
+    upstream: [Moonshot AI]
+    # the router advertises 943718 (its 90%-of-window default on every host); BaseTen names the model's own
+    # 262144 cap, the same reservation minimax-m3 rides
+    max_output: 262144
+    input_modalities: [text, image, video]
+    output_modalities: [text]

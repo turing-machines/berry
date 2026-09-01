@@ -23,6 +23,7 @@ class Application {
       origins: (this.#composition.environment.get("BERRY_ORIGINS") ?? "").split(",").map((origin) => origin.trim()).filter((origin) => origin !== ""),
       uploadLimit: this.#composition.environment.integer("BERRY_BLOB_MAX", 64 * 1024 * 1024),
       ...(this.#composition.peers === undefined ? {} : { peers: this.#composition.peers }),
+      models: { names: this.#composition.models, select: (name) => void this.#composition.select(name) },
     })
     const { bind: host, port } = this.#composition
     await this.#server.listen(port, host)

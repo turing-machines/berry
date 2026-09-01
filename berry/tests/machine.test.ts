@@ -16,6 +16,7 @@ import { Block, BlockDraft } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { Graph } from "../memory/graph.ts"
 import type { Json } from "../memory/codec.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import { Tree } from "../memory/tree.ts"
 import type { Context, MessageBlock } from "../processor/compile.ts"
 import { callsOf } from "../processor/completion.ts"
@@ -1618,4 +1619,39 @@ test("a process notice during an active pass is staged and lands when the pass y
   const lineage = world.lineage()
   const staged = lineage.filter((block) => block.body.kind === "input" && block.provenance === "process")
   assert.equal(staged.length, 1)
+})
+
+test("the operator's model selection redeclares the standing line and the selected assembly restores", async () => {
+  const memory = volatileMemory()
+  const root = new VolatileHead()
+  const first = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([ScriptedModel.say("done")]), modelName: "one", tools: new Tools([]), head: root })
+  const namespace = NamespaceFixture.create(volatileMemory(), "system")
+  first.start(namespace.export())
+  first.input([{ kind: "text", text: "go" }])
+  // a queued word is open work: a selection lands between passes only
+  assert.throws(() => first.select({ modelName: "two", model: new ScriptedModel([]), limits: MACHINE_LIMITS }), /between passes/)
+  await first.run(1)
+  const standing = first.registers
+  const selected = first.select({ modelName: "two", model: new ScriptedModel([ScriptedModel.say("again")]), limits: MACHINE_LIMITS })
+  // one fresh declaration on the standing line, parents[0] the prior head; the window ground survives
+  assert.notEqual(selected.tag.value, standing.tag.value)
+  assert.equal(selected.head.value, selected.tag.value)
+  assert.equal(memory.get(selected.tag)?.parents[0]?.value, standing.head.value)
+  assert.equal(selected.base.value, standing.base.value)
+  const declaration = memory.get(selected.tag)?.content.find((part) => part.kind === "json")
+  assert.equal(declaration?.kind === "json" && CanonicalCodec.isRecord(declaration.value) ? declaration.value["model"] : undefined, "two")
+  assert.equal(first.modelName, "two")
+  // the conversation continues under the new organ
+  first.input([{ kind: "text", text: "more" }])
+  await first.run(1)
+  const context = first.context()
+  assert.equal(context.messages.some((message) => JSON.stringify(message.blocks).includes("go")), true)
+  assert.equal(context.messages.some((message) => JSON.stringify(message.blocks).includes("again")), true)
+  first.stop()
+  // a restart under the selected assembly reconciles to nothing; the former one refuses
+  const restored = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), modelName: "two", tools: new Tools([]), head: root })
+  assert.equal(restored.start(namespace.export()).tag.value, selected.tag.value)
+  restored.stop()
+  const stale = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), modelName: "one", tools: new Tools([]), head: root })
+  assert.throws(() => stale.start(), /requires model two/)
 })

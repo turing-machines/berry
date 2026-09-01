@@ -28,7 +28,13 @@ import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Not
 import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
+/** THE MODEL SELECTION PORT: the catalog the operator may move the machine
+ * onto, and the act itself — composition's, never the server's. */
+export type ModelSelectionPort = Readonly<{ names: readonly string[]; select(name: string): void }>
+
 export type ServerOptions = Readonly<{
+  /** absent means the assembly is fixed: POST /model refuses */
+  models?: ModelSelectionPort
   world: World
   events?: ModelEvents
   logger?: Logger
@@ -62,6 +68,7 @@ const ROUTE_ENTRY_VALUE = "1"
 /** Loopback transport. It projects Memory and delegates every write to World. */
 export class BerryServer {
   readonly #world: World
+  readonly #models: ModelSelectionPort | undefined
   readonly #events: ModelEvents | undefined
   readonly #logger: Logger | undefined
   readonly #origins: readonly string[]
@@ -79,6 +86,7 @@ export class BerryServer {
 
   constructor(options: ServerOptions) {
     this.#world = options.world
+    this.#models = options.models
     this.#events = options.events
     this.#logger = options.logger
     this.#origins = options.origins ?? []
@@ -209,6 +217,10 @@ export class BerryServer {
     }
     if (route === "POST /send") {
       await this.#send(request, response)
+      return
+    }
+    if (route === "POST /model") {
+      await this.#selectModel(request, response)
       return
     }
     if (route === "POST /interrupt") {
@@ -702,6 +714,7 @@ export class BerryServer {
     }
     return {
       model: this.#world.modelName,
+      models: this.#models?.names ?? [],
       machineId: this.#world.identity,
       epoch: this.#world.epoch,
       status: "open",
@@ -733,6 +746,36 @@ export class BerryServer {
       messages: context.messages.map((message) => this.#message(message)),
       tools: context.tools.map((tool) => tool.name),
     }
+  }
+
+  /** THE MODEL SELECTION DOOR (POST /model { name }): the operator moves
+   * the machine onto a catalog entry and receives the authoritative
+   * post-selection page. A selection lands between passes only: a busy
+   * door refuses with the reason rather than queueing. */
+  async #selectModel(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const models = this.#models
+    if (models === undefined) {
+      this.#fault(response, 409, "model_fixed", "this server was assembled with one model and no catalog")
+      return
+    }
+    const body = await this.#readJson(request)
+    const name = CanonicalCodec.isRecord(body) ? body["name"] : undefined
+    if (typeof name !== "string" || name === "") {
+      this.#fault(response, 400, "model_invalid", "{ name: <a catalog model> }")
+      return
+    }
+    if (!models.names.includes(name)) {
+      this.#fault(response, 404, "model_unknown", `the catalog lists: ${models.names.join(", ")}`)
+      return
+    }
+    try {
+      models.select(name)
+    } catch (error) {
+      this.#fault(response, 409, "model_refused", error instanceof Error ? error.message : String(error))
+      return
+    }
+    this.#logger?.info("model_selected", { model: name, head: this.#world.registers.head.value })
+    this.#answer(response, 200, this.#trace(), { "cache-control": "no-store" })
   }
 
   async #send(request: IncomingMessage, response: ServerResponse): Promise<void> {

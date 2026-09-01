@@ -16,17 +16,13 @@ import {
 } from "./processor/processor.ts"
 import type { HeadPort, LogPort, ToolPort } from "./processor/port.ts"
 
-type MachineOptions = Readonly<{
-  machineId: string
-  memory: Memory
+/** THE MODEL ASSEMBLY: one catalog entry as the machine wears it — the
+ * name the root declaration states, the wire, the compiler's windows, and
+ * the declared capabilities. Birth wears one; selection swaps the whole,
+ * never a part. */
+export type ModelAssembly = Readonly<{
+  modelName: string
   model: Model
-  modelName?: string
-  tools: ToolPort
-  head: HeadPort
-  /** Installation lifecycle for a fresh complete physical namespace. Memory
-   * and head remain the active delegates after stage activation. */
-  epochs?: EpochPort
-  log?: LogPort
   limits: CompilerLimits & Readonly<{ outputWindow: number }>
   /** THE CAPABILITIES DECLARATION (the canon of the era: a session opens
    * by declaring what it can do): composition's auto-derived record of the
@@ -35,6 +31,18 @@ type MachineOptions = Readonly<{
    * the window, so the machine reads what it can do from the record
    * instead of guessing. */
   capabilities?: Json
+}>
+
+type MachineOptions = Omit<ModelAssembly, "modelName"> & Readonly<{
+  machineId: string
+  memory: Memory
+  modelName?: string
+  tools: ToolPort
+  head: HeadPort
+  /** Installation lifecycle for a fresh complete physical namespace. Memory
+   * and head remain the active delegates after stage activation. */
+  epochs?: EpochPort
+  log?: LogPort
 }>
 
 export type EpochStage = Readonly<{
@@ -52,13 +60,11 @@ export interface EpochPort extends HeadPort {
 export class Machine {
   readonly machineId: string
   readonly memory: Memory
-  readonly #model: Model
-  readonly #modelName: string
+  #assembly: ModelAssembly
   readonly #tools: ToolPort
+  readonly #headPort: HeadPort
   readonly #epochs: EpochPort | undefined
   readonly #log: LogPort | undefined
-  readonly #limits: CompilerLimits & Readonly<{ outputWindow: number }>
-  readonly #capabilities: Json | undefined
   #processor: Processor
   readonly #listeners = new Set<(head: Address) => void>()
   readonly #projectionListeners = new Set<() => void>()
@@ -72,26 +78,29 @@ export class Machine {
     if (options.machineId === "") throw new Error("machineId must not be empty")
     this.machineId = options.machineId
     this.memory = options.memory
-    this.#model = options.model
-    this.#modelName = options.modelName ?? "model"
+    this.#assembly = {
+      modelName: options.modelName ?? "model",
+      model: options.model,
+      limits: options.limits,
+      ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
+    }
     this.#tools = options.tools
+    this.#headPort = options.head
     this.#epochs = options.epochs
     this.#log = options.log
-    this.#limits = options.limits
-    this.#capabilities = options.capabilities
     this.#processor = this.#newProcessor(this.memory, options.head)
     this.#observeProcessor()
-    if (this.#modelName === "") throw new Error("modelName must not be empty")
+    if (this.#assembly.modelName === "") throw new Error("modelName must not be empty")
   }
 
   #newProcessor(memory: Memory, head: HeadPort): Processor {
     return new Processor({
       memory,
-      model: this.#model,
+      model: this.#assembly.model,
       tools: this.#tools,
       head,
       ...(this.#log === undefined ? {} : { log: this.#log }),
-      limits: this.#limits,
+      limits: this.#assembly.limits,
     })
   }
 
@@ -161,7 +170,8 @@ export class Machine {
     const system = this.#systemOf(namespace) ?? ground
     const tools = this.#tools.definitions as unknown as Json
     const toolTable = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools } }], "world"))
-    const capabilityBlock = this.#capabilities === undefined ? undefined : this.memory.append(BlockDraft.data([{ kind: "json", value: { capabilities: this.#capabilities } }], "world"))
+    const capabilities = this.#assembly.capabilities
+    const capabilityBlock = capabilities === undefined ? undefined : this.memory.append(BlockDraft.data([{ kind: "json", value: { capabilities } }], "world"))
     const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
     const edges = Address.unique([system, namespace, toolTable, capabilityBlock, argumentBlock].filter((held): held is Address => held !== undefined))
       .filter((held) => !held.equals(ground))
@@ -170,7 +180,7 @@ export class Machine {
         system: system.value,
         namespace: namespace.value,
         tools: toolTable.value,
-        model: this.#modelName,
+        model: this.#assembly.modelName,
         ...(capabilityBlock === undefined ? {} : { capabilities: capabilityBlock.value }),
         ...(argumentBlock === undefined ? {} : { argument: argumentBlock.value }),
       } },
@@ -184,19 +194,17 @@ export class Machine {
   #reconcile(bundle: Bundle): Address {
     const namespace = this.#namespaceOf(bundle)
     const registers = this.#processor.registers
-    const standing = this.memory.get(registers.tag)
-    const value = standing?.content.find((part) => part.kind === "json")
-    if (value?.kind !== "json" || !CanonicalCodec.isRecord(value.value)) throw new Error("standing root has no configuration")
-    const configured = value.value as Readonly<Record<string, Json>>
+    const configured = this.#configuration(registers.tag)
+    if (configured === undefined) throw new Error("standing root has no configuration")
     const codec = new CanonicalCodec()
     const tools = this.#tools.definitions as unknown as Json
     const storedTools = typeof configured["tools"] === "string" ? this.#recordedJson(configured["tools"], "tools") : undefined
     const storedCapabilities = typeof configured["capabilities"] === "string" ? this.#recordedJson(configured["capabilities"], "capabilities") : null
     const settled =
       configured["namespace"] === namespace.value &&
-      configured["model"] === this.#modelName &&
+      configured["model"] === this.#assembly.modelName &&
       codec.stringify(storedTools ?? null) === codec.stringify(tools) &&
-      codec.stringify(storedCapabilities) === codec.stringify(this.#capabilities ?? null)
+      codec.stringify(storedCapabilities) === codec.stringify(this.#assembly.capabilities ?? null)
     if (settled) return namespace
     bundle.import(this.memory)
     // An unfinished call below the standing head stays unanswered in the
@@ -204,6 +212,12 @@ export class Machine {
     // a rebirth dealt it, with the record now stating both declarations.
     this.#processor.redeclare(this.#declare(namespace, registers.head))
     return namespace
+  }
+
+  /** The standing root's configuration: the json record its declaration leads with. */
+  #configuration(tag: Address): Readonly<Record<string, Json>> | undefined {
+    const value = this.memory.get(tag)?.content.find((part) => part.kind === "json")
+    return value?.kind === "json" && CanonicalCodec.isRecord(value.value) ? value.value : undefined
   }
 
   #recordedJson(address: string, field: string): Json {
@@ -242,13 +256,10 @@ export class Machine {
     const staged = new Machine({
       machineId: this.machineId,
       memory: stage.memory,
-      model: this.#model,
-      modelName: this.#modelName,
+      ...this.#assembly,
       tools: this.#tools,
       head: stage.head,
-      ...(this.#capabilities === undefined ? {} : { capabilities: this.#capabilities }),
       ...(this.#log === undefined ? {} : { log: this.#log }),
-      limits: this.#limits,
     })
     const prepared = staged.start(bundle)
     staged.stop()
@@ -267,12 +278,37 @@ export class Machine {
     return registers
   }
 
+  /** THE MODEL SELECTION — the operator's act: the machine wears another
+   * assembly and states it as one fresh root declaration on the standing
+   * line, the shape power-on reconciliation appends (a restart under the
+   * selected assembly then reconciles to nothing). The executor is
+   * ephemeral (rotate's law) and is rebuilt around the new organ between
+   * passes, so no cycle straddles two models; the register fold keeps the
+   * window's ground, so the conversation continues under the new model. */
+  select(assembly: ModelAssembly): Registers {
+    if (!this.#running) throw new Error("machine is not running")
+    if (assembly.modelName === "") throw new Error("modelName must not be empty")
+    if (!this.#processor.quiescent) throw new Error("model selection lands between passes: the processor is not quiescent")
+    const registers = this.#processor.registers
+    const spoken = this.#configuration(registers.tag)?.["namespace"]
+    const namespace = typeof spoken === "string" ? Address.of(spoken) : undefined
+    if (namespace === undefined) throw new Error("standing root names no namespace")
+    this.#assembly = assembly
+    this.#processor.stop()
+    this.#processor = this.#newProcessor(this.memory, this.#headPort)
+    this.#observeProcessor()
+    this.#processor.start(registers.head)
+    const declared = this.#processor.redeclare(this.#declare(namespace, registers.head))
+    this.#publish(this.#projectionListeners, undefined)
+    return declared
+  }
+
   get quiescent(): boolean {
     return this.#running && this.#processor.quiescent
   }
 
   get modelName(): string {
-    return this.#modelName
+    return this.#assembly.modelName
   }
 
   /** Physical availability domain, not a Processor register. Ephemeral
@@ -348,9 +384,8 @@ export class Machine {
 
   #verifySystem(tag: Address, expectedNamespace?: Address): void {
     const block = this.memory.get(tag)
-    const value = block?.content.find((part) => part.kind === "json")
-    if (value?.kind !== "json" || !CanonicalCodec.isRecord(value.value)) throw new Error("root system has no configuration")
-    const configured = value.value as Readonly<Record<string, Json>>
+    const configured = this.#configuration(tag)
+    if (configured === undefined) throw new Error("root system has no configuration")
     const codec = new CanonicalCodec()
     // One law for every root field: it names an address recorded as a
     // typed edge of the declaration.
@@ -375,7 +410,7 @@ export class Machine {
     if (capabilityAddress !== undefined) {
       const held = this.memory.get(capabilityAddress)?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value["capabilities"] !== undefined)
       if (held?.kind !== "json" || !CanonicalCodec.isRecord(held.value)) throw new Error("root capabilities are malformed")
-      if (codec.stringify(held.value["capabilities"] ?? null) !== codec.stringify(this.#capabilities ?? null)) throw new Error("assembled capabilities differ from the root system")
+      if (codec.stringify(held.value["capabilities"] ?? null) !== codec.stringify(this.#assembly.capabilities ?? null)) throw new Error("assembled capabilities differ from the root system")
     }
     const argumentAddress = optional("argument")
     if (argumentAddress !== undefined && this.memory.get(argumentAddress)?.body.kind !== "data") throw new Error("root argument does not name data")
@@ -388,7 +423,7 @@ export class Machine {
     const stored = toolBlock?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && Array.isArray(part.value["tools"]))
     if (stored?.kind !== "json" || !CanonicalCodec.isRecord(stored.value)) throw new Error("root tool table is malformed")
     const tools = this.#tools.definitions as unknown as Json
-    if (configured["model"] !== this.#modelName) throw new Error(`root system requires model ${String(configured["model"])}, not ${this.#modelName}`)
+    if (configured["model"] !== this.#assembly.modelName) throw new Error(`root system requires model ${String(configured["model"])}, not ${this.#assembly.modelName}`)
     if (codec.stringify(stored.value["tools"] ?? null) !== codec.stringify(tools)) throw new Error("connected tools differ from the root system")
   }
 

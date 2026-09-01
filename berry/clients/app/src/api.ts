@@ -108,6 +108,12 @@ export class Api {
     await this.#call("/send", { view, ...report })
   }
 
+  /** THE MODEL SELECTION: the operator moves the machine onto a catalog
+   * entry; the authoritative post-selection page returns. */
+  selectModel(name: string): Promise<TracePage> {
+    return this.#call("/model", { name }) as Promise<TracePage>
+  }
+
   /** The console interrupt returns the authoritative post-transition page.
    * Repeating it is a no-op with the same observable state. */
   interrupt(): Promise<TracePage> {

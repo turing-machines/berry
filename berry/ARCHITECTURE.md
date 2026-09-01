@@ -1086,6 +1086,18 @@ record keeps every declaration; an unfinished call below a redeclaration
 stays unanswered in the record, the same fate a rebirth dealt it. A restored
 start still refuses a new startup argument.
 
+The operator may move a running machine onto another catalog entry — the
+model-selection act, `POST /model`. Composition assembles the entry once as
+one assembly (the wire, the compiler's windows, the declared capabilities);
+the World door proves no word is staged and no run stands; the Machine proves
+the executor is quiescent, rebuilds the executor around the new organ (the
+executor is ephemeral, the installation is not), and appends the same fresh
+declaration reconciliation would, with the standing head as its predecessor.
+The window's ground survives, so the conversation continues under the new
+model, and the next power-on under that assembly reconciles to nothing. The
+catalog's names ride the trace page. A selection lands between passes only:
+a busy door refuses with the reason rather than queueing.
+
 While Processor advances forked spaces, the durable primary head remains at
 their common request. Processor publishes their current immutable heads as a
 live read aperture. This observational projection does not authorize resume

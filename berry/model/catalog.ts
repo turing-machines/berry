@@ -156,6 +156,11 @@ export class ModelCatalog {
     return ModelCatalog.fromText(readFileSync(path, "utf8"))
   }
 
+  /** Every name the catalog lists — what an operator may select. */
+  get names(): readonly string[] {
+    return [...this.#models.keys()]
+  }
+
   entry(name: string): ModelEntry {
     const entry = this.#models.get(name)
     if (entry === undefined) throw new Error(`model ${name} is not in the catalog — listed: ${[...this.#models.keys()].join(", ")}`)

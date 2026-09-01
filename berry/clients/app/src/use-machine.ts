@@ -22,6 +22,12 @@ export type MachineHandle = Readonly<{
   clearDiagnostic: () => void
   /** The model answering now — the machine's own fact from the page. */
   currentModel: string
+  /** The catalog the operator may move the machine onto — the page's fact;
+   * empty when the assembly is fixed. */
+  models: readonly string[]
+  /** Move the machine onto a catalog entry: the record states the
+   * selection, the page re-reads it — no local echo of the choice. */
+  selectModel: (name: string) => Promise<void>
   /** THE ACTIVITY (activity.ts): what the machine is doing now — one
    * derivation from the page (Memory's truth) and the transient (the
    * cycle in flight); provisional where the transient is, exact where the
@@ -113,6 +119,16 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     diagnostic,
     clearDiagnostic: () => setDiagnostic(undefined),
     currentModel,
+    models: page?.models ?? [],
+    selectModel: async (name) => {
+      try {
+        const receipt = await api.selectModel(name)
+        projection.current += 1
+        setPage(receipt)
+      } catch (error) {
+        diagnose(error)
+      }
+    },
     activity,
     send: async (text, attachments) => {
       try {
