@@ -71,10 +71,11 @@ export class WebFetch implements Tool {
     const declared = Number(response.headers.get("content-length"))
     if (!response.ok || method === "HEAD") {
       await response.body?.cancel()
+      // the fetch happened: the status is the server's word, reported as data
       return [{
         kind: "json",
         value: {
-          ok: response.ok,
+          ok: true,
           status: response.status,
           url: responseUrl,
           mediaType,

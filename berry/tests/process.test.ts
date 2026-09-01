@@ -194,11 +194,15 @@ test("a process terminal before the selected spawn event is the unsuccessful spa
   assert.deepEqual(content, [
     {
       kind: "json",
+      // the spawn happened: the process ending before its first stdout is
+      // an outcome on the receipt beside the observed prefix, not a refusal
       value: {
-        ok: false,
+        ok: true,
         process: sessions.name(output, 0),
+        state: "running",
         launch: { kind: "command", command: "finite" },
-        error: { code: "spawn_terminated", message: "process terminated before its first stdout event" },
+        awaited: "stdout",
+        outcome: "terminated",
       },
     },
     { kind: "json", value: { process: sessions.name(output, 0), sequence: 0, event: "stderr", bytes: 13 } },

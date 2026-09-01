@@ -41,7 +41,8 @@ block merely because it exists.
    sibling command's file may stand when results are displayed but did not
    stand when a concurrent `read_file` began; later existence cannot rewrite
    that earlier observation.
-3. Read the whole result. `exitCode` and `signal` are terminal truth;
+3. Read the whole result. `ok: true` says only that the command ran and was
+   observed; `exitCode` and `signal` are terminal truth;
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or
    missing exit code is not success even when useful text was printed. A large
    stream is returned as a payload address rather than inline text; load that
@@ -56,8 +57,9 @@ block merely because it exists.
    `timeoutMs`; the observed prefix through that event is then part of the spawn
    result and will not also arrive as later inputs. Inspect those events for
    their actual meaning — the mechanism does not call arbitrary output ready.
-   If the process terminates first, the unsuccessful spawn result still carries
-   its observed prefix and terminal; read them before changing the launch. A
+   If the process terminates first, the spawn result answers
+   `outcome: "terminated"` and still carries its observed prefix and
+   terminal; read them before changing the launch. A
    natural exit arrives on the same surface too; a committed `stop`
    result is already its terminal receipt and therefore has no duplicate exit
    event. Use `stdin` for later writes, with `end: true` only on the last

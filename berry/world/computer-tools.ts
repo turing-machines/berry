@@ -165,7 +165,9 @@ class OutputProjection {
     return [{
       kind: "json",
       value: {
-        ok: result.exitCode === 0 && result.signal === null,
+        // the command ran and was observed: its exit code and signal are
+        // the terminal truth the reader weighs, never the refusal bit
+        ok: true,
         exitCode: result.exitCode,
         signal: result.signal,
         stdoutBytes: stdout.size,
@@ -424,16 +426,15 @@ export class SpawnTool implements Tool {
     try {
       if (signal?.aborted === true) throw new DOMException("spawn interrupted", "AbortError")
       const observation = waitFor === undefined ? undefined : await this.#sessions.waitForEvent(process, waitFor, timeoutMs, signal)
-      // A wall that passed with nothing observed is an outcome on the
-      // receipt, never the session's death: the process keeps running and
-      // its later output follows the recorded observation policy.
-      const terminalBeforeEvent = observation?.outcome === "event" && !observation.selected
-      const awaited = waitFor === "event" ? "event" : `${String(waitFor)} event`
+      // The spawn happened either way: a wall that passed with nothing
+      // observed, or a process that ended before its first selected event,
+      // is an outcome on the receipt — data beside the observed prefix,
+      // never the refusal bit. A timed-out process keeps running and its
+      // later output follows the recorded observation policy.
+      const outcome = observation === undefined ? undefined : observation.outcome === "timeout" ? "timeout" : observation.selected ? undefined : "terminated"
       return [{
         kind: "json",
-        value: terminalBeforeEvent
-          ? { ok: false, process, launch: this.#sessions.describe(launch), error: { code: "spawn_terminated", message: `process terminated before its first ${awaited}` } }
-          : { ok: true, process, state, launch: this.#sessions.describe(launch), ...(observation?.outcome === "timeout" ? { awaited: waitFor as string, outcome: "timeout" } : {}) },
+        value: { ok: true, process, state, launch: this.#sessions.describe(launch), ...(outcome === undefined ? {} : { awaited: waitFor as string, outcome }) },
       }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? [])]
     } catch (error) {
       takePending(this.#pending, key)
@@ -548,8 +549,8 @@ export class StopTool implements Tool {
       this.#abandonKey(key)
       throw new DOMException("stop interrupted", "AbortError")
     }
-    const terminal = prepared.terminal
-    return [{ kind: "json", value: { ok: terminal === "exit" || terminal === "gone", process, terminal } }]
+    // the stop was performed: which terminal the process reached is data
+    return [{ kind: "json", value: { ok: true, process, terminal: prepared.terminal } }]
   }
 
   committed(invocation: ToolRequest): void {

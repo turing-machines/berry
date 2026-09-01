@@ -19,8 +19,14 @@ export type Content = readonly Part[]
 export const valueContent = (...blocks: readonly Address[]): Content =>
   [{ kind: "json", value: { ok: true } }, ...blocks.map((block): Part => ({ kind: "block", block }))]
 
-/** THE FAULT RESULT: the one envelope a refused, absent, or failed call
- * lands as — the receipt says no and names the law and the mending act. */
+/** THE OK BIT answers one question: did the act happen? A Tool that ran
+ * and observed answers `ok: true` and reports what it saw — an exit code,
+ * a signal, an HTTP status, a wall that passed, a process that ended — as
+ * data the reader weighs; status is never refusal. `ok: false` is the
+ * refusal bit alone: the act did not happen (no such tool, refused
+ * arguments, a thrown fault, an interrupt), and `error.code` names why.
+ * THE FAULT RESULT is its one envelope — the receipt says no and names
+ * the law and the mending act. */
 export const faultContent = (code: string, message: string): Content =>
   [{ kind: "json", value: { ok: false, error: { code, message } } }]
 

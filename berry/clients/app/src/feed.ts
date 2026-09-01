@@ -435,8 +435,10 @@ const separateAnswers = (items: readonly FeedItem[]): readonly FeedItem[] => {
   return out
 }
 
-/** One result grammar: `ok: false` is the executable refusal bit. Its
- * nested code labels a current fault; old immutable records may carry a
+/** One result grammar (memory/block.ts, THE OK BIT): `ok: false` is the
+ * refusal bit — the act did not happen — and its nested code labels the
+ * fault; an observed status (an exit code, an HTTP status, a wall that
+ * passed) is data and never a fault. Old immutable records may carry a
  * leading string `error` or `fault` and remain readable. */
 const faultOf = (content: WireContent): string | undefined => {
   for (const part of content) {
@@ -449,6 +451,21 @@ const faultOf = (content: WireContent): string | undefined => {
     const legacy = record["fault"] ?? error
     if (typeof legacy === "string") return legacy
   }
+  return undefined
+}
+
+/** The observed status a receipt reports as data — the words the label
+ * carries beside the tool's name; absent when the act ended plainly. Only
+ * the leading receipt speaks; a process event's own fields stay its own. */
+const statusOf = (content: WireContent): string | undefined => {
+  const receipt = content.find((part) => part.kind === "json")
+  const record = receipt?.kind === "json" ? recordOf(receipt.value) : undefined
+  if (record === undefined) return undefined
+  if (typeof record["signal"] === "string") return `signal ${record["signal"]}`
+  if (typeof record["exitCode"] === "number" && record["exitCode"] !== 0) return `exit ${record["exitCode"]}`
+  if (typeof record["status"] === "number" && record["status"] >= 400) return `http ${record["status"]}`
+  if (typeof record["outcome"] === "string" && record["outcome"] !== "event") return record["outcome"]
+  if (typeof record["terminal"] === "string" && record["terminal"] !== "exit") return record["terminal"]
   return undefined
 }
 
@@ -762,6 +779,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
           card.tone = fault === undefined ? "pending" : "bad"
         } else {
           card.tone = fault === undefined ? "ok" : "bad"
+          const status = fault === undefined ? statusOf(body.content) : undefined
+          if (status !== undefined) card.title = `${card.title} · ${status}`
           card.body = card.body === "" ? answer : `${card.body}\n→ ${answer}`
         }
       } else {

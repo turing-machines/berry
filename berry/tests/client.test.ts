@@ -913,6 +913,27 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(loadCard?.kind === "card" && loadCard.title === "load" && loadCard.tone === "bad" && /→ .*address_not_found: #5ebd40dc7de5/s.test(loadCard.body))
 })
 
+test("an observed status is words on the card's label, never a red failure", () => {
+  // the command ran and exited 1 (grep found nothing): ok stays true, the
+  // label carries the exit, and the card wears the ordinary tone
+  const ran = buildFeed(
+    pageOf([
+      { id: "out3", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "bash", args: { command: "grep -c marker page.html" } } } } },
+      { id: "res3", parents: ["out3"], provenance: "processor", body: { kind: "result", call: "out3", content: [{ kind: "json", value: { ok: true, exitCode: 1, signal: null, stdoutBytes: 2, stderrBytes: 0 } }, { kind: "text", text: "stdout\n0" }] } },
+    ]),
+  )
+  const bash = ran.find((item) => item.kind === "card")
+  assert.ok(bash?.kind === "card" && bash.title === "bash · exit 1" && bash.tone === "ok")
+  const plain = buildFeed(
+    pageOf([
+      { id: "out4", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "bash", args: { command: "true" } } } } },
+      { id: "res4", parents: ["out4"], provenance: "processor", body: { kind: "result", call: "out4", content: [{ kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 0, stderrBytes: 0 } }] } },
+    ]),
+  )
+  const quiet = plain.find((item) => item.kind === "card")
+  assert.ok(quiet?.kind === "card" && quiet.title === "bash" && quiet.tone === "ok")
+})
+
 test("an unanswered historical bundle slot is a missing terminal, never perpetual activity", () => {
   const request: WireBlock = {
     id: "request",

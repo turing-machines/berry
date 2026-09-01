@@ -493,14 +493,15 @@ test("Bash is one bounded projection of ComputerSessions and returns shell statu
   assert.deepEqual(dialect[1], { kind: "text", text: "stdout\nalpha" })
 
   const refused = await bash.invoke({ command: "printf observed; printf diagnostic >&2; exit 7" })
-  assert.deepEqual(refused[0], { kind: "json", value: { ok: false, exitCode: 7, signal: null, stdoutBytes: 8, stderrBytes: 10 } })
+  // the command ran: exit 7 is its word as data, never the refusal bit
+  assert.deepEqual(refused[0], { kind: "json", value: { ok: true, exitCode: 7, signal: null, stdoutBytes: 8, stderrBytes: 10 } })
   assert.deepEqual(refused.slice(1), [
     { kind: "text", text: "stdout\nobserved" },
     { kind: "text", text: "stderr\ndiagnostic" },
   ])
 
   const pipeline = await bash.invoke({ command: "{ printf failed; exit 7; } | tail -1" })
-  assert.deepEqual(pipeline[0], { kind: "json", value: { ok: false, exitCode: 7, signal: null, stdoutBytes: 6, stderrBytes: 0 } })
+  assert.deepEqual(pipeline[0], { kind: "json", value: { ok: true, exitCode: 7, signal: null, stdoutBytes: 6, stderrBytes: 0 } })
   assert.deepEqual(pipeline[1], { kind: "text", text: "stdout\nfailed" })
 
   const source = Payload.fromBytes(memory, new TextEncoder().encode("printf addressed-bash"), "text/plain", "world").descriptor
@@ -643,7 +644,8 @@ test("WebFetch returns semantic text, stores binary, and never admits an HTTP fa
   const reference = stored.find((part) => part.kind === "block")
   assert.ok(reference?.kind === "block" && memory.get(reference.block)?.body.kind === "bytes")
   const fault = await web.invoke({ url: "https://example.test/fault" })
-  assert.deepEqual(fault, [{ kind: "json", value: { ok: false, status: 403, url: "https://example.test/fault", mediaType: "text/html", size: 36 } }])
+  // the fetch happened: the server's 403 is its word as data, the body stays out
+  assert.deepEqual(fault, [{ kind: "json", value: { ok: true, status: 403, url: "https://example.test/fault", mediaType: "text/html", size: 36 } }])
 })
 
 test("structured remote refusals expose one bounded adapter-approved diagnostic and never raw fault markup", async () => {

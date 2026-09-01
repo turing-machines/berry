@@ -843,7 +843,7 @@ spawn does not publish output until its acknowledgement is committed. The caller
 request an event class under a finite wall; the observed prefix through its
 first occurrence is consumed from the stream and carried by the spawn result,
 without assigning it a readiness meaning. If a physical terminal occurs first,
-that same prefix and terminal become an unsuccessful spawn result rather than
+that same prefix and terminal become the spawn result, its outcome `terminated` rather than
 being erased by a generic Tool fault. A wall that passes with nothing observed
 is an outcome, never the session's death: the receipt states `outcome: timeout`
 and the session keeps running, its later output following the recorded
@@ -921,7 +921,13 @@ complete Bash source or an explicit visible textual Block address; every
 literal is interpreted by `/bin/bash -o pipefail -lc`. A pipeline therefore
 retains the rightmost failing stage as its terminal status unless its Bash
 program explicitly handles that failure. Both return exit code and signal as
-result data, including nonzero status. `args` belongs only to `run`. The
+result data, including nonzero status: a result's `ok` answers only whether
+the act happened, and every Tool holds that one grammar — a command that ran
+and ended answers `ok: true` whatever its status, as does a fetch the server
+answered with 404, a wait whose wall passed, a spawn whose process ended
+before its first selected event; `ok: false` is the refusal bit alone, the
+act that did not happen, with `error.code` naming why.
+`args` belongs only to `run`. The
 persistent `spawn` retains the same literal-command or addressed-program union
 because persistence is its semantic distinction. The port adapter retains the
 derived command, Bash, and bytes launch union, but that distinction never
