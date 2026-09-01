@@ -42,17 +42,6 @@ export type ViewKey = Readonly<{ source: string; slot: number }>
  * answer of each kind stands. */
 export type UiAnswers = Readonly<{ choice?: unknown; form?: Readonly<{ [name: string]: unknown }> }>
 
-/** The statement beside the reader it promises (the legacy's law), so
- * the taught vocabulary and the charitable readers cannot drift; the
- * doctrine test binds this line to seed/ui.md. */
-export const UI_STATEMENT =
-  'a fenced ```ui block in an assistant message is a declaration the eye lifts at its place: ' +
-  '{"choice":{"ask":"…","options":["…" | {"label":"…","value":"…"}]}} or ' +
-  '{"form":{"ask":"…","fields":["name" | {"name":"…","label":"…","type":"text|number|secret","value":"…","lines":1}],"submit":"…"}} draws a live control; ' +
-  '{"surface":{"name":"…","from":"#address"}} presents the named value beside the chat and {"from":null} takes it down; ' +
-  "the answer returns as a {view:{source,slot}, event} act — {\"choice\": value} or {\"form\": {name: value, …}} — and the landed answer stands on the control; " +
-  "an unreadable declaration stays visible as code"
-
 const askOf = (value: Readonly<{ [key: string]: unknown }>): string => (typeof value["ask"] === "string" ? value["ask"] : "")
 
 const optionOf = (member: unknown): ChoiceOption | undefined => {

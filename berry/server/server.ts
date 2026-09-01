@@ -1199,13 +1199,7 @@ export class BerryServer {
       if (size > limit) throw new Error(`request exceeds ${limit} bytes`)
       chunks.push(bytes)
     }
-    const joined = new Uint8Array(size)
-    let at = 0
-    for (const chunk of chunks) {
-      joined.set(chunk, at)
-      at += chunk.length
-    }
-    return joined
+    return Buffer.concat(chunks)
   }
 
   #headers(extra: Readonly<Record<string, string>> = {}): Readonly<Record<string, string>> {

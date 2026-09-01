@@ -1,5 +1,5 @@
 import type { FrameRow, TracePage, WireBlock, WireContent } from "../../../server/wire.ts"
-import { mediaEssence, Wire } from "../../../server/wire.ts"
+import { mediaEssence, wireCalls } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { notationsOf, piecesOf, spell, targetOf } from "./address.ts"
@@ -689,7 +689,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       const completion = body.completion
       const segments = liftedSegments(completion.content, served, images, namesOf(block), block.parents, block.id, (slot) =>
         foldAnswers(viewEvents.get(`${block.id}#${slot}`) ?? []))
-      const bundle = Wire.calls(completion)
+      const bundle = wireCalls(completion)
       if (bundle.length > 0) {
         // a turn that asks: its words, then one card per SLOT of the bundle
         // (arity one is a one-slot bundle); each result routes to its own card by `at`

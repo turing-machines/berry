@@ -11,7 +11,7 @@ import { ModelCatalog } from "./model/catalog.ts"
 import { World } from "./world/port.ts"
 import { mediaTypeOf } from "./world/files.ts"
 import { Tools } from "./world/tool.ts"
-import { Seed } from "./composition/seed.ts"
+import { seedBundle } from "./composition/seed.ts"
 
 class LiveRun {
   readonly #model: string
@@ -48,7 +48,7 @@ class LiveRun {
       head: new VolatileHead(),
       limits: { contextWindow: inputWindow, outputWindow: entry.maxOutput, zipper: Math.min(inputWindow, entry.maxOutput) },
     })
-    const bundle = new Seed(new FileSystem({ root: join(import.meta.dirname, "seed"), mediaType: mediaTypeOf })).export()
+    const bundle = seedBundle(new FileSystem({ root: join(import.meta.dirname, "seed"), mediaType: mediaTypeOf }))
     machine.start(bundle)
     const world = new World(machine, {})
     world.input([{ kind: "text", text: this.#prompt }])

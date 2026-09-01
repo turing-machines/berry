@@ -65,7 +65,7 @@ export class World {
     this.#sessions = options.sessions
     this.#files = options.files ?? new FileGraph(machine.memory)
     if (!Number.isSafeInteger(this.#maxSteps) || this.#maxSteps <= 0) throw new Error("maxSteps must be a positive integer")
-    this.#sessions?.connect((notice) => this.#process(notice))
+    this.#sessions?.connect((notice) => this.notice(notice.content, "process", notice.wake))
     this.#sessions?.restore(this.lineage())
     machine.absorb(() => this.#absorb())
     // THE WAKE DOOR: a continuation-worthy result on an idle machine begins
@@ -290,10 +290,6 @@ export class World {
    * the old run's boundary. */
   #stepBudget(spent: number, budget: number): void {
     for (const content of StepMonitor.at(budget, spent)) this.input(content, "monitor")
-  }
-
-  #process(notice: SessionNotice): void {
-    this.notice(notice.content, "process", notice.wake)
   }
 
   /** Instruction-boundary service: the loop drains the staged words into the

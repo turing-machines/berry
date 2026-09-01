@@ -28,7 +28,7 @@ import { Deliver, PeerDoor, Peers, ROSTER_FILE, peerIdentity, rosterOf } from ".
 import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
-import { Seed } from "./seed.ts"
+import { seedBundle } from "./seed.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
@@ -115,7 +115,6 @@ export class Composition {
         },
       }),
     })
-    const root = epochs
     const externalValue = this.environment.get("BERRY_RECALL_URL")
     const portValue = this.environment.get("BERRY_RECALL_PORT")
     const externalIndex = externalValue === undefined || externalValue === "" ? undefined : externalValue
@@ -145,7 +144,7 @@ export class Composition {
       }),
       ...new ComputerTools({ memory, inlineBytes, sessions, files: fileGraph }).tools,
       ...new FileTools({ files: workspaceFiles, graph: fileGraph }).tools,
-      ...(this.semanticIndex === undefined ? [] : [new RecallTool({ url: this.semanticIndex.url, machineId: root.identity, memory })]),
+      ...(this.semanticIndex === undefined ? [] : [new RecallTool({ url: this.semanticIndex.url, machineId: epochs.identity, memory })]),
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
     if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
@@ -189,12 +188,12 @@ export class Composition {
       } : {}),
     }
     const machine = new Machine({
-      machineId: root.identity,
+      machineId: epochs.identity,
       memory,
       model,
       modelName: this.modelName,
       tools: new Tools(tools),
-      head: root,
+      head: epochs,
       epochs,
       capabilities,
       log: this.logger.channel("machine"),
@@ -222,7 +221,7 @@ export class Composition {
     // longer the price of an updated seed.
     const bundlePath = this.environment.get("BERRY_BUNDLE")
     const bundle = bundlePath === undefined || bundlePath === ""
-      ? new Seed(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf })).export()
+      ? seedBundle(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf }))
       : Bundle.decode(new Uint8Array(readFileSync(resolve(bundlePath))))
     machine.start(bundle, argument)
     this.world = new World(machine, {

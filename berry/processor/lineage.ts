@@ -42,13 +42,6 @@ export class Lineage {
     return start === undefined || end === undefined || end < start ? undefined : this.blocks.slice(start, end + 1)
   }
 
-  /** The maximal ending stretch whose every Block satisfies predicate. */
-  suffix(predicate: (block: Block) => boolean): readonly Block[] {
-    let at = this.blocks.length
-    while (at > 0 && predicate(this.blocks[at - 1] as Block)) at -= 1
-    return this.blocks.slice(at)
-  }
-
   /** πL(x): the least lineage Block whose closure contains x (§7). */
   project(address: Address): Address | undefined {
     let preceding: Address[] = []

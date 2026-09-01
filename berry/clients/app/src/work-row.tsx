@@ -31,8 +31,6 @@ const processLabel = (piece: Extract<WorkPiece, { kind: "process" }>): string =>
   ].join(" · ")
 }
 
-const nameOf = (piece: WorkPiece): string => (piece.kind === "card" ? piece.title : "process")
-
 /** The collapsed line's words: a lone piece speaks its own full title;
  * a run counts itself and names its distinct steps in order. */
 const labelOf = (pieces: readonly WorkPiece[]): string => {
@@ -40,7 +38,7 @@ const labelOf = (pieces: readonly WorkPiece[]): string => {
   if (pieces.length === 1 && lone !== undefined) return lone.kind === "process" ? processLabel(lone) : lone.title
   const names: string[] = []
   for (const piece of pieces) {
-    const name = nameOf(piece)
+    const name = piece.kind === "card" ? piece.title : "process"
     if (names[names.length - 1] !== name) names.push(name)
   }
   const shown = names.slice(0, 4)

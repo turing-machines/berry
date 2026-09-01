@@ -285,12 +285,8 @@ export type Notification =
   | Readonly<{ kind: "activity" }>
   | Readonly<{ kind: "heartbeat" }>
 
-export class Wire {
-  static calls(completion: WireCompletion): readonly Readonly<{ tool: string; args: WireJson }>[] {
-    return completion.calls ?? (completion.call === undefined ? [] : [completion.call])
-  }
-
-}
+export const wireCalls = (completion: WireCompletion): readonly Readonly<{ tool: string; args: WireJson }>[] =>
+  completion.calls ?? (completion.call === undefined ? [] : [completion.call])
 
 export const HEARTBEAT_MS = 25000
 /** Silence past this = a torn wire: tear down and reconnect. */

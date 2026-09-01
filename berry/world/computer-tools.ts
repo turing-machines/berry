@@ -30,6 +30,16 @@ const awaitedEvent = (tool: string, fields: Readonly<Record<string, Json>>): Rea
   }
 }
 
+type PendingSignal = Readonly<{ signal?: AbortSignal; abort?: () => void }>
+
+const takePending = <T extends PendingSignal>(pending: Map<string, T>, key: string): T | undefined => {
+  const held = pending.get(key)
+  if (held === undefined) return undefined
+  pending.delete(key)
+  if (held.abort !== undefined) held.signal?.removeEventListener("abort", held.abort)
+  return held
+}
+
 export type ComputerToolsOptions = Readonly<{
   sessions: ComputerSessions
   memory: Memory
@@ -424,29 +434,22 @@ export class SpawnTool implements Tool {
           : { ok: true, process, state, launch: this.#sessions.describe(launch), ...(observation?.outcome === "timeout" ? { awaited: waitFor as string, outcome: "timeout" } : {}) },
       }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? [])]
     } catch (error) {
-      this.#take(key)
+      takePending(this.#pending, key)
       await this.#sessions.abandon(process)
       throw error
     }
   }
 
   committed(invocation: ToolInvocation): void {
-    const held = this.#take(invocationKey(invocation))
+    const held = takePending(this.#pending, invocationKey(invocation))
     if (held !== undefined) this.#sessions.commit(held.process)
   }
 
   abandoned(invocation: ToolInvocation): void {
-    const held = this.#take(invocationKey(invocation))
+    const held = takePending(this.#pending, invocationKey(invocation))
     if (held !== undefined) void this.#sessions.abandon(held.process)
   }
 
-  #take(key: string): Readonly<{ process: string; signal?: AbortSignal; abort?: () => void }> | undefined {
-    const held = this.#pending.get(key)
-    if (held === undefined) return undefined
-    this.#pending.delete(key)
-    if (held.abort !== undefined) held.signal?.removeEventListener("abort", held.abort)
-    return held
-  }
 }
 
 export class StdinTool implements Tool {
@@ -548,29 +551,15 @@ export class StopTool implements Tool {
   }
 
   committed(invocation: ToolInvocation): void {
-    this.#commitKey(invocationKey(invocation))
+    takePending(this.#pending, invocationKey(invocation))?.prepared.commit()
   }
 
   abandoned(invocation: ToolInvocation): void {
     this.#abandonKey(invocationKey(invocation))
   }
 
-  #commitKey(key: string): void {
-    const held = this.#take(key)
-    held?.prepared.commit()
-  }
-
   #abandonKey(key: string): void {
-    const held = this.#take(key)
-    held?.prepared.abandon()
-  }
-
-  #take(key: string): Readonly<{ prepared: PreparedStop; signal?: AbortSignal; abort?: () => void }> | undefined {
-    const held = this.#pending.get(key)
-    if (held === undefined) return undefined
-    this.#pending.delete(key)
-    if (held.abort !== undefined) held.signal?.removeEventListener("abort", held.abort)
-    return held
+    takePending(this.#pending, key)?.prepared.abandon()
   }
 
 }

@@ -135,8 +135,7 @@ const readEdges = (file: string): readonly Edge[] => {
   return edges
 }
 
-export class Architecture {
-  static check(): readonly string[] {
+const checkArchitecture = (): readonly string[] => {
   const files: string[] = []
   walk(ROOT, files)
   const violations: string[] = []
@@ -577,12 +576,11 @@ export class Architecture {
     violations.push("clients/app/src/rows.tsx: result evidence must use the one attachment Gallery (§13)")
   }
 
-    return violations
-  }
+  return violations
 }
 
 if (process.argv[1] !== undefined && import.meta.url.endsWith(process.argv[1].split("/").pop() as string)) {
-  const violations = Architecture.check()
+  const violations = checkArchitecture()
   for (const held of violations) console.error(`arch: ${held}`)
   if (violations.length > 0) {
     console.error(`arch: ${violations.length} violation(s) — the layer rules are the architecture; fix the code or amend the table consciously`)

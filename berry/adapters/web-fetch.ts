@@ -109,7 +109,7 @@ export class WebFetch implements Tool {
     let representationPieces: readonly Uint8Array[] = pieces
     let source: Readonly<{ sourceMediaType: string; sourceSize: number }> | undefined
     if (mediaType === "text/html" || mediaType === "application/xhtml+xml") {
-      const markup = new TextDecoder("utf-8", { fatal: false }).decode(this.#join(pieces, size))
+      const markup = new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(pieces))
       const text = convert(markup, {
         wordwrap: false,
         selectors: [
@@ -140,19 +140,10 @@ export class WebFetch implements Tool {
     }]
     if (representationSize === 0) return metadata
     if ((representationType.startsWith("text/") || representationType === "application/json") && representationSize <= this.#inline) {
-      return [...metadata, { kind: "text", text: new TextDecoder("utf-8", { fatal: false }).decode(this.#join(representationPieces, representationSize)) }]
+      return [...metadata, { kind: "text", text: new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(representationPieces)) }]
     }
     const payload = await Payload.write(this.#memory, representationPieces, representationType, "world")
     return [...metadata, { kind: "block", block: payload.descriptor }]
   }
 
-  #join(pieces: readonly Uint8Array[], size: number): Uint8Array {
-    const bytes = new Uint8Array(size)
-    let at = 0
-    for (const piece of pieces) {
-      bytes.set(piece, at)
-      at += piece.length
-    }
-    return bytes
-  }
 }

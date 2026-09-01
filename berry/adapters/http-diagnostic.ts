@@ -27,13 +27,7 @@ const boundedBody = async (response: Response): Promise<Uint8Array | undefined> 
     await reader.cancel().catch(() => undefined)
     return undefined
   }
-  const body = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    body.set(chunk, offset)
-    offset += chunk.length
-  }
-  return body
+  return Buffer.concat(chunks)
 }
 
 /** Select one bounded public diagnostic from fields owned by this adapter.

@@ -1,5 +1,5 @@
 import type { TracePage, WireStreamEvent } from "../../../server/wire.ts"
-import { Wire } from "../../../server/wire.ts"
+import { wireCalls } from "../../../server/wire.ts"
 
 /**
  * THE ACTIVITY — what the machine is doing now, one derivation for every
@@ -66,7 +66,7 @@ const toolsOf = (page: TracePage): readonly string[] | undefined => {
   if (page.tip === undefined) return undefined
   const tip = page.trace.find((block) => block.id === page.tip)
   if (tip === undefined || tip.body.kind !== "output") return undefined
-  const tools = Wire.calls(tip.body.completion).map((held) => held.tool)
+  const tools = wireCalls(tip.body.completion).map((held) => held.tool)
   return tools.length === 0 ? undefined : tools
 }
 

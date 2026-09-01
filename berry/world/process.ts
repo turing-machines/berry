@@ -623,7 +623,7 @@ export class ComputerSessions {
       await driven
       if (failure !== undefined) throw failure
       if (exit === undefined) throw new Error("computer process ended without an exit event")
-      return { exitCode: exit.code, signal: exit.signal, stdout: this.#join(stdout), stderr: this.#join(stderr) }
+      return { exitCode: exit.code, signal: exit.signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }
     } finally {
       lifetime.abort()
     }
@@ -954,16 +954,6 @@ export class ComputerSessions {
    * stream kind, or any terminal — a terminal always settles the wait. */
   static #accepts(waitFor: SessionWait): (delivery: Delivery) => boolean {
     return (delivery) => waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
-  }
-
-  #join(chunks: readonly Uint8Array[]): Uint8Array {
-    const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
-    let at = 0
-    for (const chunk of chunks) {
-      out.set(chunk, at)
-      at += chunk.length
-    }
-    return out
   }
 
 }

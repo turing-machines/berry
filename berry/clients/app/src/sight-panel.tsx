@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native"
-import type { SightMessage, SightPage, WireContent } from "../../../server/wire.ts"
+import type { SightPage, WireContent } from "../../../server/wire.ts"
 import type { MachineHandle } from "./use-machine.ts"
 import { FaultError } from "./api.ts"
 import { recordOf } from "./record.ts"
@@ -27,11 +27,6 @@ const textOfContent = (content: WireContent): string => {
   }
   return out.join("\n")
 }
-
-/** One compiled message's caption: the role, and the stop or slot when
- * the message carries one. */
-const captionOf = (message: SightMessage): string =>
-  `#${message.address.slice("sha256:".length, "sha256:".length + 12)} · ${message.role}`
 
 export const SightPanel = ({ machine, process }: { machine: MachineHandle; process?: string }) => {
   const [sight, setSight] = useState<SightPage>()
@@ -81,7 +76,7 @@ export const SightPanel = ({ machine, process }: { machine: MachineHandle; proce
       </Text>
       {messages.map((message, at) => (
         <View key={at} style={styles.message}>
-          <Text style={styles.role}>{captionOf(message)}</Text>
+          <Text style={styles.role}>#{message.address.slice("sha256:".length, "sha256:".length + 12)} · {message.role}</Text>
           <Text style={styles.body}>{textOfContent(message.content)}</Text>
         </View>
       ))}
