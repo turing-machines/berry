@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { buildMarkdown, weaveFlow, wovenHtml } from "../clients/app/src/markdown.ts"
+import { buildMarkdown, externalHttp, weaveFlow, wovenHtml } from "../clients/app/src/markdown.ts"
 
 const markdown = buildMarkdown(() => "")
 
@@ -10,10 +10,28 @@ test("raw HTML in a message is escaped — words can never script the glass", ()
   assert.match(rendered, /&lt;img/)
 })
 
-test("a link leaves beside the conversation, never navigating it away", () => {
+test("only an absolute web link leaves beside the conversation", () => {
   const rendered = markdown.render("[docs](https://example.com) and bare https://example.org")
   assert.equal((rendered.match(/target="_blank"/g) ?? []).length, 2)
   assert.equal((rendered.match(/rel="noopener"/g) ?? []).length, 2)
+  assert.equal(externalHttp("https://example.com/a"), true)
+  assert.equal(externalHttp("http://127.0.0.1:7317/"), true)
+})
+
+test("an unresolved local or foreign-scheme destination is inert prose, never an OS launch", () => {
+  const rendered = markdown.render([
+    "[artifact](dashboard.py)",
+    "[app](berry://app/dashboard.py)",
+    "[file](file:///workspace/dashboard.py)",
+    "[store](ms-windows-store://pdp/)",
+  ].join(" "))
+  assert.match(rendered, /class="unresolved-link"/)
+  assert.doesNotMatch(rendered, /href=/)
+  assert.doesNotMatch(rendered, /target=/)
+  assert.equal(externalHttp("dashboard.py"), false)
+  assert.equal(externalHttp("berry://app/dashboard.py"), false)
+  assert.equal(externalHttp("file:///workspace/dashboard.py"), false)
+  assert.equal(externalHttp("ms-windows-store://pdp/"), false)
 })
 
 test("the weave carries an address through the pipeline and the anchor stands mid-sentence with the one spelling", () => {

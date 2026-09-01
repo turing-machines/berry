@@ -4,6 +4,7 @@ directories:
   output: release
 files:
   - main.cjs
+  - external-url.cjs
   - preload.cjs
   - renderer/**
 afterSign: ./after-pack.cjs

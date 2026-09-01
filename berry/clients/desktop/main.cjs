@@ -13,6 +13,7 @@ const { app, BrowserWindow, ipcMain, nativeTheme, net, protocol, screen, session
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
+const { externalHttpUrl } = require("./external-url.cjs")
 
 // berry://app is an origin no web page can bear, so the server's endpoint can
 // grant it structurally instead of by list.
@@ -234,7 +235,8 @@ app.whenReady().then(() => {
   })
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    const outside = externalHttpUrl(url)
+    if (outside !== undefined) void shell.openExternal(outside)
     return { action: "deny" }
   })
   for (const event of ["close", "resized", "moved", "maximize", "unmaximize"]) {

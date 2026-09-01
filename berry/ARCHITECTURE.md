@@ -1201,9 +1201,11 @@ when that exact designation names a presentable value, that value is a direct
 typed target of the same output, and `/trace.descriptors` serves it.
 `![caption](designation)` is the corresponding inline image form and requires
 the served Payload to declare an image media type. A bare path is only prose,
-and an unresolved Markdown destination remains ordinary Markdown. HTTP still
-reads bytes only by descriptor through `/blob`; it never reopens the mutable
-workspace by path.
+and an unresolved local or foreign-scheme Markdown destination is inert prose:
+Glass never resolves it against its own `berry://` origin and never hands it to
+the operating system. Only an explicit absolute HTTP(S) destination may leave
+beside the conversation. HTTP still reads artifact bytes only by descriptor
+through `/blob`; it never reopens the mutable workspace by path.
 The one Glass attachment projection classifies every Payload solely from its
 declared media type as image, video, audio, PDF or document; the feed gallery,
 inline audio player, viewer and side pane consume that same entry and never a

@@ -11,10 +11,23 @@ import { spell } from "./address.ts"
  * surface draws through that ONE bound instance; never a hand-rolled
  * grammar, never a second instance with different rules. The laws live
  * here: raw HTML in a message is ESCAPED — words can never script the
- * glass — and a link leaves beside the conversation, never navigating
- * it away.
+ * glass — and only an absolute HTTP(S) link leaves beside the conversation.
+ * Relative and foreign-scheme destinations are unresolved data, never an OS
+ * launch. A local artifact opens only after feed.ts resolves its typed edge.
  */
 export type FenceColorer = (source: string, language: string) => string
+
+/** The one egress classifier shared by explicit and linkified Markdown.
+ * No base is supplied: a relative path is intentionally not promoted into
+ * the app's `berry://` origin. */
+export const externalHttp = (href: string): boolean => {
+  try {
+    const protocol = new URL(href).protocol
+    return protocol === "http:" || protocol === "https:"
+  } catch {
+    return false
+  }
+}
 
 export const buildMarkdown = (color: FenceColorer) => {
   const markdown = new MarkdownIt({
@@ -27,15 +40,33 @@ export const buildMarkdown = (color: FenceColorer) => {
       }
     },
   })
-  // A link opens BESIDE the glass: the conversation is the document
-  // and navigation must never take it away.
-  const renderToken: NonNullable<typeof markdown.renderer.rules.link_open> = (tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options)
-  const defaultLink = markdown.renderer.rules.link_open ?? renderToken
-  markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-    tokens[idx]?.attrSet("target", "_blank")
-    tokens[idx]?.attrSet("rel", "noopener")
-    return defaultLink(tokens, idx, options, env, self)
-  }
+  // Classify after inline parsing so explicit and linkified links obey one
+  // policy. A typed local artifact has already become a media/address segment
+  // before this renderer. Anything local that remains is unproven and loses
+  // anchor semantics rather than resolving against berry://app.
+  markdown.core.ruler.after("inline", "berry-link-policy", (state) => {
+    for (const token of state.tokens) {
+      if (token.type !== "inline" || token.children === null) continue
+      const closeTags: string[] = []
+      for (const child of token.children) {
+        if (child.type === "link_open") {
+          const href = child.attrGet("href")
+          const outside = externalHttp(typeof href === "string" ? href : "")
+          closeTags.push(outside ? "a" : "span")
+          if (outside) {
+            child.attrSet("target", "_blank")
+            child.attrSet("rel", "noopener")
+          } else {
+            child.tag = "span"
+            child.attrs = (child.attrs ?? []).filter(([name]) => name !== "href")
+            child.attrSet("class", "unresolved-link")
+          }
+        } else if (child.type === "link_close") {
+          child.tag = closeTags.pop() ?? "span"
+        }
+      }
+    }
+  })
   return markdown
 }
 
