@@ -840,3 +840,38 @@ test("the ok bit is the refusal bit alone: an observed status is data, never a f
   assert.match(seed, /`ok: true` says only that the command ran/)
   assert.match(feed, /const statusOf = /)
 })
+
+test("the register fold reads the record alone, and a slot has one owner, one service, and lands before its commit", () => {
+  const processor = read("processor/processor.ts")
+  const loop = read("processor/loop.ts")
+  const architecture = read("ARCHITECTURE.md")
+  const composition = read("composition/runtime.ts")
+  // frame authentication and fork share one recorded reading; neither compiles a window
+  const frameCall = processor.slice(processor.indexOf("#frameCall(block: Block): Call | undefined {"), processor.indexOf("#successful(content: Content)"))
+  assert.doesNotMatch(frameCall, /compile\(|#decode\(/)
+  const fork = processor.slice(processor.indexOf("#fork(request: ToolRequest): Address {"), processor.indexOf("#forkParents(caller: Block"))
+  assert.doesNotMatch(fork, /compile\(|#decode\(/)
+  assert.match(processor, /Resolver\.recordedReferences\(call\.args, parents\)/)
+  // one registry, one landing law, the closure of descendants
+  assert.match(loop, /readonly #slots = new Map<string, Owner>\(\)/)
+  assert.doesNotMatch(loop, /outstanding: number|#open = new Map/)
+  assert.match(loop, /this\.#slots\.delete\(key\)\n\s*answer\.commit\(\)/)
+  assert.match(loop, /answer\.abandon\(\)/)
+  assert.match(loop, /observation\.lease\.abort\(/)
+  assert.match(architecture, /The fold reads the record alone/)
+  assert.match(architecture, /THE SLOT\s+LAW: one registry holds every open slot/)
+  assert.match(architecture, /closes its unfinished descendants/)
+  assert.match(architecture, /Tool lifecycle acknowledgements commit after their\s+landing/)
+  // the declaration names the window policy and the projection identity
+  assert.match(composition, /window: limits,/)
+  assert.match(composition, /const projectionIdentity = /)
+  assert.match(architecture, /the projection identity, the\s+content hash of the processor sources/)
+  // the stated conventions: a set of facts, one writer, a declaration by shape
+  assert.match(architecture, /Memory is therefore a set of facts, not a sequence\s+of events/)
+  assert.match(architecture, /`Provenance` is the appender's own statement/)
+  assert.match(architecture, /the fold admits it by shape, not by\s+position/)
+  assert.match(processor, /a data Block on the primary line is not a declaration/)
+  const foundation = read("research/processor-foundation.md")
+  assert.match(foundation, /вынуждено при требовании, не аксиомами/)
+})
+

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from "node:fs"
-import { randomUUID } from "node:crypto"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
 import { join, resolve } from "node:path"
 import { FileEpochs } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
@@ -32,6 +32,19 @@ import { Tools } from "../world/tool.ts"
 import { seedBundle } from "./seed.ts"
 
 const ROOT = join(import.meta.dirname, "..")
+
+/** THE PROJECTION IDENTITY: the content hash of the processor sources —
+ * the compiler and everything it reads through. The declaration names it,
+ * so the logical context a cycle saw is reconstructible from the record
+ * and the sources it names; a changed projection is a changed assembly. */
+const projectionIdentity = (): string => {
+  const directory = join(ROOT, "processor")
+  const hash = createHash("sha256")
+  for (const name of readdirSync(directory).filter((held) => held.endsWith(".ts")).sort()) {
+    hash.update(name).update("\0").update(readFileSync(join(directory, name))).update("\0")
+  }
+  return `sha256:${hash.digest("hex")}`
+}
 
 /** The host a loopback client dials to reach a server bound at `bind`:
  * a wildcard bind answers on loopback, a bare IPv6 literal needs brackets. */
@@ -192,6 +205,7 @@ export class Composition {
     }
     const fold = this.environment.integer("BERRY_COMPACT_CHARS", 131_072)
     const mediaFold = this.environment.integer("BERRY_MEDIA_CHARS", 20_971_520)
+    const projection = projectionIdentity()
     // THE ASSEMBLY of one catalog entry, spelled once for birth and for
     // every later selection: the wire (under the effort governor when one
     // is configured), the compiler's windows, and the capabilities record.
@@ -215,16 +229,19 @@ export class Composition {
           sharp: assembler.model(name),
           log: modelLog,
         })
+      // The window policy rides the declaration as the model's own fact:
+      // the same limits the compiler runs under, spelled once.
+      const limits = {
+        contextWindow: inputWindow,
+        outputWindow: modelEntry.maxOutput,
+        zipper: Math.min(inputWindow, modelEntry.maxOutput),
+        ...(fold > 0 ? { fold } : {}),
+        ...(mediaFold > 0 ? { mediaFold } : {}),
+      }
       return {
         modelName: name,
         model,
-        limits: {
-          contextWindow: inputWindow,
-          outputWindow: modelEntry.maxOutput,
-          zipper: Math.min(inputWindow, modelEntry.maxOutput),
-          ...(fold > 0 ? { fold } : {}),
-          ...(mediaFold > 0 ? { mediaFold } : {}),
-        },
+        limits,
         capabilities: {
           model: {
             name,
@@ -232,7 +249,9 @@ export class Composition {
             outputModalities: [...modelEntry.outputModalities],
             contextWindow: modelEntry.contextWindow,
             maxOutput: modelEntry.maxOutput,
+            window: limits,
           },
+          projection,
           ...assembled,
         },
       }

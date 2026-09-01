@@ -1655,3 +1655,169 @@ test("the operator's model selection redeclares the standing line and the select
   const stale = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), modelName: "one", tools: new Tools([]), head: root })
   assert.throws(() => stale.start(), /requires model two/)
 })
+
+/** A tool that answers only when released, counting its invocations. */
+class GatedTool implements Tool {
+  readonly definition: ToolDefinition = { name: "slow", description: "Answer when released.", parameters: { type: "object" } }
+  invocations = 0
+  #release: ((content: Content) => void) | undefined
+
+  invoke(): Promise<Content> {
+    this.invocations += 1
+    return new Promise((resolve) => { this.#release = resolve })
+  }
+
+  release(): void {
+    this.#release?.([{ kind: "json", value: { ok: true } }])
+  }
+}
+
+/** A port that ignores the signal and answers only when released — the
+ * late answer of a closed owner, with its commit and abandon counted. */
+class LateTools implements ToolPort {
+  readonly definitions: readonly ToolDefinition[] = [{ name: "late", description: "Answer late.", parameters: { type: "object" } }]
+  invocations = 0
+  committed = 0
+  abandoned = 0
+  #release: (() => void) | undefined
+
+  answer(): Promise<ToolAnswerPort> {
+    this.invocations += 1
+    return new Promise((resolve) => {
+      this.#release = () => resolve({
+        content: [{ kind: "json", value: { ok: true } }],
+        commit: () => { this.committed += 1 },
+        abandon: () => { this.abandoned += 1 },
+      })
+    })
+  }
+
+  release(): void {
+    this.#release?.()
+  }
+}
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5))
+const until = async (holds: () => boolean): Promise<void> => {
+  for (let at = 0; at < 300 && !holds(); at += 1) await tick()
+  assert.equal(holds(), true)
+}
+const entriesOf = (memory: ReturnType<typeof volatileMemory>, machine: Machine): readonly Block[] =>
+  blocksAt(memory, machine.projection()).filter((block) => forkOf(block) !== undefined)
+
+test("an open frame is a fact of the record: a machine whose window cannot compile still owes it", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const root = new VolatileHead()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  let rootPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      if ((context.argument?.text ?? "") === "child") return new Promise(() => undefined) // the child never answers: its frame stays open
+      rootPasses += 1
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "child" }))
+      return Promise.resolve(ScriptedModel.say("the parent halts over the open frame"))
+    },
+  }
+  const first = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: root })
+  first.start(fixture.export())
+  const running = first.run(4).catch(() => undefined) // never quiet: the child holds its frame open
+  await until(() => rootPasses === 2 && first.halted)
+  assert.equal(first.openWork(), true)
+  first.stop()
+  await running
+  // power-on under a window no context can fit: the fold reads the record,
+  // never a compiled window, so the open frame is still owed
+  const blind = new Machine({ machineId: "test", limits: { contextWindow: 1, outputWindow: 1, zipper: 1 }, memory, model: new ScriptedModel([]), tools: new Tools([]), head: root })
+  blind.start(fixture.export())
+  assert.equal(blind.openWork(), true)
+  assert.equal(blind.quiescent, false)
+  blind.stop()
+})
+
+test("a return into a frame parked on a tool slot serves that slot no second time: one invocation, one result", { timeout: 3_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const slow = new GatedTool()
+  let outerPasses = 0
+  let rootPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument === "inner") return Promise.resolve(ScriptedModel.say("inner done"))
+      if (argument === "outer") {
+        outerPasses += 1
+        if (outerPasses === 1) return Promise.resolve(ScriptedModel.bundle({ tool: "slow", args: {} }, { tool: "call", args: { system: "child.md", base: "head", argument: "inner" } }))
+        return Promise.resolve(ScriptedModel.say("outer done"))
+      }
+      rootPasses += 1
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "outer" }))
+      return Promise.resolve(ScriptedModel.say("root done"))
+    },
+  }
+  const log = new CaptureLog()
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([slow]), head: new VolatileHead(), log })
+  machine.start(fixture.export())
+  const running = machine.run(8)
+  const named = (message: string) => log.events.filter((event) => event.message === message)
+  // the inner frame completes while outer is parked on the slow slot: its
+  // return waits for the slot's landing, and the slot is served no second time
+  await until(() => named("frame_completed").length === 1)
+  await tick()
+  assert.equal(slow.invocations, 1)
+  const blocks = () => blocksAt(memory, machine.projection())
+  slow.release()
+  await until(() => entriesOf(memory, machine).length === 2 && entriesOf(memory, machine).every((entry) => returnFor(memory, blocks(), entry.address) !== undefined))
+  assert.equal(slow.invocations, 1)
+  const slowResults = blocks().filter((block) => {
+    if (block.body.kind !== "result" || block.body.call === undefined) return false
+    const request = memory.get(block.body.call)
+    return request?.body.kind === "output" && callsOf(request.body.completion)[block.body.at ?? 0]?.tool === "slow"
+  })
+  assert.equal(slowResults.length, 1)
+  await running
+  await until(() => machine.quiescent)
+  machine.stop()
+})
+
+test("a frame's terminal closes its descendants: a late tool answer of a closed grandchild is abandoned, never committed or landed", { timeout: 3_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const late = new LateTools()
+  let outerPasses = 0
+  let rootPasses = 0
+  const model: Model = {
+    complete: (context) => {
+      const argument = context.argument?.text ?? ""
+      if (argument === "inner") return Promise.resolve(ScriptedModel.call("late", {}))
+      if (argument === "outer") {
+        outerPasses += 1
+        if (outerPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "inner" }))
+        return Promise.reject(new ProcessorFault("processor_failed", "the outer frame breaks over its running child"))
+      }
+      rootPasses += 1
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "outer" }))
+      return Promise.resolve(ScriptedModel.say("root done"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: late, head: new VolatileHead() })
+  machine.start(fixture.export())
+  const running = machine.run(8)
+  const blocks = () => blocksAt(memory, machine.projection())
+  // the outer trap returns to the root while the grandchild's tool is still out
+  await until(() => late.invocations === 1)
+  await until(() => outerPasses === 2)
+  await until(() => entriesOf(memory, machine).some((entry) => {
+    const returned = returnFor(memory, blocks(), entry.address)
+    const head = returned === undefined ? undefined : childHeadOf(returned)
+    const value = head === undefined ? undefined : memory.get(head)
+    return value?.body.kind === "output" && value.body.completion.stop === "trap"
+  }))
+  // the closed grandchild's late answer: abandoned at the port, nothing lands
+  late.release()
+  await until(() => late.abandoned === 1)
+  assert.equal(late.committed, 0)
+  assert.equal(late.invocations, 1)
+  await running
+  await until(() => machine.quiescent)
+  machine.stop()
+})

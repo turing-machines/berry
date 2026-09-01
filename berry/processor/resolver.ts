@@ -166,6 +166,26 @@ export class Resolver {
     return address
   }
 
+  /** THE RECORDED REFERENCES of one argument tree: every address spelling
+   * in it — a whole string, a Markdown target, an embedded token — read
+   * against the typed parents that recorded it. A historically invariant
+   * reading: no window, no policy. A spelling no parent records uniquely
+   * yields undefined — the tree was never committed as it stands. */
+  static recordedReferences(value: Json, parents: readonly Address[]): readonly Address[] | undefined {
+    const out: Address[] = []
+    let unrecorded = false
+    eachString(value, (held) => {
+      const spellings = [held, ...[...held.matchAll(MARKDOWN_TARGET)].map((match) => match[1]), ...[...held.matchAll(TOKEN)].map((match) => match[0])]
+      for (const spelling of spellings) {
+        if (spelling === undefined || localWord(spelling) === undefined) continue
+        const address = Resolver.recorded(spelling, parents)
+        if (address === undefined) unrecorded = true
+        else out.push(address)
+      }
+    })
+    return unrecorded ? undefined : Address.unique(out)
+  }
+
   static recorded(address: unknown, parents: readonly Address[]): Address | undefined {
     if (typeof address !== "string") return undefined
     const local = localWord(address)

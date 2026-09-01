@@ -374,17 +374,29 @@ export class Processor {
     if (request.tool !== "call") throw new ProcessorFault("invalid_registers", "fork requires a call request")
     const output = this.#block(request.output)
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "fork request is not an output Block")
-    const context = this.#compiler.compile(this.#priorRegisters(output))
-    const decoded = this.#decode(output.body.completion, context)
-    const call = decoded.calls[request.at]
-    if (call?.tool !== "call" || decoded.faults.has(request.at)) throw new ProcessorFault("invalid_registers", "fork request does not name a valid call slot")
-    const prior = this.#priorRegisters(output)
-    const frame = this.#memory.append(BlockDraft.output({
+    const call = callsOf(output.body.completion)[request.at]
+    if (call?.tool !== "call") throw new ProcessorFault("invalid_registers", "fork request does not name a call slot")
+    const parents = this.#forkParents(output, call)
+    if (parents === undefined) throw new ProcessorFault("invalid_registers", "fork request names an address its caller never recorded")
+    const [lead, ...references] = parents
+    return this.#memory.append(BlockDraft.output({
       stop: "halt",
       content: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }],
       call,
-    }, prior.head, "processor", [output.address, ...this.#callReferences(call, decoded.addresses)]))
-    return frame
+    }, lead as Address, "processor", references))
+  }
+
+  /** THE FORK'S PARENTS, read from the record alone: the caller's prior
+   * head leads, the request follows, then every address the call's
+   * arguments name as the caller recorded it. Fork mints them and frame
+   * authentication re-derives them — one reading, no window, so the
+   * register fold is a function of the record and nothing else. */
+  #forkParents(caller: Block, call: Call): readonly Address[] | undefined {
+    const parents = this.#graph.parents(caller.address)
+    const lead = parents[0]
+    if (lead === undefined) return undefined
+    const references = Resolver.recordedReferences(call.args, parents)
+    return references === undefined ? undefined : Address.unique([lead, caller.address, ...references])
   }
 
   /** The frame entry's primary predecessor derives the caller frame. */
@@ -610,6 +622,13 @@ export class Processor {
 
       switch (block.body.kind) {
         case "data": {
+          // a declaration by shape, never by position: the leading record
+          // names the namespace as a typed parent, or the line is invalid
+          const declared = block.content.find((part) => part.kind === "json")
+          const configured = declared?.kind === "json" && CanonicalCodec.isRecord(declared.value) ? declared.value : undefined
+          if (configured === undefined || Resolver.recorded(configured["namespace"], block.parents) === undefined) {
+            throw new ProcessorFault("invalid_registers", "a data Block on the primary line is not a declaration")
+          }
           const prior = this.#block(registers.head)
           const first = prior.parents.length === 0
           registers = {
@@ -625,7 +644,7 @@ export class Processor {
           registers = { ...registers, head: block.address }
           break
         case "output": {
-          const call = this.#frameCall(block, registers)
+          const call = this.#frameCall(block)
           registers = call === undefined
             ? { ...registers, head: block.address }
             : {
@@ -672,37 +691,23 @@ export class Processor {
   }
 
   /** Only a processor-minted FRAME ENTRY opens a frame. A model's scalar
-   * call is an ordinary bundle and remains on the caller lineage until JOIN. */
-  #frameCall(block: Block, derivedPrior?: Registers): Call | undefined {
+   * call is an ordinary bundle and remains on the caller lineage until JOIN.
+   * Authentication is historically invariant: the entry's own bytes and
+   * parents against the caller's recorded call — its slot, its canonical
+   * arguments, its typed parents — never a compiled window. */
+  #frameCall(block: Block): Call | undefined {
     const fork = forkOf(block)
     if (fork === undefined || block.body.kind !== "output") return undefined
-    const completion = block.body.completion
-    const entryCall = completion.call
+    const entryCall = block.body.completion.call
     if (entryCall === undefined) return undefined
     const callerAddress = Address.of(fork.call)
     if (callerAddress === undefined) return undefined
-    const parents = this.#graph.parents(block.address)
-    if (!parents.some((parent) => parent.equals(callerAddress))) return undefined
     const caller = this.#memory.get(callerAddress)
     if (caller?.body.kind !== "output") return undefined
-    try {
-      const prior = derivedPrior ?? this.#priorRegisters(block)
-      const callerLead = this.#graph.parents(caller.address)[0]
-      if (callerLead?.equals(prior.head) !== true || parents[0]?.equals(prior.head) !== true) return undefined
-      const decoded = this.#decode(caller.body.completion, this.#compiler.compile(prior))
-      const call = decoded.calls[fork.at]
-      if (call?.tool !== "call" || decoded.faults.has(fork.at)) return undefined
-      if (this.#json.stringify(call.args) !== this.#json.stringify(entryCall.args)) return undefined
-      const expected = Address.unique([
-        prior.head,
-        caller.address,
-        ...this.#callReferences(call, decoded.addresses),
-      ])
-      if (!Address.same(expected, parents)) return undefined
-      return entryCall
-    } catch {
-      return undefined
-    }
+    const call = callsOf(caller.body.completion)[fork.at]
+    if (call?.tool !== "call" || this.#json.stringify(call.args) !== this.#json.stringify(entryCall.args)) return undefined
+    const expected = this.#forkParents(caller, call)
+    return expected !== undefined && Address.same(expected, this.#graph.parents(block.address)) ? entryCall : undefined
   }
 
   #successful(content: Content): boolean {

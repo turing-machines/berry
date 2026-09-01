@@ -40,7 +40,12 @@ complete epoch is active or retained it never disappears; a later fact is
 another block that refers to what it supersedes. Expiring a whole sealed epoch
 changes availability, never the identity or bytes of an individual Block.
 
-`Body` records only the event's own information. It never repeats a snapshot
+`Provenance` is the appender's own statement and is verified by nothing but
+the one writer: inside one installation the Processor alone appends with
+provenance `processor`, so a frame entry's authenticity rests on that single
+writer and on content-derived identity; across the peer boundary a word
+carries a signature instead. `Body` records only the event's own information.
+It never repeats a snapshot
 of execution state. In particular `input`, `output`, and `result` contain no
 `tag`, `base`, or `frame` fields: those values are functions of the standing
 primary lineage, so storing them again would create a second, fallible account
@@ -56,7 +61,11 @@ verified observations of that same partial function, never competing indexes.
 Physical bytes cross only the two-operation `ByteStorage` port. Every
 observation re-derives identity. Every Block append requires all referenced
 entries to stand. Repeating the same append is idempotent; different bytes at
-one address are impossible.
+one address are impossible. Memory is therefore a set of facts, not a sequence
+of events: two identical transitions from one head are one Block. The primary
+line — the chain of leads — is the sequence: identical words after the head has
+moved are distinct Blocks, and the world stamps its words with their moment so
+that identical operator words at one head remain distinct facts.
 
 An installation may contain several complete immutable epochs, but exactly
 one is active. Inside an active or retained epoch every standing closure is
@@ -182,7 +191,11 @@ There is no separate activation object, instruction cursor, or hidden
 continuation state. Only `head` is an independently selected durable register.
 A head is the sufficient durable name of a computation space: Processor
 derives `base`, `tag`, and `frame` by one deterministic fold over its primary
-lineage. No event Block stores a register snapshot, and no caller may supply
+lineage. The fold reads the record alone: a frame entry is authenticated from
+its own bytes and parents against the caller's recorded call — its slot, its
+canonical arguments, its typed parents — never through a compiled window, so
+the registers are a function of `head` and Memory under no window policy at
+all. No event Block stores a register snapshot, and no caller may supply
 one. The fold is the register semantics:
 
 ```text
@@ -203,8 +216,10 @@ primary lineage. At launch `head = frame = f`; later `head` advances while
 
 The empty parentless data Block is the origin. A declaration is the data Block
 that follows an origin or an already derived computation line and carries the
-configuration roles required by Machine. Stored data remains off the primary
-line and therefore cannot masquerade as a state transition. `select("head")`
+configuration roles required by Machine; the fold admits it by shape, not by
+position — its leading record names `namespace` as a typed parent — and any
+other `data` Block on the primary line is an invalid register file. Stored
+data remains off the primary line and cannot masquerade as a state transition. `select("head")`
 is the frame entry itself, `select("base")` is the caller's derived base, and an
 explicit selection is its projection onto the frame-entry lineage. A return is an
 ordinary result on the caller's current line; consequently a late return can
@@ -640,7 +655,13 @@ vector, never a direct frame transition. Instantaneous slots — language
 instructions and rejected operands — land inline in slot order; an outside
 tool slot starts concurrently and LANDS by arrival: its result appends to
 its line the moment it completes, quietly, carrying its slot number, and
-only the tool bundle's last landing wakes the line's continuation.
+only the tool bundle's last landing wakes the line's continuation. THE SLOT
+LAW: one registry holds every open slot with the line that owns it, for the
+top line and every frame alike; a slot is served once — revival and a frame's
+wake serve only what the registry does not hold — and lands only for the
+owner the registry still names. The result stands on the line first, then
+the Tool learns commit; a late answer whose owner has closed is abandoned —
+the act may have happened outside, the record never carries its result.
 Completion timing thus enters the record as arrival order while slot
 identity stays on every result; the window pairs answers by identity, never
 adjacency. A serviced bundle fixes its arity: every slot is validated
@@ -654,7 +675,12 @@ receipts. The child drives concurrently under the processor lifetime while
 remaining receipt-reachable; its RETURN lands later as one unpaired result
 carrying the child head, and EVERY return wakes the caller — the model
 supervises each arrival and may
-relaunch a broken child. A frame's own halt over unreturned
+relaunch a broken child. A frame's terminal — a trap, an exhausted wall, any
+non-halt stop — closes its unfinished descendants: they lose the right to
+land or return, their late model and tool outcomes create no block, and
+outside cancellation is best-effort — an effect already performed is not
+undone. Every return therefore has exactly one live caller, and the work of a
+closed frame's descendant is at-most-once. A frame's own halt over unreturned
 forks is a wait, never a return: the unchanged immutable head parks once,
 without redispatching the same completion or refreshing the frame's finite
 patience wall. Nothing blocks and nothing suspends:
@@ -1088,6 +1114,11 @@ block shape as birth, with the standing head as its primary predecessor — and
 the selected head moves onto it. Register derivation preserves the prior base
 for a later declaration, while the first declaration grounds itself and opens
 an empty window. The declaration stores no derived register field. The
+capabilities declaration carries the assembly's window policy — the three
+finite windows and the fold budgets — and the projection identity, the
+content hash of the processor sources, so the logical context any cycle saw
+is reconstructible from the record and the sources it names; a changed policy
+or projection is a changed assembly and redeclares. The
 record keeps every declaration; an unfinished call below a redeclaration
 stays unanswered in the record, the same fate a rebirth dealt it. A restored
 start still refuses a new startup argument.
@@ -1110,7 +1141,7 @@ live read aperture. This observational projection does not authorize resume
 and is not a restorable branch table. Each branch's terminal
 value lands on the parent line as it arrives — a return that wakes the
 caller — and the aperture narrows as
-frames finish. Tool lifecycle acknowledgements commit with their
+frames finish. Tool lifecycle acknowledgements commit after their
 landing; work torn by the lifetime is retried — the record keeps the open
 top-line slot or the unreturned frame entry, and revival serves the slot or frame
 again from that durable request.
