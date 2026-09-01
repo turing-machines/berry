@@ -958,9 +958,14 @@ and ended answers `ok: true` whatever its status, as does a fetch the server
 answered with 404, a wait whose wall passed, a spawn whose process ended
 before its first selected event; `ok: false` is the refusal bit alone, the
 act that did not happen, with `error.code` naming why.
-`args` belongs only to `run`. The
-persistent `spawn` retains the same literal-command or addressed-program union
-because persistence is its semantic distinction. The port adapter retains the
+`args` is the argument vector of `run` and `spawn`: argv of an addressed
+program, or words appended to a literal command under POSIX single-quoting, so
+the recorded launch states the exact line the shell ran. A literal the shell
+would run as nothing — every line blank or a comment, the silent form of a
+label spelled with a leading `#` or of an address with arguments glued onto
+it — is refused before launch, because an empty success teaches a false
+world. The persistent `spawn` retains the same literal-command or
+addressed-program union because persistence is its semantic distinction. The port adapter retains the
 derived command, Bash, and bytes launch union, but that distinction never
 becomes a second process algebra.
 

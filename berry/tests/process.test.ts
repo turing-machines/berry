@@ -10,7 +10,7 @@ import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
-import { RunTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
+import { BashTool, RunTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 import { FileGraph } from "../world/files.ts"
 import { ComputerSessions } from "../world/process.ts"
@@ -756,11 +756,57 @@ test("addressed spawn carries program arguments only through one typed # address
     launch: { kind: "program", program: program.value, args: ["--url", "http://127.0.0.1:7317/"], notify: "terminal" },
   })
   tool.committed(invocation)
+  await sessions.shutdown()
+})
 
-  await assert.rejects(
-    tool.invoke({ command: "#shared-browser", args: ["--url", "http://127.0.0.1:7317/"] }, undefined, { ...invocation, at: 1, references: new Map() }),
-    /namespace labels are not outside-tool references/,
-  )
+test("a literal spawn reads the OS prior — command plus args — and the acknowledgement states the composed line", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const output = Address.parse(`sha256:${"9".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const tool = new SpawnTool({ memory, sessions })
+
+  const content = await tool.invoke({ command: "cd /workspace && ./scripts/start-server.sh", args: ["--project-dir", "/workspace/it's demo", "--foreground"] }, undefined, invocation)
+  const composed = "cd /workspace && ./scripts/start-server.sh '--project-dir' '/workspace/it'\\''s demo' '--foreground'"
+  assert.deepEqual(computer.launches[0], { kind: "command", command: composed })
+  assert.deepEqual(content[0]?.kind === "json" ? content[0].value : undefined, {
+    ok: true,
+    process: sessions.name(output, 0),
+    state: "running",
+    launch: { kind: "command", command: composed },
+  })
+  tool.committed(invocation)
+  await sessions.shutdown()
+})
+
+test("a command the shell would run as nothing is refused before launch — with or without args, on spawn and bash alike", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const output = Address.parse(`sha256:${"7".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const spawn = new SpawnTool({ memory, sessions })
+  const bash = new BashTool({ memory, sessions }, spawn)
+
+  // a label spelled as an address, a visible address with arguments glued on, a comment-only text
+  for (const command of ["#shared-browser", `#${"c".repeat(12)} --title tmux`, "# only a comment\n  \n#!/bin/sh"]) {
+    for (const args of [undefined, ["--url", "http://127.0.0.1:7317/"]]) {
+      await assert.rejects(
+        spawn.invoke({ command, ...(args === undefined ? {} : { args }) }, undefined, invocation),
+        /command runs nothing: the shell reads every line of .* as a comment\. An addressed program is the exact visible # hex address/,
+      )
+    }
+    await assert.rejects(bash.invoke({ command }, undefined, invocation), /command runs nothing/)
+  }
+  assert.equal(computer.launches.length, 0)
+
+  // a shebang-led script is shell text: its executable line runs
+  await spawn.invoke({ command: "#!/bin/sh\nprintf ready" }, undefined, invocation)
+  assert.deepEqual(computer.launches[0], { kind: "command", command: "#!/bin/sh\nprintf ready" })
+  spawn.committed(invocation)
   await sessions.shutdown()
 })
 

@@ -31,6 +31,16 @@ const awaitedEvent = (tool: string, fields: Readonly<Record<string, Json>>): Rea
   }
 }
 
+/** POSIX single-quoting, the one total quoting for the shell: inside '…'
+ * every character is literal, and the quote itself is spelled '\''. */
+const posixQuote = (word: string): string => `'${word.replaceAll("'", "'\\''")}'`
+
+/** A literal the shell would run as nothing: every line blank or a comment.
+ * It is the silent form of a dangling reference — a label spelled with a
+ * leading #, an address with arguments glued onto it — and would answer an
+ * empty success, so the launch is refused with the mend stated. */
+const runsNothing = (command: string): boolean => command.split("\n").every((line) => /^\s*(#.*)?$/.test(line))
+
 type PendingSignal = Readonly<{ signal?: AbortSignal; abort?: () => void }>
 
 const takePending = <T extends PendingSignal>(pending: Map<string, T>, key: string): T | undefined => {
@@ -74,7 +84,7 @@ class LaunchProjection {
   bash(fields: Fields, invocation?: ToolRequest): SessionLaunch {
     const { command, cwd } = this.#arguments(fields)
     const address = invocation?.references.get(command)
-    const text = address === undefined ? command : this.#text(address)
+    const text = address === undefined ? this.#literal(command) : this.#text(address)
     return { kind: "bash", command: text, ...(cwd === undefined ? {} : { cwd }) }
   }
 
@@ -84,10 +94,7 @@ class LaunchProjection {
     const carried = { ...(notify === undefined ? {} : { notify }), ...this.#pane(fields), ...this.#route(fields) }
     if (carried.pane !== undefined && carried.route?.title !== undefined) throw new Error("one process cannot present both a pane and a routed live view; omit route.title when the route is API-only")
     if (address !== undefined) return { ...this.#program(fields, address, command, cwd), ...carried }
-    if (fields["args"] !== undefined) {
-      throw new Error("args requires an addressed program: command must be one exact visible # address; namespace labels are not outside-tool references, and program arguments belong only in args")
-    }
-    return { kind: "command", command, ...(cwd === undefined ? {} : { cwd }), ...carried }
+    return { kind: "command", command: this.#literal(command, this.#argv(fields)), ...(cwd === undefined ? {} : { cwd }), ...carried }
   }
 
   #pane(fields: Fields): Readonly<{ pane?: SessionPane }> {
@@ -123,12 +130,27 @@ class LaunchProjection {
     return { command, ...(cwd === undefined ? {} : { cwd }), ...(notify === undefined ? {} : { notify }) }
   }
 
-  #program(fields: Fields, address: Address, command: string, cwd?: string): SessionLaunch {
+  /** The literal command as the shell will see it: the model's own text with
+   * args appended under POSIX quoting — the OS prior spawn(command, argv)
+   * read whole — so the acknowledgement's launch states the composed line. */
+  #literal(command: string, argv: readonly string[] = []): string {
+    if (runsNothing(command)) {
+      throw new Error(`command runs nothing: the shell reads every line of ${JSON.stringify(command)} as a comment. An addressed program is the exact visible # hex address shown beside its entry, with its arguments in args; a namespace label, with or without #, is not an address; a literal command is shell text`)
+    }
+    return argv.length === 0 ? command : [command, ...argv.map(posixQuote)].join(" ")
+  }
+
+  #argv(fields: Fields): readonly string[] {
     const argv = fields["args"] ?? []
     if (!Array.isArray(argv) || !argv.every((held) => typeof held === "string")) throw new Error("args must be an array of strings")
+    return argv as readonly string[]
+  }
+
+  #program(fields: Fields, address: Address, command: string, cwd?: string): SessionLaunch {
+    const argv = this.#argv(fields)
     const bytes = valueBytes(this.#memory, address)
     if (bytes === undefined) throw new Error(`command ${command} does not address bytes or text`)
-    return { kind: "program", program: address, bytes, args: argv as readonly string[], ...(cwd === undefined ? {} : { cwd }) }
+    return { kind: "program", program: address, bytes, args: argv, ...(cwd === undefined ? {} : { cwd }) }
   }
 
   #text(address: Address): string {
@@ -371,12 +393,12 @@ export class BashTool implements Tool {
 export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
-    description: "Start one persistent command. An exact visible # Block address executes immutable program bytes and takes program arguments only through args; a namespace label is not an outside-tool reference. Any other command string is one literal shell command containing its own arguments. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
+    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran. A namespace label, with or without #, addresses nothing, and a command the shell would read as only comments is refused before launch. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
     parameters: {
       type: "object",
       properties: {
-        command: { type: "string", description: "One explicit visible # hex address of an immutable program, or one complete literal shell command." },
-        args: { type: "array", items: { type: "string" }, description: "Arguments for an addressed immutable program only." },
+        command: { type: "string", description: "One explicit visible # hex address of an immutable program, or one literal shell command." },
+        args: { type: "array", items: { type: "string" }, description: "Argument vector: argv of the addressed program, or words appended shell-quoted to the literal command." },
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout." },

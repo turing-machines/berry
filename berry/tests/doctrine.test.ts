@@ -368,7 +368,7 @@ test("generated-interface teaching keeps controls, surfaces, and live programs o
   assert.match(terminal, /exact visible `#` hex address\s+shown beside it/)
   assert.match(browser, /exact visible `#` hex address shown beside it/)
   assert.doesNotMatch(`${terminal}\n${browser}\n${terminalProgram}\n${browserProgram}\n${computerTools}`, /#<?shared-(?:terminal|browser)>?/)
-  assert.match(computerTools, /namespace labels are not outside-tool references/)
+  assert.match(computerTools, /A namespace label, with or without #, addresses nothing/)
   for (const teaching of [terminal, browser]) {
     assert.match(teaching, /Never append arguments to the addressed command\s+string/)
     assert.match(teaching, /do not add\s+(?:a\s+)?`waitFor` or timeout to the spawn/)
@@ -592,7 +592,8 @@ test("computer and MCP teachings preserve the external-device boundary", () => {
   assert.match(architecture, /closed stdin refuses only\s+the pending write or close operation/)
   assert.match(architecture, /host stream error is consumed at the\s+adapter boundary/)
   assert.match(architecture, /`run\.command` is exactly one explicit visible Block address/)
-  assert.match(architecture, /`args` belongs only to `run`/)
+  assert.match(architecture, /`args` is the argument vector of `run` and `spawn`: argv of an addressed\s+program, or words appended to a literal command under POSIX single-quoting/)
+  assert.match(architecture, /A literal the shell\s+would run as nothing — every line blank or a comment[^.]*— is refused before launch/)
   assert.match(read("adapters/host-computer.ts"), /child\.stdin\.on\("error", \(error\) => this\.#failStdin\(error\)\)/)
   assert.match(architecture, /terminal caused by the\s+`stop` Tool is consumed by its committed result/)
   assert.match(architecture, /abandonment releases the process event/)
