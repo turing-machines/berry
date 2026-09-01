@@ -1445,6 +1445,29 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
   assert.deepEqual(args, { from: word(genesis), to: word(input) })
 })
 
+test("LOAD's page names the line span it covers and refuses an offset past the end with the length", async () => {
+  const { memory, input } = boot()
+  const source = Payload.fromBytes(memory, new TextEncoder().encode("one\ntwo\nthree\n"), "text/plain", "world").descriptor
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], input))
+  const word = `#${source.digest.slice(0, 12)}`
+  const model = new TableModel((_context, at) => at === 0
+    ? instruction("load", { from: word, offset: 4, limit: 4 })
+    : instruction("load", { from: word, offset: 14 }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
+
+  await processor.step()
+  const page = memory.get(processor.snapshot())
+  assert.deepEqual(page?.body.kind === "result" ? page.body.content.slice(0, 2) : undefined, [
+    { kind: "json", value: { ok: true, at: 0, offset: 4, limit: 4, remaining: 6, next: 8, line: { from: 2, to: 2, of: 3 } } },
+    { kind: "text", text: "two\n" },
+  ])
+
+  await processor.step()
+  const refused = memory.get(processor.snapshot())
+  const fault = refused?.body.kind === "result" ? refused.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(fault), /load offset 14 is past the end: the text has 14 characters \(3 lines\)/)
+})
+
 test("LOAD refuses an encoded selection and accepts only the published top-level page form", async () => {
   const { memory, input } = boot()
   const source = Payload.fromBytes(memory, new TextEncoder().encode("0123456789"), "text/plain", "world").descriptor

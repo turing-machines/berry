@@ -97,7 +97,7 @@ test("the workspace file door reads the sandbox's own /workspace spelling", (t) 
   const workspace = mkdtempSync(join(tmpdir(), "berry-alias-"))
   t.after(() => rmSync(workspace, { recursive: true }))
   writeFileSync(join(workspace, "notes.md"), "inside")
-  const files = new FileSystem({ root: workspace, mediaType: mediaTypeOf, alias: "/workspace" })
+  const files = new FileSystem({ root: workspace, mediaType: mediaTypeOf, spellings: { "/workspace": workspace } })
 
   // pwd inside isolation taught /workspace; the file door reads it back
   const read = files.read("/workspace/notes.md")

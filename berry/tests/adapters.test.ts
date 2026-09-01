@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -587,6 +587,29 @@ test("isolated Computer reads the sandbox's own /workspace spelling as its cwd",
   assert.equal(new TextDecoder().decode(inner.stdout).trim(), "/workspace/inner")
 })
 
+test("isolated Computer binds /tmp under the workspace and teaches that spelling to every door", async (t) => {
+  if (!HostComputer.isolationAvailable()) {
+    t.skip("bubblewrap is unavailable")
+    return
+  }
+  const root = mkdtempSync(join(tmpdir(), "berry-cwd-tmp-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const temporary = join(root, ".tmp")
+  mkdirSync(temporary)
+  const computer = new HostComputer({ root, temporary, environment: { PATH: process.env["PATH"] } })
+  assert.deepEqual(computer.spellings(), { "/workspace": root, "/tmp": temporary })
+  const sessions = new ComputerSessions({ computer, memory: volatileMemory() })
+  t.after(() => sessions.shutdown())
+
+  // a file made under the sandbox's /tmp stands under the workspace's .tmp; cwd reads that spelling and
+  // pwd answers the same directory under the root's own name
+  const made = await sessions.run({ kind: "bash", command: "printf clone > /tmp/made && pwd", cwd: "/tmp" }, {})
+  assert.equal(made.exitCode, 0)
+  assert.equal(new TextDecoder().decode(made.stdout).trim(), "/workspace/.tmp")
+  assert.equal(readFileSync(join(temporary, "made"), "utf8"), "clone")
+  assert.equal(new FileSystem({ root, mediaType: () => "text/plain", spellings: computer.spellings() }).read("/tmp/made").kind, "file")
+})
+
 test("an isolated visible program executes immutable bytes from outside the workspace", async (t) => {
   if (!HostComputer.isolationAvailable()) {
     t.skip("bubblewrap is unavailable")
@@ -755,4 +778,13 @@ test("the filesystem reader accepts an absolute path under its root and refuses 
   const node = files.read(join(root, "inside.txt"))
   assert.equal(node.kind, "file")
   assert.throws(() => files.read("/definitely/elsewhere/x.txt"), /escapes its root.*workspace root/s)
+
+  // every spelling the sandbox teaches lands under the root: /workspace is the root, /tmp is its .tmp
+  mkdirSync(join(root, ".tmp", "clone"), { recursive: true })
+  writeFileSync(join(root, ".tmp", "clone", "SKILL.md"), "# skill")
+  const taught = new FileSystem({ root, mediaType: () => "text/plain", spellings: { "/workspace": root, "/tmp": join(root, ".tmp") } })
+  assert.equal(taught.read("/workspace/inside.txt").kind, "file")
+  assert.equal(taught.read("/tmp/clone/SKILL.md").kind, "file")
+  assert.equal(taught.read(".tmp/clone/SKILL.md").kind, "file")
+  assert.throws(() => taught.read("/tmpX/clone/SKILL.md"), /escapes its root/)
 })

@@ -118,29 +118,30 @@ export class Composition {
     const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", 65_536)
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
     const fileGraph = new FileGraph(memory)
-    // The workspace file door answers to the sandbox's own name too: pwd
-    // inside isolation teaches /workspace, and a door reads what it teaches.
-    const workspaceFiles = new FileSystem({ root: workspace, mediaType: mediaTypeOf, create: true, ...(isolated ? { alias: SANDBOX_WORKSPACE } : {}) })
+    const computer = new HostComputer({
+      root: workspace,
+      temporary: join(workspace, ".tmp"),
+      programs: join(directory, "programs"),
+      modules: join(ROOT, "node_modules"),
+      hidden: [directory, join(ROOT, "..", ".env")],
+      isolated,
+      environment: {
+        HOME: workspace,
+        TMPDIR: join(workspace, ".tmp"),
+        PATH: this.environment.get("PATH"),
+        LANG: this.environment.get("LANG"),
+        LC_ALL: this.environment.get("LC_ALL"),
+      },
+    })
+    // The workspace file door reads every spelling the computer teaches: pwd
+    // inside isolation prints /workspace, and /tmp there is the workspace's .tmp.
+    const workspaceFiles = new FileSystem({ root: workspace, mediaType: mediaTypeOf, create: true, spellings: computer.spellings() })
     const sessions = new ComputerSessions({
       memory,
       inlineBytes,
       // The pane drive wire absolutizes against the machine's own door.
       door: this.door,
-      computer: new HostComputer({
-        root: workspace,
-        temporary: join(workspace, ".tmp"),
-        programs: join(directory, "programs"),
-        modules: join(ROOT, "node_modules"),
-        hidden: [directory, join(ROOT, "..", ".env")],
-        isolated,
-        environment: {
-          HOME: workspace,
-          TMPDIR: join(workspace, ".tmp"),
-          PATH: this.environment.get("PATH"),
-          LANG: this.environment.get("LANG"),
-          LC_ALL: this.environment.get("LC_ALL"),
-        },
-      }),
+      computer,
     })
     const indexDirectory = join(directory, "indexes", "semantic")
     const httpMs = this.environment.integer("BERRY_HTTP_MS", 30_000)

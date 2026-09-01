@@ -334,7 +334,7 @@ export class BashTool implements Tool {
       type: "object",
       properties: {
         command: { type: "string", description: "Bash command text or an explicit visible address of immutable command text." },
-        cwd: { type: "string", description: "Existing directory inside the workspace: relative, or the sandbox's own /workspace spelling." },
+        cwd: { type: "string", description: "Existing directory inside the workspace: relative, or the sandbox's own spelling — /workspace for the root, /tmp for the workspace's .tmp." },
         timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
         background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },

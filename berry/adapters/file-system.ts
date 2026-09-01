@@ -7,10 +7,12 @@ export type FileSystemOptions = Readonly<{
   root: string
   mediaType(path: string): string
   create?: boolean
-  /** The root's other taught spelling (the sandbox's own /workspace): an
-   * absolute path under the alias names the same location under the root —
-   * the door reads every spelling it teaches. */
-  alias?: string
+  /** The sandbox's own spellings of locations under the root — its
+   * /workspace for the root, its /tmp for the workspace's temporary area —
+   * each mapped to the host path it binds. The door reads every spelling
+   * the computer teaches (a live model cloned into /tmp, which the sandbox
+   * had bound under the root, and was refused the file it had just made). */
+  spellings?: Readonly<Record<string, string>>
 }>
 
 /** Host filesystem mechanics behind one confined root. Graph normalization
@@ -18,7 +20,7 @@ export type FileSystemOptions = Readonly<{
 export class FileSystem implements FilePort {
   readonly #root: string
   readonly #mediaType: (path: string) => string
-  readonly #alias: string | undefined
+  readonly #spellings: readonly (readonly [string, string])[]
 
   constructor(options: FileSystemOptions) {
     const root = resolve(options.root)
@@ -27,7 +29,7 @@ export class FileSystem implements FilePort {
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("filesystem root must be one standing directory")
     this.#root = realpathSync(root)
     this.#mediaType = options.mediaType
-    this.#alias = options.alias
+    this.#spellings = Object.entries(options.spellings ?? {}).sort(([left], [right]) => right.length - left.length)
   }
 
   read(path: string): FileNode {
@@ -123,14 +125,13 @@ export class FileSystem implements FilePort {
 
   /** The reader is total over every spelling that names a location inside
    * the root: relative to the root, absolute under it (the caller often
-   * knows the workspace by its host name), or absolute under the declared
-   * alias — the sandbox's own name for the same root. Refusal is reserved
-   * for locations outside the root. */
+   * knows the workspace by its host name), or absolute under one of the
+   * sandbox's own spellings, longest first. Refusal is reserved for
+   * locations outside the root. */
   #target(path: string): string {
     if (path === "") throw new Error("filesystem path must name a location under its configured root")
-    const spoken = this.#alias !== undefined && (path === this.#alias || path.startsWith(`${this.#alias}/`))
-      ? `.${path.slice(this.#alias.length)}`
-      : path
+    const taught = this.#spellings.find(([spoken]) => path === spoken || path.startsWith(`${spoken}/`))
+    const spoken = taught === undefined ? path : `${taught[1]}${path.slice(taught[0].length)}`
     const target = isAbsolute(spoken) ? resolve(spoken) : resolve(this.#root, spoken)
     if (target !== this.#root && !target.startsWith(`${this.#root}${sep}`)) {
       throw new Error(`filesystem path escapes its root: ${path}; name a location under the workspace root, relative paths resolve there`)

@@ -120,15 +120,25 @@ export class HostComputer implements ComputerPort {
     return process
   }
 
+  /** The sandbox's own spellings of host locations under the root: what
+   * pwd prints for the root, and what /tmp binds. One table, read by every
+   * door — this cwd and the file doors alike — so a location a program made
+   * under one spelling is reachable under every other. Empty outside
+   * isolation, where the host's names are the only names. */
+  spellings(): Readonly<Record<string, string>> {
+    if (!this.#isolated) return {}
+    return { [SANDBOX_WORKSPACE]: this.#root, ...(this.#temporary === undefined ? {} : { "/tmp": this.#temporary }) }
+  }
+
   /** The door reads every spelling it teaches: inside isolation pwd
    * prints /workspace, so an absolute path under the sandbox name is the
    * same location under the root (a live model wrote back the cwd its
    * own bash had printed and was refused). */
   #cwd(value?: string): string {
     const spoken = value ?? "."
-    const named = this.#isolated && (spoken === SANDBOX_WORKSPACE || spoken.startsWith(`${SANDBOX_WORKSPACE}/`))
-      ? `.${spoken.slice(SANDBOX_WORKSPACE.length)}`
-      : spoken
+    const taught = Object.entries(this.spellings()).sort(([left], [right]) => right.length - left.length)
+      .find(([name]) => spoken === name || spoken.startsWith(`${name}/`))
+    const named = taught === undefined ? spoken : `${taught[1]}${spoken.slice(taught[0].length)}`
     const requested = resolve(this.#root, named)
     if (!this.#inside(requested)) throw new Error("computer cwd escapes the workspace")
     let cwd: string

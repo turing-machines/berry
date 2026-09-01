@@ -1001,8 +1001,13 @@ an existing descendant, and canonical-path validation rejects every `cwd`
 escape. The door reads every spelling it teaches: a `cwd` written as the
 sandbox's own absolute name (`/workspace`, or a path under it — the very
 spelling `pwd` prints inside isolation) names the same location under the
-root, and the workspace file tools read the same alias — a `path` under
-`/workspace` is the same workspace file. In the standard isolated composition the host and synthetic root are
+root, and the workspace file tools read the same table of spellings — a
+`path` under `/workspace` is the same workspace file, and a `path` under
+`/tmp` is the same file under `.tmp`. The Computer owns that table, because
+it is the Computer that binds those names; every door reads it, so a
+location a program made under one spelling is reachable under every other
+(a live model cloned into `/tmp` and was refused the file it had just
+made). In the standard isolated composition the host and synthetic root are
 read-only outside the workspace; `/tmp` is a projection of the workspace's `.tmp`,
 so temporary
 writes do not create a second mutable region. The explicit unsafe test harness

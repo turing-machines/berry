@@ -63,16 +63,20 @@ type ReadSelection = Readonly<{ from: Address; to: Address; offset?: number; lim
  * preview or grep -n speaks: a line offset copied into a character offset
  * is then visible at the first page instead of being read as content. */
 const lineSpan = (text: string, offset: number, end: number): Readonly<{ from: number; to: number; of: number }> => {
+  if (text === "") return { from: 0, to: 0, of: 0 }
+  // a newline terminates the line before it; the final character, newline
+  // or not, opens no further line — the count a preview or wc -l gives
   let at = 0
   let from = 1
-  for (; at < offset && at < text.length; at += 1) if (text.charCodeAt(at) === 10) from += 1
+  for (; at < offset; at += 1) if (text.charCodeAt(at) === 10) from += 1
   let to = from
-  for (; at < end - 1 && at < text.length; at += 1) if (text.charCodeAt(at) === 10) to += 1
+  for (; at < end - 1; at += 1) if (text.charCodeAt(at) === 10) to += 1
   let of = to
-  for (; at < text.length; at += 1) if (text.charCodeAt(at) === 10 && at < text.length - 1) of += 1
-  if (text === "") of = 0
+  for (; at < text.length - 1; at += 1) if (text.charCodeAt(at) === 10) of += 1
   return { from, to, of }
 }
+
+const lineCount = (text: string): number => lineSpan(text, 0, text.length).of
 
 /** The finite deterministic executor of one or more head-named computation
  * spaces through one Model port. */
@@ -1037,6 +1041,9 @@ export class Processor {
       if (selection.offset !== undefined || (block.body.kind === "bytes" && Payload.textual(block.body.mediaType))) {
         const offset = selection.offset ?? 0
         const text = this.#readable(block)
+        if (offset > 0 && offset >= text.length) {
+          throw new ProcessorFault("parse_failure", `load offset ${offset} is past the end: the text has ${text.length} characters (${lineCount(text)} lines), so the last page starts below ${text.length}`)
+        }
         const window = Math.min(selection.limit ?? page, page)
         const end = Math.min(text.length, offset + window)
         const references = [
