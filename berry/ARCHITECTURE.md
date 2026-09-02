@@ -947,6 +947,21 @@ OpenRouter does not create another protocol. If a native provider protocol with
 a different schema subset is admitted, its adapter must compile this schema to
 that wire dialect rather than leaking vendor notation into Processor.
 
+THE PROVIDER DIALECT is that compilation's home. Each admitted protocol has
+one adapter (`adapters/openai.ts`, `adapters/openrouter.ts`) stating one
+`Dialect`: the endpoint, its word for the output cap, the schema flavor its
+hosts accept, the words it wants on a request (routing, cache marks), and
+how it spells a refusal. The carrier (`adapters/chat-model.ts`) is
+mechanism over every dialect — attempts, walls, the withdrawn stream — and
+holds no provider quirk; the chat wire (`adapters/chat-wire.ts`) is the
+neutral notation every dialect speaks. A vendor reached THROUGH a router is
+the router's quirk and lives in the router's adapter alone: the router's
+flavor states a type on every schema node the wire carries, because one
+host behind it refuses a node without one, while the published schema in
+the record stays as written and Processor validates against it alone. The
+eval `scripts/model-eval.ts` is the standing proof that every catalog row
+runs the machine — a word back, a tool read, a bundle landed.
+
 The carrier owns the unreliable wire. It may resend the same immutable
 context after a transport failure, timeout, rate limit, lock timeout, or
 server failure. Attempts and their abortable delay are finite composition

@@ -64,7 +64,7 @@ export class DeadlineMonitor {
       loop: (remainingS) =>
         `Two thirds of the wall-clock budget are spent: about ${remainingS}s remain, and they belong to the measure-refine loop. If no complete candidate stands at its required destination, materialize the smallest one now. Then loop on the standing candidate: run the acceptance observation, read its verdict, make the smallest causal change, run it again — many short cycles win this phase, and a cycle that skips the observation is a wasted cycle.`,
       convergence: (remainingS) =>
-        `About ${remainingS}s of wall-clock remain. Converge now: write the best available deliverables to their required paths before continuing any exploration. Continue in the current frame with targeted edits — do not open new calls.`,
+        `About ${remainingS}s of wall-clock remain. Converge now: deliver the best available result — at its required path when the task names one, otherwise in your answer — before continuing any exploration. Continue in the current frame with targeted edits — do not open new calls.`,
     }
     for (const mark of DeadlineMonitor.schedule(this.#budgetMs)) this.#mark(mark.at, phrases[mark.call])
     const wall = this.#wall
@@ -131,7 +131,7 @@ export class StepMonitor {
     const phrases: Record<BudgetCall, string> = {
       bearing: `Half of the model-cycle budget is spent: ${remaining} steps remain. Keep the remaining plan sized to that.`,
       loop: `Two thirds of the model-cycle budget are spent: ${remaining} steps remain, and they belong to the measure-refine loop. If no complete candidate stands at its required destination, materialize the smallest one now. Then run the acceptance observation, make the smallest causal change, and observe again.`,
-      convergence: `${remaining} model steps remain. Converge now: write the best available deliverables to their required paths before continuing exploration. Continue in the current frame with targeted edits and verification; do not open new calls.`,
+      convergence: `${remaining} model steps remain. Converge now: deliver the best available result — at its required path when the task names one, otherwise in your answer — before continuing exploration. Continue in the current frame with targeted edits and verification; do not open new calls.`,
     }
     return [[
       { kind: "text", text: phrases[mark.call] },
@@ -178,7 +178,7 @@ export class TokenMonitor {
     const phrases: Record<BudgetCall, string> = {
       bearing: `Half of the token contract is spent: ${remaining} tokens remain of ${budget}. Keep the remaining plan sized to that.`,
       loop: `Two thirds of the token contract are spent: ${remaining} tokens remain, and they belong to the measure-refine loop. If no complete candidate stands at its required destination, materialize the smallest one now. Then run the acceptance observation, make the smallest causal change, and observe again.`,
-      convergence: `${remaining} tokens remain before the contract's wall, and one cycle may spend up to ${outputWindow}. Converge now: write the best available deliverables to their required paths before continuing exploration, and state what remains undone. Continue in the current frame with targeted edits; do not open new calls. The operator may raise the contract; until then the wall stands.`,
+      convergence: `${remaining} tokens remain before the contract's wall, and one cycle may spend up to ${outputWindow}. Converge now: deliver the best available result — at its required path when the task names one, otherwise in your answer — and state what remains undone before continuing exploration. Continue in the current frame with targeted edits; do not open new calls. The operator may raise the contract; until then the wall stands.`,
     }
     return TokenMonitor.schedule(budget, outputWindow)
       .filter((mark) => before < mark.at && mark.at <= after)
@@ -194,27 +194,33 @@ export class TokenMonitor {
   }
 }
 
-/** THE PROGRESS GUARD: identical consecutive model outputs — the same
- * status, words and calls — are the record's own sign of a loop (an
- * output's address differs only by its lead, so the guard compares the
- * body the model wrote). Three in a row speak a word; six are the wall.
- * Only committed model outputs count: the results and words between them
- * neither break nor extend the run, and a line parked on open slots is
- * waiting, not looping. */
+/** THE PROGRESS GUARD: repeated model outputs — the same status, words
+ * and calls, coming round again with a period of one, two or three — are
+ * the record's own sign of a loop (an output's address differs only by
+ * its lead, so the guard compares the body the model wrote; Brent's
+ * cycle detection over the trailing window). Three outputs inside a loop
+ * speak a word; six are the wall. Only committed model outputs count:
+ * the results and words between them neither break nor extend the run,
+ * and a line parked on open slots is waiting, not looping. */
 export class ProgressMonitor {
   static readonly WORD = 3
   static readonly WALL = 6
+  static readonly PERIOD = 3
 
-  /** The trailing run of identical outputs, given newest first. */
+  /** The trailing outputs that repeat with some period of at most three,
+   * given newest first: the run's length in outputs, or zero when the
+   * newest output has not yet come round twice. */
   static repeats(outputs: readonly Output[]): number {
     const codec = new CanonicalCodec()
     const written = outputs.map((output) => codec.stringify(Quote.outputJson(output)))
-    let run = 0
-    for (const held of written) {
-      if (held !== written[0]) break
-      run += 1
+    let longest = 0
+    for (let period = 1; period <= ProgressMonitor.PERIOD; period += 1) {
+      let run = 0
+      while (run < written.length && written[run] === written[run % period]) run += 1
+      // a period is a loop only once its block has come round whole a second time
+      if (run >= 2 * period && run > longest) longest = run
     }
-    return run
+    return longest
   }
 
   /** The word owed at this run length: from the first threshold to the
@@ -222,7 +228,7 @@ export class ProgressMonitor {
   static at(repeats: number): Content | undefined {
     if (repeats < ProgressMonitor.WORD || repeats >= ProgressMonitor.WALL) return undefined
     return [
-      { kind: "text", text: `No progress: the last ${repeats} model outputs are identical, word for word. The record already holds their results; repeating the same act yields the same fact. Change the act — read the standing result, take a different step, or wait on the process with an explicit wall — or state what blocks you. At ${ProgressMonitor.WALL} identical outputs the run ends.` },
+      { kind: "text", text: `No progress: the last ${repeats} model outputs repeat, word for word. The record already holds their results; repeating the same act yields the same fact. Change the act — answer from the standing result, take a different step, or wait on the process with an explicit wall — or state what blocks you. At ${ProgressMonitor.WALL} repeated outputs the run ends.` },
       { kind: "json", value: { monitor: "progress", repeats, wall: ProgressMonitor.WALL } },
     ]
   }

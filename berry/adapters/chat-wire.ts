@@ -155,9 +155,10 @@ export const wireMessages = (context: ModelRequest, carry: Carrier = () => undef
   return out
 }
 
-/** The step's tool definitions, projected as the dialect's functions. */
-export const wireTools = (tools: readonly ModelTool[]): readonly Json[] =>
-  tools.map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: held.parameters } }) as unknown as Json)
+/** The step's tool definitions, projected as the dialect's functions; the
+ * provider's schema flavor compiles each published schema for its hosts. */
+export const wireTools = (tools: readonly ModelTool[], schema: (parameters: Json) => Json = (parameters) => parameters): readonly Json[] =>
+  tools.map((held) => ({ type: "function", function: { name: held.name, description: held.description, parameters: schema(held.parameters) } }) as unknown as Json)
 
 /** The address column on the wire: the compile heads every message with its
  * record's address, `[#<12 hex>] `, and only the machine writes it. The

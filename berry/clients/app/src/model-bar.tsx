@@ -20,10 +20,12 @@ const compact = (value: number): string =>
 
 /**
  * THE RESOURCE GAUGE (§12): the contract's spend against its wall, the
- * cost by the declared price row, and the cycles — every number the
- * fold's, read from the page. A press on a token contract raises it: a
- * fresh declaration with the same budget counted from here, the operator's
- * "continue" at the wall.
+ * cache share of the input (the provider re-reads the standing prefix from
+ * its cache each cycle, so the fresh count is the work and the share is
+ * how well the window holds its prefix), the cost by the declared price
+ * row, and the cycles — every number the fold's, read from the page. A
+ * press on a token contract raises it: a fresh declaration with the same
+ * budget counted from here, the operator's "continue" at the wall.
  */
 const ResourceGauge = ({ machine }: { machine: MachineHandle }) => {
   const resources = machine.resources
@@ -33,7 +35,10 @@ const ResourceGauge = ({ machine }: { machine: MachineHandle }) => {
   const share = budget === undefined || budget <= 0 ? undefined : Math.min(1, spent / budget)
   const nearWall = share !== undefined && share >= 0.85
   const cost = resources.cost === undefined ? undefined : `$${resources.cost.usd < 0.01 ? resources.cost.usd.toFixed(4) : resources.cost.usd.toFixed(2)}`
-  const label = budget === undefined ? `${compact(spent)} tokens` : `${compact(spent)} / ${compact(budget)} tokens`
+  const input = resources.spent.tokens.input
+  const cached = Math.min(resources.spent.tokens.cachedInput, input)
+  const cache = input > 0 ? ` · ${compact(input - cached)} fresh · ${Math.round((cached / input) * 100)}% cache` : ""
+  const label = (budget === undefined ? `${compact(spent)} tokens` : `${compact(spent)} / ${compact(budget)} tokens`) + cache
   const raise = budget === undefined || !resources.declare ? undefined : () => void machine.declareResources({ tokens: budget })
   return (
     <Pressable

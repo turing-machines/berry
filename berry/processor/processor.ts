@@ -961,8 +961,8 @@ export class Processor {
     const source = args["from"]
     const path = args["path"]
     const to = args["to"]
-    if (to !== undefined && (args["offset"] !== undefined || args["limit"] !== undefined)) throw new ProcessorFault("parse_failure", "load to is exclusive with offset and limit")
-    if (path !== undefined && to !== undefined) throw new ProcessorFault("parse_failure", "load path is exclusive with to")
+    if (to !== undefined && (args["offset"] !== undefined || args["limit"] !== undefined)) throw new ProcessorFault("parse_failure", "load takes either to (a forward stretch of the line) or offset/limit (one text page), never both: drop to to page from, or drop offset and limit to read the stretch. A value a result already shows in the window needs no load at all — answer from it.")
+    if (path !== undefined && to !== undefined) throw new ProcessorFault("parse_failure", "load takes either path (labels inside a Tree) or to (a forward stretch), never both: drop one. A result block has no labels; the value it carries already stands in the window.")
     const { offset: explicitOffset, limit } = Processor.#pageBounds(args["offset"], args["limit"])
     const points = this.#readPoints(source, addresses)
     if (to !== undefined && points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")

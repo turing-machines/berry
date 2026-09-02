@@ -313,7 +313,7 @@ const presentationRoad = (node: FileNode, value: Address): Content => {
 class ReadFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_file",
-    description: "Read one workspace file at this call's own observation boundary into graph memory as an immutable media-agnostic typed Payload. Calls in one completion are concurrent: a sibling command that creates or changes the path cannot precede this read; observe its result, then read in the next completion. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit, counted in lines, for the initial text page; load the returned value for later pages — load's offset and limit count characters, and its receipt states the line span it covers.",
+    description: "Read one workspace file at this call's own observation boundary into graph memory as an immutable media-agnostic typed Payload. Calls in one completion are concurrent: a sibling command that creates or changes the path cannot precede this read; observe its result, then read in the next completion. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit, counted in lines, for the initial text page. That page stands in this result as its text: read it here and answer from it. A later page exists only when the receipt's next is not null — then load the returned value at that character offset; load nothing to re-read what this result already shows.",
     parameters: {
       type: "object",
       properties: {
@@ -600,7 +600,7 @@ class WriteFile extends FileTool {
     const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
     const text = fields["text"]
-    if ((text === undefined) === (fields["from"] === undefined)) throw new Error("write_file takes exactly one of text and from")
+    if ((text === undefined) === (fields["from"] === undefined)) throw new Error("write_file takes exactly one of text and from: drop from to write the text you wrote (an empty from names nothing), or drop text and name one visible value in from")
     let root: Address
     if (text !== undefined) {
       if (typeof text !== "string") throw new Error("write_file.text must be a string")

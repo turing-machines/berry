@@ -7,6 +7,8 @@ import { test } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
 import OpenAI from "openai"
 import { ChatModel, RETRY_DELAY_CAP_MS, TORN_STREAM_SIGNS, retryDelay, retryable } from "../adapters/chat-model.ts"
+import { flavorSchema } from "../adapters/openrouter.ts"
+import { INSTRUCTIONS } from "../processor/compile.ts"
 import { carrierOf, foldStream, wireMessages, wireTools } from "../adapters/chat-wire.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -858,4 +860,51 @@ test("the filesystem reader accepts an absolute path under its root and refuses 
   assert.equal(taught.read("/tmp/clone/SKILL.md").kind, "file")
   assert.equal(taught.read(".tmp/clone/SKILL.md").kind, "file")
   assert.throws(() => taught.read("/tmpX/clone/SKILL.md"), /escapes its root/)
+})
+
+test("the router dialect's schema flavor states a type on every node the wire carries and leaves the published schema untouched", async () => {
+  const typed = (schema: Json): boolean => {
+    if (!CanonicalCodec.isRecord(schema)) return true
+    if (schema["type"] === undefined) return false
+    const children = [
+      ...(CanonicalCodec.isRecord(schema["properties"]) ? Object.values(schema["properties"]) : []),
+      ...(Array.isArray(schema["items"]) ? schema["items"] : schema["items"] === undefined ? [] : [schema["items"]]),
+      ...["anyOf", "oneOf", "allOf"].flatMap((key) => (Array.isArray(schema[key]) ? (schema[key] as Json[]) : [])),
+    ]
+    return children.every(typed)
+  }
+  const call = INSTRUCTIONS.find((tool) => tool.name === "call")
+  const store = INSTRUCTIONS.find((tool) => tool.name === "store")
+  const load = INSTRUCTIONS.find((tool) => tool.name === "load")
+  assert.ok(call !== undefined && store !== undefined && load !== undefined)
+  for (const tool of INSTRUCTIONS) assert.equal(typed(flavorSchema(tool.parameters)), true, tool.name)
+  const flavoredCall = flavorSchema(call.parameters) as { properties: { base: { type: unknown; anyOf: unknown[] } } }
+  assert.equal(flavoredCall.properties.base.type, "string")
+  assert.equal(flavoredCall.properties.base.anyOf.length, 2)
+  const flavoredLoad = flavorSchema(load.parameters) as { properties: { from: { type: unknown } } }
+  assert.deepEqual(flavoredLoad.properties.from.type, ["string", "array"])
+  const flavoredStore = flavorSchema(store.parameters) as { properties: { blocks: { items: { properties: { content: { type: unknown; anyOf: { type: unknown; oneOf?: { type: unknown; properties?: { block?: { type: unknown } } }[] }[] } } } } } }
+  const part = flavoredStore.properties.blocks.items.properties.content
+  assert.deepEqual(part.type, ["object", "array"])
+  assert.equal(part.anyOf[0]?.type, "object")
+  assert.deepEqual(part.anyOf[0]?.oneOf?.[2]?.properties?.block?.type, ["string", "integer"])
+  // the published schema is not the wire's: the record keeps the type-less anyOf
+  assert.equal((call.parameters as { properties: { base: { type?: unknown } } }).properties.base.type, undefined)
+  assert.deepEqual(flavorSchema(CanonicalCodec.valueSchema as unknown as Json), CanonicalCodec.valueSchema)
+
+  // the router request carries the flavor; the openai request carries the schema as published
+  const bodies: string[] = []
+  const fetcher = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const request = input instanceof Request ? input : new Request(input, init)
+    bodies.push(await request.clone().text())
+    return responseStream()
+  }
+  const flavored: Context = { ...context, tools: [{ name: "call", description: call.description, parameters: call.parameters }] }
+  for (const protocol of ["openrouter", "openai"] as const) {
+    const model = new ChatModel({ protocol, key: "test", wire: "test", fetch: fetcher as typeof globalThis.fetch, maxAttempts: 1, attemptTimeoutMs: 1_000, idleTimeoutMs: 1_000, retryDelayMs: 1 })
+    await model.respond(flavored)
+  }
+  const sent = bodies.map((body) => JSON.parse(body) as { tools: { function: { parameters: { properties: { base: { type?: unknown } } } } }[] })
+  assert.equal(sent[0]?.tools[0]?.function.parameters.properties.base.type, "string")
+  assert.equal(sent[1]?.tools[0]?.function.parameters.properties.base.type, undefined)
 })

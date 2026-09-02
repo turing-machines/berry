@@ -212,6 +212,10 @@ test("the token monitor's margin holds one output window, and the progress monit
   const other = { status: "completed" as const, items: [{ kind: "text" as const, text: "other" }] }
   assert.equal(ProgressMonitor.repeats([]), 0)
   assert.equal(ProgressMonitor.repeats([same, same, other, same]), 2)
+  // A-B-A-B is a loop of period two: four outputs inside it; A-B-A alone has not come round twice
+  assert.equal(ProgressMonitor.repeats([same, other, same, other, same]), 5)
+  assert.equal(ProgressMonitor.repeats([same, other, same]), 0)
+  assert.equal(ProgressMonitor.repeats([same, other, other, same, other, other]), 6)
   assert.equal(ProgressMonitor.at(2), undefined)
   assert.ok(ProgressMonitor.at(3) !== undefined)
   assert.ok(ProgressMonitor.at(5) !== undefined)

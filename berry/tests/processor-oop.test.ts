@@ -1556,7 +1556,7 @@ test("LOAD Tree selection refuses host-path sugar and ambiguous operations", asy
 
   await processor.step()
   result = memory.get(processor.snapshot())
-  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /load path is exclusive with to/)
+  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /load takes either path .* or to/)
 
   await processor.step()
   result = memory.get(processor.snapshot())
@@ -1796,7 +1796,7 @@ test("LOAD refuses an empty optional selector instead of erasing it", async () =
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
   const status = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(status), /load to is exclusive with offset and limit/)
+  assert.match(JSON.stringify(status), /load takes either to .* or offset\/limit/)
   const request = requestOf(memory, result)
   assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, { from: word, to: "", offset: 0 })
 })

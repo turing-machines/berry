@@ -547,7 +547,7 @@ export class StdinTool implements Tool {
     const text = fields["text"]
     const from = fields["from"]
     if (typeof process !== "string") throw new Error("stdin needs process")
-    if ((typeof text === "string") === (typeof from === "string")) throw new Error("stdin takes exactly one of text and from")
+    if ((typeof text === "string") === (typeof from === "string")) throw new Error("stdin takes exactly one of text and from: drop from to write the text you wrote, or drop text and name one visible value in from")
     const { waitFor, timeoutMs } = awaitedEvent("stdin", fields)
     let bytes: Uint8Array
     if (typeof from === "string") {

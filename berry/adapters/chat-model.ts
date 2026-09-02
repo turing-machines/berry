@@ -6,18 +6,27 @@ import type { Model, Listener, ModelRequest, ModelResponse } from "../model/mode
 import type { Protocol, ReasoningEffort } from "../model/catalog.ts"
 import { Logger } from "../infra/log.ts"
 import { carrierOf, foldStream, wireMessages, wireTools } from "./chat-wire.ts"
+import type { Dialect } from "./dialect.ts"
+import { openai } from "./openai.ts"
+import { openrouter } from "./openrouter.ts"
+
+/** One row per catalog protocol — the table the carrier reads. */
+const dialectOf = (protocol: Protocol): Dialect => (protocol === "openrouter" ? openrouter : openai)
 
 
 /**
- * The chat-dialect model: ONE adapter for every provider speaking the
+ * THE CARRIER: one mechanism for every provider speaking the
  * chat-completions wire, carried by the `openai` library over each
- * provider's own REST command. What varies between providers is DATA, not
- * mechanism — the dialect table below is the whole difference, keyed by
- * the catalog's own protocol word. A vendor SDK once sat on the
- * openrouter row and its zod validation refused wire parts the REST
- * endpoint happily serves (a video_url part died 5 ms from home, never
- * reaching the network) — the machine speaks the wire, not a client
- * library's opinion of it.
+ * provider's own REST command — attempts, the two walls, the withdrawn
+ * stream, the retry patience. What varies between providers is a DIALECT
+ * (dialect.ts): each provider's adapter states its endpoint, its cap word,
+ * its schema flavor, its request words and its refusal spelling, and the
+ * carrier reads that one object by the catalog's protocol word. No
+ * provider quirk lives here. A vendor SDK once sat on the openrouter row
+ * and its zod validation refused wire parts the REST endpoint happily
+ * serves (a video_url part died 5 ms from home, never reaching the
+ * network) — the machine speaks the wire, not a client library's opinion
+ * of it.
  */
 
 /** The overflow's vendor notations: each dialect words its window
@@ -40,44 +49,6 @@ export const spendLimited = (error: unknown): boolean => {
   if (error.status !== 429 && error.status !== 403) return false
   if (error.headers?.get("retry-after") !== null && error.headers?.get("retry-after") !== undefined) return false
   return SPEND_SIGNS.test(String(error.message ?? "")) || SPEND_SIGNS.test(JSON.stringify((error as { error?: unknown }).error ?? ""))
-}
-
-/** The dialect table: everything one protocol writes differently from
- * another — the default endpoint, this endpoint's own output-cap word, and
- * a router's routing word: the key under which a catalog entry's pinned
- * upstream hosts ride (`provider: { order, allow_fallbacks: false }` — the
- * hosts in order and no other; an endpoint that is its own host has no
- * such word). A provider's noise — a think wrapper leaked into content —
- * dies at the stream fold, the one reader of the raw text, for every row.
- * One row per catalog protocol; a second statement of any difference would
- * let the models drift. */
-const DIALECTS: Readonly<{ [protocol in Protocol]: Readonly<{ baseUrl?: string; cap: string; routing?: string; caches?: boolean }> }> = {
-  // this endpoint caps output with max_completion_tokens; a baseUrl models
-  // any OpenAI-compatible server (vLLM, ollama) on the same row
-  openai: { cap: "max_completion_tokens" },
-  openrouter: { baseUrl: "https://openrouter.ai/api/v1", cap: "max_tokens", routing: "provider", caches: true },
-}
-
-/** Prompt caching where the dialect honors the notation: a breakpoint on the
- * system words and one on the window's last message make every byte before
- * them a reusable prefix. The window only grows by appending, so each step
- * re-reads the previous step's prefix from the provider's cache instead of
- * repaying it. Two of the notation's four allowed breakpoints; providers
- * that ignore the field see plain text parts. */
-const withCache = (messages: readonly { [key: string]: Json }[]): readonly { [key: string]: Json }[] => {
-  const mark = (content: Json): Json =>
-    typeof content === "string"
-      ? [{ type: "text", text: content, cache_control: { type: "ephemeral" } }]
-      : Array.isArray(content)
-        ? content.map((part, at) =>
-          at === content.length - 1 && typeof part === "object" && part !== null && !Array.isArray(part) && (part as { type?: Json }).type === "text"
-            ? { ...(part as { [key: string]: Json }), cache_control: { type: "ephemeral" } }
-            : part)
-        : content
-  return messages.map((message, at) => {
-    const boundary = (at === 0 && message["role"] === "system") || at === messages.length - 1
-    return boundary ? { ...message, content: mark(message["content"] as Json) } : message
-  })
 }
 
 export type ChatModelOptions = Readonly<{
@@ -211,6 +182,7 @@ const interruptible = async <T>(operation: Promise<T>, signal: AbortSignal): Pro
 
 export class ChatModel implements Model {
   readonly #options: ChatModelOptions
+  readonly #dialect: Dialect
   readonly #client: OpenAI
   readonly #log: Logger
 
@@ -220,8 +192,9 @@ export class ChatModel implements Model {
     if (!Number.isSafeInteger(options.idleTimeoutMs) || options.idleTimeoutMs <= 0) throw new Error("idleTimeoutMs must be a positive integer")
     if (!Number.isSafeInteger(options.retryDelayMs) || options.retryDelayMs <= 0) throw new Error("retryDelayMs must be a positive integer")
     this.#options = options
+    this.#dialect = dialectOf(options.protocol)
     this.#log = options.log ?? Logger.silent("wire")
-    const baseUrl = options.baseUrl ?? DIALECTS[options.protocol].baseUrl
+    const baseUrl = options.baseUrl ?? this.#dialect.baseUrl
     this.#client = new OpenAI({
       apiKey: options.key,
       timeout: options.attemptTimeoutMs,
@@ -239,20 +212,19 @@ export class ChatModel implements Model {
   async respond(modelRequest: ModelRequest, signal?: AbortSignal, observe = true): Promise<ModelResponse> {
     const options = this.#options
     const listener = observe ? options.listener : undefined
-    const dialect = DIALECTS[options.protocol]
-    const tools = wireTools(modelRequest.tools)
+    const dialect = this.#dialect
+    const tools = wireTools(modelRequest.tools, dialect.schema)
     const rendered = wireMessages(modelRequest, carrierOf(options.inputModalities ?? ["text"]))
-    const wireRequest: { [key: string]: unknown } = {
+    const wireRequest = dialect.prepare({
       model: options.wire,
-      messages: dialect.caches === true ? withCache(rendered) : rendered,
+      messages: rendered,
       stream: true,
       stream_options: { include_usage: true }, // the provider's final word on usage rides the last chunk
       ...(tools.length === 0 ? {} : { tools }),
       ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
       ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
       ...(options.maxOutput === undefined ? {} : { [dialect.cap]: options.maxOutput }),
-      ...(options.upstream === undefined || dialect.routing === undefined ? {} : { [dialect.routing]: { order: [...options.upstream], allow_fallbacks: false } }),
-    }
+    }, options.upstream === undefined ? {} : { upstream: options.upstream })
     for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
       const started = Date.now()
       let accepting = true
@@ -302,7 +274,7 @@ export class ChatModel implements Model {
           throw error
         }
         const timedOut = deadline.signal.aborted
-        const written = `${options.protocol} ${options.wire}: ${String(error).slice(0, 300)}`
+        const written = `${options.protocol} ${options.wire}: ${dialect.diagnostic(error)}`
         if (OVERFLOW_SIGNS.test(written)) {
           this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
           throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
@@ -325,8 +297,11 @@ export class ChatModel implements Model {
           await wait(waitMs, signal)
           continue
         }
-        this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
-        throw new Error(written)
+        this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: written.slice(0, 300) })
+        // the adapter's own selection of the public diagnostic (§10): the
+        // bounded named fields ride the record's fault; the raw cause stays
+        // diagnostic data behind it
+        throw new ProcessorFault("infer_failed", `the model did not complete the cycle: ${written}`, { cause: error })
       } finally {
         accepting = false
         clearTimeout(timer)
