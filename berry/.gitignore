@@ -1,5 +1,5 @@
-# machine-lived state — one directory is one machine: the tape, the
-# blob store and the peer key
+# machine-lived state — one directory is one machine: the record's
+# segments, its head, the workspace and the peer key
 .berry/
 
 # dependencies and build output

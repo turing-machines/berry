@@ -795,6 +795,21 @@ test("a pane view stands from the program's drive attach, stated as a pane event
   await sessions.shutdown()
 })
 
+test("a fault on an unknown process name anchors on the names that stand", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const origin = Address.parse(`sha256:${"d".repeat(63)}8`)
+  const live = sessions.name(origin, 0)
+  await sessions.open(live, { kind: "command", command: "shell" })
+  sessions.commit(live)
+  const tool = new StdinTool(sessions, volatileMemory())
+  const mistyped = `process:${"d".repeat(62)}e8:0`
+  await assert.rejects(tool.invoke({ process: mistyped, text: "x" }), new RegExp(`no live process named ${mistyped}; live processes: ${live}`))
+  await sessions.shutdown()
+})
+
 test("THE UNPUBLISHED ADDRESS is stated where it appears: an owned session's loopback URL without a route names the publication road; a routed one is concealed and says nothing", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()

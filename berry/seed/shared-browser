@@ -26,8 +26,12 @@ import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 
-const COMMANDS = ['navigate', 'back', 'forward', 'reload', 'text', 'eval', 'click', 'type', 'key', 'screenshot']
+const COMMANDS = ['navigate', 'back', 'forward', 'reload', 'text', 'eval', 'click', 'type', 'key', 'scroll', 'screenshot']
 const NAV_WALL_MS = 15_000
+// THE SCROLL WALL: "keep going while the page grows" is bounded in time, so
+// an endless feed answers within one stdin wait instead of never.
+const SCROLL_WALL_MS = 15_000
+const SCROLL_SETTLE_MS = 1_500
 const TEXT_CAP = 200_000
 // THE TEXT PAGE: one read of a page is bounded like read_file's preview and
 // load's page — the head, with the whole's size and the offset the next page
@@ -214,14 +218,70 @@ async function handleCommand(command, quiet) {
     reply({ ok: 'text', ...(await location()), ...page })
     return
   }
+  if (op === 'scroll') {
+    // THE SCROLL: "end" keeps going while the page grows — the one gesture
+    // every infinite feed needs, spelled once here instead of a dozen
+    // scroll-and-count rounds (a live model spent twelve cycles on one
+    // comment thread); "top" or a y in pixels scroll there and settle.
+    const asked = value === 'end' || value === 'top' || typeof value === 'number' ? { to: value } : value
+    const to = asked !== null && typeof asked === 'object' ? asked.to : undefined
+    if (to !== 'end' && to !== 'top' && !Number.isFinite(to)) {
+      reply({ error: 'bad_scroll', message: 'scroll takes "end", "top", a y in pixels, or {"to": <one of those>, "settle": <ms the height must stand still>}' })
+      return
+    }
+    const settle = Number.isFinite(asked.settle) ? Math.min(Math.max(100, asked.settle), SCROLL_WALL_MS) : SCROLL_SETTLE_MS
+    const outcome = await evaluate(`(async () => {
+      const root = document.scrollingElement || document.documentElement
+      const target = ${JSON.stringify(to)}
+      const go = () => { if (target === 'end') window.scrollTo(0, root.scrollHeight); else if (target === 'top') window.scrollTo(0, 0); else window.scrollTo(0, target) }
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      const started = Date.now()
+      let rounds = 0
+      let max = root.scrollHeight
+      go()
+      while (Date.now() - started < ${SCROLL_WALL_MS}) {
+        await wait(${settle})
+        rounds += 1
+        const grown = root.scrollHeight
+        if (target !== 'end' || grown <= max) break
+        max = grown
+        go()
+      }
+      return { y: Math.round(window.scrollY), max: root.scrollHeight, rounds, settled: root.scrollHeight <= max }
+    })()`)
+    if (outcome.exception !== undefined) {
+      reply({ error: 'scroll_failed', message: outcome.exception })
+      return
+    }
+    reply({ ok: 'scroll', ...(outcome.value !== null && typeof outcome.value === 'object' ? outcome.value : {}) })
+    return
+  }
   if (op === 'eval') {
     if (typeof value !== 'string' || value === '') {
       reply({ error: 'bad_expression', message: 'eval takes a JavaScript expression string' })
       return
     }
-    const outcome = await evaluate(value)
+    let outcome = await evaluate(value)
+    // THE PLAYWRIGHT PRIOR: an expression that evaluates to a function is
+    // called and awaited — page.evaluate(fn) is how every driver a model
+    // knows spells "run this in the page" (a live model wrote an async
+    // arrow, twice, and read its uncalled body back as {}). A statement
+    // sequence cannot be wrapped and keeps its own completion value.
+    if (outcome.exception === undefined && outcome.type === 'function') {
+      const called = await evaluate(`(${value})()`)
+      if (called.exception === undefined || !/SyntaxError/.test(called.exception)) outcome = called
+    }
     if (outcome.exception !== undefined) {
       reply({ error: 'eval_exception', message: outcome.exception })
+      return
+    }
+    // a value the wire cannot carry names its type instead of reading as nothing
+    if (outcome.type === 'undefined') {
+      reply({ ok: 'eval', type: 'undefined', value: null })
+      return
+    }
+    if (outcome.type === 'function' || outcome.type === 'symbol') {
+      reply({ ok: 'eval', type: outcome.type, value: String(outcome.value ?? '') })
       return
     }
     let rendered
@@ -231,7 +291,7 @@ async function handleCommand(command, quiet) {
       rendered = undefined
     }
     if (rendered !== undefined && rendered.length > EVAL_CAP) {
-      reply({ ok: 'eval', truncated: true, value: rendered.slice(0, EVAL_CAP) })
+      reply({ ok: 'eval', truncated: true, chars: rendered.length, value: rendered.slice(0, EVAL_CAP) })
       return
     }
     reply({ ok: 'eval', value: outcome.value ?? null })
@@ -311,8 +371,9 @@ async function evaluate(expression) {
     const detail = outcome.exceptionDetails
     return { exception: detail.exception?.description ?? detail.text ?? 'evaluation failed' }
   }
-  if (outcome.result?.type === 'undefined') return { value: undefined }
-  return { value: outcome.result?.value !== undefined ? outcome.result.value : outcome.result?.description }
+  const type = outcome.result?.type
+  if (type === 'undefined') return { value: undefined, type }
+  return { value: outcome.result?.value !== undefined ? outcome.result.value : outcome.result?.description, type }
 }
 
 async function location() {

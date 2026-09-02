@@ -1119,7 +1119,12 @@ export class ComputerSessions {
 
   #required(process: string, announced = true): SessionState {
     const state = this.#sessions.get(process)
-    if (state === undefined || (announced && !state.announced)) throw new Error(`no live process named ${process}`)
+    if (state === undefined || (announced && !state.announced)) {
+      // the fault anchors: the names that do stand (a live model mistyped
+      // one hex digit of a 64-digit name and had to guess what it meant)
+      const live = [...this.#sessions.entries()].filter(([, held]) => held.announced).map(([name]) => name)
+      throw new Error(`no live process named ${process}; live processes: ${live.length === 0 ? "none" : live.join(", ")}`)
+    }
     return state
   }
 

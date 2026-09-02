@@ -36,7 +36,10 @@ once — you never sleep on your own answer.
    `{"click": {"selector": "<css>"}}` or `{"click": {"x": n, "y": n}}`,
    `{"type": "<text for the focused element>"}`, `{"key": "Enter"}`
    (Tab, Escape, Backspace, Delete, arrows, PageUp, PageDown, Home,
-   End), `{"screenshot": true}` or `{"screenshot": "<workspace path>"}`.
+   End), `{"scroll": "end"}` — to the end, and on while the page grows,
+   so an endless feed loads in one call (also `"top"`, a y in pixels, or
+   `{"to": …, "settle": <ms>}`; answers `y`, `max`, `rounds`; give the
+   wait 20 s), `{"screenshot": true}` or `{"screenshot": "<workspace path>"}`.
 
 2. READ before you act and re-read after: `{"text": true}` returns the
    page's readable text — the same projection `web_fetch` folds a page
@@ -55,7 +58,12 @@ once — you never sleep on your own answer.
    `eval` runs one JavaScript expression and returns its JSON value —
    the road for reading state or finding the right selector, not a
    substitute for real clicks (a synthetic `.click()` skips the events
-   a user would fire). Coordinate `{"x", "y"}` clicks are the last
+   a user would fire). A function value is called and awaited, so
+   `async () => { window.scrollTo(0, 9e9); await new Promise(r =>
+   setTimeout(r, 1500)); return document.querySelectorAll('x').length }`
+   waits inside the page and answers its return; `undefined` and a
+   function that cannot be called answer their `type`; a value past 16 KB
+   is truncated with `chars` stating the whole — slice in the expression. Coordinate `{"x", "y"}` clicks are the last
    resort, taken from a screenshot you actually read, never guessed.
 
 4. A failed answer teaches its repair: `unknown_command` lists the
