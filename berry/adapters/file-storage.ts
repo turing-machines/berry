@@ -39,7 +39,7 @@ const SLOT_BYTES = 128
  * without a dictionary). */
 const VOCABULARY = new TextEncoder().encode([
   '{"body":{"kind":"result","call":"sha256:","at":0,"content":[{"kind":"json","value":{"ok":true,"exitCode":0,"signal":null,"stdoutBytes":0,"stderrBytes":0}},{"kind":"text","text":"stdout\\n"}]},"parents":["sha256:"],"provenance":"processor"}',
-  '{"body":{"kind":"output","completion":{"stop":"halt","content":[{"kind":"text","text":""}],"call":{"tool":"bash","args":{"command":"","cwd":"/workspace"}},"calls":[],"reasoning":[{"format":"unknown","index":0,"text":""}]}},"parents":["sha256:"],"provenance":"model"}',
+  '{"body":{"kind":"output","status":"completed","items":[{"kind":"text","text":""},{"kind":"call","tool":"bash","args":{"command":"","cwd":"/workspace"}}],"continuation":[{"format":"unknown","index":0,"text":""}],"usage":{"inputTokens":0,"outputTokens":0,"totalTokens":0}},"parents":["sha256:"],"provenance":"model"}',
   '{"body":{"kind":"input","content":[{"kind":"json","value":{"process":"process:","sequence":0,"event":"stdout","bytes":0}},{"kind":"text","text":""}]},"parents":["sha256:"],"provenance":"process"}',
   '{"body":{"kind":"data","content":[{"kind":"json","value":{"tree":[]}},{"kind":"block","block":"sha256:"}]},"parents":[],"provenance":"world"}',
   '{"body":{"kind":"bytes","mediaType":"text/plain","size":0,"chunks":[{"leaf":"sha256:","size":0}]},"parents":["sha256:"],"provenance":"world"}',

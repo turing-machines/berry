@@ -12,7 +12,7 @@ The implementation contract is [ARCHITECTURE.md](./ARCHITECTURE.md).
 ```text
                          Model
                            ↑
-                           │ Context / Completion
+                           │ Request / Response
                            ↓
 World → Machine → Processor ↔ Memory → ByteStorage
   ↑          │          │
@@ -171,5 +171,5 @@ BERRY_RECALL_URL=http://127.0.0.1:7787 npm run dev:fresh
 Recall returns ranked previews and canonical Block addresses. Exact content
 still comes from `load`; deleting an index directory loses only rebuild time.
 
-`npm run check` is the completion gate: backend and glass typechecks,
+`npm run check` is the verification gate: backend and glass typechecks,
 dependency walls, and all law witnesses.

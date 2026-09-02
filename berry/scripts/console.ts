@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises"
 import { stdin, stdout } from "node:process"
 import { CommandLine } from "../infra/cli.ts"
-import type { WireContent } from "../server/wire.ts"
+import { wireContent, type WireContent } from "../server/wire.ts"
 import { MachineClient } from "./client.ts"
 
 const textOf = (content: WireContent): string =>
@@ -22,7 +22,7 @@ const run = async (args: readonly string[]): Promise<void> => {
       await client.send(input)
       const page = await client.settle()
       const output = page.trace.findLast((block) => block.body.kind === "output")
-      if (output?.body.kind === "output") console.log(textOf(output.body.completion.content))
+      if (output?.body.kind === "output") console.log(textOf(wireContent(output.body.items)))
     }
   } finally {
     lines.close()

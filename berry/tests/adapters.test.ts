@@ -7,14 +7,14 @@ import { test } from "node:test"
 import { setTimeout as wait } from "node:timers/promises"
 import OpenAI from "openai"
 import { ChatModel, RETRY_DELAY_CAP_MS, TORN_STREAM_SIGNS, retryDelay, retryable } from "../adapters/chat-model.ts"
-import { carrierOf, foldStream, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
+import { carrierOf, foldStream, wireMessages, wireTools } from "../adapters/chat-wire.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { WebSearch } from "../adapters/serper.ts"
 import { Address } from "../memory/address.ts"
-import { CanonicalCodec } from "../memory/codec.ts"
+import { CanonicalCodec, type Json } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
 import { ProcessorFault } from "../processor/fault.ts"
@@ -28,9 +28,9 @@ const resultAddress = Address.parse(`sha256:${"4".repeat(64)}`)
 const context: Context = {
   system: { address: systemAddress, text: "system" },
   messages: [
-    { address: userAddress, role: "user", blocks: [{ type: "text", text: "hello" }] },
-    { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", args: { value: 1 } }] },
-    { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "ok" }] },
+    { address: userAddress, role: "user", content: [{ type: "text", text: "hello" }] },
+    { address: outputAddress, role: "assistant", content: [{ type: "tool_call", callId: "#333333333333:0", name: "echo", args: { value: 1 } }] },
+    { address: resultAddress, role: "tool", content: [{ type: "tool_result", callId: "#333333333333:0", content: "ok" }] },
   ],
   tools: [{
     name: "echo",
@@ -47,14 +47,24 @@ const context: Context = {
   page: 16_000,
 }
 
-const completionStream = (): Response => new Response([
+const responseStream = (): Response => new Response([
   'data: {"choices":[{"delta":{"content":"done"}}]}',
   'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}',
   "data: [DONE]",
   "",
 ].join("\n\n"), { status: 200, headers: { "content-type": "text/event-stream" } })
 
-test("chat wire preserves call/result adjacency and reads a completion", () => {
+const foldedResponse = async (content: string, finishReason: string, toolCalls?: Json, usage?: Json) => {
+  async function* chunks() {
+    yield {
+      choices: [{ delta: { content, ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }) }, finish_reason: finishReason }],
+      ...(usage === undefined ? {} : { usage }),
+    }
+  }
+  return (await foldStream(chunks())).response
+}
+
+test("chat wire preserves call/result adjacency and reads a response", async () => {
   const messages = wireMessages(context)
   assert.deepEqual(messages.map((message) => message["role"]), ["system", "user", "assistant", "tool"])
   assert.deepEqual(messages.map((message) => message["content"]), ["[#111111111111] system", "[#222222222222] hello", "[#333333333333]", "[#444444444444] ok"])
@@ -66,9 +76,23 @@ test("chat wire preserves call/result adjacency and reads a completion", () => {
       parameters: { type: "object", properties: { value: CanonicalCodec.valueSchema }, required: ["value"], additionalProperties: false },
     },
   }])
-  assert.deepEqual(readCompletion({
-    choices: [{ message: { content: "done", tool_calls: [{ function: { name: "store", arguments: '{"blocks":[{"content":[{"kind":"text","text":"x"}]}]}' } }] }, finish_reason: "tool_calls" }],
-  }), { stop: "halt", content: [{ kind: "text", text: "done" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
+  assert.deepEqual(await foldedResponse("done", "tool_calls", [{ id: "provider-call-7", function: { name: "store", arguments: '{"blocks":[{"content":[{"kind":"text","text":"x"}]}]}' } }]), { status: "completed", output: [{ type: "text", text: "done" }, { type: "tool_call", name: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } }] })
+})
+
+test("chat wire normalizes terminal status and token usage without leaking finish-reason field names", async () => {
+  assert.deepEqual(await foldedResponse("partial", "length", undefined, {
+      prompt_tokens: 10,
+      completion_tokens: 4,
+      total_tokens: 14,
+      prompt_tokens_details: { cached_tokens: 3 },
+      completion_tokens_details: { reasoning_tokens: 2 },
+  }), {
+    status: "incomplete",
+    reason: "max_output",
+    output: [{ type: "text", text: "partial" }],
+    usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14, cachedInputTokens: 3, reasoningTokens: 2 },
+  })
+  assert.deepEqual(await foldedResponse("cannot answer", "content_filter"), { status: "refused", output: [{ type: "text", text: "cannot answer" }] })
 })
 
 test("an open bundle keeps its wire pairs: tool_calls stand and every unlanded slot is answered {pending:true}, so a word between launch and landing never re-reads the launch as an unexecuted plan; a result landing after the word arrives as delivered information", () => {
@@ -80,16 +104,16 @@ test("an open bundle keeps its wire pairs: tool_calls stand and every unlanded s
       {
         address: outputAddress,
         role: "assistant",
-        blocks: [
+        content: [
           { type: "text", text: "launching" },
-          { type: "tool_use", id: "#333333333333:0", name: "call", args: { system: "#111111111111", base: "head", argument: "alpha" } },
-          { type: "tool_use", id: "#333333333333:1", name: "echo", args: { value: 1 } },
-          { type: "tool_use", id: "#333333333333:2", name: "call", args: { system: "#111111111111", base: "head", argument: "beta" } },
+          { type: "tool_call", callId: "#333333333333:0", name: "call", args: { system: "#111111111111", base: "head", argument: "alpha" } },
+          { type: "tool_call", callId: "#333333333333:1", name: "echo", args: { value: 1 } },
+          { type: "tool_call", callId: "#333333333333:2", name: "call", args: { system: "#111111111111", base: "head", argument: "beta" } },
         ],
       },
-      { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:1", content: "ok" }] },
-      { address: wordAddress, role: "user", blocks: [{ type: "text", text: "then save the report" }] },
-      { address: lateAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "alpha done" }] },
+      { address: resultAddress, role: "tool", content: [{ type: "tool_result", callId: "#333333333333:1", content: "ok" }] },
+      { address: wordAddress, role: "user", content: [{ type: "text", text: "then save the report" }] },
+      { address: lateAddress, role: "tool", content: [{ type: "tool_result", callId: "#333333333333:0", content: "alpha done" }] },
     ],
     addresses: new Map([...context.addresses, ["#555555555555", wordAddress], ["#666666666666", lateAddress]]),
   }
@@ -110,7 +134,7 @@ test("chat wire folds split text and split call arguments once", async () => {
     yield { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'xt","text":"x"}]}]}' } }] }, finish_reason: "tool_calls" }] }
   }
   const folded = await foldStream(chunks())
-  assert.deepEqual(readCompletion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "hello world" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
+  assert.deepEqual(folded.response, { status: "completed", output: [{ type: "text", text: "hello world" }, { type: "tool_call", name: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } }] })
 })
 
 test("chat wire removes a model's placeholder imitation of the address column", async () => {
@@ -119,32 +143,31 @@ test("chat wire removes a model's placeholder imitation of the address column", 
     yield { choices: [{ delta: { content: "…] actual words" }, finish_reason: "stop" }] }
   }
   const folded = await foldStream(chunks())
-  assert.deepEqual(readCompletion(folded.payload), { stop: "halt", content: [{ kind: "text", text: "actual words" }] })
+  assert.deepEqual(folded.response, { status: "completed", output: [{ type: "text", text: "actual words" }] })
 })
 
-test("the trailing call lifts from the words: a degraded wire's call-as-prose on its own line at the tail becomes the call it spells; an inline example, a fenced example, broken JSON, and a tail beside real tool_calls all stay words", () => {
-  const payload = (content: string, tool_calls?: unknown): Parameters<typeof readCompletion>[0] => ({
-    choices: [{ message: { content, ...(tool_calls === undefined ? {} : { tool_calls }) }, finish_reason: "stop" }],
-  } as Parameters<typeof readCompletion>[0])
+test("the trailing call lifts from the words: a degraded wire's call-as-prose on its own line at the tail becomes the call it spells; an inline example, a fenced example, broken JSON, and a tail beside real tool_calls all stay words", async () => {
   const judge = 'All three reported. Next — the judge.\n**Judge: synthesis**\ncall {"argument":"You are the judge. Merge the three reports.","base":"head","system":"computer.md"}'
-  assert.deepEqual(readCompletion(payload(judge)), {
-    stop: "halt",
-    content: [{ kind: "text", text: "All three reported. Next — the judge.\n**Judge: synthesis**" }],
-    call: { tool: "call", args: { argument: "You are the judge. Merge the three reports.", base: "head", system: "computer.md" } },
+  assert.deepEqual(await foldedResponse(judge, "stop"), {
+    status: "completed",
+    output: [
+      { type: "text", text: "All three reported. Next — the judge.\n**Judge: synthesis**" },
+      { type: "tool_call", name: "call", args: { argument: "You are the judge. Merge the three reports.", base: "head", system: "computer.md" } },
+    ],
   })
-  const whole = readCompletion(payload('store {"blocks":[{"content":[{"kind":"text","text":"x"}]}]}'))
-  assert.deepEqual(whole, { stop: "halt", content: [], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } })
+  const whole = await foldedResponse('store {"blocks":[{"content":[{"kind":"text","text":"x"}]}]}', "stop")
+  assert.deepEqual(whole, { status: "completed", output: [{ type: "tool_call", name: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } }] })
   const inline = 'you could save it like this: store {"blocks":[]}'
-  assert.deepEqual(readCompletion(payload(inline)), { stop: "halt", content: [{ kind: "text", text: inline }] })
+  assert.deepEqual(await foldedResponse(inline, "stop"), { status: "completed", output: [{ type: "text", text: inline }] })
   const fenced = 'an example:\n```\nstore {"blocks":[]}\n```'
-  assert.deepEqual(readCompletion(payload(fenced)), { stop: "halt", content: [{ kind: "text", text: fenced }] })
+  assert.deepEqual(await foldedResponse(fenced, "stop"), { status: "completed", output: [{ type: "text", text: fenced }] })
   const broken = 'words\ncall {"argument": unclosed'
-  assert.deepEqual(readCompletion(payload(broken)), { stop: "halt", content: [{ kind: "text", text: broken }] })
-  const beside = readCompletion(payload('words\ncall {"argument":"x"}', [{ function: { name: "echo", arguments: '{"value":1}' } }]))
-  assert.deepEqual(beside, { stop: "halt", content: [{ kind: "text", text: 'words\ncall {"argument":"x"}' }], call: { tool: "echo", args: { value: 1 } } })
+  assert.deepEqual(await foldedResponse(broken, "stop"), { status: "completed", output: [{ type: "text", text: broken }] })
+  const beside = await foldedResponse('words\ncall {"argument":"x"}', "stop", [{ function: { name: "echo", arguments: '{"value":1}' } }])
+  assert.deepEqual(beside, { status: "completed", output: [{ type: "text", text: 'words\ncall {"argument":"x"}' }, { type: "tool_call", name: "echo", args: { value: 1 } }] })
 })
 
-test("chat wire reassembles reasoning_details by slot and carries them on the completion", async () => {
+test("chat wire reassembles reasoning_details by slot and carries them on the response", async () => {
   async function* chunks() {
     yield { choices: [{ delta: { reasoning: "th", reasoning_details: [{ index: 0, type: "reasoning.text", text: "think " }] } }] }
     yield { choices: [{ delta: { reasoning_details: [{ index: 0, text: "hard", signature: "sig1" }] } }] }
@@ -153,11 +176,10 @@ test("chat wire reassembles reasoning_details by slot and carries them on the co
   }
   const folded = await foldStream(chunks())
   assert.deepEqual(folded.unconsumed, {})
-  assert.deepEqual(readCompletion(folded.payload), {
-    stop: "halt",
-    content: [{ kind: "text", text: "done" }],
-    call: { tool: "echo", args: { value: 1 } },
-    reasoning: [{ index: 0, type: "reasoning.text", text: "think hard", signature: "sig1" }],
+  assert.deepEqual(folded.response, {
+    status: "completed",
+    output: [{ type: "text", text: "done" }, { type: "tool_call", name: "echo", args: { value: 1 } }],
+    continuation: [{ index: 0, type: "reasoning.text", text: "think hard", signature: "sig1" }],
   })
 })
 
@@ -166,9 +188,9 @@ test("chat wire replays reasoning on the window's last assistant message alone",
   const thinking: Context = {
     ...context,
     messages: [
-      { address: userAddress, role: "user", blocks: [{ type: "text", text: "hello" }], reasoning: [{ type: "reasoning.text", text: "not an assistant" }] },
-      { address: outputAddress, role: "assistant", blocks: [{ type: "tool_use", id: "#333333333333:0", name: "echo", args: { value: 1 } }], reasoning },
-      { address: resultAddress, role: "tool", blocks: [{ type: "tool_result", tool_use_id: "#333333333333:0", content: "ok" }] },
+      { address: userAddress, role: "user", content: [{ type: "text", text: "hello" }], continuation: [{ type: "reasoning.text", text: "not an assistant" }] },
+      { address: outputAddress, role: "assistant", content: [{ type: "tool_call", callId: "#333333333333:0", name: "echo", args: { value: 1 } }], continuation: reasoning },
+      { address: resultAddress, role: "tool", content: [{ type: "tool_result", callId: "#333333333333:0", content: "ok" }] },
     ],
   }
   const messages = wireMessages(thinking)
@@ -183,7 +205,7 @@ test("ChatModel marks the router dialect's cache breakpoints on system and last 
   const fetcher = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input, init)
     bodies.push(await request.clone().text())
-    return completionStream()
+    return responseStream()
   }
   const model = new ChatModel({
     protocol: "openrouter",
@@ -195,7 +217,7 @@ test("ChatModel marks the router dialect's cache breakpoints on system and last 
     idleTimeoutMs: 1_000,
     retryDelayMs: 1,
   })
-  await model.complete(context)
+  await model.respond(context)
   const sent = JSON.parse(bodies[0] as string) as { messages: { role: string; content: unknown }[] }
   assert.deepEqual(sent.messages[0]?.content, [{ type: "text", text: "[#111111111111] system", cache_control: { type: "ephemeral" } }])
   assert.equal(typeof sent.messages[1]?.content, "string")
@@ -207,17 +229,17 @@ test("the carrier rides each media kind under its stated modality: image as imag
   const memory = volatileMemory()
   const image = Payload.fromBytes(memory, new Uint8Array([1, 2, 3]), "image/png", "world")
   const video = Payload.fromBytes(memory, new Uint8Array([4, 5, 6]), "video/mp4", "world")
-  const seeing = carrierOf(["text", "image", "video"], memory)
-  const imagePart = seeing({ type: "payload", descriptor: image.descriptor, mediaType: "image/png", size: 3 }) as { type: string; image_url: { url: string } }
+  const seeing = carrierOf(["text", "image", "video"])
+  const imagePart = seeing({ type: "payload", descriptor: image.descriptor, mediaType: "image/png", size: 3, bytes: new Uint8Array([1, 2, 3]) }) as { type: string; image_url: { url: string } }
   assert.equal(imagePart.type, "image_url")
   assert.match(imagePart.image_url.url, /^data:image\/png;base64,/)
-  const videoPart = seeing({ type: "payload", descriptor: video.descriptor, mediaType: "video/mp4", size: 3 }) as { type: string; video_url: { url: string } }
+  const videoPart = seeing({ type: "payload", descriptor: video.descriptor, mediaType: "video/mp4", size: 3, bytes: new Uint8Array([4, 5, 6]) }) as { type: string; video_url: { url: string } }
   assert.equal(videoPart.type, "video_url")
   assert.match(videoPart.video_url.url, /^data:video\/mp4;base64,/)
   // a model that does not read the kind carries nothing — its stated line in the words stands
-  const blind = carrierOf(["text", "image"], memory)
-  assert.equal(blind({ type: "payload", descriptor: video.descriptor, mediaType: "video/mp4", size: 3 }), undefined)
-  assert.equal(seeing({ type: "payload", descriptor: video.descriptor, mediaType: "application/pdf", size: 3 }), undefined)
+  const blind = carrierOf(["text", "image"])
+  assert.equal(blind({ type: "payload", descriptor: video.descriptor, mediaType: "video/mp4", size: 3, bytes: new Uint8Array([4, 5, 6]) }), undefined)
+  assert.equal(seeing({ type: "payload", descriptor: video.descriptor, mediaType: "application/pdf", size: 3, bytes: new Uint8Array([4, 5, 6]) }), undefined)
 })
 
 test("the retry delay doubles per attempt from the base and never passes the cap", () => {
@@ -234,7 +256,7 @@ test("ChatModel withdraws a transient wire attempt and accepts one whole retry",
     const request = input instanceof Request ? input : new Request(input, init)
     bodies.push(await request.clone().text())
     if (calls === 1) throw new TypeError("socket reset")
-    return completionStream()
+    return responseStream()
   }
   const model = new ChatModel({
     protocol: "openrouter",
@@ -249,12 +271,12 @@ test("ChatModel withdraws a transient wire attempt and accepts one whole retry",
     listener: (event) => events.push(event.kind),
   })
 
-  assert.deepEqual(await model.complete(context), { stop: "halt", content: [{ kind: "text", text: "done" }] })
+  assert.deepEqual(await model.respond(context), { status: "completed", output: [{ type: "text", text: "done" }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } })
   assert.equal(calls, 2)
   assert.equal(bodies[0], bodies[1])
   assert.deepEqual(JSON.parse(bodies[0] as string).reasoning, { effort: "high" })
   assert.deepEqual(events, ["start", "abort", "start", "delta", "done"])
-  await model.complete(context, undefined, false)
+  await model.respond(context, undefined, false)
   assert.deepEqual(events, ["start", "abort", "start", "delta", "done"])
 })
 
@@ -273,7 +295,7 @@ test("ChatModel never retries a permanent refusal or context overflow", async ()
     idleTimeoutMs: 1_000,
     retryDelayMs: 1,
   })
-  await assert.rejects(refusal.complete(context), /bad request/)
+  await assert.rejects(refusal.respond(context), /bad request/)
   assert.equal(calls, 1)
 
   calls = 0
@@ -290,7 +312,7 @@ test("ChatModel never retries a permanent refusal or context overflow", async ()
     idleTimeoutMs: 1_000,
     retryDelayMs: 1,
   })
-  await assert.rejects(overflow.complete(context), (error: unknown) => error instanceof ProcessorFault && error.code === "context_overflow")
+  await assert.rejects(overflow.respond(context), (error: unknown) => error instanceof ProcessorFault && error.code === "context_overflow")
   assert.equal(calls, 1)
 })
 
@@ -301,13 +323,13 @@ test("ChatModel bounds transient attempts and an interrupt cancels retry patienc
     throw new TypeError("socket reset")
   }) as typeof globalThis.fetch
   const exhausted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, idleTimeoutMs: 1_000, retryDelayMs: 1 })
-  await assert.rejects(exhausted.complete(context), /Connection error/)
+  await assert.rejects(exhausted.respond(context), /Connection error/)
   assert.equal(calls, 3)
 
   calls = 0
   const stop = new AbortController()
   const interrupted = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 3, attemptTimeoutMs: 1_000, idleTimeoutMs: 1_000, retryDelayMs: 10_000 })
-  const pending = interrupted.complete(context, stop.signal)
+  const pending = interrupted.respond(context, stop.signal)
   setTimeout(() => stop.abort(), 10)
   await assert.rejects(pending)
   assert.equal(calls, 1)
@@ -326,11 +348,11 @@ test("ChatModel retries a stream torn mid-body as a transient wire fault", async
         },
       }), { status: 200, headers: { "content-type": "text/event-stream" } })
     }
-    return completionStream()
+    return responseStream()
   }) as typeof globalThis.fetch
   const model = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 2, attemptTimeoutMs: 1_000, idleTimeoutMs: 1_000, retryDelayMs: 1 })
 
-  assert.deepEqual(await model.complete(context), { stop: "halt", content: [{ kind: "text", text: "done" }] })
+  assert.deepEqual(await model.respond(context), { status: "completed", output: [{ type: "text", text: "done" }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } })
   assert.equal(calls, 2)
 })
 
@@ -358,7 +380,7 @@ test("ChatModel ends a stream that goes silent at the silence wall", async () =>
     listener: (event) => events.push(event.kind),
   })
 
-  await assert.rejects(model.complete(context), /model stream went idle/)
+  await assert.rejects(model.respond(context), /model stream went idle/)
   assert.equal(calls, 2)
   assert.deepEqual(events, ["start", "delta", "abort", "start", "delta", "abort"])
 })
@@ -389,7 +411,7 @@ test("ChatModel's silence wall ignores empty keep-alive chunks", async () => {
   const model = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 2, attemptTimeoutMs: 5_000, idleTimeoutMs: 30, retryDelayMs: 1 })
 
   const started = Date.now()
-  await assert.rejects(model.complete(context), /model stream went idle/)
+  await assert.rejects(model.respond(context), /model stream went idle/)
   assert.equal(calls, 2)
   assert.ok(Date.now() - started < 4_000, "a dripping dead stream must die at the silence wall, not the absolute wall")
 })
@@ -416,7 +438,7 @@ test("ChatModel lets an active stream outlive the silence wall until the absolut
   const model = new ChatModel({ protocol: "openrouter", key: "test", wire: "test", fetch: fetcher, maxAttempts: 1, attemptTimeoutMs: 150, idleTimeoutMs: 40, retryDelayMs: 1 })
 
   const started = Date.now()
-  await assert.rejects(model.complete(context), /model attempt timed out/)
+  await assert.rejects(model.respond(context), /model attempt timed out/)
   assert.ok(Date.now() - started >= 100)
   for (const timer of timers) clearInterval(timer)
 })

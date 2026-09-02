@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import type { TracePage, WireBlock } from "../server/wire.ts"
+import type { TracePage, WireBlock, WireBody, WireCall, WireJson, WireOutputItem } from "../server/wire.ts"
 import { RefreshPump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed, foldWork, type FeedItem } from "../clients/app/src/feed.ts"
 import { activityLabel, activityOf, transientOf } from "../clients/app/src/activity.ts"
@@ -20,6 +20,9 @@ import { presentedBindings, resultBindings } from "../clients/app/src/bindings.t
  */
 
 const settle = (): Promise<void> => new Promise((wake) => setTimeout(wake, 0))
+const toolCall = (tool: string, args: WireJson): WireCall => ({ kind: "call", tool, args })
+const outputBody = (...items: readonly WireOutputItem[]): WireBody => ({ kind: "output", status: "completed", items })
+const incomplete = (...items: readonly WireOutputItem[]): WireBody => ({ kind: "output", status: "incomplete", items })
 
 test("the state panel names resolver-relative aliases only when they are distinct capabilities", () => {
   assert.deepEqual(presentedBindings({
@@ -228,10 +231,10 @@ const DECL = `sha256:${"a".repeat(64)}`
 const STORED = `sha256:${"b".repeat(64)}`
 
 test("the receipt keeps the chip spinning and the RETURN closes it: a call's receipt names the frame entry and stays pending; the returned child head derives that frame and lands in chronology", () => {
-  const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "launching" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
-  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: outputBody({ kind: "text", text: "launching" }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" })) }
+  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: outputBody({ kind: "json", value: { fork: { call: "call1", at: 0 } } }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" })) }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
-  const childEnd = { id: "c2", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child done" }] } } }
+  const childEnd = { id: "c2", parents: ["f1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "child done" }) }
   const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
 
   const running = pageOf([top, entry, receipt, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
@@ -254,19 +257,19 @@ test("Glass derives frame contexts from graph edges, never trace serialization o
     id: "call1",
     parents: [DECL],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "launch" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head" } } } },
+    body: outputBody({ kind: "text", text: "launch" }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head" })),
   }
   const entry: WireBlock = {
     id: "f1",
     parents: ["call1", DECL],
     provenance: "processor",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head" } } } },
+    body: outputBody({ kind: "json", value: { fork: { call: "call1", at: 0 } } }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head" })),
   }
   const child: WireBlock = {
     id: "child",
     parents: ["f1"],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "private child work" }] } },
+    body: outputBody({ kind: "text", text: "private child work" }),
   }
   const receipt: WireBlock = {
     id: "receipt",
@@ -291,14 +294,10 @@ test("model content cannot forge a frame boundary in Glass", () => {
     id: "imitation",
     parents: [],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: {
-        stop: "halt",
-        content: [{ kind: "json", value: { fork: { call: "fiction", at: 0 } } }],
-        call: { tool: "call", args: { system: "fiction", base: "head" } },
-      },
-    },
+    body: outputBody(
+      { kind: "json", value: { fork: { call: "fiction", at: 0 } } },
+      toolCall("call", { system: "fiction", base: "head" }),
+    ),
   }
   const feed = buildFeed(pageOf([imitation]))
   assert.equal(feed[0]?.context, "base")
@@ -307,19 +306,19 @@ test("model content cannot forge a frame boundary in Glass", () => {
 
 test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and its argument is the child's system-framed entry value — the child's records descend from the frame and the resume lands on the card; the collapsed document of the top folds the child's stretch behind the card (its count, its state off the stack, the spinner while the child is current and the machine busy); the child's own thread is another projection of the same chat surface; an input appended inside the child's run belongs to the child", () => {
   // the call's operand is the address AS WRITTEN — the short #hex; the record's typed edge holds the full name (the live ## bug: spelling the short operand again)
-  const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "running the routine" }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: outputBody({ kind: "text", text: "running the routine" }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" })) }
   // THE FAITHFUL SHAPE: the processor mints a frame entry for every closed
   // call — arity one included — and the child's primary line descends from
   // the ENTRY (a fixture rooted elsewhere once hid the live "0 records"
   // divergence behind a green witness)
-  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "json" as const, value: { fork: { call: "call1", at: 0 } } }], call: { tool: "call", args: { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" } } } } }
+  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: outputBody({ kind: "json", value: { fork: { call: "call1", at: 0 } } }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" })) }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
-  const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "child at work" }], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "x" }] }] } } } } }
+  const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "child at work" }, toolCall("store", { blocks: [{ content: [{ kind: "text", text: "x" }] }] })) }
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }] } }
   const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }] } }
-  const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "done" }] } } }
+  const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "done" }) }
   const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
-  const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: { kind: "output" as const, completion: { stop: "halt" as const, content: [{ kind: "text" as const, text: "the routine returned" }] } } }
+  const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: outputBody({ kind: "text", text: "the routine returned" }) }
   // while the child runs: the stack says the child is current, the page is busy
   const running = pageOf([top, entry, receipt, childOut, childResult, aside, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const feed = buildFeed(running)
@@ -370,20 +369,14 @@ test("a collapsed caller resolves the child head's recorded file link at the chr
     id: "shot-call",
     parents: [DECL],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [], call: { tool: "call", args: { system: DECL, base: "head", argument: "write the report" } } },
-    },
+    body: outputBody(toolCall("call", { system: DECL, base: "head", argument: "write the report" })),
   }
   // the faithful shape: the processor's frame entry is the child's frame
   const shotFrame: WireBlock = {
     id: "shot-frame",
     parents: ["shot-call", DECL],
     provenance: "processor",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "shot-call", at: 0 } } }], call: { tool: "call", args: { system: DECL, base: "head", argument: "write the report" } } },
-    },
+    body: outputBody({ kind: "json", value: { fork: { call: "shot-call", at: 0 } } }, toolCall("call", { system: DECL, base: "head", argument: "write the report" })),
   }
   const written: WireBlock = {
     id: "report-written",
@@ -399,10 +392,7 @@ test("a collapsed caller resolves the child head's recorded file link at the chr
     id: "shot-final",
     parents: ["report-written", report],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: "Готово: [ai-agents-market-2026-final.md](ai-agents-market-2026-final.md)" }] },
-    },
+    body: outputBody({ kind: "text", text: "Готово: [ai-agents-market-2026-final.md](ai-agents-market-2026-final.md)" }),
   }
   const receipt: WireBlock = {
     id: "shot-receipt",
@@ -455,10 +445,7 @@ test("a visible payload address remains an address until markdown explicitly pla
     id: "program-answer",
     parents: [program],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: `The gateway is at the visible Block address #${"a".repeat(12)}.` }] },
-    },
+    body: outputBody({ kind: "text", text: `The gateway is at the visible Block address #${"a".repeat(12)}.` }),
   }
 
   const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, [descriptor]))
@@ -479,10 +466,7 @@ test("a placement replaces exactly its own characters: the blank lines around a 
     id: "answer",
     parents: [shot],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: `built the chart.\n\n![Trump sentiment](#${"e".repeat(12)})\n\n## What came out\n` }] },
-    },
+    body: outputBody({ kind: "text", text: `built the chart.\n\n![Trump sentiment](#${"e".repeat(12)})\n\n## What came out\n` }),
   }
   const descriptor: WireBlock = { id: shot, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] } }
   const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, [descriptor]))
@@ -505,13 +489,7 @@ test("a picture stands in place and never repeats below; the gallery mirrors the
     id: "answer",
     parents: [data, plot, chart],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: {
-        stop: "halt",
-        content: [{ kind: "text", text: `built the chart.\n\n![Trump sentiment](#${"e".repeat(12)})\n\nFiles beside: [\`data.json\`](#${"a".repeat(12)}), [**plot.py**](#${"b".repeat(12)}), [\`chart.png\`](#${"e".repeat(12)}).` }],
-      },
-    },
+    body: outputBody({ kind: "text", text: `built the chart.\n\n![Trump sentiment](#${"e".repeat(12)})\n\nFiles beside: [\`data.json\`](#${"a".repeat(12)}), [**plot.py**](#${"b".repeat(12)}), [\`chart.png\`](#${"e".repeat(12)}).` }),
   }
   const descriptors: WireBlock[] = [
     { id: data, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "application/json", size: 3, chunks: [] } },
@@ -537,10 +515,7 @@ test("a payload-qualified markdown reference consumes its whole wrapper", () => 
     id: "answer",
     parents: [shot],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: `Before ![YouTube](payload #${"e".repeat(12)}) after` }] },
-    },
+    body: outputBody({ kind: "text", text: `Before ![YouTube](payload #${"e".repeat(12)}) after` }),
   }
   const descriptor: WireBlock = {
     id: shot,
@@ -566,10 +541,7 @@ test("explicit media follows one result receipt to its unique carried payload", 
     id: "shot-call",
     parents: [],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [], call: { tool: "run", args: {} } },
-    },
+    body: outputBody(toolCall("run", {})),
   }
   const result: WireBlock = {
     id: receipt,
@@ -588,10 +560,7 @@ test("explicit media follows one result receipt to its unique carried payload", 
     id: "answer",
     parents: [receipt],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: `Before ![YouTube](payload://#${"b".repeat(12)}) after` }] },
-    },
+    body: outputBody({ kind: "text", text: `Before ![YouTube](payload://#${"b".repeat(12)}) after` }),
   }
   const descriptor: WireBlock = {
     id: shot,
@@ -648,10 +617,7 @@ test("declared result attachments render immediately, coalesce across call cards
     id,
     parents: [],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path } } },
-    },
+    body: outputBody(toolCall("read_file", { path })),
   })
   const result = (id: string, callId: string, path: string, block: string): WireBlock => ({
     id,
@@ -689,7 +655,7 @@ test("a standard Markdown file link resolves through its recorded result binding
     id: "read-call",
     parents: [],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "read_file", args: { path: "youtube.png" } } } },
+    body: outputBody(toolCall("read_file", { path: "youtube.png" })),
   }
   const result: WireBlock = {
     id: "read-result",
@@ -705,7 +671,7 @@ test("a standard Markdown file link resolves through its recorded result binding
     id: "read-answer",
     parents: ["read-result", report],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "Report: [AI agents](report.md)" }] } },
+    body: outputBody({ kind: "text", text: "Report: [AI agents](report.md)" }),
   }
   const descriptor: WireBlock = { id: report, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "text/markdown", size: 72_000, chunks: [] } }
   const page = pageOf([call, result, answer], [], [{ state: "current" }], false, [descriptor])
@@ -727,7 +693,7 @@ test("Markdown image syntax cannot disguise a non-image payload as inline media"
     id: "report-answer",
     parents: [report],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "![Report](report.md)" }] } },
+    body: outputBody({ kind: "text", text: "![Report](report.md)" }),
   }
   const descriptor: WireBlock = { id: report, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "text/markdown", size: 10, chunks: [] } }
   const page = pageOf([output], [], [{ state: "current" }], false, [descriptor])
@@ -744,10 +710,7 @@ test("a recorded filename renders only through its exact typed payload edge", ()
     id: "named-answer",
     parents: [shot],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: "Before ![YouTube](youtube.png) after" }] },
-    },
+    body: outputBody({ kind: "text", text: "Before ![YouTube](youtube.png) after" }),
   }
   const descriptor: WireBlock = {
     id: shot,
@@ -780,36 +743,25 @@ test("fork slots keep distinct arguments and fold each recorded branch behind on
     id: "fork-request",
     parents: [system],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: {
-        stop: "halt",
-        content: [],
-        calls: [
-          { tool: "call", args: { system, base: "head", argument: "first brief" } },
-          { tool: "call", args: { system, base: "head", argument: "second brief" } },
-        ],
-      },
-    },
+    body: outputBody(
+      toolCall("call", { system, base: "head", argument: "first brief" }),
+      toolCall("call", { system, base: "head", argument: "second brief" }),
+    ),
   }
   const frame = (id: string, at: number, argument: string): WireBlock => ({
     id,
     parents: ["fork-request", system],
     provenance: "processor",
-    body: {
-      kind: "output",
-      completion: {
-        stop: "halt",
-        content: [{ kind: "json", value: { fork: { call: "fork-request", at } } }],
-        call: { tool: "call", args: { system, base: "head", argument } },
-      },
-    },
+    body: outputBody(
+      { kind: "json", value: { fork: { call: "fork-request", at } } },
+      toolCall("call", { system, base: "head", argument }),
+    ),
   })
   const child = (id: string, frameId: string, text: string): WireBlock => ({
     id,
     parents: [frameId],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] } },
+    body: outputBody({ kind: "text", text }),
   })
   const result = (id: string, at: number, value: string): WireBlock => ({
     id,
@@ -873,7 +825,7 @@ test("the glass renders committed words verbatim and never extracts an address e
         id: "out1",
         parents: [],
         provenance: "model",
-        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "[01aae2c46667]I have everything I need" }] } },
+        body: outputBody({ kind: "text", text: "[01aae2c46667]I have everything I need" }),
       },
     ]),
   )
@@ -889,7 +841,7 @@ test("bracketed text without a typed target remains text", () => {
         id: "out1",
         parents: [],
         provenance: "model",
-        body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "evidence [01aae2c46667] is unavailable" }] } },
+        body: outputBody({ kind: "text", text: "evidence [01aae2c46667] is unavailable" }),
       },
     ]),
   )
@@ -916,7 +868,7 @@ test("the memory view verifies one addressed entry, resolves only visible unique
     id: root,
     parents: [parent, sibling],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "block", block: sibling }] } },
+    body: outputBody({ kind: "block", block: sibling }),
   }
   const selection = new MemorySelection(root, { kind: "block", block: last, size: 123 })
   const visible = [root, parent, sibling]
@@ -939,13 +891,7 @@ test("a typed block reference matching an inline address is not rendered twice",
         id: "out1",
         parents: [target],
         provenance: "model",
-        body: {
-          kind: "output",
-          completion: {
-            stop: "halt",
-            content: [{ kind: "text", text: "evidence [AB12CD34EF56]" }, { kind: "block", block: target }],
-          },
-        },
+        body: outputBody({ kind: "text", text: "evidence [AB12CD34EF56]" }, { kind: "block", block: target }),
       },
     ]),
   )
@@ -965,10 +911,7 @@ test("an ambiguous bracketed prefix remains text — and an output's edges draw 
         id: "out1",
         parents: [one, two],
         provenance: "model",
-        body: {
-          kind: "output",
-          completion: { stop: "halt", content: [{ kind: "text", text: "evidence [ab12cd34]" }, { kind: "block", block: one }, { kind: "block", block: two }] },
-        },
+        body: outputBody({ kind: "text", text: "evidence [ab12cd34]" }, { kind: "block", block: one }, { kind: "block", block: two }),
       },
     ]),
   )
@@ -976,10 +919,10 @@ test("an ambiguous bracketed prefix remains text — and an output's edges draw 
   assert.deepEqual(items[0].segments, [{ kind: "text", text: "evidence [ab12cd34]" }])
 })
 
-test("a result with no card to land on is a card of its own — the trap-record's error as the title, its words as the body, tone bad; a trap output that kept its call gets the call's card and the trap-record lands on it", () => {
+test("a result with no card to land on is a card of its own; a refused call lands its fault on the call card", () => {
   const nothingAsked = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "on to q4" }] } } },
+      { id: "out1", parents: [], provenance: "model", body: incomplete({ kind: "text", text: "on to q4" }) },
       { id: "res1", parents: ["out1"], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "json", value: { error: "parse_failure" } }, { kind: "text", text: "parse_failure: an empty turn" }] } },
     ]),
   )
@@ -988,7 +931,7 @@ test("a result with no card to land on is a card of its own — the trap-record'
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "trap", content: [{ kind: "text", text: "loading q4" }], call: { tool: "load", args: { from: ["#5ebd40dc7de5"] } } } } },
+      { id: "out2", parents: [], provenance: "model", body: outputBody({ kind: "text", text: "loading q4" }, toolCall("load", { from: ["#5ebd40dc7de5"] })) },
       { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { ok: false, error: { code: "address_not_found", message: "not visible" } } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }] } },
     ]),
   )
@@ -1002,7 +945,7 @@ test("an observed status is words on the card's label, never a red failure", () 
   // label carries the exit, and the card wears the ordinary tone
   const ran = buildFeed(
     pageOf([
-      { id: "out3", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "bash", args: { command: "grep -c marker page.html" } } } } },
+      { id: "out3", parents: [], provenance: "model", body: outputBody(toolCall("bash", { command: "grep -c marker page.html" })) },
       { id: "res3", parents: ["out3"], provenance: "processor", body: { kind: "result", call: "out3", content: [{ kind: "json", value: { ok: true, exitCode: 1, signal: null, stdoutBytes: 2, stderrBytes: 0 } }, { kind: "text", text: "stdout\n0" }] } },
     ]),
   )
@@ -1010,7 +953,7 @@ test("an observed status is words on the card's label, never a red failure", () 
   assert.ok(bash?.kind === "card" && bash.title === "bash · exit 1" && bash.tone === "ok")
   const plain = buildFeed(
     pageOf([
-      { id: "out4", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "bash", args: { command: "true" } } } } },
+      { id: "out4", parents: [], provenance: "model", body: outputBody(toolCall("bash", { command: "true" })) },
       { id: "res4", parents: ["out4"], provenance: "processor", body: { kind: "result", call: "out4", content: [{ kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 0, stderrBytes: 0 } }] } },
     ]),
   )
@@ -1023,17 +966,10 @@ test("an unanswered historical bundle slot is a missing terminal, never perpetua
     id: "request",
     parents: [],
     provenance: "model",
-    body: {
-      kind: "output",
-      completion: {
-        stop: "halt",
-        content: [],
-        calls: [
-          { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "one" }] }] } },
-          { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "two" }] }] } },
-        ],
-      },
-    },
+    body: outputBody(
+      toolCall("store", { blocks: [{ content: [{ kind: "text", text: "one" }] }] }),
+      toolCall("store", { blocks: [{ content: [{ kind: "text", text: "two" }] }] }),
+    ),
   }
   const first: WireBlock = {
     id: "first",
@@ -1045,7 +981,7 @@ test("an unanswered historical bundle slot is a missing terminal, never perpetua
     id: "later",
     parents: ["first"],
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "continued" }] } },
+    body: outputBody({ kind: "text", text: "continued" }),
   }
 
   const cards = buildFeed(pageOf([request, first, later])).filter((item) => item.kind === "card")
@@ -1060,7 +996,7 @@ test("a pair's block part writes its address on the card — the name the machin
   const stored = `sha256:${"b".repeat(64)}`
   const items = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: { kind: "output", completion: { stop: "halt", content: [], call: { tool: "store", args: { blocks: [{ content: [{ kind: "text", text: "a note" }] }] } } } } },
+      { id: "out1", parents: [], provenance: "model", body: outputBody(toolCall("store", { blocks: [{ content: [{ kind: "text", text: "a note" }] }] })) },
       { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }] } },
     ]),
   )
@@ -1093,12 +1029,12 @@ test("a running bundle's activity line never repeats what the chips spin: call s
       id: "req",
       parents: [],
       provenance: "model",
-      body: { kind: "output", completion: { stop: "halt", content: [], calls: calls.map((tool) => ({ tool, args: {} })) } },
+      body: outputBody(...calls.map((tool) => toolCall(tool, {}))),
     }], [], [{ state: "current" }], true),
     tip: "req",
   })
   const pure = activityOf(request(["call", "call", "call"]), undefined)
-  assert.deepEqual(pure, { kind: "trap", tools: [] })
+  assert.deepEqual(pure, { kind: "work", tools: [] })
   assert.equal(activityLabel(pure, "m"), undefined) // the three spinning chips carry the whole story
   const mixed = activityOf(request(["call", "web_fetch", "web_fetch"]), undefined)
   assert.equal(activityLabel(mixed, "m"), "running web_fetch, web_fetch")

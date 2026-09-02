@@ -12,12 +12,11 @@ import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { seedBundle } from "../composition/seed.ts"
 import { Machine } from "../machine.ts"
 import type { Address } from "../memory/address.ts"
-import type { Completion } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 import { LogConfig, Logger, type LogSink } from "../infra/log.ts"
-import type { Model } from "../model/model.ts"
+import type { Model, ModelResponse } from "../model/model.ts"
 import type { Context } from "../processor/compile.ts"
 import { BerryServer } from "../server/server.ts"
 import { BUNDLE_TYPE, type LineagePage, type Notification, type SightPage, type TracePage, type WireMemoryEntry } from "../server/wire.ts"
@@ -32,25 +31,25 @@ const MACHINE_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 
 class GatedModel implements Model {
   readonly entered: Promise<void>
   #enter: (() => void) | undefined
-  #release: ((completion: Completion) => void) | undefined
+  #release: ((response: ModelResponse) => void) | undefined
 
   constructor() {
     this.entered = new Promise((resolve) => { this.#enter = resolve })
   }
 
-  complete(_context: Context): Promise<Completion> {
+  respond(_context: Context): Promise<ModelResponse> {
     this.#enter?.()
     return new Promise((resolve) => { this.#release = resolve })
   }
 
   release(text: string): void {
-    this.#release?.({ stop: "halt", content: [{ kind: "text", text }] })
+    this.#release?.(ScriptedModel.say(text))
   }
 }
 
 class LiveForkModel implements Model {
   readonly entered: Promise<void>
-  readonly #releases = new Map<string, (completion: Completion) => void>()
+  readonly #releases = new Map<string, (response: ModelResponse) => void>()
   #enter: (() => void) | undefined
   #rootPasses = 0
 
@@ -58,7 +57,7 @@ class LiveForkModel implements Model {
     this.entered = new Promise((resolve) => { this.#enter = resolve })
   }
 
-  complete(context: Context): Promise<Completion> {
+  respond(context: Context): Promise<ModelResponse> {
     if (!context.system.text.includes("child system")) {
       this.#rootPasses += 1
       return Promise.resolve(this.#rootPasses === 1
@@ -298,7 +297,7 @@ test("Server renders the committed input and output from the same lineage", asyn
   }
   assert.equal(settled.busy, false)
   const output = [...settled.trace].reverse().find((block) => block.body.kind === "output")
-  assert.deepEqual(output?.body.kind === "output" ? output.body.completion.content : undefined, [{ kind: "text", text: "same output" }])
+  assert.deepEqual(output?.body.kind === "output" ? output.body.items : undefined, [{ kind: "text", text: "same output" }])
 
   const ranged = await fetch(`${base}/blob?descriptor=${encodeURIComponent(upload.descriptor)}`, { headers: { range: "bytes=1-2" } })
   assert.equal(ranged.status, 206)
@@ -362,7 +361,7 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   assert.equal(initial.busy, true)
   assert.equal(initial.frames[0]?.state, "current") // the top never suspends under the uniform form
   assert.equal(initial.frames.filter((frame) => frame.frame !== undefined && frame.state === "current").length, 2)
-  const frameEntries = initial.trace.filter((block) => block.provenance === "processor" && block.body.kind === "output" && JSON.stringify(block.body.completion.content).includes('"fork"'))
+  const frameEntries = initial.trace.filter((block) => block.provenance === "processor" && block.body.kind === "output" && JSON.stringify(block.body.items).includes('"fork"'))
   assert.equal(frameEntries.length, 2)
 
   const socket = new WebSocket(`ws://127.0.0.1:${address.port}/events`)

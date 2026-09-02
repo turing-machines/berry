@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import { CanonicalCodec } from "../memory/codec.ts"
 
 
 /**
@@ -66,17 +65,19 @@ const wordsOr = (path: string, value: unknown, expected: string): readonly strin
   return value as string[]
 }
 const modalitiesOr = (path: string, value: unknown): readonly string[] | undefined => wordsOr(path, value, "a non-empty list of modality words (text, image, …)")
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
 
 const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
   const root: unknown = parse(text)
-  if (!CanonicalCodec.isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
+  if (!isRecord(root)) refuse("", "the catalog is a mapping with providers: and models:")
   const doc = root as { [key: string]: unknown }
 
   const providers = new Map<string, Provider>()
   const rawProviders = doc["providers"]
-  if (!CanonicalCodec.isRecord(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
+  if (!isRecord(rawProviders)) refuse("providers", "a mapping of provider name to endpoint description")
   for (const [name, raw] of Object.entries(rawProviders as { [key: string]: unknown })) {
-    if (!CanonicalCodec.isRecord(raw)) refuse(`providers.${name}`, "a mapping")
+    if (!isRecord(raw)) refuse(`providers.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const protocol = held["protocol"]
     if (protocol !== "openai" && protocol !== "openrouter") {
@@ -99,9 +100,9 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
 
   const models = new Map<string, ModelEntry>()
   const rawModels = doc["models"]
-  if (!CanonicalCodec.isRecord(rawModels)) refuse("models", "a mapping of catalog name to model entry")
+  if (!isRecord(rawModels)) refuse("models", "a mapping of catalog name to model entry")
   for (const [name, raw] of Object.entries(rawModels as { [key: string]: unknown })) {
-    if (!CanonicalCodec.isRecord(raw)) refuse(`models.${name}`, "a mapping")
+    if (!isRecord(raw)) refuse(`models.${name}`, "a mapping")
     const held = raw as { [key: string]: unknown }
     const providerName = held["provider"]
     if (typeof providerName !== "string") refuse(`models.${name}.provider`, "the name of a listed provider")

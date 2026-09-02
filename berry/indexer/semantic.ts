@@ -1,6 +1,6 @@
 import { createServer } from "node:http"
 import type { Server } from "node:http"
-import type { WireBlock, WireContent, WireMemoryEntry } from "../server/wire.ts"
+import { wireContent, type WireBlock, type WireContent, type WireMemoryEntry } from "../server/wire.ts"
 import type { Embedder } from "./embed.ts"
 import { EmbedderFault } from "./embed.ts"
 import { TrigramEmbedder } from "./embed.ts"
@@ -41,7 +41,7 @@ const blockText = async (block: WireBlock, feed: GraphFeed, signal: AbortSignal)
       text = contentText(body.content)
       break
     case "output":
-      text = contentText(body.completion.content)
+      text = contentText(wireContent(body.items))
       break
     case "result":
       text = contentText(body.content)

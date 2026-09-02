@@ -29,7 +29,6 @@ const run = async (args: readonly string[], values: Readonly<Record<string, stri
   const model = new ModelAssembler({
     catalog,
     environment: environment.snapshot(),
-    memory,
     maxAttempts: environment.integer("BERRY_MODEL_ATTEMPTS", 3),
     attemptTimeoutMs: environment.integer("BERRY_MODEL_TIMEOUT_MS", 600_000),
     idleTimeoutMs: environment.integer("BERRY_MODEL_IDLE_MS", 60_000),

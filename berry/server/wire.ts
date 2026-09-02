@@ -24,13 +24,15 @@ export const WIRE_QUOTE_CHARS = 65_536
 
 export type WireContent = readonly WirePart[]
 
-export type WireCompletion = Readonly<{
-  stop: "halt" | "trap" | "watchdog" | "policy"
-  content: WireContent
-  call?: Readonly<{ tool: string; args: WireJson }>
-  /** The BUNDLE: several requests issued in one turn; arity one keeps
-   * the `call` notation. */
-  calls?: readonly Readonly<{ tool: string; args: WireJson }>[]
+export type WireCall = Readonly<{ kind: "call"; tool: string; args: WireJson }>
+export type WireOutputItem = WirePart | WireCall
+export type WireOutputStatus = "completed" | "incomplete" | "refused" | "watchdog"
+export type WireUsage = Readonly<{
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  cachedInputTokens?: number
+  reasoningTokens?: number
 }>
 
 /** Events carry only their own facts. Register state is a graph derivation
@@ -38,7 +40,14 @@ export type WireCompletion = Readonly<{
 export type WireBody =
   | Readonly<{ kind: "input"; content: WireContent }>
   | Readonly<{ kind: "data"; content: WireContent }>
-  | Readonly<{ kind: "output"; completion: WireCompletion }>
+  | Readonly<{
+      kind: "output"
+      status: WireOutputStatus
+      items: readonly WireOutputItem[]
+      reason?: "max_output" | "other"
+      continuation?: WireJson
+      usage?: WireUsage
+    }>
   /** A paired tool result names `call` and optional bundle slot `at`.
    * A frame return omits both: its one carried child head derives the frame. */
   | Readonly<{ kind: "result"; content: WireContent; call?: string; at?: number }>
@@ -69,8 +78,8 @@ export type LineageRow = Readonly<{
   kind: "input" | "output" | "result" | "data" | "bytes"
   provenance: WireBlock["provenance"]
   summary: string
-  /** an output's stop word — halt, or the trap/watchdog the spine flags */
-  stop?: string
+  /** an output's status; non-completed values are terminal */
+  status?: WireOutputStatus
   /** the first called tool of an output, when one is called */
   tool?: string
   declaration?: boolean
@@ -283,8 +292,10 @@ export type Notification =
   | Readonly<{ kind: "activity" }>
   | Readonly<{ kind: "heartbeat" }>
 
-export const wireCalls = (completion: WireCompletion): readonly Readonly<{ tool: string; args: WireJson }>[] =>
-  completion.calls ?? (completion.call === undefined ? [] : [completion.call])
+export const wireCalls = (items: readonly WireOutputItem[]): readonly WireCall[] =>
+  items.filter((item): item is WireCall => item.kind === "call")
+export const wireContent = (items: readonly WireOutputItem[]): WireContent =>
+  items.filter((item): item is WirePart => item.kind !== "call")
 
 export const HEARTBEAT_MS = 25000
 /** Silence past this = a torn wire: tear down and reconnect. */

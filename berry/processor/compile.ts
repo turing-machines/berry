@@ -1,11 +1,10 @@
 import { ProcessorFault } from "./fault.ts"
 import { eachString, Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
-import { callsOf } from "./completion.ts"
 import { frameOf } from "./fork.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
-import { blocksOf, childHeadOf } from "../memory/block.ts"
+import { blocksOf, callsOf, childHeadOf } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
@@ -15,39 +14,11 @@ import { Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "./port.ts"
+import type { ModelContent, ModelMessage, ModelRequest } from "../model/model.ts"
 
 export type Registers = Readonly<{ head: Address; base: Address; tag: Address; frame?: Address }>
 
-export type MessageBlock =
-  | Readonly<{ type: "text"; text: string }>
-  | Readonly<{ type: "tool_use"; id: string; name: string; args: Json }>
-  | Readonly<{ type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }>
-  | Readonly<{ type: "payload"; descriptor: Address; mediaType: string; size: number }>
-
-export type Message = Readonly<{
-  address: Address
-  role: "user" | "assistant" | "tool"
-  blocks: readonly MessageBlock[]
-  /** An assistant message's verbatim provider reasoning record, when its
-   * completion carried one; the dialect replays it, never renders it. */
-  reasoning?: Json
-}>
-
-export type SystemMessage = Readonly<{
-  address: Address
-  text: string
-}>
-
-export type Context = Readonly<{
-  system: SystemMessage
-  /** The argument as its own words: the system states it (the map's section)
-   * and the dialect opens the conversation with it — the one statement a
-   * chat model was trained to receive as a user turn. Absent when the
-   * record was born without one. */
-  argument?: SystemMessage
-  messages: readonly Message[]
-  tools: readonly ToolDefinition[]
-  addresses: ReadonlyMap<string, Address>
+export type Context = ModelRequest & Readonly<{
   size: number
   /** THE PAGE: the finite read window — the compiler's zipper, the one
    * bound a `load` page and a zipped Block share; it rides the context so
@@ -297,7 +268,7 @@ export class ContextCompiler {
     ].join(" · ")
     const namespaceTable = this.#namespaceText(namespace.entries, addresses)
     let argumentSection = ""
-    let argumentMessage: SystemMessage | undefined
+    let argumentMessage: ModelRequest["system"] | undefined
     if (argument !== undefined && argumentBlock !== undefined) {
       const argumentContent = Array.isArray(argument.value) ? argument.value as Content : []
       const argumentPieces = Array.isArray(argument.value)
@@ -317,21 +288,27 @@ export class ContextCompiler {
       ? ""
       : `\n\ncapabilities ${addresses.addressOf(capabilities)}\n${this.#contentText(capabilityBlock.content, capabilityBlock, addresses)}`
     const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}${capabilitySection}${argumentSection}` }
-    const messages: Message[] = []
+    const messages: ModelMessage[] = []
     for (const block of visible) messages.push(this.#message(block, addresses))
     // The cut statement rides the FIRST surviving message, not the system
     // region: the prefix before it already changed when the window slid,
     // so the statement costs no extra cache epoch. Labels of departed
     // records leave the window with them — only addresses reach back.
     const first = messages[0]
-    const lead = first?.blocks[0]
+    const lead = first?.content[0]
     if (cut > 0 && first !== undefined && lead?.type === "text") {
-      messages[0] = { ...first, blocks: [{ ...lead, text: `[window cut · ${cut} earlier record${cut === 1 ? "" : "s"} left the view · a departed value must be re-read by address or re-admitted through its source]\n${lead.text}` }, ...first.blocks.slice(1)] }
+      messages[0] = { ...first, content: [{ ...lead, text: `[window cut · ${cut} earlier record${cut === 1 ? "" : "s"} left the view · a departed value must be re-read by address or re-admitted through its source]\n${lead.text}` }, ...first.content.slice(1)] }
     }
     this.#foldPages(messages, addresses)
     this.#foldMedia(messages, addresses)
 
-    const size = system.text.length + addresses.addressOf(system.address).length + 2 + this.#json.stringify(tools as unknown as Json).length + this.#json.stringify(messages as unknown as Json).length
+    const measuredMessages = messages.map((message) => ({
+      ...message,
+      content: message.content.map((part) => part.type === "payload"
+        ? { type: part.type, descriptor: part.descriptor, mediaType: part.mediaType, size: part.size }
+        : part),
+    }))
+    const size = system.text.length + addresses.addressOf(system.address).length + 2 + this.#json.stringify(tools as unknown as Json).length + this.#json.stringify(measuredMessages as unknown as Json).length
       + (argumentMessage === undefined ? 0 : argumentMessage.text.length + addresses.addressOf(argumentMessage.address).length + 2)
     return { system, ...(argumentMessage === undefined ? {} : { argument: argumentMessage }), messages, tools, addresses: addresses.table, size, page: this.#limits.zipper }
   }
@@ -341,7 +318,7 @@ export class ContextCompiler {
    * change, never a memory change; `load` returns any folded page whole. The
    * model's own words and the world's words never fold, and the newest result
    * message stays whole regardless of size. */
-  #foldPages(messages: Message[], addresses: Resolver): void {
+  #foldPages(messages: ModelMessage[], addresses: Resolver): void {
     const budget = this.#limits.fold
     if (budget === undefined) return
     const newest = messages.findLastIndex((message) => message.role === "tool")
@@ -350,7 +327,7 @@ export class ContextCompiler {
       const message = messages[at]
       if (message === undefined || message.role !== "tool") continue
       let touched = false
-      const blocks = message.blocks.map((block): MessageBlock => {
+      const content = message.content.map((block): ModelContent => {
         if (block.type !== "tool_result") return block
         spent += block.content.length
         if (at === newest || spent <= budget) return block
@@ -359,7 +336,7 @@ export class ContextCompiler {
         touched = true
         return { ...block, content: stub }
       })
-      if (touched) messages[at] = { ...message, blocks }
+      if (touched) messages[at] = { ...message, content }
     }
   }
 
@@ -378,7 +355,7 @@ export class ContextCompiler {
    * spoken inside the message's own carried text, so the projection states
    * what left the view; a fresh `load` returns any folded media whole. The
    * newest always rides. */
-  #foldMedia(messages: Message[], addresses: Resolver): void {
+  #foldMedia(messages: ModelMessage[], addresses: Resolver): void {
     const budget = this.#limits.mediaFold
     if (budget === undefined) return
     let spent = 0
@@ -387,7 +364,7 @@ export class ContextCompiler {
       const message = messages[at]
       if (message === undefined) continue
       const stubs: string[] = []
-      const blocks = message.blocks.filter((block) => {
+      const content = message.content.filter((block) => {
         if (block.type !== "payload" || !(block.mediaType.startsWith("image/") || block.mediaType.startsWith("video/"))) return true
         spent += Math.ceil((block.size * 4) / 3)
         if (newest || spent <= budget) {
@@ -403,12 +380,12 @@ export class ContextCompiler {
       })
       if (stubs.length === 0) continue
       const spoken = stubs.join("\n")
-      const carrier = blocks.findIndex((block) => block.type === "tool_result" || block.type === "text")
-      const held = blocks[carrier]
-      if (held?.type === "tool_result") blocks[carrier] = { ...held, content: `${held.content}\n${spoken}` }
-      else if (held?.type === "text") blocks[carrier] = { ...held, text: `${held.text}\n${spoken}` }
-      else blocks.push({ type: "text", text: spoken })
-      messages[at] = { ...message, blocks }
+      const carrier = content.findIndex((block) => block.type === "tool_result" || block.type === "text")
+      const held = content[carrier]
+      if (held?.type === "tool_result") content[carrier] = { ...held, content: `${held.content}\n${spoken}` }
+      else if (held?.type === "text") content[carrier] = { ...held, text: `${held.text}\n${spoken}` }
+      else content.push({ type: "text", text: spoken })
+      messages[at] = { ...message, content }
     }
   }
 
@@ -436,7 +413,7 @@ export class ContextCompiler {
     }
     const frame = this.#block(registers.frame, "frame")
     if (frame.body.kind !== "output") throw new ProcessorFault("invalid_registers", "frame is not an output Block")
-    const call = callsOf(frame.body.completion).find((held) => held.tool === "call")
+    const call = callsOf(frame.body.items).find((held) => held.tool === "call")
     if (call === undefined || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("invalid_registers", "frame has no system call")
     const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new ProcessorFault("invalid_registers", "frame system is not a typed parent")
@@ -485,7 +462,7 @@ export class ContextCompiler {
     if (registers.frame !== undefined) {
       const frame = this.#block(registers.frame, "frame")
       if (frame.body.kind !== "output") return undefined
-      const call = callsOf(frame.body.completion).find((held) => held.tool === "call")
+      const call = callsOf(frame.body.items).find((held) => held.tool === "call")
       if (call !== undefined && CanonicalCodec.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, value: call.args["argument"] as Json }
       return undefined
     }
@@ -494,22 +471,25 @@ export class ContextCompiler {
     return { owner: argument, value: this.#block(argument, "argument").content }
   }
 
-  #message(block: Block, addresses: Resolver): Message {
+  #message(block: Block, addresses: Resolver): ModelMessage {
     switch (block.body.kind) {
       case "input": {
-        const blocks = this.#contentBlocks(block.body.content, block, addresses)
-        const lead = blocks[0]
+        const content = this.#contentBlocks(block.body.content, block, addresses)
+        const lead = content[0]
         if (isViewAct(block.body.content) && lead?.type === "text") {
-          blocks[0] = { ...lead, text: `${VIEW_REPORT_STANDING}\n${lead.text}` }
+          content[0] = { ...lead, text: `${VIEW_REPORT_STANDING}\n${lead.text}` }
         }
-        return { address: block.address, role: "user", blocks }
+        return { address: block.address, role: "user", content }
       }
       case "output": {
-        const blocks: MessageBlock[] = this.#contentBlocks(block.body.completion.content, block, addresses)
-        for (const [at, call] of callsOf(block.body.completion).entries()) {
-          blocks.push({ type: "tool_use", id: `${addresses.addressOf(block.address)}:${at}`, name: call.tool, args: this.#relocate(call.args, block.parents, addresses) })
-        }
-        return { address: block.address, role: "assistant", blocks, ...(block.body.completion.reasoning === undefined ? {} : { reasoning: block.body.completion.reasoning }) }
+        let at = 0
+        const content: ModelContent[] = block.body.items.flatMap((item) => {
+          if (item.kind !== "call") return this.#contentBlocks([item], block, addresses)
+          const toolCall: ModelContent = { type: "tool_call", callId: `${addresses.addressOf(block.address)}:${at}`, name: item.tool, args: this.#relocate(item.args, block.parents, addresses) }
+          at += 1
+          return [toolCall]
+        })
+        return { address: block.address, role: "assistant", content, ...(block.body.continuation === undefined ? {} : { continuation: block.body.continuation }) }
       }
       case "result": {
         const status = block.body.content.find((part) => part.kind === "json")
@@ -518,7 +498,7 @@ export class ContextCompiler {
         if (block.body.call === undefined && returned === undefined) throw new ProcessorFault("invalid_registers", "a return must carry exactly one child head")
         const frame = returned === undefined ? undefined : frameOf(this.#memory, this.#graph, returned)
         const request = block.body.call === undefined ? undefined : this.#block(block.body.call, "result call")
-        const instruction = request?.body.kind === "output" ? callsOf(request.body.completion)[block.body.at ?? 0] : undefined
+        const instruction = request?.body.kind === "output" ? callsOf(request.body.items)[block.body.at ?? 0] : undefined
         const page = instruction?.tool === "load"
           && status?.kind === "json"
           && CanonicalCodec.isRecord(status.value)
@@ -537,31 +517,37 @@ export class ContextCompiler {
         const spoken = frame !== undefined || page ? joined(pieces) : this.#zip(pieces, block.body.content, block.address, addresses)
         const call = frame ?? block.body.call
         if (call === undefined) throw new ProcessorFault("invalid_registers", "return head has no frame")
-        const blocks: MessageBlock[] = [{
+        const content: ModelContent[] = [{
           type: "tool_result",
-          tool_use_id: `${addresses.addressOf(call)}:${block.body.at ?? 0}`,
+          callId: `${addresses.addressOf(call)}:${block.body.at ?? 0}`,
           // §8: a page is already bounded. Zipping it again can erase its
           // continuation after charging the slice against the same limit.
           content: spoken,
-          ...(failed ? { is_error: true } : {}),
+          ...(failed ? { error: true } : {}),
         }]
-        blocks.push(...this.#payloads(block.body.content))
-        return { address: block.address, role: "tool", blocks }
+        content.push(...this.#payloads(block.body.content))
+        return { address: block.address, role: "tool", content }
       }
       default:
-        return { address: block.address, role: "user", blocks: [{ type: "text", text: this.#zip(this.#contentPieces(block.content, block, addresses), block.content, block.address, addresses) }] }
+        return { address: block.address, role: "user", content: [{ type: "text", text: this.#zip(this.#contentPieces(block.content, block, addresses), block.content, block.address, addresses) }] }
     }
   }
 
-  #contentBlocks(content: Content, owner: Block, addresses: Resolver): MessageBlock[] {
+  #contentBlocks(content: Content, owner: Block, addresses: Resolver): ModelContent[] {
     return [{ type: "text", text: this.#zip(this.#contentPieces(content, owner, addresses), content, owner.address, addresses) }, ...this.#payloads(content)]
   }
 
-  #payloads(content: Content): MessageBlock[] {
-    const out: MessageBlock[] = []
+  #payloads(content: Content): ModelContent[] {
+    const out: ModelContent[] = []
     for (const address of blocksOf(content)) {
       const block = this.#memory.get(address)
-      if (block?.body.kind === "bytes") out.push({ type: "payload", descriptor: block.address, mediaType: block.body.mediaType, size: block.body.size })
+      if (block?.body.kind === "bytes") out.push({
+        type: "payload",
+        descriptor: block.address,
+        mediaType: block.body.mediaType,
+        size: block.body.size,
+        bytes: Payload.open(this.#memory, block.address).bytes(),
+      })
     }
     return out
   }
@@ -702,7 +688,7 @@ export class ContextCompiler {
     const content = block.content
     eachString(content, leaf)
     out.push(...blocksOf(content))
-    if (block.body.kind === "output") for (const call of callsOf(block.body.completion)) eachString(call.args, leaf)
+    if (block.body.kind === "output") for (const call of callsOf(block.body.items)) eachString(call.args, leaf)
     if (block.body.kind === "result" && block.body.call !== undefined) out.push(block.body.call)
     return Address.unique(out.filter((held): held is Address => held !== undefined))
   }

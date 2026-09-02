@@ -6,8 +6,8 @@ import type { Duplex } from "node:stream"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 import { Address } from "../memory/address.ts"
-import type { Block, Completion, Content } from "../memory/block.ts"
-import { childHeadOf } from "../memory/block.ts"
+import type { Block, Content } from "../memory/block.ts"
+import { callsOf, childHeadOf, contentOf } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -15,17 +15,14 @@ import type { Json } from "../memory/codec.ts"
 import { Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
-import type { StreamEvent } from "../model/model.ts"
-import type { ModelEvents } from "../model/model.ts"
-import type { Message } from "../processor/compile.ts"
-import { callsOf } from "../processor/completion.ts"
+import type { ModelEvents, ModelMessage, StreamEvent } from "../model/model.ts"
 import { forkOf, frameOf } from "../processor/fork.ts"
 import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { PaneMessage, PaneSink } from "../world/pane.ts"
 import type { PeerDoor } from "../world/peer.ts"
-import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
+import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireContent, WireJson, WireMemoryEntry, WireOutputItem, WirePart, WireStreamEvent } from "./wire.ts"
 import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence, WIRE_QUOTE_CHARS } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
@@ -700,7 +697,7 @@ export class BerryServer {
       // only the processor's frame entry is a frame; a model's request —
       // any arity, one included — is the fork point, never a frame row
       if (block.body.kind !== "output" || forkOf(block) === undefined) continue
-      const call = callsOf(block.body.completion)[0]
+      const call = callsOf(block.body.items)[0]
       if (call?.tool !== "call") continue
       const state = returned.has(block.address.value) ? "returned" : "current"
       const system = CanonicalCodec.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
@@ -1065,13 +1062,13 @@ export class BerryServer {
       return { ...base, kind: "input", summary: words(body.content) || compact(body.content) || "input" }
     }
     if (body.kind === "output") {
-      const call = callsOf(body.completion)[0]
+      const call = callsOf(body.items)[0]
       const spokenCall = call === undefined ? "" : `${call.tool} ${JSON.stringify(call.args ?? null).slice(0, 90)}`
       return {
         ...base,
         kind: "output",
-        summary: words(body.completion.content) || spokenCall || body.completion.stop,
-        stop: body.completion.stop,
+        summary: words(contentOf(body.items)) || spokenCall || body.status,
+        status: body.status,
         ...(call === undefined ? {} : { tool: call.tool }),
       }
     }
@@ -1200,18 +1197,18 @@ export class BerryServer {
     switch (body.kind) {
       case "input": return { kind: "input", content: this.#content(body.content) }
       case "data": return { kind: "data", content: this.#content(body.content) }
-      case "output": return { kind: "output", completion: this.#completion(body.completion) }
+      case "output": return {
+        kind: "output",
+        status: body.status,
+        items: body.items.map((item): WireOutputItem => item.kind === "call"
+          ? { kind: "call", tool: item.tool, args: item.args as WireJson }
+          : this.#content([item])[0] as WirePart),
+        ...(body.status === "incomplete" && body.reason !== undefined ? { reason: body.reason } : {}),
+        ...(body.continuation === undefined ? {} : { continuation: body.continuation as WireJson }),
+        ...(body.usage === undefined ? {} : { usage: body.usage }),
+      }
       case "result": return { kind: "result", content: this.#content(body.content), ...(body.call === undefined ? {} : { call: body.call.value }), ...(body.at === undefined ? {} : { at: body.at }) }
       case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
-    }
-  }
-
-  #completion(completion: Completion): WireCompletion {
-    return {
-      stop: completion.stop,
-      content: this.#content(completion.content),
-      ...(completion.call === undefined ? {} : { call: { tool: completion.call.tool, args: completion.call.args as WireJson } }),
-      ...(completion.calls === undefined ? {} : { calls: completion.calls.map((call) => ({ tool: call.tool, args: call.args as WireJson })) }),
     }
   }
 
@@ -1233,15 +1230,15 @@ export class BerryServer {
     })
   }
 
-  #message(message: Message): SightMessage {
+  #message(message: ModelMessage): SightMessage {
     return {
       address: message.address.value,
       role: message.role,
-      content: message.blocks.map((block): WirePart => {
+      content: message.content.map((block): WirePart => {
         if (block.type === "text") return { kind: "text", text: block.text }
-        if (block.type === "tool_use") return { kind: "json", value: { tool_use: { id: block.id, name: block.name, args: block.args as WireJson } } }
+        if (block.type === "tool_call") return { kind: "json", value: { tool_call: { id: block.callId, name: block.name, args: block.args as WireJson } } }
         if (block.type === "payload") return { kind: "json", value: { payload: { descriptor: block.descriptor.value, mediaType: block.mediaType, size: block.size } } }
-        return { kind: "json", value: { tool_result: { id: block.tool_use_id, content: block.content, error: block.is_error === true } } }
+        return { kind: "json", value: { tool_result: { id: block.callId, content: block.content, error: block.error === true } } }
       }),
     }
   }

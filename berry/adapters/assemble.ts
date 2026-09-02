@@ -1,4 +1,3 @@
-import type { Memory } from "../memory/memory.ts"
 import type { Model, Listener } from "../model/model.ts"
 import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
 import type { Logger } from "../infra/log.ts"
@@ -8,7 +7,6 @@ export type ModelAssemblerOptions = Readonly<{
   catalog: ModelCatalog
   environment: Readonly<Record<string, string | undefined>>
   listener?: Listener
-  memory?: Memory
   maxAttempts: number
   attemptTimeoutMs: number
   idleTimeoutMs: number
@@ -44,7 +42,6 @@ export class ModelAssembler {
       attemptTimeoutMs: this.#options.attemptTimeoutMs,
       idleTimeoutMs: this.#options.idleTimeoutMs,
       retryDelayMs: this.#options.retryDelayMs,
-      ...(this.#options.memory === undefined ? {} : { memory: this.#options.memory }),
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
     })
   }

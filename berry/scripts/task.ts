@@ -28,7 +28,7 @@ const run = async (args: readonly string[]): Promise<void> => {
   }
   const output = composition.world.lineage().findLast((block) => block.body.kind === "output")
   if (output?.body.kind !== "output") throw new Error(fault === undefined ? "machine settled without an output" : `machine trapped without an output: ${fault}`)
-  console.log(textOf(output.body.completion.content))
+  console.log(textOf(output.content))
   console.log(JSON.stringify({ berry: { head: result.head, halted: result.halted, steps: result.steps, ...(fault === undefined ? {} : { fault }) } }))
 }
 

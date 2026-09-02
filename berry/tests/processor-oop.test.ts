@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import type { Model } from "../model/model.ts"
+import type { Model, ModelResponse } from "../model/model.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import type { Context, Registers } from "../processor/compile.ts"
 import { ContextCompiler } from "../processor/compile.ts"
@@ -10,8 +10,8 @@ import { Processor as CoreProcessor } from "../processor/processor.ts"
 import type { StepResult } from "../processor/processor.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import type { Address } from "../memory/address.ts"
-import type { Completion, Content } from "../memory/block.ts"
-import { Block, BlockDraft, valueContent } from "../memory/block.ts"
+import type { Content, Output } from "../memory/block.ts"
+import { Block, BlockDraft, callsOf, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -25,21 +25,29 @@ import { NamespaceFixture } from "./namespace-fixture.ts"
 
 class TableModel implements Model {
   readonly seen: Context[] = []
-  readonly #table: (context: Context, at: number) => Completion
+  readonly #table: (context: Context, at: number) => ModelResponse
 
-  constructor(table: (context: Context, at: number) => Completion) {
+  constructor(table: (context: Context, at: number) => ModelResponse) {
     this.#table = table
   }
 
-  complete(context: Context): Promise<Completion> {
+  respond(context: Context): Promise<ModelResponse> {
     this.seen.push(context)
     return Promise.resolve(this.#table(context, this.seen.length - 1))
   }
 }
 
 const text = (value: string): Content => [{ kind: "text", text: value }]
-const halt = (value = "done"): Completion => ({ stop: "halt", content: text(value) })
-const instruction = (tool: string, args: Json, words = "working state"): Completion => ({ stop: "halt", content: text(words), call: { tool, args } })
+const halt = (value = "done"): ModelResponse => ({ status: "completed", output: [{ type: "text", text: value }] })
+const instruction = (tool: string, args: Json, words = "working state"): ModelResponse => ({
+  status: "completed",
+  output: [...(words === "" ? [] : [{ type: "text" as const, text: words }]), { type: "tool_call", name: tool, args }],
+})
+const recordedHalt = (value = "done"): Output => ({ status: "completed", items: text(value) })
+const recordedInstruction = (tool: string, args: Json, words = "working state"): Output => ({
+  status: "completed",
+  items: [...text(words), { kind: "call", tool, args }],
+})
 const storeContent = (content: Json): Json => ({ blocks: [{ content }] })
 const storeText = (value: string): Json => storeContent([{ kind: "text", text: value }])
 const load = (...from: readonly string[]): Json => ({ from })
@@ -104,15 +112,14 @@ const boot = (tools: readonly Context["tools"][number][] = []) => {
 const forkRequest = (memory: Memory, request: ToolRequest): Address => {
   const output = memory.get(request.output)
   assert.ok(output?.body.kind === "output")
-  const call = output.body.completion.call
+  const call = callsOf(output.body.items)[0]
   assert.equal(call?.tool, "call")
   assert.ok(call)
   const head = output.parents[0]
   assert.ok(head)
   return memory.append(BlockDraft.output({
-    stop: "halt",
-    content: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }],
-    call,
+    status: "completed",
+    items: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }, call],
   }, head, "processor", [output.address, ...request.references.values()]))
 }
 
@@ -272,7 +279,7 @@ test("tool schemas are the SSOT for recursive argument type normalization", asyn
     options: { retries: 2 },
   })
   const output = memory.get(waiting.requests?.[0]?.output as Address)
-  assert.deepEqual(output?.body.kind === "output" ? output.body.completion.call?.args : undefined, waiting.requests?.[0]?.args)
+  assert.deepEqual(output?.body.kind === "output" ? callsOf(output.body.items)[0]?.args : undefined, waiting.requests?.[0]?.args)
 })
 
 test("schema recovery unpacks numeric page bounds only after the exact address-vector reading fails", async () => {
@@ -285,7 +292,7 @@ test("schema recovery unpacks numeric page bounds only after the exact address-v
 
   const result = memory.get(processor.snapshot())
   const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, {
+  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
     from: word,
     offset: 0,
     limit: 8000,
@@ -308,7 +315,7 @@ test("an exact address vector wins over every schema-derived packed candidate", 
 
   const result = memory.get(processor.snapshot())
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.ok(CanonicalCodec.isRecord(args))
   assert.ok(Array.isArray(args["from"]))
   assert.equal((args["from"] as readonly Json[]).length, 2)
@@ -329,7 +336,7 @@ test("a scalar CALL is one external slot and its recorded argument keeps only th
   assert.ok(request)
   const block = memory.get(request.output)
   assert.equal(block?.body.kind, "output")
-  const call = block?.body.kind === "output" ? block.body.completion.call : undefined
+  const call = block?.body.kind === "output" ? callsOf(block.body.items)[0] : undefined
   assert.ok(call !== undefined && typeof call.args === "object" && call.args !== null && !Array.isArray(call.args))
   const args = call.args as { readonly [key: string]: Json }
   assert.match(String(args["system"]), /^#[0-9a-f]{12,64}$/)
@@ -360,7 +367,7 @@ test("a zipped Block names its own lawful continuation operand", () => {
   const processor = new Processor({ limits: { ...PROCESSOR_LIMITS, zipper: 40 }, memory, model: new TableModel(() => halt()), head: input })
 
   const message = processor.context().messages.find((held) => held.address.equals(input))
-  const projected = message?.blocks.find((held) => held.type === "text")
+  const projected = message?.content.find((held) => held.type === "text")
 
   assert.ok(projected?.type === "text")
   assert.match(projected.text, /full Block: load #[0-9a-f]{12,64} with offset 0/)
@@ -385,7 +392,7 @@ test("STORE writes canonical Content, resolves block labels, and can form a Tree
   assert.equal(Tree.from(tree).get("child")?.equals(childSystem), true)
   assert.deepEqual(tree.parents, [childSystem])
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.match(JSON.stringify(args), /"block":"#[0-9a-f]{12,64}"/)
 })
 
@@ -417,14 +424,14 @@ test("STORE evaluates one ordered finite DAG and returns only its roots", async 
   const tree = Tree.from(queue)
   assert.equal(memory.get(tree.get("item-01") as NonNullable<ReturnType<typeof tree.get>>)?.content[0]?.kind, "text")
   assert.equal(memory.get(tree.get("item-02") as NonNullable<ReturnType<typeof tree.get>>)?.content[0]?.kind, "text")
-  const shown = processor.context().messages.findLast((message) => message.role === "tool")?.blocks.find((block) => block.type === "tool_result")
+  const shown = processor.context().messages.findLast((message) => message.role === "tool")?.content.find((block) => block.type === "tool_result")
   assert.ok(shown?.type === "tool_result")
   assert.match(shown.content, /stored #[0-9a-f]{12,64}/)
   assert.match(shown.content, /item-01 #[0-9a-f]{12,64}/)
   assert.match(shown.content, /item-02 #[0-9a-f]{12,64}/)
   assert.doesNotMatch(shown.content, /\bfirst\b|\bsecond\b/)
   const request = requestOf(memory, result)
-  const call = request?.body.kind === "output" ? request.body.completion.call : undefined
+  const call = request?.body.kind === "output" ? callsOf(request.body.items)[0] : undefined
   assert.match(JSON.stringify(call?.args), /"block":0,"kind":"block"/)
   assert.doesNotMatch(JSON.stringify(call?.args), /"block":"[01]"/)
   assert.equal(request?.parents.some((parent) => roots[0]?.kind === "block" && parent.equals(roots[0].block)), false)
@@ -459,7 +466,7 @@ test("STORE canonicalizes unordered Tree pairs without asking the model to sort 
     assert.deepEqual(memory.get(address)?.content, text(label))
   }
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args as Readonly<{ blocks?: readonly Json[] }> | undefined : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args as Readonly<{ blocks?: readonly Json[] }> | undefined : undefined
   assert.deepEqual(args?.blocks?.[5], {
     content: [
       { kind: "json", value: { tree: ["forecast", "key-players", "market-state", "trends", "use-cases"] } },
@@ -490,7 +497,7 @@ test("STORE treats a numeric string as an exact visible label, never as a local 
   assert.ok(root?.kind === "block")
   assert.deepEqual(memory.get(root.block)?.content, [{ kind: "block", block: zero }])
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.match(JSON.stringify(args), /"block":"#[0-9a-f]{12,64}"/)
 })
 
@@ -572,7 +579,7 @@ test("STORE never reinterprets a local integer as a collapsed address", async ()
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
   assert.match(JSON.stringify(fault), /local to this call and must name an earlier draft/)
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.match(JSON.stringify(args), new RegExp(`"block":${collapsed}`))
 })
 
@@ -607,7 +614,7 @@ test("STORE lifts a scalar draft by the published blocks array schema", async ()
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.deepEqual(args, { blocks: [{ content: [{ kind: "text", text: "one" }] }] })
   const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
   assert.ok(value?.kind === "block")
@@ -626,7 +633,7 @@ test("STORE accepts scalar content and records the same canonical singleton Cont
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
   const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, {
+  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
     blocks: [{ content: [{ kind: "text", text: "one" }] }],
   })
   const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
@@ -644,7 +651,7 @@ test("STORE derives a one-property draft from anonymous content but refuses an u
   await processor.step()
   const oldResult = memory.get(processor.snapshot())
   const oldRequest = requestOf(memory, oldResult)
-  assert.deepEqual(oldRequest?.body.kind === "output" ? oldRequest.body.completion.call?.args : undefined, {
+  assert.deepEqual(oldRequest?.body.kind === "output" ? callsOf(oldRequest.body.items)[0]?.args : undefined, {
     blocks: [{ content: [{ kind: "text", text: "old form" }] }],
   })
   const oldValue = oldResult?.body.kind === "result" ? oldResult.body.content.find((part) => part.kind === "block") : undefined
@@ -675,7 +682,7 @@ test("STORE refuses a wrapped Tree manifest instead of repairing it", async () =
   const verdict = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
   assert.match(JSON.stringify(verdict), /tree manifest must contain one string array/)
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   const recorded = (args as { blocks?: readonly { content?: readonly Json[] }[] })?.blocks?.[1]?.content?.[0]
   assert.deepEqual(recorded, { kind: "json", value: { tree: { item: ["entry"] } } })
 })
@@ -834,7 +841,7 @@ test("STORE preserves Sequence order and projects its derived positions", async 
     { kind: "text", text: "beta" },
   ])
   const toolResult = processor.context().messages
-    .find((message) => message.role === "tool")?.blocks
+    .find((message) => message.role === "tool")?.content
     .find((block) => block.type === "tool_result")
   assert.equal(toolResult?.type, "tool_result")
   assert.match(toolResult?.type === "tool_result" ? toolResult.content : "", /stored #[0-9a-f]+\n0 #[0-9a-f]+\n1 #[0-9a-f]+\n2 #[0-9a-f]+/)
@@ -857,7 +864,7 @@ test("VIEW projects the root input and one model pass commits a terminal Block",
   assert.match(model.seen[0]?.system.text ?? "", /namespace entries/)
   assert.match(model.seen[0]?.system.text ?? "", /child\.md #[0-9a-f]+ · data/)
   assert.equal(model.seen[0]?.messages[0]?.address.equals(input), true)
-  assert.deepEqual(model.seen[0]?.messages[0]?.blocks, [{ type: "text", text: "hello" }])
+  assert.deepEqual(model.seen[0]?.messages[0]?.content, [{ type: "text", text: "hello" }])
   assert.doesNotMatch(model.seen[0]?.system.text ?? "", /^\[#/)
   const output = memory.get(result.head)
   assert.equal(output?.body.kind, "output")
@@ -866,11 +873,11 @@ test("VIEW projects the root input and one model pass commits a terminal Block",
 
 test("a cut never promotes or pins operator input as an invocation argument", () => {
   const { memory, genesis, input: first } = boot()
-  const firstAnswer = memory.append(BlockDraft.output(halt("old answer"), first))
+  const firstAnswer = memory.append(BlockDraft.output(recordedHalt("old answer"), first))
   const current = memory.append(BlockDraft.input(text("actual task"), firstAnswer))
   const processInput = memory.append(BlockDraft.input(text("process noise"), current, "process"))
-  const cut = memory.append(BlockDraft.output(halt("cut point"), processInput))
-  const head = memory.append(BlockDraft.output(halt("after cut"), cut))
+  const cut = memory.append(BlockDraft.output(recordedHalt("cut point"), processInput))
+  const head = memory.append(BlockDraft.output(recordedHalt("after cut"), cut))
 
   const context = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS).compile({ head, base: cut, tag: genesis })
 
@@ -884,7 +891,7 @@ test("loading a note admits the note's typed children to the next address table"
   const { memory, genesis, input } = boot()
   const item = memory.append(BlockDraft.data(text("item body")))
   const note = memory.append(BlockDraft.data(text(`item-01 #${item.digest.slice(0, 12)}`), "processor", [item]))
-  const request = memory.append(BlockDraft.output(instruction("load", load(`#${note.digest.slice(0, 12)}`)), input, "model", [note]))
+  const request = memory.append(BlockDraft.output(recordedInstruction("load", load(`#${note.digest.slice(0, 12)}`)), input, "model", [note]))
   const result = memory.append(BlockDraft.result(request, [{ kind: "json", value: { ok: true } }, { kind: "block", block: note }], { at: 0, lead: request }))
 
   const context = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS).compile({ head: result, base: input, tag: genesis })
@@ -899,14 +906,14 @@ test("lineage projection returns the first Block whose closure admits an address
   const queue = memory.append(BlockDraft.data([{ kind: "block", block: item }]))
   const graph = new Graph(memory)
   assert.equal(new Lineage(memory, graph, input).project(item), undefined)
-  const landing = memory.append(BlockDraft.output(halt("landing"), input, "processor", [queue]))
-  const head = memory.append(BlockDraft.output(halt(), landing))
+  const landing = memory.append(BlockDraft.output(recordedHalt("landing"), input, "processor", [queue]))
+  const head = memory.append(BlockDraft.output(recordedHalt(), landing))
   const lineage = new Lineage(memory, graph, head)
 
   assert.equal(lineage.project(input)?.equals(input), true)
   assert.equal(lineage.project(queue)?.equals(landing), true)
   assert.equal(lineage.project(item)?.equals(landing), true)
-  const extended = memory.append(BlockDraft.output(halt("later"), head))
+  const extended = memory.append(BlockDraft.output(recordedHalt("later"), head))
   assert.equal(new Lineage(memory, graph, extended).project(item)?.equals(landing), true)
 })
 
@@ -954,7 +961,7 @@ test("a graph-closed checkpoint restores its queue and artifact after a wordless
       assert.ok(checkpoint)
       const checkpointWord = visibleWord(context, checkpoint)
       assert.ok(checkpointWord)
-      return { stop: "halt", content: [], call: { tool: "set_base", args: { address: checkpointWord } } }
+      return instruction("set_base", { address: checkpointWord }, "")
     }
     if (at === 5) {
       assert.match(context.system.text, /---\n\nargument #[0-9a-f]+\nresearch task/)
@@ -1013,7 +1020,7 @@ test("CALL projects a visible value onto the caller lineage and restores the sam
   assert.equal(restored.registers.base.value, landing.value)
 })
 
-test("restore preserves base and frame through child input, and completion exposes the child head without a private return", async () => {
+test("restore preserves base and frame through child input, and output exposes the child head without a private return", async () => {
   const { memory, childSystem, input } = boot()
   const model = new TableModel((context, at) => {
     if (at === 0) {
@@ -1059,7 +1066,7 @@ test("SET_BASE is restored from its result Block without hidden state", async ()
   const model = new TableModel((context) => {
     const address = [...context.addresses].find(([, held]) => held.equals(input))?.[0]
     assert.ok(address)
-    return { stop: "halt", content: [], call: { tool: "set_base", args: { address } } }
+    return instruction("set_base", { address }, "")
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: second })
 
@@ -1080,9 +1087,9 @@ test("SET_BASE is restored from its result Block without hidden state", async ()
 
 test("a late tool result advances only head and cannot restore an older base snapshot", () => {
   const { memory, genesis, input } = boot()
-  const request = memory.append(BlockDraft.output(instruction("probe", {}), input, "model"))
+  const request = memory.append(BlockDraft.output(recordedInstruction("probe", {}), input, "model"))
   const word = memory.append(BlockDraft.input(text("while probe runs"), request))
-  const move = memory.append(BlockDraft.output(instruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), word, "model", [input]))
+  const move = memory.append(BlockDraft.output(recordedInstruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), word, "model", [input]))
   const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
   const late = memory.append(BlockDraft.result(request, [{ kind: "json", value: { ok: true } }], { at: 0, lead: moved }))
 
@@ -1106,9 +1113,9 @@ test("a child return merges into the caller's current registers instead of its l
   assert.ok(request)
   const frame = forkRequest(memory, request)
   const receipt = memory.append(BlockDraft.result(request.output, valueContent(frame), { at: request.at, lead: request.output }))
-  const move = memory.append(BlockDraft.output(instruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), receipt, "model", [input]))
+  const move = memory.append(BlockDraft.output(recordedInstruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), receipt, "model", [input]))
   const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
-  const childHead = memory.append(BlockDraft.output(halt("child value"), frame))
+  const childHead = memory.append(BlockDraft.output(recordedHalt("child value"), frame))
   const returned = memory.append(BlockDraft.result(undefined, valueContent(childHead), { lead: moved }))
   assert.deepEqual(memory.get(returned)?.parents, [moved, childHead])
 
@@ -1125,7 +1132,7 @@ test("SET_BASE is idempotent at the standing base", async () => {
   const model = new TableModel((context) => {
     const address = [...context.addresses].find(([, held]) => held.equals(genesis))?.[0]
     assert.ok(address)
-    return { stop: "halt", content: [], call: { tool: "set_base", args: { address } } }
+    return instruction("set_base", { address }, "")
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -1185,7 +1192,7 @@ test("LOAD reads every block admitted to the finite address table", async () => 
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(childSystem)), true)
   const request = requestOf(memory, result)
   assert.equal(request?.parents.some((parent) => parent.equals(childSystem)), true)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.deepEqual(args, { from: [`#${childSystem.digest.slice(0, 12)}`] })
   assert.match(JSON.stringify(processor.context().messages), /child doctrine/)
 })
@@ -1201,7 +1208,7 @@ test("LOAD samples a register designation and records only its concrete address"
   assert.equal(result?.body.kind, "result")
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(input)), true)
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.deepEqual(args, { from: [`#${input.digest.slice(0, 12)}`] })
   assert.equal(request?.parents[0]?.equals(input), true)
   assert.doesNotMatch(JSON.stringify(args), /head/)
@@ -1296,7 +1303,7 @@ test("LOAD derives one immutable Tree descendant without widening Resolver", asy
     { kind: "block", block: leaf },
   ])
   const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, {
+  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
     from: `#${root.digest.slice(0, 12)}`,
     path: ["skills", "#abcdefabcdef"],
   })
@@ -1511,7 +1518,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
     { kind: "block", block: input },
   ])
   const singletonRequest = requestOf(memory, singleton)
-  assert.deepEqual(singletonRequest?.body.kind === "output" ? singletonRequest.body.completion.call?.args : undefined, {
+  assert.deepEqual(singletonRequest?.body.kind === "output" ? callsOf(singletonRequest.body.items)[0]?.args : undefined, {
     from: word(input),
     to: word(input),
   })
@@ -1523,7 +1530,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
     { kind: "block", block: input },
   ])
   const repeatedRequest = requestOf(memory, repeated)
-  assert.deepEqual(repeatedRequest?.body.kind === "output" ? repeatedRequest.body.completion.call?.args : undefined, {
+  assert.deepEqual(repeatedRequest?.body.kind === "output" ? callsOf(repeatedRequest.body.items)[0]?.args : undefined, {
     from: word(input),
     to: word(input),
   })
@@ -1537,7 +1544,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
     { kind: "json", value: { ok: true, at: 1, offset: 0, remaining: 0, line: { from: 1, to: 1, of: 1 } } },
   ])
   const pluralRequest = requestOf(memory, plural)
-  assert.deepEqual(pluralRequest?.body.kind === "output" ? pluralRequest.body.completion.call?.args : undefined, {
+  assert.deepEqual(pluralRequest?.body.kind === "output" ? callsOf(pluralRequest.body.items)[0]?.args : undefined, {
     from: [word(genesis), word(input)],
     offset: 0,
   })
@@ -1550,7 +1557,7 @@ test("LOAD derives point semantics from cardinality and maps offset over vectors
     { kind: "block", block: input },
   ])
   const request = requestOf(memory, range)
-  const args = request?.body.kind === "output" ? request.body.completion.call?.args : undefined
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
   assert.deepEqual(args, { from: word(genesis), to: word(input) })
 })
 
@@ -1594,7 +1601,7 @@ test("LOAD refuses an encoded selection and accepts only the published top-level
   const fault = refused?.body.kind === "result" ? refused.body.content.find((part) => part.kind === "json") : undefined
   assert.match(JSON.stringify(fault), /is not visible/)
   const refusedRequest = requestOf(memory, refused)
-  assert.deepEqual(refusedRequest?.body.kind === "output" ? refusedRequest.body.completion.call?.args : undefined, {
+  assert.deepEqual(refusedRequest?.body.kind === "output" ? callsOf(refusedRequest.body.items)[0]?.args : undefined, {
     from: [encoded],
   })
 
@@ -1653,7 +1660,7 @@ test("LOAD continues the source when the model applies next to a page receipt", 
 
   const result = memory.get(processor.snapshot())
   const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, {
+  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
     from: `#${source.digest.slice(0, 12)}`,
     offset: 16_000,
   })
@@ -1677,7 +1684,7 @@ test("LOAD refuses an empty optional selector instead of erasing it", async () =
   const status = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
   assert.match(JSON.stringify(status), /load to is exclusive with offset and limit/)
   const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? request.body.completion.call?.args : undefined, { from: word, to: "", offset: 0 })
+  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, { from: word, to: "", offset: 0 })
 })
 
 test("LOAD pages a textual payload instead of mistaking its descriptor for the body", async () => {
@@ -1691,7 +1698,7 @@ test("LOAD pages a textual payload instead of mistaking its descriptor for the b
   await processor.step()
 
   const result = processor.context().messages.findLast((message) => message.role === "tool")
-  const block = result?.blocks.find((held) => held.type === "tool_result")
+  const block = result?.content.find((held) => held.type === "tool_result")
   assert.ok(block?.type === "tool_result")
   assert.match(block.content, /"offset":0/)
   assert.match(block.content, /"next":16000/)
@@ -1711,7 +1718,7 @@ test("the run budget ends as a durable watchdog Block", async () => {
   assert.equal(result.halted, true)
   const terminal = memory.get(result.head)
   assert.equal(terminal?.body.kind, "output")
-  assert.equal(terminal?.body.kind === "output" ? terminal.body.completion.stop : undefined, "watchdog")
+  assert.equal(terminal?.body.kind === "output" ? terminal.body.status : undefined, "watchdog")
 })
 
 test("an available tool request and its answer both become memory", async () => {
@@ -1729,7 +1736,7 @@ test("an available tool request and its answer both become memory", async () => 
 
   assert.equal(ended.halted, true)
   const lineage = new Lineage(memory, new Graph(memory), ended.head).blocks
-  const request = lineage.find((block) => block.body.kind === "output" && block.body.completion.call?.tool === "echo")
+  const request = lineage.find((block) => block.body.kind === "output" && callsOf(block.body.items)[0]?.tool === "echo")
   assert.ok(request)
   const answer = lineage.find((block) => block.body.kind === "result" && block.body.call?.equals(request.address) === true)
   assert.ok(answer)
@@ -1739,13 +1746,13 @@ test("CompactPolicy folds stale images at wire weight and speaks their stubs; th
   const { memory, genesis, input } = boot()
   const old = Payload.fromBytes(memory, new Uint8Array(3000), "image/png", "world").descriptor
   const fresh = Payload.fromBytes(memory, new Uint8Array(2990).fill(1), "image/png", "world").descriptor
-  const first = memory.append(BlockDraft.output(instruction("load", load(`#${old.digest.slice(0, 12)}`)), input, "model", [old]))
+  const first = memory.append(BlockDraft.output(recordedInstruction("load", load(`#${old.digest.slice(0, 12)}`)), input, "model", [old]))
   const firstResult = memory.append(BlockDraft.result(first, [{ kind: "json", value: { ok: true } }, { kind: "block", block: old }], { at: 0, lead: first }))
-  const second = memory.append(BlockDraft.output(instruction("load", load(`#${fresh.digest.slice(0, 12)}`)), firstResult, "model", [fresh]))
+  const second = memory.append(BlockDraft.output(recordedInstruction("load", load(`#${fresh.digest.slice(0, 12)}`)), firstResult, "model", [fresh]))
   const head = memory.append(BlockDraft.result(second, [{ kind: "json", value: { ok: true } }, { kind: "block", block: fresh }], { at: 0, lead: second }))
 
   const bounded = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, mediaFold: 4_100 }).compile({ head, base: input, tag: genesis })
-  const carried = bounded.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload"))
+  const carried = bounded.messages.flatMap((message) => message.content.filter((block) => block.type === "payload"))
   assert.equal(carried.length, 1)
   assert.equal(carried[0]?.type === "payload" && carried[0].descriptor.equals(fresh), true)
   const spoken = JSON.stringify(bounded.messages)
@@ -1753,7 +1760,7 @@ test("CompactPolicy folds stale images at wire weight and speaks their stubs; th
   assert.match(spoken, new RegExp(old.digest.slice(0, 12)))
 
   const roomy = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, mediaFold: 9_000 }).compile({ head, base: input, tag: genesis })
-  assert.equal(roomy.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload")).length, 2)
+  assert.equal(roomy.messages.flatMap((message) => message.content.filter((block) => block.type === "payload")).length, 2)
   assert.doesNotMatch(JSON.stringify(roomy.messages), /did not ride this window/)
 })
 
@@ -1786,7 +1793,7 @@ test("a quoted observation renders in place under its address, the record holds 
   assert.equal(observation.body.kind === "result" && observation.body.content.some((part) => part.kind === "text" && part.text.includes("line one")), false)
   assert.equal(observation.parents.some((parent) => parent.equals(observed)), true)
   const context = processor.context()
-  const rendered = context.messages.filter((message) => message.role === "tool").flatMap((message) => message.blocks).find((held) => held.type === "tool_result" && held.content.includes("stdout"))
+  const rendered = context.messages.filter((message) => message.role === "tool").flatMap((message) => message.content).find((held) => held.type === "tool_result" && held.content.includes("stdout"))
   assert.ok(rendered?.type === "tool_result")
   assert.match(rendered.content, new RegExp(`stdout\\n\\[${word}\\] line one\\nline two`))
   assert.equal(context.addresses.get(word)?.equals(observed), true)
@@ -1809,7 +1816,7 @@ test("the zipper cuts inside a quote and names the quoted source at the offset t
 
   const run = await processor.run({ maxSteps: 2 })
   assert.equal(run.halted, true)
-  const rendered = processor.context().messages.findLast((message) => message.role === "tool")?.blocks.find((held) => held.type === "tool_result")
+  const rendered = processor.context().messages.findLast((message) => message.role === "tool")?.content.find((held) => held.type === "tool_result")
   assert.ok(rendered?.type === "tool_result")
   const word = `#${long.digest.slice(0, 12)}`
   const cut = new RegExp(`^([^]{${zipper}}) …\\[\\+(\\d+) chars; load ${word} with offset (\\d+) to continue\\]$`).exec(rendered.content)

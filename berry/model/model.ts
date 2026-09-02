@@ -1,15 +1,74 @@
-import type { Completion } from "../memory/block.ts"
-import type { Context } from "../processor/compile.ts"
+import type { Address } from "../memory/address.ts"
+import type { Json } from "../memory/codec.ts"
 
-/** The only active port of Processor: one context becomes one completion. */
+export type ModelContent =
+  | Readonly<{ type: "text"; text: string }>
+  | Readonly<{ type: "tool_call"; callId: string; name: string; args: Json }>
+  | Readonly<{ type: "tool_result"; callId: string; content: string; error?: boolean }>
+  | Readonly<{ type: "payload"; descriptor: Address; mediaType: string; size: number; bytes: Uint8Array }>
+
+export type ModelMessage = Readonly<{
+  address: Address
+  role: "user" | "assistant" | "tool"
+  content: readonly ModelContent[]
+  /** Opaque continuation from an earlier response. */
+  continuation?: Json
+}>
+
+export type ModelTool = Readonly<{
+  name: string
+  description: string
+  parameters: Json
+}>
+
+export type ModelRequest = Readonly<{
+  system: Readonly<{ address: Address; text: string }>
+  argument?: Readonly<{ address: Address; text: string }>
+  messages: readonly ModelMessage[]
+  tools: readonly ModelTool[]
+  /** Berry's visible names are request-local correlation data. An adapter
+   * may render them but cannot resolve or mint durable identity. */
+  addresses: ReadonlyMap<string, Address>
+}>
+
+/** Provider-neutral matter returned by one finite model pass. Wire event
+ * names, finish reasons, token field names, and stringified arguments die in
+ * the provider adapter. Output order and usage survive. */
+export type ModelOutput =
+  | Readonly<{ type: "text"; text: string }>
+  | Readonly<{ type: "tool_call"; name: string; args: Json }>
+
+export type ModelUsage = Readonly<{
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  cachedInputTokens?: number
+  reasoningTokens?: number
+}>
+
+type ModelResponseBase = Readonly<{
+  output: readonly ModelOutput[]
+  usage?: ModelUsage
+  /** Opaque provider state that is required to continue the same reasoning
+   * protocol. Processor records it but never interprets or renders it. */
+  continuation?: Json
+}>
+
+export type ModelResponse = ModelResponseBase & (
+  | Readonly<{ status: "completed" }>
+  | Readonly<{ status: "incomplete"; reason: "max_output" | "other" }>
+  | Readonly<{ status: "refused" }>
+)
+
+/** The only active port of Processor: one context becomes one neutral model response. */
 
 export interface Model {
   /** The optional signal is the console interrupt's hand: an aborted
-   * completion throws, and the loop discards the turn — the model honors
+   * request throws, and the loop discards the turn — the model honors
    * it or ignores it; the arbiter race stays the correctness fence. Forked
    * branches pass observe=false because the one transient stream has no
    * branch register; their committed Blocks remain the observable truth. */
-  complete(context: Context, signal?: AbortSignal, observe?: boolean): Promise<Completion>
+  respond(request: ModelRequest, signal?: AbortSignal, observe?: boolean): Promise<ModelResponse>
 }
 
 /**

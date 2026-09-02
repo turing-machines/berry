@@ -1,5 +1,5 @@
 import type { FrameRow, TracePage, WireBlock, WireContent } from "../../../server/wire.ts"
-import { mediaEssence, wireCalls } from "../../../server/wire.ts"
+import { mediaEssence, wireCalls, wireContent } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { notationsOf, piecesOf, quoteCaption, spell, targetOf } from "./address.ts"
@@ -333,9 +333,9 @@ type FrameEntry = Readonly<{ call: string; at: number }>
  * address as a frame. Model content is never authority for topology. */
 const frameEntrySyntaxOf = (block: WireBlock): FrameEntry | undefined => {
   if (block.provenance !== "processor" || block.body.kind !== "output") return undefined
-  const completion = block.body.completion
-  if (completion.stop !== "halt" || completion.call?.tool !== "call" || completion.calls !== undefined || completion.content.length !== 1) return undefined
-  const part = completion.content[0]
+  const { status, items } = block.body
+  if (status !== "completed" || items.length !== 2 || items[1]?.kind !== "call" || items[1].tool !== "call") return undefined
+  const part = items[0]
   if (part?.kind !== "json") return undefined
   const outer = recordOf(part.value)
   if (outer === undefined || Object.keys(outer).length !== 1) return undefined
@@ -398,7 +398,7 @@ export const foldSurfaces = (page: TracePage): readonly SurfaceFace[] => {
   const faces = new Map<string, SurfaceFace>()
   for (const block of page.trace) {
     if (block.body.kind !== "output" || entries.has(block.id)) continue
-    const content = block.body.completion.content
+    const content = wireContent(block.body.items)
     const typedTargets = typedTargetsOf(content, block.parents)
     const context = contexts.get(block.id)
     if (context === undefined) throw new Error("trace block must have a context")
@@ -639,7 +639,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
   const segmentsByOutput = new Map<string, readonly BubbleSegment[]>()
   for (const block of page.trace) {
     if (block.body.kind !== "output" || entries.has(block.id)) continue
-    const segments = liftedSegments(block.body.completion.content, served, images, namesOf(block), block.parents, block.id, (slot) =>
+    const segments = liftedSegments(wireContent(block.body.items), served, images, namesOf(block), block.parents, block.id, (slot) =>
       foldAnswers(viewEvents.get(`${block.id}#${slot}`) ?? []))
     segmentsByOutput.set(block.id, segments)
     if (block.provenance !== "model") continue
@@ -749,9 +749,8 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       // call is already represented by that slot's card; drawing it again
       // gives one operation two handles and duplicates the entry argument.
       if (entries.has(block.id)) continue
-      const completion = body.completion
       const segments = segmentsByOutput.get(block.id) ?? []
-      const bundle = wireCalls(completion)
+      const bundle = wireCalls(body.items)
       if (bundle.length > 0) {
         // a turn that asks: its words, then one card per SLOT of the bundle
         // (arity one is a one-slot bundle); each result routes to its own card by `at`
@@ -796,10 +795,10 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
             }
           }
         })
-      } else if (completion.stop === "halt") {
+      } else if (body.status === "completed") {
         if (segments.length > 0) out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments })
       } else {
-        out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments, warn: completion.stop })
+        out.push({ kind: "bubble", id: block.id, context, side: "assistant", segments, warn: body.status })
       }
     } else if (body.kind === "result") {
       const card = body.call === undefined ? undefined : cards.get(contextKeyOf(body.call, body.at ?? 0))

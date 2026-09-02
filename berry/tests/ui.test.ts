@@ -4,10 +4,10 @@ import { test } from "node:test"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
-import { BlockDraft, type Completion } from "../memory/block.ts"
+import { BlockDraft } from "../memory/block.ts"
 import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
-import type { Model } from "../model/model.ts"
+import type { Model, ModelResponse } from "../model/model.ts"
 import { ContextCompiler, VIEW_REPORT_STANDING } from "../processor/compile.ts"
 import { Processor as CoreProcessor } from "../processor/processor.ts"
 import type { Address } from "../memory/address.ts"
@@ -106,10 +106,8 @@ test("the feed lifts the fence with its act identity, folds the landed answers, 
     provenance: "model",
     body: {
       kind: "output",
-      completion: {
-        stop: "halt",
-        content: [{ kind: "text", text: `pick:\n${FENCE('{"choice":{"ask":"Deploy?","options":["yes","no"]}}')}\ntail\nsurfaces:\n${FENCE(`{"surface":{"name":"dash","from":"#${decl.slice(7, 19)}"}}`)}` }],
-      },
+      status: "completed",
+      items: [{ kind: "text", text: `pick:\n${FENCE('{"choice":{"ask":"Deploy?","options":["yes","no"]}}')}\ntail\nsurfaces:\n${FENCE(`{"surface":{"name":"dash","from":"#${decl.slice(7, 19)}"}}`)}` }],
     },
   }
   const act: WireBlock = {
@@ -168,7 +166,7 @@ test("the surface fold: the latest declaration per {context, name} decides the f
     id,
     parents,
     provenance: "model",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text }] } },
+    body: { kind: "output", status: "completed", items: [{ kind: "text", text }] },
   })
   const page = (trace: readonly WireBlock[], frames: TracePage["frames"] = [{ state: "current" }]): TracePage => ({
     model: "scripted",
@@ -203,7 +201,7 @@ test("the surface fold: the latest declaration per {context, name} decides the f
     id: "f1",
     parents: ["o1"],
     provenance: "processor",
-    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "json", value: { fork: { call: "o1", at: 0 } } }], call: { tool: "call", args: { system: short(decl), base: "head" } } } },
+    body: { kind: "output", status: "completed", items: [{ kind: "json", value: { fork: { call: "o1", at: 0 } } }, { kind: "call", tool: "call", args: { system: short(decl), base: "head" } }] },
   }
   const child = output("c1", FENCE(`{"surface":{"name":"dash","from":"${short(decl)}"}}`), ["f1", decl])
   const folded = foldSurfaces(page([first, fork, child], [{ state: "current" }, { frame: "f1", system: decl, state: "current" }]))
@@ -227,9 +225,11 @@ test("the projection never defuses a standing name: a token the window resolves 
   // outside-tool content string — no edge by the one-representation law,
   // yet the spelling must survive the projection
   const spoken = memory.append(BlockDraft.output({
-    stop: "halt",
-    content: [{ kind: "text", text: `writing a page that shows ${local} beside a dangling #${"d".repeat(12)}` }],
-    call: { tool: "write_file", args: { path: "demo.html", text: `<img src="/blob?x=${local}">` } },
+    status: "completed",
+    items: [
+      { kind: "text", text: `writing a page that shows ${local} beside a dangling #${"d".repeat(12)}` },
+      { kind: "call", tool: "write_file", args: { path: "demo.html", text: `<img src="/blob?x=${local}">` } },
+    ],
   }, shown, "model"))
   const compiler = new ContextCompiler(memory, new Graph(memory), { contextWindow: 120_000, zipper: 16_000 })
   const rendered = JSON.stringify(compiler.compile({ head: spoken, base: genesis, tag: genesis }).messages)
@@ -249,10 +249,10 @@ test("every eviction states itself: a window trimmed by the size bound names its
   }
   const graph = new Graph(memory)
   const wide = new ContextCompiler(memory, graph, { contextWindow: 400_000, zipper: 16_000 }).compile({ head, base: genesis, tag: genesis })
-  const wideLead = wide.messages[0]?.blocks[0]
+  const wideLead = wide.messages[0]?.content[0]
   assert.ok(wideLead?.type === "text" && !wideLead.text.startsWith("[window cut"))
   const tight = new ContextCompiler(memory, graph, { contextWindow: wide.size - 1500, zipper: 16_000 }).compile({ head, base: genesis, tag: genesis })
-  const lead = tight.messages[0]?.blocks[0]
+  const lead = tight.messages[0]?.content[0]
   assert.ok(lead?.type === "text", "the first surviving message carries words")
   const spoken = /^\[window cut · (\d+) earlier records? left the view · a departed value must be re-read by address or re-admitted through its source\]\n/.exec(lead.type === "text" ? lead.text : "")
   assert.ok(spoken !== null, "the cut states itself")
@@ -267,21 +267,23 @@ test("an outside reference asks for the transported value: a receipt with one ca
   const input0 = memory.append(BlockDraft.input([{ kind: "text", text: "hello" }], genesis))
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "the tree" }], "world"))
   const other = memory.append(BlockDraft.data([{ kind: "text", text: "the other" }], "world"))
-  const asked = memory.append(BlockDraft.output({ stop: "halt", content: [{ kind: "text", text: "asked" }], call: { tool: "load", args: { from: ["x"] } } }, input0, "model"))
+  const asked = memory.append(BlockDraft.output({ status: "completed", items: [{ kind: "text", text: "asked" }, { kind: "call", tool: "load", args: { from: ["x"] } }] }, input0, "model"))
   // the live tape's shape: the model copies the RECEIPT's spelling into an
   // outside operand (write_directory got the read_directory receipt)
   const receipt = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], { at: 0, lead: asked }))
   const plural = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }, { kind: "block", block: other }], { at: 0, lead: receipt }))
   const spoken = memory.append(BlockDraft.output({
-    stop: "halt",
-    content: [{ kind: "text", text: "probing" }],
-    call: { tool: "probe", args: { from: `#${receipt.digest.slice(0, 12)}`, other: `#${plural.digest.slice(0, 12)}` } },
+    status: "completed",
+    items: [
+      { kind: "text", text: "probing" },
+      { kind: "call", tool: "probe", args: { from: `#${receipt.digest.slice(0, 12)}`, other: `#${plural.digest.slice(0, 12)}` } },
+    ],
   }, plural, "model"))
   const head = { held: undefined as Address | undefined, read() { return this.held }, write(address: Address) { this.held = address } }
   const processor = new CoreProcessor({
     limits: { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 },
     memory,
-    model: { complete: () => Promise.reject(new Error("no pass expected")) },
+    model: { respond: () => Promise.reject(new Error("no pass expected")) },
     tools: new Tools([]),
     head,
   })
@@ -303,7 +305,8 @@ test("an unprovable surface declaration stays the code it is — the honest degr
     provenance: "model",
     body: {
       kind: "output",
-      completion: { stop: "halt", content: [{ kind: "text", text: FENCE(`{"surface":{"name":"dash","from":"${foreign}"}}`) }] },
+      status: "completed",
+      items: [{ kind: "text", text: FENCE(`{"surface":{"name":"dash","from":"${foreign}"}}`) }],
     },
   }
   const page: TracePage = {
@@ -332,15 +335,15 @@ test("an unprovable surface declaration stays the code it is — the honest degr
 
 /** A stepwise model: every pass waits until the test releases it. */
 class StepModel implements Model {
-  readonly #waiters: ((completion: Completion) => void)[] = []
+  readonly #waiters: ((response: ModelResponse) => void)[] = []
 
-  complete(): Promise<Completion> {
+  respond(): Promise<ModelResponse> {
     return new Promise((resolve) => this.#waiters.push(resolve))
   }
 
   async release(text: string): Promise<void> {
     await until(() => this.#waiters.length > 0)
-    this.#waiters.shift()?.({ stop: "halt", content: [{ kind: "text", text }] })
+    this.#waiters.shift()?.({ status: "completed", output: [{ type: "text", text }] })
   }
 }
 

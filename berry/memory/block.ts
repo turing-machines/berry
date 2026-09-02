@@ -42,17 +42,45 @@ export const faultContent = (code: string, message: string): Content =>
 
 /** A content's JSON notation: block parts by address value, the rest as
  * they stand — the one spelling every serializer and projection reads. */
-export const contentJson = (content: Content): Json =>
-  content.map((part) => part.kind === "block"
+export const partJson = (part: Part): Json =>
+  part.kind === "block"
     ? { kind: "block", block: part.block.value }
     : part.kind === "quote"
       ? { kind: "quote", block: part.block.value, ...(part.offset === undefined ? {} : { offset: part.offset }), ...(part.end === undefined ? {} : { end: part.end }) }
-      : part as unknown as Json)
+      : part as unknown as Json
+export const contentJson = (content: Content): Json => content.map(partJson)
 
 /** The typed value edges carried by Content, in extensional order — a
  * block part's value and a quote's source alike. */
 export const blocksOf = (content: Content): readonly Address[] =>
   content.flatMap((part) => part.kind === "block" || part.kind === "quote" ? [part.block] : [])
+
+/** An output is one ordered stream. Calls are instructions; every other item
+ * is ordinary content. The projections are derived, never stored twice. */
+export type Call = Readonly<{ kind: "call"; tool: string; args: Json }>
+export type OutputItem = Part | Call
+export const contentOf = (items: readonly OutputItem[]): Content =>
+  items.filter((item): item is Part => item.kind !== "call")
+export const callsOf = (items: readonly OutputItem[]): readonly Call[] =>
+  items.filter((item): item is Call => item.kind === "call")
+
+export type Usage = Readonly<{
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  cachedInputTokens?: number
+  reasoningTokens?: number
+}>
+
+type OutputMatter = Readonly<{
+  items: readonly OutputItem[]
+  continuation?: Json
+  usage?: Usage
+}>
+export type Output = OutputMatter & (
+  | Readonly<{ status: "completed" | "refused" | "watchdog" }>
+  | Readonly<{ status: "incomplete"; reason?: "max_output" | "other" }>
+)
 
 /** A quote's slice is a character span: each bound a non-negative safe
  * integer, the end never before the offset, absent bounds meaning whole. */
@@ -86,24 +114,12 @@ export const arrangementOf = (content: readonly unknown[], name: string): Readon
  * peer never carries and a lineage projection alone shows. */
 export const isTrace = (body: Body): boolean => body.kind === "input" || body.kind === "output" || body.kind === "result"
 
-export type Call = Readonly<{ tool: string; args: Json }>
-export type Completion = Readonly<{
-  stop: "halt" | "trap" | "watchdog" | "policy"
-  content: Content
-  call?: Call
-  calls?: readonly Call[]
-  /** The provider's verbatim reasoning record for this pass. Carried so the
-   * wire can hand the model its own thinking back on the next request; it is
-   * never rendered as words. */
-  reasoning?: Json
-}>
-
 export type Chunk = Readonly<{ leaf: Address; size: number }>
 
 export type Body =
   | Readonly<{ kind: "input"; content: Content }>
   | Readonly<{ kind: "data"; content: Content }>
-  | Readonly<{ kind: "output"; completion: Completion }>
+  | (Readonly<{ kind: "output" }> & Output)
   | Readonly<{ kind: "result"; content: Content; call?: Address; at?: number }>
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Chunk[] }>
 
@@ -146,8 +162,8 @@ export class BlockDraft {
     return new BlockDraft({ kind: "data", content }, provenance, references)
   }
 
-  static output(completion: Completion, lead: Address, provenance: Provenance = "model", references: readonly Address[] = []): BlockDraft {
-    return new BlockDraft({ kind: "output", completion }, provenance, [lead, ...references])
+  static output(output: Output, lead: Address, provenance: Provenance = "model", references: readonly Address[] = []): BlockDraft {
+    return new BlockDraft({ kind: "output", ...output }, provenance, [lead, ...references])
   }
 
   static result(call: Address | undefined, content: Content, landing?: Readonly<{ lead: Address; at?: number }>, references: readonly Address[] = []): BlockDraft {
@@ -170,7 +186,7 @@ export class BlockDraft {
     switch (body.kind) {
       case "input": return blocksOf(body.content)
       case "data": return blocksOf(body.content)
-      case "output": return blocksOf(body.completion.content)
+      case "output": return blocksOf(contentOf(body.items))
       case "result": return [...(body.call === undefined ? [] : [body.call]), ...blocksOf(body.content)]
       case "bytes": return body.chunks.map((chunk) => chunk.leaf)
     }
@@ -200,7 +216,7 @@ export class Block {
       case "result":
         return this.body.content
       case "output":
-        return this.body.completion.content
+        return contentOf(this.body.items)
       case "bytes":
         return []
     }
@@ -208,7 +224,7 @@ export class Block {
 }
 
 const PROVENANCE = new Set<string>(["model", "processor", "monitor", "world", "process"])
-const STOP = new Set<string>(["halt", "trap", "watchdog", "policy"])
+const OUTPUT_STATUS = new Set<string>(["completed", "incomplete", "refused", "watchdog"])
 
 /** The block envelope and identity recipe, in exactly one object. */
 export class BlockCodec {
@@ -243,13 +259,13 @@ export class BlockCodec {
       case "data": return { kind: "data", content: contentJson(body.content) }
       case "output": return {
         kind: "output",
-        completion: {
-          stop: body.completion.stop,
-          content: contentJson(body.completion.content),
-          ...(body.completion.call === undefined ? {} : { call: body.completion.call as unknown as Json }),
-          ...(body.completion.calls === undefined ? {} : { calls: body.completion.calls as unknown as Json }),
-          ...(body.completion.reasoning === undefined ? {} : { reasoning: body.completion.reasoning }),
-        },
+        status: body.status,
+        items: body.items.map((item): Json => item.kind === "call"
+          ? { kind: "call", tool: item.tool, args: item.args }
+          : partJson(item)),
+        ...(body.status === "incomplete" && body.reason !== undefined ? { reason: body.reason } : {}),
+        ...(body.continuation === undefined ? {} : { continuation: body.continuation }),
+        ...(body.usage === undefined ? {} : { usage: body.usage as unknown as Json }),
       }
       case "result": return { kind: "result", content: contentJson(body.content), ...(body.call === undefined ? {} : { call: body.call.value }), ...(body.at === undefined ? {} : { at: body.at }) }
       case "bytes": return { kind: "bytes", mediaType: body.mediaType, size: body.size, chunks: body.chunks.map((chunk) => ({ leaf: chunk.leaf.value, size: chunk.size })) }
@@ -280,26 +296,41 @@ export class BlockCodec {
       if (body["call"] === undefined && childHeadOf(result) === undefined) throw new Error("a return carries exactly one child head")
       return result
     }
-    if (kind === "output") {
-      const completion = body["completion"]
-      if (!CanonicalCodec.isRecord(completion) || typeof completion["stop"] !== "string" || !STOP.has(completion["stop"])) throw new Error("completion is invalid")
-      const call = completion["call"]
-      const calls = completion["calls"]
-      const readCall = (held: Json): Call => {
-        if (!CanonicalCodec.isRecord(held) || typeof held["tool"] !== "string" || held["args"] === undefined) throw new Error("call is invalid")
-        return { tool: held["tool"], args: held["args"] }
+    if (kind === "output" && typeof body["status"] === "string" && OUTPUT_STATUS.has(body["status"]) && Array.isArray(body["items"])) {
+      const items = body["items"].map((held): OutputItem => {
+        if (CanonicalCodec.isRecord(held) && held["kind"] === "call" && typeof held["tool"] === "string" && held["args"] !== undefined) {
+          return { kind: "call", tool: held["tool"], args: held["args"] }
+        }
+        return content([held])[0] as Part
+      })
+      const usage = body["usage"]
+      const count = (record: Readonly<Record<string, Json>>, name: string, optional = false): number | undefined => {
+        const value = record[name]
+        if (value === undefined && optional) return undefined
+        if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`usage ${name} is invalid`)
+        return value as number
       }
-      if (call !== undefined && calls !== undefined) throw new Error("completion has two call notations")
-      const parsedCalls = calls === undefined ? undefined : Array.isArray(calls) ? calls.map(readCall) : (() => { throw new Error("calls are invalid") })()
+      const measured: Usage | undefined = usage === undefined ? undefined : (() => {
+        if (!CanonicalCodec.isRecord(usage)) throw new Error("usage is invalid")
+        const cachedInputTokens = count(usage, "cachedInputTokens", true)
+        const reasoningTokens = count(usage, "reasoningTokens", true)
+        return {
+          inputTokens: count(usage, "inputTokens") as number,
+          outputTokens: count(usage, "outputTokens") as number,
+          totalTokens: count(usage, "totalTokens") as number,
+          ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+          ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+        }
+      })()
+      const reason = body["reason"]
+      if (reason !== undefined && (body["status"] !== "incomplete" || (reason !== "max_output" && reason !== "other"))) throw new Error("output reason is invalid")
       return {
         kind,
-        completion: {
-          stop: completion["stop"] as Completion["stop"],
-          content: content(completion["content"]),
-          ...(call === undefined ? {} : { call: readCall(call) }),
-          ...(parsedCalls === undefined ? {} : { calls: parsedCalls }),
-          ...(completion["reasoning"] === undefined ? {} : { reasoning: completion["reasoning"] }),
-        },
+        status: body["status"] as Output["status"],
+        items,
+        ...(reason === undefined ? {} : { reason: reason as "max_output" | "other" }),
+        ...(body["continuation"] === undefined ? {} : { continuation: body["continuation"] }),
+        ...(measured === undefined ? {} : { usage: measured }),
       }
     }
     if (kind === "bytes" && typeof body["mediaType"] === "string" && Number.isSafeInteger(body["size"]) && (body["size"] as number) >= 0 && Array.isArray(body["chunks"])) {

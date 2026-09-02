@@ -1,14 +1,11 @@
 import OpenAI from "openai"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
-import type { Completion } from "../memory/block.ts"
-import type { Memory } from "../memory/memory.ts"
-import type { Context } from "../processor/compile.ts"
 import { ProcessorFault } from "../processor/fault.ts"
-import type { Model, Listener } from "../model/model.ts"
+import type { Model, Listener, ModelRequest, ModelResponse } from "../model/model.ts"
 import type { Protocol, ReasoningEffort } from "../model/catalog.ts"
 import { Logger } from "../infra/log.ts"
-import { carrierOf, foldStream, readCompletion, wireMessages, wireTools } from "./chat-wire.ts"
+import { carrierOf, foldStream, wireMessages, wireTools } from "./chat-wire.ts"
 
 
 /**
@@ -83,10 +80,8 @@ export type ChatModelOptions = Readonly<{
   listener?: Listener
   /** Tests inject their own fetch; production uses the platform's. */
   fetch?: typeof globalThis.fetch
-  /** The model's input modalities (the catalog's `input_modalities`; text is the floor) and the memory its adapter reads
-   * payloads off by name — the carrier of the window's payload blocks; without a memory nothing but words rides. */
+  /** The model's input modalities (the catalog's `input_modalities`; text is the floor). */
   inputModalities?: readonly string[]
-  memory?: Memory
   /** One immutable context may cross the unreliable wire this many times.
    * A completed stream is still accepted exactly once. */
   maxAttempts: number
@@ -219,18 +214,18 @@ export class ChatModel implements Model {
     })
   }
 
-  /** ONE road: every attempt STREAMS, and the fold assembles the very payload
-   * the whole answer would have been — the step receives one Completion,
+  /** ONE road: every attempt STREAMS, and the fold assembles the neutral
+   * response directly — the step receives one ModelResponse,
    * the watch hears it form. A torn stream is withdrawn whole. The carrier
    * may resend the same immutable context after a transient wire fault; it
    * never splices attempts and accepts the first whole stream exactly once. */
-  async complete(context: Context, signal?: AbortSignal, observe = true): Promise<Completion> {
+  async respond(modelRequest: ModelRequest, signal?: AbortSignal, observe = true): Promise<ModelResponse> {
     const options = this.#options
     const listener = observe ? options.listener : undefined
     const dialect = DIALECTS[options.protocol]
-    const tools = wireTools(context.tools)
-    const rendered = wireMessages(context, options.memory === undefined ? undefined : carrierOf(options.inputModalities ?? ["text"], options.memory))
-    const request: { [key: string]: unknown } = {
+    const tools = wireTools(modelRequest.tools)
+    const rendered = wireMessages(modelRequest, carrierOf(options.inputModalities ?? ["text"]))
+    const wireRequest: { [key: string]: unknown } = {
       model: options.wire,
       messages: dialect.caches === true ? withCache(rendered) : rendered,
       stream: true,
@@ -258,7 +253,7 @@ export class ChatModel implements Model {
       listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
       try {
         const folded = (async () => {
-          const chunks = (await this.#client.chat.completions.create(request as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
+          const chunks = (await this.#client.chat.completions.create(wireRequest as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
           const alive = (async function* (): AsyncIterable<Json> {
             for await (const chunk of chunks) {
               // The idle watch measures progress, not traffic: a dead upstream
@@ -272,17 +267,17 @@ export class ChatModel implements Model {
           })()
           return foldStream(alive, attemptListener)
         })()
-        const { payload, unconsumed } = await interruptible(folded, attemptSignal)
+        const { response, unconsumed } = await interruptible(folded, attemptSignal)
         listener?.({ kind: "done" })
         if (Object.keys(unconsumed).length > 0) this.#log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
-        const usage = (payload as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage
-        this.#log.info("complete", {
+        const usage = response.usage
+        this.#log.info("respond", {
           vendor: options.protocol,
           model: options.wire,
           ms: Date.now() - started,
-          ...(usage === undefined ? {} : { prompt: usage.prompt_tokens, completion: usage.completion_tokens }),
+          ...(usage === undefined ? {} : { input: usage.inputTokens, output: usage.outputTokens }),
         })
-        return readCompletion(payload)
+        return response
       } catch (error) {
         listener?.({ kind: "abort" })
         if (signal?.aborted === true) {

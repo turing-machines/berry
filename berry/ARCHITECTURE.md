@@ -305,12 +305,15 @@ remain ordinary messages and have no part in argument derivation.
 
 An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `chat-wire.ts` alone renders that field as the leading
-`[#local]` column required by a text model. A model completion contains words
-only; the machine assigns the output block and therefore owns its column.
-A completion may additionally hold the provider's verbatim `reasoning`
-record. It is never rendered as words: the dialect replays it to the wire on
-the window's last assistant message alone, so a reasoning model continues
-its own thinking instead of reconstructing it every step.
+`[#local]` column required by a text model. A model response contains words and
+tool calls only; the machine assigns the output block and therefore owns its
+column. The durable output preserves those atoms in their emitted order. It may
+additionally hold provider-neutral token `usage` and the provider's opaque
+continuation. Neither is rendered as words:
+the dialect replays the continuation to the wire on the window's last
+assistant message alone, so a reasoning model continues its own protocol
+instead of reconstructing it every step. Usage is inert accounting and never
+derives execution.
 
 The system projection includes `tag`, `frame` when present, `base`, the
 namespace and tool-table addresses, and the namespace Tree's stable label
@@ -569,7 +572,7 @@ resuming execution services that request through Loop.
 
 Each selected head names graph addresses, `ContextCompiler` projects the
 derived registers' bounded view, Model supplies the non-deterministic
-transition, and interpretation reduces the accepted completion to further
+transition, and interpretation reduces the accepted response to further
 immutable appends. No Processor state can make a graph fact true. Concurrent
 child cycles share the Processor's mechanism and Model port; each cycle
 consumes one selected head and produces its successor.
@@ -586,10 +589,10 @@ reachability, difference, maximality, or common-ancestor traversal.
 One cycle is:
 
 ```text
-compile → Model.complete → schema normalize/validate → append output → interpret call bundle → commit
+compile → Model.respond → schema normalize/validate → append output → interpret calls → commit
 ```
 
-Exactly one accepted model completion belongs to one cycle. The output is
+Exactly one accepted model response belongs to one cycle. The output is
 committed before an instruction or external tool is serviced. If input
 supersedes the cycle while the model is running, the completion is
 discarded and cannot commit against the new head. Supersession is cancellation,
@@ -621,7 +624,7 @@ statement.
 Before that commit, every call argument is normalized by its one published
 schema; then a valid designation in a language-instruction operand is recorded
 in its canonical visible address spelling and as a typed parent.
-Completion words are never rewritten. The durable instruction therefore
+Output words are never rewritten. The durable instruction therefore
 replays from its own bytes and parents without a hidden name environment.
 
 The four language instructions are `load`, `store`, `set_base`, and
@@ -730,7 +733,7 @@ lands only for the owner the registry still names while its lease stands.
 The result stands on the line first, then the Tool learns commit; any other
 answer — a closed frame's, a stopped lifetime's — is abandoned: the act may
 have happened outside, the record never carries its result.
-Completion timing thus enters the record as arrival order while slot
+Response timing thus enters the record as arrival order while slot
 identity stays on every result; the window pairs answers by identity, never
 adjacency. A serviced bundle fixes its arity: every slot is validated
 independently and receives exactly one terminal result, so one bad operand
@@ -743,8 +746,8 @@ receipts. The child drives concurrently under the processor lifetime while
 remaining receipt-reachable; its RETURN lands later as one unpaired result
 carrying the child head, and EVERY return wakes the caller — the model
 supervises each arrival and may
-relaunch a broken child. A frame's terminal — a trap, an exhausted wall, any
-non-halt stop — closes its unfinished descendants: they lose the right to
+relaunch a broken child. A frame's terminal — an incomplete/refused response
+or an exhausted wall — closes its unfinished descendants: they lose the right to
 land or return, their late model and tool outcomes create no block, and
 outside cancellation is best-effort — an effect already performed is not
 undone. Every return therefore has exactly one live caller; a closed frame's
@@ -838,28 +841,56 @@ different topological serialization of the same observed DAG has the same
 frame projection, and no unresolved predecessor silently promotes child work
 into the top frame.
 
-A non-aborted cycle failure commits one terminal `trap` output before the
+A non-aborted cycle failure commits one terminal `incomplete` output before the
 failure leaves Processor. Its stable fault code and public message are memory;
 its host cause remains diagnostic data. Supersession is not a failed cycle and
 commits nothing from the cancelled pass. Thus a run can never stop with an
 ordinary input or result falsely standing as its terminal record.
-A model completion whose stop is `trap`, `watchdog`, or `policy` is already
-terminal: it is committed once and dispatches nothing. Attaching a call to
-such a completion is invalid grammar and becomes the Processor's terminal
-`parse_failure` trap instead.
+A durable output is exactly `{ status, items, reason?, usage?, continuation? }`;
+`reason` belongs only to an incomplete model response.
+`items` is one ordered vector of content Parts and `{ kind: "call", tool,
+args }` instructions; there is no singular/plural call notation and no nested
+Completion object. Status is `completed | incomplete | refused | watchdog`.
+Any status other than `completed` is terminal and dispatches nothing;
+attaching a call to it is invalid grammar and becomes a Processor-authored
+terminal `incomplete` output carrying `parse_failure`.
 
 ## 9. Model
 
 `Model` is the only active port of `Processor`:
 
 ```text
-Context → Completion
+ModelRequest → ModelResponse
 ```
 
 Provider protocols, keys, endpoints, streaming folds, modalities, and
-sampling policy live outside the processor. `chat-wire.ts` is the one mapping
-between a compiled context and provider chat notation. Stream events are
-withdrawable observations; the committed output remains the truth.
+sampling policy live outside the processor. `ModelRequest` owns the neutral
+request algebra: addressed system/argument, ordered messages with typed
+content, tool schemas, and request-local visible names. The compiler
+materializes payload bytes before the port is called; a provider adapter has
+no Memory capability and can only encode the supplied request. Processor's
+compiled `Context` adds only its local size and page facts to that request.
+`chat-wire.ts` is the one mapping between the request, provider chat notation,
+and the neutral result
+`{ status, output[], reason?, usage?, continuation? }`. Output items are ordered text or
+tool calls whose arguments are parsed `Json`; a provider call id remains
+transport correlation and never becomes graph identity. Status is
+`completed | incomplete | refused`, independent of Berry's Processor-authored
+`trap` and `watchdog`. Token field names are normalized to input, output,
+total, cached-input, and reasoning counts. A streaming adapter folds chunks
+directly into this result; it never reconstructs a fake non-stream response
+and parses it again. Stream events are withdrawable observations; the
+committed output remains the truth.
+
+Processor alone maps the accepted `ModelResponse` into the durable output
+grammar: the three statuses retain their neutral names, ordered tool-call
+items become Berry call atoms, usage is copied into Memory's validated
+accounting value, and only an opaque continuation needed by a later pass is
+retained. Processor alone can additionally mint `watchdog`. This commit seam
+is the only place provider-neutral model matter becomes Memory matter.
+The model layer may name `Address` and `Json` as type-only fundamental values,
+but cannot value-import Memory or receive a Memory capability; the architecture
+checker enforces that wall.
 
 Every model row has required `context_window` and `max_output` token facts in
 `catalog/models.yaml`; optional sampling and reasoning effort are facts of that
@@ -1680,7 +1711,7 @@ resolve against the Processor window.
 The name states a boundary role, not a second computational layer. The wire
 contract imports nothing. `npm run arch` must pass with every change.
 
-## 15. Completion gate
+## 15. Verification gate
 
 A production change is complete only when all of these pass:
 

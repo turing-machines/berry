@@ -1,31 +1,29 @@
 import type { Json } from "../memory/codec.ts"
-import type { Completion } from "../memory/block.ts"
-import type { Context } from "../processor/compile.ts"
-import type { Model } from "../model/model.ts"
+import type { Model, ModelRequest, ModelResponse } from "../model/model.ts"
 
 /** Deterministic model implementation for tests and replay fixtures. */
 export class ScriptedModel implements Model {
-  readonly contexts: Context[] = []
-  readonly #reel: Completion[]
+  readonly contexts: ModelRequest[] = []
+  readonly #reel: ModelResponse[]
 
-  constructor(reel: readonly Completion[]) {
+  constructor(reel: readonly ModelResponse[]) {
     this.#reel = [...reel]
   }
 
-  complete(context: Context): Promise<Completion> {
-    this.contexts.push(context)
-    return Promise.resolve(this.#reel.shift() ?? { stop: "halt", content: [] })
+  respond(request: ModelRequest): Promise<ModelResponse> {
+    this.contexts.push(request)
+    return Promise.resolve(this.#reel.shift() ?? { status: "completed", output: [] })
   }
 
-  static say(text: string): Completion {
-    return { stop: "halt", content: [{ kind: "text", text }] }
+  static say(text: string): ModelResponse {
+    return { status: "completed", output: [{ type: "text", text }] }
   }
 
-  static call(tool: string, args: Json): Completion {
-    return { stop: "halt", content: [], call: { tool, args } }
+  static call(tool: string, args: Json): ModelResponse {
+    return { status: "completed", output: [{ type: "tool_call", name: tool, args }] }
   }
 
-  static bundle(...calls: readonly Readonly<{ tool: string; args: Json }>[]): Completion {
-    return { stop: "halt", content: [], calls }
+  static bundle(...calls: readonly Readonly<{ tool: string; args: Json }>[]): ModelResponse {
+    return { status: "completed", output: calls.map((call) => ({ type: "tool_call", name: call.tool, args: call.args })) }
   }
 }

@@ -283,7 +283,7 @@ test("power-on revives each session alive in the record, quietly, with its seque
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const tag = memory.append(BlockDraft.data([], "world"))
-  const output = memory.append(BlockDraft.output({ stop: "halt", content: [], call: { tool: "spawn", args: { command: "fixture" } } }, tag))
+  const output = memory.append(BlockDraft.output({ status: "completed", items: [{ kind: "call", tool: "spawn", args: { command: "fixture" } }] }, tag))
   const alive = `process:${output.digest}:0`
   const exited = `process:${output.digest}:1`
   const stopped = `process:${output.digest}:2`
@@ -318,7 +318,7 @@ test("revival reapplies the recorded route selector to the restarted process ins
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const tag = memory.append(BlockDraft.data([], "world"))
-  const output = memory.append(BlockDraft.output({ stop: "halt", content: [], call: { tool: "spawn", args: { command: "server" } } }, tag))
+  const output = memory.append(BlockDraft.output({ status: "completed", items: [{ kind: "call", tool: "spawn", args: { command: "server" } }] }, tag))
   const process = `process:${output.digest}:0`
   const receipt = memory.append(BlockDraft.result(output, [{
     kind: "json",

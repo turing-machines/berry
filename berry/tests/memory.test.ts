@@ -49,6 +49,35 @@ test("Memory derives identity, is idempotent, and refuses a missing parent", () 
   assert.throws(() => memory.append(new BlockDraft({ kind: "data", content: words("bad") }, "world", [absent])), (error) => error instanceof MemoryFault && error.code === "parents_missing")
 })
 
+test("Output has one ordered atom grammar and the retired completion envelope is invalid", () => {
+  const memory = volatileMemory()
+  const root = memory.append(BlockDraft.data([], "world"))
+  const address = memory.append(BlockDraft.output({
+    status: "completed",
+    items: [
+      { kind: "text", text: "before" },
+      { kind: "call", tool: "probe", args: { value: 1 } },
+      { kind: "text", text: "after" },
+    ],
+    continuation: { token: "opaque" },
+    usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 },
+  }, root))
+  const output = memory.get(address)
+  assert.ok(output?.body.kind === "output")
+  assert.deepEqual(output.body.items.map((item) => item.kind), ["text", "call", "text"])
+  assert.deepEqual(output.body.usage, { inputTokens: 4, outputTokens: 2, totalTokens: 6 })
+  const partial = memory.get(memory.append(BlockDraft.output({ status: "incomplete", reason: "max_output", items: words("cut") }, address)))
+  assert.deepEqual(partial?.body.kind === "output" ? partial.body : undefined, { kind: "output", status: "incomplete", reason: "max_output", items: words("cut") })
+
+  const codec = new CanonicalCodec()
+  const retired = codec.encode({
+    parents: [],
+    body: { kind: "output", completion: { stop: "halt", content: [{ kind: "text", text: "old" }] } },
+    provenance: "model",
+  })
+  assert.throws(() => new BlockCodec().decode(Address.derive("block", retired), retired), /unknown or malformed block kind/)
+})
+
 test("Block and Blob share one address space without sharing identity", () => {
   const memory = volatileMemory()
   const bytes = new TextEncoder().encode("raw bytes")
@@ -65,7 +94,7 @@ test("Graph derives closure, reachability, difference and tips from local parent
   const memory = volatileMemory()
   const root = memory.append(BlockDraft.data(words("root"), "world"))
   const middle = memory.append(BlockDraft.input(words("middle"), root))
-  const head = memory.append(BlockDraft.output({ stop: "halt", content: words("head") }, middle))
+  const head = memory.append(BlockDraft.output({ status: "completed", items: words("head") }, middle))
   const graph = new Graph(memory)
   const closure = graph.closure([head])
 

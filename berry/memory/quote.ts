@@ -1,6 +1,6 @@
 import type { Address } from "./address.ts"
-import type { Completion, Part } from "./block.ts"
-import { contentJson } from "./block.ts"
+import type { Output, Part } from "./block.ts"
+import { contentJson, partJson } from "./block.ts"
 import { CanonicalCodec, type Json } from "./codec.ts"
 import type { Memory } from "./memory.ts"
 import { Payload } from "./payload.ts"
@@ -18,8 +18,8 @@ export const INLINE_BYTES = 2_048
  * shares — the page `load` slices, the quote the compiler renders, the
  * text the glass draws. A text payload reads as its characters; any other
  * payload as its descriptor; a record as the canonical notation of its
- * content; an output as its words, its calls, and its stop — reasoning is
- * not words and never counts. Stated once so a page and a quote of the
+ * content; an output as its status and ordered items — continuation and
+ * usage are not words and never count. Stated once so a page and a quote of the
  * same value can never disagree by a character. */
 export class Quote {
   static #json = new CanonicalCodec()
@@ -33,7 +33,7 @@ export class Quote {
       case "result":
         return Quote.#json.stringify(contentJson(block.body.content))
       case "output":
-        return Quote.#json.stringify(Quote.completionJson(block.body.completion))
+        return Quote.#json.stringify(Quote.outputJson(block.body))
       case "bytes": {
         const payload = Payload.open(memory, address)
         return payload.isText() ? payload.text() : Quote.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })
@@ -41,12 +41,12 @@ export class Quote {
     }
   }
 
-  static completionJson(completion: Completion): Json {
+  static outputJson(output: Output): Json {
     return {
-      stop: completion.stop,
-      content: contentJson(completion.content),
-      ...(completion.call === undefined ? {} : { call: completion.call as unknown as Json }),
-      ...(completion.calls === undefined ? {} : { calls: completion.calls as unknown as Json }),
+      status: output.status,
+      items: output.items.map((item): Json => item.kind === "call"
+        ? { kind: "call", tool: item.tool, args: item.args }
+        : partJson(item)),
     }
   }
 

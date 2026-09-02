@@ -1,5 +1,5 @@
 import type { Address } from "../memory/address.ts"
-import type { Block, Call, Completion, Content } from "../memory/block.ts"
+import type { Block, Call, Content, Output } from "../memory/block.ts"
 import { faultContent } from "../memory/block.ts"
 import type { Context, Registers } from "./compile.ts"
 import { ProcessorFault } from "./fault.ts"
@@ -29,7 +29,7 @@ export type DispatcherOptions = Readonly<{
     block(address: Address): Block
     builtin(tool: string): boolean
     compile(registers: Registers): Context
-    decode(completion: Completion, context: Context): DispatchDecoded
+    decode(output: Output, context: Context): DispatchDecoded
     derive(head: Address): Registers
     execute(output: Block, call: Call, addresses: Resolver, page: number): InstructionOutcome
     halted(registers: Registers): boolean
@@ -66,9 +66,9 @@ export class Dispatcher {
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "dispatch requires an output Block")
     let decoded: DispatchDecoded
     try {
-      decoded = this.#semantics.decode(output.body.completion, context)
+      decoded = this.#semantics.decode(output.body, context)
     } catch (error) {
-      const fault = error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", "the completion is not an instruction", { cause: error })
+      const fault = error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", "the output is not an instruction", { cause: error })
       return { registers: this.#semantics.appendFault(output, 0, fault) }
     }
 

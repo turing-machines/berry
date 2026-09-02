@@ -108,7 +108,6 @@ export class Composition {
       catalog,
       environment: this.environment.snapshot(),
       listener: (event) => this.events.emit(event),
-      memory,
       // Eight attempts under the doubling delay outwait ~1.5 minutes of
       // dead network; three polite knocks once lost a live session to a
       // 20-second outage (2026-08-30: infer_failed trap mid-browsing).

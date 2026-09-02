@@ -5,7 +5,7 @@ import { wireCalls } from "../../../server/wire.ts"
  * THE ACTIVITY — what the machine is doing now, one derivation for every
  * gauge the client draws (the feed's tail, the composer's stop, the state
  * panel's status). Two sources, one reading: the PAGE is Memory's truth
- * (a queued input, a trap standing under its running handlers, the halt,
+ * (a queued input, an output standing under its running handlers, the halt,
  * the close) and the TRANSIENT is the cycle in flight (the pass started,
  * the reasoning's volume, the words as they form). Provisional where the transient is, exact where
  * memory is — and memory always wins: a page whose tip moved past the
@@ -57,8 +57,8 @@ export type Activity =
   | Readonly<{ kind: "answer"; text: string; call?: Readonly<{ name: string; chars: number }> }>
   /** the model writes a call and no words: the tool's name and the volume of its arguments so far */
   | Readonly<{ kind: "call"; name: string; chars: number }>
-  /** a trap stands unanswered under its running handlers — read off the tip */
-  | Readonly<{ kind: "trap"; tools: readonly string[] }>
+  /** committed calls stand under their running handlers — read off the tip */
+  | Readonly<{ kind: "work"; tools: readonly string[] }>
 
 /** The tools the tip's output called, in issue order — an unanswered call
  * at the tip is a handler running. */
@@ -66,7 +66,7 @@ const toolsOf = (page: TracePage): readonly string[] | undefined => {
   if (page.tip === undefined) return undefined
   const tip = page.trace.find((block) => block.id === page.tip)
   if (tip === undefined || tip.body.kind !== "output") return undefined
-  const tools = wireCalls(tip.body.completion).map((held) => held.tool)
+  const tools = wireCalls(tip.body.items).map((held) => held.tool)
   return tools.length === 0 ? undefined : tools
 }
 
@@ -82,8 +82,8 @@ export const activityOf = (page: TracePage | undefined, transient: Transient | u
   // status is the working frame's own to show — a closed call's run is
   // spoken by its spinning chip, never twice: only outside tools are
   // named here, and a busy line whose work is child frames draws nothing
-  if (tools !== undefined) return { kind: "trap", tools: tools.filter((tool) => tool !== "call") }
-  return page.frames.some((row) => row.frame !== undefined && row.state === "current") ? { kind: "trap", tools: [] } : { kind: "pending" }
+  if (tools !== undefined) return { kind: "work", tools: tools.filter((tool) => tool !== "call") }
+  return page.frames.some((row) => row.frame !== undefined && row.state === "current") ? { kind: "work", tools: [] } : { kind: "pending" }
 }
 
 /** The activity's one line of chrome — the tail chip and the status row
@@ -104,7 +104,7 @@ export const activityLabel = (activity: Activity, model: string): string | undef
       return `waiting for ${model}`
     case "reasoning":
       return `thinking · ${activity.chars}`
-    case "trap":
+    case "work":
       // an all-call bundle draws NO line: the chips carry the whole story
       return activity.tools.length === 0 ? undefined : `running ${activity.tools.join(", ")}`
   }

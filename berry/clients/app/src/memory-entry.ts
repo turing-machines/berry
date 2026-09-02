@@ -1,4 +1,4 @@
-import type { WireBlock, WireContent, WireMemoryEntry } from "../../../server/wire.ts"
+import { wireContent, type WireBlock, type WireContent, type WireMemoryEntry } from "../../../server/wire.ts"
 import { isCanonicalAddress } from "./route.ts"
 
 type AddressResolution = Readonly<{ address?: string; fault?: "address_invalid" | "address_unknown" | "address_ambiguous" }>
@@ -41,7 +41,7 @@ export class MemorySelection {
 
   static content(block: WireBlock): WireContent {
     if (block.body.kind === "bytes") return []
-    if (block.body.kind === "output") return block.body.completion.content
+    if (block.body.kind === "output") return wireContent(block.body.items)
     return block.body.content
   }
 
@@ -59,7 +59,7 @@ export class MemorySelection {
         content(block.body.content)
         break
       case "output":
-        content(block.body.completion.content)
+        content(wireContent(block.body.items))
         break
       case "result":
         if (block.body.call !== undefined) add("call", block.body.call)

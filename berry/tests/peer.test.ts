@@ -164,7 +164,7 @@ test("the door refuses what the law names: unknown keys, forged senders, smuggle
 
   // a trace record never crosses: the closure reaching an output refuses
   const origin = sender.append(BlockDraft.data([], "world"))
-  const output = sender.append(BlockDraft.output({ stop: "halt", content: [{ kind: "text", text: "thought" }] }, origin, "model"))
+  const output = sender.append(BlockDraft.output({ status: "completed", items: [{ kind: "text", text: "thought" }] }, origin, "model"))
   const smuggled = door.admit(wordOf(alice.name, alice, [{ kind: "text", text: "look" }, { kind: "block", block: output }]))
   assert.ok("refused" in smuggled && smuggled.refused === "peer_content_invalid")
 
@@ -186,7 +186,7 @@ test("deliver refuses carrying a trace and names the road for unknown peers", as
   const sender = volatileMemory()
   const identity = peerIdentity(scratch())
   const origin = sender.append(BlockDraft.data([], "world"))
-  const output = sender.append(BlockDraft.output({ stop: "halt", content: [{ kind: "text", text: "thought" }] }, origin, "model"))
+  const output = sender.append(BlockDraft.output({ status: "completed", items: [{ kind: "text", text: "thought" }] }, origin, "model"))
   const far = "ed25519:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   const deliver = new Deliver({ identity, roster: () => ({ [far]: { url: "http://far" } }), memory: sender, fetcher: () => Promise.reject(new Error("never reached")) })
 

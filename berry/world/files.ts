@@ -87,7 +87,7 @@ export const valueBytes = (memory: Memory, address: Address): Uint8Array | undef
   const block = memory.get(address)
   if (block === undefined) return undefined
   if (block.body.kind === "bytes") return Payload.open(memory, address).bytes()
-  const content = block.body.kind === "data" ? block.body.content : block.body.kind === "output" ? block.body.completion.content : undefined
+  const content = block.body.kind === "data" || block.body.kind === "output" ? block.content : undefined
   if (content === undefined || !content.every((part) => part.kind === "text")) return undefined
   return new TextEncoder().encode(content.map((part) => part.kind === "text" ? part.text : "").join(""))
 }

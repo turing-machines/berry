@@ -322,8 +322,8 @@ test("write_file from takes a value by address: data and a previous output becom
   assert.ok(writeFile !== undefined)
   const stored = memory.append(BlockDraft.data([{ kind: "text", text: "# report\n\nthe stored words\n" }]))
   const prior = memory.append(BlockDraft.output({
-    stop: "halt",
-    content: [{ kind: "text", text: "# answer\n\nthe previous output\n" }],
+    status: "completed",
+    items: [{ kind: "text", text: "# answer\n\nthe previous output\n" }],
   }, stored))
   const mixed = memory.append(BlockDraft.data([{ kind: "json", value: { ok: true } }, { kind: "text", text: "x" }]))
   const output = Address.parse(`sha256:${"d".repeat(64)}`)
@@ -501,4 +501,3 @@ test("read_file and read_directory admit textual files through the registry's co
   assert.ok(png?.kind === "file")
   assert.deepEqual([...Buffer.concat([...png.chunks()])], [1, 2, 3])
 })
-

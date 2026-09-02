@@ -1,7 +1,5 @@
-import type { Completion } from "../memory/block.ts"
-import type { Context } from "../processor/compile.ts"
 import type { Logger } from "../infra/log.ts"
-import type { Model } from "../model/model.ts"
+import type { Model, ModelRequest, ModelResponse } from "../model/model.ts"
 
 export type EffortGovernorOptions = Readonly<{
   /** The economical wire: the same model at a reduced reasoning effort. */
@@ -32,19 +30,19 @@ export class EffortGovernor implements Model {
     this.#log = options.log
   }
 
-  complete(context: Context, signal?: AbortSignal, observe?: boolean): Promise<Completion> {
-    const reason = this.#judge(context)
+  respond(request: ModelRequest, signal?: AbortSignal, observe?: boolean): Promise<ModelResponse> {
+    const reason = this.#judge(request)
     this.#log?.info("effort", { tier: reason === "routine" ? "calm" : "sharp", reason })
-    return (reason === "routine" ? this.#calm : this.#sharp).complete(context, signal, observe)
+    return (reason === "routine" ? this.#calm : this.#sharp).respond(request, signal, observe)
   }
 
-  #judge(context: Context): "opening" | "trouble" | "routine" {
+  #judge(context: ModelRequest): "opening" | "trouble" | "routine" {
     const messages = context.messages
     if (!messages.some((message) => message.role === "assistant")) return "opening"
     for (let at = messages.length - 1; at >= 0; at -= 1) {
       const message = messages[at]
       if (message === undefined || message.role === "assistant") break
-      if (message.blocks.some((block) => block.type === "tool_result" && block.is_error === true)) return "trouble"
+      if (message.content.some((block) => block.type === "tool_result" && block.error === true)) return "trouble"
     }
     return "routine"
   }

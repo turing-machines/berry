@@ -11,9 +11,10 @@ import { Lineage } from "./lineage.ts"
  * Processor's responsibility. */
 export const forkOf = (block: Block): Readonly<{ call: string; at: number }> | undefined => {
   if (block.provenance !== "processor" || block.body.kind !== "output") return undefined
-  const completion = block.body.completion
-  if (completion.stop !== "halt" || completion.call?.tool !== "call" || completion.calls !== undefined || completion.reasoning !== undefined || completion.content.length !== 1) return undefined
-  const part = completion.content[0]
+  const { status, items, continuation, usage } = block.body
+  if (status !== "completed" || items.length !== 2 || continuation !== undefined || usage !== undefined) return undefined
+  const [part, call] = items
+  if (call?.kind !== "call" || call.tool !== "call") return undefined
   if (part?.kind !== "json" || !CanonicalCodec.isRecord(part.value) || Object.keys(part.value).length !== 1) return undefined
   const fork = part.value["fork"]
   if (!CanonicalCodec.isRecord(fork) || Object.keys(fork).length !== 2) return undefined

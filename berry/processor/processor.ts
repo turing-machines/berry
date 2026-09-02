@@ -1,6 +1,6 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
-import { callsOf } from "./completion.ts"
+import { outputOf } from "./output.ts"
 import { Dispatcher, type DispatchDecoded, type InstructionOutcome } from "./dispatch.ts"
 import { ProcessorFault } from "./fault.ts"
 import { forkOf, frameOf } from "./fork.ts"
@@ -8,10 +8,10 @@ import { Loop } from "./loop.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { ContextCompiler, INSTRUCTIONS } from "./compile.ts"
 import type { HeadPort, LogPort, ToolPort, ToolRequest } from "./port.ts"
-import type { Model } from "../model/model.ts"
+import type { Model, ModelResponse } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
-import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
-import { BlockDraft, blocksOf, childHeadOf, faultContent, valueContent } from "../memory/block.ts"
+import type { Block, Call, Content, Output, Part, Provenance } from "../memory/block.ts"
+import { BlockDraft, blocksOf, callsOf, childHeadOf, contentOf, faultContent, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -108,7 +108,7 @@ export class Processor {
         block: (address) => this.#block(address),
         builtin: (tool) => this.#builtin(tool),
         compile: (registers) => this.#organ.compiler.compile(registers),
-        decode: (completion, context) => this.#decode(completion, context),
+        decode: (output, context) => this.#decode(output, context),
         derive: (head) => this.#derive(head),
         execute: (output, call, addresses, page) => this.#execute(output, call, addresses, page),
         halted: (registers) => this.#halted(registers),
@@ -266,7 +266,7 @@ export class Processor {
           }
         } else {
           const request = this.#memory.get(block.body.call)
-          if (request?.body.kind === "output" && callsOf(request.body.completion)[block.body.at ?? 0]?.tool === "call") {
+          if (request?.body.kind === "output" && callsOf(request.body.items)[block.body.at ?? 0]?.tool === "call") {
             for (const part of block.body.content) {
               if (part.kind !== "block") continue
               const named = this.#memory.get(part.block)
@@ -310,7 +310,7 @@ export class Processor {
     }
     let decoded: DispatchDecoded
     try {
-      decoded = this.#decode(request.body.completion, this.#organ.compiler.compile(this.#priorRegisters(request)))
+      decoded = this.#decode(request.body, this.#organ.compiler.compile(this.#priorRegisters(request)))
     } catch {
       return none
     }
@@ -401,15 +401,14 @@ export class Processor {
     if (request.tool !== "call") throw new ProcessorFault("invalid_registers", "fork requires a call request")
     const output = this.#block(request.output)
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "fork request is not an output Block")
-    const call = callsOf(output.body.completion)[request.at]
+    const call = callsOf(output.body.items)[request.at]
     if (call?.tool !== "call") throw new ProcessorFault("invalid_registers", "fork request does not name a call slot")
     const parents = this.#forkParents(output, call)
     if (parents === undefined) throw new ProcessorFault("invalid_registers", "fork request names an address its caller never recorded")
     const [lead, ...references] = parents
     return this.#memory.append(BlockDraft.output({
-      stop: "halt",
-      content: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }],
-      call,
+      status: "completed",
+      items: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }, call],
     }, lead as Address, "processor", references))
   }
 
@@ -443,12 +442,12 @@ export class Processor {
     if (registers.frame?.equals(frame) !== true) return undefined
     const head = this.#block(registers.head)
     if (head.body.kind !== "output") return undefined
-    if (head.body.completion.stop !== "halt") return head.address
-    if (callsOf(head.body.completion).length > 0) return undefined
+    if (head.body.status !== "completed") return head.address
+    if (callsOf(head.body.items).length > 0) return undefined
     return this.#openFrames(head.address, frame).length === 0 ? head.address : undefined
   }
 
-  /** One instruction cycle contains exactly one accepted model completion. */
+  /** One instruction cycle contains exactly one accepted model response. */
   async #stepAt(head: Address, options: StepOptions = {}): Promise<StepResult> {
     const registers = this.#derive(head)
     const standing = this.#dispatcher.settleRecordedOutput(registers)
@@ -464,31 +463,32 @@ export class Processor {
     const cycle = registers
     const organ = this.#organ
     const context = organ.compiler.compile(cycle)
-    let completion: Completion
+    let response: ModelResponse
     try {
-      completion = await this.#infer(organ.model, context, options.observe ?? true, options.signal)
+      response = await this.#infer(organ.model, context, options.observe ?? true, options.signal)
     } catch (error) {
       if (options.signal?.aborted === true || options.isCurrent?.() === false) throw new DOMException("cycle superseded", "AbortError")
       if (error instanceof ProcessorFault) throw error
       throw new ProcessorFault("infer_failed", "the model did not complete the cycle", { cause: error })
     }
     if (options.signal?.aborted === true || options.isCurrent?.() === false) throw new DOMException("cycle superseded", "AbortError")
+    const modelOutput = outputOf(response)
     const addresses = Resolver.from(context.addresses)
-    const recorded = this.#recordedCompletion(completion, addresses, cycle, context.tools)
-    const calls = callsOf(recorded)
-    if (recorded.stop !== "halt" && calls.length > 0) {
-      throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
+    const recorded = this.#recordedOutput(modelOutput, addresses, cycle, context.tools)
+    const calls = callsOf(recorded.items)
+    if (recorded.status !== "completed" && calls.length > 0) {
+      throw new ProcessorFault("parse_failure", "a terminal model output cannot request an instruction")
     }
-    if (this.#json.stringify(Quote.completionJson(recorded)).length > organ.outputWindow) {
-      throw new ProcessorFault("output_overflow", "the model completion exceeds the output window")
+    if (this.#json.stringify(Quote.outputJson(recorded)).length > organ.outputWindow) {
+      throw new ProcessorFault("output_overflow", "the model output exceeds the output window")
     }
 
     const references = Address.unique([
-      ...addresses.references(recorded.content),
+      ...addresses.references(contentOf(recorded.items)),
       ...calls.flatMap((call) => this.#callReferences(call, addresses)),
     ])
     const output = this.#memory.append(BlockDraft.output(recorded, cycle.head, "model", references))
-    if (recorded.stop !== "halt") return { head: output, halted: true }
+    if (recorded.status !== "completed") return { head: output, halted: true }
     const dispatched = this.#dispatcher.dispatch(this.#block(output), context, this.#derive(output))
     return {
       head: dispatched.registers.head,
@@ -502,7 +502,7 @@ export class Processor {
     const registers = this.#derive(headAddress)
     if (this.#halted(registers)) return registers.head
     const draft = BlockDraft.output(
-      { stop: "watchdog", content: [{ kind: "json", value: { error: "watchdog", maxSteps } }] },
+      { status: "watchdog", items: [{ kind: "json", value: { error: "watchdog", maxSteps } }] },
       registers.head,
       "processor",
     )
@@ -512,27 +512,26 @@ export class Processor {
   #trapAt(headAddress: Address, fault: ProcessorFault): Address {
     const registers = this.#derive(headAddress)
     if (this.#halted(registers)) return registers.head
-    return this.#memory.append(BlockDraft.output({ stop: "trap", content: faultContent(fault.code, fault.message) }, registers.head, "processor"))
+    return this.#memory.append(BlockDraft.output({ status: "incomplete", items: faultContent(fault.code, fault.message) }, registers.head, "processor"))
   }
 
-  async #infer(model: Model, context: Context, observe: boolean, signal?: AbortSignal): Promise<Completion> {
-    if (signal === undefined) return model.complete(context, undefined, observe)
+  async #infer(model: Model, context: Context, observe: boolean, signal?: AbortSignal): Promise<ModelResponse> {
+    if (signal === undefined) return model.respond(context, undefined, observe)
     if (signal.aborted) throw new DOMException("cycle superseded", "AbortError")
     let rejectAbort: ((reason: DOMException) => void) | undefined
     const interrupted = new Promise<never>((_resolve, reject) => { rejectAbort = reject })
     const abort = (): void => rejectAbort?.(new DOMException("cycle superseded", "AbortError"))
     signal.addEventListener("abort", abort, { once: true })
     try {
-      return await Promise.race([model.complete(context, signal, observe), interrupted])
+      return await Promise.race([model.respond(context, signal, observe), interrupted])
     } finally {
       signal.removeEventListener("abort", abort)
     }
   }
 
-  #decode(completion: Completion, context: Context): DispatchDecoded {
-    if (completion.call !== undefined && completion.calls !== undefined) throw new ProcessorFault("parse_failure", "completion has two call notations")
-    if (completion.stop !== "halt") throw new ProcessorFault("parse_failure", `model stop ${completion.stop} is not an instruction boundary`)
-    const calls = callsOf(completion)
+  #decode(output: Output, context: Context): DispatchDecoded {
+    if (output.status !== "completed") throw new ProcessorFault("parse_failure", `model status ${output.status} is not an instruction boundary`)
+    const calls = callsOf(output.items)
     const definitions = new Map(context.tools.map((tool) => [tool.name, tool] as const))
     const addresses = Resolver.from(context.addresses)
     const faults = new Map<number, ProcessorFault>()
@@ -697,7 +696,7 @@ export class Processor {
     if (result.body.call === undefined) return { ...prior, head: result.address }
     const callBlock = this.#block(result.body.call)
     if (callBlock.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result does not answer an output")
-    const calls = callsOf(callBlock.body.completion)
+    const calls = callsOf(callBlock.body.items)
     const at = result.body.at ?? 0
     const call = calls[at]
     const status = result.body.content.find((held) => held.kind === "json")
@@ -727,13 +726,13 @@ export class Processor {
   #frameCall(block: Block): Call | undefined {
     const fork = forkOf(block)
     if (fork === undefined || block.body.kind !== "output") return undefined
-    const entryCall = block.body.completion.call
+    const entryCall = callsOf(block.body.items)[0]
     if (entryCall === undefined) return undefined
     const callerAddress = Address.of(fork.call)
     if (callerAddress === undefined) return undefined
     const caller = this.#memory.get(callerAddress)
     if (caller?.body.kind !== "output") return undefined
-    const call = callsOf(caller.body.completion)[fork.at]
+    const call = callsOf(caller.body.items)[fork.at]
     if (call?.tool !== "call" || this.#json.stringify(call.args) !== this.#json.stringify(entryCall.args)) return undefined
     const expected = this.#forkParents(caller, call)
     return expected !== undefined && Address.same(expected, this.#graph.parents(block.address)) ? entryCall : undefined
@@ -749,8 +748,8 @@ export class Processor {
   #halted(registers: Registers): boolean {
     const block = this.#block(registers.head)
     if (block.body.kind !== "output") return false
-    if (block.body.completion.stop !== "halt") return true
-    return callsOf(block.body.completion).length === 0 && registers.frame === undefined
+    if (block.body.status !== "completed") return true
+    return callsOf(block.body.items).length === 0 && registers.frame === undefined
   }
 
   #lineage(head: Address): Lineage {
@@ -768,10 +767,10 @@ export class Processor {
   }
 
 
-  #recordedCompletion(completion: Completion, resolver: Resolver, registers: Registers, tools: Context["tools"]): Completion {
+  #recordedOutput(output: Output, resolver: Resolver, registers: Registers, tools: Context["tools"]): Output {
     const definitions = new Map(tools.map((tool) => [tool.name, tool] as const))
     const relocate = (call: Call, source: Json): Call => {
-      if (!CanonicalCodec.isRecord(source)) return { tool: call.tool, args: source }
+      if (!CanonicalCodec.isRecord(source)) return { kind: "call", tool: call.tool, args: source }
       const args: Record<string, Json> = { ...source }
       const resolve = (value: string): Address | undefined => {
         if (value === "head") return registers.head
@@ -843,7 +842,7 @@ export class Processor {
         default:
           break
       }
-      return { tool: call.tool, args }
+      return { kind: "call", tool: call.tool, args }
     }
     const canonical = (call: Call): Call => {
       const definition = definitions.get(call.tool)
@@ -861,13 +860,8 @@ export class Processor {
       return candidates[0] ?? relocate(call, call.args)
     }
     return {
-      stop: completion.stop,
-      content: completion.content,
-      ...(completion.call === undefined ? {} : { call: canonical(completion.call) }),
-      ...(completion.calls === undefined ? {} : { calls: completion.calls.map(canonical) }),
-      // the provider's reasoning record rides the completion untouched; it is
-      // not words, so #completionJson never counts it against the output window
-      ...(completion.reasoning === undefined ? {} : { reasoning: completion.reasoning }),
+      ...output,
+      items: output.items.map((item) => item.kind === "call" ? canonical(item) : item),
     }
   }
 
@@ -1094,7 +1088,7 @@ export class Processor {
       if (result?.body.kind !== "result") return current
       const request = result.body.call === undefined ? undefined : this.#memory.get(result.body.call)
       if (request?.body.kind !== "output") return current
-      const call = callsOf(request.body.completion)[result.body.at ?? 0]
+      const call = callsOf(request.body.items)[result.body.at ?? 0]
       if (call?.tool !== "load" || !CanonicalCodec.isRecord(call.args)) return current
       const from = call.args["from"]
       const point = Array.isArray(from) && from.length === 1 ? from[0] : from

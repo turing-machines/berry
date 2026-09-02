@@ -11,7 +11,7 @@ import ts from "typescript"
  * 1. DIRECTION — each layer names exactly what it may reach; the table is
  *    the whole grant. The core (memory, processor) is pure: its one host
  *    import is node:crypto, and no layer above it is reachable even as a
- *    type — except the sanctioned component seam (machine ⇄ model, type-only).
+ *    type — except sanctioned ports and primitive value contracts, type-only.
  * 2. NO VALUE CYCLE — a value cycle evaluates a partially initialized
  *    module; type-only edges are erased at runtime and stay lawful.
  * 3. SEALED ENDPOINTS — server/wire.ts imports nothing, so a client bundle
@@ -48,7 +48,7 @@ const LAYERS: Readonly<{ [name: string]: Layer }> = {
   processor: { may: ["memory", "processor"], types: ["model"], platform: [], npm: false },
   machine: { may: ["memory", "processor", "machine"], types: ["model", "world"], platform: [], npm: false },
   // yaml: the catalog IS a yaml document; a proven parser is bought, never hand-rolled
-  model: { may: ["memory", "model"], types: ["processor"], platform: ["node:fs"], npm: ["yaml"] },
+  model: { may: ["model"], types: ["memory", "processor"], platform: ["node:fs"], npm: ["yaml"] },
   infra: { may: ["infra"], platform: ["node:fs"], npm: false },
   // types world: the tool seam — a port defined in world (computer) is
   // driven by an adapter; type-only, the mirror of world's ToolDefinition read

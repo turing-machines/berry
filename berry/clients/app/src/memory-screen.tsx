@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
 import { createElement, useCallback, useEffect, useState } from "react"
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native"
-import type { LineageRow, WireBlock, WirePart } from "../../../server/wire.ts"
+import { wireCalls, type LineageRow, type WireBlock, type WirePart } from "../../../server/wire.ts"
 import { AddressLink, Pieces } from "./address-link.tsx"
 import { labelOf, piecesOf, quoteCaption, spell } from "./address.ts"
 import { FaultError } from "./api.ts"
@@ -61,8 +61,8 @@ const PartView = ({ part, targets, onOpen }: { part: Exclude<WirePart, { kind: "
 const glyphOf = (row: LineageRow): Readonly<{ icon: keyof typeof Ionicons.glyphMap; tint: string }> => {
   if (row.kind === "input") return { icon: "arrow-forward-circle-outline", tint: color.accent }
   if (row.kind === "output") {
-    if (row.stop === "trap") return { icon: "warning-outline", tint: color.danger }
-    if (row.stop === "watchdog") return { icon: "alarm-outline", tint: color.warn }
+    if (row.status === "incomplete" || row.status === "refused") return { icon: "warning-outline", tint: color.danger }
+    if (row.status === "watchdog") return { icon: "alarm-outline", tint: color.warn }
     return row.tool === undefined ? { icon: "chatbubble-ellipses-outline", tint: color.inkSecondary } : { icon: "build-outline", tint: color.inkSecondary }
   }
   if (row.kind === "result") return { icon: "return-down-back-outline", tint: color.inkMuted }
@@ -209,11 +209,11 @@ export const MemoryScreen = ({ machine, address, onOpen }: { machine: MachineHan
           >
             <Ionicons name={glyph.icon} size={14} color={glyph.tint} style={styles.rowGlyph} />
             <View style={styles.rowBody}>
-              <Text style={[styles.rowSummary, row.stop === "trap" && styles.rowDanger, row.declaration === true && styles.rowDeclaration]} numberOfLines={1}>
+              <Text style={[styles.rowSummary, (row.status === "incomplete" || row.status === "refused") && styles.rowDanger, row.declaration === true && styles.rowDeclaration]} numberOfLines={1}>
                 {row.summary}
               </Text>
               <Text style={styles.rowMeta} numberOfLines={1}>
-                {row.kind}{row.stop !== undefined && row.stop !== "halt" ? ` · ${row.stop}` : ""}{row.tool !== undefined ? ` · ${row.tool}` : ""} · {nameOf(row.address)}
+                {row.kind}{row.status !== undefined && row.status !== "completed" ? ` · ${row.status}` : ""}{row.tool !== undefined ? ` · ${row.tool}` : ""} · {nameOf(row.address)}
               </Text>
             </View>
             {badges.map((badge) => <Text key={badge} style={styles.badge}>{badge}</Text>)}
@@ -239,7 +239,7 @@ export const MemoryScreen = ({ machine, address, onOpen }: { machine: MachineHan
       <Text style={styles.words}>{selection.entry.size} bytes · immutable byte value</Text>
       <Text style={styles.muted}>Payload bytes are read through the descriptor Block that names this Blob.</Text>
     </> : block === undefined ? null : <>
-      <Text style={styles.caption}>{block.body.kind}{block.body.kind === "output" ? ` · ${block.body.completion.stop}` : ""} · {block.provenance} · {selection.entry.size} bytes</Text>
+      <Text style={styles.caption}>{block.body.kind}{block.body.kind === "output" ? ` · ${block.body.status}${block.body.reason === undefined ? "" : ` · ${block.body.reason}`}` : ""} · {block.provenance} · {selection.entry.size} bytes</Text>
       <Text style={styles.address} selectable>{block.id}</Text>
 
       {block.parents.length > 0 && <>
@@ -293,8 +293,14 @@ export const MemoryScreen = ({ machine, address, onOpen }: { machine: MachineHan
         </View>)}
       </> : content.filter((part) => part.kind !== "block").length === 0 ? <Text style={styles.muted}>none</Text> : content.flatMap((part, at) => part.kind === "block" ? [] : [<PartView key={at} part={part} targets={block.parents} onOpen={onOpen} />])}
 
-      {block.body.kind === "output" && (block.body.completion.call !== undefined || block.body.completion.calls !== undefined) ? <>
-        <Text style={styles.groupTitle}>calls</Text><Text style={styles.json} selectable>{JSON.stringify(block.body.completion.calls ?? [block.body.completion.call], null, 2)}</Text>
+      {block.body.kind === "output" && wireCalls(block.body.items).length > 0 ? <>
+        <Text style={styles.groupTitle}>calls</Text><Text style={styles.json} selectable>{JSON.stringify(wireCalls(block.body.items), null, 2)}</Text>
+      </> : null}
+      {block.body.kind === "output" && block.body.usage !== undefined ? <>
+        <Text style={styles.groupTitle}>usage</Text><Text style={styles.json} selectable>{JSON.stringify(block.body.usage, null, 2)}</Text>
+      </> : null}
+      {block.body.kind === "output" && block.body.continuation !== undefined ? <>
+        <Text style={styles.groupTitle}>continuation</Text><Text style={styles.json} selectable>{JSON.stringify(block.body.continuation, null, 2)}</Text>
       </> : null}
     </>}
   </ScrollView>
