@@ -1077,6 +1077,10 @@ The workspace exposes ordinary outside Tools over its filesystem port.
 `read_file` admits one complete file through `FileGraph` and returns its exact
 media-agnostic Payload as a typed result value. The same result immediately
 presents every representation the standing consumers support: textual media
+— a textual media type, or, where the label claims nothing
+(`application/octet-stream`), bytes whose head is UTF-8 text, one reading
+`load`, the window, `read_file` and the concealment share, while an explicit
+claim such as `image/png` stands as declared —
 carries one bounded UTF-8 page with a derived line-number overlay, image media
 rides the standing payload carrier when the Model reads images, and every
 other Model modality remains an opaque typed value. Line numbers are
@@ -1573,7 +1577,11 @@ distinct client-rasterized lease and receives its private drive capability as
 process identity and caption, and Glass derives the Berry route from its own
 connected server. Navigation resolves to the derived route origin, which
 serves no machine control doors; the iframe additionally keeps it opaque. A
-pane remains the client-rasterized alternative provisioned at spawn.
+pane remains the client-rasterized alternative provisioned at spawn; it
+stands as a view from the moment the program attaches its drive wire until
+the process ends — the record states that attach as a `pane` event, the
+pane's liveness evidence as the probe is the route's — so a program that dies
+before driving publishes no view and raises no tab.
 The machine never rasterizes either face: it routes, and the eye or program's
 own renderer draws.
 Consequently an already serving loopback application is presented by its

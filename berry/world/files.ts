@@ -233,7 +233,7 @@ type FileToolsOptions = Readonly<{
 export const concealedNode = (node: FileNode, conceal: ((text: string) => string) | undefined): FileNode => {
   if (conceal === undefined) return node
   if (node.kind === "tree") return { kind: "tree", entries: node.entries.map((entry) => ({ label: entry.label, node: concealedNode(entry.node, conceal) })) }
-  if (!Payload.textual(node.mediaType)) return node
+  if (!Payload.readsAsText(node.mediaType, () => node.chunks())) return node
   const bytes = Buffer.concat([...node.chunks()])
   let text: string
   try {
@@ -345,7 +345,8 @@ class ReadFile extends FileTool {
       binding,
       ...presentationRoad(loaded, root),
     ]
-    const textual = Payload.textual(loaded.mediaType)
+    // text by its bytes, not its name: an extensionless script or Makefile previews too
+    const textual = Payload.readsAsText(loaded.mediaType, () => loaded.chunks())
     if (!textual || loaded.size > READ_FILE_BYTES) {
       return result(textual
         ? { preview: false, reason: `text preview is bounded to ${READ_FILE_BYTES} bytes; load the returned value by offset` }

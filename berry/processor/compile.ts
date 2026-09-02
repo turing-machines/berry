@@ -571,7 +571,7 @@ export class ContextCompiler {
         // load; any other kind becomes a workspace file through write_file
         // — an attachment once read as "not delivered" for want of these
         // words, and the model taught the operator a re-upload ritual.
-        const road = Payload.textual(block.body.mediaType)
+        const road = Payload.open(this.#memory, part.block).isText()
           ? "; body unread — load this address with offset to read it"
           : `; write_file {"path", "from": this address} places it into the workspace`
         return `payload ${target} (${block.body.mediaType}, ${block.body.size} bytes${road})`

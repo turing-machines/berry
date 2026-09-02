@@ -757,6 +757,44 @@ test("THE HOLD is bounded: the oldest bytes fall off at a line, counted on the r
   await sessions.shutdown()
 })
 
+test("a pane view stands from the program's drive attach, stated as a pane event: a launcher that dies at argv raises no tab", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, door: "http://127.0.0.1:1" })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"d".repeat(63)}7`)
+  // the launcher that dies at argv: provisioned, never driven, never a view
+  const dead = sessions.name(origin, 0)
+  await sessions.open(dead, { kind: "command", command: "browser", notify: "terminal", pane: { title: "YouTube" } })
+  sessions.commit(dead)
+  assert.deepEqual(sessions.views(), [])
+  const first = computer.processes[0] as FakeProcess
+  first.emit({ kind: "stderr", bytes: new TextEncoder().encode('{"error":"unknown or invalid shared-browser option --url https://x"}\n') })
+  first.emit({ kind: "exit", code: 2, signal: null })
+  await until(() => notices.some((notice) => JSON.stringify(notice.content).includes('"exit"')))
+  assert.deepEqual(sessions.views(), [])
+  assert.equal(notices.some((notice) => JSON.stringify(notice.content).includes('"pane"')), false)
+  // the one that drives: the attach is the evidence, recorded and quiet, and the view stands until death
+  const live = sessions.name(origin, 1)
+  await sessions.open(live, { kind: "command", command: "browser", notify: "terminal", pane: { title: "YouTube" } })
+  sessions.commit(live)
+  assert.deepEqual(sessions.views(), [])
+  const session = sessions.paneByProcess(live)
+  assert.ok(session !== undefined)
+  session.attachDriver({ relay: () => undefined, close: () => undefined })
+  await until(() => notices.some((notice) => JSON.stringify(notice.content).includes('"pane"')))
+  const evidence = notices.find((notice) => JSON.stringify(notice.content).includes('"pane"'))
+  assert.equal(evidence?.wake, false)
+  assert.deepEqual(evidence?.content[0], { kind: "json", value: { process: live, sequence: 0, event: "pane", title: "YouTube" } })
+  assert.match(evidence?.content[1]?.kind === "text" ? evidence.content[1].text : "", /pane "YouTube" is driven/)
+  assert.deepEqual(sessions.views(), [{ kind: "pane", process: live, title: "YouTube", raise: true }])
+  const second = computer.processes[1] as FakeProcess
+  second.emit({ kind: "exit", code: 0, signal: null })
+  await until(() => sessions.views().length === 0)
+  await sessions.shutdown()
+})
+
 test("THE UNPUBLISHED ADDRESS is stated where it appears: an owned session's loopback URL without a route names the publication road; a routed one is concealed and says nothing", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()

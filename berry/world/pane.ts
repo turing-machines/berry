@@ -58,11 +58,22 @@ export class PaneSession {
   #driver: PaneSink | undefined
   #pending: PendingDriver | undefined
   #closed = false
+  #driven = false
   readonly #rendezvousMs: number
+  readonly #onDriven: (() => void) | undefined
 
-  constructor(process: string, rendezvousMs = RENDEZVOUS_MS) {
+  /** `onDriven` fires once, at the program's first drive attach — the
+   * pane's liveness evidence: a program that dies before driving never
+   * drove, and the view it asked for never stood. */
+  constructor(process: string, rendezvousMs = RENDEZVOUS_MS, onDriven?: () => void) {
     this.process = process
     this.#rendezvousMs = rendezvousMs
+    this.#onDriven = onDriven
+  }
+
+  /** Whether the program ever attached its drive wire: the view stands from then on. */
+  get driven(): boolean {
+    return this.#driven
   }
 
   /** The glass shell asks to host. Latest wins: a standing host is
@@ -98,6 +109,10 @@ export class PaneSession {
       return undefined
     }
     this.#severDriver(PANE_REPLACED, "pane driver replaced")
+    if (!this.#driven) {
+      this.#driven = true
+      this.#onDriven?.()
+    }
     if (this.#host !== undefined) {
       this.#driver = sink
       return () => {

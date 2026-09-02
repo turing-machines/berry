@@ -453,14 +453,31 @@ function shutdown(code = 0) {
   process.exit(code)
 }
 
+const USAGE = 'shared-browser takes at most a first page: spawn args ["--url", "<address>"] (a bare ["<address>"] reads the same); every later command arrives on stdin as one JSON line, and the pane caption is the spawn\'s own pane ask'
+
+// THE ARGV READER IS TOTAL over every spelling a caller's prior produces:
+// ["--url", "<address>"], ["--url=<address>"], a bare ["<address>"], and
+// one joined word ["--url <address>"] (two live launches died at argv on
+// the second and fourth of these). A refusal states the usage.
 function parseArgs(argv) {
   let url
-  for (let i = 0; i < argv.length; i += 1) {
-    const flag = argv[i]
-    const value = argv[++i]
-    if (flag === '--url' && typeof value === 'string' && value !== '') url = value
-    else if (flag === '--title') fail('the pane\'s caption is the spawn\'s own pane ask — spawn { ..., "pane": {"title": "<caption>"} }; this program takes no --title')
-    else fail(`unknown or invalid shared-browser option ${flag ?? '(missing)'}`)
+  const words = argv.flatMap((word) => (/^--url\s+\S/.test(word) ? word.split(/\s+/, 2) : [word]))
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i]
+    if (word === '--url') {
+      const value = words[++i]
+      if (typeof value !== 'string' || value === '') fail(`--url takes an address — ${USAGE}`)
+      url = value
+    } else if (word.startsWith('--url=')) {
+      url = word.slice('--url='.length)
+      if (url === '') fail(`--url takes an address — ${USAGE}`)
+    } else if (word === '--title') {
+      fail('the pane\'s caption is the spawn\'s own pane ask — spawn { ..., "pane": {"title": "<caption>"} }; this program takes no --title')
+    } else if (/^(?:https?:\/\/|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/:?#]|$))/i.test(word)) {
+      url = word
+    } else {
+      fail(`unknown or invalid shared-browser option ${word} — ${USAGE}`)
+    }
   }
   return { url }
 }

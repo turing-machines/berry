@@ -1305,6 +1305,36 @@ test("LOAD derives one immutable Tree descendant without widening Resolver", asy
   assert.equal(request?.parents.some((parent) => parent.equals(nested)), false)
 })
 
+test("LOAD reads a value as text by its bytes, not its label, and refuses a page of a binary naming the operands the model wrote", async () => {
+  // Witness (live tape 2026-09-02): an extensionless script admitted as
+  // application/octet-stream refused `load {from, limit}` with "load offset
+  // requires a text payload" — an operand the model never wrote, over a
+  // value that was text.
+  const { memory, genesis } = boot()
+  const script = Payload.fromBytes(memory, new TextEncoder().encode("#!/usr/bin/env node\nconsole.log(1)\n"), "application/octet-stream", "world").descriptor
+  const picture = Payload.fromBytes(memory, new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png", "world").descriptor
+  const input = memory.append(BlockDraft.input([{ kind: "block", block: script }, { kind: "block", block: picture }], genesis))
+  const scriptWord = `#${script.digest.slice(0, 12)}`
+  const pictureWord = `#${picture.digest.slice(0, 12)}`
+  const model = new TableModel((_context, at) => at === 0
+    ? instruction("load", { from: scriptWord, limit: 80 })
+    : instruction("load", { from: pictureWord, limit: 80 }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+  let result = memory.get(processor.snapshot())
+  const page = result?.body.kind === "result" ? result.body.content : []
+  assert.deepEqual(page[0], { kind: "json", value: { ok: true, at: 0, offset: 0, limit: 80, remaining: 0, line: { from: 1, to: 2, of: 2 } } })
+  assert.deepEqual(page[1], { kind: "text", text: "#!/usr/bin/env node\nconsole.log(1)\n" })
+
+  await processor.step()
+  result = memory.get(processor.snapshot())
+  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
+  const message = fault?.kind === "json" && CanonicalCodec.isRecord(fault.value) && CanonicalCodec.isRecord(fault.value["error"]) ? fault.value["error"]["message"] : undefined
+  assert.match(String(message), /^load limit and offset page a text value; this value is image\/png of 4 bytes and not UTF-8 text/)
+  assert.doesNotMatch(String(message), /requires a text payload/)
+})
+
 test("LOAD path under a non-Tree names the value it hit and the mending act, and a missing label lists the Tree", async () => {
   // Witness (live tape 2026-09-02): the model spelled the admitted skill's
   // sibling file as `from` and SKILL.md as `path`, met "crosses a value that

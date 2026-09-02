@@ -160,7 +160,10 @@ class LaunchProjection {
 
   #text(address: Address): string {
     const block = this.#memory.get(address)
-    if (block?.body.kind === "bytes" && Payload.textual(block.body.mediaType)) return Payload.open(this.#memory, address).text()
+    if (block?.body.kind === "bytes") {
+      const payload = Payload.open(this.#memory, address)
+      if (payload.isText()) return payload.text()
+    }
     if (block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")) {
       return block.body.content.map((part) => part.kind === "text" ? part.text : "").join("")
     }
@@ -185,7 +188,7 @@ class OutputProjection {
 
   /** Textual bytes as the record may hold them; other bytes verbatim. */
   #shown(bytes: Uint8Array, mediaType: string): Uint8Array {
-    if (!Payload.textual(mediaType)) return bytes
+    if (!Payload.readsAsText(mediaType, () => [bytes])) return bytes
     const text = utf8Text(bytes)
     if (text === undefined) return bytes
     const shown = this.#conceal(text)

@@ -6,9 +6,12 @@ operator drives it there directly, off the record, with full fidelity —
 video, audio, logins that survive restarts. The `shared-browser` program
 is the other operator: your driver on the machine's own road. Do not call it
 as a bounded tool. In `namespace entries`, locate `shared-browser` and copy
-the exact visible `#` hex address shown beside it into `spawn.command`; put an
-initial URL in `spawn.args`, set the `pane` title, and set `notify` to
-`terminal`. A positive call deliberately has no fake address example here.
+the exact visible `#` hex address shown beside it into `spawn.command`; put the
+first page in `spawn.args` as `["--url", "<address>"]` (a bare `["<address>"]`
+reads the same), set the `pane` title, and set `notify` to `terminal`. A
+positive call deliberately has no fake address example here. The program's
+source is that addressed value itself: `load` the address to read it — never
+hunt the host for a binary.
 
 The program's label is not an outside-tool reference and adding `#` to the
 label does not make one. Never append arguments to the addressed command
@@ -16,9 +19,10 @@ string. The spawn result is the launch acknowledgement; do not add
 `waitFor` or timeout to the spawn — readiness is a process event, while stdout
 is reserved for answers to later drive commands.
 
-The machine registers the pane at the spawn and hands the program its
-drive wire; the glass raises the pane as a dock tab. Optional
-`--url <address>` in `args` opens a first page. Spawn with
+The machine provisions the pane at the spawn and hands the program its
+drive wire; the pane stands — and the glass raises its dock tab — once the
+program attaches that wire, and the record states it as a `pane` event; a
+program that dies before attaching leaves no tab. Spawn with
 `notify: "terminal"`: output that follows your own write wakes you
 once — you never sleep on your own answer.
 

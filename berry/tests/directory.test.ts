@@ -398,6 +398,25 @@ test("a presentable value's ack names the presentation road; plain files stay qu
   assert.doesNotMatch(spoken(bare), /presents:/)
 })
 
+test("read_file previews an extensionless text file by its bytes: a Makefile is text though its name says nothing", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-workspace-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  writeFileSync(join(workspace, "Makefile"), "all:\n\tnode build.js\n")
+  writeFileSync(join(workspace, "blob"), new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]))
+  const graph = new FileGraph(volatileMemory())
+  const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+  const readFile = tools.find((tool) => tool.definition.name === "read_file")
+  assert.ok(readFile !== undefined)
+  const make = await readFile.invoke({ path: "Makefile" })
+  const preview = make.find((part) => part.kind === "text")
+  assert.ok(preview?.kind === "text")
+  assert.equal(preview.text, "1\tall:\n2\t\tnode build.js")
+  const receipt = make.find((part) => part.kind === "json")
+  assert.equal(receipt?.kind === "json" && CanonicalCodec.isRecord(receipt.value) ? receipt.value["mediaType"] : undefined, "application/octet-stream")
+  const blob = await readFile.invoke({ path: "blob" })
+  assert.equal(blob.some((part) => part.kind === "text"), false)
+})
+
 test("a missing path anchors: the same name under a taught spelling when it stands there, otherwise the deepest standing ancestor and what it holds", async (t) => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-workspace-"))
   t.after(() => rmSync(workspace, { recursive: true }))

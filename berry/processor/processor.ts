@@ -774,10 +774,10 @@ export class Processor {
         return this.#json.stringify(contentJson(block.body.content))
       case "output":
         return this.#json.stringify(this.#completionJson(block.body.completion))
-      case "bytes":
-        return Payload.textual(block.body.mediaType)
-          ? new TextDecoder("utf-8", { fatal: false }).decode(Payload.open(this.#memory, block.address).bytes())
-          : this.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })
+      case "bytes": {
+        const payload = Payload.open(this.#memory, block.address)
+        return payload.isText() ? payload.text() : this.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })
+      }
     }
   }
 
@@ -1054,10 +1054,15 @@ export class Processor {
     const { from, to } = selection
     if (from.equals(to)) {
       const block = this.#block(from)
-      if (block.body.kind === "bytes" && selection.offset !== undefined && !Payload.textual(block.body.mediaType)) {
-        throw new ProcessorFault("parse_failure", "load offset requires a text payload")
+      // a value reads as text by its bytes, not its label: a page of a
+      // binary is refused naming the operands the model used, the medium
+      // and the size — never an operand it did not write
+      const payload = block.body.kind === "bytes" ? Payload.open(this.#memory, from) : undefined
+      const textual = payload?.isText()
+      if (payload !== undefined && selection.offset !== undefined && textual !== true) {
+        throw new ProcessorFault("parse_failure", `load limit and offset page a text value; this value is ${payload.mediaType} of ${payload.size} bytes and not UTF-8 text: load it with neither for its descriptor, and read the medium with a modality or place it with write_file`)
       }
-      if (selection.offset !== undefined || (block.body.kind === "bytes" && Payload.textual(block.body.mediaType))) {
+      if (selection.offset !== undefined || textual === true) {
         const offset = selection.offset ?? 0
         const text = this.#readable(block)
         if (offset > 0 && offset >= text.length) {

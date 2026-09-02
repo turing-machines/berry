@@ -118,6 +118,7 @@ type Delivery =
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
   | Readonly<{ kind: "lost" | "suspended" | "revived" }>
   | Readonly<{ kind: "route"; title?: string; upstream: RouteEvidence }>
+  | Readonly<{ kind: "pane"; title: string }>
 
 /** One awaited stdin capture: while it stands, the session's deliveries
  * hold here instead of entering the event road; the first accepted
@@ -755,12 +756,12 @@ export class ComputerSessions {
     // Every selecting act carries the hold as its prefix — the owed answer,
     // the terminal — so the record keeps observed order; the machine's own
     // route evidence selects nothing and carries nothing.
-    const prefix = delivery.kind === "route" ? [] : this.#prefix(process, state)
+    const prefix = delivery.kind === "route" || delivery.kind === "pane" ? [] : this.#prefix(process, state)
     const notice = [...prefix, ...this.#notice(process, state, state.sequence++, delivery)]
     // THE WRITE DEBT: a written-to terminal-policy session owes one waking
     // answer. An in-band capture may have carried only the command's echo, so
     // the debt survives it and rides this road.
-    const wakes = delivery.kind !== "route" && (policy === "every" || (policy === "terminal" && (!stream || state.owed)))
+    const wakes = delivery.kind !== "route" && delivery.kind !== "pane" && (policy === "every" || (policy === "terminal" && (!stream || state.owed)))
     const wake = !this.#closing && !state.quiet && wakes
     if (wake && stream) state.owed = false
     this.#deliver?.({ content: notice, wake })
@@ -886,11 +887,17 @@ export class ComputerSessions {
     return [...spellings].filter(([spelling]) => spelling !== "").sort(([left], [right]) => right.length - left.length)
   }
 
+  /** The live views the glass shows: a titled route from its publication,
+   * a pane from the moment its program attached the drive wire — never
+   * from the spawn's intent alone (two launchers died at argv and the
+   * glass had already raised two dead tabs). */
   views(): readonly LiveView[] {
     const routed = [...this.#routes.values()].flatMap((route): readonly LiveView[] => route.title === undefined
       ? []
       : [{ kind: "route", process: route.process, title: route.title, raise: route.raise ?? true }])
-    const panes = [...this.#panes.entries()].map(([process, pane]): LiveView => ({ kind: "pane", process, title: pane.title, raise: pane.raise }))
+    const panes = [...this.#panes.entries()].flatMap(([process, pane]): readonly LiveView[] => pane.session.driven
+      ? [{ kind: "pane", process, title: pane.title, raise: pane.raise }]
+      : [])
     return [...routed, ...panes]
   }
 
@@ -1035,6 +1042,12 @@ export class ComputerSessions {
         { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}]\n` },
       ]
     }
+    if (delivery.kind === "pane") {
+      return [
+        { kind: "json", value: { process, sequence, event: "pane", title: delivery.title } },
+        { kind: "text", text: `[pane "${delivery.title}" is driven — the program attached its drive wire and the glass raises the tab]\n` },
+      ]
+    }
     if (!("bytes" in delivery)) throw new Error("unknown process delivery")
     let text = utf8Text(delivery.bytes)
     if (text !== undefined && delivery.kind === "stdout") text = this.#scanRoutes(process, state.launch, text)
@@ -1069,8 +1082,16 @@ export class ComputerSessions {
     this.#endPane(process)
     let token = randomBytes(24).toString("hex")
     while (this.#paneTokens.has(token)) token = randomBytes(24).toString("hex")
-    const session = new PaneSession(process)
-    this.#panes.set(process, { session, title: pane.title.slice(0, 64), raise: true })
+    const title = pane.title.slice(0, 64)
+    // THE PANE'S EVIDENCE, the probe's twin: the first drive attach is the
+    // moment the view stands, and it enters the record as a pane event
+    // that wakes nobody — the glass raises the tab on that fact.
+    const session = new PaneSession(process, undefined, () => {
+      const state = this.#sessions.get(process)
+      if (state === undefined || state.ended || this.#closing) return
+      void this.#receive(process, state, { kind: "pane", title })
+    })
+    this.#panes.set(process, { session, title, raise: true })
     this.#paneTokens.set(token, session)
     return `${this.#door.replace(/^http/, "ws")}/attach/${token}`
   }
@@ -1139,7 +1160,7 @@ export class ComputerSessions {
   /** The accepted-event class of one awaited observation: the selected
    * stream kind, or any terminal — a terminal always settles the wait. */
   static #accepts(waitFor: SessionWait): (delivery: Delivery) => boolean {
-    return (delivery) => delivery.kind !== "route" && (waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended")
+    return (delivery) => delivery.kind !== "route" && delivery.kind !== "pane" && (waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended")
   }
 
 }
