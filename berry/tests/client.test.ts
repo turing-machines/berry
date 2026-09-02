@@ -232,10 +232,10 @@ const STORED = `sha256:${"b".repeat(64)}`
 
 test("the receipt keeps the chip spinning and the RETURN closes it: a call's receipt names the frame entry and stays pending; the returned child head derives that frame and lands in chronology", () => {
   const top = { id: "call1", parents: [DECL], provenance: "model" as const, body: outputBody({ kind: "text", text: "launching" }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" })) }
-  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: outputBody({ kind: "json", value: { fork: { call: "call1", at: 0 } } }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" })) }
+  const entry = { id: "f1", parents: [DECL, "call1"], provenance: "processor" as const, body: outputBody({ kind: "json", value: { fork: 0 } }) }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
   const childEnd = { id: "c2", parents: ["f1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "child done" }) }
-  const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
+  const landed = { id: "ret1", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "block" as const, block: "c2" }] } }
 
   const running = pageOf([top, entry, receipt, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
   const launched = buildFeed(running).find((item) => item.kind === "card" && item.id === "call1#0")
@@ -261,9 +261,9 @@ test("Glass derives frame contexts from graph edges, never trace serialization o
   }
   const entry: WireBlock = {
     id: "f1",
-    parents: ["call1", DECL],
+    parents: [DECL, "call1"],
     provenance: "processor",
-    body: outputBody({ kind: "json", value: { fork: { call: "call1", at: 0 } } }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head" })),
+    body: outputBody({ kind: "json", value: { fork: 0 } }),
   }
   const child: WireBlock = {
     id: "child",
@@ -295,8 +295,7 @@ test("model content cannot forge a frame boundary in Glass", () => {
     parents: [],
     provenance: "model",
     body: outputBody(
-      { kind: "json", value: { fork: { call: "fiction", at: 0 } } },
-      toolCall("call", { system: "fiction", base: "head" }),
+      { kind: "json", value: { fork: 0 } },
     ),
   }
   const feed = buildFeed(pageOf([imitation]))
@@ -311,13 +310,13 @@ test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and i
   // call — arity one included — and the child's primary line descends from
   // the ENTRY (a fixture rooted elsewhere once hid the live "0 records"
   // divergence behind a green witness)
-  const entry = { id: "f1", parents: ["call1", DECL], provenance: "processor" as const, body: outputBody({ kind: "json", value: { fork: { call: "call1", at: 0 } } }, toolCall("call", { system: `#${DECL.slice(7, 19)}`, base: "head", argument: "the task" })) }
+  const entry = { id: "f1", parents: [DECL, "call1"], provenance: "processor" as const, body: outputBody({ kind: "json", value: { fork: 0 } }) }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
   const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "child at work" }, toolCall("store", { blocks: [{ content: [{ kind: "text", text: "x" }] }] })) }
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }] } }
   const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }] } }
   const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "done" }) }
-  const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "c2" }] } }
+  const resume = { id: "res", parents: ["rc1", "c2"], provenance: "processor" as const, body: { kind: "result" as const, content: [{ kind: "block" as const, block: "c2" }] } }
   const after = { id: "top2", parents: ["res"], provenance: "model" as const, body: outputBody({ kind: "text", text: "the routine returned" }) }
   // while the child runs: the stack says the child is current, the page is busy
   const running = pageOf([top, entry, receipt, childOut, childResult, aside, childEnd], [], [{ state: "current" }, { frame: "f1", system: DECL, state: "current" }], true)
@@ -374,9 +373,9 @@ test("a collapsed caller resolves the child head's recorded file link at the chr
   // the faithful shape: the processor's frame entry is the child's frame
   const shotFrame: WireBlock = {
     id: "shot-frame",
-    parents: ["shot-call", DECL],
+    parents: [DECL, "shot-call"],
     provenance: "processor",
-    body: outputBody({ kind: "json", value: { fork: { call: "shot-call", at: 0 } } }, toolCall("call", { system: DECL, base: "head", argument: "write the report" })),
+    body: outputBody({ kind: "json", value: { fork: 0 } }),
   }
   const written: WireBlock = {
     id: "report-written",
@@ -748,14 +747,11 @@ test("fork slots keep distinct arguments and fold each recorded branch behind on
       toolCall("call", { system, base: "head", argument: "second brief" }),
     ),
   }
-  const frame = (id: string, at: number, argument: string): WireBlock => ({
+  const frame = (id: string, at: number): WireBlock => ({
     id,
-    parents: ["fork-request", system],
+    parents: [system, "fork-request"],
     provenance: "processor",
-    body: outputBody(
-      { kind: "json", value: { fork: { call: "fork-request", at } } },
-      toolCall("call", { system, base: "head", argument }),
-    ),
+    body: outputBody({ kind: "json", value: { fork: at } }),
   })
   const child = (id: string, frameId: string, text: string): WireBlock => ({
     id,
@@ -769,8 +765,8 @@ test("fork slots keep distinct arguments and fold each recorded branch behind on
     provenance: "processor",
     body: { kind: "result", call: "fork-request", at, content: [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }] },
   })
-  const firstFrame = frame("frame-0", 0, "first brief")
-  const secondFrame = frame("frame-1", 1, "second brief")
+  const firstFrame = frame("frame-0", 0)
+  const secondFrame = frame("frame-1", 1)
   const firstAnswer = child("answer-0", "frame-0", "first answer")
   const secondAnswer = child("answer-1", "frame-1", "second answer")
   const trace = [

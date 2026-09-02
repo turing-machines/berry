@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { Address, type MemoryDomain } from "../memory/address.ts"
 import { Blob } from "../memory/blob.ts"
-import { BlockCodec, BlockDraft, blocksOf, childHeadOf, quotePart, valueContent } from "../memory/block.ts"
+import { BlockCodec, BlockDraft, blocksOf, childHeadOf, quotePart } from "../memory/block.ts"
 import { Quote } from "../memory/quote.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -250,12 +250,13 @@ test("an unpaired result is exactly one child-head return with no copied identit
   const memory = volatileMemory()
   const parentHead = memory.append(BlockDraft.data(words("parent"), "world"))
   const childHead = memory.append(BlockDraft.data(words("child"), "model"))
-  const returned = memory.append(BlockDraft.result(undefined, valueContent(childHead), { lead: parentHead }))
+  const returned = memory.append(BlockDraft.result(undefined, [{ kind: "block", block: childHead }], { lead: parentHead }))
   const block = memory.get(returned)
 
   assert.ok(block?.body.kind === "result")
   assert.equal(block.body.call, undefined)
   assert.equal(block.body.at, undefined)
+  assert.deepEqual(block.body.content, [{ kind: "block", block: childHead }])
   assert.equal(childHeadOf(block.body)?.equals(childHead), true)
   assert.deepEqual(block.parents, [parentHead, childHead])
   assert.throws(() => BlockDraft.result(undefined, words("not a child head"), { lead: parentHead }))

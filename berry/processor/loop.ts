@@ -47,7 +47,7 @@ type FrameObservation = {
  * Every owner holds a lease; a landing lands only while it stands. */
 type Owner = Line | FrameObservation
 
-export type LoopOptions = Readonly<{
+type LoopOptions = Readonly<{
   tools: ToolPort
   transition: Readonly<{
     /** Service the door's staged words at the instruction boundary. */

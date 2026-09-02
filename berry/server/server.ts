@@ -16,7 +16,7 @@ import { Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ModelEvents, ModelMessage, StreamEvent } from "../model/model.ts"
-import { forkOf, frameOf } from "../processor/fork.ts"
+import { frameCallOf, frameOf } from "../processor/fork.ts"
 import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
@@ -676,9 +676,6 @@ export class BerryServer {
     }
     const returned = new Set<string>()
     for (const block of blocks) {
-      if (block.body.kind !== "result") continue
-      const record = block.body.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value))
-      if (record?.kind !== "json" || !CanonicalCodec.isRecord(record.value) || record.value["ok"] !== true || block.body.call !== undefined) continue
       const head = childHeadOf(block.body)
       if (head === undefined) continue
       const frame = frameOf(this.#world.memory, graph, head)
@@ -696,9 +693,8 @@ export class BerryServer {
     for (const block of blocks) {
       // only the processor's frame entry is a frame; a model's request —
       // any arity, one included — is the fork point, never a frame row
-      if (block.body.kind !== "output" || forkOf(block) === undefined) continue
-      const call = callsOf(block.body.items)[0]
-      if (call?.tool !== "call") continue
+      const call = frameCallOf(this.#world.memory, graph, block)
+      if (call === undefined) continue
       const state = returned.has(block.address.value) ? "returned" : "current"
       const system = CanonicalCodec.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
       frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })

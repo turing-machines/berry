@@ -14,18 +14,16 @@ export type DispatchDecoded = Readonly<{
 
 export type InstructionOutcome = Readonly<{
   content: Content
-  references?: readonly Address[]
 }>
 
-export type DispatchResult = Readonly<{
+type DispatchResult = Readonly<{
   registers: Registers
   requests?: readonly ToolRequest[]
 }>
 
-export type DispatcherOptions = Readonly<{
+type DispatcherOptions = Readonly<{
   semantics: Readonly<{
-    appendFault(output: Block, at: number, fault: ProcessorFault): Registers
-    appendResult(output: Block, at: number, lead: Address, content: Content, references?: readonly Address[]): Address
+    appendResult(output: Block, at: number, lead: Address, content: Content): Address
     block(address: Address): Block
     builtin(tool: string): boolean
     compile(registers: Registers): Context
@@ -69,7 +67,8 @@ export class Dispatcher {
       decoded = this.#semantics.decode(output.body, context)
     } catch (error) {
       const fault = error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", "the output is not an instruction", { cause: error })
-      return { registers: this.#semantics.appendFault(output, 0, fault) }
+      const head = this.#semantics.appendResult(output, 0, output.address, faultContent(fault.code, fault.message))
+      return { registers: this.#semantics.derive(head) }
     }
 
     if (decoded.calls.length === 0) {
@@ -114,7 +113,7 @@ export class Dispatcher {
       if (!this.#semantics.builtin(call.tool) || call.tool === "call") continue
       try {
         const outcome = this.#semantics.execute(output, call, decoded.addresses, context.page)
-        lead = this.#semantics.appendResult(output, at, lead, outcome.content, outcome.references)
+        lead = this.#semantics.appendResult(output, at, lead, outcome.content)
       } catch (error) {
         const fault = error instanceof ProcessorFault
           ? error

@@ -255,7 +255,7 @@ const checkArchitecture = (): readonly string[] => {
     violations.push("processor/processor.ts: Processor is the required execution owner")
   } else {
     const names = memberNames(processorClass, processorSource)
-    for (const required of ["head", "stepAt", "fork", "landAt"]) {
+    for (const required of ["head", "stepAt", "fork", "appendResult"]) {
       if (!names.has(required)) violations.push(`processor/processor.ts: Processor must own ${required} (§8, §11)`)
     }
     const heads = propertiesTyped(processorClass, processorSource, "HeadPort")

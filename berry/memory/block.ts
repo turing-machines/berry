@@ -64,7 +64,7 @@ export const contentOf = (items: readonly OutputItem[]): Content =>
 export const callsOf = (items: readonly OutputItem[]): readonly Call[] =>
   items.filter((item): item is Call => item.kind === "call")
 
-export type Usage = Readonly<{
+type Usage = Readonly<{
   inputTokens: number
   outputTokens: number
   totalTokens: number
@@ -114,7 +114,7 @@ export const arrangementOf = (content: readonly unknown[], name: string): Readon
  * peer never carries and a lineage projection alone shows. */
 export const isTrace = (body: Body): boolean => body.kind === "input" || body.kind === "output" || body.kind === "result"
 
-export type Chunk = Readonly<{ leaf: Address; size: number }>
+type Chunk = Readonly<{ leaf: Address; size: number }>
 
 export type Body =
   | Readonly<{ kind: "input"; content: Content }>
@@ -124,12 +124,10 @@ export type Body =
   | Readonly<{ kind: "bytes"; mediaType: string; size: number; chunks: readonly Chunk[] }>
 
 /** The one local grammar of a frame return. Absence of `call` is not a
- * generic unpaired state: it means exactly one successful carried child head. */
+ * generic unpaired state: its sole content part is the carried child head. */
 export const childHeadOf = (body: Body): Address | undefined => {
-  if (body.kind !== "result" || body.call !== undefined || body.at !== undefined || body.content.length !== 2) return undefined
-  const status = body.content[0]
-  const head = body.content[1]
-  if (status?.kind !== "json" || !CanonicalCodec.isRecord(status.value) || Object.keys(status.value).length !== 1 || status.value["ok"] !== true) return undefined
+  if (body.kind !== "result" || body.call !== undefined || body.at !== undefined || body.content.length !== 1) return undefined
+  const head = body.content[0]
   return head?.kind === "block" ? head.block : undefined
 }
 
@@ -166,14 +164,14 @@ export class BlockDraft {
     return new BlockDraft({ kind: "output", ...output }, provenance, [lead, ...references])
   }
 
-  static result(call: Address | undefined, content: Content, landing?: Readonly<{ lead: Address; at?: number }>, references: readonly Address[] = []): BlockDraft {
+  static result(call: Address | undefined, content: Content, landing?: Readonly<{ lead: Address; at?: number }>): BlockDraft {
     if (call === undefined && (landing === undefined || landing.at !== undefined)) throw new Error("a return requires one lead and has no slot")
     const body: Body = { kind: "result", content, ...(call === undefined ? {} : { call }), ...(landing?.at === undefined || landing.at === 0 ? {} : { at: landing.at }) }
     if (call === undefined && childHeadOf(body) === undefined) throw new Error("a return carries exactly one child head")
     return new BlockDraft(
       body,
       "processor",
-      landing === undefined ? references : [landing.lead, ...references],
+      landing === undefined ? [] : [landing.lead],
     )
   }
 

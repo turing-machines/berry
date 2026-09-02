@@ -1,4 +1,4 @@
-export type ProcessorFaultCode =
+type ProcessorFaultCode =
   | "invalid_registers"
   | "context_overflow"
   | "output_overflow"

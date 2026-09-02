@@ -3,7 +3,7 @@ import { Lineage } from "./lineage.ts"
 import { outputOf } from "./output.ts"
 import { Dispatcher, type DispatchDecoded, type InstructionOutcome } from "./dispatch.ts"
 import { ProcessorFault } from "./fault.ts"
-import { forkOf, frameOf } from "./fork.ts"
+import { forkParentsOf, frameCallOf, frameOf } from "./fork.ts"
 import { Loop } from "./loop.ts"
 import type { CompilerLimits, Context, Registers } from "./compile.ts"
 import { ContextCompiler, INSTRUCTIONS } from "./compile.ts"
@@ -103,8 +103,7 @@ export class Processor {
     this.#organ = this.#organOf(options.model, options.limits)
     this.#dispatcher = new Dispatcher({
       semantics: {
-        appendFault: (output, at, fault) => this.#appendFault(output, at, fault),
-        appendResult: (output, at, lead, content, references) => this.#appendResult(output, at, lead, content, references ?? []),
+        appendResult: (output, at, lead, content) => this.#appendResult(output, at, lead, content),
         block: (address) => this.#block(address),
         builtin: (tool) => this.#builtin(tool),
         compile: (registers) => this.#organ.compiler.compile(registers),
@@ -128,7 +127,7 @@ export class Processor {
         fork: (request) => this.#fork(request),
         haltedAt: (head) => this.#halted(this.#derive(head)),
         framesAt: (tip) => this.#openFrames(tip),
-        land: (call, at, tip, content) => this.#landAt(call, at, tip, content),
+        land: (call, at, tip, content) => this.#appendResult(this.#block(call), at, tip, content),
         returnAt: (tip, head) => this.#returnAt(tip, head),
         openAt: (tip) => this.#openAt(tip),
         returnedAt: (head, frame) => this.#returnedAt(head, frame),
@@ -236,16 +235,11 @@ export class Processor {
     return this.#openAt(head).requests.length > 0 || this.#openFrames(head).length > 0
   }
 
-  /** THE LANDING: one paired tool result appended on the line whose tip stands. */
-  #landAt(call: Address, at: number, tip: Address, content: Content): Address {
-    return this.#appendResult(this.#block(call), at, tip, content)
-  }
-
   /** THE RETURN: the caller head and child head are sufficient. The frame
    * and caller relation derive from the child's primary lineage. */
   #returnAt(tip: Address, head: Address): Address {
     if (frameOf(this.#memory, this.#graph, head) === undefined) throw new ProcessorFault("invalid_registers", "returned head has no frame")
-    return this.#memory.append(BlockDraft.result(undefined, valueContent(head), { lead: tip }))
+    return this.#memory.append(BlockDraft.result(undefined, [{ kind: "block", block: head }], { lead: tip }))
   }
 
   /** The line's unreturned frames: frame entries named by call receipts for
@@ -270,7 +264,7 @@ export class Processor {
             for (const part of block.body.content) {
               if (part.kind !== "block") continue
               const named = this.#memory.get(part.block)
-              if (named !== undefined && this.#frameCall(named) !== undefined) receipts.push(part.block)
+              if (named !== undefined && frameCallOf(this.#memory, this.#graph, named) !== undefined) receipts.push(part.block)
             }
           }
         }
@@ -302,7 +296,7 @@ export class Processor {
     }
     const request = blocks[at]
     if (request === undefined || request.body.kind !== "output" || at === blocks.length - 1) return none
-    if (this.#frameCall(request) !== undefined) return none
+    if (frameCallOf(this.#memory, this.#graph, request) !== undefined) return none
     const answered = new Set<number>()
     for (let held = at + 1; held < blocks.length; held += 1) {
       const block = blocks[held] as Block
@@ -403,32 +397,19 @@ export class Processor {
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "fork request is not an output Block")
     const call = callsOf(output.body.items)[request.at]
     if (call?.tool !== "call") throw new ProcessorFault("invalid_registers", "fork request does not name a call slot")
-    const parents = this.#forkParents(output, call)
+    const parents = forkParentsOf(this.#graph, output, call)
     if (parents === undefined) throw new ProcessorFault("invalid_registers", "fork request names an address its caller never recorded")
     const [lead, ...references] = parents
     return this.#memory.append(BlockDraft.output({
       status: "completed",
-      items: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }, call],
+      items: [{ kind: "json", value: { fork: request.at } }],
     }, lead as Address, "processor", references))
-  }
-
-  /** THE FORK'S PARENTS, read from the record alone: the caller's prior
-   * head leads, the request follows, then every address the call's
-   * arguments name as the caller recorded it. Fork mints them and frame
-   * authentication re-derives them — one reading, no window, so the
-   * register fold is a function of the record and nothing else. */
-  #forkParents(caller: Block, call: Call): readonly Address[] | undefined {
-    const parents = this.#graph.parents(caller.address)
-    const lead = parents[0]
-    if (lead === undefined) return undefined
-    const references = Resolver.recordedReferences(call.args, parents)
-    return references === undefined ? undefined : Address.unique([lead, caller.address, ...references])
   }
 
   /** The frame entry's primary predecessor derives the caller frame. */
   #callerAt(frame: Address): Address | undefined {
     const entry = this.#block(frame)
-    if (this.#frameCall(entry) === undefined || entry.body.kind !== "output") {
+    if (frameCallOf(this.#memory, this.#graph, entry) === undefined || entry.body.kind !== "output") {
       throw new ProcessorFault("invalid_registers", "frame does not name a frame entry")
     }
     return this.#priorRegisters(entry).frame
@@ -441,6 +422,7 @@ export class Processor {
     const registers = this.#derive(headAddress)
     if (registers.frame?.equals(frame) !== true) return undefined
     const head = this.#block(registers.head)
+    if (head.address.equals(frame)) return undefined
     if (head.body.kind !== "output") return undefined
     if (head.body.status !== "completed") return head.address
     if (callsOf(head.body.items).length > 0) return undefined
@@ -619,23 +601,16 @@ export class Processor {
       }
       case "set_base": {
         const target = this.#operand(addresses, args["address"])
-        return {
-          content: valueContent(target),
-          references: [target],
-        }
+        return { content: valueContent(target) }
       }
       default:
         throw new ProcessorFault("unknown_tool", `tool ${call.tool} has no instruction semantics`)
     }
   }
 
-  #appendResult(output: Block, at: number, lead: Address, content: Content, references: readonly Address[] = []): Address {
+  #appendResult(output: Block, at: number, lead: Address, content: Content): Address {
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "result call is not an output Block")
-    return this.#memory.append(BlockDraft.result(output.address, content, { at, lead }, references))
-  }
-
-  #appendFault(output: Block, at: number, fault: ProcessorFault): Registers {
-    return this.#derive(this.#appendResult(output, at, output.address, faultContent(fault.code, fault.message)))
+    return this.#memory.append(BlockDraft.result(output.address, content, { at, lead }))
   }
 
   #derive(head: Address): Registers {
@@ -671,7 +646,7 @@ export class Processor {
           registers = { ...registers, head: block.address }
           break
         case "output": {
-          const call = this.#frameCall(block)
+          const call = frameCallOf(this.#memory, this.#graph, block)
           registers = call === undefined
             ? { ...registers, head: block.address }
             : {
@@ -716,26 +691,6 @@ export class Processor {
     const target = Resolver.recorded(operand, this.#graph.parents(block.address))
     if (target === undefined) throw new ProcessorFault("invalid_registers", "call base is not recorded as a typed parent")
     return this.#project(block.address, target)
-  }
-
-  /** Only a processor-minted FRAME ENTRY opens a frame. A model's scalar
-   * call is an ordinary bundle and remains on the caller lineage until JOIN.
-   * Authentication is historically invariant: the entry's own bytes and
-   * parents against the caller's recorded call — its slot, its canonical
-   * arguments, its typed parents — never a compiled window. */
-  #frameCall(block: Block): Call | undefined {
-    const fork = forkOf(block)
-    if (fork === undefined || block.body.kind !== "output") return undefined
-    const entryCall = callsOf(block.body.items)[0]
-    if (entryCall === undefined) return undefined
-    const callerAddress = Address.of(fork.call)
-    if (callerAddress === undefined) return undefined
-    const caller = this.#memory.get(callerAddress)
-    if (caller?.body.kind !== "output") return undefined
-    const call = callsOf(caller.body.items)[fork.at]
-    if (call?.tool !== "call" || this.#json.stringify(call.args) !== this.#json.stringify(entryCall.args)) return undefined
-    const expected = this.#forkParents(caller, call)
-    return expected !== undefined && Address.same(expected, this.#graph.parents(block.address)) ? entryCall : undefined
   }
 
   #priorRegisters(output: Block): Registers {

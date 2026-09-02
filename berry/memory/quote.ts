@@ -5,7 +5,7 @@ import { CanonicalCodec, type Json } from "./codec.ts"
 import type { Memory } from "./memory.ts"
 import { Payload } from "./payload.ts"
 
-export type QuotePart = Extract<Part, { kind: "quote" }>
+type QuotePart = Extract<Part, { kind: "quote" }>
 
 /** THE INLINE BOUND: text at most this many bytes rests copied inside the
  * result that observed it; longer text rests once as an addressed value

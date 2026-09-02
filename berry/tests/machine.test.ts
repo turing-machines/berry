@@ -683,6 +683,14 @@ test("closed calls in one bundle fork concurrently and join by slot without hidd
   assert.deepEqual(receipts.map((block) => block.body.kind === "result" ? block.body.at ?? 0 : -1), [0, 1, 2])
   const frames = receipts.flatMap((block) => block.content.flatMap((part) => part.kind === "block" ? [part.block] : []))
   assert.equal(frames.length, 3)
+  assert.deepEqual(frames.map((frame) => {
+    const entry = memory.get(frame)
+    return entry?.body.kind === "output" ? entry.body.items : undefined
+  }), [
+    [{ kind: "json", value: { fork: 0 } }],
+    [{ kind: "json", value: { fork: 1 } }],
+    [{ kind: "json", value: { fork: 2 } }],
+  ])
   // Every return carries only the child head. Slot identity derives from the
   // frame on that head's primary lineage, whatever the arrival order.
   assert.deepEqual(frames.map((frame) => {

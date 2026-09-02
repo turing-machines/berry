@@ -389,8 +389,8 @@ test("trace projects every live fork head before the common join", { timeout: 2_
   }
   assert.match(JSON.stringify(partial.trace), /first answer/)
   assert.doesNotMatch(JSON.stringify(partial.trace), /second answer/)
-  const firstEntry = frameEntries.find((block) => JSON.stringify(block.body).includes('"at":0'))
-  const secondEntry = frameEntries.find((block) => JSON.stringify(block.body).includes('"at":1'))
+  const firstEntry = frameEntries.find((block) => JSON.stringify(block.body).includes('"fork":0'))
+  const secondEntry = frameEntries.find((block) => JSON.stringify(block.body).includes('"fork":1'))
   assert.ok(firstEntry !== undefined && secondEntry !== undefined)
   assert.equal(partial.frames.find((frame) => frame.frame === firstEntry.id)?.state, "returned")
   assert.equal(partial.frames.find((frame) => frame.frame === secondEntry.id)?.state, "current")

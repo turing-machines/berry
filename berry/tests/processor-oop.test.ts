@@ -119,7 +119,7 @@ const forkRequest = (memory: Memory, request: ToolRequest): Address => {
   assert.ok(head)
   return memory.append(BlockDraft.output({
     status: "completed",
-    items: [{ kind: "json", value: { fork: { call: output.address.value, at: request.at } } }, call],
+    items: [{ kind: "json", value: { fork: request.at } }],
   }, head, "processor", [output.address, ...request.references.values()]))
 }
 
@@ -1116,7 +1116,7 @@ test("a child return merges into the caller's current registers instead of its l
   const move = memory.append(BlockDraft.output(recordedInstruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), receipt, "model", [input]))
   const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
   const childHead = memory.append(BlockDraft.output(recordedHalt("child value"), frame))
-  const returned = memory.append(BlockDraft.result(undefined, valueContent(childHead), { lead: moved }))
+  const returned = memory.append(BlockDraft.result(undefined, [{ kind: "block", block: childHead }], { lead: moved }))
   assert.deepEqual(memory.get(returned)?.parents, [moved, childHead])
 
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: returned })

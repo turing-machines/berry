@@ -1,7 +1,7 @@
 import { ProcessorFault } from "./fault.ts"
 import { eachString, Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
-import { frameOf } from "./fork.ts"
+import { frameCallOf, frameOf } from "./fork.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
 import { blocksOf, callsOf, childHeadOf } from "../memory/block.ts"
@@ -412,8 +412,7 @@ export class ContextCompiler {
       return { owner: address, content: this.#systemContent(address) }
     }
     const frame = this.#block(registers.frame, "frame")
-    if (frame.body.kind !== "output") throw new ProcessorFault("invalid_registers", "frame is not an output Block")
-    const call = callsOf(frame.body.items).find((held) => held.tool === "call")
+    const call = frameCallOf(this.#memory, this.#graph, frame)
     if (call === undefined || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("invalid_registers", "frame has no system call")
     const system = Resolver.recorded(call.args["system"], frame.parents)
     if (system === undefined) throw new ProcessorFault("invalid_registers", "frame system is not a typed parent")
@@ -461,8 +460,7 @@ export class ContextCompiler {
   #argument(registers: Registers): Readonly<{ owner: Address; value: Json | Content }> | undefined {
     if (registers.frame !== undefined) {
       const frame = this.#block(registers.frame, "frame")
-      if (frame.body.kind !== "output") return undefined
-      const call = callsOf(frame.body.items).find((held) => held.tool === "call")
+      const call = frameCallOf(this.#memory, this.#graph, frame)
       if (call !== undefined && CanonicalCodec.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, value: call.args["argument"] as Json }
       return undefined
     }

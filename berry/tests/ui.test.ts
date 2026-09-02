@@ -199,9 +199,9 @@ test("the surface fold: the latest declaration per {context, name} decides the f
   // a fork child's surface lives under its own context key
   const fork: WireBlock = {
     id: "f1",
-    parents: ["o1"],
+    parents: [decl, "o1"],
     provenance: "processor",
-    body: { kind: "output", status: "completed", items: [{ kind: "json", value: { fork: { call: "o1", at: 0 } } }, { kind: "call", tool: "call", args: { system: short(decl), base: "head" } }] },
+    body: { kind: "output", status: "completed", items: [{ kind: "json", value: { fork: 0 } }] },
   }
   const child = output("c1", FENCE(`{"surface":{"name":"dash","from":"${short(decl)}"}}`), ["f1", decl])
   const folded = foldSurfaces(page([first, fork, child], [{ state: "current" }, { frame: "f1", system: decl, state: "current" }]))

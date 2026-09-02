@@ -243,7 +243,9 @@ successful set_base result r    -> head = r, base = project(r.target),
 The frame entry is not a root of the whole DAG: it has the caller lineage and
 the call request among its dependencies. It is the entry vertex of the child
 primary lineage. At launch `head = frame = f`; later `head` advances while
-`frame = f` remains the stable identity of that computation space.
+`frame = f` remains the stable identity of that computation space. Its sole
+content atom is `{fork: at}`: the slot number is irreducible, while the caller
+output is already its second parent and the call arguments remain there once.
 
 The empty parentless data Block is the origin. A declaration is the data Block
 that follows an origin or an already derived computation line and carries the
@@ -777,8 +779,8 @@ slot `result.at`; an arbitrary tool value cannot derive that request, so this
 identity is irreducible there. A return has the scheduling force of fresh input
 but is not an `input` Block. It is the same `result` form with `call` and `at`
 absent, appended to the caller's primary lineage in arrival order and projected
-by the chat dialect as newly delivered user information. It carries exactly one
-block value: the child head. Its parents are exactly the prior parent head and
+by the chat dialect as newly delivered user information. Its content is exactly
+one block value: the child head. Its parents are exactly the prior parent head and
 that child head (deduplicated by the standing parent law):
 
 ```

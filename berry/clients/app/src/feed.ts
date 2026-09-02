@@ -334,16 +334,14 @@ type FrameEntry = Readonly<{ call: string; at: number }>
 const frameEntrySyntaxOf = (block: WireBlock): FrameEntry | undefined => {
   if (block.provenance !== "processor" || block.body.kind !== "output") return undefined
   const { status, items } = block.body
-  if (status !== "completed" || items.length !== 2 || items[1]?.kind !== "call" || items[1].tool !== "call") return undefined
+  if (status !== "completed" || items.length !== 1) return undefined
   const part = items[0]
   if (part?.kind !== "json") return undefined
   const outer = recordOf(part.value)
   if (outer === undefined || Object.keys(outer).length !== 1) return undefined
-  const fork = recordOf(outer["fork"])
-  if (fork === undefined || Object.keys(fork).length !== 2) return undefined
-  const call = fork["call"]
-  const at = fork["at"]
-  if (typeof call !== "string" || !Number.isSafeInteger(at) || (at as number) < 0) return undefined
+  const at = outer["fork"]
+  const call = block.parents[1]
+  if (call === undefined || !Number.isSafeInteger(at) || (at as number) < 0) return undefined
   return { call, at: at as number }
 }
 

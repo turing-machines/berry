@@ -4,7 +4,7 @@ import { arrangementOf, BlockDraft } from "./block.ts"
 import { CanonicalCodec } from "./codec.ts"
 import type { Memory } from "./memory.ts"
 
-export type TreeEntry = Readonly<{ label: string; address: Address }>
+type TreeEntry = Readonly<{ label: string; address: Address }>
 
 const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
