@@ -69,7 +69,11 @@ const DomPdf = ({ uri, title }: { uri: string; title: string }) =>
 
 /** One tile body — the same visual in the feed gallery and the composer
  * strip. A video tile previews its own first frame (metadata preload —
- * the Range endpoint serves the slice, never the whole file). */
+ * the Range endpoint serves the slice, never the whole file). THE WHOLE
+ * PICTURE LAW: a tile never crops — the media is contained in its box,
+ * so where the bounds clamp the box, or before the media has named its
+ * ratio, the picture letterboxes on the tile's ground instead of losing
+ * its edges (a wide chart once showed as its middle third). */
 const TileBody = ({
   entry,
   large,
@@ -85,7 +89,7 @@ const TileBody = ({
       <Image
         source={{ uri: entry.uri }}
         style={styles.tileImage}
-        resizeMode="cover"
+        resizeMode="contain"
         onError={() => setBroken(true)}
         // the media names its own aspect — the box follows the picture,
         // never a fixed crop
@@ -113,7 +117,7 @@ const TileBody = ({
               if (element?.videoWidth !== undefined && element.videoHeight !== undefined && element.videoHeight > 0)
                 onRatio?.(element.videoWidth / element.videoHeight)
             },
-            style: { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" },
+            style: { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" },
           })}
         <Text style={[styles.playGlyph, large && styles.playGlyphLarge]}>▶</Text>
         {large && (
