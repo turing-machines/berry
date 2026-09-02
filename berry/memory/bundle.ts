@@ -2,67 +2,17 @@ import { Address } from "./address.ts"
 import { Blob } from "./blob.ts"
 import { BlockCodec, BlockDraft } from "./block.ts"
 import { sameBytes } from "./codec.ts"
+import { RAW, SHA256_BYTES, SHA256_CODE, addressOf, digestOf, encodeFrame, readFrame } from "./frame.ts"
 import type { Entry } from "./memory.ts"
 import { Memory, MemoryFault } from "./memory.ts"
 import { Closure, Graph } from "./graph.ts"
 
-const MAGIC = new Uint8Array([0x42, 0x45, 0x52, 0x52, 0x59, 0x42, 0x4e, 0x44, 0x01])
-const ADDRESS_BYTES = 71
-const text = new TextEncoder()
-const back = new TextDecoder("utf-8", { fatal: true })
+/** The one byte form of a graph closure: pragma, roots, then every entry as
+ * a frame in canonical parent-before-child order — the same frame a record
+ * segment rests in, so disk, wire and archive share one reader. */
+const PRAGMA = new Uint8Array([0x42, 0x45, 0x52, 0x52, 0x59, 0x42, 0x4e, 0x44, 0x02])
+const MULTIHASH_BYTES = 2 + SHA256_BYTES
 
-class Writer {
-  readonly #parts: Uint8Array[] = []
-  #size = 0
-
-  bytes(bytes: Uint8Array): void {
-    this.#parts.push(bytes)
-    this.#size += bytes.length
-  }
-
-  u32(value: number): void {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 0xffff_ffff) throw new Error("bundle field exceeds u32")
-    const bytes = new Uint8Array(4)
-    new DataView(bytes.buffer).setUint32(0, value)
-    this.bytes(bytes)
-  }
-
-  finish(): Uint8Array {
-    const out = new Uint8Array(this.#size)
-    let at = 0
-    for (const part of this.#parts) {
-      out.set(part, at)
-      at += part.length
-    }
-    return out
-  }
-}
-
-class Reader {
-  readonly #bytes: Uint8Array
-  #at = 0
-
-  constructor(bytes: Uint8Array) {
-    this.#bytes = bytes
-  }
-
-  bytes(size: number): Uint8Array {
-    if (!Number.isSafeInteger(size) || size < 0 || this.#at + size > this.#bytes.length) throw new Error("truncated bundle")
-    const value = this.#bytes.slice(this.#at, this.#at + size)
-    this.#at += size
-    return value
-  }
-
-  u32(): number {
-    return new DataView(this.bytes(4).buffer).getUint32(0)
-  }
-
-  get done(): boolean {
-    return this.#at === this.#bytes.length
-  }
-}
-
-/** The one byte form of a graph closure. */
 export class Bundle {
   readonly closure: Closure
 
@@ -91,47 +41,52 @@ export class Bundle {
   }
 
   static decode(bytes: Uint8Array): Bundle {
-    const reader = new Reader(bytes)
-    const blocks = new BlockCodec()
-    const magic = reader.bytes(MAGIC.length)
-    if (!sameBytes(magic, MAGIC)) throw new Error("not a Berry bundle")
-    const entries: Entry[] = []
-    const count = reader.u32()
-    for (let at = 0; at < count; at += 1) {
-      const domainByte = reader.bytes(1)[0]
-      if (domainByte !== 0 && domainByte !== 1) throw new Error("unknown bundle domain")
-      const payload = reader.bytes(reader.u32())
-      const domain = domainByte === 0 ? "blob" as const : "block" as const
-      const address = Address.derive(domain, payload)
-      entries.push(domain === "blob" ? new Blob(payload) : blocks.decode(address, payload))
-    }
+    if (bytes.length < PRAGMA.length + 4 || !sameBytes(bytes.subarray(0, PRAGMA.length), PRAGMA)) throw new Error("not a Berry bundle")
+    let at = PRAGMA.length
+    const rootCount = new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0)
+    at += 4
     const roots: Address[] = []
-    const rootCount = reader.u32()
-    for (let at = 0; at < rootCount; at += 1) roots.push(Address.parse(back.decode(reader.bytes(ADDRESS_BYTES))))
-    if (!reader.done) throw new Error("bundle has trailing bytes")
+    for (let held = 0; held < rootCount; held += 1) {
+      if (at + MULTIHASH_BYTES > bytes.length) throw new Error("truncated bundle")
+      if (bytes[at] !== SHA256_CODE || bytes[at + 1] !== SHA256_BYTES) throw new Error("bundle root names an unknown hash")
+      roots.push(addressOf(bytes.subarray(at + 2, at + MULTIHASH_BYTES)))
+      at += MULTIHASH_BYTES
+    }
+    const blocks = new BlockCodec()
+    const entries: Entry[] = []
+    while (at < bytes.length) {
+      const read = readFrame(bytes, at)
+      if (read === undefined) throw new Error("truncated bundle")
+      const { frame } = read
+      if (frame.encoding !== RAW) throw new Error("a bundle frame rests raw; it carries no dictionary")
+      const address = Address.derive(frame.domain, frame.body)
+      if (!address.equals(addressOf(frame.digest))) throw new Error(`bundle frame bytes do not hash to ${addressOf(frame.digest)}`)
+      entries.push(frame.domain === "blob" ? new Blob(frame.body) : blocks.decode(address, frame.body))
+      at = read.next
+    }
     return new Bundle(new Closure(roots, entries))
   }
 
   encode(): Uint8Array {
-    const writer = new Writer()
     const blocks = new BlockCodec()
-    writer.bytes(MAGIC)
-    writer.u32(this.closure.entries.length)
+    const parts: Uint8Array[] = [PRAGMA]
+    const count = new Uint8Array(4)
+    new DataView(count.buffer).setUint32(0, this.closure.roots.length)
+    parts.push(count)
+    for (const root of this.closure.roots) parts.push(new Uint8Array([SHA256_CODE, SHA256_BYTES]), digestOf(root))
     for (const entry of this.closure.entries) {
-      const bytes = entry instanceof Blob
+      const body = entry instanceof Blob
         ? entry.bytes()
         : blocks.encode(new BlockDraft(entry.body, entry.provenance, entry.parents))
-      writer.bytes(new Uint8Array([entry instanceof Blob ? 0 : 1]))
-      writer.u32(bytes.length)
-      writer.bytes(bytes)
+      parts.push(encodeFrame({ domain: entry instanceof Blob ? "blob" : "block", encoding: RAW, digest: digestOf(entry.address), body }))
     }
-    writer.u32(this.closure.roots.length)
-    for (const root of this.closure.roots) {
-      const encoded = text.encode(root.value)
-      if (encoded.length !== ADDRESS_BYTES) throw new Error("memory address has an unexpected width")
-      writer.bytes(encoded)
+    const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
+    let at = 0
+    for (const part of parts) {
+      out.set(part, at)
+      at += part.length
     }
-    return writer.finish()
+    return out
   }
 
   import(memory: Memory): readonly Address[] {

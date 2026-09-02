@@ -1,4 +1,4 @@
-import { Address } from "../memory/address.ts"
+import type { Address, MemoryDomain } from "../memory/address.ts"
 import { Memory, type ByteStorage } from "../memory/memory.ts"
 
 /** In-process ByteStorage. Copies preserve the same distrust boundary as a
@@ -10,7 +10,7 @@ export class VolatileStorage implements ByteStorage {
     return this.#bytes.get(address.value)?.slice()
   }
 
-  write(address: Address, bytes: Uint8Array): void {
+  write(address: Address, bytes: Uint8Array, _domain: MemoryDomain): void {
     if (!this.#bytes.has(address.value)) this.#bytes.set(address.value, bytes.slice())
   }
 }

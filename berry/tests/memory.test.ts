@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { Address } from "../memory/address.ts"
+import { Address, type MemoryDomain } from "../memory/address.ts"
 import { Blob } from "../memory/blob.ts"
 import { BlockCodec, BlockDraft, childHeadOf, valueContent } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
@@ -193,8 +193,8 @@ test("Memory verifies an untrusted storage on every read", () => {
       const bytes = this.held.read(address)
       return this.corrupt && bytes !== undefined ? new Uint8Array([...bytes, 0]) : bytes
     }
-    write(address: Address, bytes: Uint8Array): void {
-      this.held.write(address, bytes)
+    write(address: Address, bytes: Uint8Array, domain: MemoryDomain): void {
+      this.held.write(address, bytes, domain)
     }
   }
   const storage = new LyingStorage()

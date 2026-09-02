@@ -81,8 +81,9 @@ complete epoch namespace. Its irreducible Block algebra is `append(draft)`
 and `get(address)`; Blobs have the same domain-separated operations
 `appendBlob(bytes)` and `getBlob(address)`. `contains` and `inspect` are
 verified observations of that same partial function, never competing indexes.
-Physical bytes cross only the two-operation `ByteStorage` port. Every
-observation re-derives identity. Every Block append requires all referenced
+Physical bytes cross only the two-operation `ByteStorage` port, whose write
+names the entry's domain so a medium can frame the bytes without hashing
+twice. Every observation re-derives identity. Every Block append requires all referenced
 entries to stand. Repeating the same append is idempotent; different bytes at
 one address are impossible. Memory is therefore a set of facts, not a sequence
 of events: two identical transitions from one head are one Block. The primary
@@ -152,7 +153,14 @@ closure and `import(memory)` admits that closure parent-first and yields the
 same root addresses. `encode` and `decode` are only the canonical byte codec
 between those exchange operations, never alternate graph verbs. The empty
 down-set remains a lawful internal graph query but has no exchange
-representation.
+representation. Its bytes are a pragma, the roots as multihashes, then every
+entry as THE FRAME — `u32 length ‖ u32 crc32 ‖ u8 domain ‖ u8 encoding ‖
+multihash ‖ body` — the one byte form an entry has wherever it travels or
+rests: a bundle on the wire, a segment of the record on disk, an archive. The
+CRC catches a torn or garbage tail; the multihash names the entry so an index
+is rebuilt from headers alone and a later hash is a rewrite, not a retrofit;
+the encoding byte lets a body rest compressed while the reader still answers
+the exact canonical bytes. A bundle frame rests raw: it carries no dictionary.
 `Payload` chunks large byte values inside that same memory and commits its
 descriptor Block only after its Blobs stand.
 The frozen `bytes.chunks[].leaf` envelope field is an edge-role name whose
@@ -1170,9 +1178,22 @@ a missing parent.
 The installation identity remains outside epochs. Each epoch owns its own
 physical Memory and head, while the installation-level selector names exactly
 one active epoch; this selector and the selected head are one lifecycle
-responsibility, not two state owners. Existing pre-epoch installations are
-admitted as the complete `legacy` epoch without rewriting any object. The
-initial implementation retains sealed old epoch directories as hot storage.
+responsibility, not two state owners. An epoch rests as THE RECORD'S MEDIUM:
+append-only segments of frames (`segments/000001.log`, sealed at a cap), a
+sidecar index per sealed segment (`.idx`: a 256-way fan-out over sorted
+digests with offsets, git's shape, held as one typed array), the dictionary
+its compressed frames name (`dictionaries/1`, born with the epoch and never
+replaced), and a two-slot head (`head`: each slot a counter, the address and
+its CRC, written alternately and fsynced, the higher valid counter standing —
+the LMDB meta-page law). The index is a cache of the segment and never the
+truth: absent or torn, it is rebuilt by reading frame headers alone. Open
+reads the sealed indexes and scans only the active segment, cutting a torn
+or garbage tail where the length chain or the last checksum fails, so ten
+thousand and a million entries open alike; Memory re-derives every identity
+on read, the medium verifies the frame's CRC. An append is one frame written
+and fsynced, then the head slot; the retired one-file-per-entry layout is
+refused out loud rather than read as empty. The initial implementation
+retains sealed old epoch directories as hot storage.
 Cold encrypted archives, key destruction, and physical collection require
 their own explicit lifecycle law; ordinary filesystem deletion must not
 pretend to be cryptographic erasure.

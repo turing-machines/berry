@@ -1,4 +1,4 @@
-import { Address } from "./address.ts"
+import { Address, type MemoryDomain } from "./address.ts"
 import { Blob } from "./blob.ts"
 import { Block, BlockCodec, type BlockDraft } from "./block.ts"
 import { sameBytes } from "./codec.ts"
@@ -7,7 +7,8 @@ import { sameBytes } from "./codec.ts"
  * that crosses this boundary (§5). */
 export interface ByteStorage {
   read(address: Address): Uint8Array | undefined
-  write(address: Address, bytes: Uint8Array): void
+  /** The domain names what the bytes are, so a medium can frame them without hashing twice. */
+  write(address: Address, bytes: Uint8Array, domain: MemoryDomain): void
 }
 
 export type Entry = Block | Blob
@@ -38,7 +39,7 @@ export class Memory {
     }
     const bytes = this.#blocks.encode(draft)
     const address = Address.derive("block", bytes)
-    this.#commit(address, bytes)
+    this.#commit(address, bytes, "block")
     return address
   }
 
@@ -57,7 +58,7 @@ export class Memory {
    * block bytes and Blob bytes from sharing identity. */
   appendBlob(bytes: Uint8Array): Address {
     const blob = new Blob(bytes)
-    this.#commit(blob.address, blob.bytes())
+    this.#commit(blob.address, blob.bytes(), "blob")
     return blob.address
   }
 
@@ -85,13 +86,13 @@ export class Memory {
     throw new MemoryFault("read_law", `bytes do not hash to ${address}`)
   }
 
-  #commit(address: Address, bytes: Uint8Array): void {
+  #commit(address: Address, bytes: Uint8Array, domain: MemoryDomain): void {
     const standing = this.#storage.read(address)
     if (standing !== undefined) {
       if (!sameBytes(standing, bytes)) throw new MemoryFault("address_clash", `different bytes stand at ${address}`)
       return
     }
-    this.#storage.write(address, bytes.slice())
+    this.#storage.write(address, bytes.slice(), domain)
     const written = this.#storage.read(address)
     if (written === undefined || !sameBytes(written, bytes)) throw new MemoryFault("read_law", `storage did not preserve ${address}`)
   }
