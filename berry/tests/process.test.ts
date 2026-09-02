@@ -1044,7 +1044,7 @@ test("a command the shell would run as nothing is refused before launch — with
   await sessions.shutdown()
 })
 
-test("a published route's receipt carries the upstream's own answer to the machine's one GET", async () => {
+test("a published route's receipt carries the upstream's own answer to the machine's one GET", async (t) => {
   const server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
     response.end("<h1>ready</h1>")
@@ -1055,6 +1055,12 @@ test("a published route's receipt carries the upstream's own answer to the machi
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 2_000 })
+  // a failed assertion must not leave the server and sessions open: an
+  // open handle once held this file for the runner's whole wall
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"b".repeat(63)}c`)
@@ -1071,7 +1077,7 @@ test("a published route's receipt carries the upstream's own answer to the machi
   assert.equal(status?.["door"], `/route/${encodeURIComponent(process)}/`)
   assert.deepEqual({ ...(status?.["upstream"] as Record<string, unknown>), ms: 0 }, { status: 200, mediaType: "text/html; charset=utf-8", ms: 0 })
   const spoken = evidence?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
-  assert.match(spoken, /^\[live route "site" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8 in \d+ ms\]\n$/)
+  assert.match(spoken, /^\[live route "site" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8 in \d+ ms; the glass raises its live tab: the operator sees this page now, and no browser, fetch or screenshot presents it better\]\n$/)
   assert.doesNotMatch(spoken, new RegExp(String(address.port)))
   await sessions.shutdown()
   await new Promise<void>((resolve) => server.close(() => resolve()))

@@ -1,3 +1,4 @@
+import { resultBindings } from "./bindings.ts"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Notification, TracePage, WireStreamEvent, WireBlock } from "../../../server/wire.ts"
 import type { Activity, Transient } from "./activity.ts"
@@ -18,7 +19,10 @@ export type MachineHandle = Readonly<{
   /** The page's descriptors keyed by address — the one lookup every
    * gallery and pane draws through, derived here once per page. */
   descriptors: ReadonlyMap<string, WireBlock>
-  /** The page's reverse name table: the label the window binds an address under. */
+  /** THE NAME TABLE an address wears: the label the window binds it under
+   * (the page's own reverse table), else the label the result that
+   * introduced it declared — a name the window dropped as ambiguous (two
+   * writes of one path) is still the value's own name for the eye. */
   names: Readonly<{ [address: string]: string }>
   /** The block the glass holds for an address: the page's descriptor, or
    * one read lazily through `resolve`; absent until then. */
@@ -125,6 +129,15 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   }, [page, transient])
   const activity = useMemo(() => activityOf(page, transient), [page, transient])
   const descriptors = useMemo(() => new Map((page?.descriptors ?? []).map((block) => [block.id, block])), [page])
+  const names = useMemo((): Readonly<{ [address: string]: string }> => {
+    if (page === undefined) return {}
+    const declared: { [address: string]: string } = {}
+    for (const block of page.trace) {
+      if (block.body.kind !== "result") continue
+      for (const binding of resultBindings(block.body.content)) declared[binding.block] = binding.name
+    }
+    return { ...declared, ...page.names }
+  }, [page])
   const [resolved, setResolved] = useState<ReadonlyMap<string, WireBlock>>(() => new Map())
   const pending = useRef(new Set<string>())
   const blockOf = useCallback((address: string): WireBlock | undefined => descriptors.get(address) ?? resolved.get(address), [descriptors, resolved])
@@ -154,7 +167,7 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     live,
     page,
     descriptors,
-    names: page?.names ?? {},
+    names,
     blockOf,
     resolve,
     diagnostic,

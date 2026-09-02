@@ -369,6 +369,12 @@ test("generated-interface teaching keeps controls, surfaces, and live programs o
   assert.match(ui, /Never fetch\s+that server's page merely to show it, install a browser to rasterize it, hand\s+its loopback URL to the operator, or start a second presentation server/)
   assert.match(ui, /foreground form so one supervised `spawn` owns process, route and revival/)
   assert.match(ui, /`web_fetch` observes content; it does not present a screen/)
+  // THE OUTSIDE WEB ALONE: the shared browser never opens the machine's own doors
+  assert.match(ui, /never a road to your own route, face or\s+loopback/)
+  assert.match(browser, /What this browser is NOT: a second road to the machine's own pages/)
+  assert.match(browserProgram, /not_a_web_page/)
+  assert.match(browserProgram, /MACHINE_DOOR = /)
+  assert.match(read("world/process.ts"), /the glass raises its live tab: the operator sees this page now/)
   assert.match(ui, /bake `\/route\/<percent-encoded process name>\/` into the face/)
   assert.match(ui, /route proxy admits the opaque page without granting it the\s+machine's other doors/)
   assert.match(ui, /`spawn\.route\.from` to the RFC 6901/)

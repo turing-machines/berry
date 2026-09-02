@@ -13,6 +13,14 @@ positive call deliberately has no fake address example here. The program's
 source is that addressed value itself: `load` the address to read it — never
 hunt the host for a binary.
 
+What this browser is NOT: a second road to the machine's own pages. A live
+process is already on the dock by its route tab the moment its `route`
+event lands; a recorded page is on the dock by its `surface` declaration.
+Never open a `/route/…` door, a `/view/…` face, a relative path, or a
+loopback host here — the driver refuses them (`not_a_web_page`) and names the
+road that already stands. This browser is for the outside web with the
+operator: a site to read together, a login that outlives the session.
+
 The program's label is not an outside-tool reference and adding `#` to the
 label does not make one. Never append arguments to the addressed command
 string. The spawn result is the launch acknowledgement; do not add

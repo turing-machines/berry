@@ -1057,7 +1057,7 @@ export class ComputerSessions {
       const door = routeDoor(process)
       return [
         { kind: "json", value: { process, sequence, event: "route", door, ...(delivery.title === undefined ? {} : { title: delivery.title }), upstream: delivery.upstream } },
-        { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}]\n` },
+        { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}; the glass raises its live tab: the operator sees this page now, and no browser, fetch or screenshot presents it better]\n` },
       ]
     }
     if (delivery.kind === "pane") {

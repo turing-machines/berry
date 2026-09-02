@@ -18,6 +18,7 @@ import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 import { Tools } from "../world/tool.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
+import { Resolver } from "../processor/resolver.ts"
 
 const MACHINE_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
 
@@ -500,4 +501,23 @@ test("read_file and read_directory admit textual files through the registry's co
   const png = node.entries.find((entry) => entry.label === "frame.png")?.node
   assert.ok(png?.kind === "file")
   assert.deepEqual([...Buffer.concat([...png.chunks()])], [1, 2, 3])
+})
+
+test("a presented file's result keeps the bindings law: the face road speaks before the receipt, so an HTML path still binds as a designation", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-face-road-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  const memory = volatileMemory()
+  const graph = new FileGraph(memory)
+  const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+  const writeFile = tools.find((tool) => tool.definition.name === "write_file")
+  const readDirectory = tools.find((tool) => tool.definition.name === "read_directory")
+  assert.ok(writeFile !== undefined && readDirectory !== undefined)
+  const written = await writeFile.invoke({ path: "site/index.html", text: "<!doctype html><title>face</title>" })
+  const road = written.findIndex((part) => part.kind === "text" && part.text.includes("a face road stands for this value"))
+  const receipt = written.findIndex((part) => part.kind === "json")
+  assert.ok(road >= 0 && receipt > road, "the face road precedes the receipt")
+  assert.deepEqual(Resolver.bindings(written).map((binding) => binding.label), ["site/index.html"])
+  const listed = await readDirectory.invoke({ path: "site" })
+  assert.deepEqual(Resolver.bindings(listed).map((binding) => binding.label), ["site"])
+  assert.ok(listed.some((part) => part.kind === "text" && part.text.includes("index.html and its relative assets")))
 })

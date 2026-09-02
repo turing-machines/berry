@@ -341,9 +341,13 @@ class ReadFile extends FileTool {
     const binding = { kind: "block" as const, block: root }
     const result = (state: Readonly<Record<string, Json>>, preview?: string): Content => [
       ...(preview === undefined ? [] : [{ kind: "text" as const, text: preview }]),
+      // THE BINDINGS LAW (§7): the declaration's suffix is exactly its
+      // typed values, so the face road speaks BEFORE the receipt — a text
+      // after the value once broke the suffix and every HTML file lost its
+      // path as a designation
+      ...presentationRoad(loaded, root),
       { kind: "json", value: { ok: true, path, mediaType: loaded.mediaType, size: loaded.size, ...state, bindings: [path] } },
       binding,
-      ...presentationRoad(loaded, root),
     ]
     // text by its bytes, not its name: an extensionless script or Makefile previews too
     const textual = Payload.readsAsText(loaded.mediaType, () => loaded.chunks())
@@ -481,9 +485,9 @@ class EditFile extends FileTool {
     const reports = applied.map((edit) => ({ line: this.#finalLine(text, edit), replacements: edit.replacements }))
     return [
       { kind: "text", text: this.#snippet(text, reports.map((report) => report.line)) },
+      ...presentationRoad(result, root),
       { kind: "json", value: { ok: true, path, mediaType: result.mediaType, size: result.size, edits: reports, noop: text === original, bindings: [path] } },
       { kind: "block", block: root },
-      ...presentationRoad(result, root),
     ]
   }
 
@@ -576,7 +580,7 @@ class ReadDirectory extends FileTool {
     const node = concealedNode(this.files.read(path), this.conceal)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
     const root = this.graph.read(node, "world")
-    return [{ kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node, root)]
+    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 
@@ -617,7 +621,7 @@ class WriteFile extends FileTool {
     const node = this.graph.write(root)
     if (node.kind !== "file") throw new Error("write_file did not produce one file")
     this.files.write(path, node)
-    return [{ kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node, root)]
+    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 

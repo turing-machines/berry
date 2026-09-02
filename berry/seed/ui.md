@@ -136,6 +136,10 @@ its loopback URL to the operator, or start a second presentation server.
    foreground form so one supervised `spawn` owns process, route and revival.
    Omit `--open`, “share URL”, and equivalent host-browser flags even when the
    package recommends them: the Berry route is already the presentation act.
+   The same holds for the `shared-browser` program: it is the operator's
+   window on the outside web, never a road to your own route, face or
+   loopback — the route event already states that the glass raised the live
+   tab, and the driver refuses a machine door with `not_a_web_page`.
    `web_fetch` observes content; it does not present a screen. A screenshot is
    an image artifact, not a substitute for an interactive live view. A ready-made shared terminal
    ships as the `shared-terminal` program — `shared-terminal.md`

@@ -104,7 +104,13 @@ async function main() {
       // waitFor relies on; the program's own events speak on stderr (a
       // ready line on stdout once answered a navigate command).
       process.stderr.write(`${JSON.stringify({ event: 'ready', scope: 'browser', commands: COMMANDS })}\n`)
-      if (options.url !== undefined) await handleCommand({ navigate: options.url }, true).catch(() => undefined)
+      if (options.url !== undefined) {
+        // a refused first page is an event, not a silent start page: the
+        // driver says on stderr what the tab will not show and why
+        const page = webPageOf(options.url)
+        if (page.error !== undefined) process.stderr.write(`${JSON.stringify({ event: 'refused', ...page })}\n`)
+        else await handleCommand({ navigate: options.url }, true).catch(() => undefined)
+      }
     }
   }
   wire.connect()
@@ -165,17 +171,12 @@ async function handleCommand(command, quiet) {
       reply({ error: 'bad_url', message: 'navigate takes a URL string' })
       return
     }
-    // Charitable scheme: a model reliably writes "example.com" where a
-    // URL is meant; prepending https is the reading, never a guess
-    // about a different site.
-    const spoken = /^[a-z][a-z0-9+.-]*:/i.test(value.trim()) ? value.trim() : `https://${value.trim()}`
-    let parsed
-    try {
-      parsed = new URL(spoken)
-    } catch {
-      reply({ error: 'bad_url', message: `not a URL: ${value}` })
+    const page = webPageOf(value)
+    if (page.error !== undefined) {
+      reply(page)
       return
     }
+    const parsed = page.parsed
     const loading = wire.awaitLoad(NAV_WALL_MS)
     const outcome = await wire.send('Page.navigate', { url: parsed.href })
     if (outcome.errorText !== undefined && outcome.errorText !== '') {
@@ -554,6 +555,34 @@ function shutdown(code = 0) {
     wire?.close()
   } catch {}
   process.exit(code)
+}
+
+// THE OUTSIDE WEB ALONE: this browser is the operator's window on the web,
+// never a second presentation road for the machine's own pages. A live
+// process is already on the dock by its route, a recorded page by its
+// surface; a machine door (/route/…, /view/…), a relative path, or a
+// loopback host names one of those and is refused with the road that
+// already stands (a live driver once navigated here to its own route,
+// got https://route/… and a name-resolution failure, then probed the
+// private upstream instead of trusting the tab the glass had raised).
+const MACHINE_DOOR = /^\/(route|view|blob|memory|trace|compile)(\/|$)/
+const LOOPBACK = /^(127(\.\d{1,3}){3}|localhost|0\.0\.0\.0|\[?::1\]?)$/i
+const NOT_A_WEB_PAGE = 'the shared browser opens the outside web only; a machine page is already presented — a live process by the route tab the glass raised, a recorded page by its surface — so this browser never opens the machine\'s own doors or a loopback host'
+const webPageOf = (value) => {
+  const written = value.trim()
+  if (written.startsWith('/') || MACHINE_DOOR.test(written)) return { error: 'not_a_web_page', message: NOT_A_WEB_PAGE, url: written }
+  // Charitable scheme: a model reliably writes "example.com" where a
+  // URL is meant; prepending https is the reading, never a guess
+  // about a different site.
+  const spoken = /^[a-z][a-z0-9+.-]*:/i.test(written) ? written : `https://${written}`
+  let parsed
+  try {
+    parsed = new URL(spoken)
+  } catch {
+    return { error: 'bad_url', message: `not a URL: ${value}` }
+  }
+  if (LOOPBACK.test(parsed.hostname) || MACHINE_DOOR.test(parsed.pathname)) return { error: 'not_a_web_page', message: NOT_A_WEB_PAGE, url: parsed.href }
+  return { parsed }
 }
 
 const USAGE = 'shared-browser takes at most a first page: spawn args ["--url", "<address>"] (a bare ["<address>"] reads the same); every later command arrives on stdin as one JSON line, and the pane caption is the spawn\'s own pane ask'
