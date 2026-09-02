@@ -43,13 +43,28 @@ export const buildMarkdown = (color: FenceColorer) => {
   // Classify after inline parsing so explicit and linkified links obey one
   // policy. A typed local artifact has already become a media/address segment
   // before this renderer. Anything local that remains is unproven and loses
-  // anchor semantics rather than resolving against berry://app.
+  // anchor semantics rather than resolving against berry://app. THE PICTURE
+  // LAW holds the same way: a picture the record serves was drawn where its
+  // reference stood before the words reached this pipeline, so an image
+  // form that remains names nothing the glass holds — it reads as the
+  // words the model wrote (its alt, else its destination), never as an
+  // <img> the browser would fetch and fail (a streaming answer once wore a
+  // broken-picture glyph beside every picture until the record landed, and
+  // kept it when the reference never resolved).
   markdown.core.ruler.after("inline", "berry-link-policy", (state) => {
     for (const token of state.tokens) {
       if (token.type !== "inline" || token.children === null) continue
       const closeTags: string[] = []
       for (const child of token.children) {
-        if (child.type === "link_open") {
+        if (child.type === "image") {
+          const src = child.attrGet("src")
+          const alt = child.content.trim()
+          child.type = "text"
+          child.tag = ""
+          child.attrs = null
+          child.children = null
+          child.content = alt !== "" ? alt : typeof src === "string" ? src : ""
+        } else if (child.type === "link_open") {
           const href = child.attrGet("href")
           const outside = externalHttp(typeof href === "string" ? href : "")
           closeTags.push(outside ? "a" : "span")

@@ -57,3 +57,10 @@ test("a stray sentinel in the words cannot forge an anchor", () => {
   const html = wovenHtml(markdown.render(text), links)
   assert.doesNotMatch(html, /data-address/)
 })
+
+test("an image form the record did not draw reads as the words the model wrote, never as an <img> the browser fetches and fails", () => {
+  const rendered = markdown.render("shot: ![YouTube](.browser/shot-2.png) and ![](chart.png) and ![remote](https://example.com/a.png)")
+  assert.doesNotMatch(rendered, /<img/)
+  assert.doesNotMatch(rendered, /src=/)
+  assert.match(rendered, /shot: YouTube and chart\.png and remote/)
+})
