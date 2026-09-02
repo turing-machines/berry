@@ -3,6 +3,29 @@
 This file is the implementation contract. Code renders these laws; a
 behavioral change starts here or it does not enter the core.
 
+The whole machine is one formula:
+
+```text
+Machine = Memory × head × fold × Model × World
+```
+
+`Memory` is the append-only, content-addressed record with `append` and
+`get`. `head` is one durable address, the only selected state outside the
+record. `fold` is the deterministic function that derives every register,
+open slot, live frame, and the compiled context from the record below
+`head`; it reads no clock, no storage order, and no provider state. `Model`
+is the port that returns the next instruction from a compiled context;
+`World` is the port that answers a chosen instruction's effect and delivers
+words from outside. Model and World are the only two sources of facts the
+record cannot derive, so every Model or World result the fold reads is
+appended before it is read, and nothing else is needed: equal `head` is
+equal computation state, and power-on revives the whole machine from `head`
+alone. The model holds two handles on this machine, appending a fact and
+asking the World, and never writes `head`; `store | load | set_base | call`
+is the fold's vocabulary of fact kinds, the tool table of `tag` is the
+World's open alphabet, and nothing stands below this formula but the
+transition relation it denotes.
+
 ## 1. Native vocabulary
 
 Berry is a language machine. Runtime names describe Berry's own objects:
@@ -435,12 +458,19 @@ Tree rooted at its `SKILL.md`. Host discovery paths, interactive installers,
 frontmatter extensions, hooks, and capability declarations are outside
 conventions, not part of Memory or grants of authority. `FileGraph.read`
 admits the Tree and ordinary `load` uses its inert guidance. Durable
-installation is a distinct operator namespace binding; because the current
+installation is a distinct operator namespace binding — the installation act,
+`POST /install { label, tree }`: the seed directory outside the machine gains
+the Tree as files under that label, and the running machine reseeds to the
+grown namespace as one fresh declaration on the standing line, the very
+reconciliation power-on performs. Because the current
 model door exposes no namespace-binding act, a routine must not call a
-workspace copy or an admitted but unbound Tree installed. Copying a selected
+workspace copy or an admitted but unbound Tree installed; it returns the Tree
+and proposes the label. Copying a selected
 source directory to another conventional workspace path changes neither its
 value nor that namespace fact and is not an installation step. This compatibility
-profile adds no package manager, routine type, or Processor instruction.
+profile adds no package manager, routine type, or Processor instruction: the
+act is the operator's door over the seed, and the bound label reads like every
+namespace entry.
 
 The same law governs every call bundle. Sibling slots have no model-visible
 happens-before relation: slot order identifies requests and landing order
@@ -903,7 +933,15 @@ owner of the process's meaning — selects that policy on the recorded launch:
 stdout/stderr from the causal record, admits and wakes on process end, and
 admits one waking answer after the machine's own stdin write; `never` likewise
 omits unselected stream output and records process end without waking. An
-explicit spawn/stdin wait always carries the exact prefix it selected.
+explicit spawn/stdin wait always carries the exact prefix it selected. Omitted
+is held, not dropped: the session keeps unselected stream output, bounded, and
+every selecting act on it — an awaited stdin, first of all the empty-text
+pull; the one answer owed after the machine's own write; the terminal —
+carries what stood as its prefix, adjacent frames of one stream coalesced,
+what the bound let fall counted on that receipt. Observed order is therefore
+record order even under a quiet policy, and a program's stdout protocol —
+readiness, state changes, the operator's answers — belongs on `every`, since
+a held line wakes nobody.
 
 A live process may own one HTTP route. The private endpoint is either stated
 by the process as one exact single-key `{"route": ...}` stdout control or
@@ -913,7 +951,13 @@ application-agnostic adapter for a
 third-party launcher: Berry knows neither its fields nor its port convention;
 the caller declares only the standard selector. The selected value must be
 loopback http(s) without userinfo. It is replaced by a marker before any
-result or event enters Memory; only `ComputerSessions` holds the endpoint.
+result or event enters Memory; only `ComputerSessions` holds the endpoint, and
+its concealment is one law over every observation — a stream frame, a
+command's output, an admitted file, a fetched page: the endpoint's spellings
+(the URL, its origin, host:port under each loopback name, its query values by
+name) and a pane's drive token read as the marker, so neither a token file the
+model reads nor a page that echoes its key carries the capability into the
+record; a bare port number is not an endpoint and stays.
 The launch retains the selector rather than the endpoint, so revival applies
 the same policy to the restarted process's new output. A route control is a
 control fact, not telemetry: its redacted marker remains admitted under every
@@ -1010,7 +1054,13 @@ location a program made under one spelling is reachable under every other
 made). In the standard isolated composition the host and synthetic root are
 read-only outside the workspace; `/tmp` is a projection of the workspace's `.tmp`,
 so temporary
-writes do not create a second mutable region. The explicit unsafe test harness
+writes do not create a second mutable region. Each session is its own pid
+namespace: nothing a command starts outlives it — a launcher's daemon or
+`nohup` form ends with the launcher — and the session's end states what still
+ran, so a program that must outlive its command is spawned in its foreground
+form and owned by its session name. Sessions cannot see one another's
+processes, which is one more reason a process is managed by its session name
+and never by a host PID pattern. The explicit unsafe test harness
 may delegate that outer boundary to its enclosing container, but it does not
 redirect the working root. Visible program
 bytes materialize content-addressed in a composition-owned area outside the
@@ -1037,11 +1087,17 @@ for its first presentation. A file or directory read has its own observation
 boundary. A sibling creator has no happens-before edge, so later existence
 cannot revise an earlier missing-path result. A missing-path diagnostic names
 the caller's workspace designation and observation boundary, never the
-composition's private host path. `edit_file` applies a finite ordered set of exact
+composition's private host path, and it anchors: the same name under a taught
+spelling when it stands there (`tmp/…` for the sandbox's `/tmp`), otherwise
+the deepest standing ancestor and what it holds, so a wrong spelling costs one
+call, not a guess and a `find`. `edit_file` applies a finite ordered set of exact
 replacements only after every match precondition holds, then admits the
 complete resulting file through `FileGraph`; the model supplies a delta while
 graph memory retains an immutable value. `read_directory` similarly admits one
-complete directory as a nested Tree. `write_file` and `write_directory` write
+complete directory as a nested Tree, and its receipt states the Tree's shape —
+every file as the relative path `load` reads under the binding, bounded with
+the full count — so an admitted Tree is never descended by a second read or an
+`ls`. `write_file` and `write_directory` write
 one exact visible graph value back out. `write_file` alternatively takes
 complete new text content directly; that complete Payload stands in Memory
 before the external write begins. Its `from` operand accepts a Payload or the
@@ -1163,6 +1219,19 @@ predecessor. The window's ground survives, so the conversation continues under
 the new model, and the next power-on under that assembly reconciles to
 nothing. The catalog's names ride the trace page; only an assembly the catalog
 cannot build refuses.
+
+The operator may likewise grow a running machine's namespace — the
+installation act, `POST /install { label, tree }`, the reseed. The seed
+directory (`BERRY_SEED`, the composition's `seed/` by default) is the
+namespace's source outside the machine, read at every power-on; installation
+writes the admitted Tree there as files under the label, one directory
+segment, and hands the re-read seed through the World door, which lands it
+where a selection lands — at once on an idle machine, at the next cycle
+boundary while a pass runs — as the same fresh declaration power-on
+reconciliation appends when the namespace differs, and as nothing when it does
+not. The next power-on under that seed reconciles to nothing. A taken label
+refuses; a namespace fixed by `BERRY_BUNDLE` refuses. The page states whether
+the door stands, and the glass offers Install on any Tree the trace shows.
 
 While Processor advances forked spaces, the durable primary head remains at
 their common request. Processor publishes their current immutable heads as a

@@ -143,7 +143,12 @@ class LaunchProjection {
   #argv(fields: Fields): readonly string[] {
     const argv = fields["args"] ?? []
     if (!Array.isArray(argv) || !argv.every((held) => typeof held === "string")) throw new Error("args must be an array of strings")
-    return argv as readonly string[]
+    // THE ARGV[0] PRIOR: an args[0] equal to command spells the C convention
+    // — argv[0] names the program — and is read as such, not appended; the
+    // acknowledgement's launch.command states the line that ran (a live
+    // model's launcher refused its own path as an unknown argument).
+    const words = argv as readonly string[]
+    return words[0] === fields["command"] ? words.slice(1) : words
   }
 
   #program(fields: Fields, address: Address, command: string, cwd?: string): SessionLaunch {
@@ -167,11 +172,24 @@ class LaunchProjection {
 class OutputProjection {
   readonly #fileGraph: FileGraph
   readonly #inline: number
+  readonly #conceal: (text: string) => string
 
   constructor(options: ComputerToolsOptions) {
     this.#fileGraph = options.files ?? new FileGraph(options.memory)
     this.#inline = options.inlineBytes ?? 64_000
+    // the registry's concealment governs a command's output as it governs a
+    // stream frame: an observation is what enters the record
+    this.#conceal = (text) => options.sessions.conceal(text)
     if (!Number.isSafeInteger(this.#inline) || this.#inline < 0) throw new Error("inlineBytes must be a non-negative integer")
+  }
+
+  /** Textual bytes as the record may hold them; other bytes verbatim. */
+  #shown(bytes: Uint8Array, mediaType: string): Uint8Array {
+    if (!Payload.textual(mediaType)) return bytes
+    const text = utf8Text(bytes)
+    if (text === undefined) return bytes
+    const shown = this.#conceal(text)
+    return shown === text ? bytes : new TextEncoder().encode(shown)
   }
 
   content(result: SessionResult, framing?: "files" | "tree", stdoutMediaType?: string): Content {
@@ -198,8 +216,9 @@ class OutputProjection {
     }, ...stdout.content, ...stderr.content, ...declaration]
   }
 
-  #output(name: "stdout" | "stderr", bytes: Uint8Array): ProjectedOutput {
-    if (bytes.length === 0) return { size: 0, content: [] }
+  #output(name: "stdout" | "stderr", observed: Uint8Array): ProjectedOutput {
+    if (observed.length === 0) return { size: 0, content: [] }
+    const bytes = this.#shown(observed, "text/plain")
     const text = utf8Text(bytes)
     if (text !== undefined && bytes.length <= this.#inline) return { size: bytes.length, content: [{ kind: "text", text: `${name}\n${text}` }] }
     const descriptor = this.#fileGraph.read({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType: text === undefined ? "application/octet-stream" : "text/plain" }, "process")
@@ -209,8 +228,9 @@ class OutputProjection {
     }
   }
 
-  #payload(name: "stdout", bytes: Uint8Array, mediaType: string): ProjectedOutput {
-    if (bytes.length === 0) return { size: 0, content: [] }
+  #payload(name: "stdout", observed: Uint8Array, mediaType: string): ProjectedOutput {
+    if (observed.length === 0) return { size: 0, content: [] }
+    const bytes = this.#shown(observed, mediaType)
     const descriptor = this.#fileGraph.read({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType }, "process")
     return {
       size: bytes.length,
@@ -231,7 +251,7 @@ class OutputProjection {
         continue
       }
       if (files.has(envelope.path)) throw new Error(`file envelope path occurs twice: ${envelope.path}`)
-      files.set(envelope.path, { mediaType: envelope.mediaType, bytes: envelope.bytes })
+      files.set(envelope.path, { mediaType: envelope.mediaType, bytes: this.#shown(envelope.bytes, envelope.mediaType) })
     }
     const plain = this.#output("stdout", new TextEncoder().encode(ordinary.join("\n").replace(/\n$/, "")))
     if (files.size === 0) return { size: bytes.length, content: plain.content }
@@ -329,7 +349,7 @@ export class RunTool implements Tool {
 export class BashTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "bash",
-    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, its notify policy selects later observations, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
+    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. The session is bounded: every process the command starts ends with it — a launcher's daemon or nohup form included — and the end states what still ran; a program that must outlive the command is spawned in its foreground form. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, its notify policy selects later observations, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
     parameters: {
       type: "object",
       properties: {
@@ -338,7 +358,7 @@ export class BashTool implements Tool {
         timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
         background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },
-        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Background only: observation policy — every (default) admits and wakes per event; terminal omits unselected streams and wakes on process end or one answer after your stdin write; never omits unselected streams and records process end quietly. Explicit waits still carry what they select." },
+        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Background only: observation policy — every (default) admits and wakes per event; terminal and never keep unselected stdout/stderr out of the record but hold it, bounded, for the session's next selecting act — the pull (stdin with empty text and waitFor), the answer after your stdin write, or the process end — which carries what stood as its prefix. terminal wakes on process end or one answer after your stdin write; never records process end quietly. Explicit waits still carry what they select." },
       },
       required: ["command"],
       additionalProperties: false,
@@ -393,7 +413,7 @@ export class BashTool implements Tool {
 export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
-    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran. A namespace label, with or without #, addresses nothing, and a command the shell would read as only comments is refused before launch. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
+    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran; an args[0] equal to command is the C convention's argv[0] and is not appended. A namespace label, with or without #, addresses nothing, and a command the shell would read as only comments is refused before launch. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
     parameters: {
       type: "object",
       properties: {
@@ -402,7 +422,7 @@ export class SpawnTool implements Tool {
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout." },
-        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Observation policy: every (default) admits and wakes per event; terminal omits unselected stdout/stderr and wakes on process end or one answer after your stdin write; never omits unselected streams and records process end quietly. Explicit waits always carry what they select; live-route controls remain admitted facts." },
+        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Observation policy: every (default) admits and wakes per event — the policy for a program whose stdout lines are its protocol (readiness, state changes, the operator's answers). terminal and never keep unselected stdout/stderr out of the record but hold it, bounded, for the session's next selecting act — the pull (stdin with empty text and waitFor), the answer after your stdin write, or the process end — which carries what stood as its prefix. terminal wakes on process end or one answer after your stdin write; never records process end quietly. Explicit waits always carry what they select; live-route controls remain admitted facts." },
         pane: {
           type: "object",
           properties: { title: { type: "string" } },
@@ -480,12 +500,12 @@ export class SpawnTool implements Tool {
 export class StdinTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "stdin",
-    description: "Write to one live process — exactly one of text and from; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output follows the session's observation policy.",
+    description: "Write to one live process — exactly one of text and from; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output follows the session's observation policy. Output the policy held instead of recording leads that prefix; the receipt's held counts the frames it carried and dropped what its bound let fall.",
     parameters: {
       type: "object",
       properties: {
         process: { type: "string" },
-        text: { type: "string", description: "The bytes to write. Empty text writes nothing — with waitFor that is the pull gesture: carry the next selected event when an earlier answer outlived its wall, instead of resending the command. Exclusive with from." },
+        text: { type: "string", description: "The bytes to write. Empty text writes nothing — with waitFor that is the pull: this result carries what the session said since its last observation (the output its policy held rather than recorded) and, when no held frame is of the selected kind, the next selected event — read a quiet server's recent lines, or an answer that outlived its wall, without resending anything. Exclusive with from." },
         from: { type: "string", description: "Exact visible address of one byte or textual value — a Payload's bytes, an all-text data block, or a returned output's words: the record's content reaches the process without a re-typed copy. Exclusive with text and line." },
         line: { type: "boolean", description: "Append one newline when the text lacks it — a shell acts on completed lines; leave unset when sending keys to a full-screen app. Rides text alone: a payload's bytes cross verbatim." },
         end: { type: "boolean" },
@@ -534,7 +554,16 @@ export class StdinTool implements Tool {
     if (awaited.written !== bytes.length) throw new Error(`stdin accepted ${awaited.written} of ${bytes.length} bytes`)
     if (fields["end"] === true) await this.#sessions.close(process)
     return [
-      { kind: "json", value: { ok: true, process, written: awaited.written, ended: fields["end"] === true, awaited: waitFor, outcome: awaited.outcome } },
+      { kind: "json", value: {
+        ok: true,
+        process,
+        written: awaited.written,
+        ended: fields["end"] === true,
+        awaited: waitFor,
+        outcome: awaited.outcome,
+        ...(awaited.held === 0 ? {} : { held: awaited.held }),
+        ...(awaited.dropped.bytes === 0 ? {} : { dropped: awaited.dropped }),
+      } },
       ...awaited.content,
     ]
   }

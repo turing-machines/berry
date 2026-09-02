@@ -14,9 +14,13 @@ import { PaneSession } from "./pane.ts"
  * bounded default). `terminal` omits unselected stream noise from the causal
  * record and wakes on process end — and admits one answer after the machine's
  * own stdin write. `never` likewise omits stream noise and records terminal
- * state without waking. Explicit waits always carry what they select, and a
- * live-route declaration remains a control fact rather than being discarded as
- * stream noise. The policy rides the RECORDED launch, so revival restores it. */
+ * state without waking. Omitted is not dropped: THE HOLD keeps unselected
+ * stream output, bounded, and every selecting act on the session — an
+ * awaited stdin (the empty-text pull first of all), the answer owed after
+ * the machine's own write, the terminal — carries what stood as its prefix.
+ * Explicit waits always carry what they select, and a live-route
+ * declaration remains a control fact rather than being discarded as stream
+ * noise. The policy rides the RECORDED launch, so revival restores it. */
 export type SessionNotify = "every" | "terminal" | "never"
 
 /** A pane ask on the recorded launch: this process presents as a real
@@ -60,6 +64,15 @@ export type LiveRoute = Readonly<{ process: string; target: string; title?: stri
 export type LiveView = Readonly<{ process: string; title: string; raise: boolean }> &
   (Readonly<{ kind: "route" }> | Readonly<{ kind: "pane" }>)
 const ROUTE_ADDRESS_MARKER = "[live route address — held only by the process registry]"
+const PANE_WIRE_MARKER = "[pane drive wire — held only by the process registry]"
+/** A loopback http(s) address as a program prints it. */
+const LOOPBACK_ADDRESS = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):\d+/
+/** THE UNPUBLISHED ADDRESS, stated where it appears: a loopback address on
+ * an owned session's stdout opens nothing by itself — the operator's eye
+ * lifts only a published route or a pane (a live model owned its server,
+ * never declared the route, and handed the operator a localhost URL). */
+const UNPUBLISHED_ADDRESS = '[a loopback address in this output is not a published route: no live view opens from it and the operator cannot reach it — spawn.route.from selects it from one complete JSON stdout line (with route.title for a live view), or the program prints {"route":{"url":"…","title":"…"}}]'
+
 /** The one public spelling of a process route: the machine door path the glass and a page use. */
 const routeDoor = (process: string): string => `/route/${encodeURIComponent(process)}/`
 const evidenceText = (upstream: RouteEvidence): string => "error" in upstream
@@ -85,6 +98,10 @@ export type ComputerSessionsOptions = Readonly<{
   stopGraceMs?: number
   launchWindowMs?: number
   maxOutputBytes?: number
+  /** THE HOLD's bound: how many bytes of unselected stream output one
+   * session keeps for its next selecting act; older bytes fall off and are
+   * counted on that receipt. */
+  heldBytes?: number
   /** The machine door's own loopback base (http://127.0.0.1:<port>) —
    * composition-stated; the pane drive wire absolutizes against it. */
   door?: string
@@ -112,6 +129,9 @@ type CaptureState = {
   held: Delivery[]
   content?: Content
   observed?: Delivery
+  /** frames the hold seeded into this capture, and what its bound had dropped */
+  carried: number
+  dropped: Dropped
   settle: (outcome: "event" | "timeout" | "aborted") => void
 }
 
@@ -140,7 +160,11 @@ type SessionState = Readonly<{
   launch: SessionLaunch
   pending: Delivery[]
   waiters: Set<() => void>
-}> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number; capture: CaptureState | undefined; owed: boolean }
+}> & { announced: boolean; quiet: boolean; ended: boolean; chain: Promise<void>; sequence: number; capture: CaptureState | undefined; owed: boolean; held: Delivery[]; heldBytes: number; dropped: Dropped }
+
+/** What THE HOLD's bound let fall: counted, never silent. */
+type Dropped = Readonly<{ frames: number; bytes: number }>
+const NOTHING_DROPPED: Dropped = { frames: 0, bytes: 0 }
 
 type PaneLease = Readonly<{ session: PaneSession; title: string; raise: boolean }>
 
@@ -263,50 +287,25 @@ export const jsonPointerSegments = (pointer: string): readonly string[] => {
   })
 }
 
-const selectedRoute = (value: Json, pointer: string): Readonly<{ target: string; redacted: Json }> | undefined => {
-  const segments = jsonPointerSegments(pointer)
-  const descend = (held: Json, at: number): Readonly<{ selected: Json; redacted: Json }> | undefined => {
-    if (at === segments.length) return { selected: held, redacted: ROUTE_ADDRESS_MARKER }
-    const segment = segments[at]
-    if (segment === undefined) return undefined
+/** The loopback URL one RFC 6901 pointer selects from a structured line, or
+ * nothing: the concealment of its spellings is the registry's one law
+ * (`conceal`), not a second walk over this line. */
+const selectedRoute = (value: Json, pointer: string): string | undefined => {
+  let held: Json = value
+  for (const segment of jsonPointerSegments(pointer)) {
     if (Array.isArray(held)) {
       if (!/^(0|[1-9]\d*)$/.test(segment)) return undefined
-      const index = Number(segment)
-      const child = held[index]
+      const child = held[Number(segment)]
       if (child === undefined) return undefined
-      const next = descend(child, at + 1)
-      if (next === undefined) return undefined
-      const redacted = [...held]
-      redacted[index] = next.redacted
-      return { selected: next.selected, redacted }
+      held = child
+      continue
     }
     if (!CanonicalCodec.isRecord(held) || !(segment in held)) return undefined
     const child = held[segment]
     if (child === undefined) return undefined
-    const next = descend(child, at + 1)
-    if (next === undefined) return undefined
-    return { selected: next.selected, redacted: { ...held, [segment]: next.redacted } }
+    held = child
   }
-  const found = descend(value, 0)
-  if (found === undefined || typeof found.selected !== "string" || found.selected === "") return undefined
-  let target: URL
-  try {
-    target = new URL(found.selected)
-  } catch {
-    return { target: found.selected, redacted: found.redacted }
-  }
-  // Readiness objects commonly repeat pieces of their selected URL beside
-  // the URL (`port`, `origin`, `key`). They are one capability, regardless of
-  // application field names, and leave this structured control as one marker.
-  const privateStrings = new Set([target.toString(), target.origin, target.host, target.port, ...target.searchParams.values()].filter((held) => held !== ""))
-  const redact = (held: Json): Json => {
-    if (typeof held === "string") return privateStrings.has(held) ? ROUTE_ADDRESS_MARKER : held
-    if (typeof held === "number" && target.port !== "" && held === Number(target.port)) return ROUTE_ADDRESS_MARKER
-    if (Array.isArray(held)) return held.map(redact)
-    if (CanonicalCodec.isRecord(held)) return Object.fromEntries(Object.entries(held).map(([name, child]) => [name, redact(child)]))
-    return held
-  }
-  return { target: found.selected, redacted: redact(found.redacted) }
+  return typeof held === "string" && held !== "" ? held : undefined
 }
 
 /** The sole owner of live Computer processes and their ordered drains. */
@@ -319,6 +318,7 @@ export class ComputerSessions {
   readonly #grace: number
   readonly #launchWindow: number
   readonly #maxOutput: number
+  readonly #heldBound: number
   readonly #door: string | undefined
   readonly #probeMs: number
   readonly #lifetime = new AbortController()
@@ -340,6 +340,7 @@ export class ComputerSessions {
     this.#grace = options.stopGraceMs ?? 2_000
     this.#launchWindow = options.launchWindowMs ?? 50
     this.#maxOutput = options.maxOutputBytes ?? 16 * 1024 * 1024
+    this.#heldBound = options.heldBytes ?? 64_000
     this.#door = options.door
     this.#probeMs = options.routeProbeMs ?? 3_000
     const optionsToCheck = {
@@ -349,9 +350,10 @@ export class ComputerSessions {
       stopGraceMs: this.#grace,
       launchWindowMs: this.#launchWindow,
       maxOutputBytes: this.#maxOutput,
+      heldBytes: this.#heldBound,
     }
     for (const [name, value] of Object.entries(optionsToCheck)) {
-      if (!Number.isSafeInteger(value) || value < (name === "inlineBytes" || name === "launchWindowMs" ? 0 : 1)) throw new Error(`${name} is invalid`)
+      if (!Number.isSafeInteger(value) || value < (name === "inlineBytes" || name === "launchWindowMs" || name === "heldBytes" ? 0 : 1)) throw new Error(`${name} is invalid`)
     }
     if (this.#maxTimeout < this.#defaultTimeout) throw new Error("maxTimeoutMs must be no less than defaultTimeoutMs")
   }
@@ -395,7 +397,7 @@ export class ComputerSessions {
     const pending: Delivery[] = []
     let state!: SessionState
     const session = new ProcessSession(external, async (delivery) => this.#receive(process, state, delivery))
-    state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence, capture: undefined, owed: false }
+    state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence, capture: undefined, owed: false, held: [], heldBytes: 0, dropped: NOTHING_DROPPED }
     this.#sessions.set(process, state)
     this.#known.add(process)
     if (restored) this.#enqueue(process, state, { kind: "revived" })
@@ -471,7 +473,7 @@ export class ComputerSessions {
    * capture arms BEFORE the write so the answer cannot slip past; on
    * timeout or abort every held delivery flows back onto the ordinary
    * event road in order. */
-  async writeAwaiting(process: string, bytes: Uint8Array, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<Readonly<{ written: number; outcome: "event" | "timeout"; selected: boolean; content: Content }>> {
+  async writeAwaiting(process: string, bytes: Uint8Array, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<Readonly<{ written: number; outcome: "event" | "timeout"; selected: boolean; content: Content; held: number; dropped: Dropped }>> {
     const state = this.#required(process)
     if (!state.announced) throw new Error("await stdin only on a committed session; an uncommitted spawn awaits through its own result")
     if (state.capture !== undefined) throw new Error("one awaited stdin at a time on a session")
@@ -485,6 +487,8 @@ export class ComputerSessions {
       capture = {
         accepts,
         held: [],
+        carried: 0,
+        dropped: NOTHING_DROPPED,
         // settle runs INSIDE the session's serial chain, so numbering
         // the consumed prefix here keeps sequence order exact
         settle: (verdict) => {
@@ -512,6 +516,23 @@ export class ComputerSessions {
       signal?.addEventListener("abort", onAbort, { once: true })
       if (signal?.aborted === true) finishOnChain("aborted")
     })
+    // THE HOLD rides first: what the policy kept since the last selecting act
+    // is this observation's prefix. The pull — an empty write — is answered
+    // by the hold itself when a held frame is of the selected kind; a real
+    // write's answer is only what follows it, the hold merely leading.
+    const pull = bytes.length === 0
+    const standing = this.#release(state)
+    capture.dropped = standing.dropped
+    for (const [at, frame] of standing.frames.entries()) {
+      capture.held.push(frame)
+      capture.carried += 1
+      if (pull && accepts(frame)) {
+        for (const rest of standing.frames.slice(at + 1)) this.#hold(state, rest)
+        capture.observed = frame
+        capture.settle("event")
+        break
+      }
+    }
     let written: number
     try {
       written = await state.session.write(bytes, signal)
@@ -528,6 +549,8 @@ export class ComputerSessions {
       outcome: verdict,
       selected: verdict === "event" && (waitFor === "event" || capture.observed?.kind === waitFor),
       content: verdict === "event" ? capture.content ?? [] : [],
+      held: verdict === "event" ? capture.carried : 0,
+      dropped: verdict === "event" ? capture.dropped : NOTHING_DROPPED,
     }
   }
 
@@ -718,10 +741,22 @@ export class ComputerSessions {
       // changes the live registry and its redacted marker must stand in the
       // record; ordinary stdout/stderr has no such effect and is omitted.
       const declaration = delivery.kind === "stdout" ? this.#routeNotice(process, state, delivery.bytes) : undefined
-      if (declaration !== undefined) this.#deliver?.({ content: declaration, wake: false })
+      if (declaration !== undefined) {
+        this.#deliver?.({ content: declaration, wake: false })
+        return
+      }
+      // THE HOLD: omitted is not dropped. Output no transition selected is
+      // not history yet; it stands, bounded, for the session's next
+      // selecting act (a live model burned six cycles re-deriving a line
+      // its own policy had thrown away).
+      this.#hold(state, delivery)
       return
     }
-    const notice = this.#notice(process, state, state.sequence++, delivery)
+    // Every selecting act carries the hold as its prefix — the owed answer,
+    // the terminal — so the record keeps observed order; the machine's own
+    // route evidence selects nothing and carries nothing.
+    const prefix = delivery.kind === "route" ? [] : this.#prefix(process, state)
+    const notice = [...prefix, ...this.#notice(process, state, state.sequence++, delivery)]
     // THE WRITE DEBT: a written-to terminal-policy session owes one waking
     // answer. An in-band capture may have carried only the command's echo, so
     // the debt survives it and rides this road.
@@ -729,6 +764,60 @@ export class ComputerSessions {
     const wake = !this.#closing && !state.quiet && wakes
     if (wake && stream) state.owed = false
     this.#deliver?.({ content: notice, wake })
+  }
+
+  /** Keep one unselected stream frame for the session's next selecting act.
+   * Adjacent frames of one stream coalesce — chunk boundaries are pipe
+   * accidents, not events — and the bound lets the oldest bytes fall,
+   * counted, cut at a line so what stands still reads as text. */
+  #hold(state: SessionState, delivery: Delivery): void {
+    if (!("bytes" in delivery)) return
+    const last = state.held[state.held.length - 1]
+    if (last !== undefined && "bytes" in last && last.kind === delivery.kind) {
+      const joined = new Uint8Array(last.bytes.length + delivery.bytes.length)
+      joined.set(last.bytes, 0)
+      joined.set(delivery.bytes, last.bytes.length)
+      state.held[state.held.length - 1] = { kind: last.kind, bytes: joined }
+    } else {
+      state.held.push(delivery)
+    }
+    state.heldBytes += delivery.bytes.length
+    while (state.heldBytes > this.#heldBound) {
+      const oldest = state.held[0]
+      if (oldest === undefined || !("bytes" in oldest)) break
+      const excess = state.heldBytes - this.#heldBound
+      if (oldest.bytes.length <= excess) {
+        state.held.shift()
+        state.heldBytes -= oldest.bytes.length
+        state.dropped = { frames: state.dropped.frames + 1, bytes: state.dropped.bytes + oldest.bytes.length }
+        continue
+      }
+      const newline = oldest.bytes.indexOf(10, excess)
+      const cut = newline < 0 || newline + 1 >= oldest.bytes.length ? excess : newline + 1
+      state.held[0] = { kind: oldest.kind, bytes: oldest.bytes.slice(cut) }
+      state.heldBytes -= cut
+      state.dropped = { frames: state.dropped.frames, bytes: state.dropped.bytes + cut }
+    }
+  }
+
+  /** Take the hold whole, in order, and what its bound dropped; the hold is empty after. */
+  #release(state: SessionState): Readonly<{ frames: readonly Delivery[]; dropped: Dropped }> {
+    const frames = state.held.splice(0)
+    const dropped = state.dropped
+    state.heldBytes = 0
+    state.dropped = NOTHING_DROPPED
+    return { frames, dropped }
+  }
+
+  /** The hold as the prefix of one notice on the event road: its frames
+   * numbered now, led by the count of what fell off the bound. */
+  #prefix(process: string, state: SessionState): Content {
+    const standing = this.#release(state)
+    if (standing.frames.length === 0 && standing.dropped.bytes === 0) return []
+    return [
+      ...(standing.dropped.bytes === 0 ? [] : [{ kind: "text" as const, text: `[${standing.dropped.bytes} bytes of held output in ${standing.dropped.frames} frames fell off the ${this.#heldBound}-byte hold before this prefix]\n` }]),
+      ...standing.frames.flatMap((frame) => this.#notice(process, state, state.sequence++, frame)),
+    ]
   }
 
   /** Scan a suppressed stdout frame only for the live-route control language.
@@ -751,6 +840,50 @@ export class ComputerSessions {
   /** Resolve one private upstream by its owning process. */
   route(process: string): LiveRoute | undefined {
     return this.#routes.get(process)
+  }
+
+  /** THE CONCEALMENT, the registry's one law over every observation: what
+   * only the registry holds — a live route's endpoint under each of its
+   * spellings (the URL, its origin, host:port under every loopback name,
+   * its long query values) and a pane's drive token — never enters the
+   * record in a stream frame, a command's output, an admitted file or a
+   * fetched page; each spelling reads as its marker. A bare port number is
+   * not an endpoint and stays. Identity when nothing is held. */
+  conceal(text: string): string {
+    let shown = text
+    for (const [spelling, marker] of this.#privateSpellings()) {
+      if (shown.includes(spelling)) shown = shown.split(spelling).join(marker)
+    }
+    return shown
+  }
+
+  #privateSpellings(): readonly (readonly [string, string])[] {
+    const spellings = new Map<string, string>()
+    for (const route of this.#routes.values()) {
+      let target: URL
+      try {
+        target = new URL(route.target)
+      } catch {
+        spellings.set(route.target, ROUTE_ADDRESS_MARKER)
+        continue
+      }
+      spellings.set(target.toString(), ROUTE_ADDRESS_MARKER)
+      spellings.set(target.origin, ROUTE_ADDRESS_MARKER)
+      spellings.set(target.host, ROUTE_ADDRESS_MARKER)
+      if (target.port !== "") {
+        for (const host of ["127.0.0.1", "localhost", "[::1]", "0.0.0.0"]) {
+          spellings.set(`${target.protocol}//${host}:${target.port}`, ROUTE_ADDRESS_MARKER)
+          spellings.set(`${host}:${target.port}`, ROUTE_ADDRESS_MARKER)
+        }
+      }
+      for (const [name, value] of target.searchParams) {
+        if (value === "") continue
+        spellings.set(`${name}=${value}`, `${name}=${ROUTE_ADDRESS_MARKER}`)
+        if (value.length >= 16) spellings.set(value, ROUTE_ADDRESS_MARKER)
+      }
+    }
+    for (const token of this.#paneTokens.keys()) spellings.set(token, PANE_WIRE_MARKER)
+    return [...spellings].filter(([spelling]) => spelling !== "").sort(([left], [right]) => right.length - left.length)
   }
 
   views(): readonly LiveView[] {
@@ -783,8 +916,10 @@ export class ComputerSessions {
       if (policy === undefined) return line
       const selected = selectedRoute(value, policy.from)
       if (selected === undefined) return line
-      const admitted = this.#admitRoute(process, selected.target, policy.title, policy.raise)
-      return admitted.ok ? `${JSON.stringify(selected.redacted)}\n${admitted.message}` : admitted.message
+      const admitted = this.#admitRoute(process, selected, policy.title, policy.raise)
+      // admitted first, concealed second: the line's own spellings of the
+      // endpoint it just declared are private the moment the registry holds it
+      return admitted.ok ? `${this.conceal(line)}\n${admitted.message}` : admitted.message
     }).join("\n")
   }
 
@@ -903,6 +1038,8 @@ export class ComputerSessions {
     if (!("bytes" in delivery)) throw new Error("unknown process delivery")
     let text = utf8Text(delivery.bytes)
     if (text !== undefined && delivery.kind === "stdout") text = this.#scanRoutes(process, state.launch, text)
+    if (text !== undefined && !this.#routes.has(process) && LOOPBACK_ADDRESS.test(text)) text = `${text}${text.endsWith("\n") ? "" : "\n"}${UNPUBLISHED_ADDRESS}\n`
+    if (text !== undefined) text = this.conceal(text)
     if (text !== undefined && delivery.bytes.length <= this.#inline) {
       return [
         { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length } },

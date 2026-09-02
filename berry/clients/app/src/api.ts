@@ -114,6 +114,12 @@ export class Api {
     return this.#call("/model", { name }) as Promise<TracePage>
   }
 
+  /** THE INSTALLATION: the operator binds one Tree under a label in the
+   * namespace; the authoritative post-reseed page returns. */
+  install(label: string, tree: string): Promise<TracePage> {
+    return this.#call("/install", { label, tree }) as Promise<TracePage>
+  }
+
   /** The console interrupt returns the authoritative post-transition page.
    * Repeating it is a no-op with the same observable state. */
   interrupt(): Promise<TracePage> {

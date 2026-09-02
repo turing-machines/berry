@@ -16,6 +16,9 @@ export type WebFetchOptions = Readonly<{
   maxBytes?: number
   /** The attached workspace, when one stands: `to` writes the fetched bytes there. */
   files?: FilePort
+  /** The process registry's concealment over a fetched text: a page that
+   * echoes a live endpoint or its token reads as the marker. */
+  conceal?: (text: string) => string
 }>
 
 export class WebFetch implements Tool {
@@ -39,9 +42,11 @@ export class WebFetch implements Tool {
   readonly #inline: number
   readonly #maximum: number
   readonly #files: FilePort | undefined
+  readonly #conceal: (text: string) => string
 
   constructor(options: WebFetchOptions) {
     this.#memory = options.memory
+    this.#conceal = options.conceal ?? ((text) => text)
     this.#fetch = options.fetch ?? globalThis.fetch
     this.#timeout = options.timeoutMs ?? 30_000
     this.#inline = options.inlineBytes ?? 64_000
@@ -140,8 +145,12 @@ export class WebFetch implements Tool {
       },
     }]
     if (representationSize === 0) return metadata
-    if ((representationType.startsWith("text/") || representationType === "application/json") && representationSize <= this.#inline) {
-      return [...metadata, { kind: "text", text: new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(representationPieces)) }]
+    const textual = representationType.startsWith("text/") || representationType === "application/json"
+    if (textual) {
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(representationPieces))
+      const shown = this.#conceal(text)
+      if (shown !== text) representationPieces = [new TextEncoder().encode(shown)]
+      if (representationSize <= this.#inline) return [...metadata, { kind: "text", text: shown }]
     }
     const payload = await Payload.write(this.#memory, representationPieces, representationType, "world")
     return [...metadata, { kind: "block", block: payload.descriptor }]

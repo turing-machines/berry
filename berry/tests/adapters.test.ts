@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { setTimeout as wait } from "node:timers/promises"
 import OpenAI from "openai"
 import { ChatModel, RETRY_DELAY_CAP_MS, TORN_STREAM_SIGNS, retryDelay, retryable } from "../adapters/chat-model.ts"
 import { carrierOf, foldStream, readCompletion, wireMessages, wireTools } from "../adapters/chat-wire.ts"
@@ -566,6 +568,33 @@ test("isolated Computer writes its workspace but not the surrounding host", asyn
   assert.equal(existsSync(outside), false)
 })
 
+test("isolated Computer bounds a session to its own pid namespace: a launcher's daemon ends with the command, and the end states it", async (t) => {
+  if (!HostComputer.isolationAvailable()) {
+    t.skip("bubblewrap is unavailable")
+    return
+  }
+  const directory = mkdtempSync(join(import.meta.dirname, "..", ".test-machine-directory-"))
+  const root = join(directory, "workspace")
+  t.after(() => {
+    rmSync(directory, { recursive: true })
+  })
+  const computer = new HostComputer({ root, temporary: join(root, ".tmp"), programs: join(directory, "programs"), environment: { PATH: process.env["PATH"] } })
+  const sessions = new ComputerSessions({ computer, memory: volatileMemory() })
+  t.after(() => sessions.shutdown())
+
+  // the third-party launcher's daemon mode: the start script returns, its server stays
+  const result = await sessions.run({ kind: "bash", command: "nohup sleep 3113 >/dev/null 2>&1 & echo started" }, {})
+  assert.equal(result.exitCode, 0)
+  assert.match(new TextDecoder().decode(result.stdout), /started/)
+  assert.match(new TextDecoder().decode(result.stderr), /\[1 process\(es\) this command started were still running and end with it: a program that must outlive its command belongs in spawn/)
+  // nothing survives on the host
+  await wait(200)
+  assert.equal(spawnSync("pgrep", ["-x", "sleep", "-a"]).stdout.toString().includes("sleep 3113"), false)
+  // a command that leaves nothing says nothing
+  const clean = await sessions.run({ kind: "bash", command: "echo clean" }, {})
+  assert.equal(new TextDecoder().decode(clean.stderr), "")
+})
+
 test("isolated Computer reads the sandbox's own /workspace spelling as its cwd", async (t) => {
   if (!HostComputer.isolationAvailable()) {
     t.skip("bubblewrap is unavailable")
@@ -708,6 +737,25 @@ test("the torn-stream signs cover every observed platform spelling", () => {
   const refused = ["SyntaxError: Unexpected token", "RangeError: invalid length"]
   for (const written of observed) assert.equal(TORN_STREAM_SIGNS.test(written), true, written)
   for (const written of refused) assert.equal(TORN_STREAM_SIGNS.test(written), false, written)
+})
+
+test("web_fetch admits a page through the registry's concealment: an echoed live endpoint reads as the marker inline and in the stored payload", async () => {
+  const memory = volatileMemory()
+  const page = `<html><body><p>key ${"k".repeat(20)}</p></body></html>`
+  const large = "x".repeat(300).concat(` key ${"k".repeat(20)} `).repeat(20)
+  const fetcher = async (input: string | URL | Request): Promise<Response> => String(input).endsWith("large")
+    ? new Response(large, { status: 200, headers: { "content-type": "text/plain" } })
+    : new Response(page, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })
+  const conceal = (text: string): string => text.split("k".repeat(20)).join("[live route address]")
+  const web = new WebFetch({ memory, fetch: fetcher as typeof fetch, conceal, inlineBytes: 200 })
+  const inline = await web.invoke({ url: "https://example.test/page" })
+  assert.deepEqual(inline[1], { kind: "text", text: "key [live route address]" })
+  const stored = await web.invoke({ url: "https://example.test/large" })
+  const reference = stored.find((part) => part.kind === "block")
+  assert.ok(reference?.kind === "block")
+  const text = Payload.open(memory, reference.block).text()
+  assert.doesNotMatch(text, /kkkkkkkkkk/)
+  assert.match(text, /\[live route address\]/)
 })
 
 test("web_fetch with to writes the fetched bytes to one workspace file", async (t) => {

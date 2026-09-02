@@ -1,5 +1,5 @@
 import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, writeSync } from "node:fs"
-import { dirname, isAbsolute, resolve, sep } from "node:path"
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
 import type { FileNode, FilePort } from "../world/files.ts"
 
 const compare = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
@@ -36,9 +36,49 @@ export class FileSystem implements FilePort {
     try {
       return this.#read(this.#target(path))
     } catch (error) {
-      if (FileSystem.#missing(error)) throw new Error(`filesystem path did not stand at this read boundary: ${path}`)
+      if (FileSystem.#missing(error)) throw new Error(`filesystem path did not stand at this read boundary: ${path}${this.#anchor(path)}`)
       throw error
     }
+  }
+
+  /** THE ANCHOR of a missing path — the fault teaches at the point of
+   * failure: the same name under a taught spelling when it stands there (a
+   * live model wrote `tmp/…` for the sandbox's /tmp and guessed twice more),
+   * otherwise the deepest standing ancestor and what it holds, spelled under
+   * the root and never as a host path. */
+  #anchor(path: string): string {
+    for (const [spoken, host] of this.#spellings) {
+      const bare = spoken.replace(/^\/+/, "")
+      if (bare === "" || !(path === bare || path.startsWith(`${bare}/`))) continue
+      const candidate = `${spoken}${path.slice(bare.length)}`
+      try {
+        if (existsSync(this.#target(candidate))) return `; the same name stands as ${candidate} — the sandbox's ${spoken} is the workspace's ${this.#spelled(host)}`
+      } catch {
+        /* the candidate escapes the root; no anchor there */
+      }
+    }
+    let cursor: string
+    try {
+      cursor = this.#target(path)
+    } catch {
+      return ""
+    }
+    while (cursor !== this.#root && !existsSync(cursor)) cursor = dirname(cursor)
+    let entries: string[]
+    try {
+      entries = readdirSync(cursor).sort(compare)
+    } catch {
+      return ""
+    }
+    const where = cursor === this.#root ? "the workspace root" : this.#spelled(cursor)
+    const listed = entries.length === 0 ? "nothing" : `${entries.slice(0, 24).join(", ")}${entries.length > 24 ? `, … ${entries.length - 24} more` : ""}`
+    return `; ${where} holds: ${listed}`
+  }
+
+  /** A host location under the root, spelled as the caller spells it. */
+  #spelled(host: string): string {
+    const resolved = resolve(host)
+    return resolved === this.#root ? "." : relative(this.#root, resolved)
   }
 
   write(path: string, node: FileNode): void {

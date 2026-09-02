@@ -107,6 +107,9 @@ export type TracePage = Readonly<{
   /** The catalog the operator may move the machine onto (POST /model);
    * empty when the assembly is fixed. */
   models: readonly string[]
+  /** Whether the operator may bind a Tree under a label in the namespace
+   * (POST /install); false when the seed is fixed. */
+  install: boolean
   /** Stable nominal identity of the host installation (§11), persisted with
    * its directory but absent from content-addressed Memory. A different value
    * means the client must drop references to the former installation. */

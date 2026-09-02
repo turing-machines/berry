@@ -7,6 +7,15 @@ import { Address } from "../memory/address.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 
 const ISOLATOR = "bwrap"
+/** THE BOUND OF A SESSION, stated at its end. Under isolation every session
+ * is its own pid namespace, so nothing a command starts outlives it: a
+ * launcher's daemon ends with the launcher (a live model ran a start script
+ * under bash, its server escaped to the host un-owned, and its key entered
+ * the record). What still ran when the command returned is counted — the
+ * namespace's init and this shell excluded, by shell builtins alone so no
+ * fork alters the count — and said on stderr, because a silent end would
+ * teach a false world. */
+const SESSION_EPILOGUE = '"$@"; rc=$?; set -- /proc/[0-9]*; left=$(($# - 2)); if [ "$left" -gt 0 ]; then printf "\\n[%s process(es) this command started were still running and end with it: a program that must outlive its command belongs in spawn, in its foreground form]\\n" "$left" >&2; fi; exit $rc'
 export const SANDBOX_WORKSPACE = "/workspace"
 const SANDBOX_PROGRAMS = "/.programs"
 const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
@@ -184,8 +193,10 @@ export class HostComputer implements ComputerPort {
       ...hiddenDirectories.flatMap((path) => ["--remount-ro", path]),
       "--remount-ro", "/",
       "--chdir", projectedCwd,
+      "--unshare-pid",
       "--die-with-parent",
       "--",
+      "/bin/sh", "-c", SESSION_EPILOGUE, "_",
       ...(executable === undefined ? [] : [executable, ...argv.slice(1)]),
     ]
   }

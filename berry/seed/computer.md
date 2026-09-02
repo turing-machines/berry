@@ -80,8 +80,14 @@ block merely because it exists.
    record and wakes on process end or one answer after your own stdin write;
    `never` omits unselected streams and records process end quietly. Explicit
    `waitFor` observations always ride their Tool result. A long-lived server or
-   watcher whose stream is routine belongs on `terminal`, but omission is not
-   a logging strategy: disable framework access logs and heartbeats on
+   watcher whose stream is routine belongs on `terminal`; a program whose
+   stdout lines are its protocol — readiness, state changes, the operator's
+   answers — belongs on `every`, because an omitted line never wakes this
+   machine. Omitted is held, not lost: the session keeps unselected output,
+   bounded, and `stdin` with empty `text` and `waitFor` — the pull — carries
+   what stood since your last observation; the answer after your own write
+   and the process end carry it too. Omission is not a logging strategy:
+   disable framework access logs and heartbeats on
    stdout/stderr, or send a genuinely required audit stream to a bounded file.
    Unselected telemetry must not become graph history.
    A third-party start script's background, daemon, or `nohup` mode grants no

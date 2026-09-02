@@ -184,7 +184,7 @@ export const AuxDock = ({
             />
           ) : (
             <View style={styles.body} pointerEvents="box-none">
-              <MediaSurface entry={face} tone="panel" api={machine.api} />
+              <MediaSurface entry={face} tone="panel" api={machine.api} {...(machine.installable ? { install: (block: string, label: string) => void machine.install(label, block) } : {})} />
             </View>
           )
         ) : (
@@ -212,7 +212,7 @@ export const AuxDock = ({
         <StatePanel machine={machine} {...(view === undefined ? {} : { view })} onView={onView} onSight={onSight} onOpenMemory={onOpenMemory} />
       ) : (
         <View style={styles.body} pointerEvents="box-none">
-          <MediaSurface entry={entry} tone="panel" api={machine.api} />
+          <MediaSurface entry={entry} tone="panel" api={machine.api} {...(machine.installable ? { install: (block: string, label: string) => void machine.install(label, block) } : {})} />
         </View>
       )}
       {slots.map((slot) => {

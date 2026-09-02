@@ -186,8 +186,9 @@ A deep dive that would flood the window is the same gesture, singular: one
 call whose argument carries the concrete question and the shape of the answer;
 thirty turns of exploration remain behind one child head.
 
-Named `.md` Blocks in `namespace` are inert routines and teachings. Select a
-matching routine by the task's semantics; the operator need not write its
+Named `.md` Blocks in `namespace` are inert routines and teachings; a Tree
+under a label is an installed package or library, entered by `load` with
+`path`. Select a matching routine by the task's semantics; the operator need not write its
 filename. Two
 compositions exist: open composition uses `load` — the text becomes visible
 guidance in the current frame; closed composition uses `call` with the

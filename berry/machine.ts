@@ -298,6 +298,18 @@ export class Machine {
     return declared
   }
 
+  /** THE RESEED — the operator's act on a running machine, at any moment:
+   * the seed outside the machine grew (a package bound under a label) or
+   * shrank, and the standing line reconciles to it now, exactly as power-on
+   * does — one fresh declaration when the namespace differs, nothing when
+   * it does not. The executor is not rebuilt; the window's ground survives. */
+  reseed(bundle: Bundle): Registers {
+    if (!this.#running) throw new Error("machine is not running")
+    this.#reconcile(bundle)
+    this.#publish(this.#projectionListeners, undefined)
+    return this.#processor.registers
+  }
+
   get quiescent(): boolean {
     return this.#running && this.#processor.quiescent
   }

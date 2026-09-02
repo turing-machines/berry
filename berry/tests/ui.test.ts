@@ -127,6 +127,7 @@ test("the feed lifts the fence with its act identity, folds the landed answers, 
   const page: TracePage = {
     model: "scripted",
     models: [],
+    install: false,
     machineId: "line",
     epoch: "epoch",
     status: "open",
@@ -172,6 +173,7 @@ test("the surface fold: the latest declaration per {context, name} decides the f
   const page = (trace: readonly WireBlock[], frames: TracePage["frames"] = [{ state: "current" }]): TracePage => ({
     model: "scripted",
     models: [],
+    install: false,
     machineId: "line",
     epoch: "epoch",
     status: "open",
@@ -307,6 +309,7 @@ test("an unprovable surface declaration stays the code it is — the honest degr
   const page: TracePage = {
     model: "scripted",
     models: [],
+    install: false,
     machineId: "line",
     epoch: "epoch",
     status: "open",

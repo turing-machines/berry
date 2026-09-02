@@ -24,6 +24,7 @@ class Application {
       uploadLimit: this.#composition.environment.integer("BERRY_BLOB_MAX", 64 * 1024 * 1024),
       ...(this.#composition.peers === undefined ? {} : { peers: this.#composition.peers }),
       models: { names: this.#composition.models, select: (name) => void this.#composition.select(name) },
+      namespace: { install: (label, tree) => this.#composition.install(label, tree) },
     })
     const { bind: host, port } = this.#composition
     await this.#server.listen(port, host)

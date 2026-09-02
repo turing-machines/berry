@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { dirname, join, relative, resolve } from "node:path"
 import { FileEpochs } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
+import type { Address } from "../memory/address.ts"
 import { HostClock } from "../adapters/host-clock.ts"
 import { HostComputer, SANDBOX_WORKSPACE } from "../adapters/host-computer.ts"
 import { RecallTool } from "../adapters/recall.ts"
@@ -79,6 +80,11 @@ export class Composition {
   readonly world: World
   /** the peer door's admission (§12) — present when the roster file stands */
   readonly peers: PeerDoor | undefined
+  /** THE SEED DIRECTORY (BERRY_SEED): the namespace's source outside the
+   * machine, read at every power-on and grown by installation; absent when
+   * BERRY_BUNDLE fixes the namespace to one exported closure. */
+  readonly #seed: FileSystem | undefined
+  readonly #graph: FileGraph
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Content, features: CompositionFeatures = {}) {
     this.environment = new Environment(values)
@@ -171,9 +177,10 @@ export class Composition {
         inlineBytes,
         maxBytes: this.environment.integer("BERRY_WEB_MAX", 16 * 1024 * 1024),
         files: workspaceFiles,
+        conceal: (text) => sessions.conceal(text),
       }),
       ...new ComputerTools({ memory, inlineBytes, sessions, files: fileGraph }).tools,
-      ...new FileTools({ files: workspaceFiles, graph: fileGraph }).tools,
+      ...new FileTools({ files: workspaceFiles, graph: fileGraph, conceal: (text) => sessions.conceal(text) }).tools,
       ...(this.semanticIndex === undefined ? [] : [new RecallTool({ url: this.semanticIndex.url, machineId: epochs.identity, memory })]),
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
@@ -277,9 +284,13 @@ export class Composition {
     // model) as one fresh declaration on its own line — rebirth is no
     // longer the price of an updated seed.
     const bundlePath = this.environment.get("BERRY_BUNDLE")
-    const bundle = bundlePath === undefined || bundlePath === ""
-      ? seedBundle(new FileSystem({ root: join(ROOT, "seed"), mediaType: mediaTypeOf }))
-      : Bundle.decode(readFileSync(resolve(bundlePath)))
+    this.#seed = bundlePath === undefined || bundlePath === ""
+      ? new FileSystem({ root: resolve(this.environment.get("BERRY_SEED") ?? join(ROOT, "seed")), mediaType: mediaTypeOf })
+      : undefined
+    this.#graph = fileGraph
+    const bundle = this.#seed === undefined
+      ? Bundle.decode(readFileSync(resolve(bundlePath as string)))
+      : seedBundle(this.#seed)
     machine.start(bundle, argument)
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_BUDGET", 256),
@@ -315,5 +326,19 @@ export class Composition {
    * refuses with the key it wants. */
   select(name: string): void {
     this.world.select(this.#assemble(name))
+  }
+
+  /** THE INSTALLATION: the operator binds one admitted Tree under a label
+   * in the namespace — the seed directory gains it as files, the way every
+   * seed entry stands, and the running machine reseeds to the grown
+   * namespace. The label is one directory segment; a taken label refuses.
+   * The model door still has no binding act: this is the operator's. */
+  install(label: string, tree: Address): void {
+    const seed = this.#seed
+    if (seed === undefined) throw new Error("the namespace is fixed by BERRY_BUNDLE: install into its seed directory and rebuild the bundle")
+    const node = this.#graph.write(tree)
+    if (node.kind !== "tree") throw new Error("install binds one Tree; a single value is not a package")
+    seed.write(label, node)
+    this.world.reseed(seedBundle(seed))
   }
 }

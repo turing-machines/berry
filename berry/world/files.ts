@@ -220,16 +220,43 @@ export class FileGraph {
   }
 }
 
-type FileToolsOptions = Readonly<{ files: FilePort; graph: FileGraph }>
+type FileToolsOptions = Readonly<{
+  files: FilePort
+  graph: FileGraph
+  /** The registry's concealment over what a read admits: a live endpoint
+   * in a token file reads as its marker, the same law a stream frame obeys. */
+  conceal?: (text: string) => string
+}>
+
+/** One external node as the record may hold it: every textual file's
+ * bytes pass the concealment; other bytes and the tree's shape stay. */
+export const concealedNode = (node: FileNode, conceal: ((text: string) => string) | undefined): FileNode => {
+  if (conceal === undefined) return node
+  if (node.kind === "tree") return { kind: "tree", entries: node.entries.map((entry) => ({ label: entry.label, node: concealedNode(entry.node, conceal) })) }
+  if (!Payload.textual(node.mediaType)) return node
+  const bytes = Buffer.concat([...node.chunks()])
+  let text: string
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return node
+  }
+  const shown = conceal(text)
+  if (shown === text) return node
+  const concealed = new TextEncoder().encode(shown)
+  return { kind: "file", mediaType: node.mediaType, size: concealed.length, chunks: () => [concealed] }
+}
 
 abstract class FileTool implements Tool {
   abstract readonly definition: ToolDefinition
   readonly files: FilePort
   readonly graph: FileGraph
+  readonly conceal: ((text: string) => string) | undefined
 
   constructor(options: FileToolsOptions) {
     this.files = options.files
     this.graph = options.graph
+    this.conceal = options.conceal
   }
 
   abstract invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content>
@@ -255,13 +282,32 @@ abstract class FileTool implements Tool {
  * and the eye lifts it (ui.md teaches the grammar). A model without
  * these words once built a local HTTP server, hunted a headless Chrome
  * and installed playwright to show one written page. */
+const LISTED_FILES = 200
+
+/** THE SHAPE OF AN ADMITTED TREE, stated on its receipt: every file as the
+ * relative path `load` reads under the binding, sorted, bounded, with the
+ * full count — so a Tree is never descended by a second read or an `ls`
+ * (a live model spent four calls learning one skill's four files). */
+const treeFiles = (node: FileNode): Readonly<{ files: readonly string[]; fileCount: number }> => {
+  const files: string[] = []
+  const walk = (held: FileNode, prefix: string): void => {
+    if (held.kind === "file") {
+      files.push(prefix)
+      return
+    }
+    for (const entry of held.entries) walk(entry.node, prefix === "" ? entry.label : `${prefix}/${entry.label}`)
+  }
+  walk(node, "")
+  return { files: files.slice(0, LISTED_FILES), fileCount: files.length }
+}
+
 const presentationRoad = (node: FileNode, value: Address): Content => {
   const presents = node.kind === "file"
     ? node.mediaType === "text/html"
     : node.entries.some((entry) => entry.label === "index.html")
   if (!presents) return []
   const face = node.kind === "tree" ? "index.html and its relative assets" : "the page live in a sandbox"
-  return [{ kind: "text", text: `presents: speak \`\`\`ui {"surface":{"name":"<name>","from":"#${value.digest}"}}\`\`\` in chat words when this face should stand — choose only the name and keep the prepared designation exact. It names the returned Payload or Tree itself, never this result receipt or a mutable path. The operator's eye lifts it and the machine's own /view door serves ${face}; do not fetch it, rasterize it, install a browser, or hand out a loopback URL. The declaration requests presentation and is not its own success receipt.` }]
+  return [{ kind: "text", text: `a face road stands for this value: \`\`\`ui {"surface":{"name":"<name>","from":"#${value.digest}"}}\`\`\` spoken in your words presents it live through the machine's own /view door (${face}) — only when the operator should see this page itself; a file written for another program's server needs no declaration. Choose only the name and keep the prepared designation exact: it names the returned Payload or Tree itself, never this result receipt or a mutable path; do not fetch it, rasterize it, install a browser, or hand out a loopback URL. The declaration requests presentation and is not its own success receipt.` }]
 }
 
 class ReadFile extends FileTool {
@@ -287,7 +333,7 @@ class ReadFile extends FileTool {
     const limit = fields["limit"] ?? 200
     if (!Number.isSafeInteger(offset) || (offset as number) < 1) throw new Error("read_file.offset must be a positive integer")
     if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 2000) throw new Error("read_file.limit must be an integer from 1 through 2000")
-    const node = this.files.read(path)
+    const node = concealedNode(this.files.read(path), this.conceal)
     if (node.kind !== "file") throw new Error(`${path} is not a file`)
     const root = this.graph.read(node, "world")
     const loaded = this.graph.write(root)
@@ -514,7 +560,7 @@ class EditFile extends FileTool {
 class ReadDirectory extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_directory",
-    description: "Read one complete workspace directory at this call's own observation boundary into graph memory as a nested Tree of immutable typed Payloads. Calls in one completion are concurrent: observe a sibling creator's result before reading its path in the next completion.",
+    description: "Read one complete workspace directory at this call's own observation boundary into graph memory as a nested Tree of immutable typed Payloads. The receipt lists the Tree's files as relative paths (bounded, with the full count): load {\"from\":[\"<path>/<file>\"]} reads one, so the admitted Tree is never descended by a second read_directory or an ls. Calls in one completion are concurrent: observe a sibling creator's result before reading its path in the next completion.",
     parameters: {
       type: "object",
       properties: { path: { type: "string", description: "Directory path relative to the workspace." } },
@@ -526,10 +572,10 @@ class ReadDirectory extends FileTool {
   async invoke(args: Json): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
-    const node = this.files.read(path)
+    const node = concealedNode(this.files.read(path), this.conceal)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
     const root = this.graph.read(node, "world")
-    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node, root)]
+    return [{ kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node, root)]
   }
 }
 
@@ -596,7 +642,7 @@ class WriteDirectory extends FileTool {
     const node = this.graph.write(root)
     if (node.kind !== "tree") throw new Error("write_directory.from must name one Tree")
     this.files.write(path, node)
-    return [{ kind: "json", value: { ok: true, path, kind: "tree", bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node, root)]
+    return [{ kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node, root)]
   }
 }
 

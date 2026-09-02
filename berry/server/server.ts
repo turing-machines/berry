@@ -32,9 +32,15 @@ import { injectPrelude } from "./view.ts"
  * onto, and the act itself — composition's, never the server's. */
 export type ModelSelectionPort = Readonly<{ names: readonly string[]; select(name: string): void }>
 
+/** THE NAMESPACE PORT: the operator's one binding act — a Tree under a
+ * label in the seed — composition's, never the server's. */
+export type NamespacePort = Readonly<{ install(label: string, tree: Address): void }>
+
 export type ServerOptions = Readonly<{
   /** absent means the assembly is fixed: POST /model refuses */
   models?: ModelSelectionPort
+  /** absent means the namespace is fixed: POST /install refuses */
+  namespace?: NamespacePort
   world: World
   events?: ModelEvents
   logger?: Logger
@@ -69,6 +75,7 @@ const ROUTE_ENTRY_VALUE = "1"
 export class BerryServer {
   readonly #world: World
   readonly #models: ModelSelectionPort | undefined
+  readonly #namespace: NamespacePort | undefined
   readonly #events: ModelEvents | undefined
   readonly #logger: Logger | undefined
   readonly #origins: readonly string[]
@@ -87,6 +94,7 @@ export class BerryServer {
   constructor(options: ServerOptions) {
     this.#world = options.world
     this.#models = options.models
+    this.#namespace = options.namespace
     this.#events = options.events
     this.#logger = options.logger
     this.#origins = options.origins ?? []
@@ -221,6 +229,10 @@ export class BerryServer {
     }
     if (route === "POST /model") {
       await this.#selectModel(request, response)
+      return
+    }
+    if (route === "POST /install") {
+      await this.#install(request, response)
       return
     }
     if (route === "POST /interrupt") {
@@ -715,6 +727,7 @@ export class BerryServer {
     return {
       model: this.#world.modelName,
       models: this.#models?.names ?? [],
+      install: this.#namespace !== undefined,
       machineId: this.#world.identity,
       epoch: this.#world.epoch,
       status: "open",
@@ -776,6 +789,41 @@ export class BerryServer {
       return
     }
     this.#logger?.info("model_selected", { model: name, head: this.#world.registers.head.value })
+    this.#answer(response, 200, this.#trace(), { "cache-control": "no-store" })
+  }
+
+  /** THE INSTALLATION DOOR (POST /install { label, tree }): the operator
+   * binds one admitted Tree under a label in the namespace; the running
+   * machine reseeds and the page answers with the fresh declaration. */
+  async #install(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const namespace = this.#namespace
+    if (namespace === undefined) {
+      this.#fault(response, 409, "namespace_fixed", "this server's namespace is one fixed bundle; no seed directory admits installation")
+      return
+    }
+    const body = await this.#readJson(request)
+    const label = CanonicalCodec.isRecord(body) ? body["label"] : undefined
+    const spoken = CanonicalCodec.isRecord(body) ? body["tree"] : undefined
+    if (typeof label !== "string" || label === "" || label === "." || label === ".." || /[/\\\0]/.test(label)) {
+      this.#fault(response, 400, "label_invalid", "{ label: one directory segment, tree: <the Tree's address> }")
+      return
+    }
+    const tree = typeof spoken === "string" ? Address.of(spoken) : undefined
+    if (tree === undefined) {
+      this.#fault(response, 400, "tree_invalid", "{ label: one directory segment, tree: <the Tree's address> }")
+      return
+    }
+    if (Tree.of(this.#world.memory.get(tree)) === undefined) {
+      this.#fault(response, 404, "tree_unknown", "the address does not name a standing Tree")
+      return
+    }
+    try {
+      namespace.install(label, tree)
+    } catch (error) {
+      this.#fault(response, 409, "install_refused", error instanceof Error ? error.message : String(error))
+      return
+    }
+    this.#logger?.info("installed", { label, tree: tree.value, head: this.#world.registers.head.value })
     this.#answer(response, 200, this.#trace(), { "cache-control": "no-store" })
   }
 

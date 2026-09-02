@@ -982,7 +982,8 @@ export class Processor {
     const points = this.#readPoints(source, addresses)
     if (to !== undefined && points.length !== 1) throw new ProcessorFault("parse_failure", "load to requires point cardinality")
     if (path !== undefined && points.length !== 1) throw new ProcessorFault("parse_failure", "load path requires point cardinality")
-    const selected = path === undefined ? points : [this.#treeSelection(points[0] as Address, path)]
+    const spelledSource = Array.isArray(source) ? source[0] : source
+    const selected = path === undefined ? points : [this.#treeSelection(points[0] as Address, path, typeof spelledSource === "string" ? spelledSource : this.#json.stringify(spelledSource ?? null))]
     if (to !== undefined) return [{ from: selected[0] as Address, to: this.#operand(addresses, to) }]
 
     if (!Array.isArray(source) && path === undefined && explicitOffset === undefined && limit === undefined) {
@@ -1010,25 +1011,43 @@ export class Processor {
     } catch (error) {
       throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "address is not visible", { cause: error })
     }
-    return located.path.length === 0 ? located.address : this.#treeSelection(located.address, [...located.path])
+    return located.path.length === 0 ? located.address : this.#treeSelection(located.address, [...located.path], typeof value === "string" ? value : this.#json.stringify(value as Json))
   }
 
   /** A Tree path is a derived graph selector, not another Resolver grammar.
    * Its root is the sole admitted capability; immutable labelled edges make
    * the selected address deterministic and replayable without host names. */
-  #treeSelection(root: Address, value: Json): Address {
+  #treeSelection(root: Address, value: Json, spelled: string): Address {
     if (!Array.isArray(value) || value.length === 0 || value.some((label) => typeof label !== "string" || label === "")) {
       throw new ProcessorFault("parse_failure", "load path must be a non-empty array of non-empty Tree labels")
     }
-    const path = value as readonly string[]
-    let selected: Address | undefined
-    try {
-      selected = Tree.at(this.#memory, root, path)
-    } catch (error) {
-      throw new ProcessorFault("parse_failure", "load path crosses a value that is not a Tree", { cause: error })
+    const labels = value as readonly string[]
+    let cursor = root
+    for (const [at, label] of labels.entries()) {
+      // The fault teaches at the point of failure: which value the path
+      // descended, what it is, and the mending act (a live model spelled a
+      // Payload as `from` and a sibling file as `path`, then walked away).
+      const under = at === 0 ? `from (${spelled})` : `label ${this.#json.stringify(labels[at - 1] ?? "")}`
+      const tree = Tree.of(this.#memory.get(cursor))
+      if (tree === undefined) {
+        throw new ProcessorFault("parse_failure", `load path ${this.#json.stringify(labels.slice(at))} descends ${under}, which is ${this.#valueKind(cursor)}, not a Tree. A path reads only the labels of a Tree: load that value with no path, or spell from as the Tree that holds ${this.#json.stringify(label)}.`)
+      }
+      const next = tree.get(label)
+      if (next === undefined) {
+        const held = tree.entries.map((entry) => entry.label)
+        const listed = held.length === 0 ? "none" : `${held.slice(0, 24).join(", ")}${held.length > 24 ? `, … ${held.length - 24} more` : ""}`
+        const sugar = label.includes("/") ? " — a path item is one label; spell a descent as separate items" : ""
+        throw new ProcessorFault("address_not_found", `load path ${this.#json.stringify(labels)} does not stand in the selected Tree: ${under} holds no label ${this.#json.stringify(label)}; its labels are ${listed}${sugar}.`)
+      }
+      cursor = next
     }
-    if (selected === undefined) throw new ProcessorFault("address_not_found", `load path ${this.#json.stringify(path)} does not stand in the selected Tree`)
-    return selected
+    return cursor
+  }
+
+  /** The one spelling of what a non-Tree value is, for a fault that names it. */
+  #valueKind(address: Address): string {
+    const block = this.#block(address)
+    return block.body.kind === "bytes" ? `a ${block.body.mediaType} Payload of ${block.body.size} bytes` : `a ${block.body.kind} block`
   }
 
   #read(selection: ReadSelection, at: number, output: Block, page: number): Content {

@@ -28,6 +28,11 @@ export type MachineHandle = Readonly<{
   /** Move the machine onto a catalog entry: the record states the
    * selection, the page re-reads it — no local echo of the choice. */
   selectModel: (name: string) => Promise<void>
+  /** Whether the machine's seed admits installation — the page's fact. */
+  installable: boolean
+  /** Bind one Tree under a label in the namespace: the record states the
+   * reseed, the page re-reads it — no local echo. */
+  install: (label: string, tree: string) => Promise<void>
   /** THE ACTIVITY (activity.ts): what the machine is doing now — one
    * derivation from the page (Memory's truth) and the transient (the
    * cycle in flight); provisional where the transient is, exact where the
@@ -123,6 +128,16 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     selectModel: async (name) => {
       try {
         const receipt = await api.selectModel(name)
+        projection.current += 1
+        setPage(receipt)
+      } catch (error) {
+        diagnose(error)
+      }
+    },
+    installable: page?.install ?? false,
+    install: async (label, tree) => {
+      try {
+        const receipt = await api.install(label, tree)
         projection.current += 1
         setPage(receipt)
       } catch (error) {

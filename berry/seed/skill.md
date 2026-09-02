@@ -50,19 +50,26 @@ installer.
 4. Distinguish admission, use, and installation. `read_directory` admits the
    Tree into Memory; loading its entry guidance uses it in this work. Durable
    installation means binding that Tree under an operator-chosen label in the
-   machine namespace. The present model door has no namespace-binding act, so
-   return the prepared Tree for that boundary and state that installation is
-   pending; a workspace copy is not an installed skill and must never be
-   reported as one. In particular, never write “installed”, “installation
-   complete”, or an equivalent success claim when no namespace binding stands,
-   even if the source was cloned, admitted, loaded, and used successfully in
-   the current task. The successful `read_directory` result already carries
-   the durable Tree value. Never `store` a prepared-skill summary, an address
-   transcription, or another copy “so it survives”: output and tool results
-   already survive, prose addresses are not graph edges, and `store` cannot
-   create the missing namespace binding.
-   Do not offer to perform that binding later through the same model door;
-   name it as an operator boundary until a real namespace-binding act exists.
+   machine namespace — the operator's act, never the model's. The model door
+   has no namespace-binding act; the operator binds the returned Tree from
+   the glass (Install on that Tree) or through `POST /install` with the label
+   and the Tree's address, after which the label stands in `namespace` beside
+   the routines and the machine states the reseed as a fresh declaration on
+   this line. So return the prepared Tree for that boundary, propose its
+   label, and state that installation is pending until `namespace` names it;
+   a workspace copy is not an installed skill and must never be reported as
+   one. In particular, never write “installed”, “installation complete”, or
+   an equivalent success claim when no namespace binding stands, even if the
+   source was cloned, admitted, loaded, and used successfully in the current
+   task; once the binding stands, the window's `namespace` shows the label and
+   `load {"from":"<label>","path":["SKILL.md"]}` reads its guidance. The
+   successful `read_directory` result already carries the durable Tree value.
+   Never `store` a prepared-skill summary, an address transcription, or
+   another copy “so it survives”: output and tool results already survive,
+   prose addresses are not graph edges, and
+   `store` cannot create the missing namespace binding.
+   Do not offer to perform that binding later through the model door; name
+   it as the operator's act.
 5. Do only the requested work. If the operator supplied a task as well as the
    skill, apply the admitted guidance to that task. If the request says only
    “install” or “run” but supplies no subject required by the skill, ask for

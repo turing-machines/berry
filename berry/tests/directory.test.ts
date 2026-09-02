@@ -10,6 +10,7 @@ import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
 import { Bundle } from "../memory/bundle.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
@@ -109,7 +110,7 @@ test("the workspace file door reads the sandbox's own /workspace spelling", (t) 
   assert.throws(
     () => files.read("/workspace/missing.md"),
     (error: unknown) => error instanceof Error
-      && error.message === "filesystem path did not stand at this read boundary: /workspace/missing.md"
+      && error.message.startsWith("filesystem path did not stand at this read boundary: /workspace/missing.md; the workspace root holds: notes.md, out.txt")
       && !error.message.includes(workspace),
   )
   // the alias is one exact name, never a prefix guess
@@ -192,7 +193,8 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
   assert.deepEqual(readFileSync(join(workspace, "copy.bin")), Buffer.from(bytes))
 
   const directory = await readDirectory.invoke({ path: "nested" })
-  assert.deepEqual(directory.find((part) => part.kind === "json")?.value, { ok: true, path: "nested", kind: "tree", bindings: ["nested"] })
+  const listed = ["clip.mp4", "code.ts", "frame.png", "paper.pdf", "source.bin", "voice.mp3"]
+  assert.deepEqual(directory.find((part) => part.kind === "json")?.value, { ok: true, path: "nested", kind: "tree", files: listed, fileCount: 6, bindings: ["nested"] })
   const treePart = directory.find((part) => part.kind === "block")
   assert.ok(treePart?.kind === "block")
   const treeWord = `#${treePart.block.digest.slice(0, 12)}`
@@ -203,7 +205,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
     args: { path: "exported", from: treeWord },
     references: new Map([[treeWord, treePart.block]]),
   })
-  assert.deepEqual(writtenDirectory.find((part) => part.kind === "json")?.value, { ok: true, path: "exported", kind: "tree", bindings: ["exported"] })
+  assert.deepEqual(writtenDirectory.find((part) => part.kind === "json")?.value, { ok: true, path: "exported", kind: "tree", files: listed, fileCount: 6, bindings: ["exported"] })
   assert.deepEqual(readFileSync(join(workspace, "exported", "source.bin")), Buffer.from(bytes))
 })
 
@@ -378,7 +380,7 @@ test("a presentable value's ack names the presentation road; plain files stay qu
   const page = await writeFile.invoke({ path: "site/index.html", text: "<!doctype html><h1>hi</h1>" })
   const pageValue = page.find((part) => part.kind === "block")
   assert.ok(pageValue?.kind === "block")
-  assert.match(spoken(page), /presents: speak/)
+  assert.match(spoken(page), /a face road stands for this value/)
   assert.match(spoken(page), new RegExp(`#${pageValue.block.digest}`))
   assert.match(spoken(page), /returned Payload or Tree itself/)
   assert.match(spoken(page), /not its own success receipt/)
@@ -395,3 +397,89 @@ test("a presentable value's ack names the presentation road; plain files stay qu
   const bare = await readDirectory.invoke({ path: "bare" })
   assert.doesNotMatch(spoken(bare), /presents:/)
 })
+
+test("a missing path anchors: the same name under a taught spelling when it stands there, otherwise the deepest standing ancestor and what it holds", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-workspace-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  mkdirSync(join(workspace, ".tmp", "repo", "skills"), { recursive: true })
+  writeFileSync(join(workspace, ".tmp", "repo", "skills", "SKILL.md"), "# skill\n")
+  const files = new FileSystem({ root: workspace, mediaType: mediaTypeOf, spellings: { "/workspace": workspace, "/tmp": join(workspace, ".tmp") } })
+  // a live model wrote the sandbox's /tmp without its slash
+  assert.throws(() => files.read("tmp/repo/skills"), /did not stand at this read boundary: tmp\/repo\/skills; the same name stands as \/tmp\/repo\/skills — the sandbox's \/tmp is the workspace's \.tmp$/)
+  // then guessed a workspace-relative name: the root anchors it
+  assert.throws(() => files.read("repo/skills"), /did not stand at this read boundary: repo\/skills; the workspace root holds: \.tmp$/)
+  // a deeper miss anchors at the deepest standing ancestor, spelled under the root
+  assert.throws(() => files.read("/tmp/repo/skills/brainstorming/SKILL.md"), /the same name stands as|\.tmp\/repo\/skills holds: SKILL\.md$/)
+  const error = (() => { try { files.read("/tmp/repo/skills/brainstorming/SKILL.md") } catch (held) { return held instanceof Error ? held.message : "" } return "" })()
+  assert.match(error, /\.tmp\/repo\/skills holds: SKILL\.md$/)
+  assert.doesNotMatch(error, new RegExp(workspace.replaceAll("/", "\\/")))
+})
+
+test("read_directory states the admitted Tree's shape: nested files as the relative paths load reads, bounded with the full count", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-workspace-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  mkdirSync(join(workspace, "skill", "scripts"), { recursive: true })
+  writeFileSync(join(workspace, "skill", "SKILL.md"), "# skill\n")
+  writeFileSync(join(workspace, "skill", "scripts", "server.cjs"), "// server\n")
+  writeFileSync(join(workspace, "skill", "scripts", "start-server.sh"), "#!/bin/sh\n")
+  mkdirSync(join(workspace, "many"))
+  for (let at = 0; at < 205; at += 1) writeFileSync(join(workspace, "many", `f${String(at).padStart(3, "0")}.txt`), "x")
+  const graph = new FileGraph(volatileMemory())
+  const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+  const readDirectory = tools.find((tool) => tool.definition.name === "read_directory")
+  assert.ok(readDirectory !== undefined)
+  const skill = await readDirectory.invoke({ path: "skill" })
+  const receipt = skill.find((part) => part.kind === "json")
+  assert.deepEqual(receipt?.kind === "json" ? receipt.value : undefined, {
+    ok: true,
+    path: "skill",
+    kind: "tree",
+    files: ["SKILL.md", "scripts/server.cjs", "scripts/start-server.sh"],
+    fileCount: 3,
+    bindings: ["skill"],
+  })
+  const many = await readDirectory.invoke({ path: "many" })
+  const bounded = many.find((part) => part.kind === "json")
+  const value = bounded?.kind === "json" && CanonicalCodec.isRecord(bounded.value) ? bounded.value : undefined
+  assert.equal(Array.isArray(value?.["files"]) ? value["files"].length : undefined, 200)
+  assert.equal(value?.["fileCount"], 205)
+})
+
+test("read_file and read_directory admit textual files through the registry's concealment: a token file's endpoint reads as the marker in preview and value alike", async (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-workspace-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  mkdirSync(join(workspace, "state"))
+  writeFileSync(join(workspace, "state", "server-info.json"), '{"url":"http://localhost:7319/?key=secretsecretsecret"}\n')
+  writeFileSync(join(workspace, "state", "frame.png"), new Uint8Array([1, 2, 3]))
+  const memory = volatileMemory()
+  const graph = new FileGraph(memory)
+  const conceal = (text: string): string => text.split("http://localhost:7319/?key=secretsecretsecret").join("[live route address]")
+  const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph, conceal }).tools
+  const readFile = tools.find((tool) => tool.definition.name === "read_file")
+  const readDirectory = tools.find((tool) => tool.definition.name === "read_directory")
+  assert.ok(readFile !== undefined && readDirectory !== undefined)
+
+  const read = await readFile.invoke({ path: "state/server-info.json" })
+  const preview = read.find((part) => part.kind === "text")
+  assert.ok(preview?.kind === "text")
+  assert.match(preview.text, /\[live route address\]/)
+  assert.doesNotMatch(preview.text, /secretsecret/)
+  const value = read.find((part) => part.kind === "block")
+  assert.ok(value?.kind === "block")
+  const admitted = graph.write(value.block)
+  assert.ok(admitted.kind === "file")
+  assert.doesNotMatch(new TextDecoder().decode(Buffer.concat([...admitted.chunks()])), /secretsecret/)
+
+  const tree = await readDirectory.invoke({ path: "state" })
+  const root = tree.find((part) => part.kind === "block")
+  assert.ok(root?.kind === "block")
+  const node = graph.write(root.block)
+  assert.ok(node.kind === "tree")
+  const info = node.entries.find((entry) => entry.label === "server-info.json")?.node
+  assert.ok(info?.kind === "file")
+  assert.doesNotMatch(new TextDecoder().decode(Buffer.concat([...info.chunks()])), /secretsecret/)
+  const png = node.entries.find((entry) => entry.label === "frame.png")?.node
+  assert.ok(png?.kind === "file")
+  assert.deepEqual([...Buffer.concat([...png.chunks()])], [1, 2, 3])
+})
+

@@ -32,6 +32,7 @@ export type SessionsPort = Readonly<{
 type Staged =
   | Readonly<{ kind: "word"; content: Content; wake: boolean; provenance: Provenance }>
   | Readonly<{ kind: "select"; assembly: ModelAssembly }>
+  | Readonly<{ kind: "reseed"; bundle: Bundle }>
 
 export type WorldOptions = Readonly<{
   maxSteps?: number
@@ -149,6 +150,23 @@ export class World {
   #select(assembly: ModelAssembly): void {
     const head = this.#machine.select(assembly).head
     this.#log?.info("model_selected", { model: assembly.modelName, head: head.value })
+  }
+
+  /** THE RESEED DOOR: the operator's namespace act — the seed grew or
+   * shrank — lands where a selection lands: at once on an idle machine, at
+   * the next cycle boundary while a pass runs. */
+  reseed(bundle: Bundle): void {
+    if (this.#busy || this.#direct > 0) {
+      this.#staged.push({ kind: "reseed", bundle })
+      this.#log?.info("reseed_staged", { head: this.registers.head.value })
+      return
+    }
+    this.#reseed(bundle)
+  }
+
+  #reseed(bundle: Bundle): void {
+    const head = this.#machine.reseed(bundle).head
+    this.#log?.info("reseeded", { head: head.value })
   }
 
   context() {
@@ -324,6 +342,7 @@ export class World {
       if (notice === undefined) break
       try {
         if (notice.kind === "select") this.#select(notice.assembly)
+        else if (notice.kind === "reseed") this.#reseed(notice.bundle)
         else this.input(notice.content, notice.provenance)
       } catch (error) {
         this.#log?.fault("absorb_failed", { hint: error instanceof Error ? error.message : String(error) })
@@ -340,6 +359,7 @@ export class World {
     try {
       for (const notice of staged) {
         if (notice.kind === "select") this.#select(notice.assembly)
+        else if (notice.kind === "reseed") this.#reseed(notice.bundle)
         else if (notice !== last) this.input(notice.content, notice.provenance)
       }
       if (last !== undefined) this.send(last.content, last.provenance)

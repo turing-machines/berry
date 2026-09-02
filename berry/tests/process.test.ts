@@ -9,6 +9,7 @@ import { HostComputer } from "../adapters/host-computer.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import type { Json } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
 import { BashTool, RunTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
@@ -510,9 +511,11 @@ test("the caller's observation policy: terminal omits unselected streams and wak
   external.emit({ kind: "stderr", bytes: new TextEncoder().encode("warn\n") })
   external.emit({ kind: "exit", code: 0, signal: null })
   await until(() => notices.length === 1)
-  // Presentation traffic is not causal history; the terminal still stands.
+  // Presentation traffic is not causal history while the process runs; the
+  // terminal is a selecting act and carries the hold as its prefix, in order.
   assert.deepEqual(notices.map((notice) => notice.wake), [true])
-  assert.deepEqual(notices[0]?.content[0], { kind: "json", value: { process, sequence: 0, event: "exit", code: 0, signal: null } })
+  assert.deepEqual(notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []), ["GET /api 200\n", "warn\n"])
+  assert.deepEqual(notices[0]?.content[notices[0].content.length - 1], { kind: "json", value: { process, sequence: 2, event: "exit", code: 0, signal: null } })
   // the policy rides the recorded launch, so revival restores it
   assert.deepEqual(sessions.describe({ kind: "command", command: "server", notify: "terminal" }), { kind: "command", command: "server", notify: "terminal" })
   await sessions.shutdown()
@@ -564,7 +567,8 @@ test("never omits stream noise and records only terminal state without waking", 
   external.emit({ kind: "exit", code: 7, signal: null })
   await until(() => notices.length === 1)
   assert.equal(notices[0]?.wake, false)
-  assert.deepEqual(notices[0]?.content[0], { kind: "json", value: { process, sequence: 0, event: "exit", code: 7, signal: null } })
+  assert.deepEqual(notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []), ["tick\n", "access\n"])
+  assert.deepEqual(notices[0]?.content[notices[0].content.length - 1], { kind: "json", value: { process, sequence: 2, event: "exit", code: 7, signal: null } })
   await sessions.shutdown()
 })
 
@@ -579,19 +583,23 @@ test("a launch route selects and redacts a third-party JSON endpoint even on a t
   await sessions.open(process, { kind: "command", command: "viewer", notify: "terminal", route: { from: "/url", title: "panel" } })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
-  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('routine log\n{"type":"server-started","port":7319,"origin":"http://127.0.0.1:7319","key":"secret","url":"http://127.0.0.1:7319/?key=secret"}\n') })
+  const key = "5ecret5ecret5ecret5ecret5ecret5e"
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode(`routine log\n{"type":"server-started","port":7319,"origin":"http://127.0.0.1:7319","key":"${key}","url":"http://127.0.0.1:7319/?key=${key}"}\n`) })
   await until(() => notices.length >= 1)
-  assert.deepEqual(sessions.route(process), { process, target: "http://127.0.0.1:7319/?key=secret", title: "panel", raise: true })
+  assert.deepEqual(sessions.route(process), { process, target: `http://127.0.0.1:7319/?key=${key}`, title: "panel", raise: true })
   assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "panel", raise: true }])
   const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
   assert.equal(notices[0]?.wake, false)
   assert.match(spoken, /server-started/)
-  assert.match(spoken, /live route address/)
-  assert.match(spoken, /"port":"\[live route address/)
+  assert.match(spoken, /"url":"\[live route address/)
+  assert.match(spoken, /"origin":"\[live route address/)
   assert.match(spoken, /live route published: "panel" at \/route\/process%3A/)
   assert.doesNotMatch(spoken, /routine log/)
-  assert.doesNotMatch(spoken, /7319/)
-  assert.doesNotMatch(spoken, /secret/)
+  // the endpoint's spellings are private; a bare port number is not an endpoint
+  assert.doesNotMatch(spoken, /127\.0\.0\.1:7319|http:\/\/127/)
+  assert.doesNotMatch(spoken, /5ecret/)
+  assert.match(spoken, /"key":"\[live route address/)
+  assert.match(spoken, /"port":7319/)
   // the machine's own GET is the liveness evidence: a route event, admitted quietly, naming the door and never the endpoint
   await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route")))
   const evidence = notices.find((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route"))
@@ -599,7 +607,7 @@ test("a launch route selects and redacts a third-party JSON endpoint even on a t
   const status = evidence?.content[0]?.kind === "json" ? evidence.content[0].value as { door?: string; upstream?: { error?: string } } : undefined
   assert.equal(status?.door, `/route/${encodeURIComponent(process)}/`)
   const record = notices.flatMap((notice) => notice.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
-  assert.doesNotMatch(record, /7319|secret/)
+  assert.doesNotMatch(record, /127\.0\.0\.1:7319|5ecret/)
   await sessions.shutdown()
 })
 
@@ -665,6 +673,154 @@ test("an empty-text awaited stdin is the pull: nothing is written and the result
   await sessions.shutdown()
 })
 
+test("THE HOLD: unselected output under a quiet policy stands for the pull, coalesced by stream, and what the pull leaves stays held", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"d".repeat(63)}1`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "server", notify: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"screen-added"}\n') })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"user-event","choice":"a"}\n') })
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode("warn\n") })
+  await wait(10)
+  // nothing entered the record: the policy omits, the hold keeps
+  assert.equal(notices.length, 0)
+  const tool = new StdinTool(sessions, volatileMemory())
+  const pulled = await tool.invoke({ process, text: "", waitFor: "stdout", timeoutMs: 200 })
+  assert.deepEqual(pulled[0], { kind: "json", value: { ok: true, process, written: 0, ended: false, awaited: "stdout", outcome: "event", held: 1 } })
+  // the two stdout frames coalesced into one stood frame; the later stderr stays held for its own pull
+  assert.deepEqual(pulled.flatMap((part) => part.kind === "text" ? [part.text] : []), ['{"type":"screen-added"}\n{"type":"user-event","choice":"a"}\n'])
+  const rest = await tool.invoke({ process, text: "", waitFor: "stderr", timeoutMs: 200 })
+  assert.deepEqual(rest.flatMap((part) => part.kind === "text" ? [part.text] : []), ["warn\n"])
+  assert.equal(notices.length, 0)
+  await sessions.shutdown()
+})
+
+test("THE HOLD leads every selecting act: a real write's wait carries the hold as prefix and is answered only by what follows; the terminal carries it too", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"d".repeat(63)}2`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "shell", notify: "terminal" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("old\n") })
+  await wait(10)
+  const pending = sessions.writeAwaiting(process, new TextEncoder().encode("cmd\n"), "stdout", 200)
+  await wait(10)
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("answer\n") })
+  const awaited = await pending
+  assert.equal(awaited.outcome, "event")
+  assert.equal(awaited.held, 1)
+  assert.deepEqual(awaited.content.flatMap((part) => part.kind === "text" ? [part.text] : []), ["old\n", "answer\n"])
+  // the last words before death ride the terminal receipt, in order, and wake
+  const dying = sessions.name(origin, 1)
+  await sessions.open(dying, { kind: "command", command: "server", notify: "terminal" })
+  sessions.commit(dying)
+  const second = computer.processes[1] as FakeProcess
+  second.emit({ kind: "stderr", bytes: new TextEncoder().encode("fatal: out of memory\n") })
+  second.emit({ kind: "exit", code: 137, signal: null })
+  await until(() => notices.length === 1)
+  assert.equal(notices[0]?.wake, true)
+  const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []) ?? []
+  assert.deepEqual(spoken, ["fatal: out of memory\n"])
+  const last = notices[0]?.content[notices[0].content.length - 1]
+  assert.deepEqual(last, { kind: "json", value: { process: dying, sequence: 1, event: "exit", code: 137, signal: null } })
+  await sessions.shutdown()
+})
+
+test("THE HOLD is bounded: the oldest bytes fall off at a line, counted on the receipt that carries what stood", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, heldBytes: 16 })
+  sessions.connect(() => undefined)
+  const origin = Address.parse(`sha256:${"d".repeat(63)}3`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "chatty", notify: "never" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("aaaaaaaa\n") })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("bbbbbbbb\n") })
+  await wait(10)
+  const tool = new StdinTool(sessions, volatileMemory())
+  const pulled = await tool.invoke({ process, text: "", waitFor: "stdout", timeoutMs: 200 })
+  assert.deepEqual(pulled[0], { kind: "json", value: { ok: true, process, written: 0, ended: false, awaited: "stdout", outcome: "event", held: 1, dropped: { frames: 0, bytes: 9 } } })
+  assert.deepEqual(pulled.flatMap((part) => part.kind === "text" ? [part.text] : []), ["bbbbbbbb\n"])
+  await sessions.shutdown()
+})
+
+test("THE UNPUBLISHED ADDRESS is stated where it appears: an owned session's loopback URL without a route names the publication road; a routed one is concealed and says nothing", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"d".repeat(63)}5`)
+  const unrouted = sessions.name(origin, 0)
+  await sessions.open(unrouted, { kind: "command", command: "node server.cjs" })
+  sessions.commit(unrouted)
+  const first = computer.processes[0] as FakeProcess
+  first.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"server-started","url":"http://localhost:63817/?key=abc"}\n') })
+  await until(() => notices.length === 1)
+  const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
+  assert.match(spoken, /http:\/\/localhost:63817\/\?key=abc/)
+  assert.match(spoken, /not a published route: no live view opens from it/)
+  assert.match(spoken, /spawn\.route\.from selects it/)
+
+  const routed = sessions.name(origin, 1)
+  await sessions.open(routed, { kind: "command", command: "node server.cjs", route: { from: "/url", title: "panel" } })
+  sessions.commit(routed)
+  const second = computer.processes[1] as FakeProcess
+  second.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"server-started","url":"http://localhost:63818/?key=abcdefabcdefabcdef"}\n') })
+  await until(() => notices.length >= 2)
+  const published = notices[1]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
+  assert.match(published, /live route published: "panel"/)
+  assert.doesNotMatch(published, /not a published route|localhost:63818/)
+  await sessions.shutdown()
+})
+
+test("THE CONCEALMENT is one law over every observation: a command's output that echoes the live endpoint reads as the marker, as the stream does", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const origin = Address.parse(`sha256:${"d".repeat(63)}4`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "viewer", notify: "terminal", route: { from: "/url" } })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"server-started","port":7319,"url":"http://localhost:7319/?key=0123456789abcdef0123456789abcdef"}\n') })
+  await until(() => sessions.route(process) !== undefined)
+  // the model reads the program's own token file with bash (a live tape did): the observation enters concealed
+  const spawn = new SpawnTool({ memory, sessions })
+  const bash = new BashTool({ memory, sessions }, spawn)
+  const pending = bash.invoke({ command: "cat /tmp/state/server-info" })
+  await until(() => computer.processes.length === 2)
+  const shell = computer.processes[1] as FakeProcess
+  shell.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"url":"http://localhost:7319/?key=0123456789abcdef0123456789abcdef","port":7319}\nlistening on http://127.0.0.1:7319\nkey=0123456789abcdef0123456789abcdef\n') })
+  shell.emit({ kind: "exit", code: 0, signal: null })
+  const observed = await pending
+  const text = observed.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.doesNotMatch(text, /localhost:7319|127\.0\.0\.1:7319|0123456789abcdef/)
+  assert.match(text, /"url":"\[live route address — held only by the process registry\]"/)
+  assert.match(text, /listening on \[live route address/)
+  assert.match(text, /key=\[live route address/)
+  assert.match(text, /"port":7319/)
+  // death forgets the route, and with it the concealment
+  external.emit({ kind: "exit", code: 0, signal: null })
+  await until(() => sessions.route(process) === undefined)
+  assert.equal(sessions.conceal("http://localhost:7319/"), "http://localhost:7319/")
+  await sessions.shutdown()
+})
+
 test("a stdout route declaration publishes one process-owned route: the record keeps a marker, refusal states itself, withdrawal and death forget it", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
@@ -704,6 +860,21 @@ test("a stdout route declaration publishes one process-owned route: the record k
   external.emit({ kind: "exit", code: 0, signal: null })
   await until(() => sessions.route(process) === undefined)
   assert.equal(sessions.views().length, 0)
+  await sessions.shutdown()
+})
+
+test("an args[0] equal to command is the C convention's argv[0]: read as such, not appended, and the receipt states the line that ran", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const spawnTool = new SpawnTool({ memory, sessions })
+  const invocation = { output: Address.parse(`sha256:${"d".repeat(63)}6`), at: 0, tool: "spawn", args: null, references: new Map<string, Address>() }
+  const content = await spawnTool.invoke({ command: "/skill/scripts/start-server.sh", args: ["/skill/scripts/start-server.sh", "--project-dir", "/workspace/demo", "--foreground"] }, undefined, invocation)
+  const receipt = content[0]
+  assert.ok(receipt?.kind === "json" && CanonicalCodec.isRecord(receipt.value) && CanonicalCodec.isRecord(receipt.value["launch"]))
+  assert.equal(receipt.value["launch"]["command"], "/skill/scripts/start-server.sh '--project-dir' '/workspace/demo' '--foreground'")
+  assert.deepEqual(computer.launches[0], { kind: "command", command: "/skill/scripts/start-server.sh '--project-dir' '/workspace/demo' '--foreground'" })
   await sessions.shutdown()
 })
 

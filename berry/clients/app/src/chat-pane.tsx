@@ -246,6 +246,7 @@ export const ChatPane = ({
           api={machine.api}
           onClose={() => setViewing(undefined)}
           onIndex={(index) => setViewing((held) => (held === undefined ? held : { ...held, index }))}
+          {...(machine.installable ? { install: (block: string, label: string) => void machine.install(label, block) } : {})}
         />
       )}
     </View>

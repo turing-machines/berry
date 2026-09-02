@@ -1,19 +1,27 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createServer as createHttpServer } from "node:http"
 import { test } from "node:test"
 import WebSocket, { WebSocketServer } from "ws"
+import { FileSystem } from "../adapters/file-system.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { seedBundle } from "../composition/seed.ts"
 import { Machine } from "../machine.ts"
+import type { Address } from "../memory/address.ts"
 import type { Completion } from "../memory/block.ts"
 import { BlockDraft } from "../memory/block.ts"
+import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 import { LogConfig, Logger, type LogSink } from "../infra/log.ts"
 import type { Model } from "../model/model.ts"
 import type { Context } from "../processor/compile.ts"
 import { BerryServer } from "../server/server.ts"
 import { BUNDLE_TYPE, type LineagePage, type Notification, type SightPage, type TracePage, type WireMemoryEntry } from "../server/wire.ts"
+import { FileGraph, mediaTypeOf } from "../world/files.ts"
 import { World } from "../world/port.ts"
 import type { SessionsPort } from "../world/port.ts"
 import { Tools } from "../world/tool.ts"
@@ -502,6 +510,66 @@ test("POST /model moves the machine onto a catalog entry and answers with the pa
   // the page is the post-selection truth: the head IS the fresh declaration
   assert.notEqual(selected.state.config.tag, before.state.config.tag)
   assert.equal(selected.tip, selected.state.config.tag)
+})
+
+test("POST /install binds a standing Tree under a label in the seed and answers with the reseeded page; a taken label and a fixed namespace refuse", async (t) => {
+  const seedDirectory = mkdtempSync(join(tmpdir(), "berry-seed-"))
+  t.after(() => rmSync(seedDirectory, { recursive: true }))
+  writeFileSync(join(seedDirectory, "system.md"), "system\n")
+  const seedFiles = new FileSystem({ root: seedDirectory, mediaType: mediaTypeOf })
+  const memory = volatileMemory()
+  const graph = new FileGraph(memory)
+  const machine = new Machine({ machineId: "install", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: new VolatileHead() })
+  machine.start(seedBundle(seedFiles))
+  const world = new World(machine, {})
+  // the composition's act, spelled inline: files into the seed, then the reseed
+  const install = (label: string, tree: Address): void => {
+    const node = graph.write(tree)
+    if (node.kind !== "tree") throw new Error("install binds one Tree")
+    seedFiles.write(label, node)
+    world.reseed(seedBundle(seedFiles))
+  }
+  const server = new BerryServer({ world, namespace: { install } })
+  await server.listen(0)
+  t.after(() => server.close())
+  const address = server.address()
+  assert.ok(address !== undefined)
+  const base = `http://127.0.0.1:${address.port}`
+  const before = await json(await fetch(`${base}/trace`)) as TracePage
+  assert.equal(before.install, true)
+
+  // a package Tree admitted into memory, as read_directory would admit it
+  const skill = Payload.fromBytes(memory, new TextEncoder().encode("# brainstorming\n"), "text/markdown", "world").descriptor
+  const tree = new Tree([{ label: "SKILL.md", address: skill }]).write(memory)
+
+  const invalid = await fetch(`${base}/install`, { method: "POST", body: JSON.stringify({ label: "a/b", tree: tree.value }) })
+  assert.equal(invalid.status, 400)
+  const unknown = await fetch(`${base}/install`, { method: "POST", body: JSON.stringify({ label: "brainstorming", tree: `sha256:${"f".repeat(64)}` }) })
+  assert.equal(unknown.status, 404)
+  const notTree = await fetch(`${base}/install`, { method: "POST", body: JSON.stringify({ label: "brainstorming", tree: skill.value }) })
+  assert.equal(notTree.status, 404)
+
+  const response = await fetch(`${base}/install`, { method: "POST", body: JSON.stringify({ label: "brainstorming", tree: tree.value }) })
+  assert.equal(response.status, 200)
+  const installed = await json(response) as TracePage
+  // the page is the post-reseed truth: the head IS the fresh declaration, and the label stands in the namespace
+  assert.notEqual(installed.state.config.tag, before.state.config.tag)
+  assert.equal(installed.tip, installed.state.config.tag)
+  assert.equal(typeof installed.state.bindings["brainstorming"], "string")
+  assert.equal(readFileSync(join(seedDirectory, "brainstorming", "SKILL.md"), "utf8"), "# brainstorming\n")
+
+  const taken = await fetch(`${base}/install`, { method: "POST", body: JSON.stringify({ label: "brainstorming", tree: tree.value }) })
+  assert.equal(taken.status, 409)
+  assert.match(await taken.text(), /install_refused/)
+
+  const fixed = new BerryServer({ world })
+  await fixed.listen(0)
+  t.after(() => fixed.close())
+  const fixedAddress = fixed.address()
+  assert.ok(fixedAddress !== undefined)
+  const refused = await fetch(`http://127.0.0.1:${fixedAddress.port}/install`, { method: "POST", body: JSON.stringify({ label: "x", tree: tree.value }) })
+  assert.equal(refused.status, 409)
+  assert.equal((await json(await fetch(`http://127.0.0.1:${fixedAddress.port}/trace`)) as TracePage).install, false)
 })
 
 test("POST /model refuses on a server assembled without a catalog", async (t) => {

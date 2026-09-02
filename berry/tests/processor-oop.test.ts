@@ -1305,6 +1305,55 @@ test("LOAD derives one immutable Tree descendant without widening Resolver", asy
   assert.equal(request?.parents.some((parent) => parent.equals(nested)), false)
 })
 
+test("LOAD path under a non-Tree names the value it hit and the mending act, and a missing label lists the Tree", async () => {
+  // Witness (live tape 2026-09-02): the model spelled the admitted skill's
+  // sibling file as `from` and SKILL.md as `path`, met "crosses a value that
+  // is not a Tree", and never read either file from the Tree again.
+  const definition = { name: "admit", description: "admits one directory as a bound Tree", parameters: { type: "object" } }
+  const { memory, input } = boot([definition])
+  const skill = memory.append(BlockDraft.data(text("# brainstorming\n")))
+  const guide = Payload.fromBytes(memory, new TextEncoder().encode("# Visual Companion Guide\n"), "text/markdown", "world").descriptor
+  const root = new Tree([{ label: "SKILL.md", address: skill }, { label: "visual-companion.md", address: guide }]).write(memory)
+  const tool: Tool = {
+    definition,
+    invoke: () => Promise.resolve([
+      { kind: "json", value: { ok: true, bindings: ["superpowers/skills/brainstorming"] } },
+      { kind: "block", block: root },
+    ]),
+  }
+  const seen: Address[] = []
+  const model = new TableModel((context, at) => {
+    if (at >= 2) {
+      const last = context.messages.findLast((message) => message.role === "tool")?.address
+      assert.ok(last)
+      seen.push(last)
+    }
+    return at === 0
+      ? instruction("admit", {})
+      : at === 1
+        ? instruction("load", { from: "superpowers/skills/brainstorming/visual-companion.md", path: ["SKILL.md"] })
+        : at === 2
+          ? instruction("load", { from: ["superpowers/skills/brainstorming/visual-companion.md/inner"] })
+          : at === 3
+            ? instruction("load", { from: "superpowers/skills/brainstorming", path: ["scripts/start-server.sh"] })
+            : halt("done")
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
+
+  const outcome = await processor.run({ maxSteps: 5 })
+  assert.equal(outcome.halted, true)
+  const faults = seen.map((address) => {
+    const block = memory.get(address)
+    const part = block?.body.kind === "result" ? block.body.content.find((held) => held.kind === "json") : undefined
+    const value = part?.kind === "json" && CanonicalCodec.isRecord(part.value) && CanonicalCodec.isRecord(part.value["error"]) ? part.value["error"]["message"] : undefined
+    return typeof value === "string" ? value : ""
+  })
+  assert.match(faults[0] ?? "", /^load path \["SKILL.md"\] descends from \(superpowers\/skills\/brainstorming\/visual-companion.md\), which is a text\/markdown Payload of \d+ bytes, not a Tree/)
+  assert.match(faults[0] ?? "", /spell from as the Tree that holds "SKILL.md"/)
+  assert.match(faults[1] ?? "", /^load path \["inner"\] descends label "visual-companion.md", which is a text\/markdown Payload/)
+  assert.match(faults[2] ?? "", /does not stand in the selected Tree: from \(#[0-9a-f]{12}\) holds no label "scripts\/start-server.sh"; its labels are SKILL.md, visual-companion.md — a path item is one label/)
+})
+
 test("LOAD Tree selection refuses host-path sugar and ambiguous operations", async () => {
   const { memory, genesis } = boot()
   const leaf = memory.append(BlockDraft.data(text("nested doctrine")))

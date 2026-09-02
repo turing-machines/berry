@@ -266,16 +266,27 @@ export const ComposerStrip = ({
  * "panel" on the color scheme. An image with `onPressImage` closes on its own
  * tap (the viewer's law); without it the image is inert content.
  */
+/** THE INSTALL LABEL: a Tree's own last name segment — the directory the
+ * package came as — proposed as its label in the namespace. */
+export const installLabelOf = (entry: AttachmentEntry): string => {
+  const segment = entry.name.split("/").filter((held) => held !== "").pop() ?? ""
+  return segment === "" || segment === "." || segment === ".." ? "package" : segment
+}
+
 export const MediaSurface = ({
   entry,
   tone,
   api,
   onPressImage,
+  install,
 }: {
   entry: AttachmentEntry
   tone: "backdrop" | "panel"
   api: Api
   onPressImage?: () => void
+  /** THE INSTALLATION affordance: present only when the machine's seed
+   * admits it (the page's fact); binds this Tree under its proposed label. */
+  install?: (block: string, label: string) => void
 }) => {
   const ink =
     tone === "backdrop"
@@ -321,6 +332,11 @@ export const MediaSurface = ({
       {(entry.download ?? entry.exportUrl) !== undefined && (
         <Pressable accessibilityLabel={`Open ${entry.name}`} style={styles.openButton} onPress={() => void Linking.openURL((entry.download ?? entry.exportUrl) as string)}>
           <Text style={styles.openButtonText}>{entry.kind === "tree" ? "Export bundle" : "Open"}</Text>
+        </Pressable>
+      )}
+      {entry.kind === "tree" && install !== undefined && (
+        <Pressable accessibilityLabel={`Install ${entry.name} as ${installLabelOf(entry)}`} style={styles.openButton} onPress={() => install(entry.block, installLabelOf(entry))}>
+          <Text style={styles.openButtonText}>{`Install as ${installLabelOf(entry)}`}</Text>
         </Pressable>
       )}
     </View>
@@ -371,12 +387,14 @@ export const Viewer = ({
   api,
   onClose,
   onIndex,
+  install,
 }: {
   entries: readonly AttachmentEntry[]
   index: number
   api: Api
   onClose: () => void
   onIndex: (index: number) => void
+  install?: (block: string, label: string) => void
 }) => {
   useKeydown(
     useCallback(
@@ -391,7 +409,7 @@ export const Viewer = ({
 
   const entry = entries[index]
   if (entry === undefined) return null
-  const body = <MediaSurface entry={entry} tone="backdrop" api={api} onPressImage={onClose} />
+  const body = <MediaSurface entry={entry} tone="backdrop" api={api} onPressImage={onClose} {...(install === undefined ? {} : { install })} />
 
   return (
     <View style={styles.viewerBackdrop}>
@@ -409,6 +427,11 @@ export const Viewer = ({
           {(entry.download ?? entry.exportUrl) !== undefined && (
             <Pressable accessibilityLabel={entry.kind === "tree" ? "Export bundle" : "Download"} style={styles.action} onPress={() => void Linking.openURL((entry.download ?? entry.exportUrl) as string)} hitSlop={6}>
               <Ionicons name={entry.kind === "tree" ? "share-outline" : "download-outline"} size={18} color={color.overlayInk} />
+            </Pressable>
+          )}
+          {entry.kind === "tree" && install !== undefined && (
+            <Pressable accessibilityLabel={`Install ${entry.name} as ${installLabelOf(entry)}`} style={styles.action} onPress={() => install(entry.block, installLabelOf(entry))} hitSlop={6}>
+              <Ionicons name="download-outline" size={18} color={color.overlayInk} />
             </Pressable>
           )}
           <Pressable accessibilityLabel="Close viewer" style={styles.action} onPress={onClose} hitSlop={6}>

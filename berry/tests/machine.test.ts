@@ -1654,6 +1654,35 @@ test("the operator's model selection redeclares the standing line and the select
   assert.throws(() => stale.start(), /requires model two/)
 })
 
+test("the operator's reseed redeclares a running machine's line under the grown namespace, and the same seed reseeds to nothing", async () => {
+  const memory = volatileMemory()
+  const root = new VolatileHead()
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([ScriptedModel.say("again")]), tools: new Tools([]), head: root })
+  const seed = NamespaceFixture.create(volatileMemory(), "system")
+  machine.start(seed.export())
+  machine.input([{ kind: "text", text: "go" }])
+  const standing = machine.registers
+  // the seed grew: a package Tree bound under a label beside system.md
+  const grown = NamespaceFixture.create(volatileMemory(), "system", { "brainstorming/SKILL.md": [{ kind: "text", text: "# brainstorming" }] })
+  const reseeded = machine.reseed(grown.export())
+  assert.notEqual(reseeded.tag.value, standing.tag.value)
+  assert.equal(reseeded.head.value, reseeded.tag.value)
+  assert.equal(memory.get(reseeded.tag)?.parents[0]?.value, standing.head.value)
+  assert.equal(reseeded.base.value, standing.base.value)
+  const declaration = memory.get(reseeded.tag)?.content.find((part) => part.kind === "json")
+  assert.equal(declaration?.kind === "json" && CanonicalCodec.isRecord(declaration.value) ? declaration.value["namespace"] : undefined, grown.namespace.value)
+  // the queued word survives and is answered under the grown namespace
+  await machine.run(1)
+  assert.equal(machine.context().messages.some((message) => JSON.stringify(message.blocks).includes("again")), true)
+  // the same seed again reseeds to nothing
+  assert.equal(machine.reseed(grown.export()).tag.value, reseeded.tag.value)
+  machine.stop()
+  // and the next power-on under that seed reconciles to nothing
+  const restored = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: new ScriptedModel([]), tools: new Tools([]), head: root })
+  assert.equal(restored.start(grown.export()).tag.value, reseeded.tag.value)
+  restored.stop()
+})
+
 /** A tool that answers only when released, counting its invocations. */
 class GatedTool implements Tool {
   readonly definition: ToolDefinition = { name: "slow", description: "Answer when released.", parameters: { type: "object" } }

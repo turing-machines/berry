@@ -193,6 +193,7 @@ const pageOf = (
 ): TracePage => ({
   model: "scripted",
   models: [],
+  install: false,
   machineId: "line",
   epoch: "epoch",
   status: "open",
