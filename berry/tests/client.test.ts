@@ -487,15 +487,15 @@ test("a placement replaces exactly its own characters: the blank lines around a 
   const descriptor: WireBlock = { id: shot, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] } }
   const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, [descriptor]))
   assert.ok(item?.kind === "bubble")
+  // classic markdown: the picture stands where its reference stood, the blank lines around it kept
   assert.deepEqual(item.segments, [
     { kind: "text", text: "built the chart.\n\n" },
-    { kind: "address", address: shot, notation: "e".repeat(12), label: "Trump sentiment" },
-    { kind: "text", text: "\n\n## What came out" },
     { kind: "media", block: shot, name: "Trump sentiment" },
+    { kind: "text", text: "\n\n## What came out" },
   ])
 })
 
-test("the gallery mirrors the words' last naming: an enumeration above it sets the order and the names, and a name reads as words without the marks around it", () => {
+test("a picture stands in place and never repeats below; the gallery mirrors the words' last naming of the rest, with names read as words without the marks around them", () => {
   // Witness (glass 2026-09-02): the chart placed first led the gallery while
   // "files beside: json, py, png" read it third; the names wore backticks
   const data = `sha256:${"a".repeat(64)}`
@@ -520,13 +520,14 @@ test("the gallery mirrors the words' last naming: an enumeration above it sets t
   ]
   const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, descriptors))
   assert.ok(item?.kind === "bubble")
+  assert.deepEqual(item.segments[1], { kind: "media", block: chart, name: "Trump sentiment" })
   const links = item.segments.filter((segment) => segment.kind === "address")
-  assert.deepEqual(links.map((segment) => (segment.kind === "address" ? segment.label : undefined)), ["Trump sentiment", "data.json", "plot.py", "chart.png"])
-  const gallery = item.segments.filter((segment) => segment.kind === "media")
+  assert.deepEqual(links.map((segment) => (segment.kind === "address" ? segment.label : undefined)), ["data.json", "plot.py", "chart.png"])
+  // the chart drew in place: the gallery under the words holds the files, in the enumeration's order
+  const gallery = item.segments.filter((segment, at) => segment.kind === "media" && at > 1)
   assert.deepEqual(gallery, [
     { kind: "media", block: data, name: "data.json" },
     { kind: "media", block: plot, name: "plot.py" },
-    { kind: "media", block: chart, name: "chart.png" },
   ])
 })
 
@@ -553,9 +554,8 @@ test("a payload-qualified markdown reference consumes its whole wrapper", () => 
   assert.ok(item?.kind === "bubble")
   assert.deepEqual(item.segments, [
     { kind: "text", text: "Before " },
-    { kind: "address", address: shot, notation: shot.slice(7, 19), label: "YouTube" },
-    { kind: "text", text: " after" },
     { kind: "media", block: shot, name: "YouTube" },
+    { kind: "text", text: " after" },
   ])
 })
 
@@ -606,9 +606,8 @@ test("explicit media follows one result receipt to its unique carried payload", 
   assert.ok(answer?.kind === "bubble")
   assert.deepEqual(answer.segments, [
     { kind: "text", text: "Before " },
-    { kind: "address", address: shot, notation: shot.slice(7, 19), label: "YouTube" },
-    { kind: "text", text: " after" },
     { kind: "media", block: shot, name: "YouTube" },
+    { kind: "text", text: " after" },
   ])
 
   const other = `sha256:${"8".repeat(64)}`
@@ -764,9 +763,8 @@ test("a recorded filename renders only through its exact typed payload edge", ()
   assert.ok(item?.kind === "bubble")
   assert.deepEqual(item.segments, [
     { kind: "text", text: "Before " },
-    { kind: "address", address: shot, notation: shot.slice(7, 19), label: "YouTube" },
-    { kind: "text", text: " after" },
     { kind: "media", block: shot, name: "YouTube" },
+    { kind: "text", text: " after" },
   ])
 
   const untyped = pageOf([{ ...output, parents: [] }], [], [{ state: "current" }], false, [descriptor])

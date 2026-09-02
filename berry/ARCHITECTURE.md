@@ -1461,12 +1461,14 @@ between them, coalesce into one gallery; words or a context boundary end the
 group. A value is drawn at most once in one collapsed context projection. When
 a model output explicitly places that value in its document, the explicit placement
 owns it and suppresses the default evidence tile; before that output commits,
-the result gallery remains visible. The glass never breaks prose around a
-tile: a placement reads in the words as the name the model wrote (its inline
-marks are formatting, not the name), linked to the value, and the values a
-message places draw in one gallery under its words, each once, in the order
-the words last named them, so an enumeration right above the gallery is
-mirrored exactly. Malformed declarations, failed results,
+the result gallery remains visible. The glass draws markdown's own document:
+a picture (the image form over an image value) stands where its reference
+stood; any other placement reads in the words as the name the model wrote
+(its inline marks are formatting, not the name), linked to the value, and
+the values a message places draw in one gallery under its words, each once,
+in the order the words last named them, so an enumeration right above the
+gallery is mirrored exactly, and a value a picture drew in place never draws
+again below. Malformed declarations, failed results,
 unbound block edges and non-presentable values never become attachments.
 The reverse name table is presentation of the same finite Resolver relations,
 not a filename server. Glass reconstructs result-local bindings from their

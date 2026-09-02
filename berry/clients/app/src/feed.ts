@@ -145,16 +145,17 @@ const PROSE_PLACEMENT = /(!?)\[([^\]]*)\]\((?:payload\s+)?([^()\s]+)\)/g
 
 type Names = ReadonlyMap<string, readonly string[]>
 
-/** THE PLACEMENT LAW of the glass: the words flow whole. A model-written
- * reference (Postel at the client: the model's wire is text-only, so its
- * one statement of a picture IS the reference) reads in the prose as the
- * name it wrote, linked to the value it names; the value itself draws in
- * the message's one GALLERY under the words — each value once, in the
- * order the words LAST named it, so an enumeration standing right above
- * the gallery is mirrored exactly (a chart placed first and listed last
- * once led the gallery while the list above read it third). A tile in the
- * middle of a sentence once broke "files beside: X, Y, Z" into three chips
- * and four scraps of text. An
+/** THE PLACEMENT LAW of the glass, markdown's own: a PICTURE — the `!`
+ * form over an image — stands where its reference stood, the way every
+ * markdown reader draws it (Postel at the client: the model's wire is
+ * text-only, so its one statement of a picture IS the reference). Any
+ * other placement — a file, a document, a link — reads in the prose as
+ * the name the model wrote, linked to the value it names, and the value
+ * draws in the message's one GALLERY under the words: each value once, in
+ * the order the words LAST named it, so an enumeration standing right
+ * above the gallery is mirrored exactly. A value drawn in place never
+ * draws again below. A tile in the middle of a sentence once broke "files
+ * beside: X, Y, Z" into three chips and four scraps of text. An
  * ADDRESS is a placement when the page serves it — as a descriptor's own
  * id OR as its payload key (the file's content hash, so the address an
  * outside command's sha256sum prints resolves to the loaded frame it
@@ -190,8 +191,11 @@ const textSegments = (
     pushText(words.slice(at, match.index))
     const written = plainName(match[2] ?? "")
     const name = written === "" ? undefined : written
-    out.push({ kind: "address", address: block, notation: block.slice(7, 19), ...(name === undefined ? {} : { label: name }) })
-    gallery.place(block, name)
+    if (image && gallery.draw(block)) out.push({ kind: "media", block, ...(name === undefined ? {} : { name }) })
+    else {
+      out.push({ kind: "address", address: block, notation: block.slice(7, 19), ...(name === undefined ? {} : { label: name }) })
+      gallery.place(block, name)
+    }
     at = match.index + match[0].length
   }
   pushText(words.slice(at))
@@ -211,10 +215,20 @@ const plainName = (written: string): string =>
 
 /** A message's gallery: the values its words and typed parts place, each
  * once, in the order of their last placement, under the last name the
- * words gave them. */
+ * words gave them — minus every value a picture already drew in place. */
 class Placements {
   readonly #placed = new Map<string, { name?: string; last: number }>()
+  readonly #drawn = new Set<string>()
   #count = 0
+
+  /** A picture drawn where its reference stood: true the first time, so the
+   * caller draws it there; afterwards the value is drawn and no tile, in
+   * place or below, repeats it. */
+  draw(block: string): boolean {
+    if (this.#drawn.has(block)) return false
+    this.#drawn.add(block)
+    return true
+  }
 
   place(block: string, name?: string): void {
     this.#count += 1
@@ -228,6 +242,7 @@ class Placements {
 
   segments(): readonly BubbleSegment[] {
     return [...this.#placed]
+      .filter(([block]) => !this.#drawn.has(block))
       .sort(([, left], [, right]) => left.last - right.last)
       .map(([block, held]) => ({ kind: "media", block, ...(held.name === undefined ? {} : { name: held.name }) }))
   }

@@ -179,9 +179,10 @@ export const FeedRow = ({
   // weight fell on the wrong side); the user's words are a quiet
   // compact reply on the trailing margin, the gallery riding ABOVE the
   // words and an attachments-only message standing as its gallery
-  // alone. The assistant's words flow whole and the values they place
-  // gather in one gallery under them (feed.ts, the placement law): a
-  // reference reads as the name it wrote, linked; the tile draws below.
+  // alone. The assistant's document is markdown's: a picture stands where
+  // its reference stood; every other placed value reads as the name it
+  // wrote, linked, and gathers in one gallery under the words (feed.ts,
+  // the placement law).
   if (item.side === "user") {
     const media = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "media" }> => held.kind === "media")
     const words = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "text" }> => held.kind === "text")
