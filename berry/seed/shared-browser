@@ -29,6 +29,23 @@ import { dirname, relative, resolve } from 'node:path'
 const COMMANDS = ['navigate', 'back', 'forward', 'reload', 'text', 'eval', 'click', 'type', 'key', 'screenshot']
 const NAV_WALL_MS = 15_000
 const TEXT_CAP = 200_000
+// THE TEXT PAGE: one read of a page is bounded like read_file's preview and
+// load's page — the head, with the whole's size and the offset the next page
+// starts at (a live tape carried 38 KB of one page's text into the window
+// to learn that the page had loaded). {"text": true} is the first page;
+// {"text": {"offset": <next>, "limit": <chars>}} continues.
+const TEXT_PAGE = 8_000
+
+function textPage(text, spec) {
+  const asked = spec === true ? {} : spec
+  if (typeof asked !== 'object' || asked === null || Array.isArray(asked)) return { error: 'bad_text_page', message: 'text takes true (the first page) or {"offset": <chars>, "limit": <chars>}' }
+  const offset = asked.offset ?? 0
+  const limit = asked.limit ?? TEXT_PAGE
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) return { error: 'bad_text_page', message: 'text offset is a non-negative integer and limit a positive one, both in characters' }
+  const whole = text.length > TEXT_CAP ? text.slice(0, TEXT_CAP) : text
+  const end = Math.min(whole.length, offset + Math.min(limit, TEXT_CAP))
+  return { chars: whole.length, offset, ...(end < whole.length ? { next: end } : {}), text: whole.slice(offset, end) }
+}
 const EVAL_CAP = 16_384
 // One command outlives the machine's 15s rendezvous barrier: a command
 // sent while no glass hosts the pane is answered by the wire's own
@@ -189,9 +206,12 @@ async function handleCommand(command, quiet) {
       reply({ error: 'text_failed', message: html.exception })
       return
     }
-    const text = htmlToText(String(html.value ?? ''))
-    const clipped = text.length > TEXT_CAP
-    reply({ ok: 'text', ...(await location()), ...(clipped ? { truncated: true } : {}), text: clipped ? text.slice(0, TEXT_CAP) : text })
+    const page = textPage(htmlToText(String(html.value ?? '')), value)
+    if (page.error !== undefined) {
+      reply(page)
+      return
+    }
+    reply({ ok: 'text', ...(await location()), ...page })
     return
   }
   if (op === 'eval') {

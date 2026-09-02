@@ -40,8 +40,10 @@ once — you never sleep on your own answer.
 
 2. READ before you act and re-read after: `{"text": true}` returns the
    page's readable text — the same projection `web_fetch` folds a page
-   to — with its url and title; the page changes under the operator's
-   hand too. `{"screenshot": true}` writes a PNG into the workspace and
+   to — with its url and title, bounded to one page: the answer states
+   `chars`, the whole's size, and `next`, the offset the next page starts
+   at, and `{"text": {"offset": <next>}}` continues (`limit` sizes a page
+   in characters); the page changes under the operator's hand too. `{"screenshot": true}` writes a PNG into the workspace and
    answers its path — `read_file` that path to see the page when your
    modality reads images; the text projection is cheaper, so screenshot
    only what text cannot answer (layout, an image, a canvas).
