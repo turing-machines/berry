@@ -12,7 +12,9 @@ export const eachString = (value: unknown, leaf: (held: string) => void): void =
   else if (typeof value === "object" && value !== null) for (const item of Object.values(value)) eachString(item, leaf)
 }
 
-const TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?|sha256:[0-9a-f]{64}/g
+/** The one lexical spelling of an address token inside prose. Exact operand
+ * grammar remains `LOCAL | CANONICAL`; this scanner only finds whole tokens. */
+export const ADDRESS_TOKEN = /#[0-9a-f]{64}(?![0-9a-f])|#[0-9a-f]{12}(?![0-9a-f])|sha256:[0-9a-f]{64}(?![0-9a-f])/g
 
 /** The short designation: the twelve-hex prefix under the local mark. */
 const shortWord = (address: Address): string => `#${address.digest.slice(0, 12)}`
@@ -114,18 +116,31 @@ export class Resolver {
     return this.#byDesignation.get(word)
   }
 
+  #argumentReferenceScan(value: Json): Readonly<{ references: ReadonlyMap<string, Address>; invisible: readonly string[] }> {
+    const references = new Map<string, Address>()
+    const invisible: string[] = []
+    eachString(value, (held) => {
+      if (localWord(held) === undefined) return
+      const address = this.resolve(held)
+      if (address === undefined) invisible.push(held)
+      else references.set(held, address)
+    })
+    return { references, invisible }
+  }
+
   /** Json has one universal reference form: a whole string whose spelling is
    * an address. Every other string remains a value. The returned relation is
    * local to one argument tree and exposes no unused window capability. */
   argumentReferences(value: Json): ReadonlyMap<string, Address> {
-    const references = new Map<string, Address>()
-    eachString(value, (held) => {
-      if (localWord(held) === undefined) return
-      const address = this.resolve(held)
-      if (address === undefined) throw new Error(`address ${held} is not visible — ${RECOVERY}`)
-      references.set(held, address)
-    })
-    return references
+    return this.#argumentReferenceScan(value).references
+  }
+
+  /** Validation and recording share one scan but have different terminal
+   * laws: validation refuses an invisible explicit address while recording
+   * retains every independently visible sibling reference. */
+  assertArgumentReferences(value: Json): void {
+    const invisible = this.#argumentReferenceScan(value).invisible[0]
+    if (invisible !== undefined) throw new Error(`address ${invisible} is not visible — ${RECOVERY}`)
   }
 
   references(value: Json | Content): readonly Address[] {
@@ -139,7 +154,7 @@ export class Resolver {
         const address = this.resolve(target)
         if (address !== undefined) out.push(address)
       }
-      for (const match of held.matchAll(TOKEN)) {
+      for (const match of held.matchAll(ADDRESS_TOKEN)) {
         const hash = this.resolve(match[0])
         if (hash !== undefined) out.push(hash)
       }
@@ -150,7 +165,7 @@ export class Resolver {
   assertVisibleReferences(value: Json): void {
     eachString(value, (held) => {
       if (localWord(held) !== undefined && this.resolve(held) === undefined) throw new Error(`address ${held} is not visible`)
-      for (const match of held.matchAll(TOKEN)) {
+      for (const match of held.matchAll(ADDRESS_TOKEN)) {
         if (this.resolve(match[0]) === undefined) throw new Error(`address ${match[0]} is not visible`)
       }
     })
@@ -179,7 +194,7 @@ export class Resolver {
     // a string shaped as JSON is a smuggled structure, not prose: reading
     // its one token would silently drop the selection it tried to carry
     if (/^\s*[[{]/.test(value)) return undefined
-    const tokens = [...new Set([...value.matchAll(TOKEN)].map((match) => match[0]))]
+    const tokens = [...new Set([...value.matchAll(ADDRESS_TOKEN)].map((match) => match[0]))]
     if (tokens.length !== 1) return undefined
     return this.resolve(tokens[0] as string)
   }
@@ -212,7 +227,7 @@ export class Resolver {
     const out: Address[] = []
     let unrecorded = false
     eachString(value, (held) => {
-      const spellings = [held, ...[...held.matchAll(MARKDOWN_TARGET)].map((match) => match[1]), ...[...held.matchAll(TOKEN)].map((match) => match[0])]
+      const spellings = [held, ...[...held.matchAll(MARKDOWN_TARGET)].map((match) => match[1]), ...[...held.matchAll(ADDRESS_TOKEN)].map((match) => match[0])]
       for (const spelling of spellings) {
         if (spelling === undefined || localWord(spelling) === undefined) continue
         const address = Resolver.recorded(spelling, parents)

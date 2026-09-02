@@ -1,5 +1,5 @@
 import { ProcessorFault } from "./fault.ts"
-import { eachString, Resolver } from "./resolver.ts"
+import { ADDRESS_TOKEN, eachString, Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
 import { frameCallOf, frameOf } from "./fork.ts"
 import { Address } from "../memory/address.ts"
@@ -40,6 +40,17 @@ export type CompilerLimits = Readonly<{
    * means no folding. */
   mediaFold?: number
 }>
+
+/** The one exact grammar of a tag-linked leaf declaration: one data part,
+ * one record key, one value. Machine verifies assembly and compiler reads
+ * permissions through this same observation. */
+export const declarationValueOf = (block: Block | undefined, field: string): Json | undefined => {
+  const held = block?.content[0]
+  if (block?.body.kind !== "data" || block.content.length !== 1 || held?.kind !== "json" || !CanonicalCodec.isRecord(held.value) || Object.keys(held.value).length !== 1 || held.value[field] === undefined) {
+    return undefined
+  }
+  return held.value[field]
+}
 
 /** Empty pieces speak nothing; the rest stand one per line. */
 const joined = (pieces: readonly string[]): string => pieces.filter((held) => held !== "").join("\n")
@@ -161,8 +172,6 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
 ]
 
-const ADDRESS_TOKEN = /#[0-9a-f]{12}(?:[0-9a-f]{52})?/g
-
 /** A view act's standing, stated in projection only: the stored input
  * remains exactly what the control said, but the window prefixes it so a
  * report from a model-authored surface can never launder itself into an
@@ -237,7 +246,7 @@ export class ContextCompiler {
     }
   }
 
-  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; value: Json | Content }> | undefined, tools: readonly ToolDefinition[], cut = 0): Context {
+  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number): Context {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const namespace = this.#namespace(registers.tag)
@@ -270,12 +279,12 @@ export class ContextCompiler {
     let argumentSection = ""
     let argumentMessage: ModelRequest["system"] | undefined
     if (argument !== undefined && argumentBlock !== undefined) {
-      const argumentContent = Array.isArray(argument.value) ? argument.value as Content : []
-      const argumentPieces = Array.isArray(argument.value)
-        ? this.#contentPieces(argumentContent, argumentBlock, addresses)
+      const argumentContent = argument.kind === "content" ? argument.value : []
+      const argumentPieces = argument.kind === "content"
+        ? this.#contentPieces(argument.value, argumentBlock, addresses)
         : typeof argument.value === "string"
           ? [this.#relocateText(argument.value, argumentBlock.parents, addresses)]
-          : [this.#json.stringify(this.#relocate(argument.value as Json, argumentBlock.parents, addresses))]
+          : [this.#json.stringify(this.#relocate(argument.value, argumentBlock.parents, addresses))]
       const zipped = this.#zip(argumentPieces, argumentContent, argument.owner, addresses)
       argumentSection = `\n\n---\n\nargument ${addresses.addressOf(argument.owner)}\n${zipped}`
       argumentMessage = { address: argument.owner, text: zipped }
@@ -391,11 +400,11 @@ export class ContextCompiler {
 
   #tools(registers: Registers): readonly ToolDefinition[] {
     const table = this.#block(this.#role(registers.tag, "tools"), "tools")
-    const part = table.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value) && Array.isArray(held.value["tools"]))
-    if (part?.kind !== "json" || !CanonicalCodec.isRecord(part.value) || !Array.isArray(part.value["tools"])) return INSTRUCTIONS
+    const recorded = declarationValueOf(table, "tools")
+    if (!Array.isArray(recorded)) throw new ProcessorFault("invalid_registers", "tag tool table is malformed")
     const names = new Set(INSTRUCTIONS.map((tool) => tool.name))
     const tools: ToolDefinition[] = [...INSTRUCTIONS]
-    for (const held of part.value["tools"]) {
+    for (const held of recorded) {
       if (!CanonicalCodec.isRecord(held) || typeof held["name"] !== "string" || typeof held["description"] !== "string" || held["parameters"] === undefined) {
         throw new ProcessorFault("invalid_registers", "tag tool table is malformed")
       }
@@ -447,7 +456,7 @@ export class ContextCompiler {
 
   #tagRole(tag: Address, name: "system" | "namespace" | "tools" | "argument" | "capabilities"): Address | undefined {
     const block = this.#block(tag, "tag")
-    const part = block.content.find((held) => held.kind === "json" && CanonicalCodec.isRecord(held.value))
+    const part = block.content[0]
     const held = part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value[name] : undefined
     if (held === undefined) return undefined
     if (typeof held !== "string") throw new ProcessorFault("invalid_registers", `tag ${name} is not an address`)
@@ -457,16 +466,16 @@ export class ContextCompiler {
     return address
   }
 
-  #argument(registers: Registers): Readonly<{ owner: Address; value: Json | Content }> | undefined {
+  #argument(registers: Registers): Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined {
     if (registers.frame !== undefined) {
       const frame = this.#block(registers.frame, "frame")
       const call = frameCallOf(this.#memory, this.#graph, frame)
-      if (call !== undefined && CanonicalCodec.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, value: call.args["argument"] as Json }
+      if (call !== undefined && CanonicalCodec.isRecord(call.args) && call.args["argument"] !== undefined) return { owner: frame.address, kind: "json", value: call.args["argument"] as Json }
       return undefined
     }
     const argument = this.#tagRole(registers.tag, "argument")
     if (argument === undefined) return undefined
-    return { owner: argument, value: this.#block(argument, "argument").content }
+    return { owner: argument, kind: "content", value: this.#block(argument, "argument").content }
   }
 
   #message(block: Block, addresses: Resolver): ModelMessage {
@@ -726,7 +735,8 @@ export class ContextCompiler {
   #relocateText(text: string, parents: readonly Address[], addresses: Resolver): string {
     return text.replace(ADDRESS_TOKEN, (token) => {
       const hash = Resolver.recorded(token, parents) ?? addresses.resolve(token)
-      return hash === undefined ? `address-like(${token.slice(1)})` : addresses.addressOf(hash)
+      const digest = token.startsWith("#") ? token.slice(1) : token.slice("sha256:".length)
+      return hash === undefined ? `address-like(${digest})` : addresses.addressOf(hash)
     })
   }
 

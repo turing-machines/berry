@@ -8,7 +8,7 @@ import type { Memory } from "./memory/memory.ts"
 import { Payload } from "./memory/payload.ts"
 import { Tree } from "./memory/tree.ts"
 import type { Model } from "./model/model.ts"
-import type { CompilerLimits, Context, Registers } from "./processor/compile.ts"
+import { declarationValueOf, type CompilerLimits, type Context, type Registers } from "./processor/compile.ts"
 import {
   Processor,
   type RunResult,
@@ -214,15 +214,14 @@ export class Machine {
 
   /** The standing root's configuration: the json record its declaration leads with. */
   #configuration(tag: Address): Readonly<Record<string, Json>> | undefined {
-    const value = this.memory.get(tag)?.content.find((part) => part.kind === "json")
+    const value = this.memory.get(tag)?.content[0]
     return value?.kind === "json" && CanonicalCodec.isRecord(value.value) ? value.value : undefined
   }
 
   #recordedJson(address: string, field: string): Json {
-    const parsed = Address.parse(address)
-    const held = this.memory.get(parsed)?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value[field] !== undefined)
-    if (held?.kind !== "json" || !CanonicalCodec.isRecord(held.value)) throw new Error(`standing root ${field} are malformed`)
-    return held.value[field] ?? null
+    const value = declarationValueOf(this.memory.get(Address.parse(address)), field)
+    if (value === undefined) throw new Error(`standing root ${field} are malformed`)
+    return value
   }
 
   stop(): void {
@@ -371,7 +370,7 @@ export class Machine {
     return this.#running && this.#processor.openWork()
   }
 
-  run(maxSteps = 256, signal?: AbortSignal, run?: number, observeStep?: StepObserver): Promise<RunResult> {
+  run(maxSteps: number, signal?: AbortSignal, run?: number, observeStep?: StepObserver): Promise<RunResult> {
     return this.#runningProcessor().run(maxSteps, signal, run, observeStep)
   }
 
@@ -415,9 +414,8 @@ export class Machine {
     // the record states.
     const capabilityAddress = optional("capabilities")
     if (capabilityAddress !== undefined) {
-      const held = this.memory.get(capabilityAddress)?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value["capabilities"] !== undefined)
-      if (held?.kind !== "json" || !CanonicalCodec.isRecord(held.value)) throw new Error("root capabilities are malformed")
-      if (codec.stringify(held.value["capabilities"] ?? null) !== codec.stringify(this.#assembly.capabilities ?? null)) throw new Error("assembled capabilities differ from the root system")
+      const held = this.#recordedJson(capabilityAddress.value, "capabilities")
+      if (codec.stringify(held) !== codec.stringify(this.#assembly.capabilities ?? null)) throw new Error("assembled capabilities differ from the root system")
     }
     const argumentAddress = optional("argument")
     if (argumentAddress !== undefined && this.memory.get(argumentAddress)?.body.kind !== "data") throw new Error("root argument does not name data")
@@ -426,12 +424,11 @@ export class Machine {
     const namespaceBlock = this.memory.get(namespaceAddress)
     if (namespaceBlock === undefined) throw new Error("root namespace does not stand")
     Tree.from(namespaceBlock)
-    const toolBlock = this.memory.get(toolAddress)
-    const stored = toolBlock?.content.find((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && Array.isArray(part.value["tools"]))
-    if (stored?.kind !== "json" || !CanonicalCodec.isRecord(stored.value)) throw new Error("root tool table is malformed")
+    const stored = this.#recordedJson(toolAddress.value, "tools")
+    if (!Array.isArray(stored)) throw new Error("root tool table is malformed")
     const tools = this.#tools.definitions as unknown as Json
     if (configured["model"] !== this.#assembly.modelName) throw new Error(`root system requires model ${String(configured["model"])}, not ${this.#assembly.modelName}`)
-    if (codec.stringify(stored.value["tools"] ?? null) !== codec.stringify(tools)) throw new Error("connected tools differ from the root system")
+    if (codec.stringify(stored) !== codec.stringify(tools)) throw new Error("connected tools differ from the root system")
   }
 
   /** A value the window can speak: data, or a payload of a textual media type. */

@@ -70,6 +70,13 @@ const assertValue = (schema: Json, value: Json, path = "$args"): void => {
     if (items !== undefined) for (const [at, item] of value.entries()) assertValue(items, item, `${path}[${at}]`)
   }
 
+  if (typeof value === "string") {
+    const minimum = held["minLength"]
+    const maximum = held["maxLength"]
+    if (typeof minimum === "number" && [...value].length < minimum) throw new Error(`${path} has fewer than ${minimum} characters`)
+    if (typeof maximum === "number" && [...value].length > maximum) throw new Error(`${path} has more than ${maximum} characters`)
+  }
+
   if (CanonicalCodec.isRecord(value)) {
     const properties = propertiesOf(held)
     const required = held["required"]

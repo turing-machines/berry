@@ -51,7 +51,7 @@ type LoopOptions = Readonly<{
   tools: ToolPort
   transition: Readonly<{
     /** Service the door's staged words at the instruction boundary. */
-    absorb?(): void
+    absorb(): void
     callerAt(frame: Address): Address | undefined
     commit(head: Address): void
     exhaustAt(head: Address, maxSteps: number): Address
@@ -75,12 +75,12 @@ type LoopOptions = Readonly<{
     framesAt(tip: Address): readonly Address[]
     returnedAt(head: Address, frame: Address): Address | undefined
     snapshot(): Address
-    stepAt(head: Address, options?: Readonly<{ signal?: AbortSignal; observe?: boolean; isCurrent?: () => boolean }>): Promise<StepResult>
+    stepAt(head: Address, options: Readonly<{ signal?: AbortSignal; observe?: boolean; isCurrent?: () => boolean }>): Promise<StepResult>
     trapAt(head: Address, fault: ProcessorFault): Address
   }>
   /** Slot service lives on the processor lifetime, never on one run: an
    * interrupt tears the foreground pass alone. */
-  lifetime?: () => AbortSignal
+  lifetime: () => AbortSignal
   log?: LogPort
 }>
 
@@ -124,7 +124,7 @@ export class Loop {
   /** top landings deferred while a pass runs — the cycle is the atom */
   readonly #landings: Array<() => void> = []
   readonly #rests = new Set<() => void>()
-  readonly #lifetime: (() => AbortSignal) | undefined
+  readonly #lifetime: () => AbortSignal
   #running = false
   #continues = 0
   #wake: (() => void) | undefined
@@ -138,7 +138,7 @@ export class Loop {
   }
 
   #lineOf(): Line {
-    return { kind: "line", signal: this.#lifetime?.() ?? new AbortController().signal }
+    return { kind: "line", signal: this.#lifetime() }
   }
 
   /** A new processor lifetime derives live work from the standing record.
@@ -177,7 +177,7 @@ export class Loop {
   /** Rest until a CONTINUATION-worthy moment: a tool bundle's join, a
    * frame's return, or quiet. A mid-join TOOL landing is deliberately not
    * one — only the bundle's last landing wakes — while EVERY return is. */
-  awaitContinuation(signal: AbortSignal, seen?: number): Promise<void> {
+  awaitContinuation(signal: AbortSignal, seen: number): Promise<void> {
     return new Promise((resolve, reject) => {
       const woken = (): void => {
         this.#rests.delete(woken)
@@ -191,7 +191,7 @@ export class Loop {
       this.#rests.add(woken)
       signal.addEventListener("abort", onAbort, { once: true })
       if (signal.aborted) onAbort()
-      else if (this.quiet || (seen !== undefined && this.#continues !== seen)) woken()
+      else if (this.quiet || this.#continues !== seen) woken()
     })
   }
 
@@ -215,11 +215,11 @@ export class Loop {
     try {
       // Recovery is a read of the standing line, once per run. Fresh calls
       // are adopted directly by #slot; the map makes this scan idempotent.
-      this.#transition.absorb?.()
+      this.#transition.absorb()
       drain(this.#landings)
       for (const frame of this.#transition.framesAt(this.#transition.snapshot())) this.#adopt(frame, frame, maxSteps, run)
       while (steps < maxSteps) {
-        this.#transition.absorb?.()
+        this.#transition.absorb()
         drain(this.#landings)
         // revival at the line's tip: slots a dead host left unanswered are
         // serviced again instead of stepped past; with no word above the open
@@ -404,7 +404,7 @@ export class Loop {
    * at its durable entry; no orphan descendant is searched or selected. */
   #adopt(frame: Address, head: Address, maxSteps: number, run: number | undefined): void {
     if (this.#frames.has(frame.value)) return
-    const lifetime = this.#lifetime?.()
+    const lifetime = this.#lifetime()
     const caller = this.#transition.callerAt(frame)
     const parent = caller === undefined ? undefined : this.#frames.get(caller.value)
     const lease = new AbortController()
@@ -413,7 +413,7 @@ export class Loop {
       frame,
       head,
       lease,
-      signal: AbortSignal.any([...(lifetime === undefined ? [] : [lifetime]), ...(parent === undefined ? [] : [parent.signal]), lease.signal]),
+      signal: AbortSignal.any([lifetime, ...(parent === undefined ? [] : [parent.signal]), lease.signal]),
       limit: maxSteps,
       remaining: maxSteps,
       landings: [],

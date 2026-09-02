@@ -247,10 +247,11 @@ primary lineage. At launch `head = frame = f`; later `head` advances while
 content atom is `{fork: at}`: the slot number is irreducible, while the caller
 output is already its second parent and the call arguments remain there once.
 
-The empty parentless data Block is the origin. A declaration is the data Block
+The one empty parentless data Block is the origin; no non-empty or parented
+data Block can start a computation. A declaration is the data Block
 that follows an origin or an already derived computation line and carries the
-configuration roles required by Machine; the fold admits it by shape, not by
-position — its leading record names `namespace` as a typed parent — and any
+configuration roles required by Machine; the fold admits it by exact leading
+shape — its first part is the record naming `namespace` as a typed parent — and any
 other `data` Block on the primary line is an invalid register file. Stored
 data remains off the primary line and cannot masquerade as a state transition. `select("head")`
 is the frame entry itself, `select("base")` is the caller's derived base, and an
@@ -284,8 +285,17 @@ Memory and not part of the register file. The operand boundary accepts an
 exact visible label, the shown `#` address spelling, or a full canonical
 address. It never adds or removes punctuation: `label`, `#label`, and
 `./label` are distinct designations unless each one is explicitly bound.
-Valid address grammar always denotes an address and cannot be shadowed by a
-label. Address rendering always returns the one local `#` spelling. Before
+One narrow charitable reader reverses the compiler's own projection: prose
+containing exactly one visible address token, such as a payload stub copied
+whole, denotes that address at an operand boundary. JSON-shaped strings and
+prose containing two address tokens denote nothing. This grants no alias and
+does not normalize punctuation; it only recovers the one capability the
+machine itself printed beside explanatory words. Valid address grammar always
+denotes an address and cannot be shadowed by a label. The lexical address-token
+grammar is owned once by `Resolver` and is shared by projection,
+recorded-reference recovery, and that charitable reader; a longer hex run can
+never be accepted through its twelve-character prefix. Address rendering
+always returns the one local `#` spelling. Before
 commit, every accepted instruction operand is replaced by that spelling, so
 surface designations never enter durable identity.
 
@@ -302,8 +312,11 @@ argument. Machine startup records the root argument as an immutable data Block
 named by the typed `tag.argument` edge; a child's argument is the value
 recorded as `call.argument`. The argument remains owned by that immutable data
 or call Block, enters the same finite Resolver, and renders exactly once in the
-system projection. It is never an `input` Block or a message. Operator inputs
-remain ordinary messages and have no part in argument derivation.
+stable system projection. It is never an `input` Block. The chat-wire dialect
+also presents that same immutable value as the initial user turn: this is a
+model-legibility projection, not another argument, state channel, or Memory
+event. Both renderings carry the same owner Address and bytes. Operator inputs
+remain ordinary later messages and have no part in argument derivation.
 
 An MMI system or message carries its owning `Address` as an envelope field,
 never inside its content. `chat-wire.ts` alone renders that field as the leading
@@ -393,6 +406,9 @@ scalar may inhabit a single-property object. No Tool owns a second conversion
 table, and the canonical normalized arguments — never the provider's accidental
 wire spelling — enter Block identity. A value from which the schema cannot
 derive its required information remains a slot fault rather than being guessed.
+Every schema keyword used by the standing instruction table is executable;
+in particular string `minLength` and `maxLength` count Unicode scalar values,
+just as array bounds and numeric bounds constrain their own domains.
 
 One degraded provider shape needs no Tool-specific parser: when an otherwise
 lawful array-valued property has swallowed later sibling values, Processor
@@ -409,7 +425,9 @@ After normalization, every outside-tool Json parameter has one reference law
 independent of its field name: a whole string in explicit Address syntax is a
 reference; any other Json value remains itself. Processor alone resolves those references
 against the current finite window before dispatch. A written but invisible or
-ambiguous Address is a fault and is never demoted to text. The outside request
+ambiguous Address is that slot's fault and is never demoted to text; recording
+retains every independently visible sibling reference, so the bad operand
+cannot abort the output commit or erase another slot. The outside request
 carries only the finite relation between address spellings actually present in
 that call and their resolved Blocks, never Resolver or the window's complete
 designation table. Resolution applies the one scalar value projection: a
@@ -628,6 +646,11 @@ schema; then a valid designation in a language-instruction operand is recorded
 in its canonical visible address spelling and as a typed parent.
 Output words are never rewritten. The durable instruction therefore
 replays from its own bytes and parents without a hidden name environment.
+Dispatch decodes the Block observed back from Memory, not the transient object
+that preceded append. This is the canonicalization boundary: JSON key order
+cannot change the ordered typed-parent vector used to authenticate a fork.
+Recovery enters through that same post-append decode, so there is one durable
+instruction reading even though pre-commit validation protected the write.
 
 The four language instructions are `load`, `store`, `set_base`, and
 `call`. Their definitions are immutable Processor data in `processor/compile.ts`.
@@ -931,8 +954,10 @@ applies.
 ## 10. Tool
 
 A `Tool` has a definition and one asynchronous invocation. The root
-system records the exact tool table at first start. The compiler
-reads permissions from that immutable block. Beside it stands THE
+system records the exact tool table at first start as one data Block whose
+sole part is the `{tools:[...]}` record. Machine and compiler read that same
+leading shape strictly; a malformed table is an invalid register file and can
+never fall back to an invented builtin-only table. Beside it stands THE
 CAPABILITIES DECLARATION — the era's own canon: a session opens by
 declaring what it can do. Composition derives it automatically from the
 catalog's facts and the wired computer (the model's name, its

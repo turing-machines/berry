@@ -25,7 +25,9 @@ test("Resolver accepts exact designations and never manufactures punctuation ali
   const system = read("seed/system.md")
 
   assert.match(architecture, /never adds or removes punctuation/)
-  assert.match(architecture, /Valid address grammar always denotes an address and cannot be shadowed by a\s+label/)
+  assert.match(architecture, /Valid address grammar always\s+denotes an address and cannot be shadowed by a label/)
+  assert.match(architecture, /One narrow charitable reader reverses the compiler's own projection/)
+  assert.match(architecture, /prose containing two address tokens denote nothing/)
   assert.match(architecture, /surface designations never enter durable identity/)
   assert.match(system, /`research\.md`, `#research\.md`, and `\.\/research\.md` are\s+different names/)
 })
@@ -880,10 +882,10 @@ test("the register fold reads the record alone, and a slot has one owner, one se
   assert.match(composition, /window: limits,/)
   assert.match(composition, /const projectionIdentity = /)
   assert.match(architecture, /the projection identity, the\s+content hash of the compiler's source closure/)
-  // the stated conventions: a set of facts, one writer, a declaration by shape
+  // the stated conventions: a set of facts, one writer, an exact leading declaration
   assert.match(architecture, /Memory is therefore a set of facts, not a sequence\s+of events/)
   assert.match(architecture, /`Provenance` is the appender's own statement/)
-  assert.match(architecture, /the fold admits it by shape, not by\s+position/)
+  assert.match(architecture, /the fold admits it by exact leading\s+shape/)
   assert.match(processor, /a data Block on the primary line is not a declaration/)
   const foundation = read("research/processor-foundation.md")
   assert.match(foundation, /вынуждено при требовании, не аксиомами/)

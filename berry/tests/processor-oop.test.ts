@@ -6,6 +6,7 @@ import type { Context, Registers } from "../processor/compile.ts"
 import { ContextCompiler } from "../processor/compile.ts"
 import { Lineage } from "../processor/lineage.ts"
 import { Resolver } from "../processor/resolver.ts"
+import { assertArguments } from "../processor/schema.ts"
 import { Processor as CoreProcessor } from "../processor/processor.ts"
 import type { StepResult } from "../processor/processor.ts"
 import type { ToolRequest } from "../processor/port.ts"
@@ -152,6 +153,8 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   assert.equal(resolver.operand(childSystem.value).equals(childSystem), true)
   assert.equal(resolver.resolve("ambiguous"), undefined)
   assert.deepEqual(resolver.references(`returned image ${childSystem.value}`).map((address) => address.value), [childSystem.value])
+  assert.deepEqual(resolver.references(`canonical ${childSystem.value}`).map((address) => address.value), [childSystem.value])
+  assert.deepEqual(resolver.references(`#${childSystem.digest.slice(0, 13)}`), [])
   assert.deepEqual(resolver.references("![child](child.md)").map((address) => address.value), [childSystem.value])
 
   assert.deepEqual(Resolver.bindings([
@@ -178,6 +181,51 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   assert.deepEqual(nested.locate("dir/sub/x"), { address: other, path: ["x"] })
   assert.deepEqual(nested.locate("dir/other/x"), { address: childSystem, path: ["other", "x"] })
   assert.throws(() => literal.locate("nope/x"), /designation nope\/x is not visible — no visible binding is a prefix of this path/)
+})
+
+test("the register fold admits only the empty parentless origin and a leading declaration", () => {
+  const memory = volatileMemory()
+  const head = new TestHead()
+  const processor = new CoreProcessor({ limits: PROCESSOR_LIMITS, memory, model: new TableModel(() => halt()), tools: new Tools([]), head })
+  const falseOrigin = memory.append(BlockDraft.data(text("not the shared zero"), "world"))
+  assert.throws(() => processor.start(falseOrigin), /origin must be one empty parentless data Block/)
+
+  const fixture = NamespaceFixture.create(memory, "machine doctrine")
+  const tag = fixture.tag()
+  const declaration = memory.get(tag)
+  assert.ok(declaration?.body.kind === "data")
+  const origin = declaration.parents[0]
+  assert.ok(origin)
+  const prefixed = memory.append(BlockDraft.data([{ kind: "text", text: "not a declaration lead" }, ...declaration.body.content], "world", [origin]))
+  assert.throws(() => processor.start(prefixed), /primary line is not a declaration/)
+})
+
+test("the compiler refuses a malformed recorded tool table instead of inventing the builtin table", () => {
+  const { memory, genesis } = boot()
+  const declaration = memory.get(genesis)
+  assert.ok(declaration?.body.kind === "data")
+  const configuration = declaration.body.content[0]
+  assert.ok(configuration?.kind === "json" && CanonicalCodec.isRecord(configuration.value))
+  const oldTools = configuration.value["tools"]
+  assert.equal(typeof oldTools, "string")
+  const malformed = memory.append(BlockDraft.data(text("not a tool table"), "world"))
+  const content = declaration.body.content.map((part, at) => {
+    if (at === 0 && part.kind === "json" && CanonicalCodec.isRecord(part.value)) return { kind: "json" as const, value: { ...part.value, tools: malformed.value } }
+    if (part.kind === "block" && part.block.value === oldTools) return { kind: "block" as const, block: malformed }
+    return part
+  })
+  const origin = declaration.parents[0]
+  assert.ok(origin)
+  const tag = memory.append(BlockDraft.data(content, "world", [origin]))
+  const compiler = new ContextCompiler(memory, new Graph(memory), PROCESSOR_LIMITS)
+  assert.throws(() => compiler.compile({ head: tag, base: tag, tag }), /tag tool table is malformed/)
+})
+
+test("schema string bounds are executable grammar", () => {
+  const definition = { name: "bounded", description: "one non-empty label", parameters: { type: "object", properties: { label: { type: "string", minLength: 1, maxLength: 1 } }, required: ["label"], additionalProperties: false } }
+  assert.doesNotThrow(() => assertArguments(definition, { label: "🫐" }))
+  assert.throws(() => assertArguments(definition, { label: "" }), /fewer than 1 characters/)
+  assert.throws(() => assertArguments(definition, { label: "ab" }), /more than 1 characters/)
 })
 
 test("a tool result names immutable values and a later markdown target records that exact edge", async () => {
@@ -226,6 +274,32 @@ test("outside arguments keep values literal and expose only explicit address ref
   assert.equal(request.references.get(childSystem.value)?.equals(childSystem), true)
   const output = memory.get(request.output)
   assert.equal(output?.parents.filter((parent) => parent.equals(childSystem)).length, 1)
+})
+
+test("an invisible outside address faults only its slot and cannot erase a valid sibling", async () => {
+  const definition = { name: "outside", description: "observe arguments", parameters: { type: "object", properties: { from: { type: "string" } }, required: ["from"], additionalProperties: false } }
+  const { memory, childSystem, input } = boot([definition])
+  const model = new TableModel((context) => {
+    const visible = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
+    assert.ok(visible)
+    return {
+      status: "completed",
+      output: [
+        { type: "tool_call", name: "outside", args: { from: visible } },
+        { type: "tool_call", name: "outside", args: { from: "#aaaaaaaaaaaa" } },
+      ],
+    }
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  const settled = await processor.step()
+
+  assert.equal(settled.requests?.length, 1)
+  assert.equal(settled.requests?.[0]?.at, 0)
+  assert.ok(settled.requests?.[0]?.references.values().next().value?.equals(childSystem))
+  const fault = memory.get(settled.head)
+  assert.equal(fault?.body.kind === "result" ? fault.body.at : undefined, 1)
+  assert.match(JSON.stringify(fault?.content), /address_not_found.*#aaaaaaaaaaaa/)
 })
 
 test("tool schemas are the SSOT for recursive argument type normalization", async () => {
@@ -346,6 +420,21 @@ test("a scalar CALL is one external slot and its recorded argument keeps only th
   const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: frame })
   assert.equal(restored.registers.frame?.equals(frame), true)
   assert.match(restored.context().system.text, /child doctrine/)
+})
+
+test("a child Json-array argument is one Json value, never mistaken for Content", async () => {
+  const { memory, input } = boot()
+  const argument: Json = [1, { nested: [true, "value"] }]
+  const model = new TableModel(() => instruction("call", { system: "child.md", base: "head", argument }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+  const waiting = await processor.step()
+  const request = waiting.requests?.[0]
+  assert.ok(request)
+  const frame = forkRequest(memory, request)
+
+  const child = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: frame })
+  assert.equal(child.context().argument?.text, '[1,{"nested":[true,"value"]}]')
+  assert.match(child.context().system.text, /argument #[0-9a-f]{12,64}\n\[1,\{"nested":\[true,"value"\]\}\]/)
 })
 
 test("CALL has no second handle: an extra future field is an ordinary slot fault", async () => {
@@ -555,6 +644,31 @@ test("STORE refuses a plural result receipt in one block value position", async 
   const second = memory.get(processor.snapshot())
   const status = second?.body.kind === "result" ? second.body.content.find((part) => part.kind === "json") : undefined
   assert.match(JSON.stringify(status), /names 2 values; one block part requires exactly one/)
+})
+
+test("STORE follows singleton shells before refusing their plural fixed point", async () => {
+  const { memory, input } = boot()
+  let plural: string | undefined
+  let wrapper: string | undefined
+  const model = new TableModel((_context, at) => {
+    if (at === 0) return instruction("store", { blocks: [{ content: [{ kind: "text", text: "left" }] }, { content: [{ kind: "text", text: "right" }] }] })
+    if (at === 1) {
+      assert.ok(plural)
+      return instruction("set_base", { address: plural })
+    }
+    assert.ok(wrapper)
+    return instruction("store", storeContent([{ kind: "block", block: wrapper }]))
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+  plural = `#${processor.snapshot().digest.slice(0, 12)}`
+  await processor.step()
+  wrapper = `#${processor.snapshot().digest.slice(0, 12)}`
+  await processor.step()
+
+  const result = memory.get(processor.snapshot())
+  assert.match(JSON.stringify(result?.content), /names 2 values; one block part requires exactly one/)
 })
 
 test("STORE never reinterprets a local integer as a collapsed address", async () => {

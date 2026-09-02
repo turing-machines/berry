@@ -28,6 +28,7 @@ export class NamespaceFixture {
   }
 
   tag(tools: readonly ToolDefinition[] = [], model = "model", argument?: Content): Address {
+    const origin = this.memory.append(BlockDraft.data([], "world"))
     const table = this.memory.append(BlockDraft.data([{ kind: "json", value: { tools: tools as unknown as Json } }], "world"))
     const argumentBlock = argument === undefined ? undefined : this.memory.append(BlockDraft.data(argument, "world"))
     return this.memory.append(BlockDraft.data([
@@ -36,7 +37,7 @@ export class NamespaceFixture {
       { kind: "block", block: this.namespace },
       { kind: "block", block: table },
       ...(argumentBlock === undefined ? [] : [{ kind: "block" as const, block: argumentBlock }]),
-    ], "world"))
+    ], "world", [origin]))
   }
 
   export(): Bundle {

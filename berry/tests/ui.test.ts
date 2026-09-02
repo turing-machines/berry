@@ -228,7 +228,7 @@ test("the projection never defuses a standing name: a token the window resolves 
     status: "completed",
     items: [
       { kind: "text", text: `writing a page that shows ${local} beside a dangling #${"d".repeat(12)}` },
-      { kind: "call", tool: "write_file", args: { path: "demo.html", text: `<img src="/blob?x=${local}">` } },
+      { kind: "call", tool: "write_file", args: { path: "demo.html", text: `<img src="/blob?x=${local}"><a href="${artifact.value}">canonical</a>` } },
     ],
   }, shown, "model"))
   const compiler = new ContextCompiler(memory, new Graph(memory), { contextWindow: 120_000, zipper: 16_000 })
@@ -236,6 +236,7 @@ test("the projection never defuses a standing name: a token the window resolves 
   assert.doesNotMatch(rendered, new RegExp(`address-like\\(${artifact.digest.slice(0, 12)}`))
   assert.ok(rendered.includes(`${local} beside`))
   assert.ok(rendered.includes(`x=${local}`))
+  assert.ok(rendered.includes(`href=\\\"${local}\\\"`))
   assert.match(rendered, /address-like\(dddddddddddd\)/)
 })
 
@@ -259,10 +260,10 @@ test("every eviction states itself: a window trimmed by the size bound names its
   assert.equal(wide.messages.length - Number(spoken[1]), tight.messages.length)
 })
 
-test("an outside reference asks for the transported value: a receipt with one carried value peels, a plural receipt stays itself", async () => {
+test("an outside reference asks for the transported value: singleton shells peel recursively and a plural receipt stays itself", async () => {
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(memory, "machine doctrine")
-  const probe = { name: "probe", description: "captures its references", parameters: { type: "object", properties: { from: { type: "string" }, other: { type: "string" } }, required: ["from"], additionalProperties: false } }
+  const probe = { name: "probe", description: "captures its references", parameters: { type: "object", properties: { from: { type: "string" }, other: { type: "string" }, nested: { type: "string" } }, required: ["from"], additionalProperties: false } }
   const genesis = fixture.tag([probe])
   const input0 = memory.append(BlockDraft.input([{ kind: "text", text: "hello" }], genesis))
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "the tree" }], "world"))
@@ -272,13 +273,14 @@ test("an outside reference asks for the transported value: a receipt with one ca
   // outside operand (write_directory got the read_directory receipt)
   const receipt = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], { at: 0, lead: asked }))
   const plural = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }, { kind: "block", block: other }], { at: 0, lead: receipt }))
+  const wrapper = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: plural }], { at: 0, lead: plural }))
   const spoken = memory.append(BlockDraft.output({
     status: "completed",
     items: [
       { kind: "text", text: "probing" },
-      { kind: "call", tool: "probe", args: { from: `#${receipt.digest.slice(0, 12)}`, other: `#${plural.digest.slice(0, 12)}` } },
+      { kind: "call", tool: "probe", args: { from: `#${receipt.digest.slice(0, 12)}`, other: `#${plural.digest.slice(0, 12)}`, nested: `#${wrapper.digest.slice(0, 12)}` } },
     ],
-  }, plural, "model"))
+  }, wrapper, "model"))
   const head = { held: undefined as Address | undefined, read() { return this.held }, write(address: Address) { this.held = address } }
   const processor = new CoreProcessor({
     limits: { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 },
@@ -294,6 +296,7 @@ test("an outside reference asks for the transported value: a receipt with one ca
   assert.ok(request !== undefined)
   assert.ok(request.references.get(`#${receipt.digest.slice(0, 12)}`)?.equals(value))
   assert.ok(request.references.get(`#${plural.digest.slice(0, 12)}`)?.equals(plural))
+  assert.ok(request.references.get(`#${wrapper.digest.slice(0, 12)}`)?.equals(plural))
 })
 
 test("an unprovable surface declaration stays the code it is — the honest degrade, never a silent no-op", () => {

@@ -12,10 +12,6 @@ export type DispatchDecoded = Readonly<{
   faults: ReadonlyMap<number, ProcessorFault>
 }>
 
-export type InstructionOutcome = Readonly<{
-  content: Content
-}>
-
 type DispatchResult = Readonly<{
   registers: Registers
   requests?: readonly ToolRequest[]
@@ -29,7 +25,7 @@ type DispatcherOptions = Readonly<{
     compile(registers: Registers): Context
     decode(output: Output, context: Context): DispatchDecoded
     derive(head: Address): Registers
-    execute(output: Block, call: Call, addresses: Resolver, page: number): InstructionOutcome
+    execute(output: Block, call: Call, addresses: Resolver, page: number): Content
     halted(registers: Registers): boolean
     priorRegisters(output: Block): Registers
     /** The scalar value projection over one resolved reference: a result
@@ -62,15 +58,7 @@ export class Dispatcher {
 
   dispatch(output: Block, context: Context, registers: Registers): DispatchResult {
     if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "dispatch requires an output Block")
-    let decoded: DispatchDecoded
-    try {
-      decoded = this.#semantics.decode(output.body, context)
-    } catch (error) {
-      const fault = error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", "the output is not an instruction", { cause: error })
-      const head = this.#semantics.appendResult(output, 0, output.address, faultContent(fault.code, fault.message))
-      return { registers: this.#semantics.derive(head) }
-    }
-
+    const decoded = this.#semantics.decode(output.body, context)
     if (decoded.calls.length === 0) {
       // The output itself is the final value. Loop observes a frame's
       // terminal directly and appends its one return on the caller line.
@@ -112,8 +100,8 @@ export class Dispatcher {
       }
       if (!this.#semantics.builtin(call.tool) || call.tool === "call") continue
       try {
-        const outcome = this.#semantics.execute(output, call, decoded.addresses, context.page)
-        lead = this.#semantics.appendResult(output, at, lead, outcome.content)
+        const content = this.#semantics.execute(output, call, decoded.addresses, context.page)
+        lead = this.#semantics.appendResult(output, at, lead, content)
       } catch (error) {
         const fault = error instanceof ProcessorFault
           ? error

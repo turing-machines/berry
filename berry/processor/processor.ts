@@ -1,7 +1,7 @@
 import { Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
 import { outputOf } from "./output.ts"
-import { Dispatcher, type DispatchDecoded, type InstructionOutcome } from "./dispatch.ts"
+import { Dispatcher, type DispatchDecoded } from "./dispatch.ts"
 import { ProcessorFault } from "./fault.ts"
 import { forkParentsOf, frameCallOf, frameOf } from "./fork.ts"
 import { Loop } from "./loop.ts"
@@ -315,7 +315,7 @@ export class Processor {
     return this.#loop.subscribe(listener)
   }
 
-  input(content: Content, provenance: Provenance = "world"): Address {
+  input(content: Content, provenance: Provenance): Address {
     const registers = this.registers
     const address = this.#memory.append(BlockDraft.input(content, registers.head, provenance))
     this.#commit(address)
@@ -351,7 +351,7 @@ export class Processor {
    * only a completed join (or quiet) continues it, so a bundle costs one
    * waking pass however many slots land. The signal tears the pass or
    * the rest. */
-  async run(maxSteps = 256, signal?: AbortSignal, run?: number, observeStep?: StepObserver): Promise<RunResult> {
+  async run(maxSteps: number, signal?: AbortSignal, run?: number, observeStep?: StepObserver): Promise<RunResult> {
     const lease = this.#lease(signal)
     let steps = 0
     for (;;) {
@@ -430,7 +430,7 @@ export class Processor {
   }
 
   /** One instruction cycle contains exactly one accepted model response. */
-  async #stepAt(head: Address, options: StepOptions = {}): Promise<StepResult> {
+  async #stepAt(head: Address, options: StepOptions): Promise<StepResult> {
     const registers = this.#derive(head)
     const standing = this.#dispatcher.settleRecordedOutput(registers)
     if (standing !== undefined) {
@@ -544,7 +544,7 @@ export class Processor {
         if (this.#builtin(call.tool)) {
           if (call.tool !== "load") addresses.assertVisibleReferences(call.args)
         } else {
-          addresses.argumentReferences(call.args)
+          addresses.assertArgumentReferences(call.args)
         }
       } catch (error) {
         throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "an argument names an invisible address", { cause: error })
@@ -552,7 +552,7 @@ export class Processor {
     }
     switch (call.tool) {
       case "load":
-        this.#readSelections(args, addresses)
+        this.#readPlan(args, addresses)
         break
       case "store":
         this.#storedBlocks(args["blocks"], addresses)
@@ -574,7 +574,7 @@ export class Processor {
     }
   }
 
-  #execute(output: Block, call: Call, addresses: Resolver, page: number): InstructionOutcome {
+  #execute(output: Block, call: Call, addresses: Resolver, page: number): Content {
     if (output.body.kind !== "output" || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("parse_failure", "invalid instruction Block")
     const args = call.args
     switch (call.tool) {
@@ -592,16 +592,16 @@ export class Processor {
           values.push(this.#memory.append(BlockDraft.data(content)))
         }
         const roots = this.#graph.tips(values)
-        return { content: valueContent(...roots) }
+        return valueContent(...roots)
       }
       case "load": {
         const content: Part[] = []
-        for (const [at, selection] of this.#readSelections(args, addresses).entries()) content.push(...this.#read(selection, at, output, page))
-        return { content }
+        for (const [at, selection] of this.#readPlan(args, addresses).selections.entries()) content.push(...this.#read(selection, at, output, page))
+        return content
       }
       case "set_base": {
         const target = this.#operand(addresses, args["address"])
-        return { content: valueContent(target) }
+        return valueContent(target)
       }
       default:
         throw new ProcessorFault("unknown_tool", `tool ${call.tool} has no instruction semantics`)
@@ -617,16 +617,18 @@ export class Processor {
     let registers: Registers | undefined
     for (const block of this.#lineage(head).blocks) {
       if (registers === undefined) {
-        if (block.body.kind !== "data") throw new ProcessorFault("invalid_registers", "a computation has no declaration")
+        if (block.body.kind !== "data" || block.parents.length !== 0 || block.content.length !== 0) {
+          throw new ProcessorFault("invalid_registers", "a computation origin must be one empty parentless data Block")
+        }
         registers = { head: block.address, base: block.address, tag: block.address }
         continue
       }
 
       switch (block.body.kind) {
         case "data": {
-          // a declaration by shape, never by position: the leading record
+          // a declaration by shape and position: the leading record
           // names the namespace as a typed parent, or the line is invalid
-          const declared = block.content.find((part) => part.kind === "json")
+          const declared = block.content[0]
           const configured = declared?.kind === "json" && CanonicalCodec.isRecord(declared.value) ? declared.value : undefined
           if (configured === undefined || Resolver.recorded(configured["namespace"], block.parents) === undefined) {
             throw new ProcessorFault("invalid_registers", "a data Block on the primary line is not a declaration")
@@ -899,7 +901,7 @@ export class Processor {
     return { ...(offset === undefined ? {} : { offset: offset as number }), ...(limit === undefined ? {} : { limit: limit as number }) }
   }
 
-  #readSelections(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): readonly ReadSelection[] {
+  #readPlan(args: Readonly<{ [key: string]: Json }>, addresses: Resolver): Readonly<{ points: readonly Address[]; selections: readonly ReadSelection[] }> {
     const source = args["from"]
     const path = args["path"]
     const to = args["to"]
@@ -911,16 +913,17 @@ export class Processor {
     if (path !== undefined && points.length !== 1) throw new ProcessorFault("parse_failure", "load path requires point cardinality")
     const spelledSource = Array.isArray(source) ? source[0] : source
     const selected = path === undefined ? points : [this.#treeSelection(points[0] as Address, path, typeof spelledSource === "string" ? spelledSource : this.#json.stringify(spelledSource ?? null))]
-    if (to !== undefined) return [{ from: selected[0] as Address, to: this.#operand(addresses, to) }]
+    if (to !== undefined) return { points, selections: [{ from: selected[0] as Address, to: this.#operand(addresses, to) }] }
 
     if (!Array.isArray(source) && path === undefined && explicitOffset === undefined && limit === undefined) {
       throw new ProcessorFault("parse_failure", "point load must record from as a vector")
     }
     const offset = explicitOffset ?? (limit === undefined ? undefined : 0)
-    return selected.map((point): ReadSelection => {
+    const selections = selected.map((point): ReadSelection => {
       const from = offset === undefined ? point : this.#pageSource(point)
       return { from, to: from, ...(offset === undefined ? {} : { offset }), ...(limit === undefined ? {} : { limit }) }
     })
+    return { points, selections }
   }
 
   #readPoints(source: Json | undefined, addresses: Resolver): readonly Address[] {
@@ -1023,13 +1026,15 @@ export class Processor {
     return carried.flatMap((address) => this.#valuesOf(this.#block(address)))
   }
 
-  /** The scalar value projection over one outside reference — the same
-   * predicate the store block part and bare load answer: a receipt with
-   * exactly one carried typed value denotes that value; a plural or
-   * empty receipt denotes itself and meets the Tool's own domain check. */
+  /** The scalar value projection over one outside reference. A singleton
+   * result shell is transparent recursively; the first ordinary, plural,
+   * or empty value is the fixed point. Bare load deliberately has plural
+   * expansion instead and therefore uses #valuesOf. */
   #transported(address: Address): Address {
-    const values = this.#valuesOf(this.#block(address))
-    return values.length === 1 ? values[0] as Address : address
+    const block = this.#block(address)
+    if (block.body.kind !== "result") return address
+    const carried = blocksOf(block.body.content)
+    return carried.length === 1 ? this.#transported(carried[0] as Address) : address
   }
 
   /** §8: an offset-load result is a typed continuation of its source. The
@@ -1060,9 +1065,8 @@ export class Processor {
     if (!this.#builtin(call.tool)) return [...addresses.argumentReferences(call.args).values()]
     if (call.tool === "load" && CanonicalCodec.isRecord(call.args)) {
       try {
-        const roots = this.#readPoints(call.args["from"], addresses)
-        const selections = this.#readSelections(call.args, addresses)
-        return Address.unique([...roots, ...selections.flatMap((selection) => [selection.from, selection.to])])
+        const plan = this.#readPlan(call.args, addresses)
+        return Address.unique([...plan.points, ...plan.selections.flatMap((selection) => [selection.from, selection.to])])
       } catch {
         // A malformed call still becomes an observable slot fault. Recording
         // that request must not execute its selector a second time and abort
@@ -1097,10 +1101,11 @@ export class Processor {
    * it. Ordinary Blocks are fixed points; a result with one carried value is
    * followed recursively. Plural results cannot inhabit one block slot. */
   #valueOperand(addresses: Resolver, value: unknown): Address {
-    const named = this.#operand(addresses, value)
-    const values = this.#valuesOf(this.#block(named))
-    if (values.length !== 1) throw new ProcessorFault("parse_failure", `store block operand names ${values.length} values; one block part requires exactly one`)
-    return values[0] as Address
+    const projected = this.#transported(this.#operand(addresses, value))
+    const block = this.#block(projected)
+    if (block.body.kind !== "result") return projected
+    const count = blocksOf(block.body.content).length
+    throw new ProcessorFault("parse_failure", `store block operand names ${count} values; one block part requires exactly one`)
   }
 
   #builtin(tool: string): boolean {
