@@ -4,6 +4,8 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
 
 import type { AttachmentEntry } from "./src/entry.ts"
+import { faceOf as faceOfBlock } from "./src/entry.ts"
+import { FaceContext, type FaceDoors } from "./src/face-context.ts"
 import { AuxDock } from "./src/aux-dock.tsx"
 import { ChatPane } from "./src/chat-pane.tsx"
 import { MemoryScreen } from "./src/memory-screen.tsx"
@@ -206,6 +208,32 @@ export default function App() {
   // different content takes the slot
   const mediaDock = (entries: readonly AttachmentEntry[], index: number): void =>
     openDock({ kind: "media", refs: entries.map((held) => ({ block: held.block, ...(held.name === "" ? {} : { name: held.name }) })), index })
+  // THE ONE OPENER OF AN ADDRESS (§13, the address face): the value's own
+  // reader by kind — a presented face's surface tab, a media or document
+  // reader, the state panel for a declaration, the frame pane for a frame
+  // entry — and the memory screen for everything the feed already shows
+  // in place. An address the page has not served is read first; one the
+  // record does not hold opens the memory screen, which says so.
+  const roads = useMemo(() => ({ payload: machine.api.payloadUrl, bundle: machine.api.bundleUrl }), [machine.api])
+  const faceOf = useCallback((address: string) => faceOfBlock(address, machine.blockOf(address), machine.names[address], roads), [machine.blockOf, machine.names, roads])
+  const openAddress = useCallback((address: string): void => {
+    const dispatch = (block: ReturnType<typeof machine.blockOf>): void => {
+      const face = faceOfBlock(address, block, machine.names[address], roads)
+      if (face.entry !== undefined) {
+        const surface = machine.page === undefined ? undefined : foldSurfaces(machine.page).find((held) => held.face === address)
+        if (surface !== undefined) openDock({ kind: "surface", context: surface.context, name: surface.name })
+        else mediaDock([face.entry], 0)
+        return
+      }
+      if (face.kind === "declaration") openDock({ kind: "state" })
+      else if (face.kind === "frame") openFrame(address, face.name)
+      else navigation.openMemory(address)
+    }
+    const held = machine.blockOf(address)
+    if (held !== undefined) dispatch(held)
+    else void machine.resolve(address).then(dispatch)
+  }, [machine.blockOf, machine.resolve, machine.names, machine.page, roads, openFrame, navigation.openMemory])
+  const faces = useMemo<FaceDoors>(() => ({ faceOf, open: openAddress, inspect: navigation.openMemory, resolve: (address) => void machine.resolve(address) }), [faceOf, openAddress, navigation.openMemory, machine.resolve])
   const openState = (): void => {
     if (navigation.route.kind === "memory") {
       openDock({ kind: "state" })
@@ -245,11 +273,12 @@ export default function App() {
         onSight={(process, label) => openDock({ kind: "sight", ...(process === undefined ? {} : { process }), label })}
         onFrame={openFrame}
         onMedia={mediaDock}
-        onOpenMemory={navigation.openMemory}
+        onOpenMemory={openAddress}
       />
     )
 
   return (
+    <FaceContext.Provider value={faces}>
     <SafeAreaView style={styles.screen}>
       {/* The one root stylesheet: tokens resolve by the system
           appearance — light and dark are the same components. */}
@@ -324,7 +353,7 @@ export default function App() {
               {/* keyed by the line: a reset machine remounts the surface
                   whole — the composer re-reads the (cleared) draft, the
                   feed starts fresh */}
-              <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onFrame={openFrame} onOpenMemory={navigation.openMemory} />
+              <ChatPane key={ui.machineId} machine={machine} onDock={mediaDock} onFrame={openFrame} onOpenMemory={openAddress} />
             </View>
             {!narrow && auxOpen && (
               <Splitter
@@ -347,6 +376,7 @@ export default function App() {
         </>
       )}
     </SafeAreaView>
+    </FaceContext.Provider>
   )
 }
 

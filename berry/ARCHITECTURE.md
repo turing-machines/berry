@@ -1648,7 +1648,17 @@ Replacing or deleting the host file after `read_file` therefore cannot alter a
 committed answer. Markdown supplies presentation, never authority: normal link
 syntax selects a generic attachment, image syntax selects an image, and code or
 bare address syntax remains an address. Reachability authorizes the target;
-syntax determines its presentation. When an explicit designation names a
+syntax determines its presentation. THE ADDRESS FACE: an address remains an
+address, but its face is the record's fold of what it names — one glyph and
+name per kind (a picture, a document, a folder, a note, a word, an answer, a
+frame, a result), the way a file's icon is its type's — read through one
+classification every surface shares, and a tap opens the value's own reader:
+a presented face's surface tab, the media or document reader, the state panel
+for a declaration, the frame pane for a frame entry; the memory screen stays
+one gesture away and is the reader of everything the feed already shows in
+place. An address the page has not served wears its spelling until the record
+is read; one the record does not hold stays a spelling. No surface classifies
+or routes an address itself. When an explicit designation names a
 result receipt, Glass applies the same scalar value law as a block-valued
 operand: it follows result shells only while each carries exactly one typed
 value and draws that value only if it is presentable. A plural result cannot

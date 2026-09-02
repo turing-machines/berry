@@ -1,9 +1,10 @@
-import { createElement } from "react"
+import { createElement, useEffect } from "react"
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native"
 import type { WireBlock } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
 import { Pieces } from "./address-link.tsx"
+import { useFaces } from "./face-context.ts"
 import { weaveFlow, wovenHtml } from "./markdown.ts"
 import { renderMarkdown } from "./prose.ts"
 import type { AttachmentEntry } from "./entry.ts"
@@ -51,14 +52,27 @@ const groupsOf = (segments: Extract<FeedItem, { kind: "bubble" | "process" }>["s
  * words stay the words they typed, and a platform without a DOM keeps
  * plain text. */
 const MarkdownFlow = ({ pieces, onOpen }: { pieces: readonly AddressPiece[]; onOpen?: (address: string) => void }) => {
-  const { text, links } = weaveFlow(pieces)
+  const faces = useFaces()
+  // the face rides the weave: an unlabelled address wears its glyph and
+  // name, a writer's label wins, an unread address wears its spelling
+  const faced = pieces.map((piece) => {
+    if (piece.kind !== "address" || piece.label !== undefined || faces === undefined) return piece
+    const face = faces.faceOf(piece.address)
+    return face.kind === "address" ? piece : { ...piece, label: `${face.glyph}\u2009${face.name}` }
+  })
+  const unread = pieces.flatMap((piece) => (piece.kind === "address" && faces?.faceOf(piece.address).kind === "address" ? [piece.address] : []))
+  useEffect(() => {
+    for (const address of unread) faces?.resolve(address)
+  }, [faces, unread.join(" ")])
+  const { text, links } = weaveFlow(faced)
+  const open = onOpen ?? faces?.open
   const onClick = (event: { target: unknown; preventDefault: () => void }): void => {
     const held = event.target as { closest?: (selector: string) => { getAttribute: (name: string) => string | null } | null }
     const anchor = held.closest?.("[data-address]")
     if (anchor === null || anchor === undefined) return
     event.preventDefault()
     const address = anchor.getAttribute("data-address")
-    if (address !== null && onOpen !== undefined) onOpen(address)
+    if (address !== null && open !== undefined) open(address)
   }
   return createElement("div", { className: "doc chat", dangerouslySetInnerHTML: { __html: wovenHtml(renderMarkdown(text), links) }, onClick })
 }

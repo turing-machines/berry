@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Notification, TracePage, WireStreamEvent, WireBlock } from "../../../server/wire.ts"
 import type { Activity, Transient } from "./activity.ts"
 import { activityOf, transientOf } from "./activity.ts"
@@ -18,6 +18,15 @@ export type MachineHandle = Readonly<{
   /** The page's descriptors keyed by address — the one lookup every
    * gallery and pane draws through, derived here once per page. */
   descriptors: ReadonlyMap<string, WireBlock>
+  /** The page's reverse name table: the label the window binds an address under. */
+  names: Readonly<{ [address: string]: string }>
+  /** The block the glass holds for an address: the page's descriptor, or
+   * one read lazily through `resolve`; absent until then. */
+  blockOf: (address: string) => WireBlock | undefined
+  /** THE LAZY READ: an address the page did not serve is read once
+   * through GET /memory and held; an address the record does not hold
+   * resolves to nothing and stays a spelling. */
+  resolve: (address: string) => Promise<WireBlock | undefined>
   diagnostic: string | undefined
   clearDiagnostic: () => void
   /** The model answering now — the machine's own fact from the page. */
@@ -116,6 +125,24 @@ export const useMachine = (serverUrl: string): MachineHandle => {
   }, [page, transient])
   const activity = useMemo(() => activityOf(page, transient), [page, transient])
   const descriptors = useMemo(() => new Map((page?.descriptors ?? []).map((block) => [block.id, block])), [page])
+  const [resolved, setResolved] = useState<ReadonlyMap<string, WireBlock>>(() => new Map())
+  const pending = useRef(new Set<string>())
+  const blockOf = useCallback((address: string): WireBlock | undefined => descriptors.get(address) ?? resolved.get(address), [descriptors, resolved])
+  const resolve = useCallback(async (address: string): Promise<WireBlock | undefined> => {
+    const held = descriptors.get(address) ?? resolved.get(address)
+    if (held !== undefined || pending.current.has(address)) return held
+    pending.current.add(address)
+    try {
+      const entry = await api.memory(address)
+      if (entry.kind !== "block") return undefined
+      setResolved((prior) => new Map(prior).set(address, entry.block))
+      return entry.block
+    } catch {
+      return undefined // an address the record does not hold stays a spelling
+    } finally {
+      pending.current.delete(address)
+    }
+  }, [api, descriptors, resolved])
   const currentModel = page?.model ?? "…"
 
   const diagnose = (error: unknown): void => {
@@ -127,6 +154,9 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     live,
     page,
     descriptors,
+    names: page?.names ?? {},
+    blockOf,
+    resolve,
     diagnostic,
     clearDiagnostic: () => setDiagnostic(undefined),
     currentModel,

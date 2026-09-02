@@ -171,9 +171,12 @@ const textSegments = (
   const out: BubbleSegment[] = []
   // a placement replaces exactly its own characters: the whitespace around
   // it is the document's — the blank line before a heading, the space
-  // between two words — and stays where it stood (stripping every cut
-  // once glued "built the chart." to the heading that followed a picture)
-  const words = text.replace(/^\n+|\n+$/g, "")
+  // between two words, the newlines beside a lifted fence — and stays
+  // where it stood (stripping every cut once glued "built the chart." to
+  // the heading that followed a picture; stripping each segment's edges
+  // once glued a surface's naming fact to its neighbours). The document's
+  // own edges are the fence reader's to trim.
+  const words = text
   const pushText = (piece: string): void => {
     if (piece !== "") out.push(...piecesOf(piece, typedTargets))
   }

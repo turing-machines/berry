@@ -154,13 +154,22 @@ export const readUi = (text: string, firstSlot = 0): UiReading => {
     const spec = uiSpecOf(value)
     if (spec === undefined) continue
     words += text.slice(from, hit.index)
-    if (words.trim() !== "") segments.push({ kind: "words", text: words.trim() })
+    if (words.trim() !== "") segments.push({ kind: "words", text: words })
     words = ""
     segments.push(spec.kind === "surface" ? { kind: "surface", slot: at, spec, raw: hit[0].trim() } : { kind: "control", slot: at, spec })
     from = hit.index + hit[0].length
   }
   words += text.slice(from)
-  if (words.trim() !== "") segments.push({ kind: "words", text: words.trim() })
+  if (words.trim() !== "") segments.push({ kind: "words", text: words })
+  // a fence replaces exactly its own characters and the whitespace around
+  // it is the document's — the blank line between a paragraph and a
+  // control stays where it stood (a trimmed cut once glued a surface's
+  // naming fact to the words before and after it); only the document's
+  // own edges are trimmed
+  const first = segments[0]
+  if (first?.kind === "words") segments[0] = { kind: "words", text: first.text.replace(/^\s+/, "") }
+  const last = segments[segments.length - 1]
+  if (last?.kind === "words") segments[segments.length - 1] = { kind: "words", text: last.text.replace(/\s+$/, "") }
   return { segments, fences: slot - firstSlot }
 }
 

@@ -574,3 +574,41 @@ test("executable bytes wear the one wall at the door; every payload answer refus
   assert.equal(picture.get("content-security-policy"), null)
   assert.equal(picture.get("x-content-type-options"), "nosniff")
 })
+
+test("a lifted fence keeps the document's whitespace around it: the naming fact of a surface never glues to the words before or after", () => {
+  const decl = `sha256:${"a".repeat(64)}`
+  const face = `sha256:${"c".repeat(64)}`
+  const output: WireBlock = {
+    id: "out1",
+    parents: [decl, face],
+    provenance: "model",
+    body: {
+      kind: "output",
+      status: "completed",
+      items: [{ kind: "text", text: `Mounting it as the panel:\n\n${FENCE(`{"surface":{"name":"dash","from":"#${"c".repeat(12)}"}}`)}\n\nThe panel is declared.\n` }],
+    },
+  }
+  const page: TracePage = {
+    model: "scripted",
+    models: [],
+    install: false,
+    machineId: "line",
+    epoch: "epoch",
+    status: "open",
+    trace: [output],
+    queue: [],
+    busy: false,
+    state: { bindings: {}, config: {} },
+    frames: [{ state: "current" }],
+    names: {},
+    descriptors: [],
+    views: [],
+  }
+  const feed = buildFeed(page)
+  const bubble = feed.find((held) => held.kind === "bubble")
+  assert.ok(bubble?.kind === "bubble")
+  const texts = bubble.segments.map((held) => (held.kind === "text" ? held.text : held.kind === "address" ? `<${held.notation}>` : `<${held.kind}>`))
+  const joined = texts.join("")
+  assert.match(joined, /Mounting it as the panel:\n\nsurface dash · <cccccccccccc>\n\nThe panel is declared\.$/)
+  assert.doesNotMatch(joined, /:surface|ccc>The/)
+})
