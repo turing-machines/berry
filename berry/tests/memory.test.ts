@@ -2,7 +2,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { Address, type MemoryDomain } from "../memory/address.ts"
 import { Blob } from "../memory/blob.ts"
-import { BlockCodec, BlockDraft, childHeadOf, valueContent } from "../memory/block.ts"
+import { BlockCodec, BlockDraft, blocksOf, childHeadOf, quotePart, valueContent } from "../memory/block.ts"
+import { Quote } from "../memory/quote.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { VolatileStorage, volatileMemory } from "../adapters/volatile-storage.ts"
@@ -229,4 +230,27 @@ test("an unpaired result is exactly one child-head return with no copied identit
   assert.equal(childHeadOf(block.body)?.equals(childHead), true)
   assert.deepEqual(block.parents, [parentHead, childHead])
   assert.throws(() => BlockDraft.result(undefined, words("not a child head"), { lead: parentHead }))
+})
+
+test("a quote is a typed edge with a character slice: it derives a parent, counts as a carried value, reads by one text law, and refuses a slice that runs backwards", () => {
+  const memory = volatileMemory()
+  const source = Payload.fromBytes(memory, new TextEncoder().encode("the observed text"), "text/plain", "world").descriptor
+  const quoting = memory.append(BlockDraft.data([{ kind: "text", text: "stdout" }, { kind: "quote", block: source, offset: 4, end: 12 }], "world"))
+  const block = memory.get(quoting)
+  assert.ok(block !== undefined)
+  // the slice survives the codec, the source is a parent and a carried value
+  assert.deepEqual(block.body, { kind: "data", content: [{ kind: "text", text: "stdout" }, { kind: "quote", block: source, offset: 4, end: 12 }] })
+  assert.equal(block.parents.some((parent) => parent.equals(source)), true)
+  assert.deepEqual(blocksOf(block.content), [source])
+  // one reading of a value's text: a text payload's characters, a record's canonical notation
+  assert.equal(Quote.of(memory, { kind: "quote", block: source, offset: 4, end: 12 }), "observed")
+  assert.equal(Quote.of(memory, { kind: "quote", block: source }), "the observed text")
+  assert.match(Quote.text(memory, quoting), /^\[\{"kind":"text","text":"stdout"\},\{"block":"sha256:[0-9a-f]{64}","end":12,"kind":"quote","offset":4\}\]$/)
+  assert.throws(() => quotePart(source, 9, 2), /quote end is before its offset/)
+  assert.throws(() => quotePart(source, -1, undefined), /quote offset must be a non-negative integer/)
+  assert.throws(() => quotePart(source, undefined, 1.5), /quote end must be a non-negative integer/)
+  // the closure carries the quoted value, so a bundle of the quoting record stands alone
+  const target = volatileMemory()
+  Bundle.decode(Bundle.export(memory, [quoting]).encode()).import(target)
+  assert.equal(Quote.of(target, { kind: "quote", block: source }), "the observed text")
 })

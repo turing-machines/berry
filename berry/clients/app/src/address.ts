@@ -1,3 +1,4 @@
+import type { WirePart } from "../../../server/wire.ts"
 /**
  * THE ADDRESS IN THE GLASS — one spelling, one reader (SSOT). The
  * machine's handle notation `#<12 hex>` is how every pane writes a
@@ -10,6 +11,11 @@
  * notation that no edge answers stays prose.
  */
 export const spell = (address: string): string => `#${address.replace(/^sha256:/, "").slice(0, 12)}`
+
+/** A quote's caption: the source's word, and how much of the slice the
+ * wire left behind when its bound cut the text. */
+export const quoteCaption = (part: Extract<WirePart, { kind: "quote" }>): string =>
+  part.length > part.text.length ? `${spell(part.block)} · +${part.length - part.text.length} chars` : spell(part.block)
 
 /** The page's translation table read backwards, or the short hash — the
  * one label every pane draws an address under (wire.ts `names`). */

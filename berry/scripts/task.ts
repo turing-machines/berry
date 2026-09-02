@@ -6,7 +6,7 @@ import type { Content } from "../memory/block.ts"
 import { ProcessorFault } from "../processor/fault.ts"
 
 const textOf = (content: Content): string =>
-  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block.value : JSON.stringify(part.value)).join(" ")
+  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block.value : part.kind === "quote" ? `[${part.block.value}]` : JSON.stringify(part.value)).join(" ")
 
 const run = async (args: readonly string[]): Promise<void> => {
   const line = new CommandLine(args)

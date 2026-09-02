@@ -1305,6 +1305,36 @@ test("LOAD derives one immutable Tree descendant without widening Resolver", asy
   assert.equal(request?.parents.some((parent) => parent.equals(nested)), false)
 })
 
+test("LOAD reads the window's own payload stub back: prose around one visible address names that address", async () => {
+  // Witness (live tape 2026-09-02): the window printed `payload #e914… (text/plain, 110311 bytes; …)`
+  // and the model wrote from: "payload #e914…" — refused as not visible.
+  const { memory, genesis } = boot()
+  const page = Payload.fromBytes(memory, new TextEncoder().encode("a fetched page\n"), "text/plain", "world").descriptor
+  const input = memory.append(BlockDraft.input([{ kind: "block", block: page }], genesis))
+  const word = `#${page.digest.slice(0, 12)}`
+  const model = new TableModel((_context, at) => at === 0
+    ? instruction("load", { from: `payload ${word}`, limit: 80 })
+    : at === 1
+      ? instruction("load", { from: [`${word} (text/plain, 15 bytes; body unread)`] })
+      : instruction("load", { from: `${word} and #${"0".repeat(12)}`, limit: 80 }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+
+  await processor.step()
+  let result = memory.get(processor.snapshot())
+  let content = result?.body.kind === "result" ? result.body.content : []
+  assert.deepEqual(content[1], { kind: "quote", block: page, offset: 0, end: 15 })
+
+  await processor.step()
+  result = memory.get(processor.snapshot())
+  content = result?.body.kind === "result" ? result.body.content : []
+  assert.deepEqual(content[1], { kind: "quote", block: page, offset: 0, end: 15 })
+
+  // two tokens name nothing: the operand would be a guess
+  await processor.step()
+  result = memory.get(processor.snapshot())
+  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : []), /is not visible/)
+})
+
 test("LOAD reads a value as text by its bytes, not its label, and refuses a page of a binary naming the operands the model wrote", async () => {
   // Witness (live tape 2026-09-02): an extensionless script admitted as
   // application/octet-stream refused `load {from, limit}` with "load offset
@@ -1325,7 +1355,7 @@ test("LOAD reads a value as text by its bytes, not its label, and refuses a page
   let result = memory.get(processor.snapshot())
   const page = result?.body.kind === "result" ? result.body.content : []
   assert.deepEqual(page[0], { kind: "json", value: { ok: true, at: 0, offset: 0, limit: 80, remaining: 0, line: { from: 1, to: 2, of: 2 } } })
-  assert.deepEqual(page[1], { kind: "text", text: "#!/usr/bin/env node\nconsole.log(1)\n" })
+  assert.deepEqual(page[1], { kind: "quote", block: script, offset: 0, end: 35 })
 
   await processor.step()
   result = memory.get(processor.snapshot())
@@ -1538,7 +1568,7 @@ test("LOAD's page names the line span it covers and refuses an offset past the e
   const page = memory.get(processor.snapshot())
   assert.deepEqual(page?.body.kind === "result" ? page.body.content.slice(0, 2) : undefined, [
     { kind: "json", value: { ok: true, at: 0, offset: 4, limit: 4, remaining: 6, next: 8, line: { from: 2, to: 2, of: 3 } } },
-    { kind: "text", text: "two\n" },
+    { kind: "quote", block: source, offset: 4, end: 8 },
   ])
 
   await processor.step()
@@ -1572,7 +1602,7 @@ test("LOAD refuses an encoded selection and accepts only the published top-level
   const canonical = memory.get(processor.snapshot())
   assert.deepEqual(canonical?.body.kind === "result" ? canonical.body.content.slice(0, 2) : undefined, [
     { kind: "json", value: { ok: true, at: 0, offset: 6, limit: 3, remaining: 1, next: 9, line: { from: 1, to: 1, of: 1 } } },
-    { kind: "text", text: "678" },
+    { kind: "quote", block: source, offset: 6, end: 9 },
   ])
 })
 
@@ -1591,14 +1621,16 @@ test("LOAD pages text without erasing its typed value edges", async () => {
 
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
-  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(wrapper)), true)
+  // the page is a quote of its source; the source's own typed child stays named
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "quote" && part.block.equals(wrapper)), true)
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(value)), true)
   const context = processor.context()
   const sourceWord = [...context.addresses].find(([, address]) => address.equals(wrapper))?.[0]
   const word = [...context.addresses].find(([, address]) => address.equals(value))?.[0]
   assert.ok(sourceWord !== undefined)
   assert.ok(word !== undefined)
-  assert.match(JSON.stringify(context.messages), new RegExp(`source ${sourceWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+  // the page is the quote of its source: its word opens the line the text follows
+  assert.match(JSON.stringify(context.messages), new RegExp(`\\[${sourceWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\] `))
   assert.match(JSON.stringify(context.messages), new RegExp(`reference ${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
   assert.doesNotMatch(JSON.stringify(context.messages), /address-like\(/)
   assert.doesNotMatch(JSON.stringify(context.messages), /the report/)
@@ -1629,7 +1661,7 @@ test("LOAD continues the source when the model applies next to a page receipt", 
     kind: "json",
     value: { ok: true, at: 0, offset: 16_000, remaining: 0, line: { from: 1, to: 1, of: 1 } },
   })
-  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(source)), true)
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "quote" && part.block.equals(source)), true)
 })
 
 test("LOAD refuses an empty optional selector instead of erasing it", async () => {
@@ -1664,8 +1696,8 @@ test("LOAD pages a textual payload instead of mistaking its descriptor for the b
   assert.match(block.content, /"offset":0/)
   assert.match(block.content, /"next":16000/)
   assert.match(block.content, /"remaining":5000/)
-  assert.match(block.content, /source #[0-9a-f]{12,64}/)
-  assert.match(block.content, /source source/)
+  // the page renders as the quote of its source: the address opens the line, the text follows
+  assert.match(block.content, /\n\[#[0-9a-f]{12}\] source source/)
 })
 
 test("the run budget ends as a durable watchdog Block", async () => {
@@ -1723,4 +1755,69 @@ test("CompactPolicy folds stale images at wire weight and speaks their stubs; th
   const roomy = new ContextCompiler(memory, new Graph(memory), { ...PROCESSOR_LIMITS, mediaFold: 9_000 }).compile({ head, base: input, tag: genesis })
   assert.equal(roomy.messages.flatMap((message) => message.blocks.filter((block) => block.type === "payload")).length, 2)
   assert.doesNotMatch(JSON.stringify(roomy.messages), /did not ride this window/)
+})
+
+test("a quoted observation renders in place under its address, the record holds it once, and the address is an operand for the next call", async () => {
+  // Witness (live tape 2026-09-02): a 24 KB eval result arrived as inline
+  // text with no address, and the model retyped every character into
+  // write_file. The road: the observation rests addressed, the result
+  // quotes it, the window prints the address beside the text.
+  const definition = { name: "observe", description: "returns a quoted observation", parameters: { type: "object" } }
+  const { memory, input } = boot([definition])
+  const observed = Payload.fromBytes(memory, new TextEncoder().encode("line one\nline two\n"), "text/plain", "process").descriptor
+  const tool: Tool = {
+    definition,
+    invoke: () => Promise.resolve([{ kind: "json", value: { ok: true } }, { kind: "text", text: "stdout" }, { kind: "quote", block: observed }]),
+  }
+  const word = `#${observed.digest.slice(0, 12)}`
+  const model = new TableModel((_context, at) => at === 0
+    ? instruction("observe", {})
+    : at === 1
+      ? instruction("load", { from: word, offset: 9, limit: 8 })
+      : halt())
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
+
+  const run = await processor.run({ maxSteps: 3 })
+  assert.equal(run.halted, true)
+  const results = new Graph(memory).closure([processor.snapshot()]).entries.filter((entry): entry is Block => entry instanceof Block && entry.body.kind === "result")
+  const observation = results.find((entry) => entry.body.kind === "result" && entry.body.content.some((part) => part.kind === "quote" && part.offset === undefined))
+  assert.ok(observation !== undefined)
+  // the record holds the observation once: the result carries the edge, never a copy of the characters
+  assert.equal(observation.body.kind === "result" && observation.body.content.some((part) => part.kind === "text" && part.text.includes("line one")), false)
+  assert.equal(observation.parents.some((parent) => parent.equals(observed)), true)
+  const context = processor.context()
+  const rendered = context.messages.filter((message) => message.role === "tool").flatMap((message) => message.blocks).find((held) => held.type === "tool_result" && held.content.includes("stdout"))
+  assert.ok(rendered?.type === "tool_result")
+  assert.match(rendered.content, new RegExp(`stdout\\n\\[${word}\\] line one\\nline two`))
+  assert.equal(context.addresses.get(word)?.equals(observed), true)
+  // the printed address was the next call's operand: the page is a quote of the same value
+  const page = results.find((entry) => entry.body.kind === "result" && entry.body.content.some((part) => part.kind === "quote" && part.offset === 9))
+  assert.deepEqual(page?.body.kind === "result" ? page.body.content[1] : undefined, { kind: "quote", block: observed, offset: 9, end: 17 })
+})
+
+test("the zipper cuts inside a quote and names the quoted source at the offset the window reached, never the owning result", async () => {
+  const definition = { name: "observe", description: "returns a long quoted observation", parameters: { type: "object" } }
+  const { memory, input } = boot([definition])
+  const long = Payload.fromBytes(memory, new TextEncoder().encode("0123456789".repeat(100)), "text/plain", "process").descriptor
+  const tool: Tool = {
+    definition,
+    invoke: () => Promise.resolve([{ kind: "json", value: { ok: true } }, { kind: "text", text: "stdout" }, { kind: "quote", block: long }]),
+  }
+  const model = new TableModel((_context, at) => at === 0 ? instruction("observe", {}) : halt())
+  const zipper = 300
+  const processor = new Processor({ limits: { ...PROCESSOR_LIMITS, zipper }, memory, model, head: input, tools: new Tools([tool]) })
+
+  const run = await processor.run({ maxSteps: 2 })
+  assert.equal(run.halted, true)
+  const rendered = processor.context().messages.findLast((message) => message.role === "tool")?.blocks.find((held) => held.type === "tool_result")
+  assert.ok(rendered?.type === "tool_result")
+  const word = `#${long.digest.slice(0, 12)}`
+  const cut = new RegExp(`^([^]{${zipper}}) …\\[\\+(\\d+) chars; load ${word} with offset (\\d+) to continue\\]$`).exec(rendered.content)
+  assert.ok(cut !== null, rendered.content.slice(-120))
+  const shown = cut[1] as string
+  const quoteStart = shown.indexOf(`[${word}] `) + `[${word}] `.length
+  // the continuation offset is exactly the count of quoted characters the window showed
+  assert.equal(Number(cut[3]), shown.length - quoteStart)
+  assert.equal(shown.slice(quoteStart), "0123456789".repeat(100).slice(0, shown.length - quoteStart))
+  assert.equal(Number(cut[2]), 1_000 + quoteStart - zipper)
 })

@@ -3,6 +3,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { INLINE_BYTES } from "../memory/quote.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import type { FileNode, FilePort } from "../world/files.ts"
 import type { Tool } from "../world/tool.ts"
@@ -49,7 +50,7 @@ export class WebFetch implements Tool {
     this.#conceal = options.conceal ?? ((text) => text)
     this.#fetch = options.fetch ?? globalThis.fetch
     this.#timeout = options.timeoutMs ?? 30_000
-    this.#inline = options.inlineBytes ?? 64_000
+    this.#inline = options.inlineBytes ?? INLINE_BYTES
     this.#maximum = options.maxBytes ?? 16 * 1024 * 1024
     this.#files = options.files
     if (!Number.isSafeInteger(this.#timeout) || this.#timeout <= 0) throw new Error("timeoutMs must be a positive integer")
@@ -145,15 +146,19 @@ export class WebFetch implements Tool {
       },
     }]
     if (representationSize === 0) return metadata
-    const textual = representationType.startsWith("text/") || representationType === "application/json"
-    if (textual) {
+    // the one reading of "is this text" — the label, or the bytes where the
+    // label claims nothing — so the inline copy, the quote and a page of
+    // the stored value can never disagree about one fetched body
+    if (Payload.readsAsText(representationType, () => representationPieces)) {
       const text = new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(representationPieces))
       const shown = this.#conceal(text)
       if (shown !== text) representationPieces = [new TextEncoder().encode(shown)]
       if (representationSize <= this.#inline) return [...metadata, { kind: "text", text: shown }]
     }
     const payload = await Payload.write(this.#memory, representationPieces, representationType, "world")
-    return [...metadata, { kind: "block", block: payload.descriptor }]
+    // a text representation past the inline bound is quoted: it reads in
+    // place under its address; any other representation is named
+    return [...metadata, payload.isText() ? { kind: "quote", block: payload.descriptor } : { kind: "block", block: payload.descriptor }]
   }
 
 }

@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve } from "node:path"
 import { FileEpochs } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import type { Address } from "../memory/address.ts"
+import { INLINE_BYTES } from "../memory/quote.ts"
 import { HostClock } from "../adapters/host-clock.ts"
 import { HostComputer, SANDBOX_WORKSPACE } from "../adapters/host-computer.ts"
 import { RecallTool } from "../adapters/recall.ts"
@@ -121,7 +122,7 @@ export class Composition {
     if (calm !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(calm)) {
       throw new Error(`BERRY_EFFORT_CALM: expected ${REASONING_EFFORTS.join(", ")}`)
     }
-    const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", 65_536)
+    const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", INLINE_BYTES)
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
     const fileGraph = new FileGraph(memory)
     const computer = new HostComputer({

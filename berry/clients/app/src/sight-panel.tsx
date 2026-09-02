@@ -17,7 +17,7 @@ import { color, font } from "./theme.ts"
 /** A message content's plain reading: text speaks, json writes itself,
  * a block part writes its address — the compiled vocabulary, verbatim. */
 const textOfContent = (content: WireContent): string =>
-  content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? JSON.stringify(part.value, null, 1) : part.block)).join("\n")
+  content.map((part) => (part.kind === "text" || part.kind === "quote" ? part.text : part.kind === "json" ? JSON.stringify(part.value, null, 1) : part.block)).join("\n")
 
 export const SightPanel = ({ machine, process }: { machine: MachineHandle; process?: string }) => {
   const [sight, setSight] = useState<SightPage>()

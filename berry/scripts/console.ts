@@ -5,7 +5,7 @@ import type { WireContent } from "../server/wire.ts"
 import { MachineClient } from "./client.ts"
 
 const textOf = (content: WireContent): string =>
-  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block : JSON.stringify(part.value)).join(" ")
+  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block : part.kind === "quote" ? part.text : JSON.stringify(part.value)).join(" ")
 
 const run = async (args: readonly string[]): Promise<void> => {
   const client = new MachineClient(new CommandLine(args).value("--server") ?? "http://127.0.0.1:8787")

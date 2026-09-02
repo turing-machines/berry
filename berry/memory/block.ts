@@ -4,10 +4,20 @@ import { CanonicalCodec, sameBytes } from "./codec.ts"
 
 export type Provenance = "model" | "processor" | "monitor" | "world" | "process"
 
+/** THE PART GRAMMAR. `text` and `json` are words the content carries
+ * itself; `block` is a typed edge to a value the record already holds;
+ * `quote` is a typed edge whose projections render the value's text in
+ * place (Nelson's transclusion, 1965) — `offset` and `end` slice that text
+ * in characters, absent means whole. The record carries addresses; the
+ * projections carry content: an observation longer than the inline bound
+ * rests once as an addressed value and every result that reports it
+ * quotes it, so the text the model reads and the address it can name are
+ * one fact, never a copy and a stub. */
 export type Part =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "json"; value: Json }>
   | Readonly<{ kind: "block"; block: Address }>
+  | Readonly<{ kind: "quote"; block: Address; offset?: number; end?: number }>
 
 export type Content = readonly Part[]
 
@@ -33,11 +43,30 @@ export const faultContent = (code: string, message: string): Content =>
 /** A content's JSON notation: block parts by address value, the rest as
  * they stand — the one spelling every serializer and projection reads. */
 export const contentJson = (content: Content): Json =>
-  content.map((part) => part.kind === "block" ? { kind: "block", block: part.block.value } : part as unknown as Json)
+  content.map((part) => part.kind === "block"
+    ? { kind: "block", block: part.block.value }
+    : part.kind === "quote"
+      ? { kind: "quote", block: part.block.value, ...(part.offset === undefined ? {} : { offset: part.offset }), ...(part.end === undefined ? {} : { end: part.end }) }
+      : part as unknown as Json)
 
-/** The typed value edges carried by Content, in extensional order. */
+/** The typed value edges carried by Content, in extensional order — a
+ * block part's value and a quote's source alike. */
 export const blocksOf = (content: Content): readonly Address[] =>
-  content.flatMap((part) => part.kind === "block" ? [part.block] : [])
+  content.flatMap((part) => part.kind === "block" || part.kind === "quote" ? [part.block] : [])
+
+/** A quote's slice is a character span: each bound a non-negative safe
+ * integer, the end never before the offset, absent bounds meaning whole. */
+export const quotePart = (block: Address, offset: unknown, end: unknown): Extract<Part, { kind: "quote" }> => {
+  const bound = (name: string, value: unknown): number | undefined => {
+    if (value === undefined) return undefined
+    if (!Number.isSafeInteger(value) || (value as number) < 0) throw new Error(`quote ${name} must be a non-negative integer`)
+    return value as number
+  }
+  const from = bound("offset", offset)
+  const to = bound("end", end)
+  if (from !== undefined && to !== undefined && to < from) throw new Error("quote end is before its offset")
+  return { kind: "quote", block, ...(from === undefined ? {} : { offset: from }), ...(to === undefined ? {} : { end: to }) }
+}
 
 /** The shared arrangement discriminant: one named key in the first JSON
  * part declares how the remaining Content is interpreted. */
@@ -237,6 +266,7 @@ export class BlockCodec {
         if (held["kind"] === "text" && typeof held["text"] === "string") return { kind: "text", text: held["text"] }
         if (held["kind"] === "json" && held["value"] !== undefined) return { kind: "json", value: held["value"] }
         if (held["kind"] === "block" && typeof held["block"] === "string") return { kind: "block", block: Address.parse(held["block"]) }
+        if (held["kind"] === "quote" && typeof held["block"] === "string") return quotePart(Address.parse(held["block"]), held["offset"], held["end"])
         throw new Error("block part is invalid")
       })
     }

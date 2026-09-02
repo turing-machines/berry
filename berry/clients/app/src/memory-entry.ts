@@ -51,7 +51,7 @@ export class MemorySelection {
       if (!edges.some((edge) => edge.role === role && edge.address === address)) edges.push({ role, address })
     }
     const content = (held: WireContent): void => {
-      for (const part of held) if (part.kind === "block") add("content", part.block)
+      for (const part of held) if (part.kind === "block" || part.kind === "quote") add("content", part.block)
     }
     switch (block.body.kind) {
       case "input":

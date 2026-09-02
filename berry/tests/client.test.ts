@@ -135,6 +135,23 @@ test("process provenance projects as a collapsed event card, never as a user bub
 
   const feed = buildFeed(pageOf([event("e0", 0, "done")]))
   assert.equal(feed.length, 1)
+  // a quoted frame draws its text in place, captioned by its source's word and the count the wire bound left behind
+  const SOURCE = `sha256:${"c".repeat(64)}`
+  const quoted: WireBlock = {
+    id: "q0",
+    parents: [SOURCE],
+    provenance: "process",
+    body: {
+      kind: "input",
+      content: [
+        { kind: "json", value: { process: "process:fixture:0", sequence: 0, event: "stdout", bytes: 4096 } },
+        { kind: "quote", block: SOURCE, text: "long output", length: 4096 },
+      ],
+    },
+  }
+  const quoting = buildFeed(pageOf([quoted]))[0]
+  assert.ok(quoting?.kind === "process")
+  assert.deepEqual(quoting.segments, [{ kind: "text", text: `long output\n${spell(SOURCE)} · +4085 chars` }])
   const lone = feed[0]
   assert.ok(lone?.kind === "process")
   // the envelope is chrome, never prose; the words alone remain segments
@@ -418,8 +435,10 @@ test("a collapsed caller resolves the child head's recorded file link at the chr
   const child = collapsedFeed(feed, "shot-call#0", page.frames, page.busy)
   const finalBubble = child.find((item) => item.kind === "bubble" && item.id === "shot-final")
   assert.ok(finalBubble?.kind === "bubble")
+  // the words keep the written name as a link; the value draws in the gallery under them
   assert.deepEqual(finalBubble.segments, [
     { kind: "text", text: "Готово: " },
+    { kind: "address", address: report, notation: report.slice(7, 19), label: "ai-agents-market-2026-final.md" },
     { kind: "media", block: report, name: "ai-agents-market-2026-final.md" },
   ])
 })
@@ -452,6 +471,65 @@ test("a visible payload address remains an address until markdown explicitly pla
   ])
 })
 
+test("a placement replaces exactly its own characters: the blank lines around a picture stay, so the heading after it is still a heading", () => {
+  // Witness (glass 2026-09-02): "built the chart.Trump sentiment## What came out" — the
+  // cut around the placement stripped the document's own newlines
+  const shot = `sha256:${"e".repeat(64)}`
+  const output: WireBlock = {
+    id: "answer",
+    parents: [shot],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: { stop: "halt", content: [{ kind: "text", text: `built the chart.\n\n![Trump sentiment](#${"e".repeat(12)})\n\n## What came out\n` }] },
+    },
+  }
+  const descriptor: WireBlock = { id: shot, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] } }
+  const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, [descriptor]))
+  assert.ok(item?.kind === "bubble")
+  assert.deepEqual(item.segments, [
+    { kind: "text", text: "built the chart.\n\n" },
+    { kind: "address", address: shot, notation: "e".repeat(12), label: "Trump sentiment" },
+    { kind: "text", text: "\n\n## What came out" },
+    { kind: "media", block: shot, name: "Trump sentiment" },
+  ])
+})
+
+test("the gallery mirrors the words' last naming: an enumeration above it sets the order and the names, and a name reads as words without the marks around it", () => {
+  // Witness (glass 2026-09-02): the chart placed first led the gallery while
+  // "files beside: json, py, png" read it third; the names wore backticks
+  const data = `sha256:${"a".repeat(64)}`
+  const plot = `sha256:${"b".repeat(64)}`
+  const chart = `sha256:${"e".repeat(64)}`
+  const output: WireBlock = {
+    id: "answer",
+    parents: [data, plot, chart],
+    provenance: "model",
+    body: {
+      kind: "output",
+      completion: {
+        stop: "halt",
+        content: [{ kind: "text", text: `built the chart.\n\n![Trump sentiment](#${"e".repeat(12)})\n\nFiles beside: [\`data.json\`](#${"a".repeat(12)}), [**plot.py**](#${"b".repeat(12)}), [\`chart.png\`](#${"e".repeat(12)}).` }],
+      },
+    },
+  }
+  const descriptors: WireBlock[] = [
+    { id: data, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "application/json", size: 3, chunks: [] } },
+    { id: plot, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "text/x-python", size: 3, chunks: [] } },
+    { id: chart, parents: [], provenance: "world", body: { kind: "bytes", mediaType: "image/png", size: 3, chunks: [] } },
+  ]
+  const [item] = buildFeed(pageOf([output], [], [{ state: "current" }], false, descriptors))
+  assert.ok(item?.kind === "bubble")
+  const links = item.segments.filter((segment) => segment.kind === "address")
+  assert.deepEqual(links.map((segment) => (segment.kind === "address" ? segment.label : undefined)), ["Trump sentiment", "data.json", "plot.py", "chart.png"])
+  const gallery = item.segments.filter((segment) => segment.kind === "media")
+  assert.deepEqual(gallery, [
+    { kind: "media", block: data, name: "data.json" },
+    { kind: "media", block: plot, name: "plot.py" },
+    { kind: "media", block: chart, name: "chart.png" },
+  ])
+})
+
 test("a payload-qualified markdown reference consumes its whole wrapper", () => {
   const shot = `sha256:${"e".repeat(64)}`
   const output: WireBlock = {
@@ -475,8 +553,9 @@ test("a payload-qualified markdown reference consumes its whole wrapper", () => 
   assert.ok(item?.kind === "bubble")
   assert.deepEqual(item.segments, [
     { kind: "text", text: "Before " },
-    { kind: "media", block: shot, name: "YouTube" },
+    { kind: "address", address: shot, notation: shot.slice(7, 19), label: "YouTube" },
     { kind: "text", text: " after" },
+    { kind: "media", block: shot, name: "YouTube" },
   ])
 })
 
@@ -527,8 +606,9 @@ test("explicit media follows one result receipt to its unique carried payload", 
   assert.ok(answer?.kind === "bubble")
   assert.deepEqual(answer.segments, [
     { kind: "text", text: "Before " },
-    { kind: "media", block: shot, name: "YouTube" },
+    { kind: "address", address: shot, notation: shot.slice(7, 19), label: "YouTube" },
     { kind: "text", text: " after" },
+    { kind: "media", block: shot, name: "YouTube" },
   ])
 
   const other = `sha256:${"8".repeat(64)}`
@@ -635,7 +715,11 @@ test("a standard Markdown file link resolves through its recorded result binding
 
   assert.equal(feed.some((item) => item.kind === "attachments"), false)
   assert.ok(bubble?.kind === "bubble")
-  assert.deepEqual(bubble.segments, [{ kind: "text", text: "Report: " }, { kind: "media", block: report, name: "AI agents" }])
+  assert.deepEqual(bubble.segments, [
+    { kind: "text", text: "Report: " },
+    { kind: "address", address: report, notation: report.slice(7, 19), label: "AI agents" },
+    { kind: "media", block: report, name: "AI agents" },
+  ])
 })
 
 test("Markdown image syntax cannot disguise a non-image payload as inline media", () => {
@@ -680,8 +764,9 @@ test("a recorded filename renders only through its exact typed payload edge", ()
   assert.ok(item?.kind === "bubble")
   assert.deepEqual(item.segments, [
     { kind: "text", text: "Before " },
-    { kind: "media", block: shot, name: "YouTube" },
+    { kind: "address", address: shot, notation: shot.slice(7, 19), label: "YouTube" },
     { kind: "text", text: " after" },
+    { kind: "media", block: shot, name: "YouTube" },
   ])
 
   const untyped = pageOf([{ ...output, parents: [] }], [], [{ state: "current" }], false, [descriptor])

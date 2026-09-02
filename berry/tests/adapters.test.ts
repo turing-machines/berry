@@ -463,8 +463,9 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
     args: { command: largeWord },
     references: new Map([[largeWord, largeProgram]]),
   })
-  const reference = large.find((part) => part.kind === "block")
-  assert.ok(reference?.kind === "block")
+  // past the inline bound the output rests addressed and the result quotes it
+  const reference = large.find((part) => part.kind === "quote")
+  assert.ok(reference?.kind === "quote")
   assert.equal(new TextDecoder().decode(Payload.open(memory, reference.block).bytes()), "berry")
   await assert.rejects(sessions.run({ kind: "command", command: "pwd", cwd: "../" }, {}), /escapes/)
   symlinkSync(root, join(root, "inside-link"))
@@ -673,7 +674,7 @@ test("WebFetch returns semantic text, stores binary, and never admits an HTTP fa
         ? new Response('<html><head><style>.noise { color: red }</style><script>steal()</script></head><body><nav>Menu</nav><main><h1>Finding</h1><p>Evidence &amp; result.</p><a href="/source">Source</a></main></body></html>', { status: 200, headers: { "content-type": "text/html; charset=utf-8" } })
       : url.endsWith("fault")
         ? new Response("challenge page must not enter memory", { status: 403, headers: { "content-type": "text/html", "content-length": "36" } })
-      : new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "application/octet-stream" } })
+      : new Response(new Uint8Array([0, 1, 2]), { status: 200, headers: { "content-type": "application/octet-stream" } })
   }
   const web = new WebFetch({ memory, fetch: fetcher as typeof fetch })
   assert.equal(web.definition.name, "web_fetch")
@@ -751,8 +752,8 @@ test("web_fetch admits a page through the registry's concealment: an echoed live
   const inline = await web.invoke({ url: "https://example.test/page" })
   assert.deepEqual(inline[1], { kind: "text", text: "key [live route address]" })
   const stored = await web.invoke({ url: "https://example.test/large" })
-  const reference = stored.find((part) => part.kind === "block")
-  assert.ok(reference?.kind === "block")
+  const reference = stored.find((part) => part.kind === "quote")
+  assert.ok(reference?.kind === "quote")
   const text = Payload.open(memory, reference.block).text()
   assert.doesNotMatch(text, /kkkkkkkkkk/)
   assert.match(text, /\[live route address\]/)

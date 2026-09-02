@@ -314,6 +314,12 @@ test("Server renders the committed input and output from the same lineage", asyn
   const selectedBlob = await json(await fetch(`${base}/memory?address=${encodeURIComponent(blob)}`)) as WireMemoryEntry
   assert.deepEqual(selectedBlob, { kind: "blob", address: blob, size: 4 })
 
+  // a quote travels with the text it quotes, filled by the server, and its whole length
+  const quoted = Payload.fromBytes(memory, new TextEncoder().encode("quoted words"), "text/plain", "world").descriptor
+  const quoting = memory.append(BlockDraft.data([{ kind: "quote", block: quoted, offset: 7 }], "world"))
+  const wired = await json(await fetch(`${base}/memory?address=${encodeURIComponent(quoting.value)}`)) as WireMemoryEntry
+  assert.deepEqual(wired.kind === "block" ? wired.block.body : undefined, { kind: "data", content: [{ kind: "quote", block: quoted.value, offset: 7, text: "words", length: 5 }] })
+
   const bundle = await fetch(`${base}/bundle?root=${encodeURIComponent(settled.tip ?? "")}`)
   assert.equal(bundle.ok, true)
   assert.equal(bundle.headers.get("content-type"), BUNDLE_TYPE)

@@ -12,6 +12,7 @@ import { Bundle } from "../memory/bundle.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
 import type { Json } from "../memory/codec.ts"
+import { Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { StreamEvent } from "../model/model.ts"
@@ -25,7 +26,7 @@ import type { World } from "../world/port.ts"
 import type { PaneMessage, PaneSink } from "../world/pane.ts"
 import type { PeerDoor } from "../world/peer.ts"
 import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireCompletion, WireContent, WireJson, WireMemoryEntry, WirePart, WireStreamEvent } from "./wire.ts"
-import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence } from "./wire.ts"
+import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence, WIRE_QUOTE_CHARS } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
 /** THE MODEL SELECTION PORT: the catalog the operator may move the machine
@@ -1215,7 +1216,21 @@ export class BerryServer {
   }
 
   #content(content: Content): WireContent {
-    return content.map((part): WirePart => part.kind === "block" ? { kind: "block", block: part.block.value } : part as WirePart)
+    return content.map((part): WirePart => {
+      if (part.kind === "block") return { kind: "block", block: part.block.value }
+      if (part.kind === "quote") {
+        const text = Quote.of(this.#world.memory, part)
+        return {
+          kind: "quote",
+          block: part.block.value,
+          ...(part.offset === undefined ? {} : { offset: part.offset }),
+          ...(part.end === undefined ? {} : { end: part.end }),
+          text: text.slice(0, WIRE_QUOTE_CHARS),
+          length: text.length,
+        }
+      }
+      return part as WirePart
+    })
   }
 
   #message(message: Message): SightMessage {

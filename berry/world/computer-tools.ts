@@ -4,6 +4,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { INLINE_BYTES } from "../memory/quote.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import { FileGraph, valueBytes } from "./files.ts"
 import type { ToolRequest } from "../processor/port.ts"
@@ -179,7 +180,7 @@ class OutputProjection {
 
   constructor(options: ComputerToolsOptions) {
     this.#fileGraph = options.files ?? new FileGraph(options.memory)
-    this.#inline = options.inlineBytes ?? 64_000
+    this.#inline = options.inlineBytes ?? INLINE_BYTES
     // the registry's concealment governs a command's output as it governs a
     // stream frame: an observation is what enters the record
     this.#conceal = (text) => options.sessions.conceal(text)
@@ -219,16 +220,21 @@ class OutputProjection {
     }, ...stdout.content, ...stderr.content, ...declaration]
   }
 
+  /** THE OBSERVATION ROAD: text within the inline bound rests copied in
+   * the result; longer text rests once as an addressed value the result
+   * quotes, so the model reads it in place and can name it — page it,
+   * place it with write_file — without retyping a character; bytes that
+   * are not text rest addressed and are named by their descriptor. */
   #output(name: "stdout" | "stderr", observed: Uint8Array): ProjectedOutput {
     if (observed.length === 0) return { size: 0, content: [] }
     const bytes = this.#shown(observed, "text/plain")
     const text = utf8Text(bytes)
     if (text !== undefined && bytes.length <= this.#inline) return { size: bytes.length, content: [{ kind: "text", text: `${name}\n${text}` }] }
     const descriptor = this.#fileGraph.read({ kind: "file", size: bytes.length, chunks: () => [bytes], mediaType: text === undefined ? "application/octet-stream" : "text/plain" }, "process")
-    return {
-      size: bytes.length,
-      content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes)` }, { kind: "block", block: descriptor }],
+    if (text === undefined) {
+      return { size: bytes.length, content: [{ kind: "text", text: `${name} payload (${bytes.length} bytes)` }, { kind: "block", block: descriptor }] }
     }
+    return { size: bytes.length, content: [{ kind: "text", text: name }, { kind: "quote", block: descriptor }] }
   }
 
   #payload(name: "stdout", observed: Uint8Array, mediaType: string): ProjectedOutput {

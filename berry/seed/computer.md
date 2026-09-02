@@ -45,8 +45,10 @@ block merely because it exists.
    observed; `exitCode` and `signal` are terminal truth;
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or
    missing exit code is not success even when useful text was printed. A large
-   stream is returned as a payload address rather than inline text; load that
-   exact payload before claiming what it contains. Bash pipelines retain a
+   stream rests as an addressed value the result quotes: its text reads in
+   place under `[#address]`, `load` with `offset` reads past a cut, and
+   `write_file {"path", "from": "#address"}` places it whole — never retype
+   it. A stream that is not text is named by its descriptor. Bash pipelines retain a
    failing stage as their terminal status; handle a failure explicitly only
    when the requested operation defines it as acceptable.
 4. A process that must outlive one call starts with `spawn`, not with shell

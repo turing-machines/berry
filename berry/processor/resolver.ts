@@ -158,7 +158,7 @@ export class Resolver {
 
   operand(value: unknown): Address {
     if (typeof value !== "string" || value === "") throw new Error("an operand must be one visible designation")
-    const address = this.resolve(value)
+    const address = this.resolve(value) ?? this.#embedded(value)
     if (address === undefined) {
       if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
         throw new Error(`designation ${value} is a URL, not a memory address — an operand is a visible label or a written # address`)
@@ -167,6 +167,21 @@ export class Resolver {
       throw new Error(`designation ${value} is not visible — ${RECOVERY}`)
     }
     return address
+  }
+
+  /** THE WINDOW'S OWN SPELLING read back: a designation that is prose around
+   * exactly one visible address token — `payload #e914…`, `#e914… (text/plain,
+   * 110311 bytes)` — names that address; the words are the label the window
+   * itself printed beside it (a live model copied a payload stub whole and
+   * was refused the value it pointed at). Two tokens name nothing: the
+   * operand would be a guess. */
+  #embedded(value: string): Address | undefined {
+    // a string shaped as JSON is a smuggled structure, not prose: reading
+    // its one token would silently drop the selection it tried to carry
+    if (/^\s*[[{]/.test(value)) return undefined
+    const tokens = [...new Set([...value.matchAll(TOKEN)].map((match) => match[0]))]
+    if (tokens.length !== 1) return undefined
+    return this.resolve(tokens[0] as string)
   }
 
   /** A designation spelled as a path under one visible binding selects

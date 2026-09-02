@@ -11,10 +11,16 @@
 
 export type WireJson = null | boolean | number | string | readonly WireJson[] | { readonly [key: string]: WireJson }
 
+/** A quote part rides with the text it quotes (the server reads the
+ * source; the client never does): `text` is the quoted slice, cut at the
+ * wire bound, and `length` its whole extent. */
 export type WirePart =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "json"; value: WireJson }>
   | Readonly<{ kind: "block"; block: string }>
+  | Readonly<{ kind: "quote"; block: string; offset?: number; end?: number; text: string; length: number }>
+
+export const WIRE_QUOTE_CHARS = 65_536
 
 export type WireContent = readonly WirePart[]
 

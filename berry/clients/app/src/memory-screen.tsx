@@ -3,7 +3,7 @@ import { createElement, useCallback, useEffect, useState } from "react"
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native"
 import type { LineageRow, WireBlock, WirePart } from "../../../server/wire.ts"
 import { AddressLink, Pieces } from "./address-link.tsx"
-import { labelOf, piecesOf, spell } from "./address.ts"
+import { labelOf, piecesOf, quoteCaption, spell } from "./address.ts"
 import { FaultError } from "./api.ts"
 import { CoalescedStore } from "./coalesced-store.ts"
 import { DocumentView } from "./document-view.tsx"
@@ -51,8 +51,10 @@ const readArrangement = (text: string | null): number => {
 const arrangement = new CoalescedStore<number>("berry:memory-arrangement", readArrangement, (width) => JSON.stringify({ width }))
 
 const PartView = ({ part, targets, onOpen }: { part: Exclude<WirePart, { kind: "block" }>; targets: readonly string[]; onOpen: (address: string) => void }) => {
-  const text = part.kind === "text" ? part.text : JSON.stringify(part.value, null, 2)
-  return <Text style={part.kind === "text" ? styles.words : styles.json} selectable><Pieces pieces={piecesOf(text, targets)} onOpen={onOpen} /></Text>
+  // a quote draws its text and closes with its source's word: the typed
+  // edge the link opens, and the count the wire bound left behind
+  const text = part.kind === "text" ? part.text : part.kind === "quote" ? `${part.text}\n${quoteCaption(part)}` : JSON.stringify(part.value, null, 2)
+  return <Text style={part.kind === "json" ? styles.json : styles.words} selectable><Pieces pieces={piecesOf(text, targets)} onOpen={onOpen} /></Text>
 }
 
 /** One spine row's glyph: the kind, sharpened by what the block DID. */

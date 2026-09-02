@@ -35,8 +35,8 @@ open another acquisition phase.
    with recollection — name the gap instead. Do not report counts of searches,
    fetches, or failures unless you derived them from visible records.
    A URL in result metadata is an operand for `web_fetch`, never for `load`.
-   To continue an inline result cut by the window, load that result record's
-   own address column with the returned offset.
+   To continue a result cut by the window, load the address and offset the
+   cut names.
 5. End with the links you actually used, one per line.
 6. Return the complete report as this work's final words, not a summary or a
    pointer. In a closed call, this child head is already the durable typed

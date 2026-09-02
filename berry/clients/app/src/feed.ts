@@ -2,7 +2,7 @@ import type { FrameRow, TracePage, WireBlock, WireContent } from "../../../serve
 import { mediaEssence, wireCalls } from "../../../server/wire.ts"
 import type { MediaRef } from "./api.ts"
 import type { AddressPiece } from "./address.ts"
-import { notationsOf, piecesOf, spell, targetOf } from "./address.ts"
+import { notationsOf, piecesOf, quoteCaption, spell, targetOf } from "./address.ts"
 import { resultBindings } from "./bindings.ts"
 import { recordOf } from "./record.ts"
 import type { ChoiceSpec, FormSpec, UiAnswers, ViewKey } from "./ui-spec.ts"
@@ -136,7 +136,7 @@ const stripControl = (text: string): string => text.replace(CONTROL, "").replace
  * result's typed parts draw only where the model's own document writes
  * them. */
 const wordsOf = (content: WireContent): string =>
-  content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : spell(part.block))).join("\n")
+  content.map((part) => (part.kind === "text" ? part.text : part.kind === "json" ? proseOfJson(part.value) : part.kind === "quote" ? part.text : spell(part.block))).join("\n")
 
 /** CommonMark's two inline resource forms. `!` selects image presentation;
  * an ordinary link selects a generic attachment. The optional historical
@@ -145,30 +145,39 @@ const PROSE_PLACEMENT = /(!?)\[([^\]]*)\]\((?:payload\s+)?([^()\s]+)\)/g
 
 type Names = ReadonlyMap<string, readonly string[]>
 
-/** The tolerant read of model-written references (Postel at the
- * client): the model's wire is text-only, so its one statement of a
- * picture IS the reference — one in assistant prose becomes a media
- * segment AT ITS OWN PLACE in the flow, the way markdown renders (a
- * live model wrote ![](sha256:…) mid-sentence and the picture hung
- * detached beside the text). An ADDRESS draws when the page serves it —
- * as a descriptor's own id OR as its payload key (the file's content
- * hash, so the address an outside command's sha256sum prints resolves to the
- * loaded frame it names); unserved, it stays prose — no typed edge
- * promises its payload. */
+/** THE PLACEMENT LAW of the glass: the words flow whole. A model-written
+ * reference (Postel at the client: the model's wire is text-only, so its
+ * one statement of a picture IS the reference) reads in the prose as the
+ * name it wrote, linked to the value it names; the value itself draws in
+ * the message's one GALLERY under the words — each value once, in the
+ * order the words LAST named it, so an enumeration standing right above
+ * the gallery is mirrored exactly (a chart placed first and listed last
+ * once led the gallery while the list above read it third). A tile in the
+ * middle of a sentence once broke "files beside: X, Y, Z" into three chips
+ * and four scraps of text. An
+ * ADDRESS is a placement when the page serves it — as a descriptor's own
+ * id OR as its payload key (the file's content hash, so the address an
+ * outside command's sha256sum prints resolves to the loaded frame it
+ * names); unserved, it stays prose — no typed edge promises its payload. */
 const textSegments = (
   text: string,
   served: ReadonlyMap<string, string>,
   images: ReadonlySet<string>,
   typedTargets: readonly string[],
   names: Names,
+  gallery: Placements,
 ): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
+  // a placement replaces exactly its own characters: the whitespace around
+  // it is the document's — the blank line before a heading, the space
+  // between two words — and stays where it stood (stripping every cut
+  // once glued "built the chart." to the heading that followed a picture)
+  const words = text.replace(/^\n+|\n+$/g, "")
   const pushText = (piece: string): void => {
-    const held = piece.replace(/^\n+|\n+$/g, "")
-    if (held !== "") out.push(...piecesOf(held, typedTargets))
+    if (piece !== "") out.push(...piecesOf(piece, typedTargets))
   }
   let at = 0
-  for (const match of text.matchAll(PROSE_PLACEMENT)) {
+  for (const match of words.matchAll(PROSE_PLACEMENT)) {
     const writtenTarget = match[3] ?? match[0]
     const named = (names.get(writtenTarget) ?? []).filter((candidate) => typedTargets.includes(candidate))
     const notation = [...notationsOf(writtenTarget)][0]
@@ -178,21 +187,57 @@ const textSegments = (
     const block = target === undefined ? undefined : served.get(target)
     const image = match[1] === "!"
     if (block === undefined || (image && !images.has(block))) continue
-    pushText(text.slice(at, match.index))
-    const written = match[2]
-    const name = written !== undefined && written !== "" ? written : undefined
-    out.push({ kind: "media", block, ...(name === undefined ? {} : { name }) })
+    pushText(words.slice(at, match.index))
+    const written = plainName(match[2] ?? "")
+    const name = written === "" ? undefined : written
+    out.push({ kind: "address", address: block, notation: block.slice(7, 19), ...(name === undefined ? {} : { label: name }) })
+    gallery.place(block, name)
     at = match.index + match[0].length
   }
-  pushText(text.slice(at))
+  pushText(words.slice(at))
   return out
+}
+
+/** A written name read as words: the inline marks the model wrote around
+ * it — a code span, emphasis — are formatting, never the name (a tile and
+ * its link once wore literal backticks). */
+const plainName = (written: string): string =>
+  written
+    .replace(/`+([^`]*)`+/g, "$1")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/(\*|_)(.+?)\1/g, "$2")
+    .replace(/~~(.+?)~~/g, "$1")
+    .trim()
+
+/** A message's gallery: the values its words and typed parts place, each
+ * once, in the order of their last placement, under the last name the
+ * words gave them. */
+class Placements {
+  readonly #placed = new Map<string, { name?: string; last: number }>()
+  #count = 0
+
+  place(block: string, name?: string): void {
+    this.#count += 1
+    const held = this.#placed.get(block)
+    if (held === undefined) this.#placed.set(block, { last: this.#count, ...(name === undefined ? {} : { name }) })
+    else {
+      held.last = this.#count
+      if (name !== undefined) held.name = name
+    }
+  }
+
+  segments(): readonly BubbleSegment[] {
+    return [...this.#placed]
+      .sort(([, left], [, right]) => left.last - right.last)
+      .map(([block, held]) => ({ kind: "media", block, ...(held.name === undefined ? {} : { name: held.name }) }))
+  }
 }
 
 
 /** An OUTPUT's segments with its ```ui fences lifted: the words around a
- * fence keep the media and address laws (a served typed part IS a media
- * segment where it stands; the record's other block parts are provenance
- * edges and draw only where the words cite them), a readable control fence
+ * fence keep the placement and address laws (a served typed part joins
+ * the message's gallery under the words; the record's other block parts
+ * are provenance edges and draw only where the words cite them), a readable control fence
  * becomes a live control AT ITS PLACE carrying its act identity and the
  * fold of its landed answers, and a surface fence becomes the naming
  * fact stated in words — the address links exactly when the output's own
@@ -209,14 +254,14 @@ const liftedSegments = (
 ): readonly BubbleSegment[] => {
   const out: BubbleSegment[] = []
   const typedTargets = typedTargetsOf(content, parents)
-  const drawn = new Set<string>()
+  const gallery = new Placements()
   let slot = 0
   for (const part of content) {
     if (part.kind === "text") {
       const reading = readUi(part.text, slot)
       slot += reading.fences
       for (const segment of reading.segments) {
-        if (segment.kind === "words") out.push(...textSegments(segment.text, served, images, typedTargets, names))
+        if (segment.kind === "words") out.push(...textSegments(segment.text, served, images, typedTargets, names, gallery))
         else if (segment.kind === "control") out.push({ kind: "ui", view: { source, slot: segment.slot }, spec: segment.spec, answers: answersOf(segment.slot) })
         else if (segment.spec.from === null) out.push(...piecesOf(`surface ${segment.spec.name} · cleared`, typedTargets))
         else {
@@ -230,15 +275,17 @@ const liftedSegments = (
         }
       }
     } else if (part.kind === "json") out.push({ kind: "text", text: proseOfJson(part.value) })
-    else {
+    else if (part.kind === "quote") {
+      // a quote draws its text in place and its source's word beside it —
+      // the typed edge the address links through
+      out.push(...textSegments(part.text, served, images, typedTargets, names, gallery))
+      out.push(...piecesOf(quoteCaption(part), typedTargets))
+    } else {
       const media = served.get(part.block)
-      if (media !== undefined && !drawn.has(media)) {
-        drawn.add(media)
-        out.push({ kind: "media", block: media })
-      }
+      if (media !== undefined) gallery.place(media)
     }
   }
-  return out
+  return [...out, ...gallery.segments()]
 }
 
 /** THE SURFACE FOLD: presentation is naming — the latest ```ui surface
@@ -411,7 +458,7 @@ export const transientSegments = (text: string): readonly BubbleSegment[] =>
 /** The record's typed designation set: its parents plus its own block
  * parts — the one relation every prose notation resolves against. */
 const typedTargetsOf = (content: WireContent, parents: readonly string[]): readonly string[] =>
-  [...new Set([...parents, ...content.flatMap((part) => (part.kind === "block" ? [part.block] : []))])]
+  [...new Set([...parents, ...content.flatMap((part) => (part.kind === "block" || part.kind === "quote" ? [part.block] : []))])]
 
 /** THE DINKUS LAW, stated once: an answer that follows an answer of the
  * same frame with nothing between takes a divider; an existing divider
@@ -628,6 +675,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
         const eventRefs: MediaRef[] = []
         for (const part of body.content) {
           if (part.kind === "text") spoken.push(stripControl(part.text))
+          else if (part.kind === "quote") spoken.push(stripControl(part.text), quoteCaption(part))
           else if (part.kind === "json") {
             const record = recordOf(part.value)
             if (meta === undefined && record !== undefined && typeof record["process"] === "string" && typeof record["event"] === "string") {
@@ -658,6 +706,7 @@ export const buildFeed = (page: TracePage): readonly FeedItem[] => {
       let at: string | undefined
       for (const part of body.content) {
         if (part.kind === "text") words.push(part.text)
+        else if (part.kind === "quote") words.push(part.text, quoteCaption(part))
         else if (part.kind === "json") {
           // the message's leading record: the names' ride, the sender, the
           // moment — a gallery or a caption, never prose; whatever else

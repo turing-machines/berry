@@ -62,8 +62,13 @@ once — you never sleep on your own answer.
    `async () => { window.scrollTo(0, 9e9); await new Promise(r =>
    setTimeout(r, 1500)); return document.querySelectorAll('x').length }`
    waits inside the page and answers its return; `undefined` and a
-   function that cannot be called answer their `type`; a value past 16 KB
-   is truncated with `chars` stating the whole — slice in the expression. Coordinate `{"x", "y"}` clicks are the last
+   function that cannot be called answer their `type`; a value past 64 KB
+   is truncated with `chars` stating the whole. A harvest larger than an
+   answer goes to a file instead: `{"eval": {"expression": "<expression>",
+   "to": "<workspace path>"}}` writes the value there (a string as it is,
+   anything else as JSON) and answers the path and size — then
+   `read_file` or a program reads it; never retype an answer into
+   `write_file`. Coordinate `{"x", "y"}` clicks are the last
    resort, taken from a screenshot you actually read, never guessed.
 
 4. A failed answer teaches its repair: `unknown_command` lists the

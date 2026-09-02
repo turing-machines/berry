@@ -50,7 +50,9 @@ function textPage(text, spec) {
   const end = Math.min(whole.length, offset + Math.min(limit, TEXT_CAP))
   return { chars: whole.length, offset, ...(end < whole.length ? { next: end } : {}), text: whole.slice(offset, end) }
 }
-const EVAL_CAP = 16_384
+// THE INLINE LAW: one answer carries as much as the record holds inline
+// (64 KB); past that the caller slices the expression or writes to a file.
+const EVAL_CAP = 65_536
 // One command outlives the machine's 15s rendezvous barrier: a command
 // sent while no glass hosts the pane is answered by the wire's own
 // closing law (which names the repair), never by a mute timeout.
@@ -257,18 +259,24 @@ async function handleCommand(command, quiet) {
     return
   }
   if (op === 'eval') {
-    if (typeof value !== 'string' || value === '') {
-      reply({ error: 'bad_expression', message: 'eval takes a JavaScript expression string' })
+    // {"eval": "<expression>"} answers the value; {"eval": {"expression":
+    // "<expression>", "to": "<workspace path>"}} writes it to a file
+    // instead — the download gesture for a harvest larger than an answer
+    // (a live model retyped 24 KB of answers into write_file for want of it).
+    const expression = typeof value === 'string' ? value : value !== null && typeof value === 'object' ? value.expression : undefined
+    const to = value !== null && typeof value === 'object' && typeof value.to === 'string' && value.to !== '' ? value.to : undefined
+    if (typeof expression !== 'string' || expression === '') {
+      reply({ error: 'bad_expression', message: 'eval takes a JavaScript expression string, or {"expression": "<expression>", "to": "<workspace path>"} to write the value to a file' })
       return
     }
-    let outcome = await evaluate(value)
+    let outcome = await evaluate(expression)
     // THE PLAYWRIGHT PRIOR: an expression that evaluates to a function is
     // called and awaited — page.evaluate(fn) is how every driver a model
     // knows spells "run this in the page" (a live model wrote an async
     // arrow, twice, and read its uncalled body back as {}). A statement
     // sequence cannot be wrapped and keeps its own completion value.
     if (outcome.exception === undefined && outcome.type === 'function') {
-      const called = await evaluate(`(${value})()`)
+      const called = await evaluate(`(${expression})()`)
       if (called.exception === undefined || !/SyntaxError/.test(called.exception)) outcome = called
     }
     if (outcome.exception !== undefined) {
@@ -289,6 +297,20 @@ async function handleCommand(command, quiet) {
       rendered = JSON.stringify(outcome.value)
     } catch {
       rendered = undefined
+    }
+    if (to !== undefined) {
+      let absolute
+      try {
+        absolute = insideWorkspace(to)
+      } catch (error) {
+        reply({ error: 'path_outside_workspace', message: error?.message ?? String(error) })
+        return
+      }
+      const text = typeof outcome.value === 'string' ? outcome.value : rendered ?? String(outcome.value)
+      await mkdir(dirname(absolute), { recursive: true })
+      await writeFile(absolute, text)
+      reply({ ok: 'eval', to, bytes: Buffer.byteLength(text), chars: text.length })
+      return
     }
     if (rendered !== undefined && rendered.length > EVAL_CAP) {
       reply({ ok: 'eval', truncated: true, chars: rendered.length, value: rendered.slice(0, EVAL_CAP) })

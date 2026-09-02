@@ -11,6 +11,7 @@ import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "./port.ts"
@@ -68,6 +69,12 @@ export type CompilerLimits = Readonly<{
    * means no folding. */
   mediaFold?: number
 }>
+
+/** Empty pieces speak nothing; the rest stand one per line. */
+const joined = (pieces: readonly string[]): string => pieces.filter((held) => held !== "").join("\n")
+/** A quote's rendering opens with its source's word, so the text the model
+ * reads and the address it can name are one line. */
+const quotePrefix = (word: string): string => `[${word}] `
 
 const STORE_PART: Json = {
   oneOf: [
@@ -292,12 +299,13 @@ export class ContextCompiler {
     let argumentSection = ""
     let argumentMessage: SystemMessage | undefined
     if (argument !== undefined && argumentBlock !== undefined) {
-      const argumentText = Array.isArray(argument.value)
-        ? this.#contentText(argument.value as Content, argumentBlock, addresses)
+      const argumentContent = Array.isArray(argument.value) ? argument.value as Content : []
+      const argumentPieces = Array.isArray(argument.value)
+        ? this.#contentPieces(argumentContent, argumentBlock, addresses)
         : typeof argument.value === "string"
-          ? this.#relocateText(argument.value, argumentBlock.parents, addresses)
-          : this.#json.stringify(this.#relocate(argument.value as Json, argumentBlock.parents, addresses))
-      const zipped = this.#zip(argumentText, argument.owner, addresses)
+          ? [this.#relocateText(argument.value, argumentBlock.parents, addresses)]
+          : [this.#json.stringify(this.#relocate(argument.value as Json, argumentBlock.parents, addresses))]
+      const zipped = this.#zip(argumentPieces, argumentContent, argument.owner, addresses)
       argumentSection = `\n\n---\n\nargument ${addresses.addressOf(argument.owner)}\n${zipped}`
       argumentMessage = { address: argument.owner, text: zipped }
     }
@@ -346,13 +354,22 @@ export class ContextCompiler {
         if (block.type !== "tool_result") return block
         spent += block.content.length
         if (at === newest || spent <= budget) return block
-        const stub = `[folded page · ${block.content.length} chars · load ${addresses.addressOf(message.address)} with offset 0 to reread]`
+        const stub = `[folded page · ${block.content.length} chars · load ${this.#reread(message.address, addresses)} to reread]`
         if (stub.length >= block.content.length) return block
         touched = true
         return { ...block, content: stub }
       })
       if (touched) messages[at] = { ...message, blocks }
     }
+  }
+
+  /** A folded page rereads by its own source and offset when the record
+   * quotes one; any other folded result rereads by its own address. */
+  #reread(address: Address, addresses: Resolver): string {
+    const block = this.#memory.get(address)
+    const quote = block?.body.kind === "result" ? block.body.content.find((part) => part.kind === "quote") : undefined
+    if (quote?.kind === "quote") return `${addresses.addressOf(quote.block)} with offset ${quote.offset ?? 0}`
+    return `${addresses.addressOf(address)} with offset 0`
   }
 
   /** The same cache law over pixels: a carried media payload (image or
@@ -510,14 +527,14 @@ export class ContextCompiler {
         // head's primary lineage, and delivery is not an implicit LOAD.
         // Expanding the child head here once pulled entire side branches into
         // the caller window and prompted models to STORE redundant copies.
-        const content = frame !== undefined && returned !== undefined
-          ? `frame ${addresses.addressOf(frame)} returned head ${addresses.addressOf(returned)}`
+        const pieces = frame !== undefined && returned !== undefined
+          ? [`frame ${addresses.addressOf(frame)} returned head ${addresses.addressOf(returned)}`]
           : instruction?.tool === "store"
-            ? this.#storedText(block.body.content, block, addresses)
+            ? this.#storedPieces(block.body.content, block, addresses)
             : page
-              ? this.#pagedText(block.body.content, block, addresses)
-              : this.#expandedText(block.body.content, block, addresses)
-        const spoken = frame !== undefined || page ? content : this.#zip(content, block.address, addresses)
+              ? this.#pagedPieces(block.body.content, block, addresses)
+              : this.#expandedPieces(block.body.content, block, addresses)
+        const spoken = frame !== undefined || page ? joined(pieces) : this.#zip(pieces, block.body.content, block.address, addresses)
         const call = frame ?? block.body.call
         if (call === undefined) throw new ProcessorFault("invalid_registers", "return head has no frame")
         const blocks: MessageBlock[] = [{
@@ -532,13 +549,12 @@ export class ContextCompiler {
         return { address: block.address, role: "tool", blocks }
       }
       default:
-        return { address: block.address, role: "user", blocks: [{ type: "text", text: this.#zip(this.#contentText(block.content, block, addresses), block.address, addresses) }] }
+        return { address: block.address, role: "user", blocks: [{ type: "text", text: this.#zip(this.#contentPieces(block.content, block, addresses), block.content, block.address, addresses) }] }
     }
   }
 
   #contentBlocks(content: Content, owner: Block, addresses: Resolver): MessageBlock[] {
-    const text = this.#contentText(content, owner, addresses)
-    return [{ type: "text", text: this.#zip(text, owner.address, addresses) }, ...this.#payloads(content)]
+    return [{ type: "text", text: this.#zip(this.#contentPieces(content, owner, addresses), content, owner.address, addresses) }, ...this.#payloads(content)]
   }
 
   #payloads(content: Content): MessageBlock[] {
@@ -550,7 +566,7 @@ export class ContextCompiler {
     return out
   }
 
-  #expandedText(content: Content, owner: Block, addresses: Resolver): string {
+  #expandedPieces(content: Content, owner: Block, addresses: Resolver): readonly string[] {
     return content.map((part) => {
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
       const block = this.#memory.get(part.block)
@@ -578,7 +594,7 @@ export class ContextCompiler {
       }
       const value = this.#contentText(block.content, block, addresses)
       return `[${addresses.addressOf(part.block)}]${value === "" ? "" : ` ${value}`}`
-    }).filter((held) => held !== "").join("\n")
+    })
   }
 
   /** STORE returns names, never an implicit content read. A root arrangement's
@@ -586,7 +602,7 @@ export class ContextCompiler {
    * Sequence positions expose only existing typed edges. Hiding them would
    * violate the visible-capability law (§7) and force a content read merely to
    * discover already-visible structure. */
-  #storedText(content: Content, owner: Block, addresses: Resolver): string {
+  #storedPieces(content: Content, owner: Block, addresses: Resolver): readonly string[] {
     return content.map((part) => {
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
       const address = addresses.addressOf(part.block)
@@ -601,29 +617,29 @@ export class ContextCompiler {
         return `stored ${address}${values === "" ? "" : `\n${values}`}`
       }
       return `stored ${address}`
-    }).filter((held) => held !== "").join("\n")
+    })
   }
 
   /** A page is already the requested representation. Its retained typed
    * children stay named capabilities, but expanding them would silently turn
    * a bounded slice back into an unbounded read. */
-  #pagedText(content: Content, owner: Block, addresses: Resolver): string {
-    let source = false
+  #pagedPieces(content: Content, owner: Block, addresses: Resolver): readonly string[] {
     return content.map((part) => {
-      if (part.kind === "json" && CanonicalCodec.isRecord(part.value) && Number.isSafeInteger(part.value["offset"])) source = true
       if (part.kind !== "block") return this.#partText(part, owner, addresses)
-      const label = source ? "source" : "reference"
-      source = false
-      return `${label} ${addresses.addressOf(part.block)}`
-    }).filter((held) => held !== "").join("\n")
+      return `reference ${addresses.addressOf(part.block)}`
+    })
+  }
+
+  #contentPieces(content: Content, owner: Block, addresses: Resolver): readonly string[] {
+    const tree = Tree.of(owner)
+    if (tree !== undefined && content === owner.content) return [this.#treeText(tree.entries, addresses)]
+    const sequence = Sequence.of(owner)
+    if (sequence !== undefined && content === owner.content) return [this.#sequenceText(sequence.values, addresses)]
+    return content.map((part) => this.#partText(part, owner, addresses))
   }
 
   #contentText(content: Content, owner: Block, addresses: Resolver): string {
-    const tree = Tree.of(owner)
-    if (tree !== undefined && content === owner.content) return this.#treeText(tree.entries, addresses)
-    const sequence = Sequence.of(owner)
-    if (sequence !== undefined && content === owner.content) return this.#sequenceText(sequence.values, addresses)
-    return content.map((part) => this.#partText(part, owner, addresses)).filter((held) => held !== "").join("\n")
+    return joined(this.#contentPieces(content, owner, addresses))
   }
 
   #treeBindings(visible: readonly Block[]): readonly Readonly<{ label: string; address: Address }>[] {
@@ -674,6 +690,7 @@ export class ContextCompiler {
   #partText(part: Part, owner: Block, addresses: Resolver): string {
     if (part.kind === "text") return this.#relocateText(part.text, owner.parents, addresses)
     if (part.kind === "json") return this.#json.stringify(this.#relocate(part.value, owner.parents, addresses))
+    if (part.kind === "quote") return `${quotePrefix(addresses.addressOf(part.block))}${this.#relocateText(Quote.of(this.#memory, part), owner.parents, addresses)}`
     return addresses.addressOf(part.block)
   }
 
@@ -729,9 +746,33 @@ export class ContextCompiler {
     })
   }
 
-  #zip(text: string, owner: Address, addresses: Resolver): string {
-    if (text.length <= this.#limits.zipper) return text
-    return `${text.slice(0, this.#limits.zipper)} …[+${text.length - this.#limits.zipper} chars; full Block: load ${addresses.addressOf(owner)} with offset 0]`
+  /** THE ZIPPER cuts a message at the page bound and states the one
+   * continuation that reads on: when the cut lands inside a quote, the
+   * quoted source with the offset the window reached — a load there
+   * continues the very text; anywhere else, the owning Block from its
+   * start. Pieces stand one to one with the content's parts, so the cut
+   * part is found by counting, never by sniffing the rendered text. */
+  #zip(pieces: readonly string[], content: Content, owner: Address, addresses: Resolver): string {
+    const text = joined(pieces)
+    const bound = this.#limits.zipper
+    if (text.length <= bound) return text
+    let continuation = `full Block: load ${addresses.addressOf(owner)} with offset 0`
+    let start = 0
+    for (const [at, piece] of pieces.entries()) {
+      if (piece === "") continue
+      const end = start + piece.length
+      if (bound < end) {
+        const part = pieces.length === content.length ? content[at] : undefined
+        if (part?.kind === "quote") {
+          const word = addresses.addressOf(part.block)
+          const shown = Math.max(0, bound - start - quotePrefix(word).length)
+          continuation = `load ${word} with offset ${(part.offset ?? 0) + shown} to continue`
+        }
+        break
+      }
+      start = end + 1
+    }
+    return `${text.slice(0, bound)} …[+${text.length - bound} chars; ${continuation}]`
   }
 
   #block(hash: Address, register: string): Block {

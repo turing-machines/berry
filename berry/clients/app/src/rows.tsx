@@ -63,8 +63,8 @@ const MarkdownFlow = ({ pieces, onOpen }: { pieces: readonly AddressPiece[]; onO
   return createElement("div", { className: "doc chat", dangerouslySetInnerHTML: { __html: wovenHtml(renderMarkdown(text), links) }, onClick })
 }
 
-/** One row of the feed: a bubble (its media IN the flow, the markdown
- * law), a folded tool card, or a chip. The user bubble wears the
+/** One row of the feed: a bubble (its words whole, its gallery under
+ * them — the placement law), a folded tool card, or a chip. The user bubble wears the
  * accent GROUND with its own ink — a deep blue under the light color scheme, a
  * quiet raised neutral under the dark one (the palette's law, not this
  * file's). */
@@ -179,8 +179,9 @@ export const FeedRow = ({
   // weight fell on the wrong side); the user's words are a quiet
   // compact reply on the trailing margin, the gallery riding ABOVE the
   // words and an attachments-only message standing as its gallery
-  // alone. The assistant's media keeps its PLACE in the flow — the
-  // markdown law: a picture stands where its reference stood.
+  // alone. The assistant's words flow whole and the values they place
+  // gather in one gallery under them (feed.ts, the placement law): a
+  // reference reads as the name it wrote, linked; the tile draws below.
   if (item.side === "user") {
     const media = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "media" }> => held.kind === "media")
     const words = item.segments.filter((held): held is Extract<(typeof item.segments)[number], { kind: "text" }> => held.kind === "text")

@@ -457,6 +457,37 @@ test("an external tool request consumes one model step", async () => {
   assert.equal(model.contexts.length, 2)
 })
 
+test("a folded page's stub names the page's own source and offset, so a reread continues the very text", async () => {
+  const memory = volatileMemory()
+  const source = memory.append(BlockDraft.data([{ kind: "text", text: "y".repeat(3_000) }], "world"))
+  const word = `#${source.digest.slice(0, 12)}`
+  const model = new ScriptedModel([
+    ScriptedModel.call("load", { from: word, offset: 0, limit: 2_500 }),
+    ScriptedModel.call("load", { from: word, offset: 2_500 }),
+    ScriptedModel.say("done"),
+  ])
+  const machine = new Machine({
+    machineId: "test",
+    limits: { ...MACHINE_LIMITS, fold: 3_000 },
+    memory,
+    model,
+    tools: new Tools([]),
+    head: new VolatileHead(),
+  })
+  machine.start(undefined, [{ kind: "text", text: "read it" }, { kind: "block", block: source }])
+  const result = await machine.run(3)
+  assert.equal(result.halted, true)
+  const last = model.contexts[2]
+  assert.ok(last !== undefined)
+  const pages = last.messages
+    .filter((message) => message.role === "tool")
+    .flatMap((message) => message.blocks)
+    .filter((block): block is Extract<MessageBlock, { type: "tool_result" }> => block.type === "tool_result")
+  assert.equal(pages.length, 2)
+  assert.match(pages[0]?.content ?? "", new RegExp(`^\\[folded page · \\d+ chars · load ${word} with offset 0 to reread\\]$`))
+  assert.match(pages[1]?.content ?? "", new RegExp(`\\[${word}\\] `))
+})
+
 test("CompactPolicy folds stale result pages into loadable address stubs", async () => {
   const loud = "x".repeat(3_000)
   const memory = volatileMemory()

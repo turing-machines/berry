@@ -11,12 +11,13 @@ import type { HeadPort, LogPort, ToolPort, ToolRequest } from "./port.ts"
 import type { Model } from "../model/model.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Call, Completion, Content, Part, Provenance } from "../memory/block.ts"
-import { BlockDraft, blocksOf, childHeadOf, contentJson, faultContent, valueContent } from "../memory/block.ts"
+import { BlockDraft, blocksOf, childHeadOf, faultContent, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import { argumentCandidates, assertArgumentKeys, assertArguments } from "./schema.ts"
@@ -478,7 +479,7 @@ export class Processor {
     if (recorded.stop !== "halt" && calls.length > 0) {
       throw new ProcessorFault("parse_failure", "a terminal model completion cannot request an instruction")
     }
-    if (this.#json.stringify(this.#completionJson(recorded)).length > organ.outputWindow) {
+    if (this.#json.stringify(Quote.completionJson(recorded)).length > organ.outputWindow) {
       throw new ProcessorFault("output_overflow", "the model completion exceeds the output window")
     }
 
@@ -766,29 +767,6 @@ export class Processor {
     return projected
   }
 
-  #readable(block: Block): string {
-    switch (block.body.kind) {
-      case "input":
-      case "data":
-      case "result":
-        return this.#json.stringify(contentJson(block.body.content))
-      case "output":
-        return this.#json.stringify(this.#completionJson(block.body.completion))
-      case "bytes": {
-        const payload = Payload.open(this.#memory, block.address)
-        return payload.isText() ? payload.text() : this.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })
-      }
-    }
-  }
-
-  #completionJson(completion: Completion): Json {
-    return {
-      stop: completion.stop,
-      content: contentJson(completion.content),
-      ...(completion.call === undefined ? {} : { call: completion.call as unknown as Json }),
-      ...(completion.calls === undefined ? {} : { calls: completion.calls as unknown as Json }),
-    }
-  }
 
   #recordedCompletion(completion: Completion, resolver: Resolver, registers: Registers, tools: Context["tools"]): Completion {
     const definitions = new Map(tools.map((tool) => [tool.name, tool] as const))
@@ -1064,17 +1042,18 @@ export class Processor {
       }
       if (selection.offset !== undefined || textual === true) {
         const offset = selection.offset ?? 0
-        const text = this.#readable(block)
+        const text = Quote.text(this.#memory, from)
         if (offset > 0 && offset >= text.length) {
           throw new ProcessorFault("parse_failure", `load offset ${offset} is past the end: the text has ${text.length} characters (${lineCount(text)} lines), so the last page starts below ${text.length}`)
         }
         const window = Math.min(selection.limit ?? page, page)
         const end = Math.min(text.length, offset + window)
-        const references = [
-          { kind: "block" as const, block: from },
-          ...block.content.flatMap((part) => part.kind === "block" && !part.block.equals(from) ? [{ kind: "block" as const, block: part.block }] : []),
-        ]
-        return [{ kind: "json", value: { ok: true, at, offset, ...(selection.limit === undefined ? {} : { limit: window }), remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}), line: lineSpan(text, offset, end) } }, { kind: "text", text: text.slice(offset, end) }, ...references]
+        // THE PAGE IS A QUOTE: the slice is the source's own text between
+        // two bounds, so the record holds the edge and the bounds, never a
+        // second copy of the characters; the source's own typed children
+        // stay named beside it
+        const references = blocksOf(block.content).flatMap((address) => address.equals(from) ? [] : [{ kind: "block" as const, block: address }])
+        return [{ kind: "json", value: { ok: true, at, offset, ...(selection.limit === undefined ? {} : { limit: window }), remaining: Math.max(0, text.length - end), ...(end < text.length ? { next: end } : {}), line: lineSpan(text, offset, end) } }, { kind: "quote", block: from, offset, end }, ...references]
       }
       return [{ kind: "json", value: { ok: true, at } }, ...this.#valuesOf(block).map((value) => ({ kind: "block" as const, block: value }))]
     }

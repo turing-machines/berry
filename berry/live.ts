@@ -14,7 +14,7 @@ import { Tools } from "./world/tool.ts"
 import { seedBundle } from "./composition/seed.ts"
 
 const textOf = (content: Content): string =>
-  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block.value : JSON.stringify(part.value)).join(" ")
+  content.map((part) => part.kind === "text" ? part.text : part.kind === "block" ? part.block.value : part.kind === "quote" ? `[${part.block.value}]` : JSON.stringify(part.value)).join(" ")
 
 const run = async (args: readonly string[], values: Readonly<Record<string, string | undefined>>): Promise<void> => {
   const modelName = args[0] ?? ""

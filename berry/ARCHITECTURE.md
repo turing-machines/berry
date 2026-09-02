@@ -423,6 +423,26 @@ scalar block part and is refused rather than guessed. Consequently copying a
 message's address column into a checkpoint cannot accidentally bind the
 transport envelope instead of the value it introduced.
 
+A content part is one of four: `text` and `json` are words the content
+carries itself; `block` is a typed edge to a value the record holds; `quote`
+is a typed edge whose projections render the value's text in place (Nelson's
+transclusion), optionally sliced by `offset` and `end` in characters. The
+record carries addresses; the projections carry content. An observation
+longer than the inline bound (`INLINE_BYTES`, `BERRY_INLINE_LIMIT`) — a
+command's stream, a process frame, a fetched page — rests once as an
+addressed text value and the result that reports it quotes it; a `load` page
+is a quote of its source with the page's bounds, never a second copy of the
+characters. The compiler renders a quote as `[address] text`, so the text the
+model reads and the address it can name are one line, and every quote is a
+carried typed value: the address is visible, `write_file {from}` places it,
+`load` pages it. One reading (`Quote.text`) answers what a value's text is —
+a text payload's characters, any other payload's descriptor, a record's
+canonical notation, an output's words and calls — so a page and a quote of
+one value can never disagree by a character. The compiler's zipper cuts a
+message at the page bound and states the continuation of the part it cut:
+inside a quote, the quoted source at the offset the window reached;
+elsewhere, the owning Block from its start.
+
 There is one `Address` domain, not separate event and value address kinds.
 For the primary-parent lineage `L(head)`, write `x <= y` when `x` is in the
 graph closure of `y`. The lineage projection is
@@ -1441,7 +1461,12 @@ between them, coalesce into one gallery; words or a context boundary end the
 group. A value is drawn at most once in one collapsed context projection. When
 a model output explicitly places that value in its document, the explicit placement
 owns it and suppresses the default evidence tile; before that output commits,
-the result gallery remains visible. Malformed declarations, failed results,
+the result gallery remains visible. The glass never breaks prose around a
+tile: a placement reads in the words as the name the model wrote (its inline
+marks are formatting, not the name), linked to the value, and the values a
+message places draw in one gallery under its words, each once, in the order
+the words last named them, so an enumeration right above the gallery is
+mirrored exactly. Malformed declarations, failed results,
 unbound block edges and non-presentable values never become attachments.
 The reverse name table is presentation of the same finite Resolver relations,
 not a filename server. Glass reconstructs result-local bindings from their

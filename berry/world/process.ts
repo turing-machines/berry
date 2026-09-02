@@ -5,6 +5,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import { INLINE_BYTES } from "../memory/quote.ts"
 import type { Computer, ComputerLaunch, ComputerProcess } from "./computer.ts"
 import { valueBytes } from "./files.ts"
 import { PaneSession } from "./pane.ts"
@@ -335,7 +336,7 @@ export class ComputerSessions {
   constructor(options: ComputerSessionsOptions) {
     this.#computer = options.computer
     this.#memory = options.memory
-    this.#inline = options.inlineBytes ?? 64_000
+    this.#inline = options.inlineBytes ?? INLINE_BYTES
     this.#defaultTimeout = options.defaultTimeoutMs ?? 30_000
     this.#maxTimeout = options.maxTimeoutMs ?? 300_000
     this.#grace = options.stopGraceMs ?? 2_000
@@ -1059,7 +1060,17 @@ export class ComputerSessions {
         { kind: "text", text },
       ]
     }
-    const payload = Payload.fromBytes(this.#memory, delivery.bytes, text === undefined ? "application/octet-stream" : "text/plain", "process")
+    // past the inline bound the frame rests once as an addressed value: a
+    // text frame is quoted so it reads in place under its address, any
+    // other frame is named by its descriptor
+    if (text !== undefined) {
+      const quoted = Payload.fromBytes(this.#memory, new TextEncoder().encode(text), "text/plain", "process")
+      return [
+        { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length } },
+        { kind: "quote", block: quoted.descriptor },
+      ]
+    }
+    const payload = Payload.fromBytes(this.#memory, delivery.bytes, "application/octet-stream", "process")
     return [
       { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length, payload: payload.descriptor.value } },
       { kind: "block", block: payload.descriptor },
