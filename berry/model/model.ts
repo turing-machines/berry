@@ -43,7 +43,10 @@ export type ModelUsage = Readonly<{
   outputTokens: number
   totalTokens: number
   cachedInputTokens?: number
+  cacheWriteTokens?: number
   reasoningTokens?: number
+  /** the tier the pass ran under, as the provider names it (default, flex, priority, batch) */
+  serviceTier?: string
 }>
 
 type ModelResponseBase = Readonly<{

@@ -25,6 +25,23 @@ import { carrierOf, foldStream, wireMessages, wireTools } from "./chat-wire.ts"
  * exception whose terminal trap Processor commits. */
 const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
 
+/** THE SPEND SIGNS: a refusal for money, not for rate — a spend cap, an
+ * exhausted quota or balance, a payment demand. Every provider words it
+ * differently and most send it as the same 429 a rate limit wears; the
+ * difference that matters is that no wait mends it. */
+const SPEND_SIGNS = /spend[_ ]limit|usage[_ ]limit|insufficient[_ ](quota|credits?|balance|funds)|credit[_ ]balance|exceeded your current quota|quota exceeded|billing|payment required|budget/i
+
+/** A provider's refusal for spend: 402 outright, or a 429/403 that names
+ * money and carries no retry-after — the rate-limit answer always names
+ * its wait. Retrying such a refusal only burns the remaining allowance. */
+export const spendLimited = (error: unknown): boolean => {
+  if (!(error instanceof OpenAI.APIError)) return false
+  if (error.status === 402) return true
+  if (error.status !== 429 && error.status !== 403) return false
+  if (error.headers?.get("retry-after") !== null && error.headers?.get("retry-after") !== undefined) return false
+  return SPEND_SIGNS.test(String(error.message ?? "")) || SPEND_SIGNS.test(JSON.stringify((error as { error?: unknown }).error ?? ""))
+}
+
 /** The dialect table: everything one protocol writes differently from
  * another — the default endpoint, this endpoint's own output-cap word, and
  * a router's routing word: the key under which a catalog entry's pinned
@@ -289,6 +306,10 @@ export class ChatModel implements Model {
         if (OVERFLOW_SIGNS.test(written)) {
           this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
           throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
+        }
+        if (spendLimited(error)) {
+          this.#log.fault("wire_spend_limited", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
+          throw new ProcessorFault("spend_limit", "the provider refused the pass for spend, not rate: the account's cap or balance is exhausted and no wait mends it — the operator must raise it", { cause: error })
         }
         if ((timedOut || retryable(error)) && attempt < options.maxAttempts) {
           const waitMs = retryDelay(options.retryDelayMs, attempt)

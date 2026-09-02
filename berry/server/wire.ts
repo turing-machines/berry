@@ -32,7 +32,9 @@ export type WireUsage = Readonly<{
   outputTokens: number
   totalTokens: number
   cachedInputTokens?: number
+  cacheWriteTokens?: number
   reasoningTokens?: number
+  serviceTier?: string
 }>
 
 /** Events carry only their own facts. Register state is a graph derivation
@@ -117,8 +119,34 @@ export type FrameRow = Readonly<{
   state: "current" | "returned"
 }>
 
+/** One line's spend since its contract — the accounting fold's face. */
+export type ResourceSpend = Readonly<{
+  steps: number
+  tokens: Readonly<{ input: number; cachedInput: number; cacheWrite: number; output: number; reasoning: number; total: number }>
+  acts: number
+  bytes: number
+  /** the declaration (or frame entry) the count runs from */
+  contract: string
+}>
+
+/** THE RESOURCE PAGE (§12): the declared table, the standing contract's
+ * spend, the cost the declared price row derives, and each live frame's
+ * own spend — all folded from the record with the page, never a counter. */
+export type ResourcePage = Readonly<{
+  /** the declared walls and ceilings by name; an absent name is no wall */
+  declared: Readonly<Record<string, number>>
+  spent: ResourceSpend
+  /** USD by the declared price row; absent when the row states no price */
+  cost?: Readonly<{ usd: number; basis: "list" }>
+  frames: readonly Readonly<{ frame: string; head: string; spent: ResourceSpend }>[]
+  /** whether the operator may redeclare the table (POST /resources) */
+  declare: boolean
+}>
+
 export type TracePage = Readonly<{
   model: string
+  /** the resource table and spend — absent only when the register file is invalid */
+  resources?: ResourcePage
   /** The catalog the operator may move the machine onto (POST /model);
    * empty when the assembly is fixed. */
   models: readonly string[]

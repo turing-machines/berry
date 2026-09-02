@@ -17,12 +17,13 @@ import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ModelEvents, ModelMessage, StreamEvent } from "../model/model.ts"
 import { frameCallOf, frameOf } from "../processor/fork.ts"
+import { costOf, type Spent } from "../processor/accounting.ts"
 import { Resolver } from "../processor/resolver.ts"
 import type { Logger } from "../infra/log.ts"
 import type { World } from "../world/port.ts"
 import type { PaneMessage, PaneSink } from "../world/pane.ts"
 import type { PeerDoor } from "../world/peer.ts"
-import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireContent, WireJson, WireMemoryEntry, WireOutputItem, WirePart, WireStreamEvent } from "./wire.ts"
+import type { BlobReceipt, BundleReceipt, FrameRow, LineagePage, LineageRow, Notification, PeerReceipt, ResourcePage, ResourceSpend, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireContent, WireJson, WireMemoryEntry, WireOutputItem, WirePart, WireStreamEvent } from "./wire.ts"
 import { BUNDLE_TYPE, EXECUTABLE_WALL, HEARTBEAT_MS, VIEW_EVENT_CAP, executableType, mediaEssence, WIRE_QUOTE_CHARS } from "./wire.ts"
 import { injectPrelude } from "./view.ts"
 
@@ -34,11 +35,17 @@ export type ModelSelectionPort = Readonly<{ names: readonly string[]; select(nam
  * label in the seed — composition's, never the server's. */
 export type NamespacePort = Readonly<{ install(label: string, tree: Address): void }>
 
+/** THE RESOURCE PORT: the operator's declaration act on the resource table
+ * (§12) — composition's; the server only carries the numbers. */
+export type ResourcePort = Readonly<{ declare(update: Readonly<Record<string, unknown>>): void }>
+
 export type ServerOptions = Readonly<{
   /** absent means the assembly is fixed: POST /model refuses */
   models?: ModelSelectionPort
   /** absent means the namespace is fixed: POST /install refuses */
   namespace?: NamespacePort
+  /** absent means the resource table is fixed: POST /resources refuses */
+  resources?: ResourcePort
   world: World
   events?: ModelEvents
   logger?: Logger
@@ -74,6 +81,7 @@ export class BerryServer {
   readonly #world: World
   readonly #models: ModelSelectionPort | undefined
   readonly #namespace: NamespacePort | undefined
+  readonly #resources: ResourcePort | undefined
   readonly #events: ModelEvents | undefined
   readonly #logger: Logger | undefined
   readonly #origins: readonly string[]
@@ -93,6 +101,7 @@ export class BerryServer {
     this.#world = options.world
     this.#models = options.models
     this.#namespace = options.namespace
+    this.#resources = options.resources
     this.#events = options.events
     this.#logger = options.logger
     this.#origins = options.origins ?? []
@@ -231,6 +240,10 @@ export class BerryServer {
     }
     if (route === "POST /install") {
       await this.#install(request, response)
+      return
+    }
+    if (route === "POST /resources") {
+      await this.#declareResources(request, response)
       return
     }
     if (route === "POST /interrupt") {
@@ -718,8 +731,15 @@ export class BerryServer {
     } catch {
       /* an invalid register file still has a trace; its view tables do not */
     }
+    let resources: ResourcePage | undefined
+    try {
+      resources = this.#resourcePage()
+    } catch {
+      /* an invalid register file has no fold; the page still stands */
+    }
     return {
       model: this.#world.modelName,
+      ...(resources === undefined ? {} : { resources }),
       models: this.#models?.names ?? [],
       install: this.#namespace !== undefined,
       machineId: this.#world.identity,
@@ -744,6 +764,57 @@ export class BerryServer {
       descriptors: [...descriptors.values()],
       views: this.#world.views(),
     }
+  }
+
+  /** THE RESOURCE PAGE: the declared table and the fold's numbers — the
+   * contract's whole spend, the cost by the declared price row, and each
+   * live frame's own spend — read from the record with the page. */
+  #resourcePage(): ResourcePage {
+    const spend = (spent: Spent): ResourceSpend => ({ steps: spent.steps, tokens: spent.tokens, acts: spent.acts, bytes: spent.bytes, contract: spent.contract.value })
+    const declared = Object.fromEntries(Object.entries(this.#world.resources).filter((entry): entry is [string, number] => typeof entry[1] === "number"))
+    const total = this.#world.spent()
+    const price = this.#world.price
+    const graph = new Graph(this.#world.memory)
+    const top = this.#world.registers.head
+    const frames = this.#world.projection()
+      .filter((head) => !head.equals(top))
+      .flatMap((head) => {
+        const frame = frameOf(this.#world.memory, graph, head)
+        return frame === undefined ? [] : [{ frame: frame.value, head: head.value, spent: spend(this.#world.spentAt(head)) }]
+      })
+    return {
+      declared,
+      spent: spend(total),
+      ...(price === undefined ? {} : { cost: { usd: costOf(total.tokens, price), basis: "list" as const } }),
+      frames,
+      declare: this.#resources !== undefined,
+    }
+  }
+
+  /** THE RESOURCE DOOR (POST /resources { tokens?, steps?, … }): the
+   * operator moves the machine's walls and ceilings; the act lands as one
+   * fresh declaration on the standing line — at once on an idle machine,
+   * at the next cycle boundary of a running pass — and the page answers
+   * with the new contract. A null unsets a wall; steps cannot be unset. */
+  async #declareResources(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const resources = this.#resources
+    if (resources === undefined) {
+      this.#fault(response, 409, "resources_fixed", "this server's resource table is fixed by its assembly")
+      return
+    }
+    const body = await this.#readJson(request)
+    if (!CanonicalCodec.isRecord(body) || Object.keys(body).length === 0) {
+      this.#fault(response, 400, "resources_invalid", "{ <resource>: <non-negative integer | null>, … } — steps, tokens, acts, deadlineS, slots, frames, depth, sessions")
+      return
+    }
+    try {
+      resources.declare(body)
+    } catch (error) {
+      this.#fault(response, 400, "resources_refused", error instanceof Error ? error.message : String(error))
+      return
+    }
+    this.#logger?.info("resources_declared", { update: body, head: this.#world.registers.head.value })
+    this.#answer(response, 200, this.#trace(), { "cache-control": "no-store" })
   }
 
   #sight(): SightPage {

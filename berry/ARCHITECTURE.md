@@ -901,8 +901,11 @@ and the neutral result
 tool calls whose arguments are parsed `Json`; a provider call id remains
 transport correlation and never becomes graph identity. Status is
 `completed | incomplete | refused`, independent of Berry's Processor-authored
-`trap` and `watchdog`. Token field names are normalized to input, output,
-total, cached-input, and reasoning counts. A streaming adapter folds chunks
+`trap` and `watchdog`. Token field names are normalized to THE USAGE VECTOR:
+input, output, total, cached-input, cache-write and reasoning counts, with the
+service tier the pass ran under. The vector is recorded verbatim as the
+cycle's own fact; nothing derived from it — a price, a sum — is ever stored
+beside it. A streaming adapter folds chunks
 directly into this result; it never reconstructs a fake non-stream response
 and parses it again. Stream events are withdrawable observations; the
 committed output remains the truth.
@@ -924,7 +927,11 @@ same selected row, never ambient runtime policy. Composition reserves `max_outpu
 to `Machine`. Its bounded page is the lesser of those two capacities, so it
 also contains no independent model-size guess. Processor has no model-size
 fallback. Selecting another catalog row therefore changes the wire and all
-three finite windows as one configuration.
+three finite windows as one configuration. A row may state THE PRICE
+FACTS — USD per million tokens for input, output, cached input and cache
+writes. The accounting fold prices a cycle's recorded usage by the row the
+declaration names and no other; a row without a price yields a cost of
+unknown basis, never zero.
 
 The admitted `openai` and `openrouter` protocols share the OpenAI-compatible
 function envelope; its `parameters` is JSON Schema Draft 7 on the router wire.
@@ -949,7 +956,10 @@ deadline. Every torn stream is withdrawn whole; chunks from different attempts
 are never joined, and the first whole completion is accepted exactly once.
 Cancellation, context overflow, permanent refusal, and exhausted attempts
 leave the carrier immediately and the cycle's ordinary terminal-trap law
-applies.
+applies. A refusal for spend is not weather: a 402, or a 429 that names
+money and carries no retry-after, is the account's cap or balance exhausted,
+and no wait mends it — the carrier traps the cycle at once with the
+`spend_limit` fault instead of burning the remaining allowance on retries.
 
 ## 10. Tool
 
@@ -976,7 +986,12 @@ its result content, and returns all answers to `Processor` for ordered commit.
 `Computer` is the external port `spawn -> Process`; `HostComputer` is its
 current host-process adapter. `Process` exposes stdin, one ordered
 stdout/stderr/exit stream, and stop. `ComputerSessions` is the sole owner of
-live processes and the sole consumer of every stream. A process name is a pure
+live processes and the sole consumer of every stream. It also holds THE
+SESSION CEILING, a capacity of the declared resource table (§12): a spawn
+past it is refused with the `capacity` fault — the act did not happen, the
+receipt names the live sessions and the mending act, `stop` — and no live
+session dies for it; a revived session is already counted in the record and
+is never refused. A process name is a pure
 function of the already recorded tool-call address and its slot; it is not a
 second address domain. Exactly one observed exit is terminal. Stream completion
 without exit is `lost`, never fabricated success. A closed stdin refuses only
@@ -1309,6 +1324,20 @@ record keeps every declaration; an unfinished call below a redeclaration
 stays unanswered in the record, the same fate a rebirth dealt it. A restored
 start still refuses a new startup argument.
 
+The capabilities declaration also carries THE RESOURCE TABLE (§12) — the
+walls and ceilings the assembly runs under — and the price row of its model,
+so the numbers a cycle ran under are facts of the record. The operator may
+move the table at any moment — the resource declaration act,
+`POST /resources { <resource>: <integer | null>, … }` — and it lands where a
+selection lands, as the same fresh declaration with the standing head as its
+predecessor; a silent change of a limit is therefore impossible by
+construction. THE CONTRACT LAW: a declaration whose resources differ from
+the declaration before it on the line opens a new contract, and the
+accounting counts from it; a declaration that changes only the model or the
+seed keeps the count. A budget is thus a contract for the work ahead of its
+declaration — the operator's "continue" at the wall is a new contract, never
+an edit of the old one.
+
 The operator may move a running machine onto another catalog entry — the
 model-selection act, `POST /model`, accepted at any moment. Composition
 assembles the entry once as one assembly (the wire, the compiler's windows,
@@ -1390,6 +1419,54 @@ step is one committed model completion; the notice append itself spends no
 model step. No notice is emitted after a
 terminal completion merely to report unused budget. The finite watchdog remains
 the terminal enforcement when the model-cycle budget is exhausted.
+
+THE RESOURCE LAW generalizes that pair to the whole table. A resource is one
+of two classes. A FLOW — model cycles, tokens, outside acts, wall-clock — is
+a monotone count with a wall: its marks on the way in are monitor words
+(the half bearing, the loop call at two thirds, the convergence call one
+margin before the wall; a token contract's margin is at least one output
+window, the most one cycle can spend), and its wall is THE WATCHDOG FACT,
+`{ error: "watchdog", exhausted, spent, budget }`, the one vocabulary for
+every flow — `steps`, `tokens`, `acts`, `deadline`, `progress`. The wall is
+read BEFORE a cycle: an exhausted flow refuses the next model pass, so the
+refusal is free and the overshoot is at most the cycle that crossed it,
+recorded in that cycle's usage. A CAPACITY — open slots, live frames, fork
+depth, live sessions — is an occupancy with a ceiling: the request past it
+is refused with the `capacity` fault, the receipt names the ceiling and the
+mending act, every sibling within the ceiling is served, and nothing is
+killed. A capacity is freed only by its own act — a landing, a return, a
+`stop`.
+
+THE ACCOUNTING FOLD is Processor's projection like the registers: the spend
+of a head is a pure function of the record below it — a model output adds
+its usage and one cycle, an outside result adds one act, a return adds the
+returned child's whole spend, every block adds its bytes — counted from the
+contract declaration (§11) or, for a child line, from its frame entry. A
+live child's spend counts toward the contract before it returns; a returned
+child's stands inside the caller's fold at the return, so a subtree's cost
+is the fold over its closure and never a second report. The live counter is
+a memoized cache of that fold, disposable and rebuilt from the record;
+there is no budget register, no accounting block, and no number the model
+could inflate. The declared numbers are facts of the declaration; an absent
+number is no wall at all. A child inherits the contract — its walls are the
+caller's — and a frame's terminal at a wall returns to its caller as any
+terminal child does.
+
+The world's own walls stand at the same boundary through one guard door:
+the deadline once it has passed (the pass in flight is torn and a pass
+begins at once so the loop lands the fact), and THE PROGRESS GUARD —
+identical consecutive model outputs, the same status, words and calls, are
+the record's own sign of a loop; three in a row speak a monitor word on
+every repeated cycle, six are the wall. A line parked on open slots is
+waiting, not looping, and only committed model outputs count. A
+redeclaration lifts a standing outside wall. The watchdog transition stays
+the loop's own: no outside door appends it.
+
+The model sees its own units — tokens, cycles, seconds — in the monitor
+words and never money; the operator sees the fold's numbers and their cost
+in the glass. Money is a projection of the price row over the recorded
+usage, computed by whoever reads the record, so the bill is provable: the
+same fold over the same bundle yields the same number wherever it runs.
 
 Process output uses the same ingress and the same input-block body as operator
 input. The cycle is the interrupt atom (a clock line is serviced at the
@@ -1491,6 +1568,12 @@ carries no state and marks only a change in the live run lease. Both re-read
 the same `/trace` projection; neither is a competing state channel. Thus
 `busy` cannot race behind the input commit or disappear after the last memory
 notification.
+
+`/trace` carries THE RESOURCE PAGE: the declared table, the standing
+contract's spend, the cost by the declared price row with its basis, each
+live frame's own spend, and whether the resource door stands. Glass draws it
+as one gauge — spent against budget, cost, cycles — and offers the raise;
+every number on it is the fold's, never a client counter.
 
 `GET /memory?address` reads exactly one immutable value: a decoded Block or
 the address and size of a Blob. `GET /bundle?root` and `POST /bundle`

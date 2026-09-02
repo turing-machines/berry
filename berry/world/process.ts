@@ -109,7 +109,15 @@ export type ComputerSessionsOptions = Readonly<{
   /** Wall for the one GET the machine makes against a freshly published
    * route: the upstream's answer is the liveness evidence in the record. */
   routeProbeMs?: number
+  /** THE SESSION CEILING (§12, a capacity): how many sessions may live at
+   * once, read at each spawn from the standing declaration; absent means
+   * no ceiling. Past it a spawn is refused and nothing is killed. */
+  capacity?: () => number | undefined
 }>
+
+/** A capacity ceiling refused the act: the request did not happen, the
+ * frame lives, and the message names the ceiling and the mending act. */
+export class CapacityFault extends Error {}
 
 /** What the upstream said to the machine's one GET, or why it said nothing. */
 type RouteEvidence = Readonly<{ status: number; mediaType?: string; ms: number }> | Readonly<{ error: string; ms: number }>
@@ -323,6 +331,7 @@ export class ComputerSessions {
   readonly #heldBound: number
   readonly #door: string | undefined
   readonly #probeMs: number
+  readonly #capacity: (() => number | undefined) | undefined
   readonly #lifetime = new AbortController()
   readonly #sessions = new Map<string, SessionState>()
   readonly #known = new Set<string>()
@@ -345,6 +354,7 @@ export class ComputerSessions {
     this.#heldBound = options.heldBytes ?? 64_000
     this.#door = options.door
     this.#probeMs = options.routeProbeMs ?? 3_000
+    this.#capacity = options.capacity
     const optionsToCheck = {
       inlineBytes: this.#inline,
       defaultTimeoutMs: this.#defaultTimeout,
@@ -384,6 +394,13 @@ export class ComputerSessions {
     if (this.#sessions.has(process)) throw new Error(`process ${process} is already live`)
     if (this.#closing) throw new Error("computer sessions are closing")
     if (this.#deliver === undefined) throw new Error("ComputerSessions is not connected")
+    // THE CAPACITY LAW: a revived session is already counted in the record;
+    // a fresh spawn past the ceiling is refused, named, and nothing dies
+    const ceiling = restored ? undefined : this.#capacity?.()
+    if (ceiling !== undefined && this.#sessions.size >= ceiling) {
+      const live = [...this.#sessions.keys()].join(", ") || "none"
+      throw new CapacityFault(`capacity: ${this.#sessions.size} live sessions of ${ceiling} (${live}); stop one before spawning another`)
+    }
     // THE ONE ENTRANCE of a pane: provisioned before exec, the drive
     // capability minted into the program's environment alone — never a
     // block, never stdout — so the record cannot carry it. Revival

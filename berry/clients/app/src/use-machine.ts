@@ -33,6 +33,12 @@ export type MachineHandle = Readonly<{
   /** Bind one Tree under a label in the namespace: the record states the
    * reseed, the page re-reads it — no local echo. */
   install: (label: string, tree: string) => Promise<void>
+  /** THE RESOURCE PAGE — the declared table and the fold's spend, the
+   * page's own fact; absent while the register file is invalid. */
+  resources: TracePage["resources"] | undefined
+  /** Raise the contract: a fresh declaration with the given numbers — the
+   * record states it, the page re-reads it — no local echo. */
+  declareResources: (update: Readonly<Record<string, number | null>>) => Promise<void>
   /** THE ACTIVITY (activity.ts): what the machine is doing now — one
    * derivation from the page (Memory's truth) and the transient (the
    * cycle in flight); provisional where the transient is, exact where the
@@ -138,6 +144,16 @@ export const useMachine = (serverUrl: string): MachineHandle => {
     install: async (label, tree) => {
       try {
         const receipt = await api.install(label, tree)
+        projection.current += 1
+        setPage(receipt)
+      } catch (error) {
+        diagnose(error)
+      }
+    },
+    resources: page?.resources,
+    declareResources: async (update) => {
+      try {
+        const receipt = await api.declareResources(update)
         projection.current += 1
         setPage(receipt)
       } catch (error) {

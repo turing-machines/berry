@@ -21,8 +21,9 @@ import { Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import { argumentCandidates, assertArgumentKeys, assertArguments } from "./schema.ts"
+import { Accounting, totalSpent, type Resources, type Spent, type Wall } from "./accounting.ts"
 
-type Organ = Readonly<{ model: Model; compiler: ContextCompiler; outputWindow: number }>
+type Organ = Readonly<{ model: Model; compiler: ContextCompiler; outputWindow: number; resources: Resources }>
 
 export type ProcessorOptions = Readonly<{
   memory: Memory
@@ -31,6 +32,8 @@ export type ProcessorOptions = Readonly<{
   head: HeadPort
   log?: LogPort
   limits: CompilerLimits & Readonly<{ outputWindow: number }>
+  /** the declared resource table (§12); absent means no wall but the run budget */
+  resources?: Resources
 }>
 
 type StepOptions = Readonly<{
@@ -91,7 +94,9 @@ export class Processor {
   #organ: Organ
   readonly #dispatcher: Dispatcher
   readonly #loop: Loop
+  readonly #accounting: Accounting
   #absorb: (() => void) | undefined
+  #guard: (() => Wall | undefined) | undefined
   readonly #json = new CanonicalCodec()
   readonly #listeners = new Set<(head: Address) => void>()
   #lifetime = new AbortController()
@@ -100,7 +105,8 @@ export class Processor {
     this.#memory = options.memory
     this.#graph = new Graph(options.memory)
     this.#head = options.head
-    this.#organ = this.#organOf(options.model, options.limits)
+    this.#organ = this.#organOf(options.model, options.limits, options.resources ?? {})
+    this.#accounting = new Accounting(options.memory, this.#graph, (tool) => this.#builtin(tool))
     this.#dispatcher = new Dispatcher({
       semantics: {
         appendResult: (output, at, lead, content) => this.#appendResult(output, at, lead, content),
@@ -122,8 +128,10 @@ export class Processor {
       transition: {
         absorb: () => this.#absorb?.(),
         callerAt: (frame) => this.#callerAt(frame),
+        capacity: () => this.#organ.resources,
         commit: (head) => this.#commit(head),
-        exhaustAt: (head, maxSteps) => this.#exhaustAt(head, maxSteps),
+        exhaustAt: (head, wall) => this.#exhaustAt(head, wall),
+        wallAt: () => this.#wall(),
         fork: (request) => this.#fork(request),
         haltedAt: (head) => this.#halted(this.#derive(head)),
         framesAt: (tip) => this.#openFrames(tip),
@@ -142,16 +150,62 @@ export class Processor {
     return this.#head.read() !== undefined
   }
 
-  #organOf(model: Model, limits: ProcessorOptions["limits"]): Organ {
+  #organOf(model: Model, limits: ProcessorOptions["limits"], resources: Resources): Organ {
     if (!Number.isSafeInteger(limits.outputWindow) || limits.outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
-    return { model, compiler: new ContextCompiler(this.#memory, this.#graph, limits), outputWindow: limits.outputWindow }
+    for (const [name, value] of Object.entries(resources)) {
+      if (value !== undefined && (!Number.isSafeInteger(value) || (value as number) < 0)) throw new Error(`resources.${name} must be a non-negative integer`)
+    }
+    return { model, compiler: new ContextCompiler(this.#memory, this.#graph, limits), outputWindow: limits.outputWindow, resources }
   }
 
-  /** THE ORGAN SWAP: the model and its windows move as one, at any moment.
-   * A cycle in flight keeps the organ it started under; the next cycle on
-   * any line takes this one. The executor is never rebuilt. */
-  assemble(model: Model, limits: ProcessorOptions["limits"]): void {
-    this.#organ = this.#organOf(model, limits)
+  /** THE ORGAN SWAP: the model, its windows and its resource table move as
+   * one, at any moment. A cycle in flight keeps the organ it started under;
+   * the next cycle on any line takes this one. The executor is never rebuilt. */
+  assemble(model: Model, limits: ProcessorOptions["limits"], resources: Resources = this.#organ.resources): void {
+    this.#organ = this.#organOf(model, limits, resources)
+  }
+
+  /** The declared resource table the standing organ runs under. */
+  get resources(): Resources {
+    return this.#organ.resources
+  }
+
+  /** THE SPEND: the standing contract's whole consumption — the top line
+   * folded from its contract, plus every live child folded from its frame
+   * entry. A returned child already stands inside the top line's fold. */
+  spent(): Spent {
+    const top = this.#accounting.spent(this.#selectedHead())
+    const children = this.#loop.frameHeads().map((head) => this.#accounting.spent(head))
+    return children.length === 0 ? top : totalSpent([top, ...children], top.contract)
+  }
+
+  /** The spend of one line from its own start — a frame's own cost. */
+  spentAt(head: Address): Spent {
+    return this.#accounting.spent(head)
+  }
+
+  /** THE WALL, read before a cycle: the first exhausted flow of the
+   * contract, or the world's own guard, or nothing. Steps are the run's
+   * own wall and are counted by the loop; a flow without a declared number
+   * has no wall. */
+  #wall(): Wall | undefined {
+    const { tokens, acts } = this.#organ.resources
+    if (tokens !== undefined || acts !== undefined) {
+      const spent = this.spent()
+      if (tokens !== undefined && spent.tokens.total >= tokens) return { exhausted: "tokens", spent: spent.tokens.total, budget: tokens }
+      if (acts !== undefined && spent.acts >= acts) return { exhausted: "acts", spent: spent.acts, budget: acts }
+    }
+    return this.#guard?.()
+  }
+
+  /** THE GUARD DOOR: one outside wall predicate — the world's walls, the
+   * deadline and the progress guard — asked before every cycle beside the
+   * contract's flows. The watchdog transition stays the loop's own: an
+   * outside wall becomes a fact at the next cycle boundary, never through
+   * a public exhaust. */
+  guard(door: () => Wall | undefined): void {
+    if (this.#guard !== undefined) throw new Error("the guard door is already connected")
+    this.#guard = door
   }
 
   /** Select the first primary computation space. A standing selection is
@@ -479,12 +533,14 @@ export class Processor {
     }
   }
 
-  #exhaustAt(headAddress: Address, maxSteps: number): Address {
-    if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) throw new Error("maxSteps must be a non-negative integer")
+  /** THE WATCHDOG FACT: `{ error: "watchdog", exhausted, spent, budget }`
+   * — which flow hit its wall and the two numbers that show it. */
+  #exhaustAt(headAddress: Address, wall: Wall): Address {
+    if (!Number.isSafeInteger(wall.budget) || wall.budget < 0) throw new Error("wall budget must be a non-negative integer")
     const registers = this.#derive(headAddress)
     if (this.#halted(registers)) return registers.head
     const draft = BlockDraft.output(
-      { status: "watchdog", items: [{ kind: "json", value: { error: "watchdog", maxSteps } }] },
+      { status: "watchdog", items: [{ kind: "json", value: { error: "watchdog", exhausted: wall.exhausted, spent: wall.spent, budget: wall.budget } }] },
       registers.head,
       "processor",
     )

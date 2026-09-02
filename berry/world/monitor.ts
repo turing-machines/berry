@@ -1,4 +1,6 @@
-import type { Content } from "../memory/block.ts"
+import type { Content, Output } from "../memory/block.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
+import { Quote } from "../memory/quote.ts"
 
 type BudgetCall = "bearing" | "loop" | "convergence"
 
@@ -8,6 +10,9 @@ export type DeadlineMonitorOptions = Readonly<{
   /** The staged door of the world: wakes an idle machine, lands behind the
    * pass in flight. */
   deliver: (content: Content) => void
+  /** THE WALL: the budget itself, once — the deadline exhausted. Absent,
+   * the monitor speaks its marks and the wall belongs to the outside. */
+  wall?: () => void
 }>
 
 /** The mortality organ (Atlas interrupt canon: the clock line is serviced at
@@ -19,6 +24,7 @@ export type DeadlineMonitorOptions = Readonly<{
 export class DeadlineMonitor {
   readonly #budgetMs: number
   readonly #deliver: (content: Content) => void
+  readonly #wall: (() => void) | undefined
   readonly #timers: NodeJS.Timeout[] = []
   #armed = false
 
@@ -26,6 +32,7 @@ export class DeadlineMonitor {
     if (!Number.isFinite(options.budgetMs) || options.budgetMs <= 0) throw new Error("budgetMs must be a positive number")
     this.#budgetMs = options.budgetMs
     this.#deliver = options.deliver
+    this.#wall = options.wall
   }
 
   /** The convergence margin: enough to write deliverables, never the whole task. */
@@ -60,6 +67,12 @@ export class DeadlineMonitor {
         `About ${remainingS}s of wall-clock remain. Converge now: write the best available deliverables to their required paths before continuing any exploration. Continue in the current frame with targeted edits — do not open new calls.`,
     }
     for (const mark of DeadlineMonitor.schedule(this.#budgetMs)) this.#mark(mark.at, phrases[mark.call])
+    const wall = this.#wall
+    if (wall !== undefined) {
+      const timer = setTimeout(wall, this.#budgetMs)
+      timer.unref?.()
+      this.#timers.push(timer)
+    }
   }
 
   disarm(): void {
@@ -128,5 +141,89 @@ export class StepMonitor {
 
   static #assertBudget(budgetSteps: number): void {
     if (!Number.isSafeInteger(budgetSteps) || budgetSteps <= 0) throw new Error("budgetSteps must be a positive integer")
+  }
+}
+
+/** THE TOKEN MONITOR — the continuous counterpart of StepMonitor over the
+ * standing contract's token spend. The sum is sampled at each cycle commit
+ * (the record's own fold), and a mark is crossed on the first commit whose
+ * sum reaches it. The margin before the wall is at least one output window
+ * — the most one cycle can spend — so the convergence call arrives a whole
+ * cycle before the wall, never after it. */
+export class TokenMonitor {
+  static margin(budget: number, outputWindow: number): number {
+    TokenMonitor.#assert(budget, outputWindow)
+    return Math.min(Math.max(Math.ceil(budget * 0.15), outputWindow), Math.floor(budget / 2))
+  }
+
+  /** The same three phases as every budget: when they collide on a small
+   * contract, the stronger later phase owns the mark. */
+  static schedule(budget: number, outputWindow: number): readonly Readonly<{ at: number; call: BudgetCall }>[] {
+    const convergence = budget - TokenMonitor.margin(budget, outputWindow)
+    const candidates: readonly Readonly<{ at: number; call: BudgetCall }>[] = [
+      { at: Math.ceil(budget / 2), call: "bearing" },
+      ...(Math.ceil((budget * 2) / 3) < convergence ? [{ at: Math.ceil((budget * 2) / 3), call: "loop" as const }] : []),
+      { at: convergence, call: "convergence" },
+    ]
+    const byMark = new Map<number, BudgetCall>()
+    for (const mark of candidates) if (mark.at > 0 && mark.at < budget) byMark.set(mark.at, mark.call)
+    return [...byMark].sort(([left], [right]) => left - right).map(([at, call]) => ({ at, call }))
+  }
+
+  /** The words owed when the sum moved from `before` to `after`: every mark
+   * in (before, after], in order — a large cycle may cross two at once. */
+  static crossed(budget: number, outputWindow: number, before: number, after: number): readonly Content[] {
+    if (!Number.isSafeInteger(before) || before < 0 || !Number.isSafeInteger(after) || after < before) throw new Error("token spend must be a non-decreasing non-negative integer")
+    const remaining = Math.max(0, budget - after)
+    const phrases: Record<BudgetCall, string> = {
+      bearing: `Half of the token contract is spent: ${remaining} tokens remain of ${budget}. Keep the remaining plan sized to that.`,
+      loop: `Two thirds of the token contract are spent: ${remaining} tokens remain, and they belong to the measure-refine loop. If no complete candidate stands at its required destination, materialize the smallest one now. Then run the acceptance observation, make the smallest causal change, and observe again.`,
+      convergence: `${remaining} tokens remain before the contract's wall, and one cycle may spend up to ${outputWindow}. Converge now: write the best available deliverables to their required paths before continuing exploration, and state what remains undone. Continue in the current frame with targeted edits; do not open new calls. The operator may raise the contract; until then the wall stands.`,
+    }
+    return TokenMonitor.schedule(budget, outputWindow)
+      .filter((mark) => before < mark.at && mark.at <= after)
+      .map((mark): Content => [
+        { kind: "text", text: phrases[mark.call] },
+        { kind: "json", value: { monitor: "tokens", phase: mark.call, spent_tokens: after, remaining_tokens: remaining, budget_tokens: budget } },
+      ])
+  }
+
+  static #assert(budget: number, outputWindow: number): void {
+    if (!Number.isSafeInteger(budget) || budget <= 0) throw new Error("token budget must be a positive integer")
+    if (!Number.isSafeInteger(outputWindow) || outputWindow <= 0) throw new Error("outputWindow must be a positive integer")
+  }
+}
+
+/** THE PROGRESS GUARD: identical consecutive model outputs — the same
+ * status, words and calls — are the record's own sign of a loop (an
+ * output's address differs only by its lead, so the guard compares the
+ * body the model wrote). Three in a row speak a word; six are the wall.
+ * Only committed model outputs count: the results and words between them
+ * neither break nor extend the run, and a line parked on open slots is
+ * waiting, not looping. */
+export class ProgressMonitor {
+  static readonly WORD = 3
+  static readonly WALL = 6
+
+  /** The trailing run of identical outputs, given newest first. */
+  static repeats(outputs: readonly Output[]): number {
+    const codec = new CanonicalCodec()
+    const written = outputs.map((output) => codec.stringify(Quote.outputJson(output)))
+    let run = 0
+    for (const held of written) {
+      if (held !== written[0]) break
+      run += 1
+    }
+    return run
+  }
+
+  /** The word owed at this run length: from the first threshold to the
+   * wall, so the model hears it on every repeated cycle. */
+  static at(repeats: number): Content | undefined {
+    if (repeats < ProgressMonitor.WORD || repeats >= ProgressMonitor.WALL) return undefined
+    return [
+      { kind: "text", text: `No progress: the last ${repeats} model outputs are identical, word for word. The record already holds their results; repeating the same act yields the same fact. Change the act — read the standing result, take a different step, or wait on the process with an explicit wall — or state what blocks you. At ${ProgressMonitor.WALL} identical outputs the run ends.` },
+      { kind: "json", value: { monitor: "progress", repeats, wall: ProgressMonitor.WALL } },
+    ]
   }
 }

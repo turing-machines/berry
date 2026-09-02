@@ -1395,7 +1395,7 @@ test("a frame's patience wall is cumulative across concurrent tool landings inst
   const part = returned?.content.find((held) => held.kind === "block")
   const value = part?.kind === "block" ? memory.get(part.block) : undefined
   assert.equal(value?.body.kind === "output" ? value.body.status : undefined, "watchdog")
-  assert.deepEqual(value?.content, [{ kind: "json", value: { error: "watchdog", maxSteps: 3 } }])
+  assert.deepEqual(value?.content, [{ kind: "json", value: { error: "watchdog", exhausted: "steps", spent: 3, budget: 3 } }])
   machine.stop()
 })
 

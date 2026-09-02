@@ -120,6 +120,12 @@ export class Api {
     return this.#call("/install", { label, tree }) as Promise<TracePage>
   }
 
+  /** THE RESOURCE DECLARATION: the operator moves the machine's walls and
+   * ceilings; the authoritative post-declaration page returns. */
+  declareResources(update: Readonly<Record<string, number | null>>): Promise<TracePage> {
+    return this.#call("/resources", update) as Promise<TracePage>
+  }
+
   /** The console interrupt returns the authoritative post-transition page.
    * Repeating it is a no-op with the same observable state. */
   interrupt(): Promise<TracePage> {

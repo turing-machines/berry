@@ -1,4 +1,5 @@
 import type { Content } from "../memory/block.ts"
+import { faultContent } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -11,7 +12,7 @@ import type { ToolRequest } from "../processor/port.ts"
 import type { Tool } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
 import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionPane, SessionResult, SessionRoute, SessionWait } from "./process.ts"
-import { jsonPointerSegments, utf8Text } from "./process.ts"
+import { jsonPointerSegments, utf8Text, CapacityFault } from "./process.ts"
 
 /** The one spelling of a tool's finite wall: absent, or a positive integer. */
 const positiveTimeout = (tool: string, timeout: Json | undefined): number | undefined => {
@@ -469,7 +470,13 @@ export class SpawnTool implements Tool {
     const { waitFor, timeoutMs } = awaitedEvent("spawn", fields)
     const launch = this.#projection.spawn(fields, invocation)
     const process = this.#sessions.name(invocation.output, invocation.at)
-    const state = await this.#sessions.open(process, launch)
+    let state: "running" | "exited"
+    try {
+      state = await this.#sessions.open(process, launch)
+    } catch (error) {
+      if (error instanceof CapacityFault) return faultContent("capacity", error.message)
+      throw error
+    }
     const key = invocationKey(invocation)
     const abort = signal === undefined ? undefined : () => void this.#sessions.abandon(process)
     if (abort !== undefined) signal?.addEventListener("abort", abort, { once: true })

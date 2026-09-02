@@ -1,15 +1,15 @@
 import { Address } from "../memory/address.ts"
 import { Blob } from "../memory/blob.ts"
-import { Block, isTrace, type Content, type Provenance } from "../memory/block.ts"
+import { Block, isTrace, type Content, type Output, type Provenance } from "../memory/block.ts"
 import { Bundle } from "../memory/bundle.ts"
 import { Graph } from "../memory/graph.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Machine, ModelAssembly } from "../machine.ts"
-import type { LogPort } from "../processor/port.ts"
+import type { LogPort, Price, Resources, Spent, Wall } from "../processor/port.ts"
 import type { LiveRoute, LiveView, SessionNotice } from "./process.ts"
 import type { PaneSession } from "./pane.ts"
 import { FileGraph } from "./files.ts"
-import { StepMonitor } from "./monitor.ts"
+import { ProgressMonitor, StepMonitor, TokenMonitor } from "./monitor.ts"
 
 /** The face of the process-session subsystem that the door depends on. */
 export type SessionsPort = Readonly<{
@@ -63,6 +63,12 @@ export class World {
   #direct = 0
   readonly #sessions: SessionsPort | undefined
   readonly #files: FileGraph
+  /** the contract's token sum at the last observation — marks already
+   * spoken stand in the record and are not spoken twice */
+  #tokensSeen: number | undefined
+  /** THE OUTSIDE WALL standing: the deadline exhausted — asked by the loop
+   * before every cycle until a redeclaration lifts it */
+  #outsideWall: Wall | undefined
 
   constructor(machine: Machine, options: WorldOptions) {
     this.#machine = machine
@@ -78,6 +84,17 @@ export class World {
     // THE WAKE DOOR: a continuation-worthy result on an idle machine begins
     // the next pass — the last ordinary-tool landing, or every frame return.
     machine.wake(() => this.#woken())
+    // THE WORLD'S WALLS stand at the cycle boundary: the deadline once it
+    // has passed, the progress guard always — the loop asks before every
+    // cycle, the policy stays here, the watchdog transition stays the loop's
+    machine.guard(() => this.#outsideWall ?? this.#progressWall())
+    // the marks already spoken stand in the record: the door starts
+    // counting from the standing spend, not from zero
+    try {
+      this.#tokensSeen = machine.spent().tokens.total
+    } catch {
+      /* an invalid register file has no fold; the first commit sets it */
+    }
     // REVIVAL KICK: the record's open work — a request cut before its
     // slots answered — resumes at power-on without waiting for a word.
     if (machine.openWork()) this.#kick()
@@ -124,6 +141,40 @@ export class World {
     return this.#machine.halted
   }
 
+  /** The declared resource table (§12) the machine runs under. */
+  get resources(): Resources {
+    return this.#machine.resources
+  }
+
+  get outputWindow(): number {
+    return this.#machine.outputWindow
+  }
+
+  get price(): Price | undefined {
+    return this.#machine.price
+  }
+
+  /** THE SPEND of the standing contract, top line and live children. */
+  spent(): Spent {
+    return this.#machine.spent()
+  }
+
+  /** One line's spend from its own start — a frame's cost. */
+  spentAt(head: Address): Spent {
+    return this.#machine.spentAt(head)
+  }
+
+  /** THE OUTSIDE WALL — the deadline exhausted: the pass in flight is
+   * torn, the wall stands at the door, and a pass begins at once so the
+   * loop lands the watchdog fact at its first boundary. A halted line
+   * takes no second terminal; a redeclaration lifts the wall. */
+  async wall(wall: Wall): Promise<void> {
+    this.#outsideWall = wall
+    this.#log?.warn("wall_reached", { exhausted: wall.exhausted, spent: wall.spent, budget: wall.budget, head: this.registers.head.value })
+    await this.interrupt()
+    if (!this.halted) this.#kick()
+  }
+
   /** Owner-authorized epoch rotation. The outside door proves that no queued
    * word, run, direct drive, or Computer session can cross the boundary; the
    * Machine then proves the graph-side quiescence and value-only closure. */
@@ -149,6 +200,9 @@ export class World {
 
   #select(assembly: ModelAssembly): void {
     const head = this.#machine.select(assembly).head
+    // the operator's declaration is the contract raised: an outside wall
+    // that stood is lifted, the next pass runs under the new numbers
+    this.#outsideWall = undefined
     this.#log?.info("model_selected", { model: assembly.modelName, head: head.value })
   }
 
@@ -237,7 +291,7 @@ export class World {
       this.#active = active
       this.#log?.info("run_started", { run: revision, head: this.registers.head.value, ...(this.registers.frame === undefined ? {} : { frame: this.registers.frame.value }) })
       try {
-        await this.#machine.run(this.#maxSteps, active.signal, revision, (spent, budget) => this.#stepBudget(spent, budget))
+        await this.#machine.run(this.#budget(), active.signal, revision, (spent, budget) => this.#stepBudget(spent, budget))
       } catch (error) {
         if (active.signal.aborted) {
           this.#log?.info("run_interrupted", { run: revision, head: this.registers.head.value })
@@ -256,7 +310,13 @@ export class World {
     })
   }
 
-  async run(maxSteps = this.#maxSteps, signal?: AbortSignal): Promise<Readonly<{ head: string; halted: boolean; steps: number }>> {
+  /** The run budget: the declared steps, or the door's own default. */
+  #budget(): number {
+    const declared = this.#machine.resources.steps
+    return declared !== undefined && declared > 0 ? declared : this.#maxSteps
+  }
+
+  async run(maxSteps = this.#budget(), signal?: AbortSignal): Promise<Readonly<{ head: string; halted: boolean; steps: number }>> {
     this.#direct += 1
     try {
       const result = await this.#machine.run(maxSteps, signal, undefined, (spent, budget) => this.#stepBudget(spent, budget))
@@ -325,12 +385,46 @@ export class World {
     else this.input(content, provenance)
   }
 
-  /** Step accounting is ephemeral execution policy. Unlike an asynchronous
+  /** Budget accounting is ephemeral execution policy. Unlike an asynchronous
    * clock, this callback already runs exactly after cycle commit, so its
-   * observation appends now: staging it could let a new operator word overtake
-   * the old run's boundary. */
+   * observations append now: staging them could let a new operator word
+   * overtake the old run's boundary. Steps count the pass; tokens are the
+   * contract's fold; the progress guard reads the trailing outputs. */
   #stepBudget(spent: number, budget: number): void {
     for (const content of StepMonitor.at(budget, spent)) this.input(content, "monitor")
+    this.#tokenMarks()
+    const word = ProgressMonitor.at(this.#repeats())
+    if (word !== undefined) this.input(word, "monitor")
+  }
+
+  #tokenMarks(): void {
+    const budget = this.#machine.resources.tokens
+    if (budget === undefined) return
+    const total = this.#machine.spent().tokens.total
+    const before = this.#tokensSeen ?? total
+    this.#tokensSeen = total
+    for (const content of TokenMonitor.crossed(budget, this.#machine.outputWindow, Math.min(before, total), total)) this.input(content, "monitor")
+  }
+
+  /** The trailing run of identical model outputs on the selected line. */
+  #repeats(): number {
+    const outputs: Output[] = []
+    let cursor: Address | undefined = this.registers.head
+    while (cursor !== undefined && outputs.length < ProgressMonitor.WALL) {
+      const block = this.memory.get(cursor)
+      if (block === undefined || block.body.kind === "data") break
+      if (block.body.kind === "output") {
+        if (block.provenance !== "model") break
+        outputs.push(block.body)
+      }
+      cursor = block.parents[0]
+    }
+    return ProgressMonitor.repeats(outputs)
+  }
+
+  #progressWall(): Wall | undefined {
+    const repeats = this.#repeats()
+    return repeats >= ProgressMonitor.WALL ? { exhausted: "progress", spent: repeats, budget: ProgressMonitor.WALL } : undefined
   }
 
   /** Instruction-boundary service: the loop drains the staged words into the

@@ -64,12 +64,19 @@ export const contentOf = (items: readonly OutputItem[]): Content =>
 export const callsOf = (items: readonly OutputItem[]): readonly Call[] =>
   items.filter((item): item is Call => item.kind === "call")
 
-type Usage = Readonly<{
+/** THE USAGE VECTOR — the provider's own count of one cycle, recorded
+ * verbatim as the cycle's fact: input, output and total tokens, the cached
+ * and cache-written parts of the input, the reasoning part of the output,
+ * and the service tier the pass ran under. Every accounting is a fold over
+ * these; nothing derived (a price, a sum) is ever stored beside them. */
+export type Usage = Readonly<{
   inputTokens: number
   outputTokens: number
   totalTokens: number
   cachedInputTokens?: number
+  cacheWriteTokens?: number
   reasoningTokens?: number
+  serviceTier?: string
 }>
 
 type OutputMatter = Readonly<{
@@ -311,13 +318,18 @@ export class BlockCodec {
       const measured: Usage | undefined = usage === undefined ? undefined : (() => {
         if (!CanonicalCodec.isRecord(usage)) throw new Error("usage is invalid")
         const cachedInputTokens = count(usage, "cachedInputTokens", true)
+        const cacheWriteTokens = count(usage, "cacheWriteTokens", true)
         const reasoningTokens = count(usage, "reasoningTokens", true)
+        const serviceTier = usage["serviceTier"]
+        if (serviceTier !== undefined && (typeof serviceTier !== "string" || serviceTier === "")) throw new Error("usage serviceTier is invalid")
         return {
           inputTokens: count(usage, "inputTokens") as number,
           outputTokens: count(usage, "outputTokens") as number,
           totalTokens: count(usage, "totalTokens") as number,
           ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
+          ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
           ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+          ...(serviceTier === undefined ? {} : { serviceTier: serviceTier as string }),
         }
       })()
       const reason = body["reason"]

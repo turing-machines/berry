@@ -25,6 +25,7 @@ class Application {
       ...(this.#composition.peers === undefined ? {} : { peers: this.#composition.peers }),
       models: { names: this.#composition.models, select: (name) => void this.#composition.select(name) },
       namespace: { install: (label, tree) => this.#composition.install(label, tree) },
+      resources: { declare: (update) => this.#composition.declare(update) },
     })
     const { bind: host, port } = this.#composition
     await this.#server.listen(port, host)

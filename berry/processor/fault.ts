@@ -6,6 +6,7 @@ type ProcessorFaultCode =
   | "unknown_tool"
   | "address_not_found"
   | "infer_failed"
+  | "spend_limit"
   | "processor_failed"
 
 export class ProcessorFault extends Error {

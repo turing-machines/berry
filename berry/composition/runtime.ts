@@ -31,8 +31,31 @@ import { World } from "../world/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { Tools } from "../world/tool.ts"
 import { seedBundle } from "./seed.ts"
+import type { Resources } from "../processor/port.ts"
 
 const ROOT = join(import.meta.dirname, "..")
+
+/** THE RESOURCE KNOBS: the operator's numbers for the declared table (§12),
+ * one environment word per flow or capacity. An unset word declares no
+ * wall; BERRY_BUDGET (steps) alone has a default, the run's own patience. */
+const RESOURCE_KNOBS: Readonly<Record<keyof Resources, string>> = {
+  steps: "BERRY_BUDGET",
+  tokens: "BERRY_TOKENS",
+  acts: "BERRY_ACTS",
+  deadlineS: "BERRY_DEADLINE_S",
+  slots: "BERRY_SLOTS",
+  frames: "BERRY_FRAMES",
+  depth: "BERRY_DEPTH",
+  sessions: "BERRY_SESSIONS",
+}
+
+/** A resource number is a non-negative safe integer or absent. */
+export const resourceNumber = (name: string, value: unknown): number | undefined => {
+  if (value === undefined || value === null || value === "") return undefined
+  const held = typeof value === "string" ? Number(value) : value
+  if (!Number.isSafeInteger(held) || (held as number) < 0) throw new Error(`${name}: expected a non-negative integer`)
+  return held as number
+}
 
 /** THE PROJECTION IDENTITY: the content hash of the compiler's source
  * closure — `processor/compile.ts` and every module it reaches through its
@@ -86,6 +109,9 @@ export class Composition {
    * BERRY_BUNDLE fixes the namespace to one exported closure. */
   readonly #seed: FileSystem | undefined
   readonly #graph: FileGraph
+  /** THE RESOURCE TABLE the assembly declares — the standing numbers,
+   * moved only by the operator's declaration act. */
+  #resources: Resources
 
   constructor(values: Readonly<Record<string, string | undefined>>, argument?: Content, features: CompositionFeatures = {}) {
     this.environment = new Environment(values)
@@ -123,6 +149,13 @@ export class Composition {
     }
     const inlineBytes = this.environment.integer("BERRY_INLINE_LIMIT", INLINE_BYTES)
     const isolated = this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1"
+    const declared: Record<string, number> = { steps: this.environment.integer("BERRY_BUDGET", 256) }
+    for (const [name, knob] of Object.entries(RESOURCE_KNOBS)) {
+      if (name === "steps") continue
+      const value = resourceNumber(knob, this.environment.get(knob))
+      if (value !== undefined) declared[name] = value
+    }
+    this.#resources = declared as Resources
     const fileGraph = new FileGraph(memory)
     const computer = new HostComputer({
       root: workspace,
@@ -148,6 +181,9 @@ export class Composition {
       // The pane drive wire absolutizes against the machine's own door.
       door: this.door,
       computer,
+      // the live-session ceiling reads the standing table, so a redeclared
+      // number governs the next spawn without a rebuild
+      capacity: () => this.#resources.sessions,
     })
     const indexDirectory = join(directory, "indexes", "semantic")
     const httpMs = this.environment.integer("BERRY_HTTP_MS", 30_000)
@@ -252,10 +288,16 @@ export class Composition {
         ...(fold > 0 ? { fold } : {}),
         ...(mediaFold > 0 ? { mediaFold } : {}),
       }
+      // THE RESOURCE TABLE rides the same declaration: the walls and
+      // ceilings a cycle ran under are facts of the record, and the price
+      // row that costs its usage stands beside the windows.
+      const resources = this.#resources
       return {
         modelName: name,
         model,
         limits,
+        resources,
+        ...(modelEntry.price === undefined ? {} : { price: modelEntry.price }),
         capabilities: {
           model: {
             name,
@@ -264,7 +306,9 @@ export class Composition {
             contextWindow: modelEntry.contextWindow,
             maxOutput: modelEntry.maxOutput,
             window: limits,
+            ...(modelEntry.price === undefined ? {} : { price: modelEntry.price }),
           },
+          resources,
           projection,
           ...assembled,
         },
@@ -293,7 +337,7 @@ export class Composition {
       : seedBundle(this.#seed)
     machine.start(bundle, argument)
     this.world = new World(machine, {
-      maxSteps: this.environment.integer("BERRY_BUDGET", 256),
+      maxSteps: this.#resources.steps ?? 256,
       sessions,
       files: fileGraph,
       log: this.logger.channel("world"),
@@ -306,13 +350,41 @@ export class Composition {
         head: () => this.world.registers.head,
         word: (content) => this.world.notice(content, "world", true),
       })
-    const deadline = this.environment.get("BERRY_DEADLINE_S")
-    if (deadline !== undefined && deadline !== "") {
+    const deadline = this.#resources.deadlineS
+    if (deadline !== undefined && deadline > 0) {
       new DeadlineMonitor({
-        budgetMs: this.environment.integer("BERRY_DEADLINE_S", 0) * 1000,
+        budgetMs: deadline * 1000,
         deliver: (content) => this.world.notice(content, "monitor"),
+        // the wall itself: the pass tears, the watchdog fact lands
+        wall: () => void this.world.wall({ exhausted: "deadline", spent: deadline, budget: deadline }).catch((error: unknown) => {
+          this.logger.channel("world").fault("wall_failed", { hint: error instanceof Error ? error.message : String(error) })
+        }),
       }).arm()
     }
+  }
+
+  /** The standing resource table. */
+  get resources(): Resources {
+    return this.#resources
+  }
+
+  /** THE RESOURCE DECLARATION: the operator moves the machine's walls and
+   * ceilings — the same act as a model selection, landing as one fresh
+   * declaration on the standing line. A changed table opens a new
+   * contract from that declaration on; the numbers a cycle ran under stay
+   * in the record. The steps default and the deadline armed at power-on
+   * are not re-armed here: the deadline is the task's, set at its start. */
+  declare(update: Readonly<Record<string, unknown>>): void {
+    const next: Record<string, number> = { ...this.#resources } as Record<string, number>
+    for (const [name, value] of Object.entries(update)) {
+      if (!Object.hasOwn(RESOURCE_KNOBS, name)) throw new Error(`${name} is not a resource — the table is ${Object.keys(RESOURCE_KNOBS).join(", ")}`)
+      const number = resourceNumber(name, value)
+      if (number === undefined) delete next[name]
+      else next[name] = number
+    }
+    if (next["steps"] === undefined) throw new Error("steps is the run budget and cannot be unset")
+    this.#resources = next as Resources
+    this.world.select(this.#assemble(this.modelName))
   }
 
   /** The model answering now — the machine's own fact, moved by selection. */

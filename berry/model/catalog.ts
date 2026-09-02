@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
+import type { Price } from "../processor/port.ts"
 
 
 /**
@@ -32,6 +33,10 @@ export type ModelEntry = Readonly<{
   /** Provider-advertised token limits; required facts of every model row. */
   contextWindow: number
   maxOutput: number
+  /** THE PRICE FACTS: USD per million tokens as the row states them — input,
+   * output, and the cached and cache-written parts of the input. A row
+   * without a price yields a cost of unknown basis, never zero. */
+  price?: Price
   /** The modalities the model takes in and puts out; text is the floor. */
   inputModalities: readonly string[]
   outputModalities: readonly string[]
@@ -57,6 +62,31 @@ const numberOr = (path: string, value: unknown): number | undefined => {
 const positiveInteger = (path: string, value: unknown): number => {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) refuse(path, "expected a positive integer")
   return value as number
+}
+
+const priceOr = (path: string, value: unknown): Price | undefined => {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) refuse(path, "a mapping of input, output, and optional cached_input, cache_write — USD per million tokens")
+  const held = value as { [key: string]: unknown }
+  const rate = (name: string, required: boolean): number | undefined => {
+    const raw = held[name]
+    if (raw === undefined) {
+      if (required) refuse(`${path}.${name}`, "USD per million tokens")
+      return undefined
+    }
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) refuse(`${path}.${name}`, "a non-negative finite number (USD per million tokens)")
+    return raw as number
+  }
+  const foreign = Object.keys(held).find((key) => !["input", "output", "cached_input", "cache_write"].includes(key))
+  if (foreign !== undefined) refuse(`${path}.${foreign}`, "not a price field — the fields are input, output, cached_input, cache_write")
+  const cachedInput = rate("cached_input", false)
+  const cacheWrite = rate("cache_write", false)
+  return {
+    input: rate("input", true) as number,
+    output: rate("output", true) as number,
+    ...(cachedInput === undefined ? {} : { cachedInput }),
+    ...(cacheWrite === undefined ? {} : { cacheWrite }),
+  }
 }
 
 const wordsOr = (path: string, value: unknown, expected: string): readonly string[] | undefined => {
@@ -126,6 +156,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
     }
     const inputModalities = modalitiesOr(`models.${name}.input_modalities`, held["input_modalities"]) ?? ["text"]
     const outputModalities = modalitiesOr(`models.${name}.output_modalities`, held["output_modalities"]) ?? ["text"]
+    const price = priceOr(`models.${name}.price`, held["price"])
     models.set(name, {
       provider: provider as Provider,
       wire: wire as string,
@@ -133,6 +164,7 @@ const parseCatalog = (text: string): ReadonlyMap<string, ModelEntry> => {
       maxOutput,
       inputModalities,
       outputModalities,
+      ...(price === undefined ? {} : { price }),
       ...(temperature === undefined ? {} : { temperature }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: reasoningEffort as ReasoningEffort }),
       ...(upstream === undefined ? {} : { upstream }),

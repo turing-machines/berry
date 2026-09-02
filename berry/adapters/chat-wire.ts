@@ -308,10 +308,14 @@ export const foldStream = async (
   const details = new Map<number, { [field: string]: Json }>()
   let finish: Json = null
   let usage: Json | undefined
+  let serviceTier: string | undefined
   const unconsumed: { [field: string]: number } = {}
   for await (const chunk of chunks) {
     const root = CanonicalCodec.isRecord(chunk) ? chunk : {}
     if (CanonicalCodec.isRecord(root["usage"])) usage = root["usage"]
+    // the tier the provider actually served (a downgraded priority answers
+    // `default`): the response's own word, read off the chunk root
+    if (typeof root["service_tier"] === "string" && root["service_tier"] !== "") serviceTier = root["service_tier"]
     const choices = root["choices"]
     const choice = Array.isArray(choices) && CanonicalCodec.isRecord(choices[0]) ? choices[0] : undefined
     if (choice === undefined) continue
@@ -359,7 +363,7 @@ export const foldStream = async (
     .map(([, held]): Json => ({ type: "function", function: { name: held.name, arguments: held.arguments } }))
   const reasoning_details = [...details.entries()].sort(([a], [b]) => a - b).map(([, held]) => held as Json)
   const continuation = reasoning_details.length === 0 ? undefined : reasoning_details as Json
-  return { response: responseOf(content, tool_calls, finish, continuation, usage), unconsumed }
+  return { response: responseOf(content, tool_calls, finish, continuation, usage, serviceTier), unconsumed }
 }
 
 /** THE TRAILING CALL: a degraded wire sometimes lands the model's call in
@@ -384,7 +388,7 @@ const liftTrailingCall = (spoken: string): Readonly<{ text: string; call?: Extra
   }
 }
 
-const usageOf = (value: Json | undefined): ModelUsage | undefined => {
+const usageOf = (value: Json | undefined, serviceTier?: string): ModelUsage | undefined => {
   if (!CanonicalCodec.isRecord(value)) return undefined
   const inputTokens = value["prompt_tokens"]
   const outputTokens = value["completion_tokens"]
@@ -394,13 +398,19 @@ const usageOf = (value: Json | undefined): ModelUsage | undefined => {
   const inputDetails = CanonicalCodec.isRecord(value["prompt_tokens_details"]) ? value["prompt_tokens_details"] : undefined
   const outputDetails = CanonicalCodec.isRecord(value["completion_tokens_details"]) ? value["completion_tokens_details"] : undefined
   const cachedInputTokens = inputDetails?.["cached_tokens"]
+  // the cache-write count under its two wire spellings: the router's
+  // `cache_write_tokens`, the vendor's `cache_creation_input_tokens`
+  const cacheWriteTokens = inputDetails?.["cache_write_tokens"] ?? value["cache_creation_input_tokens"]
   const reasoningTokens = outputDetails?.["reasoning_tokens"]
+  const counted = (held: Json | undefined): held is number => Number.isSafeInteger(held) && (held as number) >= 0
   return {
     inputTokens: inputTokens as number,
     outputTokens: outputTokens as number,
     totalTokens,
-    ...(Number.isSafeInteger(cachedInputTokens) && (cachedInputTokens as number) >= 0 ? { cachedInputTokens: cachedInputTokens as number } : {}),
-    ...(Number.isSafeInteger(reasoningTokens) && (reasoningTokens as number) >= 0 ? { reasoningTokens: reasoningTokens as number } : {}),
+    ...(counted(cachedInputTokens) ? { cachedInputTokens } : {}),
+    ...(counted(cacheWriteTokens) ? { cacheWriteTokens } : {}),
+    ...(counted(reasoningTokens) ? { reasoningTokens } : {}),
+    ...(serviceTier === undefined ? {} : { serviceTier }),
   }
 }
 
@@ -423,9 +433,9 @@ const toolCallOf = (item: Json): Extract<ModelOutput, { type: "tool_call" }> => 
   return { type: "tool_call", name, args }
 }
 
-const responseOf = (spokenInput: string, wireCalls: readonly Json[], finish: Json, continuation?: Json, usage?: Json): ModelResponse => {
+const responseOf = (spokenInput: string, wireCalls: readonly Json[], finish: Json, continuation?: Json, usage?: Json, serviceTier?: string): ModelResponse => {
   const spoken = spokenInput.replace(COLUMNS_AT_START, "")
-  const measured = usageOf(usage)
+  const measured = usageOf(usage, serviceTier)
   let output: ModelOutput[] = [...(spoken === "" ? [] : [{ type: "text" as const, text: spoken }]), ...wireCalls.map(toolCallOf)]
   if (wireCalls.length === 0) {
     const lifted = liftTrailingCall(spoken)

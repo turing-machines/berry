@@ -1,6 +1,7 @@
 import { Address } from "../memory/address.ts"
 import type { Content } from "../memory/block.ts"
 import { faultContent, valueContent } from "../memory/block.ts"
+import type { Resources, Wall } from "./accounting.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { RunResult, StepResult } from "./processor.ts"
 import type { LogPort, ToolAnswerPort, ToolPort, ToolRequest } from "./port.ts"
@@ -53,8 +54,12 @@ type LoopOptions = Readonly<{
     /** Service the door's staged words at the instruction boundary. */
     absorb(): void
     callerAt(frame: Address): Address | undefined
+    /** the declared capacities: open slots, live frames, fork depth */
+    capacity(): Resources
     commit(head: Address): void
-    exhaustAt(head: Address, maxSteps: number): Address
+    exhaustAt(head: Address, wall: Wall): Address
+    /** the contract's first exhausted flow, read before a cycle */
+    wallAt(): Wall | undefined
     fork(request: ToolRequest): Address
     haltedAt(head: Address): boolean
     /** Append one ordinary tool result on the line whose tip stands. */
@@ -202,6 +207,12 @@ export class Loop {
     ])
   }
 
+  /** The live frames' heads — the children whose spend the top line does
+   * not yet hold, because their returns have not landed. */
+  frameHeads(): readonly Address[] {
+    return [...this.#frames.values()].map((observation) => observation.head)
+  }
+
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
@@ -230,6 +241,16 @@ export class Loop {
         if (open.requests.length > 0 && open.resting) {
           this.#log?.info("run_resting", this.#state({ steps, ...(run === undefined ? {} : { run }) }))
           return { head: this.#transition.snapshot(), halted: false, steps }
+        }
+        // THE WALL, before the cycle: a contract flow already exhausted
+        // refuses the next model pass — the refusal is free, the overshoot
+        // at most the cycle that crossed it, and it stands as a fact
+        const wall = this.#transition.wallAt()
+        if (wall !== undefined) {
+          const head = this.#transition.exhaustAt(this.#transition.snapshot(), wall)
+          this.#transition.commit(head)
+          this.#log?.warn("run_exhausted", this.#state({ steps, exhausted: wall.exhausted, spent: wall.spent, budget: wall.budget, ...(run === undefined ? {} : { run }) }))
+          return { head, halted: this.#transition.haltedAt(head), steps }
         }
         this.#log?.trace("cycle_started", this.#state({ step: steps + 1, ...(run === undefined ? {} : { run }) }))
         const cycle = this.#transition.snapshot()
@@ -267,9 +288,9 @@ export class Loop {
       if (this.#transition.haltedAt(this.#transition.snapshot())) {
         return { head: this.#transition.snapshot(), halted: true, steps }
       }
-      const head = this.#transition.exhaustAt(this.#transition.snapshot(), maxSteps)
+      const head = this.#transition.exhaustAt(this.#transition.snapshot(), { exhausted: "steps", spent: steps, budget: maxSteps })
       this.#transition.commit(head)
-      this.#log?.warn("run_exhausted", this.#state({ steps, maxSteps, ...(run === undefined ? {} : { run }) }))
+      this.#log?.warn("run_exhausted", this.#state({ steps, exhausted: "steps", budget: maxSteps, ...(run === undefined ? {} : { run }) }))
       return { head, halted: this.#transition.haltedAt(head), steps }
     } finally {
       this.#running = false
@@ -278,13 +299,56 @@ export class Loop {
   }
 
   /** Start every slot the registry does not hold, under its owner. The
-   * count started is the dispatch or revival count. */
+   * count started is the dispatch or revival count. THE CAPACITY LAW: a
+   * request past a declared ceiling — open slots, live frames, fork depth —
+   * is refused at once with the `capacity` fault, the frame lives, and
+   * every sibling within the ceiling is served. */
   #startSlots(owner: Owner, requests: readonly ToolRequest[], maxSteps: number, run?: number): number {
     const fresh = requests.filter((request) => !this.#slots.has(slotKey(request)))
+    // the slots open before this bundle: every registered slot is an
+    // outside act in service (a receipt lands at once, a refusal too)
+    const open = this.#slots.size
     for (const request of fresh) this.#slots.set(slotKey(request), owner)
-    for (const request of fresh) this.#slot(request, owner, maxSteps, run)
+    const capacity = this.#transition.capacity()
+    let started = 0
+    for (const request of fresh) {
+      const refusal = this.#refusal(request, owner, capacity, open + started)
+      if (refusal !== undefined) {
+        this.#log?.warn("slot_refused", { request: request.output.value, at: request.at, tool: request.tool, hint: refusal })
+        this.#land(request, owner, plain(faultContent("capacity", refusal)))
+        continue
+      }
+      if (request.tool !== "call") started += 1
+      this.#slot(request, owner, maxSteps, run)
+    }
     if (owner.kind === "frame" && fresh.length > 0) this.#publish()
     return fresh.length
+  }
+
+  /** The ceiling a request would cross, named for the model, or nothing.
+   * A fork counts the frames already live (a started fork is live at
+   * once); an outside act counts the slots in service before it. */
+  #refusal(request: ToolRequest, owner: Owner, capacity: Resources, openSlots: number): string | undefined {
+    if (request.tool === "call") {
+      const live = this.#frames.size
+      if (capacity.frames !== undefined && live >= capacity.frames) return `capacity: ${live} live frames of ${capacity.frames}; wait for a return before forking again`
+      const depth = this.#depthOf(owner) + 1
+      if (capacity.depth !== undefined && depth > capacity.depth) return `capacity: fork depth ${depth} exceeds ${capacity.depth}; do this work in the current frame`
+      return undefined
+    }
+    if (capacity.slots !== undefined && openSlots >= capacity.slots) return `capacity: ${openSlots} open slots of ${capacity.slots}; let a result land before requesting more`
+    return undefined
+  }
+
+  /** The fork depth of an owner: the top line is 0, a frame one below its caller. */
+  #depthOf(owner: Owner): number {
+    let depth = 0
+    let frame = owner.kind === "frame" ? owner.frame : undefined
+    while (frame !== undefined) {
+      depth += 1
+      frame = this.#transition.callerAt(frame)
+    }
+    return depth
   }
 
   /** One return operation. The child head derives the source frame; caller
@@ -445,6 +509,15 @@ export class Loop {
           this.#finish(observation, standing, run)
           return
         }
+        // the contract's wall closes a child the same way: its terminal is
+        // the watchdog fact, returned to the caller as any terminal child is
+        const wall = this.#transition.wallAt()
+        if (wall !== undefined) {
+          const terminal = this.#transition.exhaustAt(observation.head, wall)
+          this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, exhausted: wall.exhausted, ...(run === undefined ? {} : { run }) })
+          this.#finish(observation, terminal, run)
+          return
+        }
         const before = observation.head
         let result: StepResult
         try {
@@ -483,8 +556,8 @@ export class Loop {
         // signal. Park once; the child's return wakes this exact frame.
         if (result.head.equals(before)) return
       }
-      const terminal = this.#transition.exhaustAt(observation.head, observation.limit)
-      this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
+      const terminal = this.#transition.exhaustAt(observation.head, { exhausted: "steps", spent: observation.limit - observation.remaining, budget: observation.limit })
+      this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, exhausted: "steps", ...(run === undefined ? {} : { run }) })
       this.#finish(observation, terminal, run)
     } catch (error) {
       // a closed lease is its caller's terminal, already stated; a torn

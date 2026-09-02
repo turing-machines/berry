@@ -14,7 +14,7 @@ import {
   type RunResult,
   type StepObserver,
 } from "./processor/processor.ts"
-import type { HeadPort, LogPort, ToolPort } from "./processor/port.ts"
+import type { HeadPort, LogPort, Price, Resources, Spent, ToolPort, Wall } from "./processor/port.ts"
 
 /** THE MODEL ASSEMBLY: one catalog entry as the machine wears it — the
  * name the root declaration states, the wire, the compiler's windows, and
@@ -24,6 +24,13 @@ export type ModelAssembly = Readonly<{
   modelName: string
   model: Model
   limits: CompilerLimits & Readonly<{ outputWindow: number }>
+  /** THE RESOURCE TABLE (§12) this assembly runs under — flows with walls,
+   * capacities with ceilings — recorded in the declaration beside the
+   * windows; absent means the run budget alone. */
+  resources?: Resources
+  /** the price row of the catalog entry, USD per million tokens — the one
+   * basis of a cost; absent means the cost is of unknown basis */
+  price?: Price
   /** THE CAPABILITIES DECLARATION (the canon of the era: a session opens
    * by declaring what it can do): composition's auto-derived record of the
    * assembly — the model's modalities and windows, the computer's
@@ -71,6 +78,7 @@ export class Machine {
   #releaseProjection: (() => void) | undefined
   #absorbDoor: (() => void) | undefined
   #wakeDoor: (() => void) | undefined
+  #guardDoor: (() => Wall | undefined) | undefined
   #running = false
 
   constructor(options: MachineOptions) {
@@ -81,6 +89,8 @@ export class Machine {
       modelName: options.modelName ?? "model",
       model: options.model,
       limits: options.limits,
+      ...(options.resources === undefined ? {} : { resources: options.resources }),
+      ...(options.price === undefined ? {} : { price: options.price }),
       ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
     }
     this.#tools = options.tools
@@ -99,6 +109,7 @@ export class Machine {
       head,
       ...(this.#log === undefined ? {} : { log: this.#log }),
       limits: this.#assembly.limits,
+      ...(this.#assembly.resources === undefined ? {} : { resources: this.#assembly.resources }),
     })
   }
 
@@ -111,6 +122,7 @@ export class Machine {
     this.#releaseProjection = this.#processor.subscribeProjection(() => this.#publish(this.#projectionListeners, undefined))
     if (this.#absorbDoor !== undefined) this.#processor.absorb(this.#absorbDoor)
     if (this.#wakeDoor !== undefined) this.#processor.wake(this.#wakeDoor)
+    if (this.#guardDoor !== undefined) this.#processor.guard(this.#guardDoor)
   }
 
   /** Observers do not participate in lifecycle: a throwing listener loses
@@ -291,7 +303,7 @@ export class Machine {
     const namespace = typeof spoken === "string" ? Address.of(spoken) : undefined
     if (namespace === undefined) throw new Error("standing root names no namespace")
     this.#assembly = assembly
-    this.#processor.assemble(assembly.model, assembly.limits)
+    this.#processor.assemble(assembly.model, assembly.limits, assembly.resources ?? {})
     const declared = this.#processor.redeclare(this.#declare(namespace, registers.head))
     this.#publish(this.#projectionListeners, undefined)
     return declared
@@ -315,6 +327,32 @@ export class Machine {
 
   get modelName(): string {
     return this.#assembly.modelName
+  }
+
+  /** The declared resource table the machine runs under. */
+  get resources(): Resources {
+    return this.#assembly.resources ?? {}
+  }
+
+  /** The declared price row, when the catalog entry states one. */
+  get price(): Price | undefined {
+    return this.#assembly.price
+  }
+
+  /** The output window of the standing organ — the margin a token contract
+   * keeps before its wall, since one cycle may spend at most this much. */
+  get outputWindow(): number {
+    return this.#assembly.limits.outputWindow
+  }
+
+  /** THE SPEND of the standing contract: the top line and its live children. */
+  spent(): Spent {
+    return this.#runningProcessor().spent()
+  }
+
+  /** The spend of one line from its own start — a frame's cost. */
+  spentAt(head: Address): Spent {
+    return this.#runningProcessor().spentAt(head)
   }
 
   /** Physical availability domain, not a Processor register. Ephemeral
@@ -364,6 +402,15 @@ export class Machine {
     if (this.#wakeDoor !== undefined) throw new Error("the wake door is already connected")
     this.#wakeDoor = door
     this.#processor.wake(door)
+  }
+
+  /** THE GUARD DOOR: the world's own wall predicate, asked before every
+   * cycle beside the contract's flows — the progress guard's policy stays
+   * outside while its enforcement stands at the cycle boundary. */
+  guard(door: () => Wall | undefined): void {
+    if (this.#guardDoor !== undefined) throw new Error("the guard door is already connected")
+    this.#guardDoor = door
+    this.#processor.guard(door)
   }
 
   openWork(): boolean {
