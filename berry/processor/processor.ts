@@ -80,7 +80,7 @@ export class Processor {
 
   input(head: Address, content: Content): Address {
     registers(this.#memory, head)
-    return appendEvent(this.#memory, { kind: "input", lead: head, content })
+    return appendEvent(this.#memory, { kind: "input", predecessor: head, content })
   }
 
   async cycle(headAt: Address, signal?: AbortSignal): Promise<Address> {
@@ -89,7 +89,7 @@ export class Processor {
     const context = compileContext(this.#memory, before.head)
     const response = await this.#model.respond(context, signal)
     const items: OutputItem[] = response.map((item) => item.kind === "text" ? { kind: "text", text: item.text } : operation(item, context))
-    const output = appendEvent(this.#memory, { kind: "output", lead: before.head, items })
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items })
     let head = output
     let slot = 0
     for (const item of items) {
@@ -97,17 +97,17 @@ export class Processor {
       if (item.kind === "load") {
         const block = this.#memory.get(item.from)
         if (block === undefined) throw new Error(`load source does not stand: ${item.from}`)
-        head = appendEvent(this.#memory, { kind: "result", lead: head, request: output, slot, value: item.from })
+        head = appendEvent(this.#memory, { kind: "result", predecessor: head, request: output, slot, value: item.from })
       } else if (item.kind === "store") {
         const stored = this.#memory.append(decodeBytes(item.data), item.edges)
-        head = appendEvent(this.#memory, { kind: "result", lead: head, request: output, slot, value: stored })
+        head = appendEvent(this.#memory, { kind: "result", predecessor: head, request: output, slot, value: stored })
       } else if (item.kind === "call") {
         const target = this.#memory.get(item.system)
         if (target === undefined) throw new Error(`call system does not stand: ${item.system}`)
         decodeCode(target)
         if (item.base instanceof Address && !line(this.#memory, before.head).addresses.some((address) => address.equals(item.base as Address))) throw new Error(`call base is not on the selected line: ${item.base}`)
         const frame = appendEvent(this.#memory, { kind: "frame", request: output, slot })
-        head = appendEvent(this.#memory, { kind: "receipt", lead: head, frame })
+        head = appendEvent(this.#memory, { kind: "receipt", predecessor: head, frame })
       }
       slot += 1
     }
@@ -124,7 +124,7 @@ export class Processor {
     if (!callerLine.addresses.some((address) => address.equals(frame.request))) throw new Error("caller does not contain the frame request")
     if (!callerLine.events.some((event) => event.kind === "receipt" && event.frame.equals(state.frame as Address))) throw new Error("caller does not contain the frame receipt")
     if (answered(this.#memory, caller, frame.request, frame.slot)) throw new Error("call already has a result")
-    return appendEvent(this.#memory, { kind: "result", lead: caller, request: frame.request, slot: frame.slot, value: child })
+    return appendEvent(this.#memory, { kind: "result", predecessor: caller, request: frame.request, slot: frame.slot, value: child })
   }
 
   #halted(state: Registers): boolean {

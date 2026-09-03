@@ -5,7 +5,7 @@ export type SourceUnit = Readonly<{
   source: readonly SourcePart[]
 }>
 
-export type SourceProgram = Readonly<{
+export type Source = Readonly<{
   entry: string
   units: readonly SourceUnit[]
 }>
@@ -19,29 +19,30 @@ export type ObjectUnit = Readonly<{
   parts: readonly ObjectPart[]
 }>
 
-export type ObjectProgram = Readonly<{
+export type ObjectCode = Readonly<{
   entry: string
   units: ReadonlyMap<string, ObjectUnit>
 }>
 
-/** Compile source text to object code; symbolic references remain for the linker. */
-export const compile = (program: SourceProgram): ObjectProgram => {
-  if (program.entry === "") throw new Error("program entry is empty")
+/** Encode source text while leaving symbolic addresses for link. */
+export const assemble = (source: Source): ObjectCode => {
+  if (source.entry === "") throw new Error("source entry is empty")
   const encoder = new TextEncoder()
   const units = new Map<string, ObjectUnit>()
-  for (const unit of program.units) {
+  for (const unit of source.units) {
     if (unit.symbol === "") throw new Error("source symbol is empty")
     if (units.has(unit.symbol)) throw new Error(`source symbol occurs twice: ${unit.symbol}`)
     const parts: ObjectPart[] = []
     const text = (value: string): void => {
       if (value === "") return
+      const encoded = encoder.encode(value)
       const prior = parts.at(-1)
       if (prior?.kind === "text") {
-        const joined = new Uint8Array(prior.bytes.length + encoder.encode(value).length)
+        const joined = new Uint8Array(prior.bytes.length + encoded.length)
         joined.set(prior.bytes)
-        joined.set(encoder.encode(value), prior.bytes.length)
+        joined.set(encoded, prior.bytes.length)
         parts[parts.length - 1] = { kind: "text", bytes: joined }
-      } else parts.push({ kind: "text", bytes: encoder.encode(value) })
+      } else parts.push({ kind: "text", bytes: encoded })
     }
     for (const part of unit.source) {
       if (typeof part === "string") text(part)
@@ -52,6 +53,6 @@ export const compile = (program: SourceProgram): ObjectProgram => {
     }
     units.set(unit.symbol, Object.freeze({ symbol: unit.symbol, parts: Object.freeze(parts) }))
   }
-  if (!units.has(program.entry)) throw new Error(`entry does not name a source unit: ${program.entry}`)
-  return Object.freeze({ entry: program.entry, units })
+  if (!units.has(source.entry)) throw new Error(`entry does not name a source unit: ${source.entry}`)
+  return Object.freeze({ entry: source.entry, units })
 }

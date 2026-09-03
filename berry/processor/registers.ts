@@ -15,12 +15,12 @@ export type Line = Readonly<{
   events: readonly Event[]
 }>
 
-const leadOf = (memory: Memory, event: Event): Address | undefined => {
+const predecessorOf = (memory: Memory, event: Event): Address | undefined => {
   if (event.kind === "boot") return undefined
-  if (event.kind !== "frame") return event.lead
+  if (event.kind !== "frame") return event.predecessor
   const request = readEvent(memory, event.request)
   if (request.kind !== "output") throw new Error("frame request is not an output")
-  return request.lead
+  return request.predecessor
 }
 
 export const line = (memory: Memory, head: Address): Line => {
@@ -31,7 +31,7 @@ export const line = (memory: Memory, head: Address): Line => {
     const event = readEvent(memory, cursor)
     addresses.push(cursor)
     events.push(event)
-    cursor = leadOf(memory, event)
+    cursor = predecessorOf(memory, event)
   }
   addresses.reverse()
   events.reverse()

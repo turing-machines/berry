@@ -5,15 +5,16 @@ not from former APIs or their names.
 
 ## 1. Machine boundary
 
-Berry has three phases:
+Berry has four phases:
 
 ```text
-source --compile--> object --link--> Bundle
+source --assemble--> object --link(Memory)--> root
+Memory + root --exportBundle--> Bundle
 Bundle --import--> Memory + root
 Memory + root + Model --boot--> computation
 ```
 
-Compilation and linking happen before execution. The Processor never reads a
+Assembly and linking happen before execution. The Processor never reads a
 source tree, resolves a source symbol, parses a path, discovers an entry file,
 or applies a source convention. The same Bundle is independent of the Model
 that later executes it.
@@ -108,25 +109,27 @@ The Bundle contains the root address followed by every closure Block exactly
 once in parent-before-child order. Decode verifies every Block hash, standing
 order, uniqueness, the final root, full reachability from that root, and the
 absence of trailing bytes. Blocks outside the root closure are invalid.
+Its bytes begin directly with the root and block count; the calling operation
+already supplies the format, so no magic or version prefix repeats it.
 
 `exportBundle(memory, root)` produces those bytes. `importBundle(memory,
 bundle)` appends the verified Blocks and returns `root`. Once imported, the
 Processor receives only that address. There is no runtime Bundle object,
 `Image` object, or image registry.
 
-## 6. Compiler and linker
+## 6. Assembler and linker
 
-Source symbols exist only before runtime. The compiler turns source text and
+Source symbols exist only before runtime. The assembler turns source text and
 symbolic references into object bytes and relocations. The linker resolves
 each relocation to an Address, writes referenced Blocks before referrers, and
 erases all symbols. A symbolic reference cycle is rejected because a direct
 content-addressed cycle has no finite construction under the standing-parent
 law.
 
-The linker emits a Bundle rooted at the linked entry symbol. The name of that
-symbol is absent from the Bundle. A source frontend may later derive these
-symbols from files or any other notation, but that frontend is outside this
-contract.
+The linker returns only the Address of the linked entry. Its name is absent
+from Memory. `exportBundle` is the separate composition that serializes its
+closure. A source frontend may later derive symbols from files or another
+notation, but that frontend is outside this contract.
 
 ## 7. Processor code
 
@@ -143,6 +146,8 @@ member from the Block's canonically serialized edge set. Every edge of a code
 Block must be selected at least once; an unused edge makes the code
 non-canonical. Rendering concatenates text with the full hexadecimal spelling
 of each selected Address.
+Code begins directly with its part count. The CS context selects this decoder;
+there is no embedded magic or version prefix.
 
 This code is model-neutral. A particular Model is an execution unit attached
 when the Processor runs; model identity is not embedded in the program or the
@@ -152,27 +157,29 @@ boot record.
 
 Processor state is itself appended as ordinary Blocks. Their data uses the
 Processor event codec; their address dependencies use the same unnamed Block
-edge set as every other value. Event fields that distinguish `lead`, `system`,
+edge set as every other value. Event fields that distinguish `predecessor`, `system`,
 `request`, and other operands contain indices into that set. Those roles are
 Processor semantics in data, never edge kinds in Memory.
+Event data is its canonical record directly. Selection through an execution
+line supplies the decoder, so events carry no magic or version prefix.
 
 The event algebra is:
 
 ```text
 boot(system, argument?)
 frame(request, slot)
-receipt(lead, frame)
-input(lead, content)
-output(lead, items)
-result(lead, request, slot, value)
+receipt(predecessor, frame)
+input(predecessor, content)
+output(predecessor, items)
+result(predecessor, request, slot, value)
 ```
 
-There is no mutable event. A later fact is another Block whose `lead` names
-the earlier head. Several new leads from one head form a cactus stack over the
-DAG.
+There is no mutable event. A later fact is another Block whose `predecessor`
+names the earlier head. Several successors of one head form a cactus stack
+over the DAG.
 
 Only the selected `head` is mutable outside Memory. All registers are a pure
-fold of its primary lead line:
+fold of its predecessor line:
 
 ```text
 Registers = { head, base, tag, frame? }
@@ -185,7 +192,7 @@ Registers = { head, base, tag, frame? }
 - `system`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
-Boot appends `boot(system=root)`. It has no lead and is the zero of its line.
+Boot appends `boot(system=root)`. It has no predecessor and is the zero of its line.
 Its address becomes `head`, `base`, and `tag`, so the initial message window is
 empty. The Model is a Processor dependency and can be replaced without
 changing the imported Bundle.
@@ -233,7 +240,7 @@ Every `call` follows one mechanism:
 
 1. The Model output records the request on the caller line.
 2. The Processor appends a frame containing only the request and slot. Its
-   lead, system, base, and argument are derived from that call.
+   predecessor, system, base, and argument are derived from that call.
 3. A non-message receipt referring to the frame advances the caller line and
    makes the child reachable from its head.
 4. The frame Address is the initial child head. Folding it selects the child

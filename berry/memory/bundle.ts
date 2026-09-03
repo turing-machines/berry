@@ -3,20 +3,18 @@ import { Block } from "./block.ts"
 import { closure } from "./graph.ts"
 import type { Memory } from "./memory.ts"
 
-const MAGIC = new Uint8Array([0x42, 0x52, 0x59, 0x42, 0x01])
 const ADDRESS_BYTES = 32
 const U32 = 4
 const MAX_U32 = 0xffffffff
 
-const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 const addressFrom = (bytes: Uint8Array): Address => Address.parse([...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join(""))
 
 type Decoded = Readonly<{ root: Address; blocks: readonly Block[] }>
 
 const parse = (bytes: Uint8Array): Decoded => {
-  if (bytes.length < MAGIC.length + ADDRESS_BYTES + U32 || !same(bytes.subarray(0, MAGIC.length), MAGIC)) throw new Error("not a bundle")
+  if (bytes.length < ADDRESS_BYTES + U32) throw new Error("bundle is truncated")
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  let cursor = MAGIC.length
+  let cursor = 0
   const root = addressFrom(bytes.subarray(cursor, cursor + ADDRESS_BYTES))
   cursor += ADDRESS_BYTES
   const count = view.getUint32(cursor)
@@ -67,12 +65,10 @@ export const exportBundle = (memory: Memory, root: Address): Bundle => {
   if (blocks.length > MAX_U32) throw new Error("bundle has too many blocks")
   const encoded = blocks.map((block) => block.bytes())
   for (const bytes of encoded) if (bytes.length > MAX_U32) throw new Error("bundle block exceeds u32")
-  const size = MAGIC.length + ADDRESS_BYTES + U32 + encoded.reduce((sum, bytes) => sum + ADDRESS_BYTES + U32 + bytes.length, 0)
+  const size = ADDRESS_BYTES + U32 + encoded.reduce((sum, bytes) => sum + ADDRESS_BYTES + U32 + bytes.length, 0)
   const out = new Uint8Array(size)
   const view = new DataView(out.buffer)
   let cursor = 0
-  out.set(MAGIC, cursor)
-  cursor += MAGIC.length
   out.set(root.bytes(), cursor)
   cursor += ADDRESS_BYTES
   view.setUint32(cursor, blocks.length)

@@ -1,16 +1,13 @@
 import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 
-const MAGIC = new Uint8Array([0x42, 0x52, 0x59, 0x01])
-const HEADER = MAGIC.length + 4
+const HEADER = 4
 const TEXT = 0
 const REFERENCE = 1
 
 export type CodePart =
   | Readonly<{ kind: "text"; bytes: Uint8Array }>
   | Readonly<{ kind: "reference"; address: Address }>
-
-const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 
 const natural = (value: number, name: string): number => {
   if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffffff) throw new Error(`${name} exceeds u32`)
@@ -24,9 +21,8 @@ export const encodeCode = (parts: readonly CodePart[], edges: readonly Address[]
   const index = new Map(edges.map((edge, at) => [edge.toString(), at]))
   const sizes = parts.map((part) => part.kind === "text" ? 1 + 4 + part.bytes.length : 1 + 4)
   const out = new Uint8Array(HEADER + sizes.reduce((sum, size) => sum + size, 0))
-  out.set(MAGIC)
   const view = new DataView(out.buffer)
-  view.setUint32(MAGIC.length, natural(parts.length, "code part count"))
+  view.setUint32(0, natural(parts.length, "code part count"))
   let cursor = HEADER
   for (const part of parts) {
     if (part.kind === "text") {
@@ -48,9 +44,9 @@ export const encodeCode = (parts: readonly CodePart[], edges: readonly Address[]
 
 export const decodeCode = (block: Block): readonly CodePart[] => {
   const bytes = block.data()
-  if (bytes.length < HEADER || !same(bytes.subarray(0, MAGIC.length), MAGIC)) throw new Error(`${block.address} is not executable code`)
+  if (bytes.length < HEADER) throw new Error(`${block.address} is not executable code`)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const count = view.getUint32(MAGIC.length)
+  const count = view.getUint32(0)
   const parts: CodePart[] = []
   const used = new Set<number>()
   let cursor = HEADER

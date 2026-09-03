@@ -1,16 +1,15 @@
-import type { ObjectProgram, ObjectUnit } from "./compiler.ts"
-import { exportBundle, type Bundle } from "../memory/bundle.ts"
+import type { ObjectCode, ObjectUnit } from "./assemble.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { encodeCode, type CodePart } from "../processor/code.ts"
 
-/** Resolve every source symbol, erase it, and export the root closure. */
-export const link = (memory: Memory, program: ObjectProgram): Bundle => {
+/** Resolve every symbol, erase it, and return the root address. */
+export const link = (memory: Memory, object: ObjectCode): Address => {
   const linked = new Map<string, Address>()
   const active = new Set<string>()
 
   const unitAt = (symbol: string): ObjectUnit => {
-    const unit = program.units.get(symbol)
+    const unit = object.units.get(symbol)
     if (unit === undefined) throw new Error(`unresolved symbol: ${symbol}`)
     return unit
   }
@@ -32,6 +31,5 @@ export const link = (memory: Memory, program: ObjectProgram): Bundle => {
     return address
   }
 
-  const root = visit(program.entry)
-  return exportBundle(memory, root)
+  return visit(object.entry)
 }

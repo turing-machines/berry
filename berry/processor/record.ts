@@ -3,7 +3,6 @@ import type { Memory } from "../memory/memory.ts"
 import { isByteText } from "./bytes.ts"
 import { decode, encode, isRecord, type Value } from "./value.ts"
 
-const MAGIC = new Uint8Array([0x42, 0x52, 0x59, 0x45, 0x01])
 const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 
 export type Content = readonly (
@@ -23,10 +22,10 @@ export const isOperation = (item: OutputItem): item is Operation => item.kind ==
 export type Event =
   | Readonly<{ kind: "boot"; system: Address; argument?: Value }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
-  | Readonly<{ kind: "receipt"; lead: Address; frame: Address }>
-  | Readonly<{ kind: "input"; lead: Address; content: Content }>
-  | Readonly<{ kind: "output"; lead: Address; items: readonly OutputItem[] }>
-  | Readonly<{ kind: "result"; lead: Address; request: Address; slot: number; value: Address }>
+  | Readonly<{ kind: "receipt"; predecessor: Address; frame: Address }>
+  | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
+  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[] }>
+  | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "reference" ? [part.address] : [])
 
@@ -43,10 +42,10 @@ const eventEdges = (event: Event): readonly Address[] => {
   switch (event.kind) {
     case "boot": values = [event.system]; break
     case "frame": values = [event.request]; break
-    case "receipt": values = [event.lead, event.frame]; break
-    case "input": values = [event.lead, ...contentEdges(event.content)]; break
-    case "output": values = [event.lead, ...event.items.flatMap((item) => item.kind === "text" || item.kind === "reference" ? contentEdges([item]) : operationEdges(item))]; break
-    case "result": values = [event.lead, event.request, event.value]; break
+    case "receipt": values = [event.predecessor, event.frame]; break
+    case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
+    case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "text" || item.kind === "reference" ? contentEdges([item]) : operationEdges(item))]; break
+    case "result": values = [event.predecessor, event.request, event.value]; break
   }
   return Object.freeze([...new Map(values.map((value) => [value.toString(), value])).values()].sort(Address.compare))
 }
@@ -83,10 +82,10 @@ const eventValue = (event: Event, edges: readonly Address[]): Value => {
   switch (event.kind) {
     case "boot": return { event: "boot", system: edge(event.system), ...(event.argument === undefined ? {} : { argument: event.argument }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
-    case "receipt": return { event: "receipt", lead: edge(event.lead), frame: edge(event.frame) }
-    case "input": return { event: "input", lead: edge(event.lead), content: contentValue(event.content, edge) }
-    case "output": return { event: "output", lead: edge(event.lead), items: event.items.map((item) => item.kind === "text" || item.kind === "reference" ? partValue(item, edge) : operationValue(item, edge)) }
-    case "result": return { event: "result", lead: edge(event.lead), request: edge(event.request), slot: event.slot, value: edge(event.value) }
+    case "receipt": return { event: "receipt", predecessor: edge(event.predecessor), frame: edge(event.frame) }
+    case "input": return { event: "input", predecessor: edge(event.predecessor), content: contentValue(event.content, edge) }
+    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => item.kind === "text" || item.kind === "reference" ? partValue(item, edge) : operationValue(item, edge)) }
+    case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
 
@@ -130,18 +129,18 @@ const parseEvent = (value: Value, edges: readonly Address[]): Event => {
   const kind = event["event"]
   if (kind === "boot") return { kind, system: edgeAt(edges, event["system"], "boot system"), ...(event["argument"] === undefined ? {} : { argument: event["argument"] }) }
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
-  if (kind === "receipt") return { kind, lead: edgeAt(edges, event["lead"], "receipt lead"), frame: edgeAt(edges, event["frame"], "receipt frame") }
-  if (kind === "input") return { kind, lead: edgeAt(edges, event["lead"], "input lead"), content: parseContent(event["content"], edges) }
+  if (kind === "receipt") return { kind, predecessor: edgeAt(edges, event["predecessor"], "receipt predecessor"), frame: edgeAt(edges, event["frame"], "receipt frame") }
+  if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }
   if (kind === "output" && Array.isArray(event["items"])) {
     const items = event["items"].map((held): OutputItem => {
       const item = record(held, "output item")
       const operation = parseOperation(item, edges)
       return operation ?? parseContent([held], edges)[0] as Content[number]
     })
-    return { kind, lead: edgeAt(edges, event["lead"], "output lead"), items }
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items }
   }
   if (kind === "result") {
-    return { kind, lead: edgeAt(edges, event["lead"], "result lead"), request: edgeAt(edges, event["request"], "result request"), slot: natural(event["slot"], "result slot"), value: edgeAt(edges, event["value"], "result value") }
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "result predecessor"), request: edgeAt(edges, event["request"], "result request"), slot: natural(event["slot"], "result slot"), value: edgeAt(edges, event["value"], "result value") }
   }
   throw new Error("unknown event")
 }
@@ -149,18 +148,13 @@ const parseEvent = (value: Value, edges: readonly Address[]): Event => {
 export const appendEvent = (memory: Memory, event: Event): Address => {
   const edges = eventEdges(event)
   const body = encode(eventValue(event, edges))
-  const bytes = new Uint8Array(MAGIC.length + body.length)
-  bytes.set(MAGIC)
-  bytes.set(body, MAGIC.length)
-  return memory.append(bytes, edges)
+  return memory.append(body, edges)
 }
 
 export const readEvent = (memory: Memory, address: Address): Event => {
   const block = memory.get(address)
   if (block === undefined) throw new Error(`event does not stand: ${address}`)
-  const bytes = block.data()
-  if (!same(bytes.subarray(0, MAGIC.length), MAGIC)) throw new Error(`${address} is not a processor event`)
-  const body = bytes.subarray(MAGIC.length)
+  const body = block.data()
   const event = parseEvent(decode(body), block.edges)
   const expected = eventEdges(event)
   if (!Address.same(expected, block.edges)) throw new Error(`event has unused edges: ${address}`)
