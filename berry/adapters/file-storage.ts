@@ -46,7 +46,7 @@ const VOCABULARY = new TextEncoder().encode([
   '"bindings":["/workspace/"],"mediaType":"text/markdown","path":"","size":0,"offset":1,"limit":0,"column":0,"lines":0,"total":0,"next":{"offset":1},"ms":0,"created":true,"replaced":{"size":0},"bytes":0',
   '"launch":{"command":"","kind":"command","wake":true,"route":{"url":"http://127.0.0.1:","title":""}},"process":"process:","state":"running","awaited":"stdout","outcome":"event","written":0,"ended":false,"held":0',
   '"error":{"code":"parse_failure","message":""},"ok":false "tool_failed" "address_not_found" "route_gone" [live route published: at /route/process%3A — [live route address — held only by the process registry]]',
-  '"tool":"load","args":{"from":"#","offset":1,"limit":0} "tool":"store","args":{"text":"","json":{},"tree":{"":"#"},"sequence":["#"],"blocks":["#"]} "tool":"call","args":{"system":"","base":"head","argument":"","steps":0} "tool":"spawn" "tool":"stdin" "tool":"stop" "tool":"read_file" "tool":"read_directory" "tool":"write_file" "tool":"web_search","args":{"query":""} "tool":"web_fetch","args":{"url":"https://"}',
+  '"tool":"load","args":{"from":"#","offset":1,"limit":0} "tool":"store","args":{"text":"","json":{},"tree":{"":"#"},"sequence":["#"],"blocks":["#"]} "tool":"call","args":{"system":"","base":"head","argument":""} "tool":"spawn" "tool":"stdin" "tool":"stop" "tool":"read_file" "tool":"read_directory" "tool":"write_file" "tool":"web_search","args":{"query":""} "tool":"web_fetch","args":{"url":"https://"}',
   "text/html text/javascript text/x-shellscript application/json application/octet-stream image/png sha256: process: /workspace/.tmp/ https://github.com/ https://raw.githubusercontent.com/",
 ].join("\n"))
 

@@ -108,7 +108,6 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
         system: { type: "string", description: "Exact visible Tree label, shown address or current register word of the child system." },
         base: { description: "The child's window: head (the default) for a closed window, base for the caller window, or any exact visible label or shown address projected onto the caller lineage.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition. Name every needed value by its exact visible address — a named address is recorded as a typed edge of the child's frame and the child reads it with load; copying — or summarizing — a visible value's content into the argument is strictly worse than naming it: name the addresses and let the child read the originals. A child that must read THIS window's fresh results takes base \"base\" instead — the caller's window stays visible and nothing needs naming at all." },
-        steps: { type: "integer", minimum: 1, description: "The child's cycle budget: its window states `cycles k of N` beside its registers, and at N the frame returns its terminal Block to you as any exhausted child does. Never above this line's own remaining budget. A routine with a finite phase count — search, fetch, one repair — is called with that count." },
       },
       required: ["system"],
       additionalProperties: false,
@@ -170,19 +169,15 @@ export class ContextCompiler {
     }
 
     const argument = this.#argument(registers)
-    const budget = this.#budget(registers, lineage)
     // THE RETURN CYCLE: when the wall's word is the head, no tool answers
-    // and the next output returns as the frame's head; at N-1 the gauge says
-    // the next output is the last a tool answers (a tool-less Nth cycle
-    // once refused nine children's calls, one of them the report itself)
-    const returning = registers.frame !== undefined && this.#block(registers.head, "head").body.kind === "output" && (this.#block(registers.head, "head").body as { status?: string }).status === "watchdog"
+    // and the next output returns as the frame's head (a tool-less last
+    // cycle once refused nine children's calls, one of them the report
+    // itself). A frame runs under the run's step budget, never one of its
+    // own: a per-call `steps` operand let a seed sentence kill four
+    // children at three cycles, and the operator retired it.
+    const head = this.#block(registers.head, "head")
+    const returning = registers.frame !== undefined && head.body.kind === "output" && head.body.status === "watchdog"
     const tools = returning ? [] : this.#tools(registers)
-    const last = budget !== undefined && budget.spent === budget.declared - 1
-    const gauge = budget === undefined
-      ? undefined
-      : returning
-        ? `cycles ${budget.spent} of ${budget.declared} — the wall stood: no tool answers, and this output returns as this frame's head`
-        : `cycles ${budget.spent} of ${budget.declared}${last ? " — the next output is the last a tool answers; the one after it returns as this frame's head" : ""}`
     const live = this.#liveLine(lineage)
     const ledger = this.#frameLedger(registers, lineage)
     let visible = visibleAfterBase
@@ -196,7 +191,7 @@ export class ContextCompiler {
     // model's own act and needs no statement.
     let cut = 0
     while (true) {
-      const context = this.#render(registers, visible, argument, tools, cut, gauge, live, ledger)
+      const context = this.#render(registers, visible, argument, tools, cut, live, ledger)
       if (context.size <= this.#limits.contextWindow) return context
       if (visible.length === 0) throw new ProcessorFault("context_overflow", "the system, argument and instruction table exceed the model window")
       visible = visible.slice(1)
@@ -204,23 +199,9 @@ export class ContextCompiler {
     }
   }
 
-  /** THE CYCLE GAUGE of a frame called with `steps`: the count is the
-   * record's own — the model outputs on this frame's line since its entry
-   * — against the declared wall, stated where the registers are, so a
-   * budget is never enforced without its gauge (a routine's "at most three
-   * turns" once lived as a counter in prose). */
-  #budget(registers: Registers, lineage: Lineage): Readonly<{ spent: number; declared: number }> | undefined {
-    if (registers.frame === undefined) return undefined
-    const call = frameCallOf(this.#memory, this.#graph, this.#block(registers.frame, "frame"))
-    const declared = CanonicalCodec.isRecord(call?.args) ? call.args["steps"] : undefined
-    if (!Number.isSafeInteger(declared) || (declared as number) < 1) return undefined
-    const spent = (lineage.after(registers.frame) ?? []).filter((block) => block.body.kind === "output" && block.provenance === "model").length
-    return { spent, declared: declared as number }
-  }
-
   /** THE FRAME LEDGER: the children this frame called, by the record —
    * returned with a head, exhausted at their wall, or still in flight —
-   * stated where the registers are, so a parent never keeps that ledger in
+   * stated on the window's tail, so a parent never keeps that ledger in
    * its own words (a parent once wrote "wait, the watchdog already returned
    * #e78a…; the still-pending originals are…" and loaded three exhausted
    * heads to learn what its window could have said). */
@@ -260,8 +241,8 @@ export class ContextCompiler {
     return { called: called.length, done, exhausted, flight }
   }
 
-  /** THE LIVE LINE: the sessions the record says are alive, stated where the
-   * registers are — the invisible state a model otherwise asks `processes`
+  /** THE LIVE LINE: the sessions the record says are alive, stated on the
+   * window's tail — the invisible state a model otherwise asks `processes`
    * for, or forgets once the spawn receipt scrolls off the window (the
    * market's state line: SWE-agent's open file and cwd on every observation,
    * Claude Code's task notifications). Derived from the record by the one
@@ -278,7 +259,7 @@ export class ContextCompiler {
     return `live sessions ${live.length}: ${spelled.join(" · ")}${more}`
   }
 
-  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number, gauge?: string, live?: string, ledger?: FrameLedger): Context {
+  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number, live?: string, ledger?: FrameLedger): Context {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const namespace = this.#namespace(registers.tag)
@@ -311,7 +292,6 @@ export class ContextCompiler {
       `base ${addresses.addressOf(registers.base)}`,
       `namespace ${addresses.addressOf(namespace.root)}`,
       `tools ${addresses.addressOf(toolTable)}`,
-      ...(gauge === undefined ? [] : [gauge]),
     ].join(" · ")
     const namespaceTable = this.#namespaceText(namespace.entries, addresses)
     const treeSections = named.map((held) => `\n\ntree ${addresses.addressOf(held.tree)}\n${this.#namespaceText(held.entries, addresses)}`).join("")
@@ -348,9 +328,16 @@ export class ContextCompiler {
     // receipts for forty cycles, reading each `{"ok":true}` as a return)
     const waiting = ledger === undefined || ledger.flight.length === 0 ? "" : " — each return lands on this line as a result and wakes this frame; a call-free output waits for it"
     const ledgerLine = ledger === undefined ? "" : `\nframes ${ledger.called} called${group("returned", ledger.done)}${group("exhausted", ledger.exhausted)}${group("in flight", ledger.flight)}${waiting}`
-    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}${live === undefined ? "" : `\n${live}`}${ledgerLine}\n\nnamespace entries\n${namespaceTable}${treeSections}${capabilitySection}${argumentSection}` }
+    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}${treeSections}${capabilitySection}${argumentSection}` }
     const messages: ModelMessage[] = []
     for (const block of visible) messages.push(this.#message(block, addresses, registers.frame !== undefined))
+    // THE STATE RIDES THE TAIL: the frame ledger and the live line change
+    // with the record, so they ride the newest message, never the system
+    // prefix — the prefix is what the provider's cache keeps, and a cycle
+    // gauge in the register line once cost every child every cached token
+    // (1 % hits against the root's 66 % on one tape)
+    const state = [...(ledgerLine === "" ? [] : [ledgerLine.trim()]), ...(live === undefined ? [] : [live])]
+    if (state.length > 0) this.#ride(messages, state.map((line) => `[${line}]`).join("\n"))
     // The cut statement rides the FIRST surviving message, not the system
     // region: the prefix before it already changed when the window slid,
     // so the statement costs no extra cache epoch. Labels of departed
@@ -372,6 +359,18 @@ export class ContextCompiler {
     const size = system.text.length + addresses.addressOf(system.address).length + 2 + this.#json.stringify(tools as unknown as Json).length + this.#json.stringify(measuredMessages as unknown as Json).length
       + (argumentMessage === undefined ? 0 : argumentMessage.text.length + addresses.addressOf(argumentMessage.address).length + 2)
     return { system, ...(argumentMessage === undefined ? {} : { argument: argumentMessage }), messages, tools, addresses: addresses.table, size, page: this.#limits.zipper }
+  }
+
+  /** A statement of standing state rides the newest message — its last text
+   * or tool result — so the window's cached prefix never changes with it. */
+  #ride(messages: ModelMessage[], text: string): void {
+    const last = messages.at(-1)
+    if (last === undefined) return
+    const at = last.content.findLastIndex((part) => part.type === "text" || part.type === "tool_result")
+    const part = last.content[at]
+    if (part === undefined) return
+    const ridden: ModelContent = part.type === "text" ? { ...part, text: `${part.text}\n\n${text}` } : part.type === "tool_result" ? { ...part, content: `${part.content}\n\n${text}` } : part
+    messages[messages.length - 1] = { ...last, content: [...last.content.slice(0, at), ridden, ...last.content.slice(at + 1)] }
   }
 
   /** CompactPolicy: the window is a cache over the record. Result pages older

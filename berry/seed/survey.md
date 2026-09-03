@@ -20,8 +20,8 @@ than stretch one frame. Angle brackets mark prose to substitute.
    each selecting `research.md` as its system:
 
    ```text
-   call { "system": "research.md", "base": "head", "steps": 6, "argument": "<subquestion one, self-contained, with its context>. Return: <the shape of the answer>, with the source links used." }
-   call { "system": "research.md", "base": "head", "steps": 6, "argument": "<subquestion two, likewise complete>." }
+   call { "system": "research.md", "base": "head", "argument": "<subquestion one, self-contained, with its context>. Return: <the shape of the answer>, with the source links used." }
+   call { "system": "research.md", "base": "head", "argument": "<subquestion two, likewise complete>." }
    ```
 
    The reports return as child-head handles in physical completion order,

@@ -722,7 +722,8 @@ test("adaptive workflows are evidence-derived graphs, not scheduler state", () =
   const branch = read("seed/workflow/branch.md")
   const iteration = read("seed/workflow/iteration.md")
 
-  assert.match(system, /requires the `workflow` skill: call its entry `workflow\/SKILL\.md` with the\s+objective and a steps budget for the whole run/)
+  assert.match(system, /requires the `workflow` skill: call its entry `workflow\/SKILL\.md` with the\s+complete objective/)
+  assert.doesNotMatch(system, /steps/)
   assert.match(read("seed/skill.md"), /this paragraph is its loader/)
   assert.doesNotMatch(read("processor/compile.ts") + read("processor/record.ts") + read("processor/processor.ts"), /SKILL/)
   assert.match(workflow, /^---\nname: workflow\ndescription: /)
@@ -774,8 +775,8 @@ test("research acquisition has a terminal instead of an unquenchable one-more lo
 
   assert.match(research, /one search bundle, one fetch\s+bundle, and at most one repair bundle/)
   assert.match(research, /SEARCH, FETCH, READ \(the payload\s+slices you need\), optional REPAIR, and the ANSWER/)
-  assert.match(research, /this routine with `steps: 6`/)
-  assert.match(research, /the window says which cycle is the last a tool answers, and when\s+the wall stands its word asks for the report: the call-free output after\s+it is the report and returns to the caller/)
+  assert.doesNotMatch(research, /steps/)
+  assert.match(research, /the ANSWER follows the\s+phases, never a wall — should a wall stand first, its word asks for the\s+report, and the call-free output after it is the report and returns to the\s+caller/)
   assert.match(research, /never announce\s+"one more search" and reopen acquisition/)
   assert.match(research, /A call-free turn ends the\s+current work immediately and\s+irreversibly/)
   assert.match(research, /never end with a\s+transition/)

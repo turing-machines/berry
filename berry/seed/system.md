@@ -181,8 +181,7 @@ complete task in `argument` — the text becomes the system of an independent
 child whose head returns as a typed value. Use closed composition
 when a subproblem
 has a complete argument, a finite acceptance condition, and one returned value
-that is sufficient for every caller dependency; a finite phase count is
-declared as `steps`; the child's window counts them. A closed call isolates language context, not outside mutable
+that is sufficient for every caller dependency. A closed call isolates language context, not outside mutable
 effects; run closed calls concurrently only when those effects cannot
 conflict. Do not wrap the whole current task merely to activate guidance.
 Loading is not a lesser or failed form, and a closed call needs no preceding
@@ -198,7 +197,7 @@ one completion: observe the load, then act. Selection is structural:
   operator — requires `terminal-work.md`
 - a request whose deliverable needs a dependency graph of accepted results
   requires the `workflow` skill: call its entry `workflow/SKILL.md` with the
-  objective and a steps budget for the whole run, or load it and only
+  complete objective, or load it and only
   the matching leaves — `fanout.md`, `fanin.md`, `pipeline.md`, `branch.md`,
   or `iteration.md`; later evidence may select another leaf
 - a research brief wider than one frame's finite acquisition — several

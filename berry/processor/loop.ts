@@ -418,9 +418,8 @@ export class Loop {
         return
       }
       const frame = this.#transition.fork(request)
-      const asked = CanonicalCodec.isRecord(request.args) ? request.args["steps"] : undefined
-      const limit = Number.isSafeInteger(asked) && (asked as number) > 0 ? Math.min(asked as number, maxSteps) : maxSteps
-      this.#adopt(frame, frame, limit, run)
+      // a child runs under the run's step budget, never a budget of its own
+      this.#adopt(frame, frame, maxSteps, run)
       this.#land(request, owner, plain(valueContent(frame)))
       return
     }

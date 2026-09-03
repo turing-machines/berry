@@ -69,8 +69,6 @@ const callInstruction = (memory: Memory): Instruction => ({
     // base defaults to head — the closed window is the market's one call
     // shape ({prompt}); a caller that wants its window seen spells "base"
     if (args["base"] !== undefined && args["base"] !== "head" && args["base"] !== "base") operandOf(addresses, args["base"])
-    const steps = args["steps"]
-    if (steps !== undefined && (!Number.isSafeInteger(steps) || (steps as number) < 1)) throw new ProcessorFault("parse_failure", "call.steps must be a positive integer: the child's cycle budget")
   },
   relocate: (args, spelling) => {
     const relocated: Record<string, Json> = { ...args }

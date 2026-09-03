@@ -548,11 +548,12 @@ write beside its reader).
 THE STANDING CALL: a `call` whose system, base and argument, as recorded,
 equal those of a live frame on the same caller line answers that frame's
 receipt again instead of forking a twin — a receipt is the launch, and a
-live model relaunched over its own standing receipts. A call's `steps`
-declares the child's own cycle wall, never above the caller's remaining
-budget; the child's window states `cycles k of N` beside its registers, and
-at N-1 says that the next output is the last a tool answers. THE RETURN
-CYCLE: when the wall stands, its word — the watchdog fact — is appended to
+live model relaunched over its own standing receipts. A child frame runs
+under the run's step budget (`steps` in the resource contract, BERRY_BUDGET),
+never a budget of its own: a per-call `steps` operand once let a seed
+sentence kill four children at three cycles and nine at six, and the
+operator retired it; the wall's word states its numbers when it stands. THE
+RETURN CYCLE: when the wall stands, its word — the watchdog fact — is appended to
 the frame's line and one tool-less cycle runs from it; a call-free output
 there is the frame's return, its words the deliverable, and an output that
 calls anyway is refused slot by slot (`no tool answers this output: the wall
@@ -571,15 +572,14 @@ return); the call receipt says the same at the fork (`frame F called — in
 flight until its return lands …`). THE FRAME IS A FUTURE: `load` of a frame
 entry reads the frame's value — in flight, the receipt states the flight
 and the wait and carries no block to chase; returned, the returned head
-reads as any value does, paged too — so a
-parent never keeps that ledger in its own words
-(THE LIVE LINE stands there too: the sessions the record says are alive, by
-name and command, derived by the one predicate power-on revival reads —
-`sessionLedger` — so the invisible state is stated where the registers are),
-derived from the record — the model outputs on the frame's line since its
-entry — so the wall is never enforced without its gauge, and at N the frame
-returns its terminal Block as any exhausted child does (a routine's "at
-most three turns" once lived as a counter in prose).
+reads as any value does, paged too — so a parent never keeps that ledger in
+its own words. THE STATE RIDES THE TAIL: the ledger and THE LIVE LINE (the
+sessions the record says are alive, by name and command, derived by the one
+predicate power-on revival reads — `sessionLedger`) are stated on the
+newest message of the window, never in the system prefix: the prefix is
+what the provider's cache keeps, and a cycle gauge in the register line once
+cost every child every cached token — 1 % cache hits against the root's
+66 % on one tape, 2.6 million uncached input tokens.
 
 Planning, wherever taught, states semantic progress, not another execution
 format. From the operator request and standing evidence it derives the smallest

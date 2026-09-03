@@ -1,6 +1,6 @@
 ---
 name: workflow
-description: Derive and drive a finite obligation graph — fanout, fanin, pipeline, branch, iteration — to one accepted deliverable. Call with the complete objective and a steps budget for the whole run; returns the deliverable.
+description: Derive and drive a finite obligation graph — fanout, fanin, pipeline, branch, iteration — to one accepted deliverable. Call with the complete objective; returns the deliverable.
 ---
 
 # workflow
@@ -9,7 +9,7 @@ This is the shared contract for the workflow routine library, and this Tree
 is a skill. When this Block is loaded, apply the contract to the current
 work in the current frame. When this entry is selected as the system of a
 closed call — `call { "system": "workflow/SKILL.md", "argument": "<the
-complete objective>", "steps": <budget for the whole run> }` — it runs as
+complete objective>" }` — it runs as
 the child's system in a window that binds the sections beside it —
 `fanout.md`, `fanin.md`, `pipeline.md`, `branch.md`, `iteration.md` — with
 the seed's own routines and nothing of the caller, and the child head

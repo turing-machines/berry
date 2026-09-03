@@ -17,7 +17,7 @@ installer.
 
 A skill is this machine's own unit too, and this paragraph is its loader.
 A skill runs by its entry: `call { "system": "<skill>/SKILL.md", "argument":
-"<complete task>", "steps": <budget> }`. The Tree named in that path is a
+"<complete task>" }`. The Tree named in that path is a
 typed parent of the child's frame, so its labels stand bound in the child's
 window beside the seed's routines and nothing of the caller: sections call
 each other by label, a label that is itself a skill Tree is a nested skill

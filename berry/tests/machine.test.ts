@@ -1200,7 +1200,7 @@ test("THE LOADER IS A ROUTINE: a skill runs by its entry path, the Tree named in
         return Promise.resolve(skillPasses === 1 ? ScriptedModel.call("call", { system: "search.md", argument: "find it" }) : ScriptedModel.say("skill done"))
       }
       if (context.system.text.startsWith("the search section")) return Promise.resolve(ScriptedModel.say("found"))
-      if (systems.length === 1) return Promise.resolve(ScriptedModel.call("call", { system: `${word}/SKILL.md`, argument: "run the skill", steps: 3 }))
+      if (systems.length === 1) return Promise.resolve(ScriptedModel.call("call", { system: `${word}/SKILL.md`, argument: "run the skill" }))
       if (systems.filter((text) => text.startsWith("root system")).length === 2) return Promise.resolve(ScriptedModel.call("call", { system: `${word}/search.md`, argument: "straight to the section" }))
       return Promise.resolve(ScriptedModel.say("done"))
     },
@@ -1241,9 +1241,12 @@ test("THE LIVE LINE: a session the record says is alive stands beside the regist
     invoke: () => Promise.resolve([{ kind: "json", value: { ok: true, process, terminal: "exit" } }]),
   }
   const systems: string[] = []
+  const tails: string[] = []
   const model: Model = {
     respond: (context) => {
       systems.push(context.system.text)
+      const tail = context.messages.at(-1)?.content.findLast((part) => part.type === "text" || part.type === "tool_result")
+      tails.push(tail?.type === "text" ? tail.text : tail?.type === "tool_result" ? tail.content : "")
       if (systems.length === 1) return Promise.resolve(ScriptedModel.call("spawn", { command: "python3 -u app.py" }))
       if (systems.length === 2) return Promise.resolve(ScriptedModel.call("stop", { process }))
       return Promise.resolve(ScriptedModel.say("done"))
@@ -1255,12 +1258,12 @@ test("THE LIVE LINE: a session the record says is alive stands beside the regist
   world.send([{ kind: "text", text: "serve" }])
   for (let at = 0; at < 400 && systems.length < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(systems.length, 3)
-  assert.doesNotMatch(systems[0] ?? "", /live sessions/)
-  const line = (systems[1] ?? "").split("\n").find((held) => held.startsWith("live sessions"))
-  assert.equal(line, `live sessions 1: ${process} (python3 -u app.py --port 8000 #program and a ver…)`)
-  // the live line rides the register line, never the messages
-  assert.match(systems[1] ?? "", /tools #[0-9a-f]+\nlive sessions 1:/)
-  assert.doesNotMatch(systems[2] ?? "", /live sessions/)
+  // THE STATE RIDES THE TAIL: the live line rides the newest message, never the system prefix the cache keeps
+  assert.doesNotMatch(systems.join("\n"), /live sessions/)
+  assert.doesNotMatch(tails[0] ?? "", /live sessions/)
+  const line = (tails[1] ?? "").split("\n").find((held) => held.startsWith("[live sessions"))
+  assert.equal(line, `[live sessions 1: ${process} (python3 -u app.py --port 8000 #program and a ver…)]`)
+  assert.doesNotMatch(tails[2] ?? "", /live sessions/)
   machine.stop()
 })
 
@@ -2199,9 +2202,9 @@ test("THE STANDING CALL: the same call while its frame lives answers the standin
 })
 
 class BudgetedCallModel implements Model {
-  readonly gauges: string[] = []
   readonly toolCounts: number[] = []
   readonly rootSystems: string[] = []
+  readonly rootTails: string[] = []
   readonly wallWords: string[] = []
   readonly #speaks: boolean
   #rootPasses = 0
@@ -2212,8 +2215,6 @@ class BudgetedCallModel implements Model {
 
   respond(context: Context): Promise<ModelResponse> {
     if (context.system.text.includes("child system")) {
-      const gauge = /cycles \d+ of \d+[^\n]*/.exec(context.system.text)?.[0]
-      this.gauges.push(gauge ?? "no gauge")
       this.toolCounts.push(context.tools.length)
       const last = context.messages.at(-1)
       const said = last?.role === "user" && last.content[0]?.type === "text" ? last.content[0].text : ""
@@ -2225,12 +2226,14 @@ class BudgetedCallModel implements Model {
     }
     this.#rootPasses += 1
     this.rootSystems.push(context.system.text)
-    if (this.#rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "count to the wall", steps: 2 }))
+    const tail = context.messages.at(-1)?.content.findLast((part) => part.type === "text" || part.type === "tool_result")
+    this.rootTails.push(tail?.type === "text" ? tail.text : tail?.type === "tool_result" ? tail.content : "")
+    if (this.#rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "count to the wall" }))
     return Promise.resolve(ScriptedModel.say("joined"))
   }
 }
 
-test("call.steps is the child's own cycle wall with its gauge in the window: the frame returns exhausted at the declared count", { timeout: 2_000 }, async () => {
+test("a child runs under the run's step budget, never one of its own: a child that never halts is exhausted there, the wall's word asks for the return, and the parent's ledger states it", { timeout: 2_000 }, async () => {
   const model = new BudgetedCallModel()
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
@@ -2238,25 +2241,24 @@ test("call.steps is the child's own cycle wall with its gauge in the window: the
   machine.start(fixture.export(), [{ kind: "text", text: "go" }])
   const run = await machine.run(12)
   assert.equal(run.halted, true)
-  // THE RETURN CYCLE: two tool cycles, then the wall's word and one tool-less cycle whose output would return
-  assert.deepEqual(model.gauges, [
-    "cycles 0 of 2",
-    "cycles 1 of 2 — the next output is the last a tool answers; the one after it returns as this frame's head",
-    "cycles 2 of 2 — the wall stood: no tool answers, and this output returns as this frame's head",
-  ])
-  assert.ok((model.toolCounts[0] ?? 0) > 0)
-  assert.ok((model.toolCounts[1] ?? 0) > 0)
-  assert.equal(model.toolCounts[2], 0)
+  // THE RETURN CYCLE: tool cycles up to the run's own budget, then the wall's word and one tool-less cycle whose output would return
+  const counts = model.toolCounts
+  assert.ok(counts.length >= 3, `cycles: ${counts.join(" ")}`)
+  assert.ok(counts.slice(0, -1).every((count) => count > 0))
+  assert.equal(counts.at(-1), 0)
   assert.equal(model.wallWords.length, 1)
-  assert.match(model.wallWords[0] ?? "", /^\[the steps wall stood — 2 of 2\. No tool answers now: this output returns to the caller as this frame's head\. Write the deliverable as these words/)
+  assert.match(model.wallWords[0] ?? "", /^\[the steps wall stood — (\d+) of \1\. No tool answers now: this output returns to the caller as this frame's head\. Write the deliverable as these words/)
+  // no operand of the call names a budget: the register line carries no cycle gauge
+  assert.doesNotMatch(model.rootSystems.join("\n"), /cycles \d+ of/)
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   assert.ok(closure.some((block) => JSON.stringify(block.content).includes('"exhausted":"steps"')))
   // the call on the return cycle is refused by name, and the wall stands again as the terminal
   assert.ok(closure.some((block) => JSON.stringify(block.content).includes("no tool answers this output: the wall stood and these words return as the frame's head — the call to load is refused")))
   assert.equal(closure.filter((block) => block.body.kind === "output" && block.body.status === "watchdog").length, 2)
-  // THE FRAME LEDGER: the parent's window states its child's standing by the record
-  assert.match(model.rootSystems.at(-1) ?? "", /\nframes 1 called · 1 exhausted \(#[0-9a-f]{12}\)\n/)
-  assert.doesNotMatch(model.rootSystems[0] ?? "", /\nframes /)
+  // THE FRAME LEDGER: the parent's window states its child's standing by the record, on the tail, never in the system prefix
+  assert.match(model.rootTails.at(-1) ?? "", /\n\n\[frames 1 called · 1 exhausted \(#[0-9a-f]{12}\)\]$/)
+  assert.doesNotMatch(model.rootSystems.join("\n"), /frames \d+ called/)
+  assert.doesNotMatch(model.rootTails[0] ?? "", /frames /)
 })
 
 test("THE RETURN CYCLE: a child that speaks when the wall's word asks returns those words as its head, and the parent reads them in the return", { timeout: 2_000 }, async () => {
@@ -2267,10 +2269,11 @@ test("THE RETURN CYCLE: a child that speaks when the wall's word asks returns th
   machine.start(fixture.export(), [{ kind: "text", text: "go" }])
   const run = await machine.run(12)
   assert.equal(run.halted, true)
-  assert.equal(model.toolCounts.length, 3)
+  assert.ok(model.toolCounts.length >= 3)
+  assert.equal(model.toolCounts.at(-1), 0)
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   assert.equal(closure.filter((block) => block.body.kind === "output" && block.body.status === "watchdog").length, 1)
-  assert.match(model.rootSystems.at(-1) ?? "", /\nframes 1 called · 1 returned \(#[0-9a-f]{12}\)\n/)
+  assert.match(model.rootTails.at(-1) ?? "", /\n\n\[frames 1 called · 1 returned \(#[0-9a-f]{12}\)\]$/)
   const spoken = machine.context().messages.flatMap((message) => message.role === "tool" && message.content[0]?.type === "tool_result" ? [String(message.content[0].content)] : [])
   assert.ok(spoken.some((text) => /^frame #[0-9a-f]{12} returned head #[0-9a-f]{12}\nthe report$/.test(text)), spoken.join("\n---\n"))
 })
@@ -2318,8 +2321,10 @@ test("THE FRAME IS A FUTURE: a frame entry loaded in flight reads as in flight w
   assert.equal(rootPasses, 5)
   // THE CALL RECEIPT STATES THE WAIT, and the ledger states the flight with the wait
   assert.match(rootMessages[1] ?? "", /frame #[0-9a-f]{12} called — in flight until its return lands on this line as `frame … returned head …` and wakes this frame; a call-free output waits for it/)
-  assert.match(rootSystems[2] ?? "", /\nframes 1 called · 1 in flight \(#[0-9a-f]{12}\) — each return lands on this line as a result and wakes this frame; a call-free output waits for it\n/)
-  assert.doesNotMatch(rootSystems[4] ?? "", /a call-free output waits/)
+  assert.match(rootMessages[2] ?? "", /\[frames 1 called · 1 in flight \(#[0-9a-f]{12}\) — each return lands on this line as a result and wakes this frame; a call-free output waits for it\]/)
+  assert.doesNotMatch(rootSystems.join("\n"), /frames \d+ called/)
+  assert.match(rootMessages[4] ?? "", /\[frames 1 called · 1 returned \(#[0-9a-f]{12}\)\]/)
+  assert.doesNotMatch(rootMessages[4] ?? "", /\[frames 1 called · 1 in flight/)
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   const receipts = closure.filter((block) => block.body.kind === "result" && JSON.stringify(block.content).includes('"frame":"#'))
   assert.equal(receipts.length, 2)
