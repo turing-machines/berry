@@ -1,12 +1,12 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { operationAt, readEvent, type Event } from "./record.ts"
-import type { Value } from "./value.ts"
+import { instructionAt, readEvent, type Event } from "./record.ts"
+import type { Json } from "./json.ts"
 
 export type Registers = Readonly<{
   head: Address
   base: Address
-  tag: Address
+  boot: Address
   frame?: Address
 }>
 
@@ -36,16 +36,16 @@ export const registers = (memory: Memory, history: Line): Registers => {
   let state: Registers | undefined
   for (const [at, { address, event }] of history.entries()) {
     if (event.kind === "boot") {
-      state = { head: address, base: address, tag: address }
+      state = { head: address, base: address, boot: address }
       continue
     }
     if (state === undefined) throw new Error("execution line has no boot")
     if (event.kind === "frame") {
-      const call = operationAt(memory, event.request, event.slot)
+      const call = instructionAt(memory, event.request, event.slot)
       if (call.kind !== "call") throw new Error("frame slot is not a call")
       const base = call.base === "head" ? address : call.base === "base" ? state.base : call.base
       if (!history.slice(0, at + 1).some((held) => held.address.equals(base))) throw new Error("frame base is not on its line")
-      state = { head: address, base, tag: state.tag, frame: address }
+      state = { head: address, base, boot: state.boot, frame: address }
       continue
     }
     state = { ...state, head: address }
@@ -54,15 +54,15 @@ export const registers = (memory: Memory, history: Line): Registers => {
   return state
 }
 
-export const invocation = (memory: Memory, state: Registers): Readonly<{ system: Address; argument?: Value }> => {
+export const invocation = (memory: Memory, state: Registers): Readonly<{ system: Address; argument?: Json }> => {
   if (state.frame !== undefined) {
     const event = readEvent(memory, state.frame)
     if (event.kind !== "frame") throw new Error("frame register does not name a frame")
-    const call = operationAt(memory, event.request, event.slot)
+    const call = instructionAt(memory, event.request, event.slot)
     if (call.kind !== "call") throw new Error("frame slot is not a call")
     return { system: call.system, ...(call.argument === undefined ? {} : { argument: call.argument }) }
   }
-  const event = readEvent(memory, state.tag)
-  if (event.kind !== "boot") throw new Error("tag register does not name a boot event")
+  const event = readEvent(memory, state.boot)
+  if (event.kind !== "boot") throw new Error("boot register does not name a boot event")
   return { system: event.system, ...(event.argument === undefined ? {} : { argument: event.argument }) }
 }

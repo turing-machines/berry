@@ -28,7 +28,7 @@ BerryServer ← Glass / console / peer
 - `memory/` — Address, canonical codec, Block, Memory, graph closure,
   Bundle, Payload
 - `processor/` — register restoration, context compilation, instruction
-  semantics, model-cycle commit
+  semantics, model-step commit
 - `model/` — Model port, stream observations, model catalog
 - `machine.ts` — one configured language machine and its durable root
 - `world/` — the outside door, Tools, Computer contract, processes, peer
@@ -81,9 +81,9 @@ targets.
 - `BERRY_PORT` — HTTP port; default `8787`
 - `BERRY_BIND` — listen address; default `127.0.0.1`
 - `BERRY_ORIGINS` — comma-separated additional browser origins
-- `BERRY_BUDGET` — model cycles per run; default `256`. Crossing the half,
+- `BERRY_BUDGET` — model steps per run; default `256`. Crossing the half,
   measure-refine, and convergence boundaries records a `monitor` input with
-  the exact remaining cycle count; exhaustion records the terminal watchdog.
+  the exact remaining step count; exhaustion records the terminal watchdog.
 - `BERRY_HTTP_MS` — `web_fetch` timeout; default `30000`
 - `BERRY_MODEL_ATTEMPTS` — finite model-wire attempts per generation; default `3`
 - `BERRY_MODEL_TIMEOUT_MS` — absolute deadline for one model-wire attempt,

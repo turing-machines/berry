@@ -81,7 +81,7 @@ Therefore the standing relation is a DAG by construction. Repeating an append
 of the same value is idempotent. Memory never interprets `Data`, enumerates its
 storage, resolves a name, or performs execution.
 
-Physical persistence is the two-operation `Storage` port `read/write`. Memory
+Physical persistence is the two-operation `ByteStorage` port `read/write`. Memory
 does not choose or construct a storage adapter.
 
 Memory may emit structured diagnostic observations for `get`, `append`, and
@@ -169,7 +169,7 @@ boot(system, argument?)
 frame(request, slot)
 receipt(predecessor, frame)
 input(predecessor, content)
-output(predecessor, items, reason)
+output(predecessor, items, finishReason)
 result(predecessor, request, slot, value)
 ```
 
@@ -181,25 +181,25 @@ Only the selected `head` is mutable outside Memory. All registers are a pure
 fold of its predecessor line:
 
 ```text
-Registers = { head, base, tag, frame? }
+Registers = { head, base, boot, frame? }
 ```
 
 - `head` is the selected newest event.
 - `base` is the exclusive lower bound of the projected message line.
-- `tag` is the boot event of the computation.
+- `boot` is the boot event of the computation.
 - `frame`, when present, is its most recent closed-call frame.
 - `system`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
 Boot appends `boot(system=root)`. It has no predecessor and is the zero of its line.
-Its address becomes `head`, `base`, and `tag`, so the initial message window is
+Its address becomes `head`, `base`, and `boot`, so the initial message window is
 empty. The Model is a Processor dependency and can be replaced without
 changing the imported Bundle.
 
-## 9. Projection and addressability
+## 9. Context compilation and addressability
 
-Before a Model step, the Processor deterministically projects the selected
-line into a context:
+Before a Model step, the Processor deterministically compiles the selected line
+into a context:
 
 ```text
 system   = rendered text at the derived system address
@@ -208,14 +208,14 @@ messages = events after base through head
 tools    = load, store, call
 ```
 
-Every Model response carries the normalized provider completion reason
+Every generation carries the normalized provider finish reason
 `stop`, `tool`, or `limit`, and the output event records it. Only `stop` closes
-the current computation. `tool` requires at least one operation and continues
+the current computation. `tool` requires at least one instruction and continues
 through its results; `limit` records an incomplete call-free generation and
-leaves the computation live for another cycle. A call-free output is therefore
+leaves the computation live for another step. A call-free output is therefore
 not by itself a return.
 
-The projection is not Memory and creates no Blocks. Recompiling the same head
+Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
 
 An Address is accepted from a Model only when its exact 64-hex spelling was
@@ -252,10 +252,10 @@ Every `call` follows one mechanism:
 3. A non-message receipt referring to the frame advances the caller line and
    makes the child reachable from its head.
 4. The frame Address is the initial child head. Folding it selects the child
-   system and base while inheriting the boot tag.
+   system and base while inheriting the boot register.
 5. The scheduler may advance caller and child independently.
 6. A terminal child head becomes the result value matching the original
-   request and slot, appended to the caller's current head. Projection reads
+   request and slot, appended to the caller's current head. Context compilation reads
    the child's terminal output; the result does not copy it.
 
 Frame folding requires its request and slot to name a recorded call. Syntax
@@ -264,12 +264,12 @@ alone cannot open a frame.
 ## 12. Ownership
 
 Memory owns immutable values and hash verification. Processor owns event
-meaning, register derivation, projection, and deterministic transitions.
+meaning, register derivation, context compilation, and deterministic transitions.
 Model supplies proposed output. Machine owns heads, scheduling, cancellation,
 Bundle import, and any later external-I/O boundary, but may not move linking,
 name resolution, or source conventions into Processor.
 
-Processor may likewise emit structured observations of registers, projection,
+Processor may likewise emit structured observations of registers, compiled context,
 output, instruction results, fork, join, and faults through an explicitly
 supplied observer. These observations are derived from transitions and never
 participate in register restoration or execution semantics.

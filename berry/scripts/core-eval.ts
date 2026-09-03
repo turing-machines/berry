@@ -4,13 +4,13 @@ import { Address } from "../memory/address.ts"
 import { Block } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
-import { Memory, type MemoryTrace, type Storage } from "../memory/memory.ts"
-import type { Context, Model, ModelItem, ModelResponse } from "../processor/port.ts"
+import { Memory, type ByteStorage, type MemoryTrace } from "../memory/memory.ts"
+import type { Context, Generation, GenerationItem, Model } from "../processor/model.ts"
 import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 
-class ProbeStorage implements Storage {
+class ProbeStorage implements ByteStorage {
   readonly bytes = new Map<string, Uint8Array>()
 
   read(address: Address): Uint8Array | undefined {
@@ -26,7 +26,7 @@ class ProbeStorage implements Storage {
   }
 }
 
-type Step = (context: Context) => readonly ModelItem[] | ModelResponse
+type Step = (context: Context) => readonly GenerationItem[] | Generation
 
 class ScriptedModel implements Model {
   readonly contexts: Context[] = []
@@ -36,13 +36,13 @@ class ScriptedModel implements Model {
     this.#steps = [...steps]
   }
 
-  respond(context: Context): Promise<ModelResponse> {
+  generate(context: Context): Promise<Generation> {
     this.contexts.push(context)
     const step = this.#steps.shift()
     if (step === undefined) throw new Error("scripted model has no next response")
     const result = step(context)
-    if (!Array.isArray(result)) return Promise.resolve(result as ModelResponse)
-    return Promise.resolve({ items: result, reason: result.some((item) => item.kind === "call") ? "tool" : "stop" })
+    if (!Array.isArray(result)) return Promise.resolve(result as Generation)
+    return Promise.resolve({ items: result, finishReason: result.some((item) => item.kind === "call") ? "tool" : "stop" })
   }
 }
 
@@ -173,15 +173,15 @@ const cases: readonly Case[] = [
       const processor = new Processor(memory, model, (event) => observations.push(event))
       const boot = processor.boot(root)
       const initial = processor.input(boot, [{ kind: "text", text: "INHERITED_TOKEN" }])
-      const caller = await processor.cycle(initial)
+      const caller = await processor.step(initial)
       const receipts = line(memory, caller).flatMap(({ event }) => event.kind === "receipt" ? [event] : [])
       assert.equal(receipts.length, 2)
       assert.deepEqual(receipts.map((receipt) => {
         const frame = line(memory, receipt.frame).at(-1)?.event
         return frame?.kind === "frame" ? frame.slot : undefined
       }), [1, 3])
-      const first = await processor.cycle(receipts[0]!.frame)
-      const second = await processor.cycle(receipts[1]!.frame)
+      const first = await processor.step(receipts[0]!.frame)
+      const second = await processor.step(receipts[1]!.frame)
       assert.throws(() => processor.join(caller, receipts[0]!.frame), /not terminal/)
       assert.throws(() => processor.join(processor.boot(root), first), /does not contain the frame request/)
       assert.throws(() => processor.join(caller, second), /out of order/)
@@ -206,9 +206,9 @@ const cases: readonly Case[] = [
       const processor = new Processor(memory, model, (event) => observations.push(event))
       const head = processor.boot(root)
       const before = closure(memory, head).length
-      await assert.rejects(() => processor.cycle(head), /not visible/)
+      await assert.rejects(() => processor.step(head), /not visible/)
       assert.equal(closure(memory, head).length, before)
-      assert.ok(observations.some((event) => event.kind === "processor.fault" && event.operation === "cycle"))
+      assert.ok(observations.some((event) => event.kind === "processor.fault" && event.transition === "step"))
     },
   },
   {
@@ -217,28 +217,28 @@ const cases: readonly Case[] = [
       const memory = new Memory(new ProbeStorage())
       const root = link(memory, { root: "root", units: new Map([["root", ["root"]]]) })
       const model = new ScriptedModel([
-        () => ({ items: [{ kind: "text", text: "PARTIAL" }], reason: "limit" }),
+        () => ({ items: [{ kind: "text", text: "PARTIAL" }], finishReason: "limit" }),
         (context) => {
           assert.equal(context.messages.at(-1)?.content, "PARTIAL")
-          return { items: [{ kind: "text", text: "COMPLETE" }], reason: "stop" }
+          return { items: [{ kind: "text", text: "COMPLETE" }], finishReason: "stop" }
         },
       ])
       const processor = new Processor(memory, model)
-      const partial = await processor.cycle(processor.boot(root))
+      const partial = await processor.step(processor.boot(root))
       const partialEvent = readEvent(memory, partial)
-      assert.equal(partialEvent.kind === "output" ? partialEvent.reason : undefined, "limit")
-      const complete = await processor.cycle(partial)
+      assert.equal(partialEvent.kind === "output" ? partialEvent.finishReason : undefined, "limit")
+      const complete = await processor.step(partial)
       const completeEvent = readEvent(memory, complete)
-      assert.equal(completeEvent.kind === "output" ? completeEvent.reason : undefined, "stop")
+      assert.equal(completeEvent.kind === "output" ? completeEvent.finishReason : undefined, "stop")
       assert.equal(model.contexts.length, 2)
 
       const childMemory = new Memory(new ProbeStorage())
       const parent = link(childMemory, { root: "root", units: new Map([["root", ["child=", { symbol: "child" }]], ["child", ["child"]]]) })
       const child = childMemory.get(parent)?.edges[0]
       assert.ok(child !== undefined)
-      const inconsistent = new ScriptedModel([() => ({ items: [{ kind: "call", tool: "call", arguments: { system: child.toString(), base: "head" } }], reason: "stop" })])
+      const inconsistent = new ScriptedModel([() => ({ items: [{ kind: "call", tool: "call", arguments: { system: child.toString(), base: "head" } }], finishReason: "stop" })])
       const guarded = new Processor(childMemory, inconsistent)
-      await assert.rejects(() => guarded.cycle(guarded.boot(parent)), /ended with stop while proposing an operation/)
+      await assert.rejects(() => guarded.step(guarded.boot(parent)), /finish reason stop has an instruction/)
     },
   },
 ]

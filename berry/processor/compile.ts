@@ -1,14 +1,14 @@
 import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { renderText } from "./text.ts"
-import { BYTE_PATTERN, encodeBytes } from "./bytes.ts"
-import type { Context, Message, Tool } from "./port.ts"
+import { decodeText } from "./text.ts"
+import { encodeHex, HEX_PATTERN } from "./hex.ts"
+import type { Context, ContextMessage, ToolDefinition } from "./model.ts"
 import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
-import { isOperation, operationAt, readEvent, type Content, type Event, type Operation } from "./record.ts"
-import type { Value } from "./value.ts"
+import { instructionAt, isInstruction, readEvent, type Content, type Event, type Instruction } from "./record.ts"
+import type { Json } from "./json.ts"
 
-const INSTRUCTIONS: readonly Tool[] = Object.freeze([
+const INSTRUCTIONS: readonly ToolDefinition[] = Object.freeze([
   {
     name: "load",
     description: "Read one visible block by its exact 64-hex address.",
@@ -17,7 +17,7 @@ const INSTRUCTIONS: readonly Tool[] = Object.freeze([
   {
     name: "store",
     description: "Append bytes with an explicit set of visible edge addresses.",
-    parameters: { type: "object", required: ["data", "edges"], additionalProperties: false, properties: { data: { type: "string", pattern: BYTE_PATTERN }, edges: { type: "array", items: { type: "string", pattern: ADDRESS_PATTERN } } } },
+    parameters: { type: "object", required: ["data", "edges"], additionalProperties: false, properties: { data: { type: "string", pattern: HEX_PATTERN }, edges: { type: "array", items: { type: "string", pattern: ADDRESS_PATTERN } } } },
   },
   {
     name: "call",
@@ -27,7 +27,7 @@ const INSTRUCTIONS: readonly Tool[] = Object.freeze([
 ])
 
 const blockText = (block: Block): string => {
-  return `data ${encodeBytes(block.data())}\nedges {${block.edges.map(String).join(", ")}}`
+  return `data ${encodeHex(block.data())}\nedges {${block.edges.map(String).join(", ")}}`
 }
 
 const contentText = (content: Content): string => content.map((part) => {
@@ -37,13 +37,13 @@ const contentText = (content: Content): string => content.map((part) => {
 
 const contentAddresses = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "reference" ? [part.address] : [])
 
-const operationAddresses = (item: Operation): readonly Address[] => {
+const instructionAddresses = (item: Instruction): readonly Address[] => {
   if (item.kind === "load") return [item.from]
   if (item.kind === "store") return item.edges
   return [item.system, ...(item.base instanceof Address ? [item.base] : [])]
 }
 
-const operation = (item: Operation): Readonly<{ tool: string; arguments: Value }> => {
+const toolCall = (item: Instruction): Readonly<{ tool: string; arguments: Json }> => {
   switch (item.kind) {
     case "load": return { tool: "load", arguments: { from: item.from.toString() } }
     case "store": return { tool: "store", arguments: { data: item.data, edges: item.edges.map(String) } }
@@ -52,16 +52,16 @@ const operation = (item: Operation): Readonly<{ tool: string; arguments: Value }
 }
 
 const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>): string => {
-  const operation = operationAt(memory, result.request, result.slot)
-  if (operation.kind === "load") {
-    if (!operation.from.equals(result.value)) throw new Error("load result does not name its source")
+  const instruction = instructionAt(memory, result.request, result.slot)
+  if (instruction.kind === "load") {
+    if (!instruction.from.equals(result.value)) throw new Error("load result does not name its source")
     const block = memory.get(result.value)
     if (block === undefined) throw new Error(`load result does not stand: ${result.value}`)
     return `${blockText(block)}\n${result.value}`
   }
-  if (operation.kind === "store") {
+  if (instruction.kind === "store") {
     const block = memory.get(result.value)
-    if (block === undefined || encodeBytes(block.data()) !== operation.data || !Address.same(block.edges, operation.edges)) throw new Error("store result does not name its value")
+    if (block === undefined || encodeHex(block.data()) !== instruction.data || !Address.same(block.edges, instruction.edges)) throw new Error("store result does not name its value")
     return result.value.toString()
   }
   const history = line(memory, result.value)
@@ -70,20 +70,20 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>):
   const frame = readEvent(memory, state.frame)
   if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("call result does not match its frame")
   const output = readEvent(memory, result.value)
-  if (output.kind !== "output" || output.reason !== "stop" || output.items.some(isOperation)) throw new Error("call result is not a terminal output")
+  if (output.kind !== "output" || output.finishReason !== "stop" || output.items.some(isInstruction)) throw new Error("call result is not a terminal output")
   return `${contentText(output.items as Content)}\n${result.value}`
 }
 
-export const project = (memory: Memory, history: Line, state: Registers): Context => {
+export const compile = (memory: Memory, history: Line, state: Registers): Context => {
   const invoked = invocation(memory, state)
   const systemAddress = invoked.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
-  const system = renderText(text)
+  const system = decodeText(text)
   const base = history.findIndex(({ address }) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
-  const messages: Message[] = []
+  const messages: ContextMessage[] = []
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
     if (event.kind === "input") {
@@ -91,15 +91,15 @@ export const project = (memory: Memory, history: Line, state: Registers): Contex
       messages.push({ role: "user", content: contentText(event.content) })
     }
     if (event.kind === "output") {
-      const words = event.items.filter((item) => !isOperation(item))
-      const operations = event.items.filter(isOperation)
-      for (const item of operations) for (const visible of operationAddresses(item)) addresses.add(visible.toString())
-      const calls = operations.map((item, slot) => ({ id: `${address}:${slot}`, ...operation(item) }))
+      const words = event.items.filter((item) => !isInstruction(item))
+      const instructions = event.items.filter(isInstruction)
+      for (const item of instructions) for (const visible of instructionAddresses(item)) addresses.add(visible.toString())
+      const calls = instructions.map((item, slot) => ({ id: `${address}:${slot}`, ...toolCall(item) }))
       if (calls.length > 0) addresses.add(address.toString())
       messages.push({ role: "assistant", content: contentText(words), ...(calls.length === 0 ? {} : { calls }) })
     }
     if (event.kind === "result") {
-      const requested = operationAt(memory, event.request, event.slot)
+      const requested = instructionAt(memory, event.request, event.slot)
       addresses.add(event.request.toString())
       addresses.add(event.value.toString())
       if (requested.kind === "load") {

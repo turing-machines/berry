@@ -1,7 +1,7 @@
 import { Address } from "./address.ts"
 import { Block } from "./block.ts"
 
-export interface Storage {
+export interface ByteStorage {
   read(address: Address): Uint8Array | undefined
   write(address: Address, bytes: Uint8Array): void
 }
@@ -18,10 +18,10 @@ const reason = (error: unknown): string => error instanceof Error ? error.messag
 
 /** The verified partial function Address ⇀ Block. */
 export class Memory {
-  readonly #storage: Storage
+  readonly #storage: ByteStorage
   readonly #observe: MemoryObserver | undefined
 
-  constructor(storage: Storage, observe?: MemoryObserver) {
+  constructor(storage: ByteStorage, observe?: MemoryObserver) {
     this.#storage = storage
     this.#observe = observe
   }
