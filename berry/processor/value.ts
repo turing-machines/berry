@@ -26,7 +26,7 @@ const compare = (left: string, right: string): number => {
 
 export const isRecord = (value: unknown): value is Readonly<Record<string, Value>> => typeof value === "object" && value !== null && !Array.isArray(value)
 
-export const stringify = (value: Value): string => {
+const stringify = (value: Value): string => {
   if (value === null || typeof value === "boolean" || typeof value === "string") return typeof value === "string" ? scalar(value) : JSON.stringify(value)
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new Error("number is not finite")

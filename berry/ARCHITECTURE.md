@@ -91,7 +91,7 @@ primitive derived operation is:
 closure(root) = the finite down-set reachable through edges
 ```
 
-The returned parent-before-child array is a deterministic traversal used for
+The returned target-before-referrer array is a deterministic traversal used for
 exchange. The graph value itself is a set; traversal order adds no graph
 semantics.
 
@@ -105,12 +105,14 @@ Block.
 Bundle = encode(root, closure(root))
 ```
 
-The Bundle contains the root address followed by every closure Block exactly
-once in parent-before-child order. Decode verifies every Block hash, standing
-order, uniqueness, the final root, full reachability from that root, and the
-absence of trailing bytes. Blocks outside the root closure are invalid.
-Its bytes begin directly with the root and block count; the calling operation
-already supplies the format, so no magic or version prefix repeats it.
+The Bundle contains every closure Block exactly once in target-before-referrer
+order. It is a nonempty sequence of byte-length followed by canonical Block
+bytes; EOF terminates the sequence. The address of each Block is derived from
+those bytes, and the root is derived as the final Block. Decode verifies standing order, uniqueness, full
+reachability from that root, and the absence of trailing bytes. Blocks outside
+the root closure are invalid. The calling operation already supplies the
+format, so no count, magic, repeated address, root field, or version prefix
+remains.
 
 `exportBundle(memory, root)` produces those bytes. `importBundle(memory,
 bundle)` appends the verified Blocks and returns `root`. Once imported, the

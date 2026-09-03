@@ -10,10 +10,7 @@ export type Registers = Readonly<{
   frame?: Address
 }>
 
-export type Line = Readonly<{
-  addresses: readonly Address[]
-  events: readonly Event[]
-}>
+export type Line = readonly Readonly<{ address: Address; event: Event }>[]
 
 const predecessorOf = (memory: Memory, event: Event): Address | undefined => {
   if (event.kind === "boot") return undefined
@@ -24,26 +21,20 @@ const predecessorOf = (memory: Memory, event: Event): Address | undefined => {
 }
 
 export const line = (memory: Memory, head: Address): Line => {
-  const addresses: Address[] = []
-  const events: Event[] = []
+  const entries: { address: Address; event: Event }[] = []
   let cursor: Address | undefined = head
   while (cursor !== undefined) {
     const event = readEvent(memory, cursor)
-    addresses.push(cursor)
-    events.push(event)
+    entries.push({ address: cursor, event })
     cursor = predecessorOf(memory, event)
   }
-  addresses.reverse()
-  events.reverse()
-  return Object.freeze({ addresses: Object.freeze(addresses), events: Object.freeze(events) })
+  return Object.freeze(entries.reverse())
 }
 
 /** All registers are a fold of the selected head. */
-export const registers = (memory: Memory, head: Address): Registers => {
-  const history = line(memory, head)
+export const registers = (memory: Memory, history: Line): Registers => {
   let state: Registers | undefined
-  for (const [at, event] of history.events.entries()) {
-    const address = history.addresses[at] as Address
+  for (const [at, { address, event }] of history.entries()) {
     if (event.kind === "boot") {
       state = { head: address, base: address, tag: address }
       continue
@@ -53,7 +44,7 @@ export const registers = (memory: Memory, head: Address): Registers => {
       const call = operationAt(memory, event.request, event.slot)
       if (call.kind !== "call") throw new Error("frame slot is not a call")
       const base = call.base === "head" ? address : call.base === "base" ? state.base : call.base
-      if (!history.addresses.slice(0, at + 1).some((held) => held.equals(base))) throw new Error("frame base is not on its line")
+      if (!history.slice(0, at + 1).some((held) => held.address.equals(base))) throw new Error("frame base is not on its line")
       state = { head: address, base, tag: state.tag, frame: address }
       continue
     }

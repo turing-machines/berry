@@ -1,11 +1,12 @@
 import { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeBytes } from "./bytes.ts"
 import { renderText } from "./text.ts"
 import type { Context, Model, ModelItem } from "./port.ts"
 import { project } from "./projector.ts"
-import { appendEvent, isOperation, readEvent, type Content, type Operation, type OutputItem } from "./record.ts"
-import { line, registers, type Registers } from "./registers.ts"
+import { appendEvent, isOperation, readEvent, type Content, type Event, type Operation, type OutputItem } from "./record.ts"
+import { line, registers } from "./registers.ts"
 import { isRecord, type Value } from "./value.ts"
 
 const exactKeys = (value: Readonly<Record<string, Value>>, required: readonly string[], optional: readonly string[] = []): void => {
@@ -43,7 +44,7 @@ const operation = (item: Extract<ModelItem, { kind: "call" }>, context: Context)
     const named = args["edges"]
     if (!Array.isArray(named)) throw new Error("store.edges is not an array")
     const edges = named.map((held) => visibleAddress(context, held, "store edge"))
-    return { kind: "store", data: args["data"], edges: [...new Map(edges.map((edge) => [edge.toString(), edge])).values()].sort(Address.compare) }
+    return { kind: "store", data: args["data"], edges: edgeSet(edges) }
   }
   if (item.tool === "call") {
     exactKeys(args, ["system", "base"], ["argument"])
@@ -59,7 +60,7 @@ const operation = (item: Extract<ModelItem, { kind: "call" }>, context: Context)
   throw new Error(`unknown instruction: ${item.tool}`)
 }
 
-const answered = (memory: Memory, head: Address, request: Address, slot: number): boolean => line(memory, head).events.some((event) => event.kind === "result" && event.request.equals(request) && event.slot === slot)
+const halted = (event: Event): boolean => event.kind === "output" && !event.items.some(isOperation)
 
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
 export class Processor {
@@ -79,14 +80,15 @@ export class Processor {
   }
 
   input(head: Address, content: Content): Address {
-    registers(this.#memory, head)
+    registers(this.#memory, line(this.#memory, head))
     return appendEvent(this.#memory, { kind: "input", predecessor: head, content })
   }
 
   async cycle(headAt: Address, signal?: AbortSignal): Promise<Address> {
-    const before = registers(this.#memory, headAt)
-    if (this.#halted(before)) return before.head
-    const context = project(this.#memory, before.head)
+    const history = line(this.#memory, headAt)
+    const before = registers(this.#memory, history)
+    if (halted(history.at(-1)!.event)) return before.head
+    const context = project(this.#memory, history, before)
     const response = await this.#model.respond(context, signal)
     const items: OutputItem[] = response.map((item) => item.kind === "text" ? { kind: "text", text: item.text } : operation(item, context))
     const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items })
@@ -105,7 +107,7 @@ export class Processor {
         const target = this.#memory.get(item.system)
         if (target === undefined) throw new Error(`call system does not stand: ${item.system}`)
         renderText(target)
-        if (item.base instanceof Address && !line(this.#memory, before.head).addresses.some((address) => address.equals(item.base as Address))) throw new Error(`call base is not on the selected line: ${item.base}`)
+        if (item.base instanceof Address && !history.some(({ address }) => address.equals(item.base as Address))) throw new Error(`call base is not on the selected line: ${item.base}`)
         const frame = appendEvent(this.#memory, { kind: "frame", request: output, slot })
         head = appendEvent(this.#memory, { kind: "receipt", predecessor: head, frame })
       }
@@ -114,21 +116,17 @@ export class Processor {
     return head
   }
 
-  returned(caller: Address, child: Address): Address {
-    const state = registers(this.#memory, child)
+  join(caller: Address, child: Address): Address {
+    const childLine = line(this.#memory, child)
+    const state = registers(this.#memory, childLine)
     if (state.frame === undefined) throw new Error("returned head has no frame")
-    if (!this.#halted(state)) throw new Error("returned head is not terminal")
+    if (!halted(childLine.at(-1)!.event)) throw new Error("returned head is not terminal")
     const frame = readEvent(this.#memory, state.frame)
     if (frame.kind !== "frame") throw new Error("frame register does not name a frame")
     const callerLine = line(this.#memory, caller)
-    if (!callerLine.addresses.some((address) => address.equals(frame.request))) throw new Error("caller does not contain the frame request")
-    if (!callerLine.events.some((event) => event.kind === "receipt" && event.frame.equals(state.frame as Address))) throw new Error("caller does not contain the frame receipt")
-    if (answered(this.#memory, caller, frame.request, frame.slot)) throw new Error("call already has a result")
+    if (!callerLine.some(({ address }) => address.equals(frame.request))) throw new Error("caller does not contain the frame request")
+    if (!callerLine.some(({ event }) => event.kind === "receipt" && event.frame.equals(state.frame as Address))) throw new Error("caller does not contain the frame receipt")
+    if (callerLine.some(({ event }) => event.kind === "result" && event.request.equals(frame.request) && event.slot === frame.slot)) throw new Error("call already has a result")
     return appendEvent(this.#memory, { kind: "result", predecessor: caller, request: frame.request, slot: frame.slot, value: child })
-  }
-
-  #halted(state: Registers): boolean {
-    const event = readEvent(this.#memory, state.head)
-    return event.kind === "output" && !event.items.some(isOperation)
   }
 }

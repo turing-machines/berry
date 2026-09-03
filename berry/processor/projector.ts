@@ -4,7 +4,7 @@ import type { Memory } from "../memory/memory.ts"
 import { renderText } from "./text.ts"
 import { BYTE_PATTERN, encodeBytes } from "./bytes.ts"
 import type { Context, Message, Tool } from "./port.ts"
-import { invocation, line, registers } from "./registers.ts"
+import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
 import { isOperation, operationAt, readEvent, type Content, type Event, type Operation } from "./record.ts"
 import type { Value } from "./value.ts"
 
@@ -64,7 +64,8 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>):
     if (block === undefined || encodeBytes(block.data()) !== operation.data || !Address.same(block.edges, operation.edges)) throw new Error("store result does not name its value")
     return result.value.toString()
   }
-  const state = registers(memory, result.value)
+  const history = line(memory, result.value)
+  const state = registers(memory, history)
   if (state.frame === undefined) throw new Error("call result has no frame")
   const frame = readEvent(memory, state.frame)
   if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("call result does not match its frame")
@@ -73,29 +74,24 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>):
   return `${contentText(output.items as Content)}\n${result.value}`
 }
 
-export const project = (memory: Memory, head: Address): Context => {
-  const state = registers(memory, head)
+export const project = (memory: Memory, history: Line, state: Registers): Context => {
   const invoked = invocation(memory, state)
   const systemAddress = invoked.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
   const system = renderText(text)
-  const history = line(memory, head)
-  const base = history.addresses.findIndex((address) => address.equals(state.base))
+  const base = history.findIndex(({ address }) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
   const messages: Message[] = []
-  for (let at = base + 1; at < history.events.length; at += 1) {
-    const event = history.events[at]
-    const address = history.addresses[at] as Address
-    if (event === undefined) continue
+  for (let at = base + 1; at < history.length; at += 1) {
+    const { address, event } = history[at] as Line[number]
     if (event.kind === "input") {
       for (const visible of contentAddresses(event.content)) addresses.add(visible.toString())
       messages.push({ role: "user", content: contentText(event.content) })
     }
     if (event.kind === "output") {
-      const words = event.items.filter((item) => !isOperation(item)) as Content
-      for (const visible of contentAddresses(words)) addresses.add(visible.toString())
+      const words = event.items.filter((item) => !isOperation(item))
       const operations = event.items.filter(isOperation)
       for (const item of operations) for (const visible of operationAddresses(item)) addresses.add(visible.toString())
       const calls = operations.map((item, slot) => ({ id: `${address}:${slot}`, ...operation(item) }))
@@ -109,9 +105,6 @@ export const project = (memory: Memory, head: Address): Context => {
       if (requested.kind === "load") {
         const loaded = memory.get(event.value)
         if (loaded !== undefined) for (const edge of loaded.edges) addresses.add(edge.toString())
-      } else if (requested.kind === "call") {
-        const returned = readEvent(memory, event.value)
-        if (returned.kind === "output") for (const visible of contentAddresses(returned.items.filter((item): item is Content[number] => !isOperation(item)))) addresses.add(visible.toString())
       }
       messages.push({ role: "tool", content: resultText(memory, event), call: `${event.request}:${event.slot}` })
     }

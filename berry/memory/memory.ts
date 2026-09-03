@@ -16,23 +16,31 @@ export class Memory {
 
   append(data: Uint8Array, edges: Iterable<Address>): Address {
     const block = new Block(data, edges)
+    const bytes = block.bytes()
+    const address = Address.hash(bytes)
     for (const edge of block.edges) {
       if (this.get(edge) === undefined) throw new Error(`edge does not stand: ${edge}`)
     }
-    const standing = this.#storage.read(block.address)
+    const standing = this.#storage.read(address)
     if (standing !== undefined) {
-      const observed = Block.decode(block.address, standing)
-      if (!observed.equals(block)) throw new Error(`different bytes stand at ${block.address}`)
-      return block.address
+      const observed = Block.decode(standing)
+      if (!observed.address.equals(address)) throw new Error(`block bytes do not hash to ${address}`)
+      if (!observed.equals(block)) throw new Error(`different bytes stand at ${address}`)
+      return address
     }
-    this.#storage.write(block.address, block.bytes())
-    const written = this.#storage.read(block.address)
-    if (written === undefined || !Block.decode(block.address, written).equals(block)) throw new Error(`storage did not preserve ${block.address}`)
-    return block.address
+    this.#storage.write(address, bytes)
+    const written = this.#storage.read(address)
+    if (written === undefined) throw new Error(`storage did not preserve ${address}`)
+    const observed = Block.decode(written)
+    if (!observed.equals(block)) throw new Error(`storage did not preserve ${address}`)
+    return address
   }
 
   get(address: Address): Block | undefined {
     const bytes = this.#storage.read(address)
-    return bytes === undefined ? undefined : Block.decode(address, bytes)
+    if (bytes === undefined) return undefined
+    const block = Block.decode(bytes)
+    if (!block.address.equals(address)) throw new Error(`block bytes do not hash to ${address}`)
+    return block
   }
 }

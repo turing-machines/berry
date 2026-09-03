@@ -15,7 +15,7 @@ const unhex = (text: string): Uint8Array => {
 export class Address {
   readonly #bytes: Uint8Array
 
-  private constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array) {
     if (bytes.length !== BYTES) throw new Error(`an address is ${BYTES} bytes`)
     this.#bytes = bytes.slice()
     Object.freeze(this)
@@ -54,5 +54,4 @@ export class Address {
   toString(): string {
     return hex(this.#bytes)
   }
-
 }

@@ -3,49 +3,40 @@ import { Block } from "./block.ts"
 import { closure } from "./graph.ts"
 import type { Memory } from "./memory.ts"
 
-const ADDRESS_BYTES = 32
 const U32 = 4
 const MAX_U32 = 0xffffffff
-
-const addressFrom = (bytes: Uint8Array): Address => Address.parse([...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join(""))
 
 type Decoded = Readonly<{ root: Address; blocks: readonly Block[] }>
 
 const parse = (bytes: Uint8Array): Decoded => {
-  if (bytes.length < ADDRESS_BYTES + U32) throw new Error("bundle is truncated")
+  if (bytes.length === 0) throw new Error("bundle is empty")
+  if (bytes.length < U32) throw new Error("bundle is truncated")
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let cursor = 0
-  const root = addressFrom(bytes.subarray(cursor, cursor + ADDRESS_BYTES))
-  cursor += ADDRESS_BYTES
-  const count = view.getUint32(cursor)
-  cursor += U32
   const blocks: Block[] = []
-  const standing = new Set<string>()
-  for (let at = 0; at < count; at += 1) {
-    if (cursor + ADDRESS_BYTES + U32 > bytes.length) throw new Error("bundle is truncated")
-    const address = addressFrom(bytes.subarray(cursor, cursor + ADDRESS_BYTES))
-    cursor += ADDRESS_BYTES
+  const standing = new Map<string, Block>()
+  while (cursor < bytes.length) {
+    if (cursor + U32 > bytes.length) throw new Error("bundle is truncated")
     const size = view.getUint32(cursor)
     cursor += U32
     if (cursor + size > bytes.length) throw new Error("bundle block is truncated")
-    const block = Block.decode(address, bytes.subarray(cursor, cursor + size))
+    const encoded = bytes.subarray(cursor, cursor + size)
+    const block = Block.decode(encoded)
     cursor += size
-    const key = address.toString()
-    if (standing.has(key)) throw new Error(`bundle repeats block ${address}`)
+    const key = block.address.toString()
+    if (standing.has(key)) throw new Error(`bundle repeats block ${block.address}`)
     for (const edge of block.edges) if (!standing.has(edge.toString())) throw new Error(`bundle block precedes edge ${edge}`)
     blocks.push(block)
-    standing.add(key)
+    standing.set(key, block)
   }
-  if (cursor !== bytes.length) throw new Error("bundle has trailing bytes")
-  if (blocks.length === 0 || !blocks.at(-1)?.address.equals(root)) throw new Error("bundle root is not its final block")
+  const root = blocks.at(-1)!.address
 
   const reached = new Set<string>()
   const expected: Address[] = []
-  const byAddress = new Map(blocks.map((block) => [block.address.toString(), block]))
   const visit = (address: Address): void => {
     const key = address.toString()
     if (reached.has(key)) return
-    const block = byAddress.get(key)
+    const block = standing.get(key)
     if (block === undefined) throw new Error(`bundle omits block ${address}`)
     reached.add(key)
     for (const edge of block.edges) visit(edge)
@@ -61,22 +52,13 @@ const parse = (bytes: Uint8Array): Decoded => {
 export type Bundle = Uint8Array
 
 export const exportBundle = (memory: Memory, root: Address): Bundle => {
-  const blocks = closure(memory, root)
-  if (blocks.length > MAX_U32) throw new Error("bundle has too many blocks")
-  const encoded = blocks.map((block) => block.bytes())
+  const encoded = closure(memory, root).map((block) => block.bytes())
   for (const bytes of encoded) if (bytes.length > MAX_U32) throw new Error("bundle block exceeds u32")
-  const size = ADDRESS_BYTES + U32 + encoded.reduce((sum, bytes) => sum + ADDRESS_BYTES + U32 + bytes.length, 0)
+  const size = encoded.reduce((sum, bytes) => sum + U32 + bytes.length, 0)
   const out = new Uint8Array(size)
   const view = new DataView(out.buffer)
   let cursor = 0
-  out.set(root.bytes(), cursor)
-  cursor += ADDRESS_BYTES
-  view.setUint32(cursor, blocks.length)
-  cursor += U32
-  for (const [at, block] of blocks.entries()) {
-    const bytes = encoded[at] as Uint8Array
-    out.set(block.address.bytes(), cursor)
-    cursor += ADDRESS_BYTES
+  for (const bytes of encoded) {
     view.setUint32(cursor, bytes.length)
     cursor += U32
     out.set(bytes, cursor)
@@ -87,9 +69,6 @@ export const exportBundle = (memory: Memory, root: Address): Bundle => {
 
 export const importBundle = (memory: Memory, bundle: Bundle): Address => {
   const decoded = parse(bundle)
-  for (const block of decoded.blocks) {
-    const address = memory.append(block.data(), block.edges)
-    if (!address.equals(block.address)) throw new Error(`import changed block address ${block.address}`)
-  }
+  for (const block of decoded.blocks) memory.append(block.data(), block.edges)
   return decoded.root
 }

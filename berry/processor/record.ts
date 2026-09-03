@@ -1,21 +1,20 @@
 import { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { isByteText } from "./bytes.ts"
 import { decode, encode, isRecord, type Value } from "./value.ts"
 
 const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 
-export type Content = readonly (
-  | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "reference"; address: Address }>
-)[]
+type Text = Readonly<{ kind: "text"; text: string }>
+export type Content = readonly (Text | Readonly<{ kind: "reference"; address: Address }>)[]
 
 export type Operation =
   | Readonly<{ kind: "load"; from: Address }>
   | Readonly<{ kind: "store"; data: string; edges: readonly Address[] }>
   | Readonly<{ kind: "call"; system: Address; base: "head" | "base" | Address; argument?: Value }>
 
-export type OutputItem = Content[number] | Operation
+export type OutputItem = Text | Operation
 
 export const isOperation = (item: OutputItem): item is Operation => item.kind === "load" || item.kind === "store" || item.kind === "call"
 
@@ -26,8 +25,6 @@ export type Event =
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[] }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
-
-const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "reference" ? [part.address] : [])
 
 const operationEdges = (operation: Operation): readonly Address[] => {
   switch (operation.kind) {
@@ -43,11 +40,11 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "boot": values = [event.system]; break
     case "frame": values = [event.request]; break
     case "receipt": values = [event.predecessor, event.frame]; break
-    case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
-    case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "text" || item.kind === "reference" ? contentEdges([item]) : operationEdges(item))]; break
+    case "input": values = [event.predecessor, ...event.content.flatMap((part) => part.kind === "reference" ? [part.address] : [])]; break
+    case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "text" ? [] : operationEdges(item))]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
-  return Object.freeze([...new Map(values.map((value) => [value.toString(), value])).values()].sort(Address.compare))
+  return edgeSet(values)
 }
 
 const indexer = (edges: readonly Address[]): ((address: Address) => number) => {
@@ -59,19 +56,12 @@ const indexer = (edges: readonly Address[]): ((address: Address) => number) => {
   }
 }
 
-const partValue = (part: Content[number], edge: (address: Address) => number): Value => {
-  if (part.kind === "text") return { text: part.text }
-  return { reference: edge(part.address) }
-}
-
-const contentValue = (content: Content, edge: (address: Address) => number): Value => content.map((part) => partValue(part, edge))
-
 const operationValue = (operation: Operation, edge: (address: Address) => number): Value => {
   switch (operation.kind) {
     case "load": return { load: edge(operation.from) }
     case "store": {
       if (!isByteText(operation.data)) throw new Error("store data is not lowercase hexadecimal bytes")
-      return { store: operation.data, edges: operation.edges.map(edge) }
+      return { store: operation.data, edges: edgeSet(operation.edges).map(edge) }
     }
     case "call": return { call: edge(operation.system), base: operation.base instanceof Address ? edge(operation.base) : operation.base, ...(operation.argument === undefined ? {} : { argument: operation.argument }) }
   }
@@ -83,8 +73,8 @@ const eventValue = (event: Event, edges: readonly Address[]): Value => {
     case "boot": return { event: "boot", system: edge(event.system), ...(event.argument === undefined ? {} : { argument: event.argument }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "receipt": return { event: "receipt", predecessor: edge(event.predecessor), frame: edge(event.frame) }
-    case "input": return { event: "input", predecessor: edge(event.predecessor), content: contentValue(event.content, edge) }
-    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => item.kind === "text" || item.kind === "reference" ? partValue(item, edge) : operationValue(item, edge)) }
+    case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => part.kind === "text" ? { text: part.text } : { reference: edge(part.address) }) }
+    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => item.kind === "text" ? { text: item.text } : operationValue(item, edge)) }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -135,7 +125,9 @@ const parseEvent = (value: Value, edges: readonly Address[]): Event => {
     const items = event["items"].map((held): OutputItem => {
       const item = record(held, "output item")
       const operation = parseOperation(item, edges)
-      return operation ?? parseContent([held], edges)[0] as Content[number]
+      if (operation !== undefined) return operation
+      if (typeof item["text"] === "string" && Object.keys(item).length === 1) return { kind: "text", text: item["text"] }
+      throw new Error("output item is invalid")
     })
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items }
   }

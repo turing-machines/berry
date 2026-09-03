@@ -5,7 +5,7 @@ const ADDRESS_BYTES = 32
 
 const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 
-const canonicalEdges = (edges: Iterable<Address>): readonly Address[] => {
+export const edgeSet = (edges: Iterable<Address>): readonly Address[] => {
   const unique = new Map<string, Address>()
   for (const edge of edges) unique.set(edge.toString(), edge)
   return Object.freeze([...unique.values()].sort(Address.compare))
@@ -18,23 +18,19 @@ export class Block {
 
   constructor(data: Uint8Array, edges: Iterable<Address>) {
     this.#data = data.slice()
-    this.edges = canonicalEdges(edges)
+    this.edges = edgeSet(edges)
     Object.freeze(this)
   }
 
-  static decode(address: Address, encoded: Uint8Array): Block {
-    if (!Address.hash(encoded).equals(address)) throw new Error(`block bytes do not hash to ${address}`)
+  static decode(encoded: Uint8Array): Block {
     if (encoded.length < HEADER) throw new Error("block is truncated")
     const count = new DataView(encoded.buffer, encoded.byteOffset, HEADER).getUint32(0)
     const body = HEADER + count * ADDRESS_BYTES
     if (body > encoded.length) throw new Error("block edge table is truncated")
-    const edges = Array.from({ length: count }, (_, at) => Address.parse(
-      [...encoded.subarray(HEADER + at * ADDRESS_BYTES, HEADER + (at + 1) * ADDRESS_BYTES)]
-        .map((byte) => byte.toString(16).padStart(2, "0")).join(""),
-    ))
-    const ordered = canonicalEdges(edges)
-    if (ordered.length !== edges.length || ordered.some((edge, at) => !edge.equals(edges[at] as Address))) throw new Error("block edges are not a canonical set")
-    return new Block(encoded.slice(body), ordered)
+    const edges = Array.from({ length: count }, (_, at) => new Address(encoded.subarray(HEADER + at * ADDRESS_BYTES, HEADER + (at + 1) * ADDRESS_BYTES)))
+    const block = new Block(encoded.slice(body), edges)
+    if (block.edges.length !== edges.length || block.edges.some((edge, at) => !edge.equals(edges[at] as Address))) throw new Error("block edges are not a canonical set")
+    return block
   }
 
   get address(): Address {
@@ -46,15 +42,11 @@ export class Block {
   }
 
   bytes(): Uint8Array {
-    return Block.encode(this.#data, this.edges)
-  }
-
-  static encode(data: Uint8Array, edges: readonly Address[]): Uint8Array {
-    if (edges.length > 0xffffffff) throw new Error("block has too many edges")
-    const out = new Uint8Array(HEADER + edges.length * ADDRESS_BYTES + data.length)
-    new DataView(out.buffer).setUint32(0, edges.length)
-    for (const [at, edge] of edges.entries()) out.set(edge.bytes(), HEADER + at * ADDRESS_BYTES)
-    out.set(data, HEADER + edges.length * ADDRESS_BYTES)
+    if (this.edges.length > 0xffffffff) throw new Error("block has too many edges")
+    const out = new Uint8Array(HEADER + this.edges.length * ADDRESS_BYTES + this.#data.length)
+    new DataView(out.buffer).setUint32(0, this.edges.length)
+    for (const [at, edge] of this.edges.entries()) out.set(edge.bytes(), HEADER + at * ADDRESS_BYTES)
+    out.set(this.#data, HEADER + this.edges.length * ADDRESS_BYTES)
     return out
   }
 
