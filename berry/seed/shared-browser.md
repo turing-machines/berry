@@ -5,13 +5,13 @@ page is a REAL browser guest the desktop glass renders natively: the
 operator drives it there directly, off the record, with full fidelity —
 video, audio, logins that survive restarts. The `shared-browser` program
 is the other operator: your driver on the machine's own road. Do not call it
-as a bounded tool. In `namespace entries`, locate `shared-browser` and copy
-the exact visible `#` hex address shown beside it into `spawn.command`; put the
-first page in `spawn.args` as `["--url", "<address>"]` (a bare `["<address>"]`
-reads the same), set the `pane` title, and set `notify` to `terminal`. A
-positive call deliberately has no fake address example here. The program's
-source is that addressed value itself: `load` the address to read it — never
-hunt the host for a binary.
+as a bounded tool. Put `#shared-browser` — the namespace label under the
+local mark — in `spawn.command`; put the first page in `spawn.args` as
+`["--url", "<address>"]` (a bare `["<address>"]` reads the same), set the
+`pane` title, set `notify` to `terminal`, and await readiness with
+`waitFor: "stderr"`: the receipt carries the program's `ready` event, which
+lists its command dialect. The program's source is that addressed value
+itself: `load` the label to read it — never hunt the host for a binary.
 
 What this browser is NOT: a second road to the machine's own pages. A live
 process is already on the dock by its route tab the moment its `route`
@@ -21,11 +21,9 @@ loopback host here — the driver refuses them (`not_a_web_page`) and names the
 road that already stands. This browser is for the outside web with the
 operator: a site to read together, a login that outlives the session.
 
-The program's label is not an outside-tool reference and adding `#` to the
-label does not make one. Never append arguments to the addressed command
-string. The spawn result is the launch acknowledgement; do not add
-`waitFor` or timeout to the spawn — readiness is a process event, while stdout
-is reserved for answers to later drive commands.
+Never append arguments to the addressed command string. Stdout is reserved
+for answers to later drive commands; the program's own events — ready,
+faults — arrive on stderr.
 
 The machine provisions the pane at the spawn and hands the program its
 drive wire; the pane stands — and the glass raises its dock tab — once the

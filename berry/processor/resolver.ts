@@ -38,6 +38,8 @@ const localWord = (value: string): string | undefined => {
 /** The exact finite projection of capabilities rendered to the model (§7). */
 export class Resolver {
   readonly #byDesignation: ReadonlyMap<string, Address>
+  /** designations two values claim: occupied, never decorated into another */
+  readonly #ambiguous: ReadonlySet<string>
   readonly #byValue: ReadonlyMap<string, string>
   readonly #addressSyntax: ReadonlyMap<string, Address>
 
@@ -74,6 +76,7 @@ export class Resolver {
     }
     const resolved = new Map([...candidates].flatMap(([designation, values]) => values.length === 1 ? [[designation, values[0] as Address]] : []))
     this.#byDesignation = resolved
+    this.#ambiguous = new Set([...candidates].flatMap(([designation, values]) => values.length === 1 ? [] : [designation]))
     this.#byValue = byValue
     this.#addressSyntax = addressSyntax
   }
@@ -110,17 +113,37 @@ export class Resolver {
     return word
   }
 
+  /** A word resolves as written, or — THE DECORATED LABEL — as a visible
+   * label under the local mark or a leading `./`: `#research.md` and
+   * `./research.md` name what `research.md` names, because the mark is the
+   * model's own prior for "this is a reference" and a decoration is not a
+   * different name (a live model was refused a program it had named). */
   resolve(word: string): Address | undefined {
     const local = localWord(word)
     if (local !== undefined) return this.#addressSyntax.get(local)
-    return this.#byDesignation.get(word)
+    const exact = this.#byDesignation.get(word)
+    if (exact !== undefined || this.#ambiguous.has(word)) return exact
+    return this.#byDesignation.get(this.#undecorated(word) ?? "")
+  }
+
+  #undecorated(word: string): string | undefined {
+    if (word.startsWith("#")) return word.slice(1)
+    if (word.startsWith("./")) return word.slice(2)
+    return undefined
+  }
+
+  /** A marked label — `#shared-terminal` — is a reference in an argument
+   * tree exactly when the bare label is visible; an unmarked label stays a
+   * value, so a written filename never becomes a typed edge by accident. */
+  #markedLabel(held: string): boolean {
+    return held.startsWith("#") && localWord(held) === undefined && this.#byDesignation.has(held.slice(1))
   }
 
   #argumentReferenceScan(value: Json): Readonly<{ references: ReadonlyMap<string, Address>; invisible: readonly string[] }> {
     const references = new Map<string, Address>()
     const invisible: string[] = []
     eachString(value, (held) => {
-      if (localWord(held) === undefined) return
+      if (localWord(held) === undefined && !this.#markedLabel(held)) return
       const address = this.resolve(held)
       if (address === undefined) invisible.push(held)
       else references.set(held, address)
@@ -129,8 +152,9 @@ export class Resolver {
   }
 
   /** Json has one universal reference form: a whole string whose spelling is
-   * an address. Every other string remains a value. The returned relation is
-   * local to one argument tree and exposes no unused window capability. */
+   * an address, or a visible label under the local mark. Every other string
+   * remains a value. The returned relation is local to one argument tree
+   * and exposes no unused window capability. */
   argumentReferences(value: Json): ReadonlyMap<string, Address> {
     return this.#argumentReferenceScan(value).references
   }

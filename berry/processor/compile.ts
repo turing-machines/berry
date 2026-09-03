@@ -165,6 +165,7 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
         system: { type: "string", description: "Exact visible Tree label, shown address or current register word of the child system." },
         base: { description: "head for a closed window, base for the caller window, or any exact visible label or shown address projected onto the caller lineage.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition. Name every needed value by its exact visible address — a named address is recorded as a typed edge of the child's frame and the child reads it with load; copying — or summarizing — a visible value's content into the argument is strictly worse than naming it: name the addresses and let the child read the originals. A child that must read THIS window's fresh results takes base \"base\" instead — the caller's window stays visible and nothing needs naming at all." },
+        steps: { type: "integer", minimum: 1, description: "The child's cycle budget: its window states `cycles k of N` beside its registers, and at N the frame returns its terminal Block to you as any exhausted child does. Never above this line's own remaining budget. A routine with a finite phase count — search, fetch, one repair — is called with that count." },
       },
       required: ["system", "base"],
       additionalProperties: false,
@@ -227,6 +228,7 @@ export class ContextCompiler {
 
     const argument = this.#argument(registers)
     const tools = this.#tools(registers)
+    const gauge = this.#cycleGauge(registers, lineage)
     let visible = visibleAfterBase
     if (registers.frame !== undefined) visible = visible.filter((block) => !block.address.equals(registers.frame as Address))
     if (argument !== undefined) visible = visible.filter((block) => !block.address.equals(argument.owner))
@@ -238,7 +240,7 @@ export class ContextCompiler {
     // model's own act and needs no statement.
     let cut = 0
     while (true) {
-      const context = this.#render(registers, visible, argument, tools, cut)
+      const context = this.#render(registers, visible, argument, tools, cut, gauge)
       if (context.size <= this.#limits.contextWindow) return context
       if (visible.length === 0) throw new ProcessorFault("context_overflow", "the system, argument and instruction table exceed the model window")
       visible = visible.slice(1)
@@ -246,7 +248,21 @@ export class ContextCompiler {
     }
   }
 
-  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number): Context {
+  /** THE CYCLE GAUGE of a frame called with `steps`: the count is the
+   * record's own — the model outputs on this frame's line since its entry
+   * — against the declared wall, stated where the registers are, so a
+   * budget is never enforced without its gauge (a routine's "at most three
+   * turns" once lived as a counter in prose). */
+  #cycleGauge(registers: Registers, lineage: Lineage): string | undefined {
+    if (registers.frame === undefined) return undefined
+    const call = frameCallOf(this.#memory, this.#graph, this.#block(registers.frame, "frame"))
+    const declared = CanonicalCodec.isRecord(call?.args) ? call.args["steps"] : undefined
+    if (!Number.isSafeInteger(declared) || (declared as number) < 1) return undefined
+    const spent = (lineage.after(registers.frame) ?? []).filter((block) => block.body.kind === "output" && block.provenance === "model").length
+    return `cycles ${spent} of ${declared as number}`
+  }
+
+  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number, gauge?: string): Context {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const namespace = this.#namespace(registers.tag)
@@ -274,6 +290,7 @@ export class ContextCompiler {
       `base ${addresses.addressOf(registers.base)}`,
       `namespace ${addresses.addressOf(namespace.root)}`,
       `tools ${addresses.addressOf(toolTable)}`,
+      ...(gauge === undefined ? [] : [gauge]),
     ].join(" · ")
     const namespaceTable = this.#namespaceText(namespace.entries, addresses)
     let argumentSection = ""

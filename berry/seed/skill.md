@@ -55,19 +55,11 @@ installer.
    the glass (Install on that Tree) or through `POST /install` with the label
    and the Tree's address, after which the label stands in `namespace` beside
    the routines and the machine states the reseed as a fresh declaration on
-   this line. So return the prepared Tree for that boundary, propose its
-   label, and state that installation is pending until `namespace` names it;
-   a workspace copy is not an installed skill and must never be reported as
-   one. In particular, never write “installed”, “installation complete”, or
-   an equivalent success claim when no namespace binding stands, even if the
-   source was cloned, admitted, loaded, and used successfully in the current
-   task; once the binding stands, the window's `namespace` shows the label and
-   `load {"from":"<label>","path":["SKILL.md"]}` reads its guidance. The
-   successful `read_directory` result already carries the durable Tree value.
-   Never `store` a prepared-skill summary, an address transcription, or
-   another copy “so it survives”: output and tool results already survive,
-   prose addresses are not graph edges, and
-   `store` cannot create the missing namespace binding.
+   this line. The admission receipt itself says so — admitted, not
+   installed, the binding the operator's act — so return the prepared Tree
+   for that boundary, propose its label, and report the standing the receipt
+   states; once the binding stands, the window's `namespace` shows the label
+   and `load {"from":"<label>","path":["SKILL.md"]}` reads its guidance.
    Do not offer to perform that binding later through the model door; name
    it as the operator's act.
 5. Do only the requested work. If the operator supplied a task as well as the

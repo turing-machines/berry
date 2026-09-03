@@ -338,6 +338,7 @@ class OutputProjection {
 export class RunTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "run",
+    resource: "computer",
     description: "Run one immutable program to termination on the attached computer. The command is one explicit visible Block address whose bytes are executable; complete stdin is closed after input and the terminal status and output are returned as data.",
     parameters: {
       type: "object",
@@ -386,6 +387,7 @@ export class RunTool implements Tool {
 export class BashTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "bash",
+    resource: "computer",
     description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. The session is bounded: every process the command starts ends with it — a launcher's daemon or nohup form included — and the end states what still ran; a program that must outlive the command is spawned in its foreground form. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, its notify policy selects later observations, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
     parameters: {
       type: "object",
@@ -450,7 +452,8 @@ export class BashTool implements Tool {
 export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
-    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran; an args[0] equal to command is the C convention's argv[0] and is not appended. A namespace label, with or without #, addresses nothing, and a command the shell would read as only comments is refused before launch; so is a command whose first word is a workspace file without the execute bit — a script runs under its interpreter (command \"python3 app.py\"), never as the command with the interpreter among args. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
+    resource: "computer",
+    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran; an args[0] equal to command is the C convention's argv[0] and is not appended. A visible namespace label under the local mark — #shared-terminal — addresses that program; a bare label is shell text; and a command the shell would read as only comments is refused before launch; so is a command whose first word is a workspace file without the execute bit — a script runs under its interpreter (command \"python3 app.py\"), never as the command with the interpreter among args. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
     parameters: {
       type: "object",
       properties: {
@@ -556,6 +559,7 @@ export class SpawnTool implements Tool {
 export class StdinTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "stdin",
+    resource: "computer",
     description: "Write to one live process — exactly one of text and from; end true closes its stdin after the complete write. With waitFor, the same result carries the observed prefix through the first selected event — write a command and read its answer in one pass; the events consumed here never arrive again as process input messages, and on timeout the write still stands while later output follows the session's observation policy. Output the policy held instead of recording leads that prefix; the receipt's held counts the frames it carried and dropped what its bound let fall.",
     parameters: {
       type: "object",
@@ -628,6 +632,7 @@ export class StdinTool implements Tool {
 export class StopTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "stop",
+    resource: "computer",
     description: "Ensure that exactly one Berry session, named by the process value returned from its launch, has terminated. This is the lifecycle operation for a spawned session; it never pattern-matches host PIDs or commands.",
     parameters: {
       type: "object",
@@ -677,6 +682,7 @@ export class StopTool implements Tool {
 export class ProcessesTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "processes",
+    resource: "computer",
     description: "List the attached computer's currently live process sessions.",
     parameters: { type: "object", properties: {}, additionalProperties: false },
   }

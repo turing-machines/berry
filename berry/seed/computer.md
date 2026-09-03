@@ -35,16 +35,11 @@ processes, and a loopback port is reachable both ways.
    accepts only an explicit visible Block address and may take an `args` vector. Chain commands
    only when they form one operation whose later parts must not run after an
    earlier failure. Pass complete stdin through `input`; EOF follows it.
-   Separate Tool calls in one completion are concurrent siblings. Never place
-   a file write/edit beside a command that consumes or verifies that file, or
-   a process stop beside its replacement launch. Observe the first result and
-   make the dependent call in the next completion. Loading a routine because
-   this task needs its discipline is likewise a semantic dependency: observe
-   the load before the first outside act governed by it; a probe is not
-   independent merely because it consumes no bytes from the load result. A
-   sibling command's file may stand when results are displayed but did not
-   stand when a concurrent `read_file` began; later existence cannot rewrite
-   that earlier observation.
+   Acts on the computer in one completion run in the order written, each
+   after the one before it answered, so a write and its reader, or a stop
+   and its replacement launch, may share one completion in that order.
+   Loading a routine is a semantic dependency: observe the load before the
+   first outside act it governs.
 3. Read the whole result. `ok: true` says only that the command ran and was
    observed; `exitCode` and `signal` are terminal truth;
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or

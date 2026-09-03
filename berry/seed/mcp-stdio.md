@@ -20,9 +20,9 @@ gateway's workspace-local socket.
    a continuing session depend on a moving `latest` selector. If a runtime
    component is missing, use the documented installer belonging to that exact
    server package and version, not a similarly named sibling package.
-2. From the namespace entries, take the explicit visible Block address shown
-   for `mcp-gateway`. Start exactly one gateway with `spawn`, placing that
-   address in `command` and passing `--socket`, the workspace-local socket,
+2. Start exactly one gateway with `spawn`, placing `#mcp-gateway` — the
+   namespace label under the local mark — in `command` and passing
+   `--socket`, the workspace-local socket,
    `--`, and the exact server command through `args`. Select `waitFor: "stdout"`
    under a finite `timeoutMs`. Verify that the event carried in that result is
    the gateway's `ready` stdout event before claiming protocol readiness. Keep
@@ -31,8 +31,7 @@ gateway's workspace-local socket.
    and removes a stale socket. Never unlink its socket with `bash`. A restart is
    an ordered transition: first commit `stop`, then start the replacement in a
    later completion. Do not poll the socket for readiness.
-3. From the same namespace projection, place the explicit visible Block
-   address of `mcp-client` in `run.command`, select `framing: "files"`, pass no
+3. Place `#mcp-client` in `run.command`, select `framing: "files"`, pass no
    client request through `args`, and pass exactly one JSON object through
    `input`; the client reads requests only from stdin.
    The input object is `{ "socket": ".mcp/<name>.sock" }` to list,

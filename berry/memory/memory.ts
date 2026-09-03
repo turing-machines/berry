@@ -43,6 +43,12 @@ export class Memory {
     return address
   }
 
+  /** The address a draft takes — content-addressed, so a draft that already
+   * stands answers its standing address before any append. */
+  addressOf(draft: BlockDraft): Address {
+    return Address.derive("block", this.#blocks.encode(draft))
+  }
+
   /** GET for Blocks. A Blob is not a Block; absence remains an ordinary
    * partial-function result. */
   get(address: Address): Block | undefined {

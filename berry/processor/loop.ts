@@ -1,6 +1,7 @@
 import { Address } from "../memory/address.ts"
-import type { Content } from "../memory/block.ts"
+import type { Call, Content } from "../memory/block.ts"
 import { faultContent, valueContent } from "../memory/block.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import type { Resources, Wall } from "./accounting.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { RunResult, StepResult } from "./processor.ts"
@@ -54,6 +55,8 @@ type LoopOptions = Readonly<{
     /** Service the door's staged words at the instruction boundary. */
     absorb(): void
     callerAt(frame: Address): Address | undefined
+    /** the call a live frame entry names, as the record spells it */
+    callAt(frame: Address): Call | undefined
     /** the declared capacities: open slots, live frames, fork depth */
     capacity(): Resources
     commit(head: Address): void
@@ -311,6 +314,12 @@ export class Loop {
     for (const request of fresh) this.#slots.set(slotKey(request), owner)
     const capacity = this.#transition.capacity()
     let started = 0
+    // THE RESOURCE ORDER: acts on one shared mutable resource run in the
+    // order they were written, each starting when the one before it has
+    // answered; a tool that names none, and a call, start at once (a live
+    // model was told in twelve lines of prose never to put a write beside
+    // its reader)
+    const chains = new Map<string, Promise<void>>()
     for (const request of fresh) {
       const refusal = this.#refusal(request, owner, capacity, open + started)
       if (refusal !== undefined) {
@@ -319,7 +328,13 @@ export class Loop {
         continue
       }
       if (request.tool !== "call") started += 1
-      this.#slot(request, owner, maxSteps, run)
+      const resource = request.tool === "call" ? undefined : this.#resourceOf(request.tool)
+      if (resource === undefined) {
+        this.#slot(request, owner, maxSteps, run)
+        continue
+      }
+      const prior = chains.get(resource) ?? Promise.resolve()
+      chains.set(resource, prior.then(() => this.#serve(request, owner)))
     }
     if (owner.kind === "frame" && fresh.length > 0) this.#publish()
     return fresh.length
@@ -378,18 +393,51 @@ export class Loop {
     if (!parent.driving && this.#outstanding(parent) === 0) void this.#drive(parent)
   }
 
+  /** The shared mutable resource a tool's acts land on, by its
+   * declaration; nothing for a tool that names none. */
+  #resourceOf(tool: string): string | undefined {
+    return this.#tools.definitions.find((definition) => definition.name === tool)?.resource
+  }
+
   /** One slot's service. A tool starts concurrently and lands by arrival. A call is
    * an ordinary tool whose answer is the receipt: the frame forks and the
    * slot answers NOW, naming the frame entry — the frame's one identity;
-   * the return rides later. */
+   * the return rides later. THE STANDING CALL: the same call — system,
+   * base and argument as recorded — while its frame still lives answers
+   * that frame's receipt again instead of forking a twin (a receipt is the
+   * launch; a live model relaunched over its own standing receipts). A
+   * declared `steps` is the child's own cycle wall, never above its caller's. */
   #slot(request: ToolRequest, owner: Owner, maxSteps: number, run?: number): void {
     if (request.tool === "call") {
+      const standing = this.#standingCall(request, owner)
+      if (standing !== undefined) {
+        this.#log?.info("call_standing", { request: request.output.value, at: request.at, frame: standing.value })
+        this.#land(request, owner, plain([...valueContent(standing), { kind: "text", text: `[this call already stands as frame #${standing.digest}, still running: its return arrives on this line as it lands; a different argument is a different call]\n` }]))
+        return
+      }
       const frame = this.#transition.fork(request)
-      this.#adopt(frame, frame, maxSteps, run)
+      const asked = CanonicalCodec.isRecord(request.args) ? request.args["steps"] : undefined
+      const limit = Number.isSafeInteger(asked) && (asked as number) > 0 ? Math.min(asked as number, maxSteps) : maxSteps
+      this.#adopt(frame, frame, limit, run)
       this.#land(request, owner, plain(valueContent(frame)))
       return
     }
     void this.#serve(request, owner)
+  }
+
+  /** A live frame of this owner whose recorded call spells the same
+   * system, base and argument as the request, or nothing. */
+  #standingCall(request: ToolRequest, owner: Owner): Address | undefined {
+    const spelling = new CanonicalCodec()
+    const asked = spelling.stringify(request.args)
+    for (const held of this.#frames.values()) {
+      const caller = this.#transition.callerAt(held.frame)
+      const sameOwner = owner.kind === "line" ? caller === undefined : caller?.equals(owner.frame) === true
+      if (!sameOwner) continue
+      const call = this.#transition.callAt(held.frame)
+      if (call !== undefined && spelling.stringify(call.args) === asked) return held.frame
+    }
+    return undefined
   }
 
   async #serve(request: ToolRequest, owner: Owner): Promise<void> {

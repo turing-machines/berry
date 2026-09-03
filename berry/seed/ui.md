@@ -75,19 +75,20 @@ its loopback URL to the operator, or start a second presentation server.
    reaches the web but can never call this machine's doors, so bake the
    data it shows into it and re-declare the surface when the data changes —
    a swap is a fresh mount and local page state dies. Assets are addressed
-   payloads, inlined bytes, or data URLs. The eye hands its appearance in
-   as `--host-*` custom properties and a `data-host-theme` attribute on the
-   page root; reference them only for a page meant to follow the eye's
-   look. A page's death — a script error, a failed resource, a blocked
+   payloads, inlined bytes, or data URLs. The eye hands a surface page its
+   appearance as the custom properties `--host-background`, `--host-surface`,
+   `--host-panel`, `--host-ink`, `--host-ink-muted`, `--host-border`,
+   `--host-accent`, `--host-on-accent`, `--host-ok`, `--host-warn`,
+   `--host-danger`, and sets `data-host-theme` on the page root itself;
+   reference them only for a surface meant to follow the eye's look — a
+   routed page (6) draws itself and receives none. A page's death — a script error, a failed resource, a blocked
    request — returns as a {"view":{"slot":N,"fault":...}} message: read it
    and fix the page instead of re-storing it unchanged. A `page_door` fault
    names a path the page asked of this machine's origin outside `/route/`
    and its own `/view/` labels: the server that answered that path
    elsewhere does not stand behind a surface. Bake the data in, bake the
    process route in, or take the surface down with `from: null` when a
-   live route already presents that page. The taught token
-   names are exactly: background, surface, panel, ink, ink-muted, border,
-   accent, on-accent, ok, warn, danger.
+   live route already presents that page.
 
 5. A page crosses the existing file seam in one of two directions. Prefer
    `write_file {"path":"<name>.html","text":"<complete page>"}` when you

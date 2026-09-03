@@ -301,6 +301,15 @@ const treeFiles = (node: FileNode): Readonly<{ files: readonly string[]; fileCou
   return { files: files.slice(0, LISTED_FILES), fileCount: files.length }
 }
 
+/** THE INSTALLATION LAW, stated on the admission of a skill Tree: admitted
+ * is not installed, and the binding is the operator's act (a live model
+ * wrote "installed" over a workspace copy; the teaching then forbade the
+ * word in four sentences). */
+const skillRoad = (node: FileNode, path: string): Content => {
+  if (node.kind !== "tree" || !node.entries.some((entry) => entry.label === "SKILL.md" && entry.node.kind === "file")) return []
+  return [{ kind: "text", text: `[admitted, not installed: this skill Tree stands in memory and its guidance reads with load {"from":"${path}","path":["SKILL.md"]}; a durable namespace binding is the operator's act — Install on this Tree in the glass, or POST /install with a label and this Tree's address — and until namespace names that label, nothing is installed]` }]
+}
+
 const presentationRoad = (node: FileNode, value: Address): Content => {
   const presents = node.kind === "file"
     ? node.mediaType === "text/html"
@@ -313,7 +322,8 @@ const presentationRoad = (node: FileNode, value: Address): Content => {
 class ReadFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_file",
-    description: "Read one workspace file at this call's own observation boundary into graph memory as an immutable media-agnostic typed Payload. Calls in one completion are concurrent: a sibling command that creates or changes the path cannot precede this read; observe its result, then read in the next completion. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit, counted in lines, for the initial text page. That page stands in this result as its text: read it here and answer from it. A later page exists only when the receipt's next is not null — then load the returned value at that character offset; load nothing to re-read what this result already shows.",
+    resource: "computer",
+    description: "Read one workspace file at this call's own observation boundary into graph memory as an immutable media-agnostic typed Payload. Acts on the computer requested in one completion run in the order written, so a sibling command written before this read runs first and this read sees its file. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit, counted in lines, for the initial text page. That page stands in this result as its text: read it here and answer from it. A later page exists only when the receipt's next is not null — then load the returned value at that character offset; load nothing to re-read what this result already shows.",
     parameters: {
       type: "object",
       properties: {
@@ -415,6 +425,7 @@ type AppliedEdit = Readonly<{
 class EditFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "edit_file",
+    resource: "computer",
     description: "Atomically edit one UTF-8 workspace file by one or more exact text replacements. Edits apply in order. Each old value must match exactly once unless all is true; expect asserts the exact match count. A failure leaves the file unchanged. Line numbers in read_file output are navigation metadata and must not be copied into old. The complete resulting file is returned as one immutable graph value.",
     parameters: {
       type: "object",
@@ -595,7 +606,8 @@ class EditFile extends FileTool {
 class ReadDirectory extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_directory",
-    description: "Read one complete workspace directory at this call's own observation boundary into graph memory as a nested Tree of immutable typed Payloads. The receipt lists the Tree's files as relative paths (bounded, with the full count): load {\"from\":[\"<path>/<file>\"]} reads one, so the admitted Tree is never descended by a second read_directory or an ls. Calls in one completion are concurrent: observe a sibling creator's result before reading its path in the next completion.",
+    resource: "computer",
+    description: "Read one complete workspace directory at this call's own observation boundary into graph memory as a nested Tree of immutable typed Payloads. The receipt lists the Tree's files as relative paths (bounded, with the full count): load {\"from\":[\"<path>/<file>\"]} reads one, so the admitted Tree is never descended by a second read_directory or an ls. Acts on the computer requested in one completion run in the order written: a sibling creator written first has run when this read begins.",
     parameters: {
       type: "object",
       properties: { path: { type: "string", description: "Directory path relative to the workspace." } },
@@ -610,13 +622,14 @@ class ReadDirectory extends FileTool {
     const node = concealedNode(this.files.read(path), this.conceal)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
     const root = this.graph.read(node, "world")
-    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }]
+    return [...presentationRoad(node, root), ...skillRoad(node, path), { kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 
 class WriteFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "write_file",
+    resource: "computer",
     description: "Write one graph value or complete new text outward to a workspace file in one gesture. It never reads bytes already present at path: if bash, run, spawn, or another outside program created the desired file, use read_file to admit that file instead. When the content already stands — especially as a previous model answer — call write_file directly with that output's leading # address in from; never copy it through store or text first. text is complete new UTF-8 content, admitted to memory before the external write. from instead names an exact visible Payload, all-text data block, or output whose words become the file. Exactly one of text and from. The written value is returned as one immutable graph value bound to its path.",
     parameters: {
       type: "object",
@@ -658,6 +671,7 @@ class WriteFile extends FileTool {
 class WriteDirectory extends FileTool {
   readonly definition: ToolDefinition = {
     name: "write_directory",
+    resource: "computer",
     description: "Write one visible nested Tree of Payloads to an empty workspace directory.",
     parameters: {
       type: "object",

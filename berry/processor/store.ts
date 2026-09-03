@@ -1,5 +1,5 @@
 import { Address } from "../memory/address.ts"
-import type { Part } from "../memory/block.ts"
+import type { Block, Content, Part } from "../memory/block.ts"
 import { BlockDraft, blocksOf, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
@@ -106,6 +106,48 @@ const canonicalTree = (content: readonly Json[]): readonly Json[] => {
   ]
 }
 
+/** The text parts a block carries, whatever its kind. */
+const textsOf = (block: Block): readonly string[] => {
+  const parts: Content = block.body.kind === "output" ? block.body.items.flatMap((item) => item.kind === "text" ? [item] : []) : block.content
+  return parts.flatMap((part) => part.kind === "text" ? [part.text.trim()] : [])
+}
+
+/** THE STORE RECEIPT STATES WHAT STOOD: memory is content-addressed, so a
+ * draft that already stands appends nothing and says so; a draft whose
+ * words already stand in a visible block — the caller's own answer, a
+ * returned head, a quoted result — names that block, because the address
+ * that stands is the operand the copy was made for (six teachings once
+ * repeated "never store a note before saying it"). A refusal would cage;
+ * the receipt teaches. */
+const standingNotes = (memory: Memory, addresses: Resolver, output: Block, drafts: readonly Readonly<{ address: Address; stood: boolean; content: readonly Part[]; at: number }>[]): Content => {
+  const spell = (address: Address): string => {
+    try {
+      return addresses.addressOf(address)
+    } catch {
+      return `#${address.digest}`
+    }
+  }
+  const visible = new Map<string, Address>()
+  visible.set(output.address.value, output.address)
+  for (const address of addresses.table.values()) visible.set(address.value, address)
+  const spoken = new Map<string, Address>()
+  for (const address of visible.values()) {
+    const block = memory.get(address)
+    if (block === undefined) continue
+    for (const text of textsOf(block)) if (text !== "" && !spoken.has(text)) spoken.set(text, address)
+  }
+  const notes: Content[number][] = []
+  for (const { address, stood, content, at } of drafts) {
+    if (stood) {
+      notes.push({ kind: "text", text: `[blocks[${at}] already stood as ${spell(address)}: nothing new was appended]\n` })
+      continue
+    }
+    const echoed = content.flatMap((part) => part.kind === "text" ? [spoken.get(part.text.trim())] : []).find((held) => held !== undefined)
+    if (echoed !== undefined) notes.push({ kind: "text", text: `[blocks[${at}] repeats words already standing at ${spell(echoed)}; that address already serves as an operand — the copy was appended]\n` })
+  }
+  return notes
+}
+
 export const storeInstruction = (memory: Memory, graph: Graph): Instruction => ({
   validate: (args, addresses) => {
     storedBlocks(memory, args["blocks"], addresses)
@@ -142,10 +184,11 @@ export const storeInstruction = (memory: Memory, graph: Graph): Instruction => (
       })
     }))
   },
-  execute: (args, addresses) => {
+  execute: (args, addresses, output) => {
     const blocks = storedBlocks(memory, args["blocks"], addresses)
     const values: Address[] = []
-    for (const block of blocks) {
+    const drafts: Array<Readonly<{ address: Address; stood: boolean; content: readonly Part[]; at: number }>> = []
+    for (const [at, block] of blocks.entries()) {
       const content: Part[] = block.content.map((part): Part => {
         if (part.kind !== "block") return part
         if (typeof part.block !== "number") return { kind: "block", block: part.block }
@@ -153,9 +196,14 @@ export const storeInstruction = (memory: Memory, graph: Graph): Instruction => (
         if (address === undefined) throw new ProcessorFault("parse_failure", `store block index ${part.block} is not earlier`)
         return { kind: "block", block: address }
       })
-      values.push(memory.append(BlockDraft.data(content)))
+      const draft = BlockDraft.data(content)
+      const address = memory.addressOf(draft)
+      // standing is read BEFORE the append: content-addressed memory makes
+      // the append itself silent about whether anything was new
+      drafts.push({ address, stood: memory.contains(address), content, at })
+      values.push(memory.append(draft))
     }
     const roots = graph.tips(values)
-    return valueContent(...roots)
+    return [...valueContent(...roots), ...standingNotes(memory, addresses, output, drafts)]
   },
 })

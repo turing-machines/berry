@@ -10,9 +10,11 @@ bundle, and at most one repair bundle. A bundle may contain several independent
 tool calls. After the repair bundle, synthesize with named gaps; never announce
 "one more search" and reopen acquisition.
 
-The visible history is the phase counter. There are at most three
-tool-bearing turns in this frame: SEARCH, FETCH, and optional REPAIR. Once a
-phase's call Block stands, it is consumed and cannot be repeated. Loading a
+The visible history is the phase counter: at most three tool-bearing turns
+in this frame — SEARCH, FETCH, and optional REPAIR — and a caller selects
+this routine with `steps: 3`, so the window's `cycles k of 3` is that
+counter. Once a phase's call Block stands, it is consumed and cannot be
+repeated. Loading a
 payload slice or replacing blocked evidence belongs to REPAIR; it does not
 open another acquisition phase.
 
@@ -45,7 +47,8 @@ open another acquisition phase.
    author in this frame: when the complete deliverable already stands as one
    just-returned child value, never re-speak or re-derive it — end with one
    brief handoff naming that value's address; the spoken address rides your
-   child head as a typed edge the caller follows. A call-free turn ends the
+   child head as a typed edge the caller follows, and a store of that value
+   would only be told on its receipt that it already stood. A call-free turn ends the
    current work immediately and
    irreversibly: there is no later synthesis turn. Therefore never end with a
    transition such as "I have enough" or "now I will write the report"; write

@@ -67,6 +67,8 @@ const callInstruction: Instruction = {
     assertVisible(addresses, args)
     operandOf(addresses, args["system"])
     if (args["base"] !== "head" && args["base"] !== "base") operandOf(addresses, args["base"])
+    const steps = args["steps"]
+    if (steps !== undefined && (!Number.isSafeInteger(steps) || (steps as number) < 1)) throw new ProcessorFault("parse_failure", "call.steps must be a positive integer: the child's cycle budget")
   },
   relocate: (args, spelling) => {
     const relocated: Record<string, Json> = { ...args }
@@ -135,6 +137,7 @@ export class Processor {
       transition: {
         absorb: () => this.#absorb?.(),
         callerAt: (frame) => this.#callerAt(frame),
+        callAt: (frame) => frameCallOf(this.#memory, this.#graph, this.#block(frame)),
         capacity: () => this.#organ.resources,
         commit: (head) => this.#commit(head),
         exhaustAt: (head, wall) => this.#exhaustAt(head, wall),

@@ -2037,3 +2037,126 @@ test("an answer served under the old lifetime cannot land in the slot a new life
   assert.equal(answers.length, 1)
   machine.stop()
 })
+
+/** One probe tool: records its start and end, optionally holds until released. */
+const probeTool = (name: string, order: string[], resource?: string, gate?: Promise<void>): Tool => ({
+  definition: { name, description: `Return ${name}.`, parameters: { type: "object" }, ...(resource === undefined ? {} : { resource }) },
+  invoke: async () => {
+    order.push(`${name}:start`)
+    if (gate !== undefined) await gate
+    order.push(`${name}:end`)
+    return [{ kind: "json", value: { ok: true, name } }]
+  },
+})
+
+test("THE RESOURCE ORDER: acts on one resource in one bundle run as written, each after the one before answered, while a sibling naming none overlaps", { timeout: 2_000 }, async () => {
+  const order: string[] = []
+  let release: (() => void) | undefined
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const tools = new Tools([probeTool("write", order, "computer", held), probeTool("read", order, "computer"), probeTool("search", order)])
+  const model = new ScriptedModel([
+    ScriptedModel.bundle({ tool: "write", args: {} }, { tool: "read", args: {} }, { tool: "search", args: {} }),
+    ScriptedModel.say("done"),
+  ])
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory: volatileMemory(), model, tools, head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  const running = machine.run(2)
+  await until(() => order.includes("write:start") && order.includes("search:end"))
+  // the second act on the resource waits for the first to answer; the one naming none already ran
+  assert.equal(order.includes("read:start"), false)
+  release?.()
+  const result = await running
+  assert.equal(result.halted, true)
+  assert.deepEqual(order.filter((held) => !held.startsWith("search")), ["write:start", "write:end", "read:start", "read:end"])
+})
+
+class StandingCallModel implements Model {
+  readonly childPasses: string[] = []
+  #rootPasses = 0
+
+  respond(context: Context): Promise<ModelResponse> {
+    if (context.system.text.includes("child system")) {
+      this.childPasses.push(context.system.text)
+      return Promise.resolve(ScriptedModel.say("child done"))
+    }
+    this.#rootPasses += 1
+    if (this.#rootPasses === 1) {
+      return Promise.resolve(ScriptedModel.bundle(
+        { tool: "call", args: { system: "child.md", base: "head", argument: "the one task" } },
+        { tool: "call", args: { system: "child.md", base: "head", argument: "the one task" } },
+      ))
+    }
+    return Promise.resolve(ScriptedModel.say("joined"))
+  }
+}
+
+test("THE STANDING CALL: the same call while its frame lives answers the standing receipt, and no twin frame forks", { timeout: 2_000 }, async () => {
+  const model = new StandingCallModel()
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export(), [{ kind: "text", text: "go" }])
+  const run = await machine.run(8)
+  assert.equal(run.halted, true)
+  assert.equal(model.childPasses.length, 1)
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  assert.equal(closure.filter((block) => forkOf(block) !== undefined).length, 1)
+  const receipts = closure.filter((block) => block.body.kind === "result" && block.content.some((part) => part.kind === "text" && part.text.includes("this call already stands as frame")))
+  assert.equal(receipts.length, 1)
+  const twin = receipts[0]
+  assert.ok(twin !== undefined)
+  const frame = closure.find((block) => forkOf(block) !== undefined)
+  assert.ok(frame !== undefined)
+  // the standing receipt names the very frame the first call forked
+  assert.ok(twin.content.some((part) => part.kind === "block" && part.block.equals(frame.address)))
+})
+
+class BudgetedCallModel implements Model {
+  readonly gauges: string[] = []
+  #rootPasses = 0
+
+  respond(context: Context): Promise<ModelResponse> {
+    if (context.system.text.includes("child system")) {
+      const gauge = /cycles \d+ of \d+/.exec(context.system.text)?.[0]
+      this.gauges.push(gauge ?? "no gauge")
+      // the child never finishes on its own: every cycle asks another read
+      return Promise.resolve(ScriptedModel.call("load", { from: "head" }))
+    }
+    this.#rootPasses += 1
+    if (this.#rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "count to the wall", steps: 2 }))
+    return Promise.resolve(ScriptedModel.say("joined"))
+  }
+}
+
+test("call.steps is the child's own cycle wall with its gauge in the window: the frame returns exhausted at the declared count", { timeout: 2_000 }, async () => {
+  const model = new BudgetedCallModel()
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export(), [{ kind: "text", text: "go" }])
+  const run = await machine.run(12)
+  assert.equal(run.halted, true)
+  assert.deepEqual(model.gauges, ["cycles 0 of 2", "cycles 1 of 2"])
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  assert.ok(closure.some((block) => JSON.stringify(block.content).includes('"exhausted":"steps"')))
+})
+
+test("THE STORE RECEIPT STATES WHAT STOOD: an echo of visible words names their address, and a draft that already stands appends nothing", { timeout: 2_000 }, async () => {
+  const model = new ScriptedModel([
+    ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "go" }] }] }),
+    ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "go" }] }] }),
+    ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "a fact nobody spoke" }] }] }),
+    ScriptedModel.say("done"),
+  ])
+  const memory = volatileMemory()
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  const run = await machine.run(6)
+  assert.equal(run.halted, true)
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  const receipts = closure.filter((block) => block.body.kind === "result").map((block) => block.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""))
+  assert.equal(receipts.filter((text) => /blocks\[0\] repeats words already standing at #[0-9a-f]+; that address already serves as an operand/.test(text)).length, 1)
+  assert.equal(receipts.filter((text) => /blocks\[0\] already stood as #[0-9a-f]+: nothing new was appended/.test(text)).length, 1)
+  // a new fact carries no note
+  assert.equal(receipts.filter((text) => text === "").length >= 1, true)
+})

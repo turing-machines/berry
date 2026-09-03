@@ -10,7 +10,7 @@ import { assertArguments } from "../processor/schema.ts"
 import { Processor as CoreProcessor } from "../processor/processor.ts"
 import type { StepResult } from "../processor/processor.ts"
 import type { ToolRequest } from "../processor/port.ts"
-import type { Address } from "../memory/address.ts"
+import { Address } from "../memory/address.ts"
 import type { Content, Output } from "../memory/block.ts"
 import { Block, BlockDraft, callsOf, valueContent } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
@@ -146,8 +146,10 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   const shown = resolver.addressOf(childSystem)
 
   assert.equal(resolver.operand("child.md").equals(childSystem), true)
-  assert.equal(resolver.resolve("./child.md"), undefined)
-  assert.equal(resolver.resolve("#child.md"), undefined)
+  // THE DECORATED LABEL: the local mark and ./ decorate a visible label, never rename it
+  assert.equal(resolver.resolve("./child.md")?.equals(childSystem), true)
+  assert.equal(resolver.resolve("#child.md")?.equals(childSystem), true)
+  assert.equal(resolver.resolve("#ambiguous"), undefined)
   assert.equal(resolver.operand(shown).equals(childSystem), true)
   assert.equal(resolver.resolve(shown.slice(1)), undefined)
   assert.equal(resolver.operand(childSystem.value).equals(childSystem), true)
@@ -1941,4 +1943,18 @@ test("the zipper cuts inside a quote and names the quoted source at the offset t
   assert.equal(Number(cut[3]), shown.length - quoteStart)
   assert.equal(shown.slice(quoteStart), "0123456789".repeat(100).slice(0, shown.length - quoteStart))
   assert.equal(Number(cut[2]), 1_000 + quoteStart - zipper)
+})
+
+test("THE DECORATED LABEL: a visible label under # or ./ names what the label names, and a marked label is a reference in an argument tree while a bare one stays a value", () => {
+  const program = Address.parse(`sha256:${"a".repeat(63)}b`)
+  const resolver = new Resolver([program], [["shared-terminal", program]])
+  assert.ok(resolver.resolve("#shared-terminal")?.equals(program))
+  assert.ok(resolver.resolve("./shared-terminal")?.equals(program))
+  assert.ok(resolver.resolve("shared-terminal")?.equals(program))
+  assert.equal(resolver.resolve("#other"), undefined)
+  assert.ok(resolver.argumentReferences({ command: "#shared-terminal" }).get("#shared-terminal")?.equals(program))
+  assert.equal(resolver.argumentReferences({ text: "shared-terminal" }).size, 0)
+  // an unbound marked word is a value, never a fault
+  assert.doesNotThrow(() => resolver.assertArgumentReferences({ text: "#other" }))
+  assert.equal(resolver.argumentReferences({ text: "#other" }).size, 0)
 })

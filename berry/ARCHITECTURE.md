@@ -283,8 +283,11 @@ namespace Tree's exact label bindings; an operand is valid only when that
 resolver maps it uniquely. It is derived during compilation, not stored in
 Memory and not part of the register file. The operand boundary accepts an
 exact visible label, the shown `#` address spelling, or a full canonical
-address. It never adds or removes punctuation: `label`, `#label`, and
-`./label` are distinct designations unless each one is explicitly bound.
+address. THE DECORATED LABEL is its one reading of punctuation: `#label`
+and `./label` name what a bound `label` names, because the mark is the
+model's own prior for a reference, while an explicitly bound `#label` wins
+as written, an occupied designation stays unresolved, and no other alias is
+manufactured.
 One narrow charitable reader reverses the compiler's own projection: prose
 containing exactly one visible address token, such as a payload stub copied
 whole, denotes that address at an operand boundary. JSON-shaped strings and
@@ -523,14 +526,28 @@ profile adds no package manager, routine type, or Processor instruction: the
 act is the operator's door over the seed, and the bound label reads like every
 namespace entry.
 
-The same law governs every call bundle. Sibling slots have no model-visible
-happens-before relation: slot order identifies requests and landing order
-records completion timing; neither is an effect sequence. A bundle is lawful only when no sibling
-consumes another sibling's result or mutable effect and no two siblings rely
-on ordered access to the same outside resource. A write and its read, an edit
-and its verification, or a stop and its replacement launch therefore occupy
-successive model completions. The later completion observes the earlier
-result; no scheduler inference or ordered-batch primitive is introduced.
+The same law governs every call bundle, with THE RESOURCE ORDER: a tool
+declares the shared mutable resource its acts land on — the mutual-exclusion
+resource of the OS canon, the partition key of a log — and sibling slots on
+one resource run in the order written, each starting when the one before
+it has answered — the prior every model brings to a bundle — so a write
+and its read, an edit and its verification, or a stop and its replacement
+launch may share one completion in that order. Slots that name no resource
+and closed calls start at once and land by arrival; slot order identifies
+them and is no effect sequence among them. No scheduler inference beyond
+the declared resource is introduced (twelve lines of prose once forbade the
+write beside its reader).
+
+THE STANDING CALL: a `call` whose system, base and argument, as recorded,
+equal those of a live frame on the same caller line answers that frame's
+receipt again instead of forking a twin — a receipt is the launch, and a
+live model relaunched over its own standing receipts. A call's `steps`
+declares the child's own cycle wall, never above the caller's remaining
+budget; the child's window states `cycles k of N` beside its registers,
+derived from the record — the model outputs on the frame's line since its
+entry — so the wall is never enforced without its gauge, and at N the frame
+returns its terminal Block as any exhausted child does (a routine's "at
+most three turns" once lived as a counter in prose).
 
 Planning, wherever taught, states semantic progress, not another execution
 format. From the operator request and standing evidence it derives the smallest
@@ -688,7 +705,20 @@ The four language instructions are `load`, `store`, `set_base`, and
   `to`, a selection object, and a JSON string encoding such an object are not
   alternate forms: they fail under the same published schema and operand laws
   after its one normalization pass
-- `store` appends one finite DAG of inert canonical content and returns its roots
+- `store` appends one finite DAG of inert canonical content and returns its roots;
+  THE STORE RECEIPT STATES WHAT STOOD — memory is content-addressed, so a
+  draft that already stands appends nothing and says so, and a draft whose
+  words already stand in a visible block names that block, because the
+  standing address is the operand the copy was made for (six teachings once
+  repeated "never store a note before saying it"); a refusal would cage, the
+  receipt teaches
+- THE DECORATED LABEL: a visible label under the local mark or a leading
+  `./` names what the bare label names — `#research.md` is `research.md`
+  once bound, and `#shared-terminal` in a tool argument is a reference to
+  that program — because the mark is the model's own prior for "this is a
+  reference" and a decoration is not another name; an occupied designation
+  two values claim stays unresolved, a bare label in a tool argument stays a
+  value, and an unbound marked word is a value, never a fault
 - `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
   effective address from the recorded target and prior head. Because `pi_L`
   is idempotent, selecting the standing base succeeds as the same move rather
@@ -1859,7 +1889,8 @@ and `session_wait_settled`, `stdin_awaited` and `stdin_settled`,
 `session_held` for the policy's verdict, `session_stopped`, `session_ended`,
 `sessions_restored` — and for the live route beside it: `route_declared`,
 `route_probe` at trace per attempt with the evidence, `route_published`,
-`route_refused`, `route_withdrawn`, `route_forgotten`. The `server` channel's
+`route_refused`, `route_withdrawn`, `route_forgotten`; the `machine`
+channel's `call_standing` marks a relaunch answered by its standing receipt. The `server` channel's
 `route_request` at trace is the door's own account of what the glass was
 served — method, path, status, bytes, milliseconds — and `route_gone` names a
 door asked after its process; an access log is a diagnostic, never a

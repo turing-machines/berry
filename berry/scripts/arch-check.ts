@@ -461,8 +461,11 @@ const checkArchitecture = (): readonly string[] => {
   if (!resolverText.includes("MARKDOWN_TARGET")) {
     violations.push("processor/resolver.ts: visible Markdown targets must record their resolved typed edge (§7)")
   }
-  if (resolverText.includes('`./${designation}`') || resolverText.includes('startsWith("./")')) {
-    violations.push("processor/resolver.ts: resolution must use exact visible designations without manufactured punctuation aliases (§7)")
+  // THE DECORATED LABEL (§7): the one lawful punctuation reading is a bound
+  // label under `#` or `./`, guarded by the occupied set; any other alias
+  // manufacture is a violation
+  if (!resolverText.includes("#undecorated(") || !resolverText.includes("#ambiguous.has(") || resolverText.includes("const relative =")) {
+    violations.push("processor/resolver.ts: resolution reads a decorated bound label and manufactures no other alias (§7)")
   }
   const compilerText = readFileSync(join(ROOT, "processor", "compile.ts"), "utf8")
   if (!compilerText.includes("#namespaceText") || /call · command|operations\s*=/.test(compilerText)) {

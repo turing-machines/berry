@@ -268,7 +268,18 @@ async function main() {
   })
   const { port } = httpServer.address()
 
-  process.stdout.write(`${JSON.stringify({ event: 'ready', scope: 'terminal', shell: options.shell, pty: bridge.kind, resize: bridge.kind === 'python' })}\n`)
+  // THE DIALECT RIDES THE READY LINE: the key notation the stdin road
+  // decodes and the projection markers the record carries, stated by the
+  // program itself where the spawn receipt lands them.
+  process.stdout.write(`${JSON.stringify({
+    event: 'ready',
+    scope: 'terminal',
+    shell: options.shell,
+    pty: bridge.kind,
+    resize: bridge.kind === 'python',
+    keys: '<Esc> <CR> <Enter> <NL> <Tab> <BS> <Del> <Space> <Up> <Down> <Left> <Right> <Home> <End> <PageUp> <PageDown> <F1>..<F12> <C-a>..<C-z>; <lt> is a literal <; any other <...> is text; shell commands take line: true, keys to a full-screen app do not',
+    projection: '[screen]...[/screen] is the settled full-screen snapshot, ⟦...⟧ what is drawn highlighted, [cursor row R col C] the cursor, [screen unchanged] keys that arrived and changed nothing',
+  })}\n`)
   // The live-route law: this program serves its own interface; Berry's
   // server proxies it and the private address stays in the process registry.
   process.stdout.write(`${JSON.stringify({ route: { url: `http://127.0.0.1:${port}/${token}/`, title: options.title, raise: true } })}\n`)

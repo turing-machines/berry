@@ -33,7 +33,8 @@ identify a child.
    for each obligation; heterogeneous calls may share the completion.
 3. Concurrent children must not conflict through outside mutable effects. If
    they would, their dependency is real: represent it and use `pipeline.md`.
-4. Receipts are launches, not values. Do not relaunch a standing receipt.
+4. Receipts are launches, not values; a relaunch of a standing receipt only
+   answers that receipt again.
    Every later return supplies a child-head handle; load it only when validation
    needs its body, never store it again, and recompute the workflow immediately
    while the other children remain in flight.

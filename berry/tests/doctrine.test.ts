@@ -24,12 +24,12 @@ test("Resolver accepts exact designations and never manufactures punctuation ali
   const architecture = read("ARCHITECTURE.md")
   const system = read("seed/system.md")
 
-  assert.match(architecture, /never adds or removes punctuation/)
+  assert.match(architecture, /THE DECORATED LABEL is its one reading of punctuation/)
   assert.match(architecture, /Valid address grammar always\s+denotes an address and cannot be shadowed by a label/)
   assert.match(architecture, /One narrow charitable reader reverses the compiler's own projection/)
   assert.match(architecture, /prose containing two address tokens denote nothing/)
   assert.match(architecture, /surface designations never enter durable identity/)
-  assert.match(system, /`research\.md`, `#research\.md`, and `\.\/research\.md` are\s+different names/)
+  assert.match(system, /`research\.md`, `#research\.md` and `\.\/research\.md` are one name once\s+`research\.md` is bound/)
 })
 
 test("a cut preserves only graph-closed state, never semantically privileged prose", () => {
@@ -134,7 +134,7 @@ test("the call argument teaches the address road and the child teaches the store
   assert.match(system, /Every output already\s+outlives the window/)
   assert.match(system, /write_file \{ path, from: <its leading # address> \}/)
   assert.match(system, /store` is never an intermediate step/)
-  assert.match(system, /never\s+store a note merely\s+before saying the same thing/)
+  assert.match(system, /a store receipt\s+names what already stood/)
   assert.match(store.description, /Every input, model output, tool result, data block, and returned child head already is a durable value/)
   // one copy ever exists: the handoff names the address, egress rides `from`
   assert.match(call.description, /exactly one copy ever exists/)
@@ -157,7 +157,7 @@ test("the call argument teaches the address road and the child teaches the store
   // reissued as a fresh launch
   assert.match(system, /the receipt names the\s+child's frame address/)
   assert.match(system, /each\s+return wakes you/)
-  assert.match(system, /never reissue a call whose receipt stands/)
+  assert.match(system, /the\s+same call while its frame lives answers that standing receipt/)
 })
 
 test("load accepts natural point cardinality and records one form per operation", () => {
@@ -384,13 +384,18 @@ test("generated-interface teaching keeps controls, surfaces, and live programs o
   assert.match(files, /returned Payload or Tree itself/)
   assert.match(files, /not its own success receipt/)
   assert.match(files, /do not fetch it, rasterize it, install a browser, or hand out a loopback URL/)
-  assert.match(terminal, /exact visible `#` hex address\s+shown beside it/)
-  assert.match(browser, /exact visible `#` hex address shown beside it/)
-  assert.doesNotMatch(`${terminal}\n${browser}\n${terminalProgram}\n${browserProgram}\n${computerTools}`, /#<?shared-(?:terminal|browser)>?/)
-  assert.match(computerTools, /A namespace label, with or without #, addresses nothing/)
+  // THE DECORATED LABEL: the program is named by its label under the local
+  // mark, and readiness rides the awaited spawn receipt
+  assert.match(terminal, /`#shared-terminal` — the namespace label under the local mark — in\s+`spawn\.command`/)
+  assert.match(browser, /`#shared-browser` — the namespace label under the\s+local mark — in `spawn\.command`/)
+  assert.match(terminal, /await readiness with `waitFor: "stdout"`/)
+  assert.match(browser, /await readiness with\s+`waitFor: "stderr"`/)
+  assert.doesNotMatch(`${terminal}\n${browser}`, /do not add\s+(?:a\s+)?`waitFor`|exact visible `#` hex address/)
+  assert.match(computerTools, /A visible namespace label under the local mark — #shared-terminal — addresses that program; a bare label is shell text/)
+  assert.match(terminalProgram, /keys: '<Esc> <CR>/)
+  assert.match(browserProgram, /commands: COMMANDS/)
   for (const teaching of [terminal, browser]) {
     assert.match(teaching, /Never append arguments to the addressed command\s+string/)
-    assert.match(teaching, /do not add\s+(?:a\s+)?`waitFor` or timeout to the spawn/)
   }
 })
 
@@ -412,12 +417,13 @@ test("tool bundles express concurrency while process identity expresses lifecycl
   const computer = read("seed/computer.md")
   const tools = read("world/computer-tools.ts")
 
-  assert.match(architecture, /Sibling slots have no model-visible\s+happens-before relation/)
-  assert.match(architecture, /A write and its read, an edit\s+and its verification, or a stop and its replacement launch therefore occupy\s+successive model completions/)
-  assert.match(system, /Bundle only independent calls: siblings run concurrently/)
-  assert.match(system, /Dependents wait for results/)
+  // THE RESOURCE ORDER: acts on one resource run as written; the rest overlap
+  assert.match(architecture, /sibling slots on\s+one resource run in the order written/)
+  assert.match(architecture, /a write\s+and its\s+read, an edit and its verification, or a stop and its replacement\s+launch\s+may share one completion in that order/)
+  assert.match(system, /Acts on the computer in one completion run in the order written/)
+  assert.match(system, /reads of memory and the web, and closed calls,\s+overlap/)
   assert.match(system, /selected routine precedes\s+governed acts/)
-  assert.match(computer, /Separate Tool calls in one completion are concurrent siblings/)
+  assert.match(computer, /Acts on the computer in one completion run in the order written/)
   assert.match(architecture, /returned process name is the sole lifecycle authority/)
   assert.match(computer, /Never substitute `pkill`, PID\/command enumeration/)
   assert.match(tools, /process name is this session's exact lifecycle identity/)
@@ -460,10 +466,9 @@ test("external Agent Skills are admitted as portable Trees without ambient host 
   assert.match(skill, /one search bundle and one source-inspection bundle/)
   assert.match(skill, /stop crawling its remote API and\s+inspect the selected local directory instead/)
   assert.match(skill, /second copy under a conventional workspace path changes neither its Tree nor\s+the namespace and must not be made/)
-  assert.match(skill, /A workspace copy is not an installed skill/i)
-  assert.match(skill, /never write “installed”/)
-  assert.match(skill, /Never `store` a prepared-skill summary/)
-  assert.match(skill, /`store` cannot\s+create the missing namespace binding/)
+  // THE INSTALLATION LAW is the admission receipt's, so the teaching only points at it
+  assert.match(skill, /The admission receipt itself says so — admitted, not\s+installed, the binding the operator's act/)
+  assert.match(read("world/files.ts"), /admitted, not installed: this skill Tree stands in memory/)
   assert.match(skill, /Do not offer to perform that binding later/)
   assert.match(skill, /ask for\s+that subject; never invent a demo topic/)
   assert.match(architecture, /external Agent Skill has one portable Berry value: the closed directory\s+Tree rooted at its `SKILL\.md`/)
@@ -479,9 +484,9 @@ test("workspace reads expose their own observation boundary instead of host path
   assert.match(architecture, /file or directory read has its own observation\s+boundary/)
   assert.match(architecture, /later\s+existence\s+cannot revise an earlier missing-path result/)
   assert.match(architecture, /missing-path diagnostic names\s+the caller's workspace designation and observation boundary, never the\s+composition's private host path/)
-  assert.match(computer, /sibling command's file may stand when results are displayed but did not\s+stand when a concurrent `read_file` began/)
-  assert.match(files, /Calls in one completion are concurrent: a sibling command that creates or changes the path cannot precede this read/)
-  assert.match(files, /observe a sibling creator's result before reading its path in the next completion/)
+  assert.match(computer, /a write and its reader, or a stop\s+and its replacement launch, may share one completion in that order/)
+  assert.match(files, /Acts on the computer requested in one completion run in the order written, so a sibling command written before this read runs first/)
+  assert.match(files, /a sibling creator written first has run when this read begins/)
 })
 
 test("a base cut requires one graph-closed sufficient continuation", () => {
@@ -559,7 +564,7 @@ test("parallel closed calls are a minimal replayable fork and return merge", () 
   assert.match(walls, /Machine must compose at least one Processor/)
   assert.match(walls, /every declared Processor must be assembled exactly once/)
   assert.match(walls, /World\.identity must project Machine\.machineId/)
-  assert.match(system, /Bundle only independent calls: siblings run concurrently/)
+  assert.match(system, /Acts on the computer in one completion run in the order written/)
 })
 
 test("the root system is the sole machine teaching", () => {
@@ -668,7 +673,8 @@ test("a returned path is a typed designation, never a mutable filename door", ()
   assert.match(architecture, /beside the return card at the return's actual chronological position/)
   assert.match(resolver, /static bindings\(content: Content\)/)
   assert.match(resolver, /MARKDOWN_TARGET/)
-  assert.doesNotMatch(resolver, /const relative =|word\.slice\(1\)/)
+  assert.doesNotMatch(resolver, /const relative =/)
+  assert.match(resolver, /THE DECORATED LABEL/)
   assert.match(files, /bindings: \[path\]/)
   // one binding spelling per tool return; write_file's two forms share one return
   assert.equal((files.match(/bindings: \[path\]/g) ?? []).length, 5)

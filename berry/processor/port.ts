@@ -6,6 +6,13 @@ export type ToolDefinition = Readonly<{
   name: string
   description: string
   parameters: Json
+  /** THE RESOURCE ORDER: the shared mutable resource this tool's acts land
+   * on — the mutual-exclusion resource of the OS canon, the partition key
+   * of a log. Acts on one resource requested in one completion run in the
+   * order they were written — the prior every model brings to a tool
+   * bundle — while a tool that names none, and a closed call, still
+   * overlap. The wire never carries this field. */
+  resource?: string
 }>
 
 /** One outside request after Processor has resolved every explicit address

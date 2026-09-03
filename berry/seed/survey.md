@@ -20,14 +20,14 @@ than stretch one frame. Angle brackets mark prose to substitute.
    each selecting `research.md` as its system:
 
    ```text
-   call { "system": "research.md", "base": "head", "argument": "<subquestion one, self-contained, with its context>. Return: <the shape of the answer>, with the source links used." }
-   call { "system": "research.md", "base": "head", "argument": "<subquestion two, likewise complete>." }
+   call { "system": "research.md", "base": "head", "steps": 3, "argument": "<subquestion one, self-contained, with its context>. Return: <the shape of the answer>, with the source links used." }
+   call { "system": "research.md", "base": "head", "steps": 3, "argument": "<subquestion two, likewise complete>." }
    ```
 
    The reports return as child-head handles in physical completion order,
    paired by frame identity rather than adjacency or call-slot order. On each
-   arrival, explicitly `load` that head only when its report is needed. Never
-   `store` a returned report: its child head already stands. Fan out once: at
+   arrival, explicitly `load` that head only when its report is needed; its
+   child head already stands. Fan out once: at
    most one repair fan may follow, re-asking only a child whose report came
    back blocked or empty, with a specifically narrowed argument; never rerun
    the whole fan and never widen the brief.

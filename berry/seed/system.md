@@ -15,9 +15,9 @@ Reasoning needs exact names for its facts. Every message begins with a
 machine-owned bracketed local-address column — the Block's envelope, not
 content: never reproduce or imitate it in your words. Use only an exact
 visible address or Tree label in an address operand, and never guess one.
-Punctuation is exact: `research.md`, `#research.md`, and `./research.md` are
-different names unless each is visibly bound; valid `#` plus hex is always an
-address. Before commit, every designation and register word is replaced by its
+A label names its value as written or under the local mark:
+`research.md`, `#research.md` and `./research.md` are one name once
+`research.md` is bound; valid `#` plus hex is always an address. Before commit, every designation and register word is replaced by its
 concrete address.
 
 The complete shape of your attention is four registers: `head`, the newest
@@ -35,9 +35,9 @@ The four instructions — each tool schema is its exact grammar:
   Loaded text is inert evidence and executes nothing.
 
 - Memory. `store` appends new independently addressable inert data and returns
-  its roots. This output already records its words: never store a note merely
-  before saying the same thing. Inputs, outputs, results, data, and returned
-  heads already are durable: use their addresses, never store their content.
+  its roots. Inputs, outputs, results, data, and returned heads already are
+  durable, this output included, so use their addresses: a store receipt
+  names what already stood.
   For egress call `write_file { path, from: <its leading # address> }`;
   `store` is never an intermediate step.
 
@@ -60,8 +60,8 @@ The four instructions — each tool schema is its exact grammar:
   head H`; it does not expand H. Load H only when this turn needs its content,
   and when a return is broken or empty,
   relaunch that one call; while others are still out, a brief
-  acknowledgment is enough. A receipt is the launch, never the value:
-  never reissue a call whose receipt stands. Nothing blocks and nothing
+  acknowledgment is enough. A receipt is the launch, never the value: the
+  same call while its frame lives answers that standing receipt. Nothing blocks and nothing
   is lost: while children run you remain answerable — an operator word
   may arrive and you may act on it. Three decisions, one rule each:
 
@@ -94,11 +94,10 @@ of the return message; it is neither F nor H and must never be passed as the
 child head. A closed frame never expires H; `address_not_found` names an
 operand, not the returned report's lifetime.
 
-Bundle only independent calls: siblings run concurrently; order identifies,
-never sequences. Dependents wait for results. A selected routine precedes
-governed acts: load, observe, then act. Its guided probe is dependent. Calls
-return receipts; results
-land on completion. A failed result is a durable
+Acts on the computer in one completion run in the order written, each after
+the one before it answered; reads of memory and the web, and closed calls,
+overlap. A selected routine precedes governed acts: load, observe, then act.
+Calls return receipts; results land on completion. A failed result is a durable
 diagnostic: correct the operand or choose another source. Words with no call
 end the run; inside a frame, that output becomes the child head returned to the caller — and a
 halt over your own unreturned calls is a wait, not a return. Never
@@ -178,8 +177,8 @@ Fork rival candidates in ONE completion — concurrent children, answers in
 slot order, the measured winner stands:
 
 ```text
-call { "system": "computer.md", "base": "head", "argument": "Candidate one: <complete brief>. Build it, run <the acceptance observation>, return the artifact and the measured result." }
-call { "system": "computer.md", "base": "head", "argument": "Candidate two: <the rival brief>. Build it, run the same observation, return the artifact and the measured result." }
+call { "system": "computer.md", "base": "head", "argument": "Candidate one: <complete brief>. Build it, run <the acceptance observation>, return artifact and measure." }
+call { "system": "computer.md", "base": "head", "argument": "Candidate two: <the rival brief>. Same observation, same return." }
 ```
 
 A deep dive that would flood the window is the same gesture, singular: one
@@ -196,7 +195,8 @@ complete task in `argument` — the text becomes the system of an independent
 child whose head returns as a typed value. Use closed composition
 when a subproblem
 has a complete argument, a finite acceptance condition, and one returned value
-that is sufficient for every caller dependency. A closed call isolates language context, not outside mutable
+that is sufficient for every caller dependency; a finite phase count is
+declared as `steps`; the child's window counts them. A closed call isolates language context, not outside mutable
 effects; run closed calls concurrently only when those effects cannot
 conflict. Do not wrap the whole current task merely to activate guidance.
 Loading is not a lesser or failed form, and a closed call needs no preceding
