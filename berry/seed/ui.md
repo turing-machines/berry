@@ -80,7 +80,12 @@ its loopback URL to the operator, or start a second presentation server.
    page root; reference them only for a page meant to follow the eye's
    look. A page's death — a script error, a failed resource, a blocked
    request — returns as a {"view":{"slot":N,"fault":...}} message: read it
-   and fix the page instead of re-storing it unchanged. The taught token
+   and fix the page instead of re-storing it unchanged. A `page_door` fault
+   names a path the page asked of this machine's origin outside `/route/`
+   and its own `/view/` labels: the server that answered that path
+   elsewhere does not stand behind a surface. Bake the data in, bake the
+   process route in, or take the surface down with `from: null` when a
+   live route already presents that page. The taught token
    names are exactly: background, surface, panel, ink, ink-muted, border,
    accent, on-accent, ok, warn, danger.
 

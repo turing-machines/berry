@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
+import vm from "node:vm"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
@@ -494,8 +495,71 @@ test("the prelude injects after the doctype so standards mode holds, and prepend
   // directive are the same wall
   assert.equal(EXECUTABLE_WALL, `sandbox ${SANDBOX_GRANTS}`)
   // the prelude's vocabulary: four fault codes and the gated appearance ear
-  for (const code of ["page_error", "page_resource", "page_rejection", "page_wall"]) assert.ok(PRELUDE.includes(code))
+  for (const code of ["page_error", "page_resource", "page_rejection", "page_wall", "page_door"]) assert.ok(PRELUDE.includes(code))
   assert.ok(PRELUDE.includes("--host-"))
+})
+
+test("the page's reach: a door asked of the page's own origin outside /view/ and /route/ posts page_door once per path; the web and the reach pass silently", async () => {
+  const posts: unknown[] = []
+  const calls: string[] = []
+  class Source {
+    static OPEN = 1
+    readonly url: string
+    constructor(url: string) {
+      this.url = url
+      calls.push(`source ${url}`)
+    }
+  }
+  class Request {
+    open(method: string, url: string): void {
+      calls.push(`xhr ${method} ${url}`)
+    }
+  }
+  const sandbox = {
+    URL,
+    parent: { postMessage: (message: unknown) => posts.push(message) },
+    location: { href: "http://127.0.0.1:8787/view/sha256:abc/index.html", host: "127.0.0.1:8787" },
+    document: {},
+    addEventListener: () => undefined,
+    fetch: async (input: unknown) => {
+      calls.push(`fetch ${typeof input === "object" && input !== null ? (input as { url: string }).url : String(input)}`)
+      return "answered"
+    },
+    XMLHttpRequest: Request,
+    EventSource: Source,
+    WebSocket: Source,
+  }
+  vm.runInNewContext(PRELUDE.replace(/^<script>/, "").replace(/<\/script>$/, ""), sandbox)
+  const page = sandbox as unknown as {
+    fetch: (input: unknown) => Promise<string>
+    XMLHttpRequest: new () => { open(method: string, url: string): void }
+    EventSource: (new (url: string) => Source) & { OPEN: number }
+    WebSocket: new (url: string) => Source
+  }
+
+  // the door outside the reach: reported once, and the request still goes
+  assert.equal(await page.fetch("/api/ps"), "answered")
+  assert.equal(await page.fetch("/api/ps"), "answered")
+  // the page's objects come from its own realm: compared by shape
+  const shaped = (): unknown => JSON.parse(JSON.stringify(posts))
+  assert.deepEqual(shaped(), [{ fault: { code: "page_door", detail: { path: "/api/ps" } } }])
+
+  // the web, the page's own labels and the process route pass silently
+  await page.fetch("https://example.com/data.json")
+  await page.fetch("./data.json")
+  await page.fetch("/route/process%3Ax%3A0/api")
+  assert.equal(posts.length, 1)
+
+  // every programmatic road reads the same law; a constructor keeps its
+  // prototype and its statics
+  const stream = new page.EventSource("/api/stream")
+  assert.ok(stream instanceof Source)
+  assert.equal(page.EventSource.OPEN, 1)
+  new page.WebSocket("ws://127.0.0.1:8787/events")
+  new page.XMLHttpRequest().open("GET", "/trace")
+  await page.fetch({ url: "/memory/sha256:abc" })
+  assert.deepEqual((shaped() as { fault: { detail: { path: string } } }[]).slice(1).map((held) => held.fault.detail.path), ["/api/stream", "/events", "/trace", "/memory/sha256:abc"])
+  assert.deepEqual(calls, ["fetch /api/ps", "fetch /api/ps", "fetch https://example.com/data.json", "fetch ./data.json", "fetch /route/process%3Ax%3A0/api", "source /api/stream", "source ws://127.0.0.1:8787/events", "xhr GET /trace", "fetch /memory/sha256:abc"])
 })
 
 test("the view door serves the executable face of a page and a tree site, and nothing else", { timeout: 10_000 }, async (t) => {
@@ -526,6 +590,13 @@ test("the view door serves the executable face of a page and a tree site, and no
   const body = await face.text()
   assert.ok(body.startsWith("<!doctype html><script>"))
   assert.ok(body.endsWith("<p>dashboard</p>"))
+
+  // THE PAGE'S REACH: the opaque frame reads its own labels through the
+  // view door and is refused every other door of the machine
+  const opaque = await fetch(`${base}/view/${page.descriptor.value}`, { headers: { origin: "null" } })
+  assert.equal(opaque.status, 200)
+  const refused = await fetch(`${base}/trace`, { headers: { origin: "null" } })
+  assert.equal(refused.status, 403)
 
   // a tree with an index is a site: the root redirects, the path serves,
   // an asset keeps its own type without the executable wall

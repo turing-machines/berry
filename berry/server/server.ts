@@ -189,7 +189,7 @@ export class BerryServer {
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const url = new URL(request.url ?? "/", "http://berry")
     if (url.pathname.startsWith("/route/")) {
-      if (!this.#routeOriginAllowed(request.headers.origin)) {
+      if (!this.#pageOriginAllowed(request.headers.origin)) {
         this.#fault(response, 403, "origin_forbidden", "a process route accepts its opaque live frame and configured origins")
         return
       }
@@ -210,8 +210,11 @@ export class BerryServer {
       }
       return
     }
-    if (!this.#originAllowed(request.headers.origin)) {
-      this.#fault(response, 403, "origin_forbidden", "this endpoint accepts loopback origins and configured origins")
+    // THE PAGE'S REACH: the opaque frame of a presented page reads its own
+    // labels through the view door; every other door refuses it
+    const viewRead = request.method === "GET" && url.pathname.startsWith("/view/")
+    if (!(viewRead ? this.#pageOriginAllowed(request.headers.origin) : this.#originAllowed(request.headers.origin))) {
+      this.#fault(response, 403, "origin_forbidden", viewRead ? "the view door accepts its opaque page frame, loopback origins and configured origins" : "this endpoint accepts loopback origins and configured origins")
       return
     }
     if (request.method === "OPTIONS") {
@@ -444,7 +447,7 @@ export class BerryServer {
 
   #routeUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
     const resolved = this.#routed(url)
-    if (resolved === undefined || !this.#routeOriginAllowed(request.headers.origin)) {
+    if (resolved === undefined || !this.#pageOriginAllowed(request.headers.origin)) {
       socket.destroy()
       return
     }
@@ -1315,8 +1318,10 @@ export class BerryServer {
     return origin === undefined || origin === "null"
   }
 
-  /** A process route accepts its opaque live frame and the configured origins. */
-  #routeOriginAllowed(origin: string | undefined): boolean {
+  /** A process route and the view door accept the opaque page frame (the
+   * sandbox's "null") and the configured origins: the page's whole reach on
+   * this origin, the prelude reporting every door outside it. */
+  #pageOriginAllowed(origin: string | undefined): boolean {
     return origin === "null" || this.#originAllowed(origin)
   }
 

@@ -235,7 +235,9 @@ export const SANDBOX_GRANTS = "allow-scripts allow-forms allow-modals allow-popu
  * hosts them. No connect-src fence: a page reaches the network as a
  * program does — containment is one law at the outer boundary, and the
  * machine's own doors are defended by the origin gate, not by the page's
- * CSP. */
+ * CSP: on its own origin the opaque frame reaches `/view/` (its labels)
+ * and `/route/` (a process API) alone, and the prelude names every door
+ * it asks outside that reach (`page_door`). */
 export const EXECUTABLE_WALL = `sandbox ${SANDBOX_GRANTS}`
 
 /** A media type's bare essence — the one spelling of "drop the

@@ -1732,8 +1732,11 @@ sandbox grant list rendered twice — the door's CSP `sandbox` directive and
 the frame's `sandbox` attribute — never `allow-same-origin`, because the
 opaque origin is the wall, the origin gate refuses `"null"`, and no payload
 answer is ever sniffed. A page reaches the network as a program does; no
-page-only fence exists. The view door injects one prelude projection — a
-storm-capped fault reporter and a gated appearance ear — and the glass hands
+page-only fence exists, and on its own origin the opaque frame reaches only
+the view door (its own labels) and the process route — the origin gate
+refuses every other door. The view door injects one prelude projection — a
+storm-capped fault reporter that also names each door asked outside that
+reach once (`page_door`), and a gated appearance ear — and the glass hands
 in its resolved theme tokens, the view identity, and the fold of landed
 events, so a re-mounted page restores what its acts recorded while owning no
 state of its own.
