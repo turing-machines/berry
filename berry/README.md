@@ -145,11 +145,19 @@ npm run check
 npm run typecheck
 npm run arch
 npm test
+npm run eval:processor -- minimax-m3
 npm run console
 node scripts/task.ts --prompt "your task"
 node scripts/bundle.ts fold ./directory --out ./directory.memory
 node scripts/bundle.ts unfold ./directory.memory --out ./restored
 ```
+
+`eval:processor` is a live provider eval over the new graph core. It links and
+round-trips a fresh Bundle for each case, then exercises `store/load/call`, a
+nested closed call, and nested two-way fan-outs with concurrent children and
+ordered joins. Pass several catalog names to compare models; the command uses
+their configured provider keys, emits one JSON result per case, and exits
+nonzero if any case fails.
 
 `npm run dev` checks the local TEI service declared by
 `infra/docker-compose.yml`: it reuses a ready or busy service, raises an

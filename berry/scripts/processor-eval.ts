@@ -1,0 +1,288 @@
+import { existsSync, readFileSync } from "node:fs"
+import { loadEnvFile } from "node:process"
+import { parse } from "yaml"
+import { link, type Source } from "../link.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import type { Address } from "../memory/address.ts"
+import { Memory, type Storage } from "../memory/memory.ts"
+import type { Context, Model, ModelItem } from "../processor/port.ts"
+import { Processor } from "../processor/processor.ts"
+import { isOperation, readEvent } from "../processor/record.ts"
+import { line } from "../processor/registers.ts"
+import { isRecord, type Value } from "../processor/value.ts"
+
+const environment = new URL("../../.env", import.meta.url)
+if (existsSync(environment)) loadEnvFile(environment)
+
+type Provider = Readonly<{ protocol: string; auth_env: string; base_url?: string }>
+type ModelRow = Readonly<{
+  provider: string
+  wire: string
+  max_output: number
+  upstream?: readonly string[]
+  temperature?: number
+}>
+type Catalog = Readonly<{
+  providers: Readonly<Record<string, Provider>>
+  models: Readonly<Record<string, ModelRow>>
+}>
+
+const catalog = parse(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8")) as Catalog
+const selected = process.argv.slice(2)
+const models = selected.length === 0 ? [process.env["BERRY_MODEL"] ?? "minimax-m3"] : selected
+
+class VolatileStorage implements Storage {
+  readonly #bytes = new Map<string, Uint8Array>()
+
+  read(address: Address): Uint8Array | undefined {
+    return this.#bytes.get(address.toString())?.slice()
+  }
+
+  write(address: Address, bytes: Uint8Array): void {
+    this.#bytes.set(address.toString(), bytes.slice())
+  }
+}
+
+const flavor = (schema: Value): Value => {
+  if (Array.isArray(schema)) return schema.map(flavor)
+  if (!isRecord(schema)) return schema
+  const out: { [key: string]: Value } = Object.fromEntries(Object.entries(schema).map(([name, value]) => [name, flavor(value)]))
+  if (out["type"] === undefined && Array.isArray(out["enum"]) && out["enum"].every((value) => typeof value === "string")) out["type"] = "string"
+  if (out["type"] === undefined && Array.isArray(out["anyOf"])) {
+    out["type"] = [...new Set(out["anyOf"].flatMap((branch) => isRecord(branch) && typeof branch["type"] === "string" ? [branch["type"]] : []))]
+  }
+  return out
+}
+
+const callId = (id: string | undefined): string => {
+  if (id === undefined) throw new Error("tool message has no call id")
+  return `call_${id.slice(0, 12)}_${id.split(":").at(-1)}`
+}
+
+const messages = (context: Context): readonly object[] => {
+  const system = context.argument === undefined ? context.system : `${context.system}\n\n---\nargument ${JSON.stringify(context.argument)}`
+  const out: object[] = [{ role: "system", content: system }]
+  for (const message of context.messages) {
+    if (message.role === "assistant") {
+      out.push({
+        role: "assistant",
+        content: message.content,
+        ...(message.calls === undefined ? {} : {
+          tool_calls: message.calls.map((call) => ({
+            id: callId(call.id),
+            type: "function",
+            function: { name: call.tool, arguments: JSON.stringify(call.arguments) },
+          })),
+        }),
+      })
+    } else if (message.role === "tool") out.push({ role: "tool", tool_call_id: callId(message.call), content: message.content })
+    else out.push({ role: "user", content: message.content })
+  }
+  if (out.length === 1) out.push({ role: "user", content: "Begin." })
+  return out
+}
+
+type WireResponse = Readonly<{
+  choices?: readonly Readonly<{
+    message?: Readonly<{
+      content?: string | null
+      tool_calls?: readonly Readonly<{ function?: Readonly<{ name?: string; arguments?: string }> }>[]
+    }>
+  }>[]
+}>
+
+class WireModel implements Model {
+  calls = 0
+  readonly trace: object[] = []
+  readonly #name: string
+  readonly #row: ModelRow
+  readonly #provider: Provider
+  readonly #key: string
+
+  constructor(name: string) {
+    const row = catalog.models[name]
+    if (row === undefined) throw new Error(`model is absent from catalog: ${name}`)
+    const provider = catalog.providers[row.provider]
+    if (provider === undefined) throw new Error(`provider is absent from catalog: ${row.provider}`)
+    const key = process.env[provider.auth_env]
+    if (key === undefined || key === "") throw new Error(`environment is missing ${provider.auth_env}`)
+    this.#name = name
+    this.#row = row
+    this.#provider = provider
+    this.#key = key
+  }
+
+  async respond(context: Context, signal?: AbortSignal): Promise<readonly ModelItem[]> {
+    this.calls += 1
+    const endpoint = this.#provider.base_url ?? (this.#provider.protocol === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1")
+    const response = await fetch(`${endpoint}/chat/completions`, {
+      method: "POST",
+      ...(signal === undefined ? {} : { signal }),
+      headers: { authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: this.#row.wire,
+        messages: messages(context),
+        tools: context.tools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: flavor(tool.parameters) } })),
+        max_tokens: Math.min(this.#row.max_output, 4096),
+        temperature: this.#row.temperature ?? 0,
+        ...(this.#provider.protocol !== "openrouter" || this.#row.upstream === undefined ? {} : { provider: { order: this.#row.upstream, allow_fallbacks: false } }),
+      }),
+    })
+    const body = await response.json() as WireResponse
+    if (!response.ok) throw new Error(`${this.#name} wire ${response.status}: ${JSON.stringify(body)}`)
+    const message = body.choices?.[0]?.message
+    if (message === undefined) throw new Error(`${this.#name} returned no message`)
+    const items: ModelItem[] = []
+    if (typeof message.content === "string" && message.content.trim() !== "") items.push({ kind: "text", text: message.content.trim() })
+    for (const call of message.tool_calls ?? []) {
+      if (call.function?.name === undefined) throw new Error(`${this.#name} returned an unnamed tool call`)
+      items.push({ kind: "call", tool: call.function.name, arguments: JSON.parse(call.function.arguments ?? "{}") as Value })
+    }
+    if (items.length === 0) throw new Error(`${this.#name} returned neither text nor a tool call`)
+    this.trace.push({ argument: context.argument, output: items })
+    return items
+  }
+}
+
+type Metrics = {
+  turns: number
+  maxDepth: number
+  operations: string[]
+  fanouts: number[]
+}
+
+const terminal = (head: Address, memory: Memory): boolean => {
+  const event = readEvent(memory, head)
+  return event.kind === "output" && !event.items.some(isOperation)
+}
+
+const execute = async (processor: Processor, memory: Memory, initial: Address, metrics: Metrics, depth = 0): Promise<Address> => {
+  if (depth > 8) throw new Error("frame depth exceeds 8")
+  metrics.maxDepth = Math.max(metrics.maxDepth, depth)
+  let head = initial
+  for (let turn = 0; turn < 12; turn += 1) {
+    if (terminal(head, memory)) return head
+    const before = new Set(line(memory, head).map(({ address }) => address.toString()))
+    const advanced = await processor.cycle(head, AbortSignal.timeout(120_000))
+    metrics.turns += 1
+    const added = line(memory, advanced).filter(({ address }) => !before.has(address.toString()))
+    for (const { event } of added) {
+      if (event.kind !== "output") continue
+      const operations = event.items.filter(isOperation)
+      metrics.operations.push(...operations.map((operation) => operation.kind))
+      const calls = operations.filter((operation) => operation.kind === "call").length
+      if (calls > 1) metrics.fanouts.push(calls)
+    }
+    const receipts = added.flatMap(({ event }) => event.kind === "receipt" ? [event] : [])
+    const children = await Promise.all(receipts.map((receipt) => execute(processor, memory, receipt.frame, metrics, depth + 1)))
+    head = children.reduce((caller, child) => processor.join(caller, child), advanced)
+  }
+  throw new Error("frame exceeds 12 model turns")
+}
+
+type Scenario = Readonly<{
+  name: string
+  source: Source
+  final: string
+  operations: Readonly<Record<string, number>>
+  maxDepth: number
+  fanouts: readonly number[]
+}>
+
+const scenarios: readonly Scenario[] = [
+  {
+    name: "isa",
+    source: {
+      root: "root",
+      units: new Map([
+        ["root", ["One action per turn. First call store with data=68656c6c6f and edges=[]. After its result call load from the returned address. After load call system=", { symbol: "child" }, " with base=head and argument={\"token\":\"alpha\"}. After the child result answer exactly ISA_OK without tools."]],
+        ["child", ["If argument token is alpha answer exactly CHILD_OK without tools."]],
+      ]),
+    },
+    final: "ISA_OK",
+    operations: { store: 1, load: 1, call: 1 },
+    maxDepth: 1,
+    fanouts: [],
+  },
+  {
+    name: "nested",
+    source: {
+      root: "root",
+      units: new Map([
+        ["root", ["On your first turn you have no result yet: you MUST call system=", { symbol: "middle" }, " with base equal to the literal string \"head\" and argument={\"level\":1}. Do not answer NESTED_OK until that tool result arrives. After it arrives answer exactly NESTED_OK without tools."]],
+        ["middle", ["On your first turn, if argument level is 1, you have no result yet: you MUST call system=", { symbol: "leaf" }, " with base equal to the literal string \"head\" and argument={\"level\":2}. Do not answer MIDDLE_OK until that tool result arrives. After it arrives answer exactly MIDDLE_OK without tools."]],
+        ["leaf", ["If argument level is 2 answer exactly LEAF_OK without tools."]],
+      ]),
+    },
+    final: "NESTED_OK",
+    operations: { call: 2 },
+    maxDepth: 2,
+    fanouts: [],
+  },
+  {
+    name: "nested-fanout",
+    source: {
+      root: "root",
+      units: new Map([
+        ["root", ["On the first turn issue exactly TWO call tool calls in the SAME response: system=", { symbol: "left" }, " base=head argument={\"branch\":\"left\"}, and system=", { symbol: "right" }, " base=head argument={\"branch\":\"right\"}. After BOTH results answer exactly FANOUT_OK without tools."]],
+        ["left", ["On the first turn issue exactly TWO call tool calls in the SAME response: system=", { symbol: "left-a" }, " base=head argument={\"leaf\":\"left-a\"}, and system=", { symbol: "left-b" }, " base=head argument={\"leaf\":\"left-b\"}. After BOTH results answer exactly LEFT_OK without tools."]],
+        ["right", ["On the first turn issue exactly TWO call tool calls in the SAME response: system=", { symbol: "right-a" }, " base=head argument={\"leaf\":\"right-a\"}, and system=", { symbol: "right-b" }, " base=head argument={\"leaf\":\"right-b\"}. After BOTH results answer exactly RIGHT_OK without tools."]],
+        ["left-a", ["If argument leaf is left-a answer exactly LEFT_A_OK without tools."]],
+        ["left-b", ["If argument leaf is left-b answer exactly LEFT_B_OK without tools."]],
+        ["right-a", ["If argument leaf is right-a answer exactly RIGHT_A_OK without tools."]],
+        ["right-b", ["If argument leaf is right-b answer exactly RIGHT_B_OK without tools."]],
+      ]),
+    },
+    final: "FANOUT_OK",
+    operations: { call: 6 },
+    maxDepth: 2,
+    fanouts: [2, 2, 2],
+  },
+]
+
+const counts = (operations: readonly string[]): Readonly<Record<string, number>> => Object.fromEntries([...new Set(operations)].sort().map((kind) => [kind, operations.filter((held) => held === kind).length]))
+const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right)
+const sameCounts = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>): boolean => {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+  return [...keys].every((key) => left[key] === right[key])
+}
+
+const results: object[] = []
+let failed = false
+for (const name of models) {
+  for (const scenario of scenarios) {
+    const started = Date.now()
+    let model: WireModel | undefined
+    try {
+      const sourceMemory = new Memory(new VolatileStorage())
+      const root = link(sourceMemory, scenario.source)
+      const bundle = exportBundle(sourceMemory, root)
+      const memory = new Memory(new VolatileStorage())
+      const imported = importBundle(memory, bundle)
+      if (!imported.equals(root)) throw new Error("Bundle import changed the root")
+      model = new WireModel(name)
+      const processor = new Processor(memory, model)
+      const metrics: Metrics = { turns: 0, maxDepth: 0, operations: [], fanouts: [] }
+      const head = await execute(processor, memory, processor.boot(root, { scenario: scenario.name }), metrics)
+      const output = readEvent(memory, head)
+      const final = output.kind === "output" ? output.items.filter((item) => !isOperation(item)).map((item) => item.text).join("\n") : ""
+      const actualCounts = counts(metrics.operations)
+      const actualFanouts = [...metrics.fanouts].sort((left, right) => left - right)
+      if (final !== scenario.final) throw new Error(`final is ${JSON.stringify(final)}, expected ${JSON.stringify(scenario.final)}`)
+      if (!sameCounts(actualCounts, scenario.operations)) throw new Error(`operations are ${JSON.stringify(actualCounts)}, expected ${JSON.stringify(scenario.operations)}`)
+      if (metrics.maxDepth !== scenario.maxDepth) throw new Error(`depth is ${metrics.maxDepth}, expected ${scenario.maxDepth}`)
+      if (!same(actualFanouts, scenario.fanouts)) throw new Error(`fanouts are ${JSON.stringify(actualFanouts)}, expected ${JSON.stringify(scenario.fanouts)}`)
+      const result = { model: name, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, modelCalls: model.calls, bundleBytes: bundle.length, operations: actualCounts, maxDepth: metrics.maxDepth, fanouts: actualFanouts }
+      results.push(result)
+      console.log(JSON.stringify(result))
+    } catch (error) {
+      failed = true
+      const result = { model: name, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, error: error instanceof Error ? error.message : String(error), trace: model?.trace }
+      results.push(result)
+      console.log(JSON.stringify(result))
+    }
+  }
+}
+
+console.log(JSON.stringify({ ok: !failed, scenarios: results.length, passed: results.filter((result) => (result as { ok?: boolean }).ok === true).length }))
+if (failed) process.exitCode = 1
