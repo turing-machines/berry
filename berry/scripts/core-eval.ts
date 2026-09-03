@@ -143,7 +143,7 @@ const cases: readonly Case[] = [
   {
     name: "seed-link-boundary",
     run: () => {
-      const compiled = seed("SYSTEM")
+      const compiled = seed("SYSTEM", "COMMAND")
       const memory = new Memory(new ProbeStorage())
       const root = importBundle(memory, compiled.bundle)
       assert.equal(closure(memory, root).length, 2)
@@ -172,8 +172,6 @@ const cases: readonly Case[] = [
           spawn: (launch) => {
             launches.push(launch)
             return Promise.resolve({
-              write: () => Promise.resolve(0),
-              close: () => Promise.resolve(),
               stop: () => Promise.resolve(),
               events: () => (async function* () {
                 yield { kind: "stdout" as const, bytes: new TextEncoder().encode("COMMAND_OK\n") }

@@ -11,8 +11,6 @@ import { answer, fault, headers } from "./answer.ts"
 import { HEARTBEAT_MS, type Notification, type TracePage, type WireBlock, type WireContext } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
-  names: readonly string[]
-  selected(): string
   select(name: string): void
 }>
 

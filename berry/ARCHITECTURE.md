@@ -322,10 +322,13 @@ work without fabricating an input event.
 World may expose read-only context, Block, Bundle, head, and activity
 projections. It does not interpret Block data, mutate registers, choose Models,
 link source symbols, or maintain a second head. Host capabilities such as a
-Computer remain explicit graph-blind ports. A capability enters execution only
-as a Model explicitly selected for one exact system Address. It receives the
-frame Context and returns a Generation; Processor records the ordinary closed
-call and knows neither the capability nor an implicit legacy Tool path.
+Computer remain explicit graph-blind ports. Computer has exactly one launch
+operation over `command`, optional `cwd`, and optional `environment`; the
+returned process exposes only output events and `stop`. A capability enters
+execution only as a Model explicitly selected for one exact system Address. It
+receives the frame Context and returns a Generation; Processor records the
+ordinary closed call and knows neither the capability nor another instruction
+family.
 
 ## 15. Transport
 

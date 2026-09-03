@@ -24,7 +24,6 @@ const launch = (argument: Json | undefined): ComputerLaunch => {
     throw new Error("command environment is not a string map")
   }
   return {
-    kind: "command",
     command,
     ...(cwd === undefined ? {} : { cwd }),
     ...(environment === undefined ? {} : { environment: environment as Readonly<Record<string, string>> }),

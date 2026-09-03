@@ -23,7 +23,6 @@ const doorHost = (bind: string): string =>
 export class Composition {
   readonly environment: Environment
   readonly logger: Logger
-  readonly models: readonly string[]
   readonly bind: string
   readonly port: number
   readonly door: string
@@ -45,7 +44,6 @@ export class Composition {
     const memoryLog = this.logger.channel("memory")
     const memory = new Memory(new FileStorage(join(directory, "blocks")), (event) => memoryLog.trace(event.kind, event))
     const catalog = ModelCatalog.fromFile(join(ROOT, "catalog", "models.yaml"))
-    this.models = catalog.names
     this.#factory = new ModelFactory({
       catalog,
       environment: this.environment.snapshot(),
@@ -58,12 +56,13 @@ export class Composition {
     this.#modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
     this.#model = this.#factory.create(this.#modelName)
 
-    const source = seed(readFileSync(join(ROOT, "seed", "system.md"), "utf8"))
+    const source = seed(
+      readFileSync(join(ROOT, "seed", "system.md"), "utf8"),
+      readFileSync(join(ROOT, "seed", "command.md"), "utf8"),
+    )
     const computer = new HostComputer({
       root: workspace,
       temporary: join(workspace, ".tmp"),
-      programs: join(directory, "programs"),
-      modules: join(ROOT, "node_modules"),
       hidden: [directory, join(ROOT, "..", ".env")],
       isolated: this.environment.get("BERRY_COMPUTER_UNSAFE") !== "1",
       environment: {

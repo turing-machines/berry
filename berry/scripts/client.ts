@@ -1,4 +1,4 @@
-import type { TracePage, WireFault } from "../server/wire.ts"
+import type { TracePage, WireContext, WireFault } from "../server/wire.ts"
 
 export class MachineClient {
   readonly #base: string
@@ -12,8 +12,12 @@ export class MachineClient {
   }
 
   async send(text: string): Promise<string> {
-    const value = await this.#json(await fetch(`${this.#base}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })) as { address: string }
-    return value.address
+    const value = await this.#json(await fetch(`${this.#base}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })) as { head: string }
+    return value.head
+  }
+
+  async compile(): Promise<WireContext> {
+    return await this.#json(await fetch(`${this.#base}/compile`)) as WireContext
   }
 
   async settle(timeoutMs = 600_000): Promise<TracePage> {

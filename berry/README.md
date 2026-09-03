@@ -51,16 +51,13 @@ Requires Node 24 or newer.
 
 ```sh
 npm run arch
+npm run check
 npm run eval:core
 npm run eval:processor -- minimax-m3
 ```
 
 `eval:core` is deterministic. `eval:processor` additionally exercises the same
 Processor against configured live models. Set `BERRY_EVAL_TRACE=1` to print the
-Memory and execution traces.
-
-The former namespace, Tree, Payload, declaration, epoch, ToolPort, and
-Processor-loop implementations are intentionally not compatibility surfaces.
-The current seed compiler links the operating system text with one command
-call-gate. Additional programs and presentation clients must be rebuilt as
-source and projections over the new layers rather than bridged to old APIs.
+Memory and execution traces. The seed frontend links `seed/system.md` and
+`seed/command.md` into the initial closed Bundle; neither source name enters
+runtime Memory.

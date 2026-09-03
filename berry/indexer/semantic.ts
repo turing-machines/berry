@@ -1,6 +1,6 @@
 import { createServer } from "node:http"
 import type { Server } from "node:http"
-import { wireContent, type WireBlock, type WireContent, type WireMemoryEntry } from "../server/wire.ts"
+import type { WireBlock } from "../server/wire.ts"
 import type { Embedder } from "./embed.ts"
 import { EmbedderFault } from "./embed.ts"
 import { TrigramEmbedder } from "./embed.ts"
@@ -11,7 +11,7 @@ import { SemanticSidecar } from "./sidecar.ts"
 const MIN_TEXT = 24
 const CHUNK_SIZE = 1_500
 const PAYLOAD_LIMIT = 256 * 1024
-const PROJECTOR = `semantic-v1|min-${MIN_TEXT}|chunk-${CHUNK_SIZE}|payload-${PAYLOAD_LIMIT}`
+const PROJECTOR = `semantic-v2|min-${MIN_TEXT}|chunk-${CHUNK_SIZE}|payload-${PAYLOAD_LIMIT}`
 
 export const chunksOf = (text: string): readonly string[] => {
   const chunks: string[] = []
@@ -28,45 +28,16 @@ export const chunksOf = (text: string): readonly string[] => {
   return chunks
 }
 
-const contentText = (content: WireContent): string | undefined => {
-  const texts = content.filter((part) => part.kind === "text").map((part) => part.kind === "text" ? part.text : "")
-  return texts.length === 0 ? undefined : texts.join("\n")
-}
-
-const blockText = async (block: WireBlock, feed: GraphFeed, signal: AbortSignal): Promise<string | undefined> => {
-  const body = block.body
-  let text: string | undefined
-  switch (body.kind) {
-    case "input":
-      text = contentText(body.content)
-      break
-    case "output":
-      text = contentText(wireContent(body.items))
-      break
-    case "result":
-      text = contentText(body.content)
-      break
-    case "data":
-      if (block.provenance === "processor") text = contentText(body.content)
-      break
-    case "bytes":
-      if ((body.mediaType.startsWith("text/") || body.mediaType === "application/json") && body.size <= PAYLOAD_LIMIT) {
-        text = await feed.text(block.id, signal)
-      }
-      break
+const blockText = (block: WireBlock): string | undefined => {
+  if (block.data.length / 2 > PAYLOAD_LIMIT) return undefined
+  let text: string
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(block.data, "hex"))
+  } catch {
+    return undefined
   }
-  const normalized = text?.trim()
+  const normalized = text.trim()
   return normalized !== undefined && normalized.length >= MIN_TEXT ? normalized : undefined
-}
-
-const kindOf = (block: WireBlock): string => {
-  switch (block.body.kind) {
-    case "input": return "user"
-    case "output": return "assistant"
-    case "result": return "tool"
-    case "bytes": return "payload"
-    default: return "data"
-  }
 }
 
 type Log = Readonly<{
@@ -85,7 +56,7 @@ export type SemanticIndexOptions = Readonly<{
   retryMs?: number
 }>
 
-type WalkFrame = { address: string; entry?: WireMemoryEntry; expanded: boolean }
+type WalkFrame = { address: string; block?: WireBlock; expanded: boolean }
 
 /** Semantic recall is one disposable projection over graph closure (§16).
  * The class is the one owner of the projector's live state — coverage
@@ -101,8 +72,7 @@ export class SemanticIndex {
   #watcher: Readonly<{ close(): void }> | undefined
   #port = 0
   #sidecar: SemanticSidecar | undefined
-  #machineId: string | undefined
-  #epoch: string | undefined
+  #scopeHead: string | undefined
   #sourceHead: string | undefined
   #error: string | undefined
   #requested = 0
@@ -169,27 +139,25 @@ export class SemanticIndex {
   }
 
   async #semanticChunks(block: WireBlock, target: SemanticSidecar): Promise<void> {
-    const text = await blockText(block, this.#feed, this.#lifetime.signal)
+    const text = blockText(block)
     if (text === undefined) return
     const pieces = chunksOf(text)
-    const staged = target.staged(block.id)
-    if (staged > pieces.length) throw new Error(`semantic prefix exceeds block ${block.id}`)
-    this.#projecting = { address: block.id, total: pieces.length, completed: staged }
+    const staged = target.staged(block.address)
+    if (staged > pieces.length) throw new Error(`semantic prefix exceeds block ${block.address}`)
+    this.#projecting = { address: block.address, total: pieces.length, completed: staged }
     const receive = (offset: number, vectors: readonly Float32Array[]): void => {
       const absolute = staged + offset
       if (vectors.length === 0 || absolute + vectors.length > pieces.length) throw new Error("embedder returned the wrong number of vectors")
-      target.stage(block.id, vectors.map((vector, at): SemanticChunk => {
+      target.stage(block.address, vectors.map((vector, at): SemanticChunk => {
         const ordinal = absolute + at
         const piece = pieces[ordinal] as string
         return {
-          id: `${block.id}:${ordinal}`,
-          address: block.id,
-          kind: kindOf(block),
+          address: block.address,
           preview: piece.slice(0, 200).replace(/\s+/g, " ").trim(),
           vector,
         }
       }))
-      this.#projecting = { address: block.id, total: pieces.length, completed: absolute + vectors.length }
+      this.#projecting = { address: block.address, total: pieces.length, completed: absolute + vectors.length }
     }
     try {
       const remaining = pieces.slice(staged)
@@ -200,7 +168,7 @@ export class SemanticIndex {
     } finally {
       this.#projecting = undefined
     }
-    if (target.staged(block.id) !== pieces.length) throw new Error("embedder left an incomplete semantic prefix")
+    if (target.staged(block.address) !== pieces.length) throw new Error("embedder left an incomplete semantic prefix")
   }
 
   async #walk(head: string, target: SemanticSidecar): Promise<void> {
@@ -215,20 +183,18 @@ export class SemanticIndex {
         continue
       }
       if (!frame.expanded) {
-        frame.entry = await this.#feed.read(frame.address, this.#lifetime.signal)
+        frame.block = await this.#feed.read(frame.address, this.#lifetime.signal)
         frame.expanded = true
         visiting.add(frame.address)
-        if (frame.entry.kind === "block") {
-          for (let at = frame.entry.block.parents.length - 1; at >= 0; at -= 1) {
-            const parent = frame.entry.block.parents[at] as string
-            if (target.covers(parent)) continue
-            if (visiting.has(parent)) throw new Error(`machine door exposed a graph cycle at ${parent}`)
-            stack.push({ address: parent, expanded: false })
-          }
+        for (let at = frame.block.edges.length - 1; at >= 0; at -= 1) {
+          const edge = frame.block.edges[at] as string
+          if (target.covers(edge)) continue
+          if (visiting.has(edge)) throw new Error(`machine door exposed a graph cycle at ${edge}`)
+          stack.push({ address: edge, expanded: false })
         }
         continue
       }
-      if (frame.entry?.kind === "block") await this.#semanticChunks(frame.entry.block, target)
+      if (frame.block !== undefined) await this.#semanticChunks(frame.block, target)
       target.cover(frame.address)
       visiting.delete(frame.address)
       stack.pop()
@@ -238,11 +204,13 @@ export class SemanticIndex {
 
   async #synchronize(): Promise<void> {
     const snapshot = await this.#feed.snapshot(this.#lifetime.signal)
-    this.#machineId = snapshot.machineId
-    this.#epoch = snapshot.epoch
     this.#sourceHead = snapshot.head
-    const scope = `${snapshot.machineId}|${snapshot.epoch}|${PROJECTOR}|${this.#embedder.id}`
-    if (this.#sidecar === undefined || this.#sidecar.scope !== scope) this.#sidecar = SemanticSidecar.open(this.#options.directory, scope)
+    const indexed = this.#sidecar?.indexedHead
+    if (this.#sidecar === undefined || (indexed !== undefined && !await this.#reaches(snapshot.head, indexed))) {
+      this.#scopeHead = snapshot.head
+      const scope = `${this.#options.door}|${snapshot.head}|${PROJECTOR}|${this.#embedder.id}`
+      this.#sidecar = SemanticSidecar.open(this.#options.directory, scope)
+    }
     const sidecar = this.#sidecar
     const beforeBlocks = sidecar.blocks
     const beforeChunks = sidecar.chunks
@@ -270,6 +238,20 @@ export class SemanticIndex {
       ...(this.#failures === 0 ? {} : { recoveredAfter: this.#failures }),
     })
     this.#failures = 0
+  }
+
+  async #reaches(root: string, target: string): Promise<boolean> {
+    const pending = [root]
+    const seen = new Set<string>()
+    while (pending.length > 0) {
+      this.#lifetime.signal.throwIfAborted()
+      const address = pending.pop() as string
+      if (address === target) return true
+      if (seen.has(address)) continue
+      seen.add(address)
+      pending.push(...(await this.#feed.read(address, this.#lifetime.signal)).edges)
+    }
+    return false
   }
 
   #pump(): Promise<void> {
@@ -322,8 +304,7 @@ export class SemanticIndex {
   #state(): Readonly<Record<string, unknown>> {
     return {
       projector: `${PROJECTOR}|${this.#embedder.id}`,
-      ...(this.#machineId === undefined ? {} : { machineId: this.#machineId }),
-      ...(this.#epoch === undefined ? {} : { epoch: this.#epoch }),
+      ...(this.#scopeHead === undefined ? {} : { scopeHead: this.#scopeHead }),
       ...this.#coverage(),
       ...(this.#error === undefined ? {} : { error: this.#error }),
     }

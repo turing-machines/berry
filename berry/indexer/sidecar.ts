@@ -4,16 +4,13 @@ import { join } from "node:path"
 import { isCanonicalAddress } from "./feed.ts"
 
 export type SemanticChunk = Readonly<{
-  id: string
   address: string
-  kind: string
   preview: string
   vector: Float32Array
 }>
 
 export type SemanticHit = Readonly<{
   address: string
-  kind: string
   preview: string
   score: number
 }>
@@ -24,7 +21,6 @@ type Meta = Readonly<{ scope: string; dimension: number; indexedHead?: string }>
 export class SemanticSidecar {
   readonly #directory: string
   readonly #covered = new Set<string>()
-  readonly #ids = new Set<string>()
   readonly #ordinals = new Map<string, number>()
   readonly #chunks: SemanticChunk[] = []
   #meta: Meta
@@ -52,7 +48,7 @@ export class SemanticSidecar {
         if (line === "") continue
         const row = JSON.parse(line) as Omit<SemanticChunk, "vector"> & { vector: string }
         const ordinal = isCanonicalAddress(row.address) ? sidecar.#ordinals.get(row.address) ?? 0 : -1
-        if (!isCanonicalAddress(row.address) || row.id !== `${row.address}:${ordinal}` || typeof row.kind !== "string" || typeof row.preview !== "string" || typeof row.vector !== "string") throw new Error("invalid semantic row")
+        if (!isCanonicalAddress(row.address) || typeof row.preview !== "string" || typeof row.vector !== "string") throw new Error("invalid semantic row")
         sidecar.#ordinals.set(row.address, ordinal + 1)
         const bytes = Buffer.from(row.vector, "base64")
         if (bytes.byteLength === 0 || bytes.byteLength % 4 !== 0) throw new Error("invalid vector bytes")
@@ -61,7 +57,6 @@ export class SemanticSidecar {
         if (dimension === 0) dimension = vector.length
         if (vector.length !== dimension) throw new Error("vector dimension mismatch")
         sidecar.#chunks.push({ ...row, vector })
-        sidecar.#ids.add(row.id)
       }
       if (dimension !== meta.dimension) {
         sidecar.#meta = { ...meta, dimension }
@@ -79,10 +74,6 @@ export class SemanticSidecar {
 
   get indexedHead(): string | undefined {
     return this.#meta.indexedHead
-  }
-
-  get scope(): string {
-    return this.#meta.scope
   }
 
   get blocks(): number {
@@ -111,25 +102,21 @@ export class SemanticSidecar {
     }
     const ordinal = this.staged(address)
     const additions: SemanticChunk[] = []
-    const queued = new Set<string>()
     let lines = ""
     for (let at = 0; at < chunks.length; at += 1) {
       const chunk = chunks[at] as SemanticChunk
-      if (chunk.address !== address || chunk.id !== `${address}:${ordinal + at}` || chunk.kind === "" || chunk.preview === "") throw new Error("semantic chunk does not continue its staged block")
-      if (this.#ids.has(chunk.id) || queued.has(chunk.id)) continue
+      if (chunk.address !== address || chunk.preview === "") throw new Error("semantic chunk does not continue its staged block")
       if (chunk.vector.length === 0) throw new Error("semantic vector must not be empty")
       if (chunk.vector.some((value) => !Number.isFinite(value))) throw new Error("semantic vector must be finite")
       if (this.#meta.dimension !== 0 && chunk.vector.length !== this.#meta.dimension) throw new Error("semantic vector dimension changed inside one projector")
       if (this.#meta.dimension === 0) this.#meta = { ...this.#meta, dimension: chunk.vector.length }
       const encoded = Buffer.from(chunk.vector.buffer, chunk.vector.byteOffset, chunk.vector.byteLength).toString("base64")
-      lines += `${JSON.stringify({ id: chunk.id, address: chunk.address, kind: chunk.kind, preview: chunk.preview, vector: encoded })}\n`
+      lines += `${JSON.stringify({ address: chunk.address, preview: chunk.preview, vector: encoded })}\n`
       additions.push(chunk)
-      queued.add(chunk.id)
     }
     if (lines !== "") appendFileSync(join(this.#directory, "vectors.jsonl"), lines, { flush: true })
     for (const chunk of additions) {
       this.#chunks.push(chunk)
-      this.#ids.add(chunk.id)
     }
     this.#ordinals.set(address, ordinal + additions.length)
   }
@@ -155,7 +142,7 @@ export class SemanticSidecar {
     const scored = this.#chunks.filter((chunk) => this.#covered.has(chunk.address)).map((chunk): SemanticHit => {
       let score = 0
       for (let at = 0; at < query.length; at += 1) score += (query[at] as number) * (chunk.vector[at] as number)
-      return { address: chunk.address, kind: chunk.kind, preview: chunk.preview, score }
+      return { address: chunk.address, preview: chunk.preview, score }
     }).sort((left, right) => right.score - left.score)
     const seen = new Set<string>()
     const hits: SemanticHit[] = []

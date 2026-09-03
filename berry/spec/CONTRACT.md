@@ -1,38 +1,22 @@
 # Berry Memory interoperability contract
 
 This directory pins the byte identity shared by independent Berry
-implementations. Runtime behavior is governed by `ARCHITECTURE.md`; this
-contract covers only values that cross an implementation boundary.
+implementations. Runtime behavior is governed by `ARCHITECTURE.md`.
 
-## Address
+An address is exactly 32 bytes and is written as 64 lowercase hexadecimal
+digits at boundaries. It is SHA-256 of the complete canonical Block bytes.
 
-An address is the lowercase string `sha256:` followed by 64 hexadecimal
-digits. Identity is SHA-256 over a one-byte domain followed by payload:
+A Block is uninterpreted finite `data` plus a finite mathematical set of edge
+addresses. Its canonical bytes are:
 
-- Block domain: `0x01`
-- Blob domain: `0x00`
-
-## Canonical JSON
-
-Block bytes are UTF-8 JSON with object keys sorted by Unicode code point,
-no insignificant whitespace, Unicode scalar strings, and no alternate input
-spelling. The numeric domain is finite IEEE-754 binary64; a number is written
-as its exact decimal value without an exponent, trailing fractional zeroes,
-or negative zero. Decoders re-encode and require byte equality.
-
-## Block envelope
-
-```json
-{
-  "body": { "...": "one validated Body variant" },
-  "parents": ["sha256:..."],
-  "provenance": "model | processor | monitor | world | process"
-}
+```text
+u32be edge-count
+32-byte edges sorted by unsigned byte value
+data bytes
 ```
 
-Identity is derived from the complete canonical envelope. Every address
-named by Body also occurs in `parents`; lead parents precede derived
-references and duplicates keep their first occurrence.
+Duplicate or out-of-order edges are invalid. The encoding has no domain tag,
+type tag, magic, version, data length, or repeated address. EOF bounds `data`.
 
 Run the independent witness with:
 

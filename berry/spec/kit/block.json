@@ -1,4 +1,9 @@
 {
-  "address": "sha256:05c9ee3cf6b0319ac1a5e3ba12e327aea560f7a631e7cc8b39421488e579c396",
-  "canonical": "{\"body\":{\"content\":[{\"kind\":\"text\",\"text\":\"hello\"}],\"kind\":\"data\"},\"parents\":[],\"provenance\":\"world\"}"
+  "data": "68656c6c6f",
+  "edges": [
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  ],
+  "encoded": "000000020000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff68656c6c6f",
+  "address": "401a4670a908534c3da01f2da499551178d732daa65f07743ac1f32d9ad3cf09"
 }

@@ -1,14 +1,13 @@
-import { HEARTBEAT_TIMEOUT_MS } from "../server/wire.ts"
-import type { Notification, TracePage, WireMemoryEntry } from "../server/wire.ts"
+import { HEARTBEAT_TIMEOUT_MS, type Notification, type TracePage, type WireBlock } from "../server/wire.ts"
 
-export type FeedSnapshot = Readonly<{ machineId: string; epoch: string; head: string }>
+export type FeedSnapshot = Readonly<{ head: string }>
 
-export const isCanonicalAddress = (value: unknown): value is string => typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value)
+export const isCanonicalAddress = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value)
 
 const record = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined
 
-/** Read-only client of the sealed machine doors (§16). */
+/** Read-only consumer of the machine's public graph projection. */
 export class GraphFeed {
   readonly #door: string
   readonly #fetch: typeof globalThis.fetch
@@ -21,34 +20,22 @@ export class GraphFeed {
   }
 
   async snapshot(signal?: AbortSignal): Promise<FeedSnapshot> {
-    const value = await this.#json<unknown>("/trace", signal)
-    const page = record(value) as TracePage | undefined
-    if (page === undefined || typeof page.machineId !== "string" || page.machineId === "" || typeof page.epoch !== "string" || page.epoch === "" || !isCanonicalAddress(page.tip)) throw new Error("machine trace has no epoch identity or canonical head")
-    return { machineId: page.machineId, epoch: page.epoch, head: page.tip }
+    const page = record(await this.#json<unknown>("/trace", signal)) as TracePage | undefined
+    if (page === undefined || !isCanonicalAddress(page.head) || typeof page.busy !== "boolean" || typeof page.terminal !== "boolean") throw new Error("machine trace is invalid")
+    return { head: page.head }
   }
 
-  async read(address: string, signal?: AbortSignal): Promise<WireMemoryEntry> {
+  async read(address: string, signal?: AbortSignal): Promise<WireBlock> {
     if (!isCanonicalAddress(address)) throw new Error(`indexer received a non-canonical address: ${address}`)
     const value = await this.#json<unknown>(`/memory?address=${encodeURIComponent(address)}`, signal)
-    const entry = record(value)
-    if (entry?.["kind"] === "blob" && entry["address"] === address && Number.isSafeInteger(entry["size"])) return value as WireMemoryEntry
-    const block = record(entry?.["block"])
-    const body = record(block?.["body"])
-    const kinds = ["input", "data", "output", "result", "bytes"]
-    if (entry?.["kind"] !== "block" || block?.["id"] !== address || !Array.isArray(block["parents"]) || !block["parents"].every(isCanonicalAddress) || typeof body?.["kind"] !== "string" || !kinds.includes(body["kind"])) {
-      throw new Error(`machine door returned an invalid memory entry for ${address}`)
+    const block = record(value)
+    if (block?.["address"] !== address || typeof block["data"] !== "string" || !/^(?:[0-9a-f]{2})*$/.test(block["data"]) || !Array.isArray(block["edges"]) || !block["edges"].every(isCanonicalAddress)) {
+      throw new Error(`machine door returned an invalid block for ${address}`)
     }
-    return value as WireMemoryEntry
+    return value as WireBlock
   }
 
-  async text(descriptor: string, signal?: AbortSignal): Promise<string> {
-    const response = await this.#fetch(`${this.#door}/blob?descriptor=${encodeURIComponent(descriptor)}`, signal === undefined ? {} : { signal })
-    if (!response.ok) throw new Error(`memory payload ${descriptor} failed with HTTP ${response.status}`)
-    return response.text()
-  }
-
-  /** Notifications only wake a fresh snapshot. Reconnect does the same, so
-   * no missed event can become missed graph state. */
+  /** Notifications only wake a fresh snapshot; reconnecting does the same. */
   listen(wake: () => void, fault: (error: unknown) => void): Readonly<{ close(): void }> {
     let stopped = false
     let socket: WebSocket | undefined
@@ -70,8 +57,8 @@ export class GraphFeed {
       held.addEventListener("message", (event) => {
         arm()
         try {
-          const notification = JSON.parse(String(event.data)) as Notification
-          if (notification.kind === "memory") wake()
+          const notification = JSON.parse(String(event.data)) as Notification | TracePage
+          if (!("kind" in notification) || notification.kind === "head") wake()
         } catch (error) {
           fault(error)
         }
