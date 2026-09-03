@@ -5,19 +5,19 @@ not from former APIs or their names.
 
 ## 1. Machine boundary
 
-Berry has four phases:
+Berry crosses these boundaries:
 
 ```text
-source --assemble--> object --link(Memory)--> root
+symbolic text --link(Memory)--> root
 Memory + root --exportBundle--> Bundle
 Bundle --import--> Memory + root
 Memory + root + Model --boot--> computation
 ```
 
-Assembly and linking happen before execution. The Processor never reads a
-source tree, resolves a source symbol, parses a path, discovers an entry file,
-or applies a source convention. The same Bundle is independent of the Model
-that later executes it.
+Linking happens before execution. The Processor never reads a source tree,
+resolves a source symbol, parses a path, discovers an entry file, or applies a
+source convention. The same Bundle is independent of the Model that later
+executes it.
 
 `seed/`, file names, directories, frontmatter, manifests, namespaces, tool
 declarations, and entry-file conventions are possible source-language layers.
@@ -117,41 +117,34 @@ bundle)` appends the verified Blocks and returns `root`. Once imported, the
 Processor receives only that address. There is no runtime Bundle object,
 `Image` object, or image registry.
 
-## 6. Assembler and linker
+## 6. Linker
 
-Source symbols exist only before runtime. The assembler turns source text and
-symbolic references into object bytes and relocations. The linker resolves
-each relocation to an Address, writes referenced Blocks before referrers, and
-erases all symbols. A symbolic reference cycle is rejected because a direct
-content-addressed cycle has no finite construction under the standing-parent
-law.
+Source symbols exist only before runtime. The linker accepts literal text and
+symbolic references, resolves each reference to an Address, writes referenced
+Blocks before referrers, materializes each reference as the Address's 64 ASCII
+bytes, and erases all symbols. The same Address is an ordinary edge of the
+referring Block. There is no intermediate object form. A symbolic reference
+cycle is rejected because a direct content-addressed cycle has no finite
+construction under the standing-parent law.
 
-The linker returns only the Address of the linked entry. Its name is absent
+The linker returns only the Address of the linked root. Its name is absent
 from Memory. `exportBundle` is the separate composition that serializes its
 closure. A source frontend may later derive symbols from files or another
 notation, but that frontend is outside this contract.
 
-## 7. Processor code
+## 7. Text
 
-Memory does not know executable Blocks. The Processor recognizes one code
-encoding in Block data. Code is a finite sequence of:
+Memory does not know text Blocks. Where the Processor requires text, it decodes
+the Block data as UTF-8. There is no embedded structure, type tag, magic, or
+version prefix. Edges remain the Block's independent graph relation; source
+linking merely writes their full hexadecimal spelling into the text where a
+symbolic reference occurred.
 
-```text
-text(bytes)
-reference(edge-index)
-```
-
-Sequence and repetition live in these data bytes. `edge-index` selects a
-member from the Block's canonically serialized edge set. Every edge of a code
-Block must be selected at least once; an unused edge makes the code
-non-canonical. Rendering concatenates text with the full hexadecimal spelling
-of each selected Address.
-Code begins directly with its part count. The CS context selects this decoder;
-there is no embedded magic or version prefix.
-
-This code is model-neutral. A particular Model is an execution unit attached
-when the Processor runs; model identity is not embedded in the program or the
-boot record.
+Text is arbitrary textual data. It is not intrinsically code or executable.
+`system` is only the role of an Address in Processor state. Any Block whose
+data is valid UTF-8 can occupy that role. A particular Model is an execution
+unit attached when the Processor runs; model identity is not embedded in the
+text or the boot record.
 
 ## 8. Execution record
 
@@ -199,11 +192,11 @@ changing the imported Bundle.
 
 ## 9. Projection and addressability
 
-Before a Model step, the Processor deterministically compiles the selected
+Before a Model step, the Processor deterministically projects the selected
 line into a context:
 
 ```text
-system   = rendered code at the derived system address
+system   = rendered text at the derived system address
 argument = the boot or frame argument, when present
 messages = events after base through head
 tools    = load, store, call
@@ -231,7 +224,7 @@ call(system, base, argument?)
 `load` observes exactly one visible Block. `store` appends lowercase
 hexadecimal bytes with an explicit finite set of visible edges. Both operands
 are mandatory, including the empty set. `call` accepts the direct Address of
-an executable Block. Its mandatory base operand is `head`, `base`, or a
+UTF-8 text. Its mandatory base operand is `head`, `base`, or a
 visible Address on the current primary line. No instruction accepts a path.
 
 ## 11. Closed call
@@ -258,8 +251,8 @@ alone cannot open a frame.
 Memory owns immutable values and hash verification. Processor owns event
 meaning, register derivation, projection, and deterministic transitions.
 Model supplies proposed output. Machine owns heads, scheduling, cancellation,
-Bundle import, and any later external-I/O boundary, but may not move
-compilation, linking, name resolution, or source conventions into Processor.
+Bundle import, and any later external-I/O boundary, but may not move linking,
+name resolution, or source conventions into Processor.
 
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.

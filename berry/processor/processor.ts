@@ -1,9 +1,9 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeBytes } from "./bytes.ts"
-import { decodeCode } from "./code.ts"
+import { renderText } from "./text.ts"
 import type { Context, Model, ModelItem } from "./port.ts"
-import { compileContext } from "./projector.ts"
+import { project } from "./projector.ts"
 import { appendEvent, isOperation, readEvent, type Content, type Operation, type OutputItem } from "./record.ts"
 import { line, registers, type Registers } from "./registers.ts"
 import { isRecord, type Value } from "./value.ts"
@@ -74,7 +74,7 @@ export class Processor {
   boot(system: Address, argument?: Value): Address {
     const block = this.#memory.get(system)
     if (block === undefined) throw new Error(`system does not stand: ${system}`)
-    decodeCode(block)
+    renderText(block)
     return appendEvent(this.#memory, { kind: "boot", system, ...(argument === undefined ? {} : { argument }) })
   }
 
@@ -86,7 +86,7 @@ export class Processor {
   async cycle(headAt: Address, signal?: AbortSignal): Promise<Address> {
     const before = registers(this.#memory, headAt)
     if (this.#halted(before)) return before.head
-    const context = compileContext(this.#memory, before.head)
+    const context = project(this.#memory, before.head)
     const response = await this.#model.respond(context, signal)
     const items: OutputItem[] = response.map((item) => item.kind === "text" ? { kind: "text", text: item.text } : operation(item, context))
     const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items })
@@ -104,7 +104,7 @@ export class Processor {
       } else if (item.kind === "call") {
         const target = this.#memory.get(item.system)
         if (target === undefined) throw new Error(`call system does not stand: ${item.system}`)
-        decodeCode(target)
+        renderText(target)
         if (item.base instanceof Address && !line(this.#memory, before.head).addresses.some((address) => address.equals(item.base as Address))) throw new Error(`call base is not on the selected line: ${item.base}`)
         const frame = appendEvent(this.#memory, { kind: "frame", request: output, slot })
         head = appendEvent(this.#memory, { kind: "receipt", predecessor: head, frame })

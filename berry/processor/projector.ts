@@ -1,7 +1,7 @@
 import { Address, ADDRESS_PATTERN } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { decodeCode, renderCode } from "./code.ts"
+import { renderText } from "./text.ts"
 import { BYTE_PATTERN, encodeBytes } from "./bytes.ts"
 import type { Context, Message, Tool } from "./port.ts"
 import { invocation, line, registers } from "./registers.ts"
@@ -21,7 +21,7 @@ const INSTRUCTIONS: readonly Tool[] = Object.freeze([
   },
   {
     name: "call",
-    description: "Fork one visible executable block by its exact address.",
+    description: "Fork one visible text block by its exact address.",
     parameters: { type: "object", required: ["system", "base"], additionalProperties: false, properties: { system: { type: "string", pattern: ADDRESS_PATTERN }, base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] }, argument: {} } },
   },
 ])
@@ -73,17 +73,17 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>):
   return `${contentText(output.items as Content)}\n${result.value}`
 }
 
-export const compileContext = (memory: Memory, head: Address): Context => {
+export const project = (memory: Memory, head: Address): Context => {
   const state = registers(memory, head)
   const invoked = invocation(memory, state)
   const systemAddress = invoked.system
-  const code = memory.get(systemAddress)
-  if (code === undefined) throw new Error(`system does not stand: ${systemAddress}`)
-  decodeCode(code)
+  const text = memory.get(systemAddress)
+  if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
+  renderText(text)
   const history = line(memory, head)
   const base = history.addresses.findIndex((address) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
-  const addresses = new Set<string>(code.edges.map(String))
+  const addresses = new Set<string>(text.edges.map(String))
   const messages: Message[] = []
   for (let at = base + 1; at < history.events.length; at += 1) {
     const event = history.events[at]
@@ -117,7 +117,7 @@ export const compileContext = (memory: Memory, head: Address): Context => {
     }
   }
   return Object.freeze({
-    system: renderCode(code),
+    system: renderText(text),
     ...(invoked.argument === undefined ? {} : { argument: invoked.argument }),
     messages: Object.freeze(messages),
     tools: INSTRUCTIONS,
