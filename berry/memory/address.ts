@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
 
 const BYTES = 32
-const TEXT = /^[0-9a-f]{64}$/
+export const ADDRESS_PATTERN = "^[0-9a-f]{64}$"
+const TEXT = new RegExp(ADDRESS_PATTERN)
 
 const hex = (bytes: Uint8Array): string => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")
 
@@ -26,11 +27,6 @@ export class Address {
 
   static parse(text: string): Address {
     return new Address(unhex(text))
-  }
-
-  static of(value: unknown): Address | undefined {
-    if (typeof value !== "string") return undefined
-    try { return Address.parse(value) } catch { return undefined }
   }
 
   static compare(left: Address, right: Address): number {
@@ -59,7 +55,4 @@ export class Address {
     return hex(this.#bytes)
   }
 
-  toJSON(): string {
-    return this.toString()
-  }
 }

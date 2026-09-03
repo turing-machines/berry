@@ -13,21 +13,13 @@ const canonicalEdges = (edges: Iterable<Address>): readonly Address[] => {
 
 /** One immutable memory value: uninterpreted bytes and graph edges. */
 export class Block {
-  readonly address: Address
   readonly edges: readonly Address[]
   readonly #data: Uint8Array
 
-  private constructor(address: Address, data: Uint8Array, edges: readonly Address[]) {
-    this.address = address
+  constructor(data: Uint8Array, edges: Iterable<Address>) {
     this.#data = data.slice()
-    this.edges = edges
+    this.edges = canonicalEdges(edges)
     Object.freeze(this)
-  }
-
-  static create(data: Uint8Array, edges: Iterable<Address> = []): Block {
-    const ordered = canonicalEdges(edges)
-    const encoded = Block.encode(data, ordered)
-    return new Block(Address.hash(encoded), data, ordered)
   }
 
   static decode(address: Address, encoded: Uint8Array): Block {
@@ -42,7 +34,11 @@ export class Block {
     ))
     const ordered = canonicalEdges(edges)
     if (ordered.length !== edges.length || ordered.some((edge, at) => !edge.equals(edges[at] as Address))) throw new Error("block edges are not a canonical set")
-    return new Block(address, encoded.slice(body), ordered)
+    return new Block(encoded.slice(body), ordered)
+  }
+
+  get address(): Address {
+    return Address.hash(this.bytes())
   }
 
   data(): Uint8Array {
@@ -63,6 +59,6 @@ export class Block {
   }
 
   equals(other: Block): boolean {
-    return this.address.equals(other.address) && same(this.bytes(), other.bytes())
+    return same(this.bytes(), other.bytes())
   }
 }

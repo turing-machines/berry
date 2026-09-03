@@ -1,5 +1,5 @@
 import type { ObjectProgram, ObjectUnit } from "./compiler.ts"
-import { Bundle } from "../memory/bundle.ts"
+import { exportBundle, type Bundle } from "../memory/bundle.ts"
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { encodeCode, type CodePart } from "../processor/code.ts"
@@ -33,5 +33,5 @@ export const link = (memory: Memory, program: ObjectProgram): Bundle => {
   }
 
   const root = visit(program.entry)
-  return Bundle.export(memory, root)
+  return exportBundle(memory, root)
 }

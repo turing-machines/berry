@@ -10,7 +10,7 @@ Berry has three phases:
 ```text
 source --compile--> object --link--> Bundle
 Bundle --import--> Memory + root
-Memory + root + Model + World --boot--> computation
+Memory + root + Model --boot--> computation
 ```
 
 Compilation and linking happen before execution. The Processor never reads a
@@ -87,7 +87,7 @@ Graph operations are derived solely from `get` and Block edges. The current
 primitive derived operation is:
 
 ```text
-closure(roots) = the finite down-set reachable through edges
+closure(root) = the finite down-set reachable through edges
 ```
 
 The returned parent-before-child array is a deterministic traversal used for
@@ -109,9 +109,10 @@ once in parent-before-child order. Decode verifies every Block hash, standing
 order, uniqueness, the final root, full reachability from that root, and the
 absence of trailing bytes. Blocks outside the root closure are invalid.
 
-`Bundle.export(memory, root)` produces bytes. `bundle.import(memory)` appends
-the verified Blocks and returns `root`. Once imported, the Processor receives
-only that address. There is no runtime `Image` object or image registry.
+`exportBundle(memory, root)` produces those bytes. `importBundle(memory,
+bundle)` appends the verified Blocks and returns `root`. Once imported, the
+Processor receives only that address. There is no runtime Bundle object,
+`Image` object, or image registry.
 
 ## 6. Compiler and linker
 
@@ -158,13 +159,12 @@ Processor semantics in data, never edge kinds in Memory.
 The event algebra is:
 
 ```text
-origin
-boot(lead, system, argument?)
-frame(lead, request, slot, system, base, argument?)
+boot(system, argument?)
+frame(request, slot)
 receipt(lead, frame)
 input(lead, content)
-output(lead, status, items)
-result(lead, request?, slot?, content)
+output(lead, items)
+result(lead, request, slot, value)
 ```
 
 There is no mutable event. A later fact is another Block whose `lead` names
@@ -182,13 +182,13 @@ Registers = { head, base, tag, frame? }
 - `base` is the exclusive lower bound of the projected message line.
 - `tag` is the boot event of the computation.
 - `frame`, when present, is its most recent closed-call frame.
-- `system` is derived from `frame.system`, otherwise `tag.system`; it is not a
-  separately stored register.
+- `system`, `base`, and `argument` of a frame are derived from the call at its
+  request and slot; they are not repeated in the frame.
 
-Boot appends `origin` and then `boot(system=root)`. The boot address becomes
-`head`, `base`, and `tag`, so the initial message window is empty. The Model is
-a Processor dependency and can be replaced without changing the imported
-Bundle.
+Boot appends `boot(system=root)`. It has no lead and is the zero of its line.
+Its address becomes `head`, `base`, and `tag`, so the initial message window is
+empty. The Model is a Processor dependency and can be replaced without
+changing the imported Bundle.
 
 ## 9. Projection and addressability
 
@@ -199,11 +199,11 @@ line into a context:
 system   = rendered code at the derived system address
 argument = the boot or frame argument, when present
 messages = events after base through head
-tools    = load, store, call, plus explicitly supplied World operations
+tools    = load, store, call
 ```
 
 The projection is not Memory and creates no Blocks. Recompiling the same head
-with the same World declarations yields the same context.
+yields the same context.
 
 An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
@@ -217,47 +217,42 @@ The closed Processor instruction set is:
 
 ```text
 load(from)
-store(value, edges)
+store(data, edges)
 call(system, base, argument?)
 ```
 
-`load` observes exactly one visible Block. `store` appends one value with an
-explicit finite set of visible edges. `call` accepts the direct Address of an
-executable Block. Its base operand is `head`, `base`, or a visible Address on
-the current primary line. No instruction accepts a path.
-
-World operations are not Processor instructions. They are an explicitly
-provided open alphabet. A Processor step records their requests and returns
-them to the owner of scheduling and effects; only a delivered result is
-appended to the line.
+`load` observes exactly one visible Block. `store` appends lowercase
+hexadecimal bytes with an explicit finite set of visible edges. Both operands
+are mandatory, including the empty set. `call` accepts the direct Address of
+an executable Block. Its mandatory base operand is `head`, `base`, or a
+visible Address on the current primary line. No instruction accepts a path.
 
 ## 11. Closed call
 
 Every `call` follows one mechanism:
 
 1. The Model output records the request on the caller line.
-2. The Processor appends a frame whose lead is the caller head before that
-   output, whose request and slot identify the call, and whose system is the
-   direct target Address.
+2. The Processor appends a frame containing only the request and slot. Its
+   lead, system, base, and argument are derived from that call.
 3. A non-message receipt referring to the frame advances the caller line and
    makes the child reachable from its head.
 4. The frame Address is the initial child head. Folding it selects the child
    system and base while inheriting the boot tag.
 5. The scheduler may advance caller and child independently.
-6. A terminal child head returns as a result matching the original request
-   and slot, appended to the caller's current head.
+6. A terminal child head becomes the result value matching the original
+   request and slot, appended to the caller's current head. Projection reads
+   the child's terminal output; the result does not copy it.
 
-Frame folding revalidates the recorded request, slot, target, base, and
-argument. Syntax alone cannot open a frame.
+Frame folding requires its request and slot to name a recorded call. Syntax
+alone cannot open a frame.
 
 ## 12. Ownership
 
 Memory owns immutable values and hash verification. Processor owns event
 meaning, register derivation, projection, and deterministic transitions.
-Model supplies proposed output. World supplies external facts. A future
-Machine may own heads, scheduling, cancellation, Bundle import, and World
-delivery, but may not move compilation, linking, name resolution, or source
-conventions into the Processor.
+Model supplies proposed output. Machine owns heads, scheduling, cancellation,
+Bundle import, and any later external-I/O boundary, but may not move
+compilation, linking, name resolution, or source conventions into Processor.
 
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.

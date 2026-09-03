@@ -59,57 +59,41 @@ const parse = (bytes: Uint8Array): Decoded => {
   return Object.freeze({ root, blocks: Object.freeze(blocks) })
 }
 
-/** The canonical byte form of one rooted, finite graph closure. */
-export class Bundle {
-  readonly #bytes: Uint8Array
+/** The canonical bytes of one rooted, finite graph closure. */
+export type Bundle = Uint8Array
 
-  private constructor(bytes: Uint8Array) {
-    this.#bytes = bytes.slice()
-    Object.freeze(this)
-  }
-
-  static export(memory: Memory, root: Address): Bundle {
-    const blocks = closure(memory, [root]).blocks
-    if (blocks.length > MAX_U32) throw new Error("bundle has too many blocks")
-    const encoded = blocks.map((block) => block.bytes())
-    for (const bytes of encoded) if (bytes.length > MAX_U32) throw new Error("bundle block exceeds u32")
-    const size = MAGIC.length + ADDRESS_BYTES + U32 + encoded.reduce((sum, bytes) => sum + ADDRESS_BYTES + U32 + bytes.length, 0)
-    const out = new Uint8Array(size)
-    const view = new DataView(out.buffer)
-    let cursor = 0
-    out.set(MAGIC, cursor)
-    cursor += MAGIC.length
-    out.set(root.bytes(), cursor)
+export const exportBundle = (memory: Memory, root: Address): Bundle => {
+  const blocks = closure(memory, root)
+  if (blocks.length > MAX_U32) throw new Error("bundle has too many blocks")
+  const encoded = blocks.map((block) => block.bytes())
+  for (const bytes of encoded) if (bytes.length > MAX_U32) throw new Error("bundle block exceeds u32")
+  const size = MAGIC.length + ADDRESS_BYTES + U32 + encoded.reduce((sum, bytes) => sum + ADDRESS_BYTES + U32 + bytes.length, 0)
+  const out = new Uint8Array(size)
+  const view = new DataView(out.buffer)
+  let cursor = 0
+  out.set(MAGIC, cursor)
+  cursor += MAGIC.length
+  out.set(root.bytes(), cursor)
+  cursor += ADDRESS_BYTES
+  view.setUint32(cursor, blocks.length)
+  cursor += U32
+  for (const [at, block] of blocks.entries()) {
+    const bytes = encoded[at] as Uint8Array
+    out.set(block.address.bytes(), cursor)
     cursor += ADDRESS_BYTES
-    view.setUint32(cursor, blocks.length)
+    view.setUint32(cursor, bytes.length)
     cursor += U32
-    for (const [at, block] of blocks.entries()) {
-      const bytes = encoded[at] as Uint8Array
-      out.set(block.address.bytes(), cursor)
-      cursor += ADDRESS_BYTES
-      view.setUint32(cursor, bytes.length)
-      cursor += U32
-      out.set(bytes, cursor)
-      cursor += bytes.length
-    }
-    return new Bundle(out)
+    out.set(bytes, cursor)
+    cursor += bytes.length
   }
+  return out
+}
 
-  static decode(bytes: Uint8Array): Bundle {
-    parse(bytes)
-    return new Bundle(bytes)
+export const importBundle = (memory: Memory, bundle: Bundle): Address => {
+  const decoded = parse(bundle)
+  for (const block of decoded.blocks) {
+    const address = memory.append(block.data(), block.edges)
+    if (!address.equals(block.address)) throw new Error(`import changed block address ${block.address}`)
   }
-
-  bytes(): Uint8Array {
-    return this.#bytes.slice()
-  }
-
-  import(memory: Memory): Address {
-    const decoded = parse(this.#bytes)
-    for (const block of decoded.blocks) {
-      const address = memory.append(block.data(), block.edges)
-      if (!address.equals(block.address)) throw new Error(`import changed block address ${block.address}`)
-    }
-    return decoded.root
-  }
+  return decoded.root
 }
