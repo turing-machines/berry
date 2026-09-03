@@ -22,6 +22,12 @@ export type WebFetchOptions = Readonly<{
   conceal?: (text: string) => string
 }>
 
+const BROWSER_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "accept-language": "en-US,en;q=0.9",
+})
+
 export class WebFetch implements Tool {
   readonly definition: ToolDefinition = {
     name: "web_fetch",
@@ -71,7 +77,10 @@ export class WebFetch implements Tool {
     if (to !== undefined && method === "HEAD") throw new Error("web_fetch.to needs a GET body")
     const timeout = AbortSignal.timeout(this.#timeout)
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
-    const response = await this.#fetch(url, { method, signal: combined, redirect: "follow" })
+    // THE DOOR'S OWN NAME: the request wears a browser's headers — the bare
+    // runtime agent string was refused 403 by half the primary sources in
+    // one research task (openai.com, gartner.com, mckinsey.com)
+    const response = await this.#fetch(url, { method, signal: combined, redirect: "follow", headers: BROWSER_HEADERS })
     const mediaType = response.headers.get("content-type")?.split(";", 1)[0] ?? "application/octet-stream"
     const responseUrl = response.url === "" ? url.href : response.url
     const declared = Number(response.headers.get("content-length"))

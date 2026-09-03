@@ -10,18 +10,17 @@ bundle, and at most one repair bundle. A bundle may contain several independent
 tool calls. After the repair bundle, synthesize with named gaps; never announce
 "one more search" and reopen acquisition.
 
-The visible history is the phase counter: at most three tool-bearing turns
-in this frame — SEARCH, FETCH, and optional REPAIR — and a caller selects
-this routine with `steps: 3`, so the window's `cycles k of 3` is that
-counter. Once a phase's call Block stands, it is consumed and cannot be
-repeated. Loading a
-payload slice or replacing blocked evidence belongs to REPAIR; it does not
-open another acquisition phase.
+The visible history is the phase counter: SEARCH, FETCH, READ (the payload
+slices you need), optional REPAIR, and the ANSWER — and a caller selects
+this routine with `steps: 6`, so the window's `cycles k of 6` is that
+counter; the window says which cycle is the last, and that output is the
+report. Once a phase's call Block stands, it is consumed and cannot be
+repeated. Loading a payload slice or replacing blocked evidence belongs to
+READ and REPAIR; neither opens another acquisition phase.
 
 1. Search in one focused bundle. Issue independent `web_search` requests
    together when they test different angles; do not repeat the same query in
-   new words. The receipt already lists the results; its attached payload is
-   the engine's whole answer and is read only for a field the receipt lacks.
+   new words. The receipt already lists the results.
 2. Fetch selectively in one bundle and prefer primary sources. Issue
    independent `web_fetch` requests together. If a result names a payload,
    read only the

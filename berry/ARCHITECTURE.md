@@ -550,7 +550,11 @@ equal those of a live frame on the same caller line answers that frame's
 receipt again instead of forking a twin — a receipt is the launch, and a
 live model relaunched over its own standing receipts. A call's `steps`
 declares the child's own cycle wall, never above the caller's remaining
-budget; the child's window states `cycles k of N` beside its registers
+budget; the child's window states `cycles k of N` beside its registers, and
+at N-1 says that the next output is the last and returns as the frame's head
+(THE LAST CYCLE: four children once spent their last cycle on one more
+search bundle and returned a watchdog with no deliverable; the watchdog
+return now carries the child's last words)
 (THE LIVE LINE stands there too: the sessions the record says are alive, by
 name and command, derived by the one predicate power-on revival reads —
 `sessionLedger` — so the invisible state is stated where the registers are),
@@ -730,7 +734,11 @@ definitions are immutable Processor data in `processor/compile.ts`.
   that program — because the mark is the model's own prior for "this is a
   reference" and a decoration is not another name; an occupied designation
   two values claim stays unresolved, a bare label in a tool argument stays a
-  value, and an unbound marked word is a value, never a fault
+  value, and an unbound marked word is a value, never a fault. THE BARE
+  DIGEST is the mirror reading: a 12- or 64-hex word without its mark names
+  the visible address whose digest it is (a live model stored a returned head
+  as `76f6d030356c` and was refused), and a digest nothing visible bears
+  teaches the mark
 - THE CHECKPOINT: no instruction moves a register — the window is the
   compiler's fold over `base`, which stands where the line or the frame set
   it (a model's own cut, `set_base`, stood unused in seventy-four tapes, and

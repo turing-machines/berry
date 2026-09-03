@@ -221,7 +221,7 @@ export class Composition {
       ...(this.semanticIndex === undefined ? [] : [new RecallTool({ url: this.semanticIndex.url, machineId: epochs.identity, memory })]),
     ]
     const searchKey = this.environment.get("SERPER_API_KEY")
-    if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey, undefined, memory))
+    if (searchKey !== undefined && searchKey !== "") tools.push(new WebSearch(searchKey))
     // Peer federation (§12): the roster file is the operator's act of
     // joining a network — its presence wires the peer Tools and the door;
     // the roster itself is read live, so added peers need no restart.

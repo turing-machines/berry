@@ -150,7 +150,8 @@ test("Resolver maps only exact unambiguous visible designations", () => {
   assert.equal(resolver.resolve("#child.md")?.equals(childSystem), true)
   assert.equal(resolver.resolve("#ambiguous"), undefined)
   assert.equal(resolver.operand(shown).equals(childSystem), true)
-  assert.equal(resolver.resolve(shown.slice(1)), undefined)
+  // THE BARE DIGEST: the mark dropped from a shown address still names it
+  assert.equal(resolver.resolve(shown.slice(1))?.equals(childSystem), true)
   assert.equal(resolver.operand(childSystem.value).equals(childSystem), true)
   assert.equal(resolver.resolve("ambiguous"), undefined)
   assert.deepEqual(resolver.references(`returned image ${childSystem.value}`).map((address) => address.value), [childSystem.value])
@@ -1438,4 +1439,8 @@ test("THE DECORATED LABEL: a visible label under # or ./ names what the label na
   // an unbound marked word is a value, never a fault
   assert.doesNotThrow(() => resolver.assertArgumentReferences({ text: "#other" }))
   assert.equal(resolver.argumentReferences({ text: "#other" }).size, 0)
+  // THE BARE DIGEST: the mark dropped from a visible address still names it; a digest nothing bears teaches the mark
+  assert.ok(resolver.resolve(program.digest.slice(0, 12))?.equals(program))
+  assert.ok(resolver.resolve(program.digest)?.equals(program))
+  assert.throws(() => resolver.operand("0123456789ab"), /reads as an address digest, but no visible address bears it — copy the # address exactly as the window shows it/)
 })

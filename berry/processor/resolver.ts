@@ -26,6 +26,7 @@ const shortWord = (address: Address): string => `#${address.digest.slice(0, 12)}
 const RECOVERY = "only the current window's exact labels and written # addresses resolve; a departed value must be re-read by a standing address or re-admitted through its source"
 const MARKDOWN_TARGET = /!?\[[^\]\r\n]*\]\((?:payload\s+)?([^()\s]+)\)/g
 const LOCAL = /^#([0-9a-f]{12}|[0-9a-f]{64})$/
+const BARE_DIGEST = /^(?:[0-9a-f]{12}|[0-9a-f]{64})$/
 const CANONICAL = /^sha256:([0-9a-f]{64})$/
 
 const localWord = (value: string): string | undefined => {
@@ -123,7 +124,13 @@ export class Resolver {
     if (local !== undefined) return this.#addressSyntax.get(local)
     const exact = this.#byDesignation.get(word)
     if (exact !== undefined || this.#ambiguous.has(word)) return exact
-    return this.#byDesignation.get(this.#undecorated(word) ?? "")
+    const undecorated = this.#byDesignation.get(this.#undecorated(word) ?? "")
+    if (undecorated !== undefined) return undecorated
+    // THE BARE DIGEST: a 12- or 64-hex word without its mark names the
+    // visible address whose digest it is — the mark is the window's own
+    // decoration, and a model that drops it named the same value (a live
+    // model stored a returned head as `76f6d030356c` and was refused)
+    return BARE_DIGEST.test(word) ? this.#addressSyntax.get(`#${word}`) : undefined
   }
 
   #undecorated(word: string): string | undefined {
@@ -217,6 +224,7 @@ export class Resolver {
         throw new Error(`designation ${value} is a URL, not a memory address — an operand is a visible label or a written # address`)
       }
       if (value.includes("/")) throw new Error(`designation ${value} is not visible — no visible binding is a prefix of this path; ${RECOVERY}`)
+      if (BARE_DIGEST.test(value)) throw new Error(`designation ${value} reads as an address digest, but no visible address bears it — copy the # address exactly as the window shows it; ${RECOVERY}`)
       throw new Error(`designation ${value} is not visible — ${RECOVERY}`)
     }
     return address

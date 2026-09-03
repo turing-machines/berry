@@ -1,8 +1,6 @@
 import type { Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
-import type { Memory } from "../memory/memory.ts"
-import { Payload } from "../memory/payload.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import type { Tool } from "../world/tool.ts"
 import { httpDiagnostic } from "./http-diagnostic.ts"
@@ -12,22 +10,21 @@ type SearchResult = Readonly<{ title: string; url: string; snippet?: string; dat
 /** THE SEARCH RECEIPT: results as every harness projects them — title, url,
  * snippet, date, in the engine's rank — never the provider's raw answer
  * (knowledge panels, sitelinks, related questions once rode the receipt
- * whole, and a model waded through them for the three links it wanted).
- * The engine's whole answer still stands, once, as an attached payload. */
+ * whole, and a model waded through them for the three links it wanted;
+ * attached as a payload instead, the raw answer's stub lured fourteen
+ * loads of one-line JSON in one task). The projection is the observation. */
 export class WebSearch implements Tool {
   readonly definition: ToolDefinition = {
     name: "web_search",
-    description: "Search the public web. The receipt lists results [{title, url, snippet, date?}] in the engine's rank with their count, an answer box or knowledge panel when the engine shows one, and the engine's whole answer as an attached JSON payload; read a page with web_fetch on its url.",
+    description: "Search the public web. The receipt lists results [{title, url, snippet, date?}] in the engine's rank with their count, and an answer box or knowledge panel when the engine shows one; read a page with web_fetch on its url.",
     parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 20 } }, required: ["query"], additionalProperties: false },
   }
   readonly #key: string
   readonly #fetch: typeof globalThis.fetch
-  readonly #memory: Memory | undefined
 
-  constructor(key: string, fetcher: typeof globalThis.fetch = globalThis.fetch, memory?: Memory) {
+  constructor(key: string, fetcher: typeof globalThis.fetch = globalThis.fetch) {
     this.#key = key
     this.#fetch = fetcher
-    this.#memory = memory
   }
 
   async invoke(args: Json, signal?: AbortSignal): Promise<Content> {
@@ -52,10 +49,7 @@ export class WebSearch implements Tool {
     if (box !== undefined) value["answer"] = box
     const knowledge = WebSearch.#knowledge(answer)
     if (knowledge !== undefined) value["knowledge"] = knowledge
-    const raw = this.#memory === undefined
-      ? []
-      : [{ kind: "block" as const, block: Payload.fromBytes(this.#memory, new TextEncoder().encode(JSON.stringify(answer)), "application/json", "world").descriptor }]
-    return [{ kind: "json", value }, ...raw]
+    return [{ kind: "json", value }]
   }
 
   static #results(answer: Json): readonly SearchResult[] {

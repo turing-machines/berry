@@ -2154,7 +2154,7 @@ class BudgetedCallModel implements Model {
 
   respond(context: Context): Promise<ModelResponse> {
     if (context.system.text.includes("child system")) {
-      const gauge = /cycles \d+ of \d+/.exec(context.system.text)?.[0]
+      const gauge = /cycles \d+ of \d+[^\n]*/.exec(context.system.text)?.[0]
       this.gauges.push(gauge ?? "no gauge")
       // the child never finishes on its own: every cycle asks another read
       return Promise.resolve(ScriptedModel.call("load", { from: "head" }))
@@ -2173,7 +2173,7 @@ test("call.steps is the child's own cycle wall with its gauge in the window: the
   machine.start(fixture.export(), [{ kind: "text", text: "go" }])
   const run = await machine.run(12)
   assert.equal(run.halted, true)
-  assert.deepEqual(model.gauges, ["cycles 0 of 2", "cycles 1 of 2"])
+  assert.deepEqual(model.gauges, ["cycles 0 of 2", "cycles 1 of 2 — the next output is the last: it returns as this frame's head"])
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   assert.ok(closure.some((block) => JSON.stringify(block.content).includes('"exhausted":"steps"')))
 })

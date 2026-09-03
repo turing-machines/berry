@@ -821,8 +821,7 @@ test("structured remote refusals expose one bounded adapter-approved diagnostic 
   await assert.rejects(torn.invoke({ query: "berry" }), /web_search failed with HTTP 502$/)
 })
 
-test("THE SEARCH RECEIPT: results ride as title, url, snippet and date in rank with an answer box, and the engine's whole answer stands once as an attached payload", async () => {
-  const memory = volatileMemory()
+test("THE SEARCH RECEIPT: results ride as title, url, snippet and date in rank with an answer box, and nothing else", async () => {
   const engine = {
     searchParameters: { q: "berry machine", type: "search" },
     knowledgeGraph: { title: "Berry", type: "Software", description: "A language machine.", website: "https://berry.example" },
@@ -836,7 +835,7 @@ test("THE SEARCH RECEIPT: results ride as title, url, snippet and date in rank w
     peopleAlsoAsk: [{ question: "Is Berry a harness?", snippet: "…" }],
     relatedSearches: [{ query: "berry harness" }],
   }
-  const search = new WebSearch("secret", (async () => new Response(JSON.stringify(engine), { status: 200, headers: { "content-type": "application/json" } })) as typeof globalThis.fetch, memory)
+  const search = new WebSearch("secret", (async () => new Response(JSON.stringify(engine), { status: 200, headers: { "content-type": "application/json" } })) as typeof globalThis.fetch)
   const content = await search.invoke({ query: "berry machine", limit: 3 })
   assert.deepEqual(content[0], { kind: "json", value: {
     ok: true,
@@ -850,13 +849,8 @@ test("THE SEARCH RECEIPT: results ride as title, url, snippet and date in rank w
     answer: { text: "Berry is a language machine.", title: "What is Berry", url: "https://berry.example/what" },
     knowledge: { title: "Berry", type: "Software", description: "A language machine." },
   } })
-  const raw = content[1]
-  assert.ok(raw?.kind === "block")
-  const payload = Payload.open(memory, raw.block)
-  assert.equal(payload.mediaType, "application/json")
-  assert.deepEqual(JSON.parse(payload.text()), engine)
-  assert.equal(content.length, 2)
-  // without a memory the projection stands alone: nothing to attach to
+  // the projection is the observation: no raw answer rides as a payload stub
+  assert.equal(content.length, 1)
   const bare = await new WebSearch("secret", (async () => new Response(JSON.stringify({ organic: [] }), { status: 200 })) as typeof globalThis.fetch).invoke({ query: "nothing" })
   assert.deepEqual(bare, [{ kind: "json", value: { ok: true, query: "nothing", count: 0, results: [] } }])
 })

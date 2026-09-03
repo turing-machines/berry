@@ -769,7 +769,9 @@ test("research acquisition has a terminal instead of an unquenchable one-more lo
   const research = read("seed/research.md")
 
   assert.match(research, /one search bundle, one fetch\s+bundle, and at most one repair bundle/)
-  assert.match(research, /at most three\s+tool-bearing turns/)
+  assert.match(research, /SEARCH, FETCH, READ \(the payload\s+slices you need\), optional REPAIR, and the ANSWER/)
+  assert.match(research, /this routine with `steps: 6`/)
+  assert.match(research, /the window says which cycle is the last, and that output is the\s+report/)
   assert.match(research, /never announce\s+"one more search" and reopen acquisition/)
   assert.match(research, /A call-free turn ends the\s+current work immediately and\s+irreversibly/)
   assert.match(research, /never end with a\s+transition/)

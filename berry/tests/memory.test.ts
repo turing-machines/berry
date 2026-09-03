@@ -284,3 +284,13 @@ test("a quote is a typed edge with a character slice: it derives a parent, count
   Bundle.decode(Bundle.export(memory, [quoting]).encode()).import(target)
   assert.equal(Quote.of(target, { kind: "quote", block: source }), "the observed text")
 })
+
+test("THE VALUE'S TEXT reads words as words: an all-text record and an output page by their lines, a mixed record by its notation", () => {
+  const memory = volatileMemory()
+  const note = memory.append(BlockDraft.data([{ kind: "text", text: "first line" }, { kind: "text", text: "second line" }]))
+  assert.equal(Quote.text(memory, note), "first line\nsecond line")
+  const report = memory.append(BlockDraft.output({ status: "completed", items: [{ kind: "text", text: "# Report\n\nline two" }, { kind: "call", tool: "load", args: { from: "#x" } }, { kind: "text", text: "tail" }] }, note, "model"))
+  assert.equal(Quote.text(memory, report), "# Report\n\nline two\ntail")
+  const mixed = memory.append(BlockDraft.data([{ kind: "text", text: "words" }, { kind: "block", block: note }]))
+  assert.match(Quote.text(memory, mixed), /^\[\{"kind":"text","text":"words"\},\{"block":"sha256:/)
+})

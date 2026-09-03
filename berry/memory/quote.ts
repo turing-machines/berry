@@ -17,10 +17,13 @@ export const INLINE_BYTES = 2_048
 /** THE VALUE'S TEXT: the one reading every projection of a recorded value
  * shares — the page `load` slices, the quote the compiler renders, the
  * text the glass draws. A text payload reads as its characters; any other
- * payload as its descriptor; a record as the canonical notation of its
- * content; an output as its status and ordered items — continuation and
- * usage are not words and never count. Stated once so a page and a quote of the
- * same value can never disagree by a character. */
+ * payload as its descriptor; an output as its words — its text items
+ * joined, the report a child returns — and a record whose every part is a
+ * word likewise; any other record as the canonical notation of its content.
+ * Calls, status, continuation and usage are not words and never count (a
+ * parent once paged a returned report by line and met one JSON line of
+ * 19 002 characters). Stated once so a page and a quote of the same value
+ * can never disagree by a character. */
 export class Quote {
   static #json = new CanonicalCodec()
 
@@ -30,10 +33,14 @@ export class Quote {
     switch (block.body.kind) {
       case "input":
       case "data":
-      case "result":
-        return Quote.#json.stringify(contentJson(block.body.content))
+      case "result": {
+        const parts = block.body.content
+        return parts.length > 0 && parts.every((part) => part.kind === "text")
+          ? parts.map((part) => part.kind === "text" ? part.text : "").join("\n")
+          : Quote.#json.stringify(contentJson(block.body.content))
+      }
       case "output":
-        return Quote.#json.stringify(Quote.outputJson(block.body))
+        return block.body.items.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n")
       case "bytes": {
         const payload = Payload.open(memory, address)
         return payload.isText() ? payload.text() : Quote.#json.stringify({ mediaType: block.body.mediaType, size: block.body.size })

@@ -198,7 +198,11 @@ export class ContextCompiler {
     const declared = CanonicalCodec.isRecord(call?.args) ? call.args["steps"] : undefined
     if (!Number.isSafeInteger(declared) || (declared as number) < 1) return undefined
     const spent = (lineage.after(registers.frame) ?? []).filter((block) => block.body.kind === "output" && block.provenance === "model").length
-    return `cycles ${spent} of ${declared as number}`
+    // THE LAST CYCLE is stated: at N-1 the next output returns as the head
+    // (four children once spent their last cycle on one more search bundle
+    // and returned a watchdog with no deliverable)
+    const last = spent === (declared as number) - 1 ? " — the next output is the last: it returns as this frame's head" : ""
+    return `cycles ${spent} of ${declared as number}${last}`
   }
 
   /** THE LIVE LINE: the sessions the record says are alive, stated where the
@@ -711,7 +715,13 @@ export class ContextCompiler {
     if (block.body.status === "watchdog") {
       const fact = block.body.items.find((item) => item.kind === "json")
       const wall = fact?.kind === "json" && CanonicalCodec.isRecord(fact.value) ? fact.value : {}
-      return [`[the child's ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")} — and its pass ended; the record holds what stood]`]
+      // the child's last words before the wall ride the return: what it was
+      // doing is the parent's evidence (a parent loaded an exhausted head,
+      // read an empty block, and relaunched every child from scratch)
+      const prior = block.parents[0] === undefined ? undefined : this.#memory.get(block.parents[0])
+      const said = prior?.body.kind === "output" ? contentOf(prior.body.items).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n").trim() : ""
+      const last = said === "" ? "" : `; its last words: ${JSON.stringify(said.length > 600 ? `${said.slice(0, 600)}…` : said)}`
+      return [`[the child's ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")} — and its pass ended without a deliverable; its line holds what it gathered${last}]`]
     }
     const words = contentOf(block.body.items).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n").trim()
     if (words === "") return []
