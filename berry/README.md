@@ -19,6 +19,9 @@ Memory → Processor → Machine → World
   cancellation, observation, and graph exchange.
 - `adapters/chat-model.ts` lowers Context to one OpenAI-compatible request and
   raises its response to Generation; provider notation does not enter Processor.
+- A host capability can implement the same Model port for one exact system
+  Address, so external work uses the existing closed-call law rather than a
+  second instruction family.
 - `link.ts` exists before runtime: it resolves source symbols into Addresses
   and erases the symbols.
 

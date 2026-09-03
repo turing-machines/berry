@@ -264,7 +264,7 @@ export class HostComputer implements ComputerPort {
   }
 
   #program(bytes: Uint8Array): string {
-    const path = join(this.#programs, Address.derive("blob", bytes).digest)
+    const path = join(this.#programs, Address.hash(bytes).toString())
     const temporary = `${path}.tmp-${this.#materialization++}`
     writeFileSync(temporary, bytes, { flag: "wx" })
     chmodSync(temporary, 0o755)

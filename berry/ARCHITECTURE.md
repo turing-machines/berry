@@ -297,10 +297,12 @@ standing stored head. Machine commits the selected root head after every root
 input, step, and join. Child heads are execution-local until their ordered join
 makes them reachable from the selected root.
 
-Machine chooses a Model for every step from the derived registers. The choice
-is scheduling state, not an instruction, register, Block, or Bundle field. A
-closed call inherits `tag`, while the scheduler remains free to execute its
-frame with another Model.
+Machine chooses a Model for every step from the derived system Address and
+registers. The choice is scheduling state, not an instruction, register,
+Block, or Bundle field. A closed call inherits `tag`, while the scheduler
+remains free to execute its frame with another Model. A host capability may
+therefore be a Model selected for one exact system Address: it enters through
+the same call, frame, terminal output, and ordered join laws as an LLM callee.
 
 Before generating again on a line, Machine drives every open frame concurrently
 to terminal `stop`, then joins results in recorded slot order. A run has an
@@ -317,6 +319,7 @@ work without fabricating an input event.
 World may expose read-only context, Block, Bundle, head, and activity
 projections. It does not interpret Block data, mutate registers, choose Models,
 link source symbols, or maintain a second head. Host capabilities such as a
-Computer remain explicit graph-blind ports; connecting any capability to model
-execution requires a separately stated Processor instruction law, never an
-implicit legacy Tool path.
+Computer remain explicit graph-blind ports. A capability enters execution only
+as a Model explicitly selected for one exact system Address. It receives the
+frame Context and returns a Generation; Processor records the ordinary closed
+call and knows neither the capability nor an implicit legacy Tool path.

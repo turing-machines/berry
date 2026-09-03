@@ -13,12 +13,12 @@ export interface HeadStorage {
   write(head: Address): void
 }
 
-export type ModelSelection = (registers: Registers) => Model
+export type ModelSelection = (system: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "boot" | "input" | "step" | "join" }>
-  | Readonly<{ kind: "machine.model"; head: string; tag: string; frame?: string }>
+  | Readonly<{ kind: "machine.model"; head: string; system: string; tag: string; frame?: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
   | Readonly<{ kind: "machine.fault"; head?: string; reason: string }>
@@ -161,8 +161,9 @@ export class Machine {
       }
       if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
       const registers = this.#processor.registers(head)
-      this.#observe?.({ kind: "machine.model", head: head.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
-      const model = this.#selectModel(registers)
+      const system = this.#processor.system(head)
+      this.#observe?.({ kind: "machine.model", head: head.toString(), system: system.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
+      const model = this.#selectModel(system, registers)
       budget.steps += 1
       const generation = await model.generate(this.#processor.compile(head), signal)
       head = this.#processor.step(head, generation)

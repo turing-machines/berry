@@ -6,7 +6,7 @@ import { decodeText } from "./text.ts"
 import type { Context, Generation, GenerationItem } from "./model.ts"
 import { compile as compileContext } from "./compile.ts"
 import { appendEvent, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
-import { line, registers } from "./registers.ts"
+import { invocation, line, registers } from "./registers.ts"
 import { isJsonObject, type Json } from "./json.ts"
 
 export type ProcessorTrace =
@@ -106,6 +106,11 @@ export class Processor {
 
   registers(head: Address) {
     return registers(this.#memory, line(this.#memory, head))
+  }
+
+  system(head: Address): Address {
+    const history = line(this.#memory, head)
+    return invocation(this.#memory, registers(this.#memory, history)).system
   }
 
   compile(head: Address): Context {

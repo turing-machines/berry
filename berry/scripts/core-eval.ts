@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ChatModel } from "../adapters/chat-model.ts"
+import { CommandModel } from "../adapters/command-model.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { link } from "../link.ts"
 import { Machine, type HeadStorage, type MachineTrace } from "../machine.ts"
@@ -16,6 +17,7 @@ import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { World, type WorldTrace } from "../world/world.ts"
+import type { ComputerLaunch } from "../world/computer.ts"
 
 class ProbeStorage implements ByteStorage {
   readonly bytes = new Map<string, Uint8Array>()
@@ -99,6 +101,63 @@ const bundleBlocks = (bundle: Uint8Array): readonly Uint8Array[] => {
 type Case = Readonly<{ name: string; run: () => void | Promise<void> }>
 
 const cases: readonly Case[] = [
+  {
+    name: "closed-call-host-gate",
+    run: async () => {
+      const source = new Memory(new ProbeStorage())
+      const root = link(source, {
+        root: "root",
+        units: new Map([
+          ["root", ["command=", { symbol: "command" }]],
+          ["command", ["COMMAND_GATE"]],
+        ]),
+      })
+      const gate = source.get(root)?.edges[0]
+      assert.ok(gate !== undefined)
+      const launches: ComputerLaunch[] = []
+      const command = new CommandModel({
+        computer: {
+          spawn: (launch) => {
+            launches.push(launch)
+            return Promise.resolve({
+              write: () => Promise.resolve(0),
+              close: () => Promise.resolve(),
+              stop: () => Promise.resolve(),
+              events: () => (async function* () {
+                yield { kind: "stdout" as const, bytes: new TextEncoder().encode("COMMAND_OK\n") }
+                yield { kind: "exit" as const, code: 0, signal: null }
+              })(),
+            })
+          },
+        },
+        timeoutMs: 1_000,
+        maxOutputBytes: 1_024,
+      })
+      const rootModel = new ScriptedModel([
+        (context) => {
+          assert.ok(context.addresses.has(gate.toString()))
+          return [{ kind: "call", tool: "call", arguments: { system: gate.toString(), base: "head", argument: { command: "printf COMMAND_OK" } } }]
+        },
+        (context) => {
+          assert.match(context.messages.at(-1)?.content ?? "", /434f4d4d414e445f4f4b0a/)
+          return [{ kind: "text", text: "GATE_OK" }]
+        },
+      ])
+      const memory = new Memory(new ProbeStorage())
+      const machine = new Machine({
+        memory,
+        heads: new ProbeHeads(),
+        selectModel: (system) => system.equals(gate) ? command : rootModel,
+      })
+      machine.start(exportBundle(source, root))
+      const result = await machine.run(4)
+      assert.equal(result.steps, 3)
+      assert.equal(launches.length, 1)
+      assert.equal(launches[0]?.command, "printf COMMAND_OK")
+      assert.equal(readEvent(memory, result.head).kind, "output")
+      machine.stop()
+    },
+  },
   {
     name: "chat-model-context-generation",
     run: async () => {
@@ -340,10 +399,12 @@ const cases: readonly Case[] = [
         },
       }
       const selections: ReturnType<Processor["registers"]>[] = []
+      const selectedSystems: Address[] = []
       const machine = new Machine({
         memory,
         heads,
-        selectModel: (registers) => {
+        selectModel: (system, registers) => {
+          selectedSystems.push(system)
           selections.push(registers)
           return registers.frame === undefined ? rootModel : taskModel
         },
@@ -359,6 +420,8 @@ const cases: readonly Case[] = [
       assert.equal(taskContexts.length, 2)
       assert.equal(selections.filter((registers) => registers.frame !== undefined).length, 2)
       assert.ok(selections.every((registers) => registers.tag.equals(started.tag)))
+      assert.ok(selectedSystems.some((system) => system.equals(root)))
+      assert.equal(new Set(selectedSystems.map(String)).size, 3)
       const output = readEvent(memory, result.head)
       assert.equal(output.kind === "output" ? output.items.find((item) => item.kind === "text")?.text : undefined, "ROOT_OK")
       assert.ok(machineTrace.some((event) => event.kind === "machine.head" && event.transition === "join"))
@@ -442,7 +505,7 @@ const cases: readonly Case[] = [
           })
         },
       }
-      const machine = new Machine({ memory, heads, selectModel: (registers) => registers.frame === undefined ? rootModel : taskModel })
+      const machine = new Machine({ memory, heads, selectModel: (_system, registers) => registers.frame === undefined ? rootModel : taskModel })
       machine.start(exportBundle(source, root))
       await assert.rejects(() => machine.run(8), /left failed/)
       assert.equal(siblingDrained, true)
