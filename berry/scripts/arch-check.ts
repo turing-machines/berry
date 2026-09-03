@@ -478,14 +478,14 @@ const checkArchitecture = (): readonly string[] => {
     violations.push("world/computer.ts: the external Computer port cannot contain Tool implementations or graph/session dependencies (§10)")
   }
   const hostComputerText = readFileSync(join(ROOT, "adapters", "host-computer.ts"), "utf8")
-  const processText = readFileSync(join(ROOT, "world", "process.ts"), "utf8")
+  const launchText = readFileSync(join(ROOT, "world", "launch.ts"), "utf8")
   if (computerText.includes("BoundedComputerTool") || computerText.includes("#language") || !computerText.includes("class RunTool implements Tool") || !computerText.includes("class BashTool implements Tool") || !computerText.includes("new BashTool(options, spawn)")) {
     violations.push("world/computer-tools.ts: run and bash must be independent Tool contracts composed over the one session mechanism, with background bash riding the one spawn contract (§10)")
   }
   if (!computerText.includes("class OutputProjection") || !computerText.includes("this.#output.content(result)")) {
     violations.push("world/computer-tools.ts: bounded Tools must share only their completed-output projection (§10)")
   }
-  if (!hostComputerText.includes('["/bin/bash", "-o", "pipefail", "-lc", launch.command]') || !processText.includes('kind: "bash"; command: string')) {
+  if (!hostComputerText.includes('["/bin/bash", "-o", "pipefail", "-lc", launch.command]') || !launchText.includes('kind: "bash"; command: string')) {
     violations.push("Computer: bash must declare its language, retain pipeline failure and use the standing process port (§10)")
   }
   const processorPortText = readFileSync(processorPortFile, "utf8")
@@ -536,8 +536,9 @@ const checkArchitecture = (): readonly string[] => {
   }
 
   const serverText = readFileSync(join(ROOT, "server", "server.ts"), "utf8")
-  if (!serverText.includes('referenced.body.kind === "bytes" || Tree.of(referenced) !== undefined')) {
-    violations.push("server/server.ts: the attachment aperture must be exactly Payload or Tree (§13)")
+  const pageText = readFileSync(join(ROOT, "server", "page.ts"), "utf8")
+  if (!pageText.includes('referenced.body.kind === "bytes" || Tree.of(referenced) !== undefined')) {
+    violations.push("server/page.ts: the attachment aperture must be exactly Payload or Tree (§13)")
   }
   if (!serverText.includes('block?.body.kind !== "bytes" && Tree.of(block) === undefined')) {
     violations.push("server/server.ts: attachment ingress must admit exactly Payload or Tree (§13)")

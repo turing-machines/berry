@@ -11,8 +11,11 @@ import { FileGraph, valueBytes } from "./files.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import type { Tool } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
-import type { ComputerSessions, PreparedStop, SessionLaunch, SessionNotify, SessionPane, SessionResult, SessionRoute, SessionWait } from "./process.ts"
-import { jsonPointerSegments, utf8Text, CapacityFault } from "./process.ts"
+import type { SessionLaunch, SessionNotify, SessionPane, SessionRoute } from "./launch.ts"
+import { jsonPointerSegments } from "./launch.ts"
+import type { ComputerSessions, PreparedStop, SessionResult, SessionWait } from "./process.ts"
+import { CapacityFault } from "./process.ts"
+import { utf8Text } from "./session.ts"
 
 /** The one spelling of a tool's finite wall: absent, or a positive integer. */
 const positiveTimeout = (tool: string, timeout: Json | undefined): number | undefined => {
