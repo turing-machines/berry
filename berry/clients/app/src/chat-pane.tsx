@@ -13,15 +13,12 @@ import {
 } from "react-native"
 import type { AttachmentEntry } from "./entry.ts"
 import { Viewer } from "./attachments.tsx"
-import { AddressLink } from "./address-link.tsx"
-import { FaultError } from "./api.ts"
 import { buildFeed, collapsedFeed, foldWork, transientSegments } from "./feed.ts"
 import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
 import { followsAfter } from "./tail-follow.ts"
-import { MemorySelection } from "./memory-entry.ts"
 import { color, layout } from "./theme.ts"
 
 /** The air between the last message and the floating composer. */
@@ -107,30 +104,6 @@ export const ChatPane = ({
     ? ({ kind: "pending" } as const)
     : machine.activity
   const tailLabel = liveTail ? activityLabel(paneActivity, machine.currentModel) : undefined
-  const [systemTitle, setSystemTitle] = useState<string>()
-  useEffect(() => {
-    setSystemTitle(undefined)
-    const system = frameRow?.system
-    if (system === undefined) return
-    let stale = false
-    machine.api
-      .memory(system)
-      .then((entry) => {
-        if (stale) return
-        if (entry.kind !== "block") return
-        const root = entry.block
-        const text = MemorySelection.content(root).map((part) => part.kind === "text" ? part.text : "").join("")
-        const line = text.split("\n").find((held) => held.trim() !== "")?.trim()
-        if (line !== undefined) setSystemTitle(line.length > 80 ? `${line.slice(0, 77)}…` : line)
-      })
-      .catch((error: unknown) => {
-        if (!stale && !(error instanceof FaultError)) setSystemTitle(undefined)
-      })
-    return () => {
-      stale = true
-    }
-  }, [frameRow?.system, machine.api])
-
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const reading = { offset: contentOffset.y, content: contentSize.height, viewport: layoutMeasurement.height }
@@ -172,22 +145,6 @@ export const ChatPane = ({
           onContentSizeChange={pin}
           onLayout={pin}
         >
-          {frameRow !== undefined && (
-            <View style={styles.contextHead}>
-              <Text style={styles.contextLine}>
-                <Text style={styles.contextState}>{frameRow.state}</Text>
-                {frameRow.system === undefined ? (
-                  <Text style={styles.contextValue}> · the top frame</Text>
-                ) : (
-                  <>
-                    <Text style={styles.contextValue}> · system </Text>
-                    <AddressLink address={frameRow.system} {...(onOpenMemory === undefined ? {} : { onOpen: onOpenMemory })} />
-                    {systemTitle === undefined ? null : <Text style={styles.contextValue}> — {systemTitle}</Text>}
-                  </>
-                )}
-              </Text>
-            </View>
-          )}
           {machine.page === undefined ? (
             <View style={styles.empty}>
               <ActivityIndicator color={color.accent} />
@@ -284,10 +241,6 @@ const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: color.ground },
   feed: { flex: 1 },
   feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },
-  contextHead: { gap: 4, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: color.border },
-  contextLine: { fontSize: 12, color: color.inkSecondary },
-  contextState: { fontSize: 11, fontWeight: "600", color: color.inkSection, textTransform: "uppercase", letterSpacing: 0.5 },
-  contextValue: { fontSize: 12, color: color.inkSecondary },
   empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
   emptyText: { color: color.inkMuted, fontSize: 14 },
   jumpHost: { position: "absolute", left: 0, right: 0, alignItems: "center", pointerEvents: "box-none" },
