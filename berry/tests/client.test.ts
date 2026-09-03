@@ -5,7 +5,7 @@ import type { TracePage, WireBlock, WireBody, WireCall, WireJson, WireOutputItem
 import { RefreshPump } from "../clients/app/src/notifications.ts"
 import { buildFeed, collapsedFeed, foldWork, type FeedItem } from "../clients/app/src/feed.ts"
 import { activityLabel, activityOf, transientOf } from "../clients/app/src/activity.ts"
-import { closeTab, DEFAULT_UI_STATE, foldDock, openTab, readUiState, stepTab, unfoldDock, writeUiState } from "../clients/app/src/ui-state.ts"
+import { closeTab, DEFAULT_UI_STATE, foldDock, openTab, readUiState, retireViews, stepTab, unfoldDock, writeUiState } from "../clients/app/src/ui-state.ts"
 import { piecesOf, spell } from "../clients/app/src/address.ts"
 import { MemorySelection } from "../clients/app/src/memory-entry.ts"
 import { GlassRoute, isCanonicalAddress } from "../clients/app/src/route.ts"
@@ -1214,3 +1214,24 @@ test("the tail law: at the tail the follow holds whoever brought the view there,
   assert.equal(followsAfter(true, view(800, 1400), 1400), true)
 })
 
+
+test("THE DEATH CLOSES THE TAB: a live view's tab leaves when the page no longer lists its process, other tabs stand, the last close folds the dock", () => {
+  let state = openTab(DEFAULT_UI_STATE, { kind: "state" })
+  state = openTab(state, { kind: "view", process: "process:a:0", title: "app" })
+  state = openTab(state, { kind: "surface", context: "base", name: "panel" })
+  state = openTab(state, { kind: "view", process: "process:b:0", title: "browser" })
+  // b is active (last opened); a dies: only a's tab leaves and the active tab follows
+  const afterA = retireViews(state, ["process:b:0"])
+  assert.deepEqual(afterA.tabs, [{ kind: "state" }, { kind: "surface", context: "base", name: "panel" }, { kind: "view", process: "process:b:0", title: "browser" }])
+  assert.equal(afterA.active, 2)
+  // nothing to retire is the same state
+  assert.equal(retireViews(afterA, ["process:b:0"]), afterA)
+  // every live view gone: the view tabs leave, the rest stand
+  const afterAll = retireViews(state, [])
+  assert.deepEqual(afterAll.tabs, [{ kind: "state" }, { kind: "surface", context: "base", name: "panel" }])
+  // a dock of only dead views folds on the last close
+  let views = openTab(DEFAULT_UI_STATE, { kind: "view", process: "process:a:0", title: "app" })
+  views = openTab(views, { kind: "view", process: "process:b:0", title: "browser" })
+  const folded = retireViews(views, [])
+  assert.deepEqual([folded.tabs, folded.aux.open], [[], false])
+})

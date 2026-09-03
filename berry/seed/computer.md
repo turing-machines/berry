@@ -30,9 +30,11 @@ processes, and a loopback port is reachable both ways.
    reading alone.
 2. Use `bash` for one bounded Bash operation. Its `command` is either complete
    Bash source or an explicit visible address of immutable text. It starts
-   with closed stdin. Use `run` when executing an addressed immutable program,
-   supplying complete stdin, or declaring structured or media stdout. `run`
-   accepts only an explicit visible Block address and may take an `args` vector. Chain commands
+   with closed stdin. Use `run` for one shell line with complete stdin or a
+   declared structured or media stdout. A visible program stands in a `run`
+   or `spawn` line by its label under the local mark, `#mcp-client`, with its
+   arguments beside it as shell words; the machine materializes its bytes
+   there. Chain commands
    only when they form one operation whose later parts must not run after an
    earlier failure. Pass complete stdin through `input`; EOF follows it.
    Acts on the computer in one completion run in the order written, each
@@ -87,10 +89,10 @@ processes, and a loopback port is reachable both ways.
    machine. Omitted is held, not lost: the session keeps unselected output,
    bounded, and `stdin` with empty `text` and `waitFor` — the pull — carries
    what stood since your last observation; the answer after your own write
-   and the process end carry it too. Omission is not a logging strategy:
-   disable framework access logs and heartbeats on
-   stdout/stderr, or send a genuinely required audit stream to a bounded file.
-   Unselected telemetry must not become graph history.
+   and the process end carry it too. A run of identical lines — an access
+   log, a heartbeat — is metered in the record to its first line and a
+   count; a genuinely required audit stream still belongs in a bounded
+   file, since unselected telemetry is not graph history.
    A third-party start script's background, daemon, or `nohup` mode grants no
    exception: a server the operator must keep using runs in foreground under
    one `spawn`, so its process identity, terminal, revival, and HTTP route all
@@ -125,9 +127,9 @@ processes, and a loopback port is reachable both ways.
    or a filename. `framing: "files"` admits separately declared file envelopes;
    `framing: "tree"` admits their paths as one nested tree. Framing and
    `stdoutMediaType` are exclusive. To present a final file, write a normal
-   Markdown link `[name](exact visible designation)`; use image syntax
-   `![alt](designation)` only for an image. A `write_file` result already
-   supplies that typed designation. If a file exists only in the mutable
+   Markdown link, `[<name>](<exact visible designation>)`, or the image
+   form `![<alt>](<designation>)` for an image; every file receipt spells
+   that link ready to copy in its `link` field. If a file exists only in the mutable
    workspace because another computer operation created it, admit it once with
    `read_file`; never page its text merely to attach it. Store only durable
    conclusions or requested artifacts. Never print secrets or host environment

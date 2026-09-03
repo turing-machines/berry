@@ -474,8 +474,10 @@ const checkArchitecture = (): readonly string[] => {
   if ((computerText.match(/required: \["command"\]/g) ?? []).length !== 3 || computerText.includes("LAUNCH_CHOICE") || computerText.includes('args["program"]')) {
     violations.push("world/computer-tools.ts: run, bash and spawn expose one command field (§10)")
   }
-  if (!computerText.includes('name: "run"') || computerText.includes('name: "computer"') || !computerText.includes("run.command must be one explicit visible Block address") || !computerText.includes("new RunTool(options)")) {
-    violations.push("world/computer-tools.ts: run must be the address-only bounded program projection (§10)")
+  // THE PROGRAM IN THE LINE (§10): run and spawn take one shell line, and a
+  // program stands in it by its resolved word — no argv beside the line
+  if (!computerText.includes('name: "run"') || computerText.includes('name: "computer"') || !computerText.includes("addresses no bytes or text: a program in a command line is an immutable value") || !computerText.includes("new RunTool(options)") || /args: \{ type: "array"/.test(computerText)) {
+    violations.push("world/computer-tools.ts: run and spawn are one shell line with programs standing in it by their words, never an argv beside the line (§10)")
   }
   if (/ToolDefinition|implements Tool|ComputerSessions|Memory|FileGraph/.test(computerPortText)) {
     violations.push("world/computer.ts: the external Computer port cannot contain Tool implementations or graph/session dependencies (§10)")
@@ -488,7 +490,7 @@ const checkArchitecture = (): readonly string[] => {
   if (!computerText.includes("class OutputProjection") || !computerText.includes("this.#output.content(result)")) {
     violations.push("world/computer-tools.ts: bounded Tools must share only their completed-output projection (§10)")
   }
-  if (!hostComputerText.includes('["/bin/bash", "-o", "pipefail", "-lc", launch.command]') || !launchText.includes('kind: "bash"; command: string')) {
+  if (!hostComputerText.includes('["/bin/bash", "-o", "pipefail", "-lc", command]') || !launchText.includes('kind: "bash"; command: string')) {
     violations.push("Computer: bash must declare its language, retain pipeline failure and use the standing process port (§10)")
   }
   const processorPortText = readFileSync(processorPortFile, "utf8")

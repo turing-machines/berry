@@ -502,14 +502,16 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   assert.equal(tool.definition.name, "run")
   assert.deepEqual(content[0], { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
   assert.deepEqual(content[1], { kind: "text", text: "stdout\nberry" })
-  await assert.rejects(tool.invoke({ command: "printf" }), /run\.command must be one explicit visible Block address/)
+  // one shell line, the market's one form: a literal runs as well as a program
+  const literal = await tool.invoke({ command: "printf literal" })
+  assert.deepEqual(literal[1], { kind: "text", text: "stdout\nliteral" })
   const executable = Payload.fromBytes(memory, new TextEncoder().encode("#!/bin/sh\nprintf addressed"), "application/octet-stream", "world").descriptor
   const executableWord = `#${executable.digest.slice(0, 12)}`
-  const addressed = await tool.invoke({ command: executableWord, args: [] }, undefined, {
+  const addressed = await tool.invoke({ command: executableWord }, undefined, {
     output: executable,
     at: 0,
     tool: "run",
-    args: { command: executableWord, args: [] },
+    args: { command: executableWord },
     references: new Map([[executableWord, executable]]),
   })
   assert.deepEqual(addressed[1], { kind: "text", text: "stdout\naddressed" })
@@ -744,7 +746,7 @@ test("an isolated visible program executes immutable bytes from outside the work
   const bytes = new TextEncoder().encode("#!/bin/sh\nprintf immutable")
   const program = Payload.fromBytes(memory, bytes, "application/octet-stream", "world").descriptor
 
-  const result = await sessions.run({ kind: "program", program, bytes, args: [] }, {})
+  const result = await sessions.run({ kind: "command", command: `#${program.digest}`, programs: [{ address: program, bytes }] }, {})
 
   assert.equal(result.exitCode, 0)
   assert.equal(new TextDecoder().decode(result.stdout), "immutable")

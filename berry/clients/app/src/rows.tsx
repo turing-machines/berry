@@ -260,7 +260,9 @@ export const FeedRow = ({
 
 const styles = StyleSheet.create({
   // the legacy's stacks, measure for measure
-  stackUser: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end" },
+  // the feed's gap is 10; the operator's word gets the same again below it,
+  // so the answer stands off at twice the distance of any other row
+  stackUser: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end", marginBottom: 10 },
   fromCaption: { fontFamily: font.mono, fontSize: 11, color: color.inkMuted, marginRight: 4 },
   timeCaption: { fontSize: 10, color: color.inkMuted, marginRight: 6, marginTop: -2 },
   dividerRow: { alignItems: "center", marginVertical: 4 },

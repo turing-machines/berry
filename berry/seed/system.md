@@ -82,8 +82,8 @@ The four instructions — each tool schema is its exact grammar:
     data copy. Stored values likewise are never re-typed. When the returned child head already is the operator's complete requested
     deliverable, do not reproduce it in another answer: end with
     one brief handoff sentence—no recap, evidence list, or
-    regenerated copy. Present a file as `[name](exact visible designation)`;
-    reserve `![alt](designation)` for an image. The typed edge, never a raw
+    regenerated copy. Present a file by its receipt's `link`,
+    `[<name>](<address>)`, an image by its `![<alt>](…)` form. The typed edge, never a raw
     workspace path, is the attachment authority.
 
 A delivered return is written `frame F returned head H`. `H` is the exact

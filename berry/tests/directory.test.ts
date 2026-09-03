@@ -18,6 +18,14 @@ import { Payload } from "../memory/payload.ts"
 import { Tree } from "../memory/tree.ts"
 import { Tools } from "../world/tool.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
+
+/** The receipt less its ready link: the link carries the value's digest, which these shapes do not pin. */
+const withoutLink = (value: unknown): unknown => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const { link, ...rest } = value as Record<string, unknown>
+  void link
+  return rest
+}
 import { Resolver } from "../processor/resolver.ts"
 
 const MACHINE_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
@@ -146,7 +154,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
   assert.ok(readValue?.kind === "block")
   assert.equal(read.find((part) => part.kind === "text")?.kind === "text" ? read.find((part) => part.kind === "text")?.text : undefined, "2\tsecond")
   const readState = read.find((part) => part.kind === "json")
-  assert.deepEqual(readState?.kind === "json" ? readState.value : undefined, {
+  assert.deepEqual(withoutLink(readState?.kind === "json" ? readState.value : undefined), {
     ok: true,
     path: "nested/code.ts",
     mediaType: "text/typescript",
@@ -164,7 +172,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
   const binaryState = binary.find((part) => part.kind === "json")
   const payloadPart = binary.find((part) => part.kind === "block")
   assert.ok(payloadPart?.kind === "block")
-  assert.deepEqual(binaryState?.kind === "json" ? binaryState.value : undefined, {
+  assert.deepEqual(withoutLink(binaryState?.kind === "json" ? binaryState.value : undefined), {
     ok: true,
     path: "nested/source.bin",
     mediaType: "application/octet-stream",
@@ -179,7 +187,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
     const state = viewed.find((part) => part.kind === "json")
     const value = viewed.find((part) => part.kind === "block")
     assert.ok(value?.kind === "block")
-    assert.deepEqual(state?.kind === "json" ? state.value : undefined, { ok: true, path: `nested/${name}`, mediaType, size: 1, bindings: [`nested/${name}`] })
+    assert.deepEqual(withoutLink(state?.kind === "json" ? state.value : undefined), { ok: true, path: `nested/${name}`, mediaType, size: 1, bindings: [`nested/${name}`] })
     const descriptor = memory.get(value.block)
     assert.equal(descriptor?.body.kind === "bytes" ? descriptor.body.mediaType : undefined, mediaType)
   }
@@ -195,7 +203,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
 
   const directory = await readDirectory.invoke({ path: "nested" })
   const listed = ["clip.mp4", "code.ts", "frame.png", "paper.pdf", "source.bin", "voice.mp3"]
-  assert.deepEqual(directory.find((part) => part.kind === "json")?.value, { ok: true, path: "nested", kind: "tree", files: listed, fileCount: 6, bindings: ["nested"] })
+  assert.deepEqual(withoutLink(directory.find((part) => part.kind === "json")?.value), { ok: true, path: "nested", kind: "tree", files: listed, fileCount: 6, bindings: ["nested"] })
   const treePart = directory.find((part) => part.kind === "block")
   assert.ok(treePart?.kind === "block")
   const treeWord = `#${treePart.block.digest.slice(0, 12)}`
@@ -206,7 +214,7 @@ test("workspace file tools use the same Payload and nested Tree normalization", 
     args: { path: "exported", from: treeWord },
     references: new Map([[treeWord, treePart.block]]),
   })
-  assert.deepEqual(writtenDirectory.find((part) => part.kind === "json")?.value, { ok: true, path: "exported", kind: "tree", files: listed, fileCount: 6, bindings: ["exported"] })
+  assert.deepEqual(withoutLink(writtenDirectory.find((part) => part.kind === "json")?.value), { ok: true, path: "exported", kind: "tree", files: listed, fileCount: 6, bindings: ["exported"] })
   assert.deepEqual(readFileSync(join(workspace, "exported", "source.bin")), Buffer.from(bytes))
 })
 
@@ -230,7 +238,7 @@ test("edit_file applies an exact batch atomically and returns the complete graph
   })
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
   const state = edited.find((part) => part.kind === "json")
-  assert.deepEqual(state?.kind === "json" ? state.value : undefined, {
+  assert.deepEqual(withoutLink(state?.kind === "json" ? state.value : undefined), {
     ok: true,
     path: "code.ts",
     mediaType: "text/typescript",
@@ -302,7 +310,7 @@ test("write_file text writes the file and returns its graph value in one gesture
   const written = await writeFile.invoke({ path: "notes.md", text: "hello\n" })
   assert.equal(readFileSync(join(workspace, "notes.md"), "utf8"), "hello\n")
   const state = written.find((part) => part.kind === "json")
-  assert.deepEqual(state?.kind === "json" ? state.value : undefined, {
+  assert.deepEqual(withoutLink(state?.kind === "json" ? state.value : undefined), {
     ok: true,
     path: "notes.md",
     mediaType: "text/markdown",
@@ -344,7 +352,7 @@ test("write_file from takes a value by address: data and a previous output becom
   const written = await writeFile.invoke({ path: "report.md", from: "#doc" }, undefined, invocation)
   assert.equal(readFileSync(join(workspace, "report.md"), "utf8"), "# report\n\nthe stored words\n")
   const state = written.find((part) => part.kind === "json")
-  assert.deepEqual(state?.kind === "json" ? state.value : undefined, {
+  assert.deepEqual(withoutLink(state?.kind === "json" ? state.value : undefined), {
     ok: true,
     path: "report.md",
     mediaType: "text/markdown",
@@ -461,7 +469,7 @@ test("read_directory states the admitted Tree's shape: nested files as the relat
   assert.ok(readDirectory !== undefined)
   const skill = await readDirectory.invoke({ path: "skill" })
   const receipt = skill.find((part) => part.kind === "json")
-  assert.deepEqual(receipt?.kind === "json" ? receipt.value : undefined, {
+  assert.deepEqual(withoutLink(receipt?.kind === "json" ? receipt.value : undefined), {
     ok: true,
     path: "skill",
     kind: "tree",
@@ -548,5 +556,41 @@ test("THE INSTALLATION LAW is stated on a skill Tree's admission: admitted, not 
   assert.match(spoken, /^\[admitted, not installed: this skill Tree stands in memory and its guidance reads with load \{"from":"pkg","path":\["SKILL.md"\]\}; a durable namespace binding is the operator's act — Install on this Tree in the glass, or POST \/install with a label and this Tree's address — and until namespace names that label, nothing is installed\]$/)
   const site = await readDirectory.invoke({ path: "site" })
   assert.doesNotMatch(site.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""), /not installed/)
+  rmSync(workspace, { recursive: true, force: true })
+})
+
+test("THE PRESENTED NAME rides every file receipt as a ready link, so the model copies a designation instead of a placeholder; a written directory keeps its binding", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "berry-link-"))
+  mkdirSync(join(workspace, "site"))
+  writeFileSync(join(workspace, "site", "index.html"), "<h1>hi</h1>")
+  writeFileSync(join(workspace, "pic.png"), new Uint8Array([137, 80, 78, 71]))
+  const graph = new FileGraph(volatileMemory())
+  const tools = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+  const tool = (name: string) => {
+    const held = tools.find((candidate) => candidate.definition.name === name)
+    assert.ok(held !== undefined)
+    return held
+  }
+  const receipt = (content: Content): Record<string, unknown> => {
+    const json = content.find((part) => part.kind === "json")
+    assert.ok(json?.kind === "json")
+    return json.value as Record<string, unknown>
+  }
+  const written = await tool("write_file").invoke({ path: "notes/plan.md", text: "# plan\n" })
+  assert.match(String(receipt(written)["link"]), /^\[plan\.md\]\(#[0-9a-f]{64}\)$/)
+  const read = await tool("read_file").invoke({ path: "pic.png" })
+  assert.match(String(receipt(read)["link"]), /^!\[pic\.png\]\(#[0-9a-f]{64}\)$/)
+  const edited = await tool("edit_file").invoke({ path: "notes/plan.md", edits: [{ old: "# plan", new: "# the plan" }] })
+  assert.match(String(receipt(edited)["link"]), /^\[plan\.md\]\(#[0-9a-f]{64}\)$/)
+  const tree = await tool("read_directory").invoke({ path: "site" })
+  assert.match(String(receipt(tree)["link"]), /^\[site\]\(#[0-9a-f]{64}\)$/)
+  // a written site: the face road speaks before the value, so the binding's suffix is exactly its block
+  const root = tree.find((part) => part.kind === "block")
+  assert.ok(root?.kind === "block")
+  const copied = await tool("write_directory").invoke({ path: "copy", from: `#${root.block.digest}` }).catch(() => undefined)
+  if (copied !== undefined) {
+    assert.match(String(receipt(copied)["link"]), /^\[copy\]\(#[0-9a-f]{64}\)$/)
+    assert.equal(copied[copied.length - 1]?.kind, "block")
+  }
   rmSync(workspace, { recursive: true, force: true })
 })

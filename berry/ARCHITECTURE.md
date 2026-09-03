@@ -1148,7 +1148,10 @@ evidence, and the receipt already says the raised tab is the page's whole
 presentation — no surface declaration or further act is owed; a marker
 alone once sent a model hunting the port through host sockets. Output that no transition selected is not
 computational history, so a polling page cannot turn its service's access log
-into an unbounded primary lineage. Small admitted frames are inline; a large
+into an unbounded primary lineage; and THE METERED LINE keeps a run of
+identical consecutive lines as its first line and a count in every stream
+projection — the access log a framework prints on each poll costs one line
+per burst instead of a demand that the model silence it. Small admitted frames are inline; a large
 or binary frame is one typed
 `process` Payload. Stopping reaches the whole external process group and has a
 finite TERM/KILL wall. One physical terminal has one computational receipt: a
@@ -1180,9 +1183,17 @@ process and expose no Tool definition. Thus shared mechanics have one owner
 without turning distinct language contracts into flags or inheritance.
 
 A process launch has one `command` field and its Tool determines the value
-domain. `run.command` is exactly one explicit visible Block address; Processor
-resolves it before the outside Tool sees it, and `run` executes the addressed
-textual or byte content as an immutable program. `bash.command` is either
+domain. THE PROGRAM IN THE LINE: a launch is one shell line — the one form
+every harness on the market converged on — and an immutable program stands
+in it by its visible label under the local mark or its written `#` address,
+`#shared-terminal --title x`; Processor resolves each such word, the record
+keeps the line with the canonical token and a typed edge to the bytes, and
+the Computer materializes the bytes at that word before `/bin/sh -lc` runs
+the line. `run` is that line with complete stdin and a declared output
+shape; `spawn` is that line as a persistent session. No argument vector
+rides beside the line: a string `command` beside an `args` array was two
+forms for one launch, a model named its script in both, and two readers
+guessed which copy it meant. `bash.command` is either
 complete Bash source or an explicit visible textual Block address; every
 literal is interpreted by `/bin/bash -o pipefail -lc`. A pipeline therefore
 retains the rightmost failing stage as its terminal status unless its Bash
@@ -1193,9 +1204,7 @@ and ended answers `ok: true` whatever its status, as does a fetch the server
 answered with 404, a wait whose wall passed, a spawn whose process ended
 before its first selected event; `ok: false` is the refusal bit alone, the
 act that did not happen, with `error.code` naming why.
-`args` is the argument vector of `run` and `spawn`: argv of an addressed
-program, or words appended to a literal command under POSIX single-quoting, so
-the recorded launch states the exact line the shell ran. A literal the shell
+A literal the shell
 would run as nothing — every line blank or a comment, the silent form of a
 label spelled with a leading `#` or of an address with arguments glued onto
 it — is refused before launch, because an empty success teaches a false

@@ -1,7 +1,11 @@
+/** One immutable program a command line names: the token the line spells
+ * and the bytes the computer materializes at that word before the shell
+ * runs the line. */
+export type LaunchProgram = Readonly<{ token: string; bytes: Uint8Array }>
+
 export type ComputerLaunch =
-  | Readonly<{ kind: "command"; command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
+  | Readonly<{ kind: "command"; command: string; programs?: readonly LaunchProgram[]; cwd?: string; environment?: Readonly<Record<string, string>> }>
   | Readonly<{ kind: "bash"; command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
-  | Readonly<{ kind: "program"; bytes: Uint8Array; args: readonly string[]; cwd?: string; environment?: Readonly<Record<string, string>> }>
 
 export type ComputerEvent =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>

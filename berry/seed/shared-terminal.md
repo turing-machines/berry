@@ -3,14 +3,13 @@
 One PTY, two operators — the tmux canon. The `shared-terminal` program
 runs one interactive shell on a real PTY and publishes its own live
 viewer; the operator types there directly, off the record, while your
-road is the machine's own. Do not call it as a bounded tool. Put
-`#shared-terminal` — the namespace label under the local mark — in
-`spawn.command`; pass `--title` and its value in `spawn.args`, set `notify`
-to `terminal`, and await readiness with `waitFor: "stdout"`: the receipt
+road is the machine's own. Do not call it as a bounded tool. Spawn it as
+one shell line, `#shared-terminal --title 'my shell'` — the namespace label
+under the local mark stands where the program runs — with `notify:
+"terminal"`, and await readiness with `waitFor: "stdout"`: the receipt
 carries the program's `ready` line — its shell, its key notation and its
-screen projection — and the route's standing. Never append arguments to the addressed command
-string. Read later terminal output through process events or an explicit
-`stdin` operation.
+screen projection — and the route's standing. Read later terminal output
+through process events or an explicit `stdin` operation.
 
 Optional `--shell <command>` takes a full command line (`ssh user@host`,
 `docker exec -it app sh`); the default is `$SHELL`/bash. The program

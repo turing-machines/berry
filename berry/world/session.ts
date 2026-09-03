@@ -145,6 +145,28 @@ export class ProcessSession {
   }
 }
 
+/** THE METERED LINE: a run of identical consecutive lines is zero new
+ * information after the first — a framework's access log, a heartbeat, a
+ * retry loop's refrain — so the projection keeps the first line and counts
+ * the rest, instead of teaching the producer to silence its log (computer
+ * work once demanded it in two sentences). Exact equality of whole lines,
+ * never a reading of their content; a blank run stays as it is. The frame's
+ * byte count on the receipt remains the bytes that came. */
+export const meterRepeats = (text: string): string => {
+  const lines = text.split("\n")
+  const out: string[] = []
+  let at = 0
+  while (at < lines.length) {
+    const line = lines[at] as string
+    let run = 1
+    while (line !== "" && lines[at + run] === line) run += 1
+    out.push(line)
+    if (run >= 3) out.push(`[the same line ${run - 1} more times]`)
+    at += run
+  }
+  return out.join("\n")
+}
+
 /** The one reading of maybe-text bytes: strict UTF-8 or nothing — the
  * classifier every output projection shares (inline text vs payload). */
 export const utf8Text = (bytes: Uint8Array): string | undefined => {

@@ -310,6 +310,15 @@ const skillRoad = (node: FileNode, path: string): Content => {
   return [{ kind: "text", text: `[admitted, not installed: this skill Tree stands in memory and its guidance reads with load {"from":"${path}","path":["SKILL.md"]}; a durable namespace binding is the operator's act — Install on this Tree in the glass, or POST /install with a label and this Tree's address — and until namespace names that label, nothing is installed]` }]
 }
 
+/** THE PRESENTED NAME: the Markdown link that places this value in the
+ * model's words, spelled by the receipt so it is copied and never composed
+ * (a live model pasted the teaching's placeholder "exact visible
+ * designation" as its link target). An image takes the image form. */
+const linkOf = (path: string, value: Address, mediaType?: string): string => {
+  const name = path.split("/").filter((held) => held !== "").at(-1) ?? path
+  return `${mediaType?.startsWith("image/") === true ? "!" : ""}[${name}](#${value.digest})`
+}
+
 const presentationRoad = (node: FileNode, value: Address): Content => {
   const presents = node.kind === "file"
     ? node.mediaType === "text/html"
@@ -356,7 +365,7 @@ class ReadFile extends FileTool {
       // after the value once broke the suffix and every HTML file lost its
       // path as a designation
       ...presentationRoad(loaded, root),
-      { kind: "json", value: { ok: true, path, mediaType: loaded.mediaType, size: loaded.size, ...state, bindings: [path] } },
+      { kind: "json", value: { ok: true, path, mediaType: loaded.mediaType, size: loaded.size, ...state, link: linkOf(path, root, loaded.mediaType), bindings: [path] } },
       binding,
     ]
     // text by its bytes, not its name: an extensionless script or Makefile previews too
@@ -507,7 +516,7 @@ class EditFile extends FileTool {
     return [
       { kind: "text", text: this.#snippet(text, reports.map((report) => report.line)) },
       ...presentationRoad(result, root),
-      { kind: "json", value: { ok: true, path, mediaType: result.mediaType, size: result.size, edits: reports, noop: text === original, bindings: [path] } },
+      { kind: "json", value: { ok: true, path, mediaType: result.mediaType, size: result.size, edits: reports, noop: text === original, link: linkOf(path, root, result.mediaType), bindings: [path] } },
       { kind: "block", block: root },
     ]
   }
@@ -622,7 +631,7 @@ class ReadDirectory extends FileTool {
     const node = concealedNode(this.files.read(path), this.conceal)
     if (node.kind !== "tree") throw new Error(`${path} is not a directory`)
     const root = this.graph.read(node, "world")
-    return [...presentationRoad(node, root), ...skillRoad(node, path), { kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }]
+    return [...presentationRoad(node, root), ...skillRoad(node, path), { kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), link: linkOf(path, root), bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 
@@ -664,7 +673,7 @@ class WriteFile extends FileTool {
     const node = this.graph.write(root)
     if (node.kind !== "file") throw new Error("write_file did not produce one file")
     this.files.write(path, node)
-    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, bindings: [path] } }, { kind: "block", block: root }]
+    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, link: linkOf(path, root, node.mediaType), bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 
@@ -691,7 +700,7 @@ class WriteDirectory extends FileTool {
     const node = this.graph.write(root)
     if (node.kind !== "tree") throw new Error("write_directory.from must name one Tree")
     this.files.write(path, node)
-    return [{ kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), bindings: [path] } }, { kind: "block", block: root }, ...presentationRoad(node, root)]
+    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, kind: "tree", ...treeFiles(node), link: linkOf(path, root), bindings: [path] } }, { kind: "block", block: root }]
   }
 }
 

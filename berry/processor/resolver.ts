@@ -139,22 +139,32 @@ export class Resolver {
     return held.startsWith("#") && localWord(held) === undefined && this.#byDesignation.has(held.slice(1))
   }
 
+  /** THE WORDS OF A STRING that are references: the whole string when it is
+   * an address or a marked label, else each whitespace-delimited word that
+   * is one — the program tokens of a command line (`#shared-terminal
+   * --title x`). Prose words stay values. */
+  #referenceWords(held: string): readonly string[] {
+    if (localWord(held) !== undefined || this.#markedLabel(held)) return [held]
+    return held.split(/\s+/).filter((word) => localWord(word) !== undefined || this.#markedLabel(word))
+  }
+
   #argumentReferenceScan(value: Json): Readonly<{ references: ReadonlyMap<string, Address>; invisible: readonly string[] }> {
     const references = new Map<string, Address>()
     const invisible: string[] = []
     eachString(value, (held) => {
-      if (localWord(held) === undefined && !this.#markedLabel(held)) return
-      const address = this.resolve(held)
-      if (address === undefined) invisible.push(held)
-      else references.set(held, address)
+      for (const word of this.#referenceWords(held)) {
+        const address = this.resolve(word)
+        if (address === undefined) invisible.push(word)
+        else references.set(word, address)
+      }
     })
     return { references, invisible }
   }
 
-  /** Json has one universal reference form: a whole string whose spelling is
-   * an address, or a visible label under the local mark. Every other string
-   * remains a value. The returned relation is local to one argument tree
-   * and exposes no unused window capability. */
+  /** Json has one universal reference form: an address or a visible label
+   * under the local mark, standing as a whole string or as a whole word in
+   * one. Every other string remains a value. The returned relation is
+   * local to one argument tree and exposes no unused window capability. */
   argumentReferences(value: Json): ReadonlyMap<string, Address> {
     return this.#argumentReferenceScan(value).references
   }
@@ -172,6 +182,10 @@ export class Resolver {
     eachString(value, (held) => {
       const exact = this.resolve(held)
       if (exact !== undefined) out.push(exact)
+      for (const word of this.#referenceWords(held)) {
+        const marked = this.resolve(word)
+        if (marked !== undefined) out.push(marked)
+      }
       for (const match of held.matchAll(MARKDOWN_TARGET)) {
         const target = match[1]
         if (target === undefined) continue

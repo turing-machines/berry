@@ -13,7 +13,7 @@ import type { LiveRoute, LiveView } from "./registry.ts"
 import { evidenceText, LiveRegistry, presentable, routeDoor } from "./registry.ts"
 import type { PaneSession } from "./pane.ts"
 import type { Delivery, SessionTerminal } from "./session.ts"
-import { ProcessSession, settledWithin, utf8Text } from "./session.ts"
+import { meterRepeats, ProcessSession, settledWithin, utf8Text } from "./session.ts"
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
@@ -198,7 +198,8 @@ export class ComputerSessions {
     this.#log?.info("session_opened", {
       process,
       kind: launch.kind,
-      ...(launch.kind === "program" ? { program: launch.program.value, args: launch.args } : { command: launch.command }),
+      command: launch.command,
+      ...(launch.kind === "command" && launch.programs !== undefined && launch.programs.length > 0 ? { programs: launch.programs.map((program) => program.address.value) } : {}),
       notify: launch.notify ?? "every",
       ...(launch.route === undefined ? {} : { route: "url" in launch.route ? "declared" : "selected" }),
       ...(launch.pane === undefined ? {} : { pane: true }),
@@ -485,7 +486,7 @@ export class ComputerSessions {
       const verdict = await settledWithin(session.terminal(), timeout, options.signal)
       if (verdict !== "settled") {
         await session.stop(this.#grace)
-        this.#log?.warn("run_wall", { kind: launch.kind, ...(launch.kind === "program" ? { program: launch.program.value } : { command: launch.command }), timeoutMs: timeout, verdict, stdout: stdout.reduce((n, c) => n + c.length, 0), stderr: stderr.reduce((n, c) => n + c.length, 0) })
+        this.#log?.warn("run_wall", { kind: launch.kind, command: launch.command, timeoutMs: timeout, verdict, stdout: stdout.reduce((n, c) => n + c.length, 0), stderr: stderr.reduce((n, c) => n + c.length, 0) })
         if (verdict === "aborted") throw new DOMException("computer request aborted", "AbortError")
         // The fault teaches at the point of failure: the bound is on
         // foreground WAITING, and the lawful gesture for a command that
@@ -509,7 +510,7 @@ export class ComputerSessions {
       await driven
       if (failure !== undefined) throw failure
       if (exit === undefined) throw new Error("computer process ended without an exit event")
-      this.#log?.trace("run_ended", { kind: launch.kind, ...(launch.kind === "program" ? { program: launch.program.value } : { command: launch.command }), exitCode: exit.code, signal: exit.signal, stdout: size, ms: Date.now() - runStarted })
+      this.#log?.trace("run_ended", { kind: launch.kind, command: launch.command, exitCode: exit.code, signal: exit.signal, stdout: size, ms: Date.now() - runStarted })
       return { exitCode: exit.code, signal: exit.signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }
     } finally {
       lifetime.abort()
@@ -786,7 +787,7 @@ export class ComputerSessions {
     }
     if (!("bytes" in delivery)) throw new Error("unknown process delivery")
     let text = utf8Text(delivery.bytes)
-    if (text !== undefined) text = this.#registry.observe(process, state.launch.route, delivery.kind, text)
+    if (text !== undefined) text = meterRepeats(this.#registry.observe(process, state.launch.route, delivery.kind, text))
     if (text !== undefined && delivery.bytes.length <= this.#inline) {
       return [
         { kind: "json", value: { process, sequence, event: delivery.kind, bytes: delivery.bytes.length } },

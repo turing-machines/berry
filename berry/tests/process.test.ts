@@ -9,12 +9,12 @@ import { HostComputer } from "../adapters/host-computer.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
 import { BlockDraft } from "../memory/block.ts"
-import { CanonicalCodec } from "../memory/codec.ts"
 import type { Json } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
 import { BashTool, RunTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 import { FileGraph } from "../world/files.ts"
+import { programToken } from "../world/launch.ts"
 import { ComputerSessions } from "../world/process.ts"
 import type { SessionNotice } from "../world/process.ts"
 
@@ -393,25 +393,24 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
   const sessionName = "process:mcp:0"
 
   await sessions.open(sessionName, {
-    kind: "program",
-    program: gateway,
-    bytes: gatewayBytes,
-    args: ["--socket", ".mcp/fixture.sock", "--", process.execPath, fixture],
+    kind: "command",
+    command: `${programToken(gateway)} --socket .mcp/fixture.sock -- ${process.execPath} ${fixture}`,
+    programs: [{ address: gateway, bytes: gatewayBytes }],
   })
   sessions.commit(sessionName)
   await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "text" && part.text.includes('"event":"ready"'))))
 
-  const missingInput = await sessions.run({ kind: "program", program: client, bytes: clientBytes, args: [] }, { timeoutMs: 3_000 })
+  const missingInput = await sessions.run({ kind: "command", command: programToken(client), programs: [{ address: client, bytes: clientBytes }] }, { timeoutMs: 3_000 })
   assert.equal(missingInput.exitCode, 1)
   const missingFault = new TextDecoder().decode(missingInput.stderr)
   assert.match(missingFault, /"code":"input_invalid"/)
   assert.doesNotMatch(missingFault, /Unexpected end of JSON input/)
 
-  const malformedInput = await sessions.run({ kind: "program", program: client, bytes: clientBytes, args: [] }, { input: "{", timeoutMs: 3_000 })
+  const malformedInput = await sessions.run({ kind: "command", command: programToken(client), programs: [{ address: client, bytes: clientBytes }] }, { input: "{", timeoutMs: 3_000 })
   assert.equal(malformedInput.exitCode, 1)
   assert.match(new TextDecoder().decode(malformedInput.stderr), /"code":"input_invalid","message":"input must be valid JSON"/)
 
-  const listed = await sessions.run({ kind: "program", program: client, bytes: clientBytes, args: [] }, {
+  const listed = await sessions.run({ kind: "command", command: programToken(client), programs: [{ address: client, bytes: clientBytes }] }, {
     input: JSON.stringify({ socket: ".mcp/fixture.sock" }),
     timeoutMs: 3_000,
   })
@@ -419,7 +418,7 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
   const catalog = JSON.parse(new TextDecoder().decode(listed.stdout))
   assert.equal(catalog.tools[0].name, "echo")
 
-  const called = await sessions.run({ kind: "program", program: client, bytes: clientBytes, args: [] }, {
+  const called = await sessions.run({ kind: "command", command: programToken(client), programs: [{ address: client, bytes: clientBytes }] }, {
     input: JSON.stringify({ socket: ".mcp/fixture.sock", tool: "echo", args: { value: "true" } }),
     timeoutMs: 3_000,
   })
@@ -946,20 +945,7 @@ test("a stdout route declaration publishes one process-owned route: the record k
   await sessions.shutdown()
 })
 
-test("an args[0] equal to command is the C convention's argv[0]: read as such, not appended, and the receipt states the line that ran", async () => {
-  const computer = new FakeComputer()
-  const memory = volatileMemory()
-  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
-  sessions.connect(() => undefined)
-  const spawnTool = new SpawnTool({ memory, sessions })
-  const invocation = { output: Address.parse(`sha256:${"d".repeat(63)}6`), at: 0, tool: "spawn", args: null, references: new Map<string, Address>() }
-  const content = await spawnTool.invoke({ command: "/skill/scripts/start-server.sh", args: ["/skill/scripts/start-server.sh", "--project-dir", "/workspace/demo", "--foreground"] }, undefined, invocation)
-  const receipt = content[0]
-  assert.ok(receipt?.kind === "json" && CanonicalCodec.isRecord(receipt.value) && CanonicalCodec.isRecord(receipt.value["launch"]))
-  assert.equal(receipt.value["launch"]["command"], "/skill/scripts/start-server.sh '--project-dir' '/workspace/demo' '--foreground'")
-  assert.deepEqual(computer.launches[0], { kind: "command", command: "/skill/scripts/start-server.sh '--project-dir' '/workspace/demo' '--foreground'" })
-  await sessions.shutdown()
-})
+
 
 test("the tool key gate is the schema itself: spawn admits every schema key (notify included) and a refusal names the foreign key with the lawful set", async () => {
   const computer = new FakeComputer()
@@ -999,53 +985,40 @@ test("the tool key gate is the schema itself: spawn admits every schema key (not
   await sessions.shutdown()
 })
 
-test("addressed spawn carries program arguments only through one typed # address", async () => {
+test("THE PROGRAM IN THE LINE: a marked label in a spawn line is the program materialized at that word, its arguments shell words beside it, the record keeping the canonical token and the typed edge", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
   sessions.connect(() => undefined)
   const programBytes = new TextEncoder().encode("#!/bin/sh\nprintf ready")
   const program = Payload.fromBytes(memory, programBytes, "application/octet-stream", "world").descriptor
-  const command = `#${program.digest.slice(0, 12)}`
   const output = Address.parse(`sha256:${"8".repeat(64)}`)
-  const invocation = { output, at: 0, tool: "spawn", args: { command, args: ["--url", "http://127.0.0.1:7317/"] }, references: new Map([[command, program]]) }
+  const command = "#shared-browser --url 'http://127.0.0.1:7317/?q=a b'"
+  const invocation = { output, at: 0, tool: "spawn", args: { command }, references: new Map([["#shared-browser", program]]) }
   const tool = new SpawnTool({ memory, sessions })
 
-  const content = await tool.invoke({ command, args: ["--url", "http://127.0.0.1:7317/"], notify: "terminal" }, undefined, invocation)
-  assert.deepEqual(computer.launches[0], { kind: "program", bytes: programBytes, args: ["--url", "http://127.0.0.1:7317/"] })
+  const content = await tool.invoke({ command, notify: "terminal" }, undefined, invocation)
+  const token = programToken(program)
+  assert.deepEqual(computer.launches[0], { kind: "command", command: `${token} --url 'http://127.0.0.1:7317/?q=a b'`, programs: [{ token, bytes: programBytes }] })
   assert.deepEqual(content[0]?.kind === "json" ? content[0].value : undefined, {
     ok: true,
     process: sessions.name(output, 0),
     state: "running",
-    launch: { kind: "program", program: program.value, args: ["--url", "http://127.0.0.1:7317/"], notify: "terminal" },
+    launch: { kind: "command", command: `${token} --url 'http://127.0.0.1:7317/?q=a b'`, notify: "terminal" },
   })
+  // the program's bytes are the receipt's own typed edge: revival finds them by the token
+  assert.ok(content.some((part) => part.kind === "block" && part.block.equals(program)))
+  // no argument vector rides beside the line: the schema gate names the lawful keys
+  await assert.rejects(tool.invoke({ command: "python3 app.py", args: ["app.py"] }, undefined, { ...invocation, at: 1 }), /spawn does not take "args"/)
+  // a word that addresses no bytes is refused by name
+  const note = memory.append(BlockDraft.data([{ kind: "json", value: { not: "text" } }], "world"))
+  await assert.rejects(tool.invoke({ command: "#note --flag" }, undefined, { ...invocation, at: 2, references: new Map([["#note", note]]) }), /#note addresses no bytes or text/)
   tool.committed(invocation)
   await sessions.shutdown()
 })
 
-test("a literal spawn reads the OS prior — command plus args — and the acknowledgement states the composed line", async () => {
-  const computer = new FakeComputer()
-  const memory = volatileMemory()
-  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
-  sessions.connect(() => undefined)
-  const output = Address.parse(`sha256:${"9".repeat(64)}`)
-  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
-  const tool = new SpawnTool({ memory, sessions })
 
-  const content = await tool.invoke({ command: "cd /workspace && ./scripts/start-server.sh", args: ["--project-dir", "/workspace/it's demo", "--foreground"] }, undefined, invocation)
-  const composed = "cd /workspace && ./scripts/start-server.sh '--project-dir' '/workspace/it'\\''s demo' '--foreground'"
-  assert.deepEqual(computer.launches[0], { kind: "command", command: composed })
-  assert.deepEqual(content[0]?.kind === "json" ? content[0].value : undefined, {
-    ok: true,
-    process: sessions.name(output, 0),
-    state: "running",
-    launch: { kind: "command", command: composed },
-  })
-  tool.committed(invocation)
-  await sessions.shutdown()
-})
-
-test("a command the shell would run as nothing is refused before launch — with or without args, on spawn and bash alike", async () => {
+test("a command the shell would run as nothing is refused before launch, on spawn and bash alike", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
@@ -1057,12 +1030,10 @@ test("a command the shell would run as nothing is refused before launch — with
 
   // a label spelled as an address, a visible address with arguments glued on, a comment-only text
   for (const command of ["#shared-browser", `#${"c".repeat(12)} --title tmux`, "# only a comment\n  \n#!/bin/sh"]) {
-    for (const args of [undefined, ["--url", "http://127.0.0.1:7317/"]]) {
-      await assert.rejects(
-        spawn.invoke({ command, ...(args === undefined ? {} : { args }) }, undefined, invocation),
-        /command runs nothing: the shell reads every line of .* as a comment\. An addressed program is the exact visible # hex address/,
-      )
-    }
+    await assert.rejects(
+      spawn.invoke({ command }, undefined, invocation),
+      /command runs nothing: the shell reads every line of .* as a comment\. A program stands in the line by its visible label under the local mark or its written # address; a bare label is shell text/,
+    )
     await assert.rejects(bash.invoke({ command }, undefined, invocation), /command runs nothing/)
   }
   assert.equal(computer.launches.length, 0)
@@ -1571,4 +1542,39 @@ test("THE DOCUMENT'S OWN NAME: an HTML answer's title rides the route evidence, 
   const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
   assert.match(spoken, /upstream answered 200 text\/html; charset=utf-8, \d+ bytes, titled “Index of <\/\.>” in \d+ ms; the glass raises its live tab/)
   tool.committed(invocation)
+})
+
+test("THE METERED LINE: a run of identical lines is one line and a count in the stream projection, across the frames the hold coalesced, with the bytes that came on the receipt", async (t) => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  t.after(() => sessions.shutdown().catch(() => undefined))
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const origin = Address.parse(`sha256:${"e".repeat(63)}9`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "python3 server.py", notify: "every" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  const poll = '[127.0.0.1] "GET /api HTTP/1.1" 200 -\n'
+  external.emit({ kind: "stderr", bytes: new TextEncoder().encode(`listening on :8765\n${poll}${poll}${poll}${poll}\n\nready\n`) })
+  await until(() => notices.length === 1)
+  const first = notices[0]
+  assert.ok(first !== undefined)
+  const spoken = first.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.equal(spoken, `listening on :8765\n${poll}[the same line 3 more times]\n\n\nready\n`)
+  const receipt = first.content[0]
+  assert.ok(receipt?.kind === "json")
+  assert.equal((receipt.value as { bytes: number }).bytes, new TextEncoder().encode(`listening on :8765\n${poll}${poll}${poll}${poll}\n\nready\n`).length)
+
+  // under a quiet policy the hold coalesces the polls, and the pull meters the run it releases
+  const quiet = sessions.name(origin, 1)
+  await sessions.open(quiet, { kind: "command", command: "python3 server.py", notify: "terminal" })
+  sessions.commit(quiet)
+  const server = computer.processes[1] as FakeProcess
+  for (let n = 0; n < 5; n += 1) server.emit({ kind: "stderr", bytes: new TextEncoder().encode(poll) })
+  await wait(50)
+  const pulled = await sessions.writeAwaiting(quiet, new Uint8Array(), "stderr", 200)
+  assert.equal(pulled.outcome, "event")
+  assert.equal(pulled.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""), `${poll}[the same line 4 more times]\n`)
 })

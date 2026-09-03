@@ -4,7 +4,7 @@ import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, ope
 import { resolve, join, relative } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { Address } from "../memory/address.ts"
-import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
+import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess, LaunchProgram } from "../world/computer.ts"
 
 const ISOLATOR = "bwrap"
 /** THE ISOLATOR'S OWN ARGUMENTS ride a pipe, never its command line: the
@@ -130,12 +130,14 @@ export class HostComputer implements ComputerPort {
 
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
     const cwd = this.#cwd(launch.cwd)
-    if (launch.kind === "command") this.#executable(cwd, launch.command)
-    const argv = launch.kind === "program"
-      ? [this.#program(launch.bytes), ...launch.args]
-      : launch.kind === "bash"
-        ? ["/bin/bash", "-o", "pipefail", "-lc", launch.command]
-        : ["/bin/sh", "-lc", launch.command]
+    // THE PROGRAM IN THE LINE: every program token in a command line becomes
+    // the path of its materialized bytes — the sandbox's own spelling under
+    // isolation — before the shell reads the line
+    const command = launch.kind === "command" ? this.#withPrograms(launch.command, launch.programs ?? []) : launch.command
+    if (launch.kind === "command") this.#executable(cwd, command)
+    const argv = launch.kind === "bash"
+      ? ["/bin/bash", "-o", "pipefail", "-lc", command]
+      : ["/bin/sh", "-lc", command]
     const isolation = this.#isolated ? this.#isolatedCommand(cwd, argv) : undefined
     const child = spawn(isolation === undefined ? argv[0] as string : ISOLATOR, isolation === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolation.command], {
       cwd,
@@ -251,6 +253,16 @@ export class HostComputer implements ComputerPort {
     return path === this.#root || path.startsWith(`${this.#root}/`)
   }
 
+  #withPrograms(line: string, programs: readonly LaunchProgram[]): string {
+    let spelled = line
+    for (const program of programs) {
+      const host = this.#program(program.bytes)
+      const path = this.#isolated ? join(SANDBOX_PROGRAMS, relative(this.#programs, host)) : host
+      spelled = spelled.split(program.token).join(path)
+    }
+    return spelled
+  }
+
   #program(bytes: Uint8Array): string {
     const path = join(this.#programs, Address.derive("blob", bytes).digest)
     const temporary = `${path}.tmp-${this.#materialization++}`
@@ -268,9 +280,6 @@ export class HostComputer implements ComputerPort {
     const hiddenDirectories = this.#hidden.filter((path) => statSync(path).isDirectory())
     const roots = readdirSync("/").map((name) => resolve("/", name)).filter((path) => !SPECIAL_ROOTS.has(path))
     const projectedCwd = join(SANDBOX_WORKSPACE, relative(this.#root, cwd))
-    const executable = argv[0]?.startsWith(`${this.#programs}/`)
-      ? join(SANDBOX_PROGRAMS, relative(this.#programs, argv[0]))
-      : argv[0]
     if (this.#epilogue === undefined) throw new Error("the session epilogue is not materialized")
     const options = [
       "--tmpfs", "/",
@@ -287,7 +296,7 @@ export class HostComputer implements ComputerPort {
       "--unshare-pid",
       "--die-with-parent",
     ]
-    return { options, command: ["/bin/sh", this.#epilogue, ...(executable === undefined ? [] : [executable, ...argv.slice(1)])] }
+    return { options, command: ["/bin/sh", this.#epilogue, ...argv] }
   }
 }
 

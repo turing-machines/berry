@@ -63,10 +63,20 @@ export const loopbackEndpoint = (target: string): string | undefined => {
 /** The route's endpoint binding as the record spells it. */
 const routeBinding = (route: SessionRoute): Readonly<{ from: string } | { url: string }> => "from" in route ? { from: route.from } : { url: route.url }
 
+/** THE PROGRAM IN THE LINE: a command is one shell line, the market's one
+ * form, and an immutable program stands in it by its address under the
+ * local mark — `#<digest> --title x`. The record keeps the canonical token
+ * and a typed edge to the bytes; the computer materializes the bytes at
+ * that word before the shell runs the line. No argument vector exists
+ * beside the line (two forms for one launch once had a model naming its
+ * script twice, and two readers guessing which copy it meant). */
+export type SessionProgram = Readonly<{ address: Address; bytes: Uint8Array }>
+export const programToken = (address: Address): string => `#${address.digest}`
+const PROGRAM_TOKEN = /#[0-9a-f]{64}(?![0-9a-f])/g
+
 export type SessionLaunch =
-  | Readonly<{ kind: "command"; command: string; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
+  | Readonly<{ kind: "command"; command: string; programs?: readonly SessionProgram[]; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
   | Readonly<{ kind: "bash"; command: string; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
-  | Readonly<{ kind: "program"; program: Address; bytes: Uint8Array; args: readonly string[]; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
 
 /** RFC 6901 is the standing selector for structured process output. Keeping
  * the spelling standard avoids inventing an application-specific readiness
@@ -85,20 +95,17 @@ export const describeLaunch = (launch: SessionLaunch): Json => {
   const notify = launch.notify === undefined ? {} : { notify: launch.notify }
   const pane = launch.pane === undefined ? {} : { pane: { title: launch.pane.title } }
   const route = launch.route === undefined ? {} : { route: { ...routeBinding(launch.route), ...(launch.route.title === undefined ? {} : { title: launch.route.title }), ...(launch.route.raise === undefined ? {} : { raise: launch.route.raise }) } }
-  if (launch.kind === "command" || launch.kind === "bash") {
-    return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...pane, ...route }
-  }
-  return { kind: "program", program: launch.program.value, args: [...launch.args], ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...pane, ...route }
+  return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...pane, ...route }
 }
 
 /** The launch as the Computer runs it: the recorded form less the record's
  * own policy, plus the pane drive wire minted into the environment alone. */
 export const externalLaunch = (launch: SessionLaunch, wire?: string): ComputerLaunch => {
   const environment = wire === undefined ? {} : { environment: { BERRY_PANE_WIRE: wire } }
-  if (launch.kind === "program") {
-    return { kind: "program", bytes: launch.bytes, args: launch.args, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
-  }
-  return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
+  const programs = launch.kind === "command" && launch.programs !== undefined && launch.programs.length > 0
+    ? { programs: launch.programs.map((program) => ({ token: programToken(program.address), bytes: program.bytes })) }
+    : {}
+  return { kind: launch.kind, command: launch.command, ...programs, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
 }
 
 /** The recorded route binding read back, or nothing when the spelling is not
@@ -121,7 +128,7 @@ const restoreBinding = (routed: Json | undefined): RouteBinding | undefined => {
 
 /** The recorded launch read back from a spawn receipt, or nothing when the
  * receipt does not spell one: a program's bytes are the receipt's own typed
- * parent, never a host path. */
+ * parents, found by the canonical tokens the line spells, never a host path. */
 export const restoreLaunch = (memory: Memory, value: Json | undefined, result: Block): SessionLaunch | undefined => {
   if (!CanonicalCodec.isRecord(value) || typeof value["kind"] !== "string") return undefined
   const cwd = typeof value["cwd"] === "string" ? value["cwd"] : undefined
@@ -139,15 +146,17 @@ export const restoreLaunch = (memory: Memory, value: Json | undefined, result: B
     const raise = typeof routed["raise"] === "boolean" ? routed["raise"] : undefined
     route = { route: { ...binding, ...(title === undefined ? {} : { title }), ...(raise === undefined ? {} : { raise }) } }
   }
-  if (value["kind"] === "command" && typeof value["command"] === "string") {
-    return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
-  }
   if (value["kind"] === "bash" && typeof value["command"] === "string") {
     return { kind: "bash", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
   }
-  if (value["kind"] !== "program" || typeof value["program"] !== "string" || !Array.isArray(value["args"]) || !value["args"].every((held) => typeof held === "string")) return undefined
-  const program = result.parents.find((parent) => parent.value === value["program"])
-  if (program === undefined) return undefined
-  const bytes = valueBytes(memory, program)
-  return bytes === undefined ? undefined : { kind: "program", program, bytes, args: value["args"] as readonly string[], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
+  if (value["kind"] !== "command" || typeof value["command"] !== "string") return undefined
+  const command = value["command"]
+  const programs: SessionProgram[] = []
+  for (const token of new Set([...command.matchAll(PROGRAM_TOKEN)].map((match) => match[0]))) {
+    const address = result.parents.find((parent) => programToken(parent) === token)
+    const bytes = address === undefined ? undefined : valueBytes(memory, address)
+    if (address === undefined || bytes === undefined) return undefined
+    programs.push({ address, bytes })
+  }
+  return { kind: "command", command, ...(programs.length === 0 ? {} : { programs }), ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
 }

@@ -11,8 +11,8 @@ import { FileGraph, valueBytes } from "./files.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import type { Tool } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
-import type { RouteBinding, SessionLaunch, SessionNotify, SessionPane, SessionRoute } from "./launch.ts"
-import { jsonPointerSegments, loopbackEndpoint } from "./launch.ts"
+import type { RouteBinding, SessionLaunch, SessionNotify, SessionPane, SessionProgram, SessionRoute } from "./launch.ts"
+import { jsonPointerSegments, loopbackEndpoint, programToken } from "./launch.ts"
 import type { ComputerSessions, PreparedStop, SessionObservation, SessionResult, SessionWait } from "./process.ts"
 import { CapacityFault } from "./process.ts"
 import { utf8Text } from "./session.ts"
@@ -35,10 +35,6 @@ const awaitedEvent = (tool: string, fields: Readonly<Record<string, Json>>): Rea
     ...(timeout === undefined ? {} : { timeoutMs: timeout }),
   }
 }
-
-/** POSIX single-quoting, the one total quoting for the shell: inside '…'
- * every character is literal, and the quote itself is spelled '\''. */
-const posixQuote = (word: string): string => `'${word.replaceAll("'", "'\\''")}'`
 
 /** A literal the shell would run as nothing: every line blank or a comment.
  * It is the silent form of a dangling reference — a label spelled with a
@@ -95,9 +91,7 @@ class LaunchProjection {
 
   run(fields: Fields, invocation?: ToolRequest): SessionLaunch {
     const { command, cwd } = this.#arguments(fields)
-    const address = invocation?.references.get(command)
-    if (address === undefined) throw new Error("run.command must be one explicit visible Block address")
-    return this.#program(fields, address, command, cwd)
+    return { ...this.#line(command, invocation), ...(cwd === undefined ? {} : { cwd }) }
   }
 
   bash(fields: Fields, invocation?: ToolRequest): SessionLaunch {
@@ -109,11 +103,34 @@ class LaunchProjection {
 
   spawn(fields: Fields, invocation?: ToolRequest): SessionLaunch {
     const { command, cwd, notify } = this.#arguments(fields)
-    const address = invocation?.references.get(command)
     const carried = { ...(notify === undefined ? {} : { notify }), ...this.#pane(fields), ...this.#route(fields) }
     if (carried.pane !== undefined && carried.route?.title !== undefined) throw new Error("one process cannot present both a pane and a routed live view; omit route.title when the route is API-only")
-    if (address !== undefined) return { ...this.#program(fields, address, command, cwd), ...carried }
-    return { kind: "command", command: this.#literal(command, this.#argv(fields)), ...(cwd === undefined ? {} : { cwd }), ...carried }
+    return { ...this.#line(command, invocation), ...(cwd === undefined ? {} : { cwd }), ...carried }
+  }
+
+  /** THE PROGRAM IN THE LINE: one shell line, the market's one form. Every
+   * word that resolves to a visible value — a label under the local mark,
+   * a written # address — is an immutable program standing at that word:
+   * the line is recorded with the canonical token and the bytes as typed
+   * edges, and the computer materializes them there before the shell runs
+   * it. A word that resolves to no bytes or text is a refusal that names
+   * the value (no argument vector rides beside the line: a model once named
+   * its script twice, and two readers guessed which copy it meant). */
+  #line(command: string, invocation?: ToolRequest): Readonly<{ kind: "command"; command: string; programs?: readonly SessionProgram[] }> {
+    const programs = new Map<string, SessionProgram>()
+    const words = command.split(/(\s+)/).map((word) => {
+      const address = invocation?.references.get(word)
+      if (address === undefined) return word
+      const bytes = valueBytes(this.#memory, address)
+      if (bytes === undefined) throw new Error(`${word} addresses no bytes or text: a program in a command line is an immutable value — the address shown beside a namespace entry, a Payload, or an all-text data block`)
+      programs.set(address.value, { address, bytes })
+      return programToken(address)
+    })
+    const line = words.join("")
+    if (runsNothing(words.map((word) => (word.startsWith("#") && programs.size > 0 && word === programToken({ digest: word.slice(1) } as Address) ? "program" : word)).join(""))) {
+      throw new Error(`command runs nothing: the shell reads every line of ${JSON.stringify(command)} as a comment. A program stands in the line by its visible label under the local mark or its written # address; a bare label is shell text`)
+    }
+    return { kind: "command", command: line, ...(programs.size === 0 ? {} : { programs: [...programs.values()] }) }
   }
 
   #pane(fields: Fields): Readonly<{ pane?: SessionPane }> {
@@ -159,32 +176,12 @@ class LaunchProjection {
     return { command, ...(cwd === undefined ? {} : { cwd }), ...(notify === undefined ? {} : { notify }) }
   }
 
-  /** The literal command as the shell will see it: the model's own text with
-   * args appended under POSIX quoting — the OS prior spawn(command, argv)
-   * read whole — so the acknowledgement's launch states the composed line. */
-  #literal(command: string, argv: readonly string[] = []): string {
+  /** The literal bash script as the shell will see it. */
+  #literal(command: string): string {
     if (runsNothing(command)) {
-      throw new Error(`command runs nothing: the shell reads every line of ${JSON.stringify(command)} as a comment. An addressed program is the exact visible # hex address shown beside its entry, with its arguments in args; a namespace label, with or without #, is not an address; a literal command is shell text`)
+      throw new Error(`command runs nothing: the shell reads every line of ${JSON.stringify(command)} as a comment. A program stands in a spawn or run line by its visible label under the local mark or its written # address; a bare label is shell text`)
     }
-    return argv.length === 0 ? command : [command, ...argv.map(posixQuote)].join(" ")
-  }
-
-  #argv(fields: Fields): readonly string[] {
-    const argv = fields["args"] ?? []
-    if (!Array.isArray(argv) || !argv.every((held) => typeof held === "string")) throw new Error("args must be an array of strings")
-    // THE ARGV[0] PRIOR: an args[0] equal to command spells the C convention
-    // — argv[0] names the program — and is read as such, not appended; the
-    // acknowledgement's launch.command states the line that ran (a live
-    // model's launcher refused its own path as an unknown argument).
-    const words = argv as readonly string[]
-    return words[0] === fields["command"] ? words.slice(1) : words
-  }
-
-  #program(fields: Fields, address: Address, command: string, cwd?: string): SessionLaunch {
-    const argv = this.#argv(fields)
-    const bytes = valueBytes(this.#memory, address)
-    if (bytes === undefined) throw new Error(`command ${command} does not address bytes or text`)
-    return { kind: "program", program: address, bytes, args: argv, ...(cwd === undefined ? {} : { cwd }) }
+    return command
   }
 
   #text(address: Address): string {
@@ -339,12 +336,11 @@ export class RunTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "run",
     resource: "computer",
-    description: "Run one immutable program to termination on the attached computer. The command is one explicit visible Block address whose bytes are executable; complete stdin is closed after input and the terminal status and output are returned as data.",
+    description: "Run one shell line to termination on the attached computer with complete stdin: input is written whole and closed, and the terminal status and output are returned as data — declared as typed payloads through framing or stdoutMediaType. A visible program stands in the line by its label under the local mark or its written # address (#mcp-client, #a1b2…), and the machine materializes its immutable bytes at that word before the shell runs the line.",
     parameters: {
       type: "object",
       properties: {
-        command: { type: "string", description: "Explicit visible address of immutable executable bytes or text." },
-        args: { type: "array", items: { type: "string" }, description: "Program arguments." },
+        command: { type: "string", description: "One shell line; a visible program's #label or # address stands where the program runs." },
         cwd: { type: "string" },
         input: { type: "string", description: "Complete stdin; EOF follows." },
         timeoutMs: { type: "integer", minimum: 1 },
@@ -453,12 +449,11 @@ export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
     resource: "computer",
-    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran; an args[0] equal to command is the C convention's argv[0] and is not appended. A visible namespace label under the local mark — #shared-terminal — addresses that program; a bare label is shell text; and a command the shell would read as only comments is refused before launch; so is a command whose first word is a workspace file without the execute bit — a script runs under its interpreter (command \"python3 app.py\"), never as the command with the interpreter among args. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
+    description: "Start one persistent command: one shell line. A visible program stands in it by its label under the local mark or its written # address — #shared-terminal --title 'my shell' — and the machine materializes its immutable bytes at that word before the shell runs the line; a bare label is shell text. The acknowledgement's launch.command states the line as the record keeps it. A command the shell would read as only comments is refused before launch; so is a command whose first word is a workspace file without the execute bit — a script runs under its interpreter (python3 app.py). An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
     parameters: {
       type: "object",
       properties: {
-        command: { type: "string", description: "One explicit visible # hex address of an immutable program, or one literal shell command." },
-        args: { type: "array", items: { type: "string" }, description: "Argument vector: argv of the addressed program, or words appended shell-quoted to the literal command." },
+        command: { type: "string", description: "One shell line; a visible program's #label or # address stands where the program runs, its arguments beside it as shell words." },
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout." },
@@ -538,7 +533,7 @@ export class SpawnTool implements Tool {
       return [{
         kind: "json",
         value: { ok: true, process, state, launch: this.#sessions.describe(launch), ...(outcome === undefined ? {} : { awaited: waitFor as string, outcome }), ...(published === undefined ? {} : { route: published ? "published" : "unpublished" }), ...view },
-      }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? []), ...unpublished]
+      }, ...(launch.kind === "command" ? (launch.programs ?? []).map((program) => ({ kind: "block" as const, block: program.address })) : []), ...(observation?.content ?? []), ...unpublished]
     } catch (error) {
       takePending(this.#pending, key)
       await this.#sessions.abandon(process)

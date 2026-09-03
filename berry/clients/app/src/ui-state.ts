@@ -135,6 +135,20 @@ export const closeTab = (state: UiState, at: number): UiState => {
   return { ...state, tabs, active: clampActive(tabs, active) }
 }
 
+/** THE DEATH CLOSES THE TAB: a live view's tab stands only while the page
+ * still lists that process's view — the process ended, or withdrew its
+ * route — so the tab leaves as its window would, instead of standing on
+ * a "the process ended" card the operator must close by hand. Every
+ * other tab kind stands. */
+export const retireViews = (state: UiState, live: readonly string[]): UiState => {
+  let held = state
+  for (let at = held.tabs.length - 1; at >= 0; at -= 1) {
+    const tab = held.tabs[at]
+    if (tab?.kind === "view" && !live.includes(tab.process)) held = closeTab(held, at)
+  }
+  return held
+}
+
 export const activateTab = (state: UiState, at: number): UiState =>
   state.tabs.length === 0 ? state : { ...state, active: clampActive(state.tabs, at), aux: { ...state.aux, open: true } }
 

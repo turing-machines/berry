@@ -21,7 +21,7 @@ import { draftStore } from "./src/composer.tsx"
 import { darkMedia, documentOf, useKeydown } from "./src/dom.ts"
 import { foldSurfaces, surfaceKey } from "./src/feed.ts"
 import { shellOf } from "./src/shell.ts"
-import { DEFAULT_UI_STATE, activateTab, closeTab, foldDock, openTab, rebindMachine, stepTab, unfoldDock, withActiveTab, type PaneJson, type UiState, uiStore } from "./src/ui-state.ts"
+import { DEFAULT_UI_STATE, activateTab, closeTab, foldDock, openTab, rebindMachine, retireViews, stepTab, unfoldDock, withActiveTab, type PaneJson, type UiState, uiStore } from "./src/ui-state.ts"
 import { useMachine } from "./src/use-machine.ts"
 
 /**
@@ -147,6 +147,10 @@ export default function App() {
     ])
     const prior = raised.current
     raised.current = { line, seen: now }
+    // THE DEATH CLOSES THE TAB — on every page, the boot's restored tabs
+    // included: a view the page no longer lists has no window to keep
+    const live = machine.page.views.map((held) => held.process)
+    setUi((state) => retireViews(state, live))
     if (prior === undefined || prior.line !== line) return
     for (const held of surfaces) {
       if (held.face === undefined) continue
