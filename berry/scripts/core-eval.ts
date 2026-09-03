@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { ChatModel } from "../adapters/chat-model.ts"
 import { CommandModel } from "../adapters/command-model.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
+import { seed } from "../composition/seed.ts"
 import { link } from "../link.ts"
 import { Machine, type HeadStorage, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
@@ -101,6 +102,19 @@ const bundleBlocks = (bundle: Uint8Array): readonly Uint8Array[] => {
 type Case = Readonly<{ name: string; run: () => void | Promise<void> }>
 
 const cases: readonly Case[] = [
+  {
+    name: "seed-link-boundary",
+    run: () => {
+      const compiled = seed("SYSTEM")
+      const memory = new Memory(new ProbeStorage())
+      const root = importBundle(memory, compiled.bundle)
+      assert.equal(closure(memory, root).length, 2)
+      const processor = new Processor(memory)
+      const context = processor.compile(processor.boot(root))
+      assert.ok(context.system.includes(compiled.command.toString()))
+      assert.deepEqual([...context.addresses], [compiled.command.toString()])
+    },
+  },
   {
     name: "closed-call-host-gate",
     run: async () => {

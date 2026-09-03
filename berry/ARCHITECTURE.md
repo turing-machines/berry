@@ -138,8 +138,11 @@ construction under the standing-parent law.
 
 The linker returns only the Address of the linked root. Its name is absent
 from Memory. `exportBundle` is the separate composition that serializes its
-closure. A source frontend may later derive symbols from files or another
-notation, but that frontend is outside this contract.
+closure. The minimal seed frontend accepts the operating system text and one
+command-gate unit, links the gate Address into the system text, and returns the
+Bundle plus that Address for Machine scheduling. The source symbol and file
+location do not enter Memory. Richer source conventions remain outside this
+contract.
 
 ## 7. Text
 

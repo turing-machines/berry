@@ -61,5 +61,6 @@ Memory and execution traces.
 
 The former namespace, Tree, Payload, declaration, epoch, ToolPort, and
 Processor-loop implementations are intentionally not compatibility surfaces.
-External capabilities, durable adapters, and clients must be rebuilt against
-the new layers rather than bridged to those APIs.
+The current seed compiler links the operating system text with one command
+call-gate. Additional programs and presentation clients must be rebuilt as
+source and projections over the new layers rather than bridged to old APIs.
