@@ -6,41 +6,69 @@ export interface Storage {
   write(address: Address, bytes: Uint8Array): void
 }
 
+export type MemoryTrace =
+  | Readonly<{ kind: "memory.get"; address: string; outcome: "absent" }>
+  | Readonly<{ kind: "memory.get"; address: string; outcome: "standing"; dataBytes: number; edges: number }>
+  | Readonly<{ kind: "memory.append"; address: string; outcome: "existing" | "written"; dataBytes: number; edges: number }>
+  | Readonly<{ kind: "memory.fault"; operation: "append" | "get"; address: string; reason: string }>
+
+export type MemoryObserver = (event: MemoryTrace) => void
+
+const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
+
 /** The verified partial function Address ⇀ Block. */
 export class Memory {
   readonly #storage: Storage
+  readonly #observe: MemoryObserver | undefined
 
-  constructor(storage: Storage) {
+  constructor(storage: Storage, observe?: MemoryObserver) {
     this.#storage = storage
+    this.#observe = observe
   }
 
   append(data: Uint8Array, edges: Iterable<Address>): Address {
     const block = new Block(data, edges)
     const bytes = block.bytes()
     const address = Address.hash(bytes)
-    for (const edge of block.edges) {
-      if (this.get(edge) === undefined) throw new Error(`edge does not stand: ${edge}`)
-    }
-    const standing = this.#storage.read(address)
-    if (standing !== undefined) {
-      const observed = Block.decode(standing)
-      if (!observed.address.equals(address)) throw new Error(`block bytes do not hash to ${address}`)
-      if (!observed.equals(block)) throw new Error(`different bytes stand at ${address}`)
+    try {
+      for (const edge of block.edges) {
+        if (this.get(edge) === undefined) throw new Error(`edge does not stand: ${edge}`)
+      }
+      const standing = this.#storage.read(address)
+      if (standing !== undefined) {
+        const observed = Block.decode(standing)
+        if (!observed.address.equals(address)) throw new Error(`block bytes do not hash to ${address}`)
+        if (!observed.equals(block)) throw new Error(`different bytes stand at ${address}`)
+        this.#observe?.({ kind: "memory.append", address: address.toString(), outcome: "existing", dataBytes: data.length, edges: block.edges.length })
+        return address
+      }
+      this.#storage.write(address, bytes)
+      const written = this.#storage.read(address)
+      if (written === undefined) throw new Error(`storage did not preserve ${address}`)
+      const observed = Block.decode(written)
+      if (!observed.equals(block)) throw new Error(`storage did not preserve ${address}`)
+      this.#observe?.({ kind: "memory.append", address: address.toString(), outcome: "written", dataBytes: data.length, edges: block.edges.length })
       return address
+    } catch (error) {
+      this.#observe?.({ kind: "memory.fault", operation: "append", address: address.toString(), reason: reason(error) })
+      throw error
     }
-    this.#storage.write(address, bytes)
-    const written = this.#storage.read(address)
-    if (written === undefined) throw new Error(`storage did not preserve ${address}`)
-    const observed = Block.decode(written)
-    if (!observed.equals(block)) throw new Error(`storage did not preserve ${address}`)
-    return address
   }
 
   get(address: Address): Block | undefined {
-    const bytes = this.#storage.read(address)
-    if (bytes === undefined) return undefined
-    const block = Block.decode(bytes)
-    if (!block.address.equals(address)) throw new Error(`block bytes do not hash to ${address}`)
-    return block
+    try {
+      const bytes = this.#storage.read(address)
+      if (bytes === undefined) {
+        this.#observe?.({ kind: "memory.get", address: address.toString(), outcome: "absent" })
+        return undefined
+      }
+      const block = Block.decode(bytes)
+      if (!block.address.equals(address)) throw new Error(`block bytes do not hash to ${address}`)
+      this.#observe?.({ kind: "memory.get", address: address.toString(), outcome: "standing", dataBytes: block.data().length, edges: block.edges.length })
+      return block
+    } catch (error) {
+      this.#observe?.({ kind: "memory.fault", operation: "get", address: address.toString(), reason: reason(error) })
+      throw error
+    }
   }
 }

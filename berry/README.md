@@ -145,6 +145,7 @@ npm run check
 npm run typecheck
 npm run arch
 npm test
+npm run eval:core
 npm run eval:processor -- minimax-m3
 npm run console
 node scripts/task.ts --prompt "your task"
@@ -152,13 +153,15 @@ node scripts/bundle.ts fold ./directory --out ./directory.memory
 node scripts/bundle.ts unfold ./directory.memory --out ./restored
 ```
 
-`eval:processor` is a live provider eval over the new graph core. It links and
-round-trips a fresh Bundle for each case, then exercises `store/load/call`, a
-nested closed call, nested two-way fan-outs, address discovery through loaded
-edges, a shared subgraph, and a final artifact whose edges retain closed-call
-results. Pass several catalog names to compare models; the command uses their
-configured provider keys, emits one JSON result per case, and exits nonzero if
-any case fails.
+`eval:core` deterministically attacks Memory, Bundle, linker, frame, window,
+visibility, and ordered-join invariants without a provider. `eval:processor`
+runs that suite first and then uses live models for `store/load/call`, inherited
+and isolated windows, runtime-created systems, five-deep calls, nested fan-out,
+address discovery through loaded edges, a shared subgraph, and a final artifact
+whose edges retain closed-call results. Pass several catalog names to compare
+models. Set `BERRY_EVAL_TRACE=1` to print every structured Memory and Processor
+transition; failures always include the last 80 core trace events.
+Use `--scenario NAME` after the model names to run one live case in isolation.
 
 `npm run dev` checks the local TEI service declared by
 `infra/docker-compose.yml`: it reuses a ready or busy service, raises an

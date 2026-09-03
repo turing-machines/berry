@@ -70,7 +70,7 @@ const resultText = (memory: Memory, result: Extract<Event, { kind: "result" }>):
   const frame = readEvent(memory, state.frame)
   if (frame.kind !== "frame" || !frame.request.equals(result.request) || frame.slot !== result.slot) throw new Error("call result does not match its frame")
   const output = readEvent(memory, result.value)
-  if (output.kind !== "output" || output.items.some(isOperation)) throw new Error("call result is not a terminal output")
+  if (output.kind !== "output" || output.reason !== "stop" || output.items.some(isOperation)) throw new Error("call result is not a terminal output")
   return `${contentText(output.items as Content)}\n${result.value}`
 }
 

@@ -5,10 +5,10 @@ import { link, type Source } from "../link.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import type { Address } from "../memory/address.ts"
-import { Memory, type Storage } from "../memory/memory.ts"
+import { Memory, type MemoryTrace, type Storage } from "../memory/memory.ts"
 import { encodeBytes } from "../processor/bytes.ts"
-import type { Context, Model, ModelItem } from "../processor/port.ts"
-import { Processor } from "../processor/processor.ts"
+import type { Context, Model, ModelItem, ModelReason, ModelResponse } from "../processor/port.ts"
+import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { isOperation, operationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { isRecord, type Value } from "../processor/value.ts"
@@ -30,8 +30,15 @@ type Catalog = Readonly<{
 }>
 
 const catalog = parse(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8")) as Catalog
-const selected = process.argv.slice(2)
+const argv = process.argv.slice(2)
+const scenarioOption = argv.indexOf("--scenario")
+if (scenarioOption >= 0 && argv[scenarioOption + 1] === undefined) throw new Error("--scenario requires a name")
+const scenarioName = scenarioOption < 0 ? undefined : argv[scenarioOption + 1]
+const selected = scenarioOption < 0 ? argv : argv.filter((_, at) => at !== scenarioOption && at !== scenarioOption + 1)
 const models = selected.length === 0 ? [process.env["BERRY_MODEL"] ?? "minimax-m3"] : selected
+const traceEnabled = process.env["BERRY_EVAL_TRACE"] === "1"
+
+type EvalTrace = Readonly<{ space: "source" | "runtime"; event: MemoryTrace | ProcessorTrace }>
 
 class VolatileStorage implements Storage {
   readonly #bytes = new Map<string, Uint8Array>()
@@ -90,6 +97,7 @@ type WireResponse = Readonly<{
       content?: string | null
       tool_calls?: readonly Readonly<{ function?: Readonly<{ name?: string; arguments?: string }> }>[]
     }>
+    finish_reason?: string | null
   }>[]
 }>
 
@@ -114,7 +122,7 @@ class WireModel implements Model {
     this.#key = key
   }
 
-  async respond(context: Context, signal?: AbortSignal): Promise<readonly ModelItem[]> {
+  async respond(context: Context, signal?: AbortSignal): Promise<ModelResponse> {
     this.calls += 1
     const endpoint = this.#provider.base_url ?? (this.#provider.protocol === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1")
     const response = await fetch(`${endpoint}/chat/completions`, {
@@ -132,7 +140,8 @@ class WireModel implements Model {
     })
     const body = await response.json() as WireResponse
     if (!response.ok) throw new Error(`${this.#name} wire ${response.status}: ${JSON.stringify(body)}`)
-    const message = body.choices?.[0]?.message
+    const choice = body.choices?.[0]
+    const message = choice?.message
     if (message === undefined) throw new Error(`${this.#name} returned no message`)
     const items: ModelItem[] = []
     if (typeof message.content === "string" && message.content.trim() !== "") items.push({ kind: "text", text: message.content.trim() })
@@ -141,8 +150,12 @@ class WireModel implements Model {
       items.push({ kind: "call", tool: call.function.name, arguments: JSON.parse(call.function.arguments ?? "{}") as Value })
     }
     if (items.length === 0) throw new Error(`${this.#name} returned neither text nor a tool call`)
-    this.trace.push({ argument: context.argument, output: items })
-    return items
+    const wireReason = choice?.finish_reason
+    const reasons: Readonly<Record<string, ModelReason>> = { stop: "stop", tool_calls: "tool", function_call: "tool", length: "limit" }
+    const reason = wireReason === null || wireReason === undefined ? undefined : reasons[wireReason]
+    if (reason === undefined) throw new Error(`${this.#name} returned unsupported finish reason: ${JSON.stringify(wireReason)}`)
+    this.trace.push({ argument: context.argument, output: items, reason })
+    return { items, reason }
   }
 }
 
@@ -150,12 +163,13 @@ type Metrics = {
   turns: number
   maxDepth: number
   operations: string[]
+  callSystems: string[]
   fanouts: number[]
 }
 
 const terminal = (head: Address, memory: Memory): boolean => {
   const event = readEvent(memory, head)
-  return event.kind === "output" && !event.items.some(isOperation)
+  return event.kind === "output" && event.reason === "stop"
 }
 
 const execute = async (processor: Processor, memory: Memory, initial: Address, metrics: Metrics, depth = 0): Promise<Address> => {
@@ -172,6 +186,7 @@ const execute = async (processor: Processor, memory: Memory, initial: Address, m
       if (event.kind !== "output") continue
       const operations = event.items.filter(isOperation)
       metrics.operations.push(...operations.map((operation) => operation.kind))
+      metrics.callSystems.push(...operations.flatMap((operation) => operation.kind === "call" ? [operation.system.toString()] : []))
       const calls = operations.filter((operation) => operation.kind === "call").length
       if (calls > 1) metrics.fanouts.push(calls)
     }
@@ -191,10 +206,15 @@ type Scenario = Readonly<{
   fanouts: readonly number[]
   bundleBlocks: number
   sharedBlocks: number
+  externalCalls: number
+  input?: string
   artifact?: string
 }>
 
-const scenarios: readonly Scenario[] = [
+const dynamicChild = "If argument.token is delta answer exactly DYNAMIC_CHILD_OK without tools."
+const dynamicChildBytes = encodeBytes(new TextEncoder().encode(dynamicChild))
+
+const allScenarios: readonly Scenario[] = [
   {
     name: "isa",
     source: {
@@ -210,6 +230,7 @@ const scenarios: readonly Scenario[] = [
     fanouts: [],
     bundleBlocks: 2,
     sharedBlocks: 0,
+    externalCalls: 0,
   },
   {
     name: "nested",
@@ -227,6 +248,7 @@ const scenarios: readonly Scenario[] = [
     fanouts: [],
     bundleBlocks: 3,
     sharedBlocks: 0,
+    externalCalls: 0,
   },
   {
     name: "nested-fanout",
@@ -248,6 +270,7 @@ const scenarios: readonly Scenario[] = [
     fanouts: [2, 2, 2],
     bundleBlocks: 7,
     sharedBlocks: 0,
+    externalCalls: 0,
   },
   {
     name: "graph-workflow",
@@ -276,9 +299,68 @@ const scenarios: readonly Scenario[] = [
     fanouts: [2, 2, 2],
     bundleBlocks: 14,
     sharedBlocks: 1,
+    externalCalls: 0,
     artifact: "434f4d504c45585f4f4b",
   },
+  {
+    name: "base-windows",
+    source: {
+      root: "root",
+      units: new Map([
+        ["root", ["Execute this frame-window conformance fixture. The operator's message states an inherited color. On the first turn issue exactly TWO calls to the same system=", { symbol: "child" }, " in the SAME response. The first call must use base=base and argument={\"mode\":\"inherit\"}. The second must use base=head and argument={\"mode\":\"isolated\"}. After both results, answer exactly BASE_WINDOWS_OK without tools."]],
+        ["child", ["Inspect argument.mode and the visible user messages. For mode=inherit, answer exactly INHERITED_OK only when the sentence `The inherited color is cobalt.` is visible. For mode=isolated, answer exactly ISOLATED_OK only when that sentence is absent. Otherwise answer exactly WINDOW_FAIL. Never use tools."]],
+      ]),
+    },
+    final: "BASE_WINDOWS_OK",
+    operations: { call: 2 },
+    maxDepth: 1,
+    fanouts: [2],
+    bundleBlocks: 2,
+    sharedBlocks: 0,
+    externalCalls: 0,
+    input: "The inherited color is cobalt.",
+  },
+  {
+    name: "dynamic-system",
+    source: {
+      root: "root",
+      units: new Map([
+        ["root", [`First call store with data=${dynamicChildBytes} and edges equal to the JSON empty array []. There are zero edge addresses: do not put "head", "base", or any other value in edges. This creates a system that is absent from the starting Bundle. After the store result, call system equal to the returned address with base=head and argument={"token":"delta"}. After DYNAMIC_CHILD_OK returns, answer exactly DYNAMIC_OK without tools.`]],
+      ]),
+    },
+    final: "DYNAMIC_OK",
+    operations: { call: 1, store: 1 },
+    maxDepth: 1,
+    fanouts: [],
+    bundleBlocks: 1,
+    sharedBlocks: 0,
+    externalCalls: 1,
+  },
+  {
+    name: "deep-chain",
+    source: {
+      root: "root",
+      units: new Map([
+        ["root", ["There are exactly two states. If no call result is visible, call system=", { symbol: "depth-1" }, " exactly once with base=head and argument equal to the literal string depth-1. If a call result is visible, never use another tool and answer exactly DEEP_OK."]],
+        ["depth-1", ["There are exactly two states. If no call result is visible, call system=", { symbol: "depth-2" }, " exactly once with base=head and argument equal to the literal string depth-2. If a call result is visible, never use another tool and answer exactly DEPTH_1_OK."]],
+        ["depth-2", ["There are exactly two states. If no call result is visible, call system=", { symbol: "depth-3" }, " exactly once with base=head and argument equal to the literal string depth-3. If a call result is visible, never use another tool and answer exactly DEPTH_2_OK."]],
+        ["depth-3", ["There are exactly two states. If no call result is visible, call system=", { symbol: "depth-4" }, " exactly once with base=head and argument equal to the literal string depth-4. If a call result is visible, never use another tool and answer exactly DEPTH_3_OK."]],
+        ["depth-4", ["There are exactly two states. If no call result is visible, call system=", { symbol: "depth-5" }, " exactly once with base=head and argument equal to the literal string depth-5. If a call result is visible, never use another tool and answer exactly DEPTH_4_OK."]],
+        ["depth-5", ["If argument is the string depth-5, answer exactly DEPTH_5_OK without tools."]],
+      ]),
+    },
+    final: "DEEP_OK",
+    operations: { call: 5 },
+    maxDepth: 5,
+    fanouts: [],
+    bundleBlocks: 6,
+    sharedBlocks: 0,
+    externalCalls: 0,
+  },
 ]
+
+const scenarios = scenarioName === undefined ? allScenarios : allScenarios.filter((scenario) => scenario.name === scenarioName)
+if (scenarios.length === 0) throw new Error(`unknown scenario: ${scenarioName}`)
 
 const counts = (operations: readonly string[]): Readonly<Record<string, number>> => Object.fromEntries([...new Set(operations)].sort().map((kind) => [kind, operations.filter((held) => held === kind).length]))
 const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right)
@@ -319,21 +401,29 @@ for (const name of models) {
   for (const scenario of scenarios) {
     const started = Date.now()
     let model: WireModel | undefined
+    const trace: EvalTrace[] = []
+    const observe = (space: EvalTrace["space"]) => (event: MemoryTrace | ProcessorTrace): void => {
+      const entry = { space, event } as const
+      trace.push(entry)
+      if (traceEnabled) console.log(JSON.stringify({ trace: entry }))
+    }
     try {
-      const sourceMemory = new Memory(new VolatileStorage())
+      const sourceMemory = new Memory(new VolatileStorage(), observe("source"))
       const root = link(sourceMemory, scenario.source)
       const linked = closure(sourceMemory, root)
       if (linked.length !== scenario.bundleBlocks) throw new Error(`Bundle has ${linked.length} blocks, expected ${scenario.bundleBlocks}`)
       const shared = sharedBlocks(linked)
       if (shared !== scenario.sharedBlocks) throw new Error(`Bundle has ${shared} shared blocks, expected ${scenario.sharedBlocks}`)
       const bundle = exportBundle(sourceMemory, root)
-      const memory = new Memory(new VolatileStorage())
+      const memory = new Memory(new VolatileStorage(), observe("runtime"))
       const imported = importBundle(memory, bundle)
       if (!imported.equals(root)) throw new Error("Bundle import changed the root")
       model = new WireModel(name)
-      const processor = new Processor(memory, model)
-      const metrics: Metrics = { turns: 0, maxDepth: 0, operations: [], fanouts: [] }
-      const head = await execute(processor, memory, processor.boot(root, { scenario: scenario.name }), metrics)
+      const processor = new Processor(memory, model, observe("runtime"))
+      const metrics: Metrics = { turns: 0, maxDepth: 0, operations: [], callSystems: [], fanouts: [] }
+      const boot = processor.boot(root, { scenario: scenario.name })
+      const initial = scenario.input === undefined ? boot : processor.input(boot, [{ kind: "text", text: scenario.input }])
+      const head = await execute(processor, memory, initial, metrics)
       const output = readEvent(memory, head)
       const final = output.kind === "output" ? output.items.filter((item) => !isOperation(item)).map((item) => item.text).join("\n") : ""
       const actualCounts = counts(metrics.operations)
@@ -342,13 +432,16 @@ for (const name of models) {
       if (!sameCounts(actualCounts, scenario.operations)) throw new Error(`operations are ${JSON.stringify(actualCounts)}, expected ${JSON.stringify(scenario.operations)}`)
       if (metrics.maxDepth !== scenario.maxDepth) throw new Error(`depth is ${metrics.maxDepth}, expected ${scenario.maxDepth}`)
       if (!same(actualFanouts, scenario.fanouts)) throw new Error(`fanouts are ${JSON.stringify(actualFanouts)}, expected ${JSON.stringify(scenario.fanouts)}`)
+      const standing = new Set(linked.map((block) => block.address.toString()))
+      const externalCalls = metrics.callSystems.filter((system) => !standing.has(system)).length
+      if (externalCalls !== scenario.externalCalls) throw new Error(`calls outside the starting Bundle are ${externalCalls}, expected ${scenario.externalCalls}`)
       if (scenario.artifact !== undefined) verifyArtifact(memory, head, scenario.artifact)
-      const result = { model: name, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, modelCalls: model.calls, bundleBytes: bundle.length, bundleBlocks: linked.length, sharedBlocks: shared, operations: actualCounts, maxDepth: metrics.maxDepth, fanouts: actualFanouts }
+      const result = { model: name, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, modelCalls: model.calls, bundleBytes: bundle.length, bundleBlocks: linked.length, sharedBlocks: shared, externalCalls, operations: actualCounts, maxDepth: metrics.maxDepth, fanouts: actualFanouts, traceEvents: trace.length }
       results.push(result)
       console.log(JSON.stringify(result))
     } catch (error) {
       failed = true
-      const result = { model: name, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, error: error instanceof Error ? error.message : String(error), trace: model?.trace }
+      const result = { model: name, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, error: error instanceof Error ? error.message : String(error), modelTrace: model?.trace, coreTrace: trace.slice(-80) }
       results.push(result)
       console.log(JSON.stringify(result))
     }

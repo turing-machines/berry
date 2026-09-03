@@ -84,6 +84,10 @@ storage, resolves a name, or performs execution.
 Physical persistence is the two-operation `Storage` port `read/write`. Memory
 does not choose or construct a storage adapter.
 
+Memory may emit structured diagnostic observations for `get`, `append`, and
+faults through an explicitly supplied observer. Observation creates no Block,
+cannot change an Address, and is not another Memory operation or state channel.
+
 Graph operations are derived solely from `get` and Block edges. The current
 primitive derived operation is:
 
@@ -165,7 +169,7 @@ boot(system, argument?)
 frame(request, slot)
 receipt(predecessor, frame)
 input(predecessor, content)
-output(predecessor, items)
+output(predecessor, items, reason)
 result(predecessor, request, slot, value)
 ```
 
@@ -203,6 +207,13 @@ argument = the boot or frame argument, when present
 messages = events after base through head
 tools    = load, store, call
 ```
+
+Every Model response carries the normalized provider completion reason
+`stop`, `tool`, or `limit`, and the output event records it. Only `stop` closes
+the current computation. `tool` requires at least one operation and continues
+through its results; `limit` records an incomplete call-free generation and
+leaves the computation live for another cycle. A call-free output is therefore
+not by itself a return.
 
 The projection is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
@@ -257,6 +268,11 @@ meaning, register derivation, projection, and deterministic transitions.
 Model supplies proposed output. Machine owns heads, scheduling, cancellation,
 Bundle import, and any later external-I/O boundary, but may not move linking,
 name resolution, or source conventions into Processor.
+
+Processor may likewise emit structured observations of registers, projection,
+output, instruction results, fork, join, and faults through an explicitly
+supplied observer. These observations are derived from transitions and never
+participate in register restoration or execution semantics.
 
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.

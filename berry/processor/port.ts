@@ -10,6 +10,13 @@ export type ModelItem =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "call"; tool: string; arguments: Value }>
 
+export type ModelReason = "stop" | "tool" | "limit"
+
+export type ModelResponse = Readonly<{
+  items: readonly ModelItem[]
+  reason: ModelReason
+}>
+
 export type Message = Readonly<{
   role: "user" | "assistant" | "tool"
   content: string
@@ -26,5 +33,5 @@ export type Context = Readonly<{
 }>
 
 export interface Model {
-  respond(context: Context, signal?: AbortSignal): Promise<readonly ModelItem[]>
+  respond(context: Context, signal?: AbortSignal): Promise<ModelResponse>
 }

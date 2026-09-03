@@ -2,6 +2,7 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { isByteText } from "./bytes.ts"
+import type { ModelReason } from "./port.ts"
 import { decode, encode, isRecord, type Value } from "./value.ts"
 
 const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
@@ -23,7 +24,7 @@ export type Event =
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "receipt"; predecessor: Address; frame: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
-  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[] }>
+  | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; reason: ModelReason }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
 
 const operationEdges = (operation: Operation): readonly Address[] => {
@@ -67,6 +68,12 @@ const operationValue = (operation: Operation, edge: (address: Address) => number
   }
 }
 
+const validateOutput = (reason: ModelReason, items: readonly OutputItem[]): void => {
+  const operations = items.some(isOperation)
+  if (reason === "tool" && !operations) throw new Error("model ended for a tool without an operation")
+  if (reason !== "tool" && operations) throw new Error(`model ended with ${reason} while proposing an operation`)
+}
+
 const eventValue = (event: Event, edges: readonly Address[]): Value => {
   const edge = indexer(edges)
   switch (event.kind) {
@@ -74,7 +81,10 @@ const eventValue = (event: Event, edges: readonly Address[]): Value => {
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "receipt": return { event: "receipt", predecessor: edge(event.predecessor), frame: edge(event.frame) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => part.kind === "text" ? { text: part.text } : { reference: edge(part.address) }) }
-    case "output": return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => item.kind === "text" ? { text: item.text } : operationValue(item, edge)) }
+    case "output": {
+      validateOutput(event.reason, event.items)
+      return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => item.kind === "text" ? { text: item.text } : operationValue(item, edge)), reason: event.reason }
+    }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
 }
@@ -122,6 +132,8 @@ const parseEvent = (value: Value, edges: readonly Address[]): Event => {
   if (kind === "receipt") return { kind, predecessor: edgeAt(edges, event["predecessor"], "receipt predecessor"), frame: edgeAt(edges, event["frame"], "receipt frame") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }
   if (kind === "output" && Array.isArray(event["items"])) {
+    const reason = event["reason"]
+    if (reason !== "stop" && reason !== "tool" && reason !== "limit") throw new Error("output reason is invalid")
     const items = event["items"].map((held): OutputItem => {
       const item = record(held, "output item")
       const operation = parseOperation(item, edges)
@@ -129,7 +141,8 @@ const parseEvent = (value: Value, edges: readonly Address[]): Event => {
       if (typeof item["text"] === "string" && Object.keys(item).length === 1) return { kind: "text", text: item["text"] }
       throw new Error("output item is invalid")
     })
-    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items }
+    validateOutput(reason, items)
+    return { kind, predecessor: edgeAt(edges, event["predecessor"], "output predecessor"), items, reason }
   }
   if (kind === "result") {
     return { kind, predecessor: edgeAt(edges, event["predecessor"], "result predecessor"), request: edgeAt(edges, event["request"], "result request"), slot: natural(event["slot"], "result slot"), value: edgeAt(edges, event["value"], "result value") }
