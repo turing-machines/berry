@@ -1,4 +1,8 @@
 import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { link } from "../link.ts"
 import { Machine, type HeadStorage, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
@@ -94,6 +98,28 @@ const bundleBlocks = (bundle: Uint8Array): readonly Uint8Array[] => {
 type Case = Readonly<{ name: string; run: () => void | Promise<void> }>
 
 const cases: readonly Case[] = [
+  {
+    name: "file-storage-and-head",
+    run: () => {
+      const directory = mkdtempSync(join(tmpdir(), "berry-core-"))
+      try {
+        const storage = new FileStorage(join(directory, "blocks"))
+        const memory = new Memory(storage)
+        const leaf = memory.append(bytes(1, 2, 3), [])
+        const root = memory.append(bytes(4, 5), [leaf])
+        const reopened = new Memory(new FileStorage(join(directory, "blocks")))
+        assert.ok(reopened.get(root)?.address.equals(root))
+
+        const heads = new FileHead(directory)
+        assert.equal(heads.read(), undefined)
+        heads.write(leaf)
+        heads.write(root)
+        assert.ok(new FileHead(directory).read()?.equals(root))
+      } finally {
+        rmSync(directory, { recursive: true, force: true })
+      }
+    },
+  },
   {
     name: "memory-standing-integrity",
     run: () => {
