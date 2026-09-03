@@ -5,7 +5,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
-import { INLINE_BYTES } from "../memory/quote.ts"
+import { INLINE_BYTES, Quote } from "../memory/quote.ts"
 import type { ToolDefinition } from "../processor/port.ts"
 import { FileGraph, valueBytes } from "./files.ts"
 import type { ToolRequest } from "../processor/port.ts"
@@ -89,16 +89,10 @@ class LaunchProjection {
     this.#memory = memory
   }
 
-  run(fields: Fields, invocation?: ToolRequest): SessionLaunch {
+  /** A bounded line: the one launch form, run to termination. */
+  command(fields: Fields, invocation?: ToolRequest): SessionLaunch {
     const { command, cwd } = this.#arguments(fields)
     return { ...this.#line(command, invocation), ...(cwd === undefined ? {} : { cwd }) }
-  }
-
-  bash(fields: Fields, invocation?: ToolRequest): SessionLaunch {
-    const { command, cwd } = this.#arguments(fields)
-    const address = invocation?.references.get(command)
-    const text = address === undefined ? this.#literal(command) : this.#text(address)
-    return { kind: "bash", command: text, ...(cwd === undefined ? {} : { cwd }) }
   }
 
   spawn(fields: Fields, invocation?: ToolRequest): SessionLaunch {
@@ -175,26 +169,6 @@ class LaunchProjection {
     if (wake !== undefined && typeof wake !== "boolean") throw new Error("wake must be boolean")
     return { command, ...(cwd === undefined ? {} : { cwd }), ...(wake === undefined ? {} : { wake }) }
   }
-
-  /** The literal bash script as the shell will see it. */
-  #literal(command: string): string {
-    if (runsNothing(command)) {
-      throw new Error(`command runs nothing: the shell reads every line of ${JSON.stringify(command)} as a comment. A program stands in a spawn or run line by its visible label under the local mark or its written # address; a bare label is shell text`)
-    }
-    return command
-  }
-
-  #text(address: Address): string {
-    const block = this.#memory.get(address)
-    if (block?.body.kind === "bytes") {
-      const payload = Payload.open(this.#memory, address)
-      if (payload.isText()) return payload.text()
-    }
-    if (block?.body.kind === "data" && block.body.content.every((part) => part.kind === "text")) {
-      return block.body.content.map((part) => part.kind === "text" ? part.text : "").join("")
-    }
-    throw new Error(`bash command ${address} is not text`)
-  }
 }
 
 /** Projects one completed process observation into graph values. */
@@ -231,18 +205,29 @@ class OutputProjection {
     const declaration: Content = stdout.declaration === undefined
       ? []
       : [{ kind: "json", value: stdout.declaration.value }, ...stdout.declaration.blocks.map((block) => ({ kind: "block" as const, block }))]
+    // THE WALL IS DATA: a foreground wall that stood is an outcome on the
+    // receipt beside everything the process said, and the words teach the
+    // lawful gesture for a line that outlives it (the fault that once
+    // carried a 400-char tail threw the evidence away)
+    const wall: Content = result.outcome !== "timeout" ? [] : [{
+      kind: "text",
+      text: `[the foreground wall stood at ${result.ms} ms and the process was stopped; everything it said follows. A line that outlives the wall belongs in the background: the same command with background true keeps running as a named process whose stream is held for your pull — stdin with empty text and waitFor — and whose end wakes you]`,
+    }]
     return [{
       kind: "json",
       value: {
         // the command ran and was observed: its exit code and signal are
-        // the terminal truth the reader weighs, never the refusal bit
+        // the terminal truth the reader weighs, never the refusal bit;
+        // ms is the wall time every later timeout choice is measured by
         ok: true,
         exitCode: result.exitCode,
         signal: result.signal,
         stdoutBytes: stdout.size,
         stderrBytes: stderr.size,
+        ms: result.ms,
+        ...(result.outcome === undefined ? {} : { outcome: result.outcome }),
       },
-    }, ...stdout.content, ...stderr.content, ...declaration]
+    }, ...wall, ...stdout.content, ...stderr.content, ...declaration]
   }
 
   /** THE OBSERVATION ROAD: text within the inline bound rests copied in
@@ -332,66 +317,21 @@ class OutputProjection {
   }
 }
 
-export class RunTool implements Tool {
-  readonly definition: ToolDefinition = {
-    name: "run",
-    resource: "computer",
-    description: "Run one shell line to termination on the attached computer with complete stdin: input is written whole and closed, and the terminal status and output are returned as data — declared as typed payloads through framing or stdoutMediaType. A visible program stands in the line by its label under the local mark or its written # address (#mcp-client, #a1b2…), and the machine materializes its immutable bytes at that word before the shell runs the line.",
-    parameters: {
-      type: "object",
-      properties: {
-        command: { type: "string", description: "One shell line; a visible program's #label or # address stands where the program runs." },
-        cwd: { type: "string" },
-        input: { type: "string", description: "Complete stdin; EOF follows." },
-        timeoutMs: { type: "integer", minimum: 1 },
-        framing: { type: "string", enum: ["files", "tree"], description: "Decode strict newline file envelopes as separate typed payloads or one nested Tree. Mutually exclusive with stdoutMediaType." },
-        stdoutMediaType: { type: "string", description: "Declare stdout bytes as one payload of this media type. Mutually exclusive with framing." },
-      },
-      required: ["command"],
-      additionalProperties: false,
-    },
-  }
-  readonly #sessions: ComputerSessions
-  readonly #launches: LaunchProjection
-  readonly #output: OutputProjection
-
-  constructor(options: ComputerToolsOptions) {
-    this.#sessions = options.sessions
-    this.#launches = new LaunchProjection(options.memory)
-    this.#output = new OutputProjection(options)
-  }
-
-  async invoke(args: Json, signal?: AbortSignal, invocation?: ToolRequest): Promise<Content> {
-    const fields = toolArguments(this.definition, args)
-    const input = fields["input"]
-    const timeout = positiveTimeout("run", fields["timeoutMs"])
-    const framing = fields["framing"]
-    const stdoutMediaType = fields["stdoutMediaType"]
-    if (input !== undefined && typeof input !== "string") throw new Error("run.input must be a string")
-    if (framing !== undefined && framing !== "files" && framing !== "tree") throw new Error("run.framing must be files or tree")
-    if (stdoutMediaType !== undefined && (typeof stdoutMediaType !== "string" || stdoutMediaType === "")) throw new Error("run.stdoutMediaType must be a non-empty string")
-    if (framing !== undefined && stdoutMediaType !== undefined) throw new Error("run.framing and run.stdoutMediaType are exclusive")
-    const result = await this.#sessions.run(this.#launches.run(fields, invocation), {
-      ...(input === undefined ? {} : { input }),
-      ...(timeout === undefined ? {} : { timeoutMs: timeout }),
-      ...(signal === undefined ? {} : { signal }),
-    })
-    return this.#output.content(result, framing as "files" | "tree" | undefined, stdoutMediaType as string | undefined)
-  }
-}
-
 export class BashTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "bash",
     resource: "computer",
-    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. The session is bounded: every process the command starts ends with it — a launcher's daemon or nohup form included — and the end states what still ran; a program that must outlive the command is spawned in its foreground form. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, its stream is held for your pull unless wake is set, its end wakes you, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
+    description: "Run one shell line to termination on the attached computer under Bash with pipefail; stdout, stderr, exitCode, signal and ms return as data whatever the status. stdin is input, written whole and then closed — absent, stdin starts closed. A visible program stands in the line by its label under the local mark or its written # address (#mcp-client, #a1b2…) and the machine materializes its immutable bytes at that word before the shell runs the line; a bare label is shell text. stdout may be declared typed: framing decodes strict newline file envelopes as separate payloads or one nested Tree, stdoutMediaType declares the bytes as one payload of that media type. The run is bounded: every process the line starts ends with it — a launcher's daemon or nohup form included — and past timeoutMs the process is stopped and the receipt states outcome timeout beside everything it said. A program that must outlive the line starts with background true: the same line as one persistent session under the spawn contract — the result names the process, its stream is held for your pull unless wake is set, its end wakes you, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
     parameters: {
       type: "object",
       properties: {
-        command: { type: "string", description: "Bash command text or an explicit visible address of immutable command text." },
+        command: { type: "string", description: "One shell line; a visible program's #label or # address stands where the program runs, its arguments beside it as shell words." },
         cwd: { type: "string", description: "Existing directory inside the workspace: relative, or the sandbox's own spelling — /workspace for the root, /tmp for the workspace's .tmp." },
-        timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
-        background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
+        input: { type: "string", description: "Complete stdin, written whole; EOF follows. Foreground only." },
+        timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run: past it the process is stopped and the receipt states outcome timeout with everything it said. With background true, the finite wait for the first awaited event." },
+        framing: { type: "string", enum: ["files", "tree"], description: "Decode strict newline file envelopes on stdout as separate typed payloads or one nested Tree. Foreground only; exclusive with stdoutMediaType." },
+        stdoutMediaType: { type: "string", description: "Declare stdout bytes as one payload of this media type. Foreground only; exclusive with framing." },
+        background: { type: "boolean", description: "Start the line as one persistent session under the spawn contract instead of running it to termination." },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },
         wake: { type: "boolean", description: "Background only: every stdout and stderr line of this program is a word to this machine and wakes it, as an operator's word would — for a program you wrote to print only events. Off, the default, its lines are held, bounded, for your next selecting act — the pull (stdin with empty text and waitFor), the answer after your own write, the process end — which carries what stood as its prefix; only the end and that answer wake you. Explicit waits still carry what they select." },
       },
@@ -416,9 +356,17 @@ export class BashTool implements Tool {
     const timeout = positiveTimeout("bash", fields["timeoutMs"])
     const background = fields["background"]
     if (background !== undefined && typeof background !== "boolean") throw new Error("bash.background must be boolean")
-    if (fields["waitFor"] !== undefined && background !== true) throw new Error("bash.waitFor requires background true")
-    if (fields["wake"] !== undefined && background !== true) throw new Error("bash.wake requires background true")
+    const input = fields["input"]
+    const framing = fields["framing"]
+    const stdoutMediaType = fields["stdoutMediaType"]
+    if (input !== undefined && typeof input !== "string") throw new Error("bash.input must be a string")
+    if (framing !== undefined && framing !== "files" && framing !== "tree") throw new Error("bash.framing must be files or tree")
+    if (stdoutMediaType !== undefined && (typeof stdoutMediaType !== "string" || stdoutMediaType === "")) throw new Error("bash.stdoutMediaType must be a non-empty string")
+    if (framing !== undefined && stdoutMediaType !== undefined) throw new Error("bash.framing and bash.stdoutMediaType are exclusive")
     if (background === true) {
+      for (const foreground of ["input", "framing", "stdoutMediaType"]) {
+        if (fields[foreground] !== undefined) throw new Error(`bash.${foreground} rides a foreground run: a background session takes its stdin through the stdin tool and its stream through the pull`)
+      }
       const forwarded: Record<string, Json> = { command: fields["command"] as Json }
       if (fields["cwd"] !== undefined) forwarded["cwd"] = fields["cwd"]
       if (fields["waitFor"] !== undefined) forwarded["waitFor"] = fields["waitFor"]
@@ -426,11 +374,14 @@ export class BashTool implements Tool {
       if (timeout !== undefined) forwarded["timeoutMs"] = timeout
       return this.#spawn.invoke(forwarded, signal, invocation)
     }
-    const result = await this.#sessions.run(this.#launches.bash(fields, invocation), {
+    if (fields["waitFor"] !== undefined) throw new Error("bash.waitFor requires background true")
+    if (fields["wake"] !== undefined) throw new Error("bash.wake requires background true")
+    const result = await this.#sessions.run(this.#launches.command(fields, invocation), {
+      ...(input === undefined ? {} : { input }),
       ...(timeout === undefined ? {} : { timeoutMs: timeout }),
       ...(signal === undefined ? {} : { signal }),
     })
-    return this.#output.content(result)
+    return this.#output.content(result, framing as "files" | "tree" | undefined, stdoutMediaType as string | undefined)
   }
 
   /** A background bash rides the spawn contract whole: the session pending
@@ -568,6 +519,7 @@ export class StdinTool implements Tool {
         end: { type: "boolean" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in this result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the awaited event; requires waitFor." },
+        filter: { type: "string", description: "Regular expression over the carried stdout and stderr lines: only matching lines ride this result and the receipt counts the lines it left out — the pull's answer to a chatty program. The lines a filter leaves out are consumed like the rest, never resent. Requires waitFor." },
       },
       required: ["process"],
       additionalProperties: false,
@@ -590,6 +542,7 @@ export class StdinTool implements Tool {
     if (typeof process !== "string") throw new Error("stdin needs process")
     if ((typeof text === "string") === (typeof from === "string")) throw new Error("stdin takes exactly one of text and from: drop from to write the text you wrote, or drop text and name one visible value in from")
     const { waitFor, timeoutMs } = awaitedEvent("stdin", fields)
+    const filter = this.#filter(fields["filter"], waitFor)
     let bytes: Uint8Array
     if (typeof from === "string") {
       if (fields["line"] === true) throw new Error("line rides text alone — a payload's bytes cross verbatim")
@@ -610,6 +563,7 @@ export class StdinTool implements Tool {
     const awaited = await this.#sessions.writeAwaiting(process, bytes, waitFor, timeoutMs, signal)
     if (awaited.written !== bytes.length) throw new Error(`stdin accepted ${awaited.written} of ${bytes.length} bytes`)
     if (fields["end"] === true) await this.#sessions.close(process)
+    const carried: Readonly<{ content: Content; filtered?: Readonly<{ matched: number; omitted: number }> }> = filter === undefined ? { content: awaited.content } : this.#filtered(awaited.content, filter)
     return [
       { kind: "json", value: {
         ok: true,
@@ -620,9 +574,54 @@ export class StdinTool implements Tool {
         outcome: awaited.outcome,
         ...(awaited.held === 0 ? {} : { held: awaited.held }),
         ...(awaited.dropped.bytes === 0 ? {} : { dropped: awaited.dropped }),
+        ...(carried.filtered === undefined ? {} : { filter: (fields["filter"] as string), filtered: carried.filtered }),
       } },
-      ...awaited.content,
+      ...carried.content,
     ]
+  }
+
+  /** THE FILTERED PULL: the regular expression the caller wrote, refused
+   * with the engine's own words when it does not parse. */
+  #filter(asked: Json | undefined, waitFor: SessionWait | undefined): RegExp | undefined {
+    if (asked === undefined) return undefined
+    if (typeof asked !== "string" || asked === "") throw new Error("stdin.filter must be a non-empty regular expression over lines")
+    if (asked.length > 256) throw new Error("stdin.filter is bounded to 256 characters")
+    if (waitFor === undefined) throw new Error("stdin.filter rides an awaited observation: add waitFor (the pull is empty text with waitFor)")
+    try {
+      return new RegExp(asked)
+    } catch (error) {
+      throw new Error(`stdin.filter is not a regular expression: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** The carried stream frames projected through the filter: a frame's text
+   * keeps its matching lines only, an addressed frame keeps its typed edge
+   * beside the matching lines (the record stays complete), and the receipt
+   * counts what the filter left out — evidence, never a silent absence. */
+  #filtered(content: Content, filter: RegExp): Readonly<{ content: Content; filtered: Readonly<{ matched: number; omitted: number }> }> {
+    const out: Content[number][] = []
+    let matched = 0
+    let omitted = 0
+    for (let at = 0; at < content.length; at += 1) {
+      const part = content[at] as Content[number]
+      const event = part.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value["event"] : undefined
+      const body = content[at + 1]
+      const stream = (event === "stdout" || event === "stderr") && body !== undefined && (body.kind === "text" || body.kind === "quote")
+      if (!stream) {
+        out.push(part)
+        continue
+      }
+      out.push(part)
+      const text = body.kind === "text" ? body.text : Quote.of(this.#memory, body)
+      const lines = text.split(/(?<=\n)/)
+      const kept = lines.filter((line) => filter.test(line.replace(/\n$/, "")))
+      matched += kept.length
+      omitted += lines.length - kept.length
+      if (body.kind === "quote") out.push({ kind: "block", block: body.block })
+      if (kept.length > 0) out.push({ kind: "text", text: kept.join("") })
+      at += 1
+    }
+    return { content: out, filtered: { matched, omitted } }
   }
 }
 
@@ -701,7 +700,6 @@ export class ComputerTools {
   constructor(options: ComputerToolsOptions) {
     const spawn = new SpawnTool(options)
     this.tools = Object.freeze([
-      new RunTool(options),
       new BashTool(options, spawn),
       spawn,
       new StdinTool(options.sessions, options.memory),

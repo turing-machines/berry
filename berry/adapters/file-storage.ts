@@ -43,10 +43,10 @@ const VOCABULARY = new TextEncoder().encode([
   '{"body":{"kind":"input","content":[{"kind":"json","value":{"process":"process:","sequence":0,"event":"stdout","bytes":0}},{"kind":"text","text":""}]},"parents":["sha256:"],"provenance":"process"}',
   '{"body":{"kind":"data","content":[{"kind":"json","value":{"tree":[]}},{"kind":"block","block":"sha256:"}]},"parents":[],"provenance":"world"}',
   '{"body":{"kind":"bytes","mediaType":"text/plain","size":0,"chunks":[{"leaf":"sha256:","size":0}]},"parents":["sha256:"],"provenance":"world"}',
-  '"bindings":["/workspace/"],"mediaType":"text/markdown","path":"","size":0,"offset":0,"limit":0,"remaining":0,"line":{"from":1,"of":1,"to":1},"lines":0,"total":0,"next":null',
-  '"launch":{"command":"","kind":"command","notify":"terminal","route":{"from":"/url","title":""}},"process":"process:","state":"running","awaited":"stdout","outcome":"event","written":0,"ended":false,"held":0',
+  '"bindings":["/workspace/"],"mediaType":"text/markdown","path":"","size":0,"offset":1,"limit":0,"column":0,"lines":0,"total":0,"next":{"offset":1},"ms":0,"created":true,"replaced":{"size":0},"bytes":0',
+  '"launch":{"command":"","kind":"command","wake":true,"route":{"url":"http://127.0.0.1:","title":""}},"process":"process:","state":"running","awaited":"stdout","outcome":"event","written":0,"ended":false,"held":0',
   '"error":{"code":"parse_failure","message":""},"ok":false "tool_failed" "address_not_found" "route_gone" [live route published: at /route/process%3A — [live route address — held only by the process registry]]',
-  '"tool":"load","args":{"from":["#"],"path":[]} "tool":"store" "tool":"call","args":{"system":"","base":"head","argument":""} "tool":"spawn" "tool":"stdin" "tool":"stop" "tool":"read_file" "tool":"read_directory" "tool":"write_file" "tool":"web_search","args":{"query":""} "tool":"web_fetch","args":{"url":"https://"}',
+  '"tool":"load","args":{"from":"#","offset":1,"limit":0} "tool":"store","args":{"text":"","json":{},"tree":{"":"#"},"sequence":["#"],"blocks":["#"]} "tool":"call","args":{"system":"","base":"head","argument":"","steps":0} "tool":"spawn" "tool":"stdin" "tool":"stop" "tool":"read_file" "tool":"read_directory" "tool":"write_file" "tool":"web_search","args":{"query":""} "tool":"web_fetch","args":{"url":"https://"}',
   "text/html text/javascript text/x-shellscript application/json application/octet-stream image/png sha256: process: /workspace/.tmp/ https://github.com/ https://raw.githubusercontent.com/",
 ].join("\n"))
 

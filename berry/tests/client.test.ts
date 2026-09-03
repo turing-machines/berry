@@ -330,7 +330,7 @@ test("THE FRAME IS THE CONTEXT: a closed call's card is the frame's handle and i
   // divergence behind a green witness)
   const entry = { id: "f1", parents: [DECL, "call1"], provenance: "processor" as const, body: outputBody({ kind: "json", value: { fork: 0 } }) }
   const receipt = { id: "rc1", parents: ["call1", "f1"], provenance: "processor" as const, body: { kind: "result" as const, call: "call1", content: [{ kind: "json" as const, value: { ok: true } }, { kind: "block" as const, block: "f1" }] } }
-  const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "child at work" }, toolCall("store", { blocks: [{ content: [{ kind: "text", text: "x" }] }] })) }
+  const childOut = { id: "c1", parents: ["f1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "child at work" }, toolCall("store", { text: "x" })) }
   const childResult = { id: "r1", parents: ["c1"], provenance: "processor" as const, body: { kind: "result" as const, call: "c1", content: [{ kind: "block" as const, block: STORED }] } }
   const aside = { id: "in1", parents: ["r1"], provenance: "world" as const, body: { kind: "input" as const, content: [{ kind: "text" as const, text: "an aside mid-run" }] } }
   const childEnd = { id: "c2", parents: ["in1"], provenance: "model" as const, body: outputBody({ kind: "text", text: "done" }) }
@@ -558,7 +558,7 @@ test("explicit media follows one result receipt to its unique carried payload", 
     id: "shot-call",
     parents: [],
     provenance: "model",
-    body: outputBody(toolCall("run", {})),
+    body: outputBody(toolCall("bash", {})),
   }
   const result: WireBlock = {
     id: receipt,
@@ -945,7 +945,7 @@ test("a result with no card to land on is a card of its own; a refused call land
   assert.ok(card?.kind === "card" && card.title === "parse_failure" && card.tone === "bad" && card.body.includes("an empty turn"))
   const refusedCall = buildFeed(
     pageOf([
-      { id: "out2", parents: [], provenance: "model", body: outputBody({ kind: "text", text: "loading q4" }, toolCall("load", { from: ["#5ebd40dc7de5"] })) },
+      { id: "out2", parents: [], provenance: "model", body: outputBody({ kind: "text", text: "loading q4" }, toolCall("load", { from: "#5ebd40dc7de5" })) },
       { id: "res2", parents: ["out2"], provenance: "processor", body: { kind: "result", call: "out2", content: [{ kind: "json", value: { ok: false, error: { code: "address_not_found", message: "not visible" } } }, { kind: "text", text: "address_not_found: #5ebd40dc7de5" }] } },
     ]),
   )
@@ -981,8 +981,8 @@ test("an unanswered historical bundle slot is a missing terminal, never perpetua
     parents: [],
     provenance: "model",
     body: outputBody(
-      toolCall("store", { blocks: [{ content: [{ kind: "text", text: "one" }] }] }),
-      toolCall("store", { blocks: [{ content: [{ kind: "text", text: "two" }] }] }),
+      toolCall("store", { text: "one" }),
+      toolCall("store", { text: "two" }),
     ),
   }
   const first: WireBlock = {
@@ -1010,7 +1010,7 @@ test("a pair's block part writes its address on the card — the name the machin
   const stored = `sha256:${"b".repeat(64)}`
   const items = buildFeed(
     pageOf([
-      { id: "out1", parents: [], provenance: "model", body: outputBody(toolCall("store", { blocks: [{ content: [{ kind: "text", text: "a note" }] }] })) },
+      { id: "out1", parents: [], provenance: "model", body: outputBody(toolCall("store", { text: "a note" })) },
       { id: "res1", parents: ["out1", stored], provenance: "processor", body: { kind: "result", call: "out1", content: [{ kind: "block", block: stored }] } },
     ]),
   )

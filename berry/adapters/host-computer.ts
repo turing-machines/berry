@@ -133,11 +133,11 @@ export class HostComputer implements ComputerPort {
     // THE PROGRAM IN THE LINE: every program token in a command line becomes
     // the path of its materialized bytes — the sandbox's own spelling under
     // isolation — before the shell reads the line
-    const command = launch.kind === "command" ? this.#withPrograms(launch.command, launch.programs ?? []) : launch.command
-    if (launch.kind === "command") this.#executable(cwd, command)
-    const argv = launch.kind === "bash"
-      ? ["/bin/bash", "-o", "pipefail", "-lc", command]
-      : ["/bin/sh", "-lc", command]
+    const command = this.#withPrograms(launch.command, launch.programs ?? [])
+    this.#executable(cwd, command)
+    // THE ONE SHELL: every line runs under Bash with pipefail, so a pipeline
+    // keeps its rightmost failing stage as its terminal status
+    const argv = ["/bin/bash", "-o", "pipefail", "-lc", command]
     const isolation = this.#isolated ? this.#isolatedCommand(cwd, argv) : undefined
     const child = spawn(isolation === undefined ? argv[0] as string : ISOLATOR, isolation === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolation.command], {
       cwd,

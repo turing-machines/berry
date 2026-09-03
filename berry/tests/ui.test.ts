@@ -269,7 +269,7 @@ test("an outside reference asks for the transported value: singleton shells peel
   const input0 = memory.append(BlockDraft.input([{ kind: "text", text: "hello" }], genesis))
   const value = memory.append(BlockDraft.data([{ kind: "text", text: "the tree" }], "world"))
   const other = memory.append(BlockDraft.data([{ kind: "text", text: "the other" }], "world"))
-  const asked = memory.append(BlockDraft.output({ status: "completed", items: [{ kind: "text", text: "asked" }, { kind: "call", tool: "load", args: { from: ["x"] } }] }, input0, "model"))
+  const asked = memory.append(BlockDraft.output({ status: "completed", items: [{ kind: "text", text: "asked" }, { kind: "call", tool: "load", args: { from: "x" } }] }, input0, "model"))
   // the live tape's shape: the model copies the RECEIPT's spelling into an
   // outside operand (write_directory got the read_directory receipt)
   const receipt = memory.append(BlockDraft.result(asked, [{ kind: "json", value: { ok: true } }, { kind: "block", block: value }], { at: 0, lead: asked }))

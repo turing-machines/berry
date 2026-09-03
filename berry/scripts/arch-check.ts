@@ -471,27 +471,27 @@ const checkArchitecture = (): readonly string[] => {
   if (!compilerText.includes("#namespaceText") || /call · command|operations\s*=/.test(compilerText)) {
     violations.push("processor/compile.ts: namespace entries may expose structure, never their consumers (§7)")
   }
-  if ((computerText.match(/required: \["command"\]/g) ?? []).length !== 3 || computerText.includes("LAUNCH_CHOICE") || computerText.includes('args["program"]')) {
-    violations.push("world/computer-tools.ts: run, bash and spawn expose one command field (§10)")
+  if ((computerText.match(/required: \["command"\]/g) ?? []).length !== 2 || computerText.includes("LAUNCH_CHOICE") || computerText.includes('args["program"]')) {
+    violations.push("world/computer-tools.ts: bash and spawn expose one command field (§10)")
   }
   // THE PROGRAM IN THE LINE (§10): run and spawn take one shell line, and a
   // program stands in it by its resolved word — no argv beside the line
-  if (!computerText.includes('name: "run"') || computerText.includes('name: "computer"') || !computerText.includes("addresses no bytes or text: a program in a command line is an immutable value") || !computerText.includes("new RunTool(options)") || /args: \{ type: "array"/.test(computerText)) {
-    violations.push("world/computer-tools.ts: run and spawn are one shell line with programs standing in it by their words, never an argv beside the line (§10)")
+  if (computerText.includes('name: "run"') || computerText.includes("class RunTool") || !computerText.includes('name: "bash"') || computerText.includes('name: "computer"') || !computerText.includes("addresses no bytes or text: a program in a command line is an immutable value") || /args: \{ type: "array"/.test(computerText)) {
+    violations.push("world/computer-tools.ts: bash and spawn are one shell line with programs standing in it by their words — one bounded Tool, one persistent Tool, never an argv beside the line (§10)")
   }
   if (/ToolDefinition|implements Tool|ComputerSessions|Memory|FileGraph/.test(computerPortText)) {
     violations.push("world/computer.ts: the external Computer port cannot contain Tool implementations or graph/session dependencies (§10)")
   }
   const hostComputerText = readFileSync(join(ROOT, "adapters", "host-computer.ts"), "utf8")
   const launchText = readFileSync(join(ROOT, "world", "launch.ts"), "utf8")
-  if (computerText.includes("BoundedComputerTool") || computerText.includes("#language") || !computerText.includes("class RunTool implements Tool") || !computerText.includes("class BashTool implements Tool") || !computerText.includes("new BashTool(options, spawn)")) {
-    violations.push("world/computer-tools.ts: run and bash must be independent Tool contracts composed over the one session mechanism, with background bash riding the one spawn contract (§10)")
+  if (computerText.includes("BoundedComputerTool") || computerText.includes("#language") || !computerText.includes("class BashTool implements Tool") || !computerText.includes("new BashTool(options, spawn)")) {
+    violations.push("world/computer-tools.ts: bash is the one bounded Tool contract composed over the one session mechanism, with background bash riding the one spawn contract (§10)")
   }
-  if (!computerText.includes("class OutputProjection") || !computerText.includes("this.#output.content(result)")) {
+  if (!computerText.includes("class OutputProjection") || !computerText.includes("this.#output.content(result")) {
     violations.push("world/computer-tools.ts: bounded Tools must share only their completed-output projection (§10)")
   }
-  if (!hostComputerText.includes('["/bin/bash", "-o", "pipefail", "-lc", command]') || !launchText.includes('kind: "bash"; command: string')) {
-    violations.push("Computer: bash must declare its language, retain pipeline failure and use the standing process port (§10)")
+  if (!hostComputerText.includes('["/bin/bash", "-o", "pipefail", "-lc", command]') || hostComputerText.includes('"/bin/sh", "-lc"') || !launchText.includes('kind: "command"; command: string') || launchText.includes('kind: "bash"; command')) {
+    violations.push("Computer: one launch kind, every line under Bash with pipefail, on the standing process port (§10)")
   }
   const processorPortText = readFileSync(processorPortFile, "utf8")
   const dispatcherText = readFileSync(dispatchFile, "utf8")

@@ -38,8 +38,8 @@ class Echo implements Tool {
   }
 }
 
-const storeText = (value: string): Json => ({ blocks: [{ content: [{ kind: "text", text: value }] }] })
-const storeBlock = (value: string): Json => ({ blocks: [{ content: [{ kind: "block", block: value }] }] })
+const storeText = (value: string): Json => ({ text: value })
+const storeBlock = (value: string): Json => ({ blocks: [value] })
 const blocksAt = (memory: ReturnType<typeof volatileMemory>, roots: readonly Address[]): readonly Block[] =>
   new Graph(memory).closure(roots).entries.filter((entry): entry is Block => entry instanceof Block)
 const childHeadOf = (block: Block): Address | undefined => {
@@ -461,8 +461,8 @@ test("a folded page's stub names the page's own source and offset, so a reread c
   const source = memory.append(BlockDraft.data([{ kind: "text", text: "y".repeat(3_000) }], "world"))
   const word = `#${source.digest.slice(0, 12)}`
   const model = new ScriptedModel([
-    ScriptedModel.call("load", { from: word, offset: 0, limit: 2_500 }),
-    ScriptedModel.call("load", { from: word, offset: 2_500 }),
+    ScriptedModel.call("load", { from: word, offset: 1 }),
+    ScriptedModel.call("load", { from: word, offset: 1, column: 2_500 }),
     ScriptedModel.say("done"),
   ])
   const machine = new Machine({
@@ -483,7 +483,7 @@ test("a folded page's stub names the page's own source and offset, so a reread c
     .flatMap((message) => message.content)
     .filter((block): block is Extract<ModelContent, { type: "tool_result" }> => block.type === "tool_result")
   assert.equal(pages.length, 2)
-  assert.match(pages[0]?.content ?? "", new RegExp(`^\\[folded page · \\d+ chars · load ${word} with offset 0 to reread\\]$`))
+  assert.match(pages[0]?.content ?? "", new RegExp(`^\\[folded page · \\d+ chars · load ${word} with offset 1 to reread\\]$`))
   assert.match(pages[1]?.content ?? "", new RegExp(`\\[${word}\\] `))
 })
 
@@ -514,7 +514,7 @@ test("CompactPolicy folds stale result pages into loadable address stubs", async
     .filter((block): block is Extract<ModelContent, { type: "tool_result" }> => block.type === "tool_result")
   assert.equal(pages.length, 2)
   const stale = pages[0]?.content ?? ""
-  assert.match(stale, /^\[folded page · \d+ chars · load #[0-9a-f]+ with offset 0 to reread\]$/)
+  assert.match(stale, /^\[folded page · \d+ chars · load #[0-9a-f]+ with offset 1 to reread\]$/)
   const spelled = /load (#[0-9a-f]+)/.exec(stale)?.[1]
   assert.ok(spelled !== undefined && last.addresses.has(spelled), "the stub's address must stay a loadable operand")
   assert.ok((pages[1]?.content ?? "").includes(loud), "the newest result stays whole")
@@ -1052,7 +1052,7 @@ test("the durable frame entry owns restart: an unreturned frame retries from its
       if (argument.includes("alpha")) return Promise.resolve(ScriptedModel.say("alpha done"))
       if (argument.includes("beta")) {
         betaPasses += 1
-        if (betaPasses === 1) return Promise.resolve(ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "beta step one" }] }] }))
+        if (betaPasses === 1) return Promise.resolve(ScriptedModel.call("store", { text: "beta step one" }))
         betaEntered?.()
         betaEntered = undefined
         return new Promise(() => undefined) // the power cut lands here
@@ -1166,7 +1166,8 @@ test("CALL is only receipt plus late return: the parent stays writable, and the 
   const returnWire = wireMessages(rootContexts[3] as Context)
   const delivered = returnWire.filter((message) => message["role"] === "user").at(-1)
   assert.match(String(delivered?.["content"]), /frame #.* returned head #.*/)
-  assert.doesNotMatch(String(delivered?.["content"]), /child output/)
+  // THE RETURN'S WORDS: the child's final words ride the return beside the handle
+  assert.match(String(delivered?.["content"]), /returned head #[0-9a-f]+\nchild output/)
 
   const returned = returnFor(memory, line(), frame)
   assert.ok(returned?.body.kind === "result")
@@ -1179,6 +1180,42 @@ test("CALL is only receipt plus late return: the parent stays writable, and the 
   const operatorAt = line().findIndex((block) => block.address.equals(operator))
   const returnAt = line().findIndex((block) => block.address.equals(returned.address))
   assert.ok(operatorAt >= 0 && returnAt > operatorAt)
+  machine.stop()
+})
+
+test("THE LIVE LINE: a session the record says is alive stands beside the registers by name and command, and leaves the line at its recorded death", { timeout: 4_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", {})
+  const process = `process:${"c".repeat(64)}:0`
+  const spawnLike: Tool = {
+    definition: { name: "spawn", description: "launch", parameters: { type: "object" } },
+    invoke: () => Promise.resolve([{ kind: "json", value: { ok: true, process, state: "running", launch: { kind: "command", command: `python3 -u app.py --port 8000 #${"d".repeat(64)} and a very long tail that the line cuts` } } }]),
+  }
+  const stopLike: Tool = {
+    definition: { name: "stop", description: "end", parameters: { type: "object" } },
+    invoke: () => Promise.resolve([{ kind: "json", value: { ok: true, process, terminal: "exit" } }]),
+  }
+  const systems: string[] = []
+  const model: Model = {
+    respond: (context) => {
+      systems.push(context.system.text)
+      if (systems.length === 1) return Promise.resolve(ScriptedModel.call("spawn", { command: "python3 -u app.py" }))
+      if (systems.length === 2) return Promise.resolve(ScriptedModel.call("stop", { process }))
+      return Promise.resolve(ScriptedModel.say("done"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([spawnLike, stopLike]), head: new VolatileHead() })
+  machine.start(fixture.export())
+  const world = new World(machine, {})
+  world.send([{ kind: "text", text: "serve" }])
+  for (let at = 0; at < 400 && systems.length < 3; at += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(systems.length, 3)
+  assert.doesNotMatch(systems[0] ?? "", /live sessions/)
+  const line = (systems[1] ?? "").split("\n").find((held) => held.startsWith("live sessions"))
+  assert.equal(line, `live sessions 1: ${process} (python3 -u app.py --port 8000 #program and a ver…)`)
+  // the live line rides the register line, never the messages
+  assert.match(systems[1] ?? "", /tools #[0-9a-f]+\nlive sessions 1:/)
+  assert.doesNotMatch(systems[2] ?? "", /live sessions/)
   machine.stop()
 })
 
@@ -2143,9 +2180,9 @@ test("call.steps is the child's own cycle wall with its gauge in the window: the
 
 test("THE STORE RECEIPT STATES WHAT STOOD: an echo of visible words names their address, and a draft that already stands appends nothing", { timeout: 2_000 }, async () => {
   const model = new ScriptedModel([
-    ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "go" }] }] }),
-    ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "go" }] }] }),
-    ScriptedModel.call("store", { blocks: [{ content: [{ kind: "text", text: "a fact nobody spoke" }] }] }),
+    ScriptedModel.call("store", { text: "go" }),
+    ScriptedModel.call("store", { text: "go" }),
+    ScriptedModel.call("store", { text: "a fact nobody spoke" }),
     ScriptedModel.say("done"),
   ])
   const memory = volatileMemory()
@@ -2155,8 +2192,8 @@ test("THE STORE RECEIPT STATES WHAT STOOD: an echo of visible words names their 
   assert.equal(run.halted, true)
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   const receipts = closure.filter((block) => block.body.kind === "result").map((block) => block.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""))
-  assert.equal(receipts.filter((text) => /blocks\[0\] repeats words already standing at #[0-9a-f]+; that address already serves as an operand/.test(text)).length, 1)
-  assert.equal(receipts.filter((text) => /blocks\[0\] already stood as #[0-9a-f]+: nothing new was appended/.test(text)).length, 1)
+  assert.equal(receipts.filter((text) => /these words already stand at #[0-9a-f]+; that address already serves as an operand/.test(text)).length, 1)
+  assert.equal(receipts.filter((text) => /already stood as #[0-9a-f]+: nothing new was appended/.test(text)).length, 1)
   // a new fact carries no note
   assert.equal(receipts.filter((text) => text === "").length >= 1, true)
 })

@@ -50,6 +50,52 @@ export class Quote {
     }
   }
 
+  /** THE LINE COORDINATE: a page is addressed by a 1-based line and, only
+   * when one line alone exceeds the window, a 0-based column within it —
+   * the coordinate a preview, `grep -n` and every reader on the market
+   * speaks — while the record's quote slices in characters. These two maps
+   * are the one bridge, so a page, a zipper cut and a folded stub can never
+   * name a different place for the same character. A trailing newline opens
+   * no further line: the count `wc -l` gives. */
+  static lineOf(text: string, at: number): Readonly<{ offset: number; column: number }> {
+    let line = 1
+    let start = 0
+    for (let index = 0; index < at && index < text.length; index += 1) {
+      if (text.charCodeAt(index) === 10) {
+        line += 1
+        start = index + 1
+      }
+    }
+    return { offset: line, column: at - start }
+  }
+
+  /** The character index where a 1-based line starts, or undefined past the
+   * last line. */
+  static indexOf(text: string, offset: number): number | undefined {
+    if (offset < 1) return undefined
+    let start = 0
+    for (let line = 1; line < offset; line += 1) {
+      const newline = text.indexOf("\n", start)
+      if (newline < 0) return undefined
+      start = newline + 1
+    }
+    return text === "" ? (offset === 1 ? 0 : undefined) : start < text.length ? start : undefined
+  }
+
+  /** The number of lines a text holds, as `wc -l` and a preview count them. */
+  static lineCount(text: string): number {
+    if (text === "") return 0
+    let count = 1
+    for (let index = 0; index < text.length - 1; index += 1) if (text.charCodeAt(index) === 10) count += 1
+    return count
+  }
+
+  /** The continuation as a load spells it: `with offset L`, and the column
+   * only when the place is inside a line. */
+  static spelled(coordinate: Readonly<{ offset: number; column: number }>): string {
+    return `with offset ${coordinate.offset}${coordinate.column > 0 ? ` column ${coordinate.column}` : ""}`
+  }
+
   /** The quoted slice: the source's text between the part's bounds. */
   static of(memory: Memory, part: QuotePart): string {
     const text = Quote.text(memory, part.block)

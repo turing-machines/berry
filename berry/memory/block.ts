@@ -23,8 +23,8 @@ export type Content = readonly Part[]
 
 /** THE VALUE RESULT — the one spelling of a result whose value the record
  * already holds: the receipt, then one typed block edge per value. Every
- * road that answers with a recorded block speaks it — store's roots,
- * set_base's target, a frame's return, a call slot's landing — so a
+ * road that answers with a recorded block speaks it — store's root,
+ * a frame's return, a call slot's landing — so a
  * value always travels by name, never re-typed. */
 export const valueContent = (...blocks: readonly Address[]): Content =>
   [{ kind: "json", value: { ok: true } }, ...blocks.map((block): Part => ({ kind: "block", block }))]
@@ -354,3 +354,42 @@ export class BlockCodec {
     throw new Error(`unknown or malformed block kind: ${kind}`)
   }
 }
+
+/** THE RECORDED LIFE OF A SESSION: the record's own spellings of a process's
+ * launch and death, folded once for every reader — power-on revival and the
+ * window's live line read this one predicate, so they can never disagree on
+ * who is alive. A launch is an `ok: true` result carrying `process` and
+ * `launch`; death is an `exit`, `lost` or `gone` event or terminal spelled in
+ * any result or process input, a notice consumed into a receipt included;
+ * names never reuse, so death needs no order. */
+export type SessionLedger = Readonly<{
+  launched: ReadonlyMap<string, Readonly<{ launch: Json; block: Block }>>
+  dead: ReadonlySet<string>
+  sequences: ReadonlyMap<string, number>
+}>
+
+export const sessionLedger = (blocks: readonly Block[]): SessionLedger => {
+  const launched = new Map<string, Readonly<{ launch: Json; block: Block }>>()
+  const dead = new Set<string>()
+  const sequences = new Map<string, number>()
+  for (const block of blocks) {
+    const result = block.body.kind === "result"
+    if (!result && !(block.body.kind === "input" && block.provenance === "process")) continue
+    for (const part of block.content) {
+      if (part.kind !== "json" || !CanonicalCodec.isRecord(part.value)) continue
+      const value = part.value
+      const process = value["process"]
+      if (typeof process !== "string") continue
+      if (result && value["ok"] === true && value["launch"] !== undefined) launched.set(process, { launch: value["launch"], block })
+      const spoken = value["event"] ?? value["terminal"]
+      if (spoken === "exit" || spoken === "lost" || spoken === "gone") dead.add(process)
+      const sequence = value["sequence"]
+      if (Number.isSafeInteger(sequence) && (sequence as number) >= 0) sequences.set(process, Math.max(sequences.get(process) ?? 0, (sequence as number) + 1))
+    }
+  }
+  return { launched, dead, sequences }
+}
+
+/** The sessions the ledger says are alive, in launch order. */
+export const liveSessions = (ledger: SessionLedger): readonly Readonly<{ process: string; launch: Json }>[] =>
+  [...ledger.launched].filter(([process]) => !ledger.dead.has(process)).map(([process, entry]) => ({ process, launch: entry.launch }))

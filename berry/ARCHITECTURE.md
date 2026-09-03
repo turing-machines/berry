@@ -21,7 +21,7 @@ record cannot derive, so every Model or World result the fold reads is
 appended before it is read, and nothing else is needed: equal `head` is
 equal computation state, and power-on revives the whole machine from `head`
 alone. The model holds two handles on this machine, appending a fact and
-asking the World, and never writes `head`; `store | load | set_base | call`
+asking the World, and never writes `head`; `store | load | call`
 is the fold's vocabulary of fact kinds, the tool table of `tag` is the
 World's open alphabet, and nothing stands below this formula but the
 transition relation it denotes.
@@ -236,9 +236,10 @@ later declaration d            -> head = tag = d, preserve base, frame = none
 ordinary input/output/result e -> preserve base/tag/frame, head = e
 frame entry f for call c        -> head = frame = f, preserve tag,
                                    base = select(c.base)
-successful set_base result r    -> head = r, base = project(r.target),
-                                   preserve tag/frame
 ```
+
+No instruction moves a register: base stands where the line or the frame set
+it, and the window is the compiler's fold over it.
 
 The frame entry is not a root of the whole DAG: it has the caller lineage and
 the call request among its dependencies. It is the entry vertex of the child
@@ -360,10 +361,17 @@ itself, while a result Block names its carried typed values recursively. Thus
 loading an instruction receipt reaches the value it returned without asking a
 model to peel transport envelopes. `load(x, offset)` deliberately reads the
 exact named Block's bounded representation instead. Its result is a typed
-continuation: the first carried Block is the source and the status names the
-next offset in characters together with the line span `{from, to, of}` the
-page covers, so a line coordinate copied from a preview or `grep -n` is
-caught at the first page instead of being read as content. Applying a later offset to that page receipt normalizes to the
+continuation: the first carried Block is the source and the status names
+`offset` — the 1-based line the page began at — with `lines`, `total` and
+`next`, the line the next page starts at. THE LINE COORDINATE: `load` takes
+the coordinate a preview, `grep -n` and every reader on the market speaks; a
+page holds whole lines up to `limit` within the machine window in characters
+and cuts inside a line only when that one line exceeds the window, and then
+`next` carries `column`, the character within the line the next page starts
+at, so every character stays reachable. The record's quote still slices in
+characters: `Quote.lineOf` and `Quote.indexOf` are the one bridge, so a page,
+a zipper cut and a folded stub name one place for one character.
+Applying a later offset to that page receipt normalizes to the
 source, so a transport receipt cannot accidentally become the document being
 paged. `store` returns only root names and never
 implicitly reads arbitrary stored content; when a returned root is a Tree, its
@@ -418,10 +426,9 @@ lawful array-valued property has swallowed later sibling values, Processor
 derives every schema-valid redistribution into still-absent sibling properties.
 The exact array reading is tried first and therefore wins whenever its complete
 semantic checks succeed. Only after it fails may one derived candidate win the
-same checks. Thus a real vector, including numeric labels, remains a vector,
-while `from: [A, "0", "8000"]` can canonically become
-`from: A, offset: 0, limit: 8000` when `0` and `8000` are not visible address
-operands. Property names and target types come only from the published schema;
+same checks. Thus a real vector, including numeric labels, remains a vector, while a
+packed vector whose tail matches later sibling properties is unpacked into
+them. Property names and target types come only from the published schema;
 there is no recorded positional form or per-Tool repair signature.
 
 After normalization, every outside-tool Json parameter has one reference law
@@ -543,7 +550,10 @@ equal those of a live frame on the same caller line answers that frame's
 receipt again instead of forking a twin — a receipt is the launch, and a
 live model relaunched over its own standing receipts. A call's `steps`
 declares the child's own cycle wall, never above the caller's remaining
-budget; the child's window states `cycles k of N` beside its registers,
+budget; the child's window states `cycles k of N` beside its registers
+(THE LIVE LINE stands there too: the sessions the record says are alive, by
+name and command, derived by the one predicate power-on revival reads —
+`sessionLedger` — so the invisible state is stated where the registers are),
 derived from the record — the model outputs on the frame's line since its
 entry — so the wall is never enforced without its gauge, and at N the frame
 returns its terminal Block as any exhausted child does (a routine's "at
@@ -572,10 +582,10 @@ scheduler, or second instruction language.
 A ready obligation enters a closed routine only when it forms the complete
 dependency boundary already defined above. When settled history crowds the
 window, planning selects the ordinary graph-closed checkpoint and
-cut discipline; the checkpoint representation and `set_base` operation remain
+checkpoint discipline; the checkpoint representation remains
 defined once by the language and its compact teaching. A planning teaching
 may give a concrete instruction sequence and a task-shaped index convention;
-those are compositions of the four instructions, not alternative semantics for
+those are compositions of the three instructions, not alternative semantics for
 them. Neither choice creates planning state outside Memory.
 
 Verified work states convergence as an acceptance relation over one
@@ -639,8 +649,9 @@ The compiled window is a cache over the record, and CompactPolicy is its
 eviction: result pages older than the standing fold budget render as address
 stubs — a projection change, never a memory change — and `load` returns any
 folded page whole. Manual overlays lost to automatic paging (Atlas): the
-machine folds by threshold, the model never learns to trim itself; `set_base`
-remains the model's deliberate cut, not its bookkeeping. The model's own
+machine folds by threshold, the model never learns to trim itself; the model
+has no cut of its own — its checkpoint is a value it stores, never a register
+it moves. The model's own
 words and the world's words never fold, and the newest result stays whole.
 The same eviction governs pixels: a carried image is budgeted at its wire
 weight (base64 characters), newest backwards, under its own standing budget;
@@ -669,49 +680,50 @@ cannot change the ordered typed-parent vector used to authenticate a fork.
 Recovery enters through that same post-append decode, so there is one durable
 instruction reading even though pre-commit validation protected the write.
 
-The four language instructions are `load`, `store`, `set_base`, and
-`call`. Their definitions are immutable Processor data in `processor/compile.ts`.
+The three language instructions are `load`, `store`, and `call`. Their
+definitions are immutable Processor data in `processor/compile.ts`.
 
-- `load` accepts one visible address or an ordered non-empty address vector as
-  `from`. Resolution turns that vector into an ordered set: repeated aliases
-  of one Address collapse to their first position. Cardinality, not syntax,
-  then determines the operation: a scalar and any vector resolving to one
-  point are the same point. A bare point is canonically recorded
-  as a vector; a singleton vector with `path`, `to`, `offset`, or `limit` is recorded as a scalar.
-  Optional `path` is one non-empty vector of non-empty labels and requires
-  point cardinality. It selects the descendant obtained by the finite fold
-  `Tree.at(Memory, resolve(from), path)`. The visible root remains the admitted
-  capability and the selected descendant is a typed parent of the request;
-  immutable Tree edges make the selection deterministic on replay. `path`
-  never enters Resolver, never consults FileSystem, and is exclusive with
-  `to`. A `from` spelled as a workspace path under one visible binding is the
-  same selection: Resolver takes the longest visible binding as the root and
-  the remaining segments as labels, so the path every file tool teaches a
-  model to write resolves through the admitted capability and never through
-  the file system. Thus a Tree already admitted from an
-  external directory can be traversed without re-admitting each file, while a
-  mutable host path that no binding covers remains only an argument to the World `read` door.
-  `to` names the inclusive final Address of one forward primary-lineage
-  stretch and therefore requires point
-  cardinality. `offset` is the pointwise map that reads one bounded text slice
-  from every selected Block. A positive `limit` may reduce, but never enlarge,
-  that slice below the standing machine bound. The finite read window is also the compiler's
+- `load` reads one visible value named by `from`: a label, an address, a
+  register word (recorded as its concrete address), or a path under one
+  visible binding, `binding/label/label`. THE ONE OPERAND: Resolver takes the
+  longest visible binding as the root and the remaining segments as labels,
+  and the selection is the finite fold `Tree.at(Memory, resolve(root),
+  labels)`; the visible root remains the admitted capability, the selected
+  descendant is a typed parent of the request, immutable Tree edges make the
+  selection deterministic on replay, and the record keeps the path behind the
+  root's canonical address. The path never consults FileSystem. One value per
+  call — several reads are several calls in one bundle, the market's read
+  (`view {path}`, `resources/read {uri}`); a vector operand once swallowed
+  page numbers and needed a schema-recovery reader to unpack them, and a
+  separate `path` vector and a lineage stretch `to` stood unused in
+  seventy-four tapes. A selection object and a JSON string encoding such an
+  object are not alternate forms of `from`: they fail under the same
+  published schema and operand laws after its one normalization pass.
+  `offset` is the pointwise map that reads one bounded text slice
+  from the selected Block. A positive `limit` may reduce, but never enlarge,
+  that slice below the standing machine bound. `offset` is a 1-based line and
+  `limit` a number of lines, while the machine bound counts characters;
+  `column` continues inside the one line longer than the bound. The finite read window is also the compiler's
   per-Block zipper window, and a page is not zipped a second time. A slice
   carries its source first and then retains the Block's direct typed value
   edges as named capabilities without expanding their content; serializing an
   edge only into the slice text would turn an address into `address-like` prose
-  on the next cycle. `to` is exclusive with `offset` and `limit`. It is an Address,
-  never a count and never a request to follow arbitrary DAG edges. An empty
-  `to`, a selection object, and a JSON string encoding such an object are not
-  alternate forms: they fail under the same published schema and operand laws
-  after its one normalization pass
-- `store` appends one finite DAG of inert canonical content and returns its roots;
-  THE STORE RECEIPT STATES WHAT STOOD — memory is content-addressed, so a
-  draft that already stands appends nothing and says so, and a draft whose
-  words already stand in a visible block names that block, because the
-  standing address is the operand the copy was made for (six teachings once
-  repeated "never store a note before saying it"); a refusal would cage, the
-  receipt teaches
+  on the next cycle
+- `store` appends one inert data block and returns its address — THE FLAT
+  DRAFT: one block per call, spelled flat as `text` or `json` with `blocks`
+  the typed edges beside the words, `tree` a map of label to visible address,
+  `sequence` an ordered vector of visible addresses, or `blocks` alone. A DAG
+  is several calls, each naming the roots the earlier ones returned — the
+  form every content-addressed store takes (git mktree, IPFS dag put) and
+  the only structure a model spells reliably: one level, addresses it copies
+  (a literal of kind-tagged parts with local indices and a manifest
+  convention once needed sixty lines of schema and a dozen faults, and three
+  stores stood in seventy-four tapes). THE STORE RECEIPT STATES WHAT STOOD —
+  memory is content-addressed, so a block that already stands appends
+  nothing and says so, and words that already stand in a visible block name
+  that block, because the standing address is the operand the copy was made
+  for (six teachings once repeated "never store a note before saying it"); a
+  refusal would cage, the receipt teaches
 - THE DECORATED LABEL: a visible label under the local mark or a leading
   `./` names what the bare label names — `#research.md` is `research.md`
   once bound, and `#shared-terminal` in a tool argument is a reference to
@@ -719,54 +731,29 @@ The four language instructions are `load`, `store`, `set_base`, and
   reference" and a decoration is not another name; an occupied designation
   two values claim stays unresolved, a bare label in a tool argument stays a
   value, and an unbound marked word is a value, never a fault
-- `set_base(x)` moves the aperture to `pi_L(x)`; replay derives the same
-  effective address from the recorded target and prior head. Because `pi_L`
-  is idempotent, selecting the standing base succeeds as the same move rather
-  than introducing a special failure outside the graph algebra. It assigns no semantics
-  to completion words. Its result returns `x` as a typed block value, so the
-  operand that justified the cut remains explicit after the cut. State
+- THE CHECKPOINT: no instruction moves a register — the window is the
+  compiler's fold over `base`, which stands where the line or the frame set
+  it (a model's own cut, `set_base`, stood unused in seventy-four tapes, and
+  the market gives the model no such act: compaction is the harness's). State
   survives exactly when a retained typed
   edge reaches it; a checkpoint is an ordinary block whose closure contains
-  every value needed by the continuation. A cut is lawful exactly when future
+  every value needed by the continuation, stored as an index Tree and loaded
+  on the next turn; the continuation is lawful exactly when future
   transitions can be derived from that closure and future observations without
-  reading the discarded lineage prefix
-- `call` forks a closed child continuation
+  reading the folded prefix
+- `call` forks a closed child continuation; `base` defaults to `head`, the
+  closed window — the market's one call shape, `{prompt}` — and a caller
+  that wants its window seen spells `"base"`
 
-The `store` definition and accepted input are one generative grammar: `blocks`
-is a non-empty draft vector and every draft's `content` is one Part or a Part
-vector. Before the model output is committed, Processor lifts the scalar case
-to a singleton vector; Memory therefore has only the standing `Content = Part[]`
-spelling and no identity depends on which input cardinality the model chose.
-Processor does not restore flattened Parts or unwrap Tree manifests. The
-published `blocks` array schema lifts one scalar draft to a singleton vector,
-just as every array-typed parameter accepts the general scalar lift. The shared
-schema normalizer may convert a value only
-toward the type asserted at that exact grammar position; exact union members
-win before coercion. A block
-part contains either a visible address designation string or the integer
-position of an earlier draft. A numeric label is therefore a string and an
-earlier-draft position is therefore an integer; an integer that is not earlier
-is a fault even when its decimal digits resemble a visible address. External
-block operands then undergo the scalar value projection above. The
-backward-position rule is a topological order, so cycles have no notation and
-no local naming domain is introduced.
-The Processor resolves the finite graph, `BlockDraft` derives each `Parents`,
-and Memory derives each `Address`; the result carries only the graph roots as
-typed block parts in draft order, after identical drafts collapse to their one
-content address. The instruction accepts no envelope fields. A JSON object key
-named `tree` is the Tree discriminant and must occur in the first part:
-the model supplies labels and corresponding block parts in the same order,
-and Processor sorts those pairs by label before the output is committed.
-Order is representation, not model semantics. Processor then asks each
-arrangement's one grammar to validate every declaration in the finite literal
-before appending any draft. An empty or duplicate label, mismatched part, or
-invalid manifest is a `parse_failure`, never successful unrelated data; content without that
-discriminant remains ordinary inert data. A `sequence` key is the Sequence
-discriminant and likewise must occur first as exactly `{ sequence: true }`;
-every remaining part is an ordered typed block value and Processor performs no
-sorting because order is extensional. Thus the same operation writes ordinary
-data, a canonical Tree, a canonical Sequence, or any finite DAG without an
-arrangement-specific instruction.
+Memory has only the standing `Content = Part[]` spelling: Processor builds a
+draft's content from the flat arguments — the word part first, the edges
+after; a Tree's manifest `{ tree: [labels] }` in canonical label order with
+one block part per label; a Sequence's manifest `{ sequence: true }` first,
+then its ordered values — so no identity depends on how the model spelled
+the block. Address operands undergo the scalar value projection above: a
+singleton result receipt is followed to the value it carried, a plural one
+is refused. An empty or duplicate label, a malformed map or vector, is a
+`parse_failure` before any append, never successful unrelated data.
 A replay after a partial storage failure is idempotent; blocks not yet reached
 by a committed root are merely unreachable immutable values, not a partial
 transaction.
@@ -862,17 +849,20 @@ table or continuation authority.
 Removing that aperture cannot alter execution or the eventual join.
 
 A child return appends one result to the caller spine and carries the child
-head as a typed value edge. That head is a lawful address operand:
-`set_base(head)` projects to the caller result through which it entered the
-lineage. The move changes only the caller's aperture; it does not enter or
-resume the child. The child head is the returned value itself, so a routine
+head as a typed value edge. That head is a lawful address operand: named as
+a `call.base`, it projects to the caller result through which it entered the
+lineage without entering or resuming the child. The child head is the returned value itself, so a routine
 places its deliverable there rather than asking its caller to recover a second
 value named in prose. Processor does not synthesize a private terminal result
 inside the child: Loop appends exactly one return result, on the caller's line.
 Continuing unfinished child work requires another `call`. The model projection
 is the handle `frame F returned head H`: `H` is the one carried block edge and
-`F = FrameOf(H)`. It does not implicitly load or expand H; a caller that needs
-the body explicitly calls `load(H)`. The message's ordinary leading address
+`F = FrameOf(H)`. THE RETURN'S WORDS: the child's final words — the text of H
+when H is an output — follow the handle, bounded by the inline bound with the
+load that reads on, as every harness returns a sub-agent's report inline; the
+head's closure is never expanded (side branches once flooded the caller
+window), and a caller that needs more than the words calls `load(H)`. The
+message's ordinary leading address
 column remains the result envelope and is never presented as either role.
 
 The collapsed Glass projection keeps the child's whole stretch, including its
@@ -1048,10 +1038,18 @@ only the external port algebra, while `world/computer-tools.ts` contains Tool
 projections over `ComputerSessions`. The port module imports no Memory, graph,
 session, or Tool implementation.
 
-The bounded `run` and `bash` Tools and the persistent `spawn`, `stdin`,
+The bounded `bash` Tool and the persistent `spawn`, `stdin`,
 `stop`, and `processes` Tools are projections of that one session algebra.
-`bash` fixes the command language to Bash with `pipefail` and closes stdin; it
-owns no process, stream, timeout, workspace, or result mechanism of its own. A
+THE ONE SHELL: every launch is one line under Bash with `pipefail`, a bounded
+run and a persistent session alike; `bash` is the bounded form — stdin is its
+`input` written whole and then closed, absent it starts closed — and it owns
+no process, stream, timeout, workspace, or result mechanism of its own. THE
+WALL IS DATA: a foreground wall that stood stops the process and the receipt
+carries `outcome: "timeout"` beside the status the stop produced, everything
+the process said, and `ms`; the projection's words teach the background
+gesture. The market's one shell tool per harness (Claude Code, Codex, Gemini,
+OpenHands) and its wall-returns-output convention are the prior this meets; a
+second bounded tool once split one line over two dialects. A
 spawn does not publish output until its acknowledgement is committed. The caller may instead
 request an event class under a finite wall; the observed prefix through its
 first occurrence is consumed from the stream and carried by the spawn result,
@@ -1092,7 +1090,12 @@ output, bounded, and every selecting act on it — an awaited stdin, first of
 all the empty-text pull; the one answer owed after the machine's own
 write; the terminal — carries what stood as its prefix, adjacent frames of
 one stream coalesced, what the bound let fall counted on that receipt.
-Observed order is therefore record order.
+Observed order is therefore record order. THE FILTERED PULL: a `filter` on
+an awaited stdin — a regular expression over lines, Claude Code's answer to a
+chatty background task — keeps only the matching lines of the carried
+frames; an addressed frame keeps its typed edge beside them, so the record
+stays complete, and the receipt counts what the filter left out, never a
+silent absence.
 
 A live process may own one HTTP route, its endpoint bound early or late.
 The recorded launch's `route.url` declares a fixed loopback endpoint — the
@@ -1179,11 +1182,11 @@ only when manipulating independently existing host processes is itself the
 operator-authorized task.
 
 Each public Tool class owns exactly its own schema and argument validation.
-`RunTool` and `BashTool` are independent objects, not empty subclasses of a
+`BashTool` and `SpawnTool` are independent objects, not modes of one
 mode-switched Tool. They compose the same `LaunchProjection`,
 `OutputProjection`, and `ComputerSessions`; those internal projections own no
 process and expose no Tool definition. Thus shared mechanics have one owner
-without turning distinct language contracts into flags or inheritance.
+without turning distinct contracts into flags or inheritance.
 
 A process launch has one `command` field and its Tool determines the value
 domain. THE PROGRAM IN THE LINE: a launch is one shell line — the one form
@@ -1191,14 +1194,15 @@ every harness on the market converged on — and an immutable program stands
 in it by its visible label under the local mark or its written `#` address,
 `#shared-terminal --title x`; Processor resolves each such word, the record
 keeps the line with the canonical token and a typed edge to the bytes, and
-the Computer materializes the bytes at that word before `/bin/sh -lc` runs
-the line. `run` is that line with complete stdin and a declared output
-shape; `spawn` is that line as a persistent session. No argument vector
+the Computer materializes the bytes at that word before `/bin/bash -o
+pipefail -lc` runs the line. `bash` is that line run to termination, with
+complete stdin through `input` and an optionally declared output shape;
+`spawn` is that line as a persistent session. No argument vector
 rides beside the line: a string `command` beside an `args` array was two
 forms for one launch, a model named its script in both, and two readers
-guessed which copy it meant. `bash.command` is either
-complete Bash source or an explicit visible textual Block address; every
-literal is interpreted by `/bin/bash -o pipefail -lc`. A pipeline therefore
+guessed which copy it meant; and no second spelling of the line exists — a
+whole script stands in the line as a program, `bash #script`, never as an
+address in `command`'s place. A pipeline therefore
 retains the rightmost failing stage as its terminal status unless its Bash
 program explicitly handles that failure. Both return exit code and signal as
 result data, including nonzero status: a result's `ok` answers only whether
@@ -1303,12 +1307,20 @@ the deepest standing ancestor and what it holds, so a wrong spelling costs one
 call, not a guess and a `find`. `edit_file` applies a finite ordered set of exact
 replacements only after every match precondition holds, then admits the
 complete resulting file through `FileGraph`; the model supplies a delta while
-graph memory retains an immutable value. `read_directory` similarly admits one
+graph memory retains an immutable value. `read_file` pages by lines, the
+coordinate every reader on the market speaks: its receipt states `offset`,
+`lines`, `total` and `next`, and `read_file` with `offset: next` continues the
+file (an unchanged file lands on the same address, so a second read appends
+no value). `read_directory` similarly admits one
 complete directory as a nested Tree, and its receipt states the Tree's shape —
 every file as the relative path `load` reads under the binding, bounded with
-the full count — so an admitted Tree is never descended by a second read or an
+the full count and the total `bytes` the admission cost — so an admitted Tree
+is never descended by a second read or an
 `ls`. `write_file` and `write_directory` write
-one exact visible graph value back out. `write_file` alternatively takes
+one exact visible graph value back out; a `write_file` receipt states what
+stood at the path — `created`, or `replaced` with the size that stood — as a
+fact, where the market refuses to create over an existing path or gates the
+write on a prior read. `write_file` alternatively takes
 complete new text content directly; that complete Payload stands in Memory
 before the external write begins. Its `from` operand accepts a Payload or the
 byte face derived from an all-text data/output Block. A previous model answer

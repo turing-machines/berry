@@ -28,10 +28,9 @@ installer.
 2. Select exactly one skill directory and admit it with `read_directory`.
    That returned Tree is the package's exact portable value. Read its
    `SKILL.md` completely in the next completion with
-   `load {"from":"<returned Tree>","path":["SKILL.md"]}`, then read every
-   relative resource it says is required with the same rooted immutable-Tree
-   selector. Each `path` item is one exact Tree label; a `from` spelled as the
-   returned binding followed by slash-separated labels selects the same
+   `load {"from":"<returned Tree>/SKILL.md"}`, then read every
+   relative resource it says is required the same way: the returned
+   binding followed by slash-separated labels selects that
    descendant. Never call `read_directory` again merely to descend
    the Tree already admitted. Use that selected source directory where it already stands: a
    second copy under a conventional workspace path changes neither its Tree nor
@@ -59,7 +58,7 @@ installer.
    installed, the binding the operator's act — so return the prepared Tree
    for that boundary, propose its label, and report the standing the receipt
    states; once the binding stands, the window's `namespace` shows the label
-   and `load {"from":"<label>","path":["SKILL.md"]}` reads its guidance.
+   and `load {"from":"<label>/SKILL.md"}` reads its guidance.
    Do not offer to perform that binding later through the model door; name
    it as the operator's act.
 5. Do only the requested work. If the operator supplied a task as well as the

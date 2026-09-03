@@ -72,9 +72,7 @@ export type SessionProgram = Readonly<{ address: Address; bytes: Uint8Array }>
 export const programToken = (address: Address): string => `#${address.digest}`
 const PROGRAM_TOKEN = /#[0-9a-f]{64}(?![0-9a-f])/g
 
-export type SessionLaunch =
-  | Readonly<{ kind: "command"; command: string; programs?: readonly SessionProgram[]; cwd?: string; wake?: true; pane?: SessionPane; route?: SessionRoute }>
-  | Readonly<{ kind: "bash"; command: string; cwd?: string; wake?: true; pane?: SessionPane; route?: SessionRoute }>
+export type SessionLaunch = Readonly<{ kind: "command"; command: string; programs?: readonly SessionProgram[]; cwd?: string; wake?: true; pane?: SessionPane; route?: SessionRoute }>
 
 /** RFC 6901 is the standing selector for structured process output. Keeping
  * the spelling standard avoids inventing an application-specific readiness
@@ -100,7 +98,7 @@ export const describeLaunch = (launch: SessionLaunch): Json => {
  * own policy, plus the pane drive wire minted into the environment alone. */
 export const externalLaunch = (launch: SessionLaunch, wire?: string): ComputerLaunch => {
   const environment = wire === undefined ? {} : { environment: { BERRY_PANE_WIRE: wire } }
-  const programs = launch.kind === "command" && launch.programs !== undefined && launch.programs.length > 0
+  const programs = launch.programs !== undefined && launch.programs.length > 0
     ? { programs: launch.programs.map((program) => ({ token: programToken(program.address), bytes: program.bytes })) }
     : {}
   return { kind: launch.kind, command: launch.command, ...programs, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
@@ -142,9 +140,6 @@ export const restoreLaunch = (memory: Memory, value: Json | undefined, result: B
     const title = typeof routed["title"] === "string" && routed["title"] !== "" ? routed["title"].slice(0, 64) : undefined
     const raise = typeof routed["raise"] === "boolean" ? routed["raise"] : undefined
     route = { route: { ...binding, ...(title === undefined ? {} : { title }), ...(raise === undefined ? {} : { raise }) } }
-  }
-  if (value["kind"] === "bash" && typeof value["command"] === "string") {
-    return { kind: "bash", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }
   }
   if (value["kind"] !== "command" || typeof value["command"] !== "string") return undefined
   const command = value["command"]

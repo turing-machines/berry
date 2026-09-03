@@ -12,7 +12,7 @@ import type { StepResult } from "../processor/processor.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import { Address } from "../memory/address.ts"
 import type { Content, Output } from "../memory/block.ts"
-import { Block, BlockDraft, callsOf, valueContent } from "../memory/block.ts"
+import { Block, BlockDraft, callsOf } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import { Graph } from "../memory/graph.ts"
@@ -49,9 +49,8 @@ const recordedInstruction = (tool: string, args: Json, words = "working state"):
   status: "completed",
   items: [...text(words), { kind: "call", tool, args }],
 })
-const storeContent = (content: Json): Json => ({ blocks: [{ content }] })
-const storeText = (value: string): Json => storeContent([{ kind: "text", text: value }])
-const load = (...from: readonly string[]): Json => ({ from })
+const storeText = (value: string): Json => ({ text: value })
+const load = (from: string): Json => ({ from })
 const PROCESSOR_LIMITS = { contextWindow: 120_000, outputWindow: 120_000, zipper: 16_000 }
 const requestOf = (memory: Memory, block: Block | undefined): Block | undefined =>
   block?.body.kind === "result" && block.body.call !== undefined ? memory.get(block.body.call) : undefined
@@ -358,47 +357,6 @@ test("tool schemas are the SSOT for recursive argument type normalization", asyn
   assert.deepEqual(output?.body.kind === "output" ? callsOf(output.body.items)[0]?.args : undefined, waiting.requests?.[0]?.args)
 })
 
-test("schema recovery unpacks numeric page bounds only after the exact address-vector reading fails", async () => {
-  const { memory, input } = boot()
-  const word = `#${input.digest.slice(0, 12)}`
-  const model = new TableModel(() => instruction("load", { from: [word, "0", "8000"] }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
-    from: word,
-    offset: 0,
-    limit: 8000,
-  })
-  assert.deepEqual(result?.body.kind === "result" ? result.body.content[0] : undefined, {
-    kind: "json",
-    value: { ok: true, at: 0, offset: 0, limit: 8000, remaining: 0, line: { from: 1, to: 1, of: 1 } },
-  })
-})
-
-test("an exact address vector wins over every schema-derived packed candidate", async () => {
-  const memory = volatileMemory()
-  const namespace = NamespaceFixture.create(memory, "machine doctrine", { "0": text("numeric label"), "child.md": text("child doctrine") })
-  const genesis = namespace.tag()
-  const input = memory.append(BlockDraft.input(text("hello"), genesis))
-  const model = new TableModel(() => instruction("load", { from: ["child.md", "0"] }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.ok(CanonicalCodec.isRecord(args))
-  assert.ok(Array.isArray(args["from"]))
-  assert.equal((args["from"] as readonly Json[]).length, 2)
-  assert.equal(args["offset"], undefined)
-  assert.equal(args["limit"], undefined)
-})
-
 test("a scalar CALL is one external slot and its recorded argument keeps only the resolved address", async () => {
   const { memory, childSystem, input } = boot()
   const model = new TableModel(() => instruction("call", { system: "child.md", base: "head", argument: "work" }))
@@ -461,15 +419,12 @@ test("a zipped Block names its own lawful continuation operand", () => {
   const projected = message?.content.find((held) => held.type === "text")
 
   assert.ok(projected?.type === "text")
-  assert.match(projected.text, /full Block: load #[0-9a-f]{12,64} with offset 0/)
+  assert.match(projected.text, /full Block: load #[0-9a-f]{12,64} with offset 1/)
 })
 
-test("STORE writes canonical Content, resolves block labels, and can form a Tree", async () => {
+test("STORE writes one flat block: a tree map of label to visible address becomes a canonical Tree", async () => {
   const { memory, childSystem, input } = boot()
-  const model = new TableModel(() => instruction("store", storeContent([
-      { kind: "json", value: { tree: ["child"] } },
-      { kind: "block", block: "child.md" },
-  ])))
+  const model = new TableModel(() => instruction("store", { tree: { child: "child.md" } }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
@@ -484,37 +439,36 @@ test("STORE writes canonical Content, resolves block labels, and can form a Tree
   assert.deepEqual(tree.parents, [childSystem])
   const request = requestOf(memory, result)
   const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.match(JSON.stringify(args), /"block":"#[0-9a-f]{12,64}"/)
+  assert.match(JSON.stringify(args), /"child":"#[0-9a-f]{12,64}"/)
 })
 
-test("STORE evaluates one ordered finite DAG and returns only its roots", async () => {
+test("STORE builds a DAG across calls: each call names the addresses the earlier ones returned, and the receipt names one root", async () => {
   const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: "first" }] },
-      { content: [{ kind: "text", text: "second" }] },
-      { content: [
-        { kind: "json", value: { tree: ["item-01", "item-02"] } },
-        { kind: "block", block: 0 },
-        { kind: "block", block: 1 },
-      ] },
-    ],
-  }))
+  const words: string[] = []
+  const model = new TableModel((_context, at) => {
+    if (at === 0) return instruction("store", { text: "first" })
+    if (at === 1) return instruction("store", { text: "second" })
+    return instruction("store", { tree: { "item-01": words[0] as string, "item-02": words[1] as string } })
+  })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
+  await processor.step()
+  words.push(`#${processor.snapshot().digest.slice(0, 12)}`)
+  await processor.step()
+  words.push(`#${processor.snapshot().digest.slice(0, 12)}`)
   await processor.step()
 
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
-  const status = result?.body.kind === "result" ? result.body.content[0] : undefined
-  assert.deepEqual(status, { kind: "json", value: { ok: true } })
+  assert.deepEqual(result?.body.kind === "result" ? result.body.content[0] : undefined, { kind: "json", value: { ok: true } })
   const roots = result?.body.kind === "result" ? result.body.content.filter((part) => part.kind === "block") : []
   assert.equal(roots.length, 1)
   const queue = roots[0]?.kind === "block" ? memory.get(roots[0].block) : undefined
   assert.ok(queue)
   const tree = Tree.from(queue)
-  assert.equal(memory.get(tree.get("item-01") as NonNullable<ReturnType<typeof tree.get>>)?.content[0]?.kind, "text")
-  assert.equal(memory.get(tree.get("item-02") as NonNullable<ReturnType<typeof tree.get>>)?.content[0]?.kind, "text")
+  // a receipt word names the value it carried, never the receipt
+  assert.deepEqual(memory.get(tree.get("item-01") as Address)?.content, text("first"))
+  assert.deepEqual(memory.get(tree.get("item-02") as Address)?.content, text("second"))
   const shown = processor.context().messages.findLast((message) => message.role === "tool")?.content.find((block) => block.type === "tool_result")
   assert.ok(shown?.type === "tool_result")
   assert.match(shown.content, /stored #[0-9a-f]{12,64}/)
@@ -523,33 +477,30 @@ test("STORE evaluates one ordered finite DAG and returns only its roots", async 
   assert.doesNotMatch(shown.content, /\bfirst\b|\bsecond\b/)
   const request = requestOf(memory, result)
   const call = request?.body.kind === "output" ? callsOf(request.body.items)[0] : undefined
-  assert.match(JSON.stringify(call?.args), /"block":0,"kind":"block"/)
-  assert.doesNotMatch(JSON.stringify(call?.args), /"block":"[01]"/)
-  assert.equal(request?.parents.some((parent) => roots[0]?.kind === "block" && parent.equals(roots[0].block)), false)
+  assert.match(JSON.stringify(call?.args), /"item-01":"#[0-9a-f]{12,64}"/)
 })
 
-test("STORE canonicalizes unordered Tree pairs without asking the model to sort representation", async () => {
+test("STORE canonicalizes a tree map's label order without asking the model to sort representation", async () => {
   const { memory, input } = boot()
-  const briefs = ["market-state", "key-players", "use-cases", "trends", "forecast"]
   const labels = ["market-state", "key-players", "use-cases", "trends", "forecast"]
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      ...briefs.map((brief) => ({ content: [{ kind: "text", text: brief }] })),
-      { content: [
-        { kind: "json", value: { tree: labels } },
-        ...labels.map((_label, block) => ({ kind: "block", block })),
-      ] },
-    ],
-  }))
+  const words = new Map<string, string>()
+  const model = new TableModel((_context, at) => {
+    if (at < labels.length) return instruction("store", { text: labels[at] as string })
+    return instruction("store", { tree: Object.fromEntries(labels.map((label) => [label, words.get(label) as string])) })
+  })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
+  for (const label of labels) {
+    await processor.step()
+    words.set(label, `#${processor.snapshot().digest.slice(0, 12)}`)
+  }
   await processor.step()
 
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
   const root = result.body.content.find((part) => part.kind === "block")
   assert.ok(root?.kind === "block")
-  const tree = Tree.from(memory.get(root.block) as NonNullable<ReturnType<typeof memory.get>>)
+  const tree = Tree.from(memory.get(root.block) as Block)
   assert.deepEqual(tree.entries.map((entry) => entry.label), ["forecast", "key-players", "market-state", "trends", "use-cases"])
   for (const label of labels) {
     const address = tree.get(label)
@@ -557,28 +508,17 @@ test("STORE canonicalizes unordered Tree pairs without asking the model to sort 
     assert.deepEqual(memory.get(address)?.content, text(label))
   }
   const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args as Readonly<{ blocks?: readonly Json[] }> | undefined : undefined
-  assert.deepEqual(args?.blocks?.[5], {
-    content: [
-      { kind: "json", value: { tree: ["forecast", "key-players", "market-state", "trends", "use-cases"] } },
-      { kind: "block", block: 4 },
-      { kind: "block", block: 1 },
-      { kind: "block", block: 0 },
-      { kind: "block", block: 3 },
-      { kind: "block", block: 2 },
-    ],
-  })
+  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args as Readonly<{ tree: Record<string, string> }> | undefined : undefined
+  assert.deepEqual(Object.keys(args?.tree ?? {}), ["forecast", "key-players", "market-state", "trends", "use-cases"])
 })
 
-test("STORE treats a numeric string as an exact visible label, never as a local index", async () => {
+test("STORE treats a numeric string as an exact visible label, never as an index", async () => {
   const memory = volatileMemory()
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "0": text("visible zero") })
   const zero = namespace.entries["0"] as NonNullable<(typeof namespace.entries)[string]>
   const genesis = namespace.tag()
   const input = memory.append(BlockDraft.input(text("hello"), genesis))
-  const model = new TableModel(() => instruction("store", {
-    blocks: [{ content: [{ kind: "block", block: "0" }] }],
-  }))
+  const model = new TableModel(() => instruction("store", { blocks: ["0"] }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
@@ -589,19 +529,16 @@ test("STORE treats a numeric string as an exact visible label, never as a local 
   assert.deepEqual(memory.get(root.block)?.content, [{ kind: "block", block: zero }])
   const request = requestOf(memory, result)
   const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.match(JSON.stringify(args), /"block":"#[0-9a-f]{12,64}"/)
+  assert.match(JSON.stringify(args), /"blocks":\["#[0-9a-f]{12,64}"\]/)
 })
 
-test("STORE follows a singleton result receipt in a block value position", async () => {
+test("STORE follows a singleton result receipt in an edge position", async () => {
   const { memory, input } = boot()
   let receipt: string | undefined
   const model = new TableModel((_context, at) => {
-    if (at === 0) return instruction("store", storeText("the queue"))
+    if (at === 0) return instruction("store", { text: "the queue" })
     assert.ok(receipt)
-    return instruction("store", storeContent([
-      { kind: "json", value: { tree: ["queue"] } },
-      { kind: "block", block: receipt },
-    ]))
+    return instruction("store", { tree: { queue: receipt } })
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -622,215 +559,68 @@ test("STORE follows a singleton result receipt in a block value position", async
   assert.equal(Tree.from(checkpoint).get("queue")?.equals(first.address), false)
 })
 
-test("STORE refuses a plural result receipt in one block value position", async () => {
-  const { memory, input } = boot()
-  let receipt: string | undefined
-  const model = new TableModel((_context, at) => {
-    if (at === 0) return instruction("store", {
-      blocks: [
-        { content: [{ kind: "text", text: "left" }] },
-        { content: [{ kind: "text", text: "right" }] },
-      ],
-    })
-    assert.ok(receipt)
-    return instruction("store", storeContent([{ kind: "block", block: receipt }]))
-  })
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-  const first = memory.get(processor.snapshot())
-  assert.equal(first?.body.kind, "result")
-  receipt = `#${first.address.digest.slice(0, 12)}`
-
-  await processor.step()
-  const second = memory.get(processor.snapshot())
-  const status = second?.body.kind === "result" ? second.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(status), /names 2 values; one block part requires exactly one/)
-})
-
-test("STORE follows singleton shells before refusing their plural fixed point", async () => {
-  const { memory, input } = boot()
-  let plural: string | undefined
-  let wrapper: string | undefined
-  const model = new TableModel((_context, at) => {
-    if (at === 0) return instruction("store", { blocks: [{ content: [{ kind: "text", text: "left" }] }, { content: [{ kind: "text", text: "right" }] }] })
-    if (at === 1) {
-      assert.ok(plural)
-      return instruction("set_base", { address: plural })
-    }
-    assert.ok(wrapper)
-    return instruction("store", storeContent([{ kind: "block", block: wrapper }]))
-  })
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-  plural = `#${processor.snapshot().digest.slice(0, 12)}`
-  await processor.step()
-  wrapper = `#${processor.snapshot().digest.slice(0, 12)}`
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  assert.match(JSON.stringify(result?.content), /names 2 values; one block part requires exactly one/)
-})
-
-test("STORE never reinterprets a local integer as a collapsed address", async () => {
-  const { memory, input } = boot()
-  let value: ReturnType<typeof memory.append> | undefined
-  for (let at = 0; at < 10_000; at += 1) {
-    const candidate = memory.append(BlockDraft.data(text(`numeric short ${at}`)))
-    if (/^[1-9][0-9]{11}$/.test(candidate.digest.slice(0, 12))) {
-      value = candidate
-      break
-    }
+test("STORE refuses a plural result receipt in one edge position", async () => {
+  const definition = { name: "pair", description: "answers two values", parameters: { type: "object" } }
+  const { memory, input } = boot([definition])
+  const left = memory.append(BlockDraft.data(text("left")))
+  const right = memory.append(BlockDraft.data(text("right")))
+  const tool: Tool = {
+    definition,
+    invoke: () => Promise.resolve([{ kind: "json", value: { ok: true } }, { kind: "block", block: left }, { kind: "block", block: right }]),
   }
-  assert.ok(value)
-  const visible = memory.append(BlockDraft.input([{ kind: "block", block: value }], input))
-  const collapsed = Number(value.digest.slice(0, 12))
-  const model = new TableModel(() => instruction("store", storeContent([{ kind: "block", block: collapsed }])))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /local to this call and must name an earlier draft/)
-  const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.match(JSON.stringify(args), new RegExp(`"block":${collapsed}`))
-})
-
-test("STORE validates the whole topological literal before appending any draft", async () => {
-  const { memory, input } = boot()
-  const orphan = volatileMemory().append(BlockDraft.data(text("must not stand")))
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "block", block: 1 }] },
-      { content: [{ kind: "text", text: "must not stand" }] },
-    ],
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /local to this call and must name an earlier draft/)
-  assert.equal(memory.contains(orphan), false)
-})
-
-test("STORE lifts a scalar draft by the published blocks array schema", async () => {
-  const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: { content: { kind: "text", text: "one" } },
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  assert.equal(result?.body.kind, "result")
-  const request = requestOf(memory, result)
-  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.deepEqual(args, { blocks: [{ content: [{ kind: "text", text: "one" }] }] })
-  const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(value?.kind === "block")
-  assert.deepEqual(memory.get(value.block)?.content, [{ kind: "text", text: "one" }])
-})
-
-test("STORE accepts scalar content and records the same canonical singleton Content vector", async () => {
-  const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [{ content: { kind: "text", text: "one" } }],
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  assert.equal(result?.body.kind, "result")
-  const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
-    blocks: [{ content: [{ kind: "text", text: "one" }] }],
+  const seen: Address[] = []
+  const model = new TableModel((context, at) => {
+    const last = context.messages.findLast((message) => message.role === "tool")?.address
+    if (at === 0) return instruction("pair", {})
+    assert.ok(last)
+    if (at === 1) return instruction("store", { blocks: [`#${last.digest.slice(0, 12)}`] })
+    seen.push(last)
+    return halt("done")
   })
-  const value = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(value?.kind === "block")
-  assert.deepEqual(memory.get(value.block)?.content, [{ kind: "text", text: "one" }])
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
+
+  const outcome = await processor.run({ maxSteps: 3 })
+  assert.equal(outcome.halted, true)
+  const refused = memory.get(seen[0] as Address)
+  const status = refused?.body.kind === "result" ? refused.body.content.find((part) => part.kind === "json") : undefined
+  assert.match(JSON.stringify(status), /names 2 values; one edge requires exactly one/)
 })
 
-test("STORE derives a one-property draft from anonymous content but refuses an undeclared item wrapper", async () => {
+test("STORE refuses a tree spelled as a vector instead of repairing it", async () => {
   const { memory, input } = boot()
-  const model = new TableModel((_context, at) => at === 0
-    ? instruction("store", { blocks: [[{ kind: "text", text: "old form" }]] })
-    : instruction("store", { blocks: [{ content: [{ kind: "text", text: "A" }, { item: { kind: "text", text: "B" } }] }] }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-  const oldResult = memory.get(processor.snapshot())
-  const oldRequest = requestOf(memory, oldResult)
-  assert.deepEqual(oldRequest?.body.kind === "output" ? callsOf(oldRequest.body.items)[0]?.args : undefined, {
-    blocks: [{ content: [{ kind: "text", text: "old form" }] }],
-  })
-  const oldValue = oldResult?.body.kind === "result" ? oldResult.body.content.find((part) => part.kind === "block") : undefined
-  assert.ok(oldValue?.kind === "block")
-  assert.deepEqual(memory.get(oldValue.block)?.content, [{ kind: "text", text: "old form" }])
-
-  await processor.step()
-  const itemResult = memory.get(processor.snapshot())
-  const itemFault = itemResult?.body.kind === "result" ? itemResult.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(itemFault), /content\/item wrappers are not parts/)
-})
-
-test("STORE refuses a wrapped Tree manifest instead of repairing it", async () => {
-  const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: "the one entry" }] },
-      { content: [
-        { kind: "json", value: { tree: { item: ["entry"] } } },
-        { kind: "block", block: 0 },
-      ] },
-    ],
-  }))
+  const model = new TableModel(() => instruction("store", { tree: ["entry"] }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const result = memory.get(processor.snapshot())
   const verdict = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(verdict), /tree manifest must contain one string array/)
+  assert.match(JSON.stringify(verdict), /store tree is a map of label to visible address/)
   const request = requestOf(memory, result)
   const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  const recorded = (args as { blocks?: readonly { content?: readonly Json[] }[] })?.blocks?.[1]?.content?.[0]
-  assert.deepEqual(recorded, { kind: "json", value: { tree: { item: ["entry"] } } })
+  assert.deepEqual(args, { tree: ["entry"] })
 })
 
-test("STORE teaches the malformed draft before the manifest's arity: a mangled trailing part names its own repair", async () => {
-  // the live class: an upstream serializer mangled the tree's block parts
-  // into {"$text":"0"} drafts — the arity fault on the manifest taught
-  // "trees are broken" while the real repair was the part's shape
+test("a tree with an empty label is refused before append", async () => {
   const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: "the note" }] },
-      { content: [{ kind: "json", value: { tree: ["note"] } }] },
-      { $text: "0" },
-    ],
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
+  const value = memory.append(BlockDraft.data(text("the one entry")))
+  const visible = memory.append(BlockDraft.input([{ kind: "block", block: value }], input))
+  const word = `#${value.digest.slice(0, 12)}`
+  const model = new TableModel(() => instruction("store", { tree: { "": word } }))
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
   await processor.step()
+
   const result = memory.get(processor.snapshot())
+  assert.equal(result?.body.kind, "result")
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /store blocks\[2\] must be exactly \{ content: Part \| Part\[\] \}/)
+  assert.match(JSON.stringify(fault), /parse_failure/)
+  assert.match(JSON.stringify(fault), /label/i)
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block"), false)
 })
 
-test("STORE refuses a Part flattened beside its owning draft", async () => {
+test("a sequence spelled as one word lifts to a one-value vector whose address must be visible", async () => {
   const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: "item" }] },
-      { kind: "block", block: "tag" },
-    ],
-  }))
+  const model = new TableModel(() => instruction("store", { sequence: "beta" }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
@@ -838,111 +628,24 @@ test("STORE refuses a Part flattened beside its owning draft", async () => {
   const result = memory.get(processor.snapshot())
   assert.equal(result?.body.kind, "result")
   const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /store blocks\[1\] must be exactly/)
+  assert.match(JSON.stringify(fault), /address_not_found/)
+  assert.match(JSON.stringify(fault), /designation beta is not visible/)
+  assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block"), false)
 })
-
-test("STORE identifies an ownerless leading Part before resolving its operand", async () => {
-  const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [{ kind: "block", block: "#aaaaaaaaaaaa" }],
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /blocks\[0\] is a content part without a preceding draft/)
-})
-
-test("STORE takes roots after content-addressed drafts collapse", async () => {
-  const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: "same" }] },
-      { content: [{ kind: "text", text: "same" }] },
-      { content: [{ kind: "block", block: 0 }] },
-    ],
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  const roots = result?.body.kind === "result" ? result.body.content.filter((part) => part.kind === "block") : []
-  assert.equal(roots.length, 1)
-  const root = roots[0]?.kind === "block" ? memory.get(roots[0].block) : undefined
-  assert.equal(root?.parents.length, 1)
-  assert.equal(root?.parents[0]?.equals(volatileMemory().append(BlockDraft.data(text("same")))), true)
-})
-
-test("a declared Tree is canonical or the whole STORE literal is refused before append", async () => {
-  const { memory, input } = boot()
-  const brief = "brief that must not become an unreachable partial write"
-  const briefAddress = volatileMemory().append(BlockDraft.data(text(brief)))
-  // the taught ARRAY wrapper resolves at recording (the residue witness
-  // above); a wrapper holding no string array stays non-canonical and
-  // the whole literal refuses atomically
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: brief }] },
-      { content: [
-        { kind: "json", value: { tree: { item: "queue-item-01" } } },
-        { kind: "block", block: 0 },
-      ] },
-    ],
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  assert.equal(result?.body.kind, "result")
-  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /tree manifest must contain one string array/)
-  assert.equal(memory.contains(briefAddress), false)
-})
-
-test("a declared Sequence is ordered or the whole STORE literal is refused before append", async () => {
-  const { memory, input } = boot()
-  const value = "value that must not become an unreachable partial write"
-  const valueAddress = volatileMemory().append(BlockDraft.data(text(value)))
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: value }] },
-      { content: [
-        { kind: "json", value: { sequence: false } },
-        { kind: "block", block: 0 },
-      ] },
-    ],
-  }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  assert.equal(result?.body.kind, "result")
-  const fault = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /sequence manifest must be exactly/)
-  assert.equal(memory.contains(valueAddress), false)
-})
-
 test("STORE preserves Sequence order and projects its derived positions", async () => {
   const { memory, input } = boot()
-  const model = new TableModel(() => instruction("store", {
-    blocks: [
-      { content: [{ kind: "text", text: "alpha" }] },
-      { content: [{ kind: "text", text: "beta" }] },
-      { content: [
-        { kind: "json", value: { sequence: true } },
-        { kind: "block", block: 1 },
-        { kind: "block", block: 0 },
-        { kind: "block", block: 1 },
-      ] },
-    ],
-  }))
+  const words: string[] = []
+  const model = new TableModel((_context, at) => {
+    if (at === 0) return instruction("store", { text: "alpha" })
+    if (at === 1) return instruction("store", { text: "beta" })
+    return instruction("store", { sequence: [words[1] as string, words[0] as string, words[1] as string] })
+  })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
+  await processor.step()
+  words.push(`#${processor.snapshot().digest.slice(0, 12)}`)
+  await processor.step()
+  words.push(`#${processor.snapshot().digest.slice(0, 12)}`)
   await processor.step()
 
   const result = memory.get(processor.snapshot())
@@ -957,7 +660,7 @@ test("STORE preserves Sequence order and projects its derived positions", async 
     { kind: "text", text: "beta" },
   ])
   const toolResult = processor.context().messages
-    .find((message) => message.role === "tool")?.content
+    .findLast((message) => message.role === "tool")?.content
     .find((block) => block.type === "tool_result")
   assert.equal(toolResult?.type, "tool_result")
   assert.match(toolResult?.type === "tool_result" ? toolResult.content : "", /stored #[0-9a-f]+\n0 #[0-9a-f]+\n1 #[0-9a-f]+\n2 #[0-9a-f]+/)
@@ -1033,30 +736,29 @@ test("lineage projection returns the first Block whose closure admits an address
   assert.equal(new Lineage(memory, graph, extended).project(item)?.equals(landing), true)
 })
 
-test("a graph-closed checkpoint restores its queue and artifact after a wordless cut", async () => {
+test("a stored index Tree admits its labels to the address table when loaded, and a nested index reaches its leaves", async () => {
   const memory = volatileMemory()
   const namespace = NamespaceFixture.create(memory, "machine doctrine", { "child.md": text("child doctrine") })
   const genesis = namespace.tag([], "model", text("research task"))
   let item: ReturnType<typeof memory.append> | undefined
   let queue: ReturnType<typeof memory.append> | undefined
   let artifact: ReturnType<typeof memory.append> | undefined
-  let checkpoint: ReturnType<typeof memory.append> | undefined
   const visibleWord = (context: Context, address: ReturnType<typeof memory.append>): string | undefined => (
     [...context.addresses].find(([, held]) => held.equals(address))?.[0]
   )
   const model = new TableModel((context, at) => {
-    if (at === 0) return instruction("store", storeText("item body"))
+    if (at === 0) return instruction("store", { text: "item body" })
     if (at === 1) {
       item = [...context.addresses.values()].find((address) => memory.get(address)?.content.some((part) => part.kind === "text" && part.text === "item body"))
       assert.ok(item)
       const itemWord = visibleWord(context, item)
       assert.ok(itemWord)
-      return instruction("store", storeContent([{ kind: "json", value: { tree: ["item-01"] } }, { kind: "block", block: itemWord }]))
+      return instruction("store", { tree: { "item-01": itemWord } })
     }
     if (at === 2) {
       queue = [...context.addresses.values()].find((address) => Tree.of(memory.get(address))?.get("item-01")?.equals(item as NonNullable<typeof item>) === true)
       assert.ok(queue)
-      return instruction("store", storeText("completed item"))
+      return instruction("store", { text: "completed item" })
     }
     if (at === 3) {
       assert.ok(queue)
@@ -1066,52 +768,33 @@ test("a graph-closed checkpoint restores its queue and artifact after a wordless
       const artifactWord = visibleWord(context, artifact)
       assert.ok(queueWord)
       assert.ok(artifactWord)
-      return instruction("store", storeContent([
-          { kind: "json", value: { tree: ["queue", "result.item-01"] } },
-          { kind: "block", block: queueWord },
-          { kind: "block", block: artifactWord },
-      ]))
+      return instruction("store", { tree: { queue: queueWord, "result.item-01": artifactWord } })
     }
     if (at === 4) {
-      checkpoint = [...context.addresses.values()].find((address) => Tree.of(memory.get(address))?.get("queue")?.equals(queue as NonNullable<typeof queue>) === true)
-      assert.ok(checkpoint)
-      const checkpointWord = visibleWord(context, checkpoint)
-      assert.ok(checkpointWord)
-      return instruction("set_base", { address: checkpointWord }, "")
-    }
-    if (at === 5) {
-      assert.match(context.system.text, /---\n\nargument #[0-9a-f]+\nresearch task/)
-      assert.doesNotMatch(JSON.stringify(context.messages), /research task/)
+      const checkpoint = [...context.addresses.values()].find((address) => Tree.of(memory.get(address))?.get("queue")?.equals(queue as NonNullable<typeof queue>) === true)
       assert.ok(checkpoint)
       const checkpointWord = visibleWord(context, checkpoint)
       assert.ok(checkpointWord)
       return instruction("load", load(checkpointWord))
     }
-    if (at === 6) {
+    if (at === 5) {
       assert.ok(queue)
       assert.ok(artifact)
-      assert.equal([...context.addresses.values()].some((address) => address.equals(queue as NonNullable<typeof queue>)), true)
-      assert.equal([...context.addresses.values()].some((address) => address.equals(artifact as NonNullable<typeof artifact>)), true)
       assert.equal(context.addresses.get("queue")?.equals(queue), true)
       assert.equal(context.addresses.get("result.item-01")?.equals(artifact), true)
       return instruction("load", load("queue"))
     }
     assert.ok(item)
-    assert.equal([...context.addresses.values()].some((address) => address.equals(item as NonNullable<typeof item>)), true)
     assert.equal(context.addresses.get("item-01")?.equals(item), true)
     assert.match(JSON.stringify(context.messages), /item-01 #[0-9a-f]+/)
     return halt("done")
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: genesis })
 
-  const result = await processor.run({ maxSteps: 8 })
+  const result = await processor.run({ maxSteps: 7 })
 
   assert.equal(result.halted, true)
-  assert.equal(result.steps, 8)
-  assert.ok(checkpoint)
-  const projected = new Lineage(memory, new Graph(memory), result.head).project(checkpoint)
-  assert.ok(projected)
-  assert.equal(processor.registers.base.equals(projected), true)
+  assert.equal(result.steps, 7)
 })
 
 test("CALL projects a visible value onto the caller lineage and restores the same frame", async () => {
@@ -1176,100 +859,12 @@ test("restore preserves base and frame through child input, and output exposes t
   assert.equal(childClosure.some((entry) => entry instanceof Block && entry.body.kind === "result" && entry.body.call?.equals(frame) === true), false)
 })
 
-test("SET_BASE is restored from its result Block without hidden state", async () => {
-  const { memory, input } = boot()
-  const second = memory.append(BlockDraft.input(text("second"), input))
-  const model = new TableModel((context) => {
-    const address = [...context.addresses].find(([, held]) => held.equals(input))?.[0]
-    assert.ok(address)
-    return instruction("set_base", { address }, "")
-  })
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: second })
-
-  await processor.step()
-  assert.equal(processor.registers.base.equals(input), true)
-  const result = memory.get(processor.snapshot())
-  const request = requestOf(memory, result)
-  assert.equal(request?.parents.some((parent) => parent.equals(input)), true)
-  assert.deepEqual(result?.body.kind === "result" ? result.body.content : undefined, [
-    { kind: "json", value: { ok: true } },
-    { kind: "block", block: input },
-  ])
-  assert.equal(result?.parents.some((parent) => parent.equals(input)), true)
-  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: processor.snapshot() })
-  assert.equal(restored.registers.base.equals(input), true)
-  assert.equal(restored.registers.head.equals(processor.registers.head), true)
-})
-
-test("a late tool result advances only head and cannot restore an older base snapshot", () => {
-  const { memory, genesis, input } = boot()
-  const request = memory.append(BlockDraft.output(recordedInstruction("probe", {}), input, "model"))
-  const word = memory.append(BlockDraft.input(text("while probe runs"), request))
-  const move = memory.append(BlockDraft.output(recordedInstruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), word, "model", [input]))
-  const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
-  const late = memory.append(BlockDraft.result(request, [{ kind: "json", value: { ok: true } }], { at: 0, lead: moved }))
-
-  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model: new TableModel(() => halt()), head: late })
-
-  assert.equal(restored.registers.head.equals(late), true)
-  assert.equal(restored.registers.base.equals(input), true)
-  assert.equal(restored.registers.tag.equals(genesis), true)
-})
-
-test("a child return merges into the caller's current registers instead of its launch snapshot", async () => {
-  const { memory, childSystem, genesis, input } = boot()
-  const model = new TableModel((context) => {
-    const system = [...context.addresses].find(([, address]) => address.equals(childSystem))?.[0]
-    assert.ok(system)
-    return instruction("call", { system, base: "head", argument: "child" })
-  })
-  const caller = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-  const started = await caller.step()
-  const request = started.requests?.[0]
-  assert.ok(request)
-  const frame = forkRequest(memory, request)
-  const receipt = memory.append(BlockDraft.result(request.output, valueContent(frame), { at: request.at, lead: request.output }))
-  const move = memory.append(BlockDraft.output(recordedInstruction("set_base", { address: `#${input.digest.slice(0, 12)}` }), receipt, "model", [input]))
-  const moved = memory.append(BlockDraft.result(move, valueContent(input), { at: 0, lead: move }))
-  const childHead = memory.append(BlockDraft.output(recordedHalt("child value"), frame))
-  const returned = memory.append(BlockDraft.result(undefined, [{ kind: "block", block: childHead }], { lead: moved }))
-  assert.deepEqual(memory.get(returned)?.parents, [moved, childHead])
-
-  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: returned })
-
-  assert.equal(restored.registers.head.equals(returned), true)
-  assert.equal(restored.registers.base.equals(input), true)
-  assert.equal(restored.registers.tag.equals(genesis), true)
-  assert.equal(restored.registers.frame, undefined)
-})
-
-test("SET_BASE is idempotent at the standing base", async () => {
-  const { memory, genesis, input } = boot()
-  const model = new TableModel((context) => {
-    const address = [...context.addresses].find(([, held]) => held.equals(genesis))?.[0]
-    assert.ok(address)
-    return instruction("set_base", { address }, "")
-  })
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  assert.equal(processor.registers.base.equals(genesis), true)
-  const result = memory.get(processor.snapshot())
-  assert.deepEqual(result?.body.kind === "result" ? result.body.content : undefined, [
-    { kind: "json", value: { ok: true } },
-    { kind: "block", block: genesis },
-  ])
-  const restored = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: processor.snapshot() })
-  assert.equal(restored.registers.base.equals(genesis), true)
-})
-
-test("STORE keeps address-shaped text inert and refuses an unknown typed block", async () => {
+test("STORE keeps address-shaped text inert and refuses an unknown typed edge", async () => {
   const { memory, input } = boot()
   const model = new TableModel((_context, at) => {
-    if (at === 0) return instruction("store", storeText("durable note"))
-    if (at === 1) return instruction("store", storeText("guessed #aaaaaaaaaaaa"))
-    if (at === 2) return instruction("store", storeContent([{ kind: "block", block: "#aaaaaaaaaaaa" }]))
+    if (at === 0) return instruction("store", { text: "durable note" })
+    if (at === 1) return instruction("store", { text: "guessed #aaaaaaaaaaaa" })
+    if (at === 2) return instruction("store", { blocks: ["#aaaaaaaaaaaa"] })
     return halt()
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
@@ -1309,13 +904,13 @@ test("LOAD reads every block admitted to the finite address table", async () => 
   const request = requestOf(memory, result)
   assert.equal(request?.parents.some((parent) => parent.equals(childSystem)), true)
   const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.deepEqual(args, { from: [`#${childSystem.digest.slice(0, 12)}`] })
+  assert.deepEqual(args, { from: `#${childSystem.digest.slice(0, 12)}` })
   assert.match(JSON.stringify(processor.context().messages), /child doctrine/)
 })
 
 test("LOAD samples a register designation and records only its concrete address", async () => {
   const { memory, input } = boot()
-  const model = new TableModel(() => instruction("load", { from: ["head"] }))
+  const model = new TableModel(() => instruction("load", { from: "head" }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
@@ -1325,36 +920,9 @@ test("LOAD samples a register designation and records only its concrete address"
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "block" && part.block.equals(input)), true)
   const request = requestOf(memory, result)
   const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.deepEqual(args, { from: [`#${input.digest.slice(0, 12)}`] })
+  assert.deepEqual(args, { from: `#${input.digest.slice(0, 12)}` })
   assert.equal(request?.parents[0]?.equals(input), true)
   assert.doesNotMatch(JSON.stringify(args), /head/)
-})
-
-test("LOAD reads an ordered vector in one result", async () => {
-  const { memory, genesis } = boot()
-  const first = memory.append(BlockDraft.data(text("first")))
-  const second = memory.append(BlockDraft.data(text("second")))
-  const input = memory.append(BlockDraft.input([{ kind: "block", block: first }, { kind: "block", block: second }], genesis))
-  const model = new TableModel((context) => {
-    const word = (address: typeof first): string => {
-      const found = [...context.addresses].find(([, held]) => held.equals(address))?.[0]
-      assert.ok(found)
-      return found
-    }
-    return instruction("load", load(word(first), word(second)))
-  })
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  assert.equal(result?.body.kind, "result")
-  assert.deepEqual(result?.body.kind === "result" ? result.body.content : undefined, [
-    { kind: "json", value: { ok: true, at: 0 } },
-    { kind: "block", block: first },
-    { kind: "json", value: { ok: true, at: 1 } },
-    { kind: "block", block: second },
-  ])
 })
 
 test("LOAD reads a workspace path under a visible binding as that Tree folded by the remaining labels", async () => {
@@ -1380,9 +948,9 @@ test("LOAD reads a workspace path under a visible binding as that Tree folded by
     return at === 0
       ? instruction("admit", {})
       : at === 1
-        ? instruction("load", { from: ["superpowers-src/skills/brainstorming/scripts/start-server.sh"] })
+        ? instruction("load", { from: "superpowers-src/skills/brainstorming/scripts/start-server.sh" })
         : at === 2
-          ? instruction("load", { from: ["superpowers-src/skills/nowhere/SKILL.md"] })
+          ? instruction("load", { from: "superpowers-src/skills/nowhere/SKILL.md" })
           : halt("done")
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
@@ -1391,7 +959,7 @@ test("LOAD reads a workspace path under a visible binding as that Tree folded by
   assert.equal(outcome.halted, true)
   const [read, refused] = seen.map((address) => memory.get(address))
   assert.deepEqual(read?.body.kind === "result" ? read.body.content : undefined, [
-    { kind: "json", value: { ok: true, at: 0 } },
+    { kind: "json", value: { ok: true } },
     { kind: "block", block: leaf },
   ])
   const fault = refused?.body.kind === "result" ? refused.body.content.find((part) => part.kind === "json") : undefined
@@ -1407,7 +975,7 @@ test("LOAD derives one immutable Tree descendant without widening Resolver", asy
   const model = new TableModel((context) => {
     const from = [...context.addresses].find(([, address]) => address.equals(root))?.[0]
     assert.ok(from)
-    return instruction("load", { from, path: ["skills", "#abcdefabcdef"] })
+    return instruction("load", { from: `${from}/skills/#abcdefabcdef` })
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -1415,13 +983,13 @@ test("LOAD derives one immutable Tree descendant without widening Resolver", asy
 
   const result = memory.get(processor.snapshot())
   assert.deepEqual(result?.body.kind === "result" ? result.body.content : undefined, [
-    { kind: "json", value: { ok: true, at: 0 } },
+    { kind: "json", value: { ok: true } },
     { kind: "block", block: leaf },
   ])
   const request = requestOf(memory, result)
+  // the path is recorded behind the binding's canonical address
   assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
-    from: `#${root.digest.slice(0, 12)}`,
-    path: ["skills", "#abcdefabcdef"],
+    from: `#${root.digest.slice(0, 12)}/skills/#abcdefabcdef`,
   })
   assert.equal(request?.parents.some((parent) => parent.equals(root)), true)
   assert.equal(request?.parents.some((parent) => parent.equals(leaf)), true)
@@ -1438,7 +1006,7 @@ test("LOAD reads the window's own payload stub back: prose around one visible ad
   const model = new TableModel((_context, at) => at === 0
     ? instruction("load", { from: `payload ${word}`, limit: 80 })
     : at === 1
-      ? instruction("load", { from: [`${word} (text/plain, 15 bytes; body unread)`] })
+      ? instruction("load", { from: `${word} (text/plain, 15 bytes; body unread)` })
       : instruction("load", { from: `${word} and #${"0".repeat(12)}`, limit: 80 }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
@@ -1477,7 +1045,7 @@ test("LOAD reads a value as text by its bytes, not its label, and refuses a page
   await processor.step()
   let result = memory.get(processor.snapshot())
   const page = result?.body.kind === "result" ? result.body.content : []
-  assert.deepEqual(page[0], { kind: "json", value: { ok: true, at: 0, offset: 0, limit: 80, remaining: 0, line: { from: 1, to: 2, of: 2 } } })
+  assert.deepEqual(page[0], { kind: "json", value: { ok: true, offset: 1, limit: 80, lines: 2, total: 2 } })
   assert.deepEqual(page[1], { kind: "quote", block: script, offset: 0, end: 35 })
 
   await processor.step()
@@ -1488,9 +1056,9 @@ test("LOAD reads a value as text by its bytes, not its label, and refuses a page
   assert.doesNotMatch(String(message), /requires a text payload/)
 })
 
-test("LOAD path under a non-Tree names the value it hit and the mending act, and a missing label lists the Tree", async () => {
+test("LOAD's path under a non-Tree names the value it hit and the mending act, and a missing label lists the Tree", async () => {
   // Witness (live tape 2026-09-02): the model spelled the admitted skill's
-  // sibling file as `from` and SKILL.md as `path`, met "crosses a value that
+  // sibling file as the root and SKILL.md under it, met "crosses a value that
   // is not a Tree", and never read either file from the Tree again.
   const definition = { name: "admit", description: "admits one directory as a bound Tree", parameters: { type: "object" } }
   const { memory, input } = boot([definition])
@@ -1514,16 +1082,14 @@ test("LOAD path under a non-Tree names the value it hit and the mending act, and
     return at === 0
       ? instruction("admit", {})
       : at === 1
-        ? instruction("load", { from: "superpowers/skills/brainstorming/visual-companion.md", path: ["SKILL.md"] })
+        ? instruction("load", { from: "superpowers/skills/brainstorming/visual-companion.md/SKILL.md" })
         : at === 2
-          ? instruction("load", { from: ["superpowers/skills/brainstorming/visual-companion.md/inner"] })
-          : at === 3
-            ? instruction("load", { from: "superpowers/skills/brainstorming", path: ["scripts/start-server.sh"] })
-            : halt("done")
+          ? instruction("load", { from: "superpowers/skills/brainstorming/nowhere.md" })
+          : halt("done")
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
 
-  const outcome = await processor.run({ maxSteps: 5 })
+  const outcome = await processor.run({ maxSteps: 4 })
   assert.equal(outcome.halted, true)
   const faults = seen.map((address) => {
     const block = memory.get(address)
@@ -1531,38 +1097,10 @@ test("LOAD path under a non-Tree names the value it hit and the mending act, and
     const value = part?.kind === "json" && CanonicalCodec.isRecord(part.value) && CanonicalCodec.isRecord(part.value["error"]) ? part.value["error"]["message"] : undefined
     return typeof value === "string" ? value : ""
   })
-  assert.match(faults[0] ?? "", /^load path \["SKILL.md"\] descends from \(superpowers\/skills\/brainstorming\/visual-companion.md\), which is a text\/markdown Payload of \d+ bytes, not a Tree/)
-  assert.match(faults[0] ?? "", /spell from as the Tree that holds "SKILL.md"/)
-  assert.match(faults[1] ?? "", /^load path \["inner"\] descends label "visual-companion.md", which is a text\/markdown Payload/)
-  assert.match(faults[2] ?? "", /does not stand in the selected Tree: from \(#[0-9a-f]{12}\) holds no label "scripts\/start-server.sh"; its labels are SKILL.md, visual-companion.md — a path item is one label/)
-})
-
-test("LOAD Tree selection refuses host-path sugar and ambiguous operations", async () => {
-  const { memory, genesis } = boot()
-  const leaf = memory.append(BlockDraft.data(text("nested doctrine")))
-  const root = new Tree([{ label: "SKILL.md", address: leaf }]).write(memory)
-  const other = new Tree([{ label: "other.md", address: leaf }]).write(memory)
-  const input = memory.append(BlockDraft.input([{ kind: "block", block: root }, { kind: "block", block: other }], genesis))
-  const word = `#${root.digest.slice(0, 12)}`
-  const otherWord = `#${other.digest.slice(0, 12)}`
-  const model = new TableModel((_context, at) => {
-    if (at === 0) return instruction("load", { from: word, path: "skills/SKILL.md" })
-    if (at === 1) return instruction("load", { from: word, path: ["SKILL.md"], to: word })
-    return instruction("load", { from: [word, otherWord], path: ["SKILL.md"] })
-  })
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-  let result = memory.get(processor.snapshot())
-  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /skills\/SKILL\.md.+does not stand/)
-
-  await processor.step()
-  result = memory.get(processor.snapshot())
-  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /load takes either path .* or to/)
-
-  await processor.step()
-  result = memory.get(processor.snapshot())
-  assert.match(JSON.stringify(result?.body.kind === "result" ? result.body.content : undefined), /load path requires point cardinality/)
+  // the record keeps the path behind the binding's own address, and the fault speaks the record
+  assert.match(faults[0] ?? "", /^load from "#[0-9a-f]{12}\/visual-companion\.md\/SKILL\.md" descends label "visual-companion\.md", which is a text\/markdown Payload of \d+ bytes, not a Tree/)
+  assert.match(faults[0] ?? "", /spell from as the Tree that holds "SKILL\.md" followed by \/SKILL\.md/)
+  assert.match(faults[1] ?? "", /does not stand: the binding of "#[0-9a-f]{12}\/nowhere\.md" holds no label "nowhere\.md"; its labels are SKILL\.md, visual-companion\.md/)
 })
 
 test("LOAD resolves a pair to its value through any depth of result shells", async () => {
@@ -1610,94 +1148,50 @@ test("LOAD refuses a URL operand by category, never by visibility", async () => 
   assert.doesNotMatch(JSON.stringify(fault), /is not visible/)
 })
 
-test("LOAD derives point semantics from cardinality and maps offset over vectors", async () => {
-  const { memory, genesis, input } = boot()
-  const word = (address: typeof genesis): string => `#${address.digest.slice(0, 12)}`
-  const model = new TableModel((_context, at) => {
-    if (at === 0) return instruction("load", { reads: [{ from: word(input) }] })
-    if (at === 1) return instruction("load", { from: [word(input)], to: word(input) })
-    if (at === 2) return instruction("load", { from: [word(input), word(input)], to: word(input) })
-    if (at === 3) return instruction("load", { from: [word(genesis), word(input)], offset: 0 })
-    return instruction("load", { from: word(genesis), to: word(input) })
-  })
+test("LOAD refuses an unpublished argument naming its exact arguments", async () => {
+  const { memory, input } = boot()
+  const word = `#${input.digest.slice(0, 12)}`
+  const model = new TableModel(() => instruction("load", { reads: [{ from: word }] }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
 
   await processor.step()
   const obsolete = memory.get(processor.snapshot())
   const obsoleteFault = obsolete?.body.kind === "result" ? obsolete.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(obsoleteFault), /load does not take .+reads.+ — its arguments are exactly from, path, to, offset, limit/)
-
-  await processor.step()
-  const singleton = memory.get(processor.snapshot())
-  assert.deepEqual(singleton?.body.kind === "result" ? singleton.body.content : undefined, [
-    { kind: "json", value: { ok: true, at: 0 } },
-    { kind: "block", block: input },
-  ])
-  const singletonRequest = requestOf(memory, singleton)
-  assert.deepEqual(singletonRequest?.body.kind === "output" ? callsOf(singletonRequest.body.items)[0]?.args : undefined, {
-    from: word(input),
-    to: word(input),
-  })
-
-  await processor.step()
-  const repeated = memory.get(processor.snapshot())
-  assert.deepEqual(repeated?.body.kind === "result" ? repeated.body.content : undefined, [
-    { kind: "json", value: { ok: true, at: 0 } },
-    { kind: "block", block: input },
-  ])
-  const repeatedRequest = requestOf(memory, repeated)
-  assert.deepEqual(repeatedRequest?.body.kind === "output" ? callsOf(repeatedRequest.body.items)[0]?.args : undefined, {
-    from: word(input),
-    to: word(input),
-  })
-
-  await processor.step()
-  const plural = memory.get(processor.snapshot())
-  assert.equal(plural?.body.kind, "result")
-  const pluralStatuses = plural?.body.kind === "result" ? plural.body.content.filter((part) => part.kind === "json") : []
-  assert.deepEqual(pluralStatuses, [
-    { kind: "json", value: { ok: true, at: 0, offset: 0, remaining: 0, line: { from: 1, to: 1, of: 1 } } },
-    { kind: "json", value: { ok: true, at: 1, offset: 0, remaining: 0, line: { from: 1, to: 1, of: 1 } } },
-  ])
-  const pluralRequest = requestOf(memory, plural)
-  assert.deepEqual(pluralRequest?.body.kind === "output" ? callsOf(pluralRequest.body.items)[0]?.args : undefined, {
-    from: [word(genesis), word(input)],
-    offset: 0,
-  })
-
-  await processor.step()
-  const range = memory.get(processor.snapshot())
-  assert.deepEqual(range?.body.kind === "result" ? range.body.content : undefined, [
-    { kind: "json", value: { ok: true, at: 0 } },
-    { kind: "block", block: genesis },
-    { kind: "block", block: input },
-  ])
-  const request = requestOf(memory, range)
-  const args = request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined
-  assert.deepEqual(args, { from: word(genesis), to: word(input) })
+  assert.match(JSON.stringify(obsoleteFault), /load does not take .+reads.+ — its arguments are exactly from, offset, limit, column/)
 })
 
-test("LOAD's page names the line span it covers and refuses an offset past the end with the length", async () => {
+test("THE LINE COORDINATE: LOAD's page starts at a 1-based line, holds whole lines up to limit, names the next line, and refuses a line past the end with the count", async () => {
   const { memory, input } = boot()
   const source = Payload.fromBytes(memory, new TextEncoder().encode("one\ntwo\nthree\n"), "text/plain", "world").descriptor
   const visible = memory.append(BlockDraft.input([{ kind: "block", block: source }], input))
   const word = `#${source.digest.slice(0, 12)}`
   const model = new TableModel((_context, at) => at === 0
-    ? instruction("load", { from: word, offset: 4, limit: 4 })
-    : instruction("load", { from: word, offset: 14 }))
+    ? instruction("load", { from: word, offset: 2, limit: 1 })
+    : at === 1
+      ? instruction("load", { from: word, offset: 4 })
+      : instruction("load", { from: word, offset: 0, limit: 2 }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
   await processor.step()
   const page = memory.get(processor.snapshot())
+  // the quote the record keeps still slices in characters: line 2 is "two\n"
   assert.deepEqual(page?.body.kind === "result" ? page.body.content.slice(0, 2) : undefined, [
-    { kind: "json", value: { ok: true, at: 0, offset: 4, limit: 4, remaining: 6, next: 8, line: { from: 2, to: 2, of: 3 } } },
+    { kind: "json", value: { ok: true, offset: 2, limit: 1, lines: 1, total: 3, next: { offset: 3 } } },
     { kind: "quote", block: source, offset: 4, end: 8 },
   ])
 
   await processor.step()
   const refused = memory.get(processor.snapshot())
   const fault = refused?.body.kind === "result" ? refused.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(fault), /load offset 14 is past the end: the text has 14 characters \(3 lines\)/)
+  assert.match(JSON.stringify(fault), /load offset 4 is past the end: the text has 3 lines \(14 characters\), so the last page starts at or below 3/)
+
+  // offset 0 is the beginning under either habit
+  await processor.step()
+  const first = memory.get(processor.snapshot())
+  assert.deepEqual(first?.body.kind === "result" ? first.body.content.slice(0, 2) : undefined, [
+    { kind: "json", value: { ok: true, offset: 1, limit: 2, lines: 2, total: 3, next: { offset: 3 } } },
+    { kind: "quote", block: source, offset: 0, end: 8 },
+  ])
 })
 
 test("LOAD refuses an encoded selection and accepts only the published top-level page form", async () => {
@@ -1707,8 +1201,8 @@ test("LOAD refuses an encoded selection and accepts only the published top-level
   const word = `#${source.digest.slice(0, 12)}`
   const encoded = JSON.stringify({ address: word, offset: 2, limit: 4 })
   const model = new TableModel((_context, at) => at === 0
-    ? instruction("load", { from: [encoded] })
-    : instruction("load", { from: word, offset: 6, limit: 3 }))
+    ? instruction("load", { from: encoded })
+    : instruction("load", { from: word, offset: 1, column: 6, limit: 1 }))
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
   await processor.step()
@@ -1718,14 +1212,14 @@ test("LOAD refuses an encoded selection and accepts only the published top-level
   assert.match(JSON.stringify(fault), /is not visible/)
   const refusedRequest = requestOf(memory, refused)
   assert.deepEqual(refusedRequest?.body.kind === "output" ? callsOf(refusedRequest.body.items)[0]?.args : undefined, {
-    from: [encoded],
+    from: encoded,
   })
 
   await processor.step()
   const canonical = memory.get(processor.snapshot())
   assert.deepEqual(canonical?.body.kind === "result" ? canonical.body.content.slice(0, 2) : undefined, [
-    { kind: "json", value: { ok: true, at: 0, offset: 6, limit: 3, remaining: 1, next: 9, line: { from: 1, to: 1, of: 1 } } },
-    { kind: "quote", block: source, offset: 6, end: 9 },
+    { kind: "json", value: { ok: true, offset: 1, column: 6, limit: 1, lines: 1, total: 1 } },
+    { kind: "quote", block: source, offset: 6, end: 10 },
   ])
 })
 
@@ -1767,7 +1261,8 @@ test("LOAD continues the source when the model applies next to a page receipt", 
     if (at === 0) return instruction("load", { from: `#${source.digest.slice(0, 12)}`, offset: 0 })
     const receipt = context.messages.findLast((message) => message.role === "tool")?.address
     assert.ok(receipt)
-    return instruction("load", { from: [`#${receipt.digest.slice(0, 12)}`], offset: 16_000 })
+    // the receipt's next is copied as written: the same line, at the column the window reached
+    return instruction("load", { from: `#${receipt.digest.slice(0, 12)}`, offset: 1, column: 16_000 })
   })
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: visible })
 
@@ -1778,29 +1273,14 @@ test("LOAD continues the source when the model applies next to a page receipt", 
   const request = requestOf(memory, result)
   assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, {
     from: `#${source.digest.slice(0, 12)}`,
-    offset: 16_000,
+    offset: 1,
+    column: 16_000,
   })
   assert.deepEqual(result?.body.kind === "result" ? result.body.content[0] : undefined, {
     kind: "json",
-    value: { ok: true, at: 0, offset: 16_000, remaining: 0, line: { from: 1, to: 1, of: 1 } },
+    value: { ok: true, offset: 1, column: 16_000, lines: 1, total: 1 },
   })
   assert.equal(result?.body.kind === "result" && result.body.content.some((part) => part.kind === "quote" && part.block.equals(source)), true)
-})
-
-test("LOAD refuses an empty optional selector instead of erasing it", async () => {
-  const { memory, input } = boot()
-  const word = `#${input.digest.slice(0, 12)}`
-  const model = new TableModel(() => instruction("load", { from: [word, word], to: "", offset: 0 }))
-  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input })
-
-  await processor.step()
-
-  const result = memory.get(processor.snapshot())
-  assert.equal(result?.body.kind, "result")
-  const status = result?.body.kind === "result" ? result.body.content.find((part) => part.kind === "json") : undefined
-  assert.match(JSON.stringify(status), /load takes either to .* or offset\/limit/)
-  const request = requestOf(memory, result)
-  assert.deepEqual(request?.body.kind === "output" ? callsOf(request.body.items)[0]?.args : undefined, { from: word, to: "", offset: 0 })
 })
 
 test("LOAD pages a textual payload instead of mistaking its descriptor for the body", async () => {
@@ -1816,9 +1296,10 @@ test("LOAD pages a textual payload instead of mistaking its descriptor for the b
   const result = processor.context().messages.findLast((message) => message.role === "tool")
   const block = result?.content.find((held) => held.type === "tool_result")
   assert.ok(block?.type === "tool_result")
-  assert.match(block.content, /"offset":0/)
-  assert.match(block.content, /"next":16000/)
-  assert.match(block.content, /"remaining":5000/)
+  assert.match(block.content, /"offset":1/)
+  // one line longer than the window: the cut is spelled as the column the next page starts at
+  assert.match(block.content, /"next":\{"column":16000,"offset":1\}/)
+  assert.match(block.content, /"total":1/)
   // the page renders as the quote of its source: the address opens the line, the text follows
   assert.match(block.content, /\n\[#[0-9a-f]{12}\] source source/)
 })
@@ -1896,7 +1377,7 @@ test("a quoted observation renders in place under its address, the record holds 
   const model = new TableModel((_context, at) => at === 0
     ? instruction("observe", {})
     : at === 1
-      ? instruction("load", { from: word, offset: 9, limit: 8 })
+      ? instruction("load", { from: word, offset: 2, limit: 1 })
       : halt())
   const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
 
@@ -1915,7 +1396,7 @@ test("a quoted observation renders in place under its address, the record holds 
   assert.equal(context.addresses.get(word)?.equals(observed), true)
   // the printed address was the next call's operand: the page is a quote of the same value
   const page = results.find((entry) => entry.body.kind === "result" && entry.body.content.some((part) => part.kind === "quote" && part.offset === 9))
-  assert.deepEqual(page?.body.kind === "result" ? page.body.content[1] : undefined, { kind: "quote", block: observed, offset: 9, end: 17 })
+  assert.deepEqual(page?.body.kind === "result" ? page.body.content[1] : undefined, { kind: "quote", block: observed, offset: 9, end: 18 })
 })
 
 test("the zipper cuts inside a quote and names the quoted source at the offset the window reached, never the owning result", async () => {
@@ -1935,11 +1416,11 @@ test("the zipper cuts inside a quote and names the quoted source at the offset t
   const rendered = processor.context().messages.findLast((message) => message.role === "tool")?.content.find((held) => held.type === "tool_result")
   assert.ok(rendered?.type === "tool_result")
   const word = `#${long.digest.slice(0, 12)}`
-  const cut = new RegExp(`^([^]{${zipper}}) …\\[\\+(\\d+) chars; load ${word} with offset (\\d+) to continue\\]$`).exec(rendered.content)
+  const cut = new RegExp(`^([^]{${zipper}}) …\\[\\+(\\d+) chars; load ${word} with offset 1 column (\\d+) to continue\\]$`).exec(rendered.content)
   assert.ok(cut !== null, rendered.content.slice(-120))
   const shown = cut[1] as string
   const quoteStart = shown.indexOf(`[${word}] `) + `[${word}] `.length
-  // the continuation offset is exactly the count of quoted characters the window showed
+  // the continuation column is exactly the count of quoted characters the window showed
   assert.equal(Number(cut[3]), shown.length - quoteStart)
   assert.equal(shown.slice(quoteStart), "0123456789".repeat(100).slice(0, shown.length - quoteStart))
   assert.equal(Number(cut[2]), 1_000 + quoteStart - zipper)

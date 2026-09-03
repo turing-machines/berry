@@ -63,8 +63,8 @@ These are queries over the standing graph. Never append `pending`, `running`,
    for every caller dependency. Its internal graph then returns as one value.
 7. When settled history crowds the window, use `compact.md` to make one
    graph-closed index reaching the objective, current derivation, accepted
-   results, unresolved conditions, and required evidence; then cut with
-   `set_base`. The checkpoint is an index, never workflow state.
+   results, unresolved conditions, and required evidence. The checkpoint is
+   an index the next turn loads, never workflow state.
 8. Finish in the first completion where `Complete` holds. Return the complete
    requested deliverable as the final words — in a closed call this final
    Block is the value delivered to the caller — never a plan, progress report,

@@ -93,7 +93,7 @@ its loopback URL to the operator, or start a second presentation server.
 5. A page crosses the existing file seam in one of two directions. Prefer
    `write_file {"path":"<name>.html","text":"<complete page>"}` when you
    author the complete page directly: it admits the bytes and writes the
-   workspace file in one gesture. If `bash`, `run`, `spawn`, or another outside
+   workspace file in one gesture. If `bash`, `spawn`, or another outside
    program already created or changed the page in the mutable workspace, call
    `read_file {"path":"<that exact path>"}` instead. `read_file` is
    workspace-to-Memory; `write_file` is Memory/new-text-to-workspace and never

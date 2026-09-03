@@ -20,10 +20,13 @@ import { Tools } from "../world/tool.ts"
 import { FileGraph, FileTools, mediaTypeOf } from "../world/files.ts"
 
 /** The receipt less its ready link: the link carries the value's digest, which these shapes do not pin. */
+/** A receipt less its presented name and its byte gauge — the fields a
+ * shape pin need not spell (`bytes` is asserted where a tree is admitted). */
 const withoutLink = (value: unknown): unknown => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return value
-  const { link, ...rest } = value as Record<string, unknown>
+  const { link, bytes, ...rest } = value as Record<string, unknown>
   void link
+  void bytes
   return rest
 }
 import { Resolver } from "../processor/resolver.ts"
@@ -315,6 +318,7 @@ test("write_file text writes the file and returns its graph value in one gesture
     path: "notes.md",
     mediaType: "text/markdown",
     size: 6,
+    created: true,
     bindings: ["notes.md"],
   })
   const value = written.find((part) => part.kind === "block")
@@ -327,6 +331,19 @@ test("write_file text writes the file and returns its graph value in one gesture
   )
   await assert.rejects(writeFile.invoke({ path: "x.md" }), /exactly one of text and from/)
   await assert.rejects(writeFile.invoke({ path: "x.md", text: "a", from: "value" }), /exactly one of text and from/)
+
+  // THE STANDING FILE: a second write states what it replaced, as a fact
+  const replaced = await writeFile.invoke({ path: "notes.md", text: "hello again\n" })
+  const again = replaced.find((part) => part.kind === "json")
+  assert.deepEqual(withoutLink(again?.kind === "json" ? again.value : undefined), {
+    ok: true,
+    path: "notes.md",
+    mediaType: "text/markdown",
+    size: 12,
+    replaced: { size: 6 },
+    bindings: ["notes.md"],
+  })
+  assert.equal(readFileSync(join(workspace, "notes.md"), "utf8"), "hello again\n")
 })
 
 test("write_file from takes a value by address: data and a previous output become files whole, a non-text value refuses with the road", async (t) => {
@@ -357,6 +374,7 @@ test("write_file from takes a value by address: data and a previous output becom
     path: "report.md",
     mediaType: "text/markdown",
     size: 27,
+    created: true,
     bindings: ["report.md"],
   })
   // the written value is the file's own: the receipt binds a Payload whose
@@ -553,7 +571,7 @@ test("THE INSTALLATION LAW is stated on a skill Tree's admission: admitted, not 
   assert.ok(readDirectory !== undefined)
   const skill = await readDirectory.invoke({ path: "pkg" })
   const spoken = skill.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
-  assert.match(spoken, /^\[admitted, not installed: this skill Tree stands in memory and its guidance reads with load \{"from":"pkg","path":\["SKILL.md"\]\}; a durable namespace binding is the operator's act — Install on this Tree in the glass, or POST \/install with a label and this Tree's address — and until namespace names that label, nothing is installed\]$/)
+  assert.match(spoken, /^\[admitted, not installed: this skill Tree stands in memory and its guidance reads with load \{"from":"pkg\/SKILL.md"\}; a durable namespace binding is the operator's act — Install on this Tree in the glass, or POST \/install with a label and this Tree's address — and until namespace names that label, nothing is installed\]$/)
   const site = await readDirectory.invoke({ path: "site" })
   assert.doesNotMatch(site.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""), /not installed/)
   rmSync(workspace, { recursive: true, force: true })

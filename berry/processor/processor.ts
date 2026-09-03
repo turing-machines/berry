@@ -23,7 +23,7 @@ import type { Instruction, Spelling } from "./instruction.ts"
 import { relocateOperand } from "./instruction.ts"
 import { loadInstruction } from "./load.ts"
 import { assertVisible, blockAt, lineageAt, operandOf, transportedValue } from "./record.ts"
-import { deriveRegisters, halted, priorRegisters, setBaseInstruction } from "./registers.ts"
+import { deriveRegisters, halted, priorRegisters } from "./registers.ts"
 import { storeInstruction } from "./store.ts"
 
 type Organ = Readonly<{ model: Model; compiler: ContextCompiler; outputWindow: number; resources: Resources }>
@@ -66,14 +66,17 @@ const callInstruction: Instruction = {
   validate: (args, addresses) => {
     assertVisible(addresses, args)
     operandOf(addresses, args["system"])
-    if (args["base"] !== "head" && args["base"] !== "base") operandOf(addresses, args["base"])
+    // base defaults to head — the closed window is the market's one call
+    // shape ({prompt}); a caller that wants its window seen spells "base"
+    if (args["base"] !== undefined && args["base"] !== "head" && args["base"] !== "base") operandOf(addresses, args["base"])
     const steps = args["steps"]
     if (steps !== undefined && (!Number.isSafeInteger(steps) || (steps as number) < 1)) throw new ProcessorFault("parse_failure", "call.steps must be a positive integer: the child's cycle budget")
   },
   relocate: (args, spelling) => {
     const relocated: Record<string, Json> = { ...args }
     relocateOperand(relocated, "system", spelling)
-    if (relocated["base"] !== "head" && relocated["base"] !== "base") relocateOperand(relocated, "base", spelling)
+    if (relocated["base"] === undefined) relocated["base"] = "head"
+    else if (relocated["base"] !== "head" && relocated["base"] !== "base") relocateOperand(relocated, "base", spelling)
     return relocated
   },
   references: (args, addresses) => addresses.references(args),
@@ -112,7 +115,6 @@ export class Processor {
     this.#instructions = {
       load: loadInstruction(this.#memory, this.#graph),
       store: storeInstruction(this.#memory, this.#graph),
-      set_base: setBaseInstruction,
       call: callInstruction,
     }
     this.#accounting = new Accounting(options.memory, this.#graph, (tool) => this.#builtin(tool))

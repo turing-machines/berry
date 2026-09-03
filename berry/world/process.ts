@@ -1,7 +1,7 @@
 import type { Address } from "../memory/address.ts"
+import { sessionLedger } from "../memory/block.ts"
 import type { Block, Content } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
-import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
 import type { LogPort } from "../processor/port.ts"
@@ -18,7 +18,11 @@ import { meterRepeats, ProcessSession, settledWithin, utf8Text } from "./session
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
 export type SessionObservation = Readonly<{ content: Content; selected: boolean; ended: boolean; outcome: "event" | "timeout" }>
-export type SessionResult = Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array }>
+/** A bounded run as observed: the terminal status, both streams, the wall
+ * time, and — when the foreground wall stood first — `outcome: "timeout"`
+ * beside the status the stop produced. The wall is data, never the refusal
+ * bit: the command ran and was observed (THE OK BIT). */
+export type SessionResult = Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array; ms: number; outcome?: "timeout" }>
 type LiveSession = Readonly<{ process: string; launch: Json }>
 export type PreparedStop = Readonly<{
   terminal: SessionTerminal | "gone"
@@ -199,7 +203,7 @@ export class ComputerSessions {
       process,
       kind: launch.kind,
       command: launch.command,
-      ...(launch.kind === "command" && launch.programs !== undefined && launch.programs.length > 0 ? { programs: launch.programs.map((program) => program.address.value) } : {}),
+      ...(launch.programs !== undefined && launch.programs.length > 0 ? { programs: launch.programs.map((program) => program.address.value) } : {}),
       wake: launch.wake === true,
       ...(launch.route === undefined ? {} : { route: "url" in launch.route ? "declared" : "selected" }),
       ...(launch.pane === undefined ? {} : { pane: true }),
@@ -488,29 +492,21 @@ export class ComputerSessions {
         await session.stop(this.#grace)
         this.#log?.warn("run_wall", { kind: launch.kind, command: launch.command, timeoutMs: timeout, verdict, stdout: stdout.reduce((n, c) => n + c.length, 0), stderr: stderr.reduce((n, c) => n + c.length, 0) })
         if (verdict === "aborted") throw new DOMException("computer request aborted", "AbortError")
-        // The fault teaches at the point of failure: the bound is on
-        // foreground WAITING, and the lawful gesture for a command that
-        // outlives it already exists — the background session. The captured
-        // tail is evidence the process was alive, so the caller reasons
-        // from its output instead of retrying the same bound larger.
-        const tail = (chunks: readonly Uint8Array[]): string => {
-          const text = new TextDecoder().decode(Buffer.concat(chunks))
-          return text.length > 400 ? `…${text.slice(-400)}` : text
-        }
-        const out = tail(stdout)
-        const err = tail(stderr)
-        throw new Error(
-          `computer run stopped at its ${timeout}ms foreground bound and the process was terminated. `
-          + `A command that outlives the bound belongs in the background: re-run it with background true (bash) or spawn — `
-          + `it then keeps running as a named process whose stream is held for your pull (stdin with empty text and waitFor) and whose end wakes you.`
-          + `${out === "" ? "" : `\nstdout tail: ${out}`}${err === "" ? "" : `\nstderr tail: ${err}`}`,
-        )
+        // THE WALL IS DATA: the bound is on foreground WAITING, and the
+        // command ran and was observed — its whole output and the status
+        // the stop produced are the receipt, beside `outcome: "timeout"`,
+        // so the caller reasons from what stood (a 400-char tail in a fault
+        // once threw the evidence away) and the projection teaches the
+        // lawful gesture for a command that outlives the wall.
+        await driven.catch(() => undefined)
+        this.#log?.trace("run_ended", { kind: launch.kind, command: launch.command, exitCode: exit?.code ?? null, signal: exit?.signal ?? null, stdout: size, ms: Date.now() - runStarted, outcome: "timeout" })
+        return { exitCode: exit?.code ?? null, signal: exit?.signal ?? null, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), ms: Date.now() - runStarted, outcome: "timeout" }
       }
       await driven
       if (failure !== undefined) throw failure
       if (exit === undefined) throw new Error("computer process ended without an exit event")
       this.#log?.trace("run_ended", { kind: launch.kind, command: launch.command, exitCode: exit.code, signal: exit.signal, stdout: size, ms: Date.now() - runStarted })
-      return { exitCode: exit.code, signal: exit.signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }
+      return { exitCode: exit.code, signal: exit.signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), ms: Date.now() - runStarted }
     } finally {
       lifetime.abort()
     }
@@ -524,37 +520,21 @@ export class ComputerSessions {
    * the event road or consumed into a spawn/stdin receipt, or a stop's
    * committed terminal. Names never reuse, so death needs no order. */
   restore(blocks: readonly Block[]): void {
+    // one predicate for who is alive — the window's live line reads the same
+    const ledger = sessionLedger(blocks)
     const launches = new Map<string, SessionLaunch>()
-    const dead = new Set<string>()
-    const sequences = new Map<string, number>()
-    for (const block of blocks) {
-      const result = block.body.kind === "result"
-      if (!result && !(block.body.kind === "input" && block.provenance === "process")) continue
-      for (const part of block.content) {
-        if (part.kind !== "json" || !CanonicalCodec.isRecord(part.value)) continue
-        const value = part.value
-        const process = value["process"]
-        if (typeof process !== "string") continue
-        if (result && value["ok"] === true) {
-          const launch = restoreLaunch(this.#memory, value["launch"], block)
-          if (launch !== undefined) {
-            launches.set(process, launch)
-            this.#known.add(process)
-          }
-        }
-        const spoken = value["event"] ?? value["terminal"]
-        if (spoken === "exit" || spoken === "lost" || spoken === "gone") dead.add(process)
-        if (Number.isSafeInteger(value["sequence"]) && (value["sequence"] as number) >= 0) {
-          sequences.set(process, Math.max(sequences.get(process) ?? 0, (value["sequence"] as number) + 1))
-        }
-      }
+    for (const [process, entry] of ledger.launched) {
+      const launch = restoreLaunch(this.#memory, entry.launch, entry.block)
+      if (launch === undefined) continue
+      launches.set(process, launch)
+      this.#known.add(process)
     }
-    const revived = [...launches.keys()].filter((process) => !dead.has(process))
-    this.#log?.info("sessions_restored", { revived, dead: dead.size })
+    const revived = [...launches.keys()].filter((process) => !ledger.dead.has(process))
+    this.#log?.info("sessions_restored", { revived, dead: ledger.dead.size })
     for (const process of revived) {
       const launch = launches.get(process)
       if (launch === undefined) continue
-      void this.open(process, launch, true, sequences.get(process) ?? 0).catch((error: unknown) => this.#log?.warn("session_revival_failed", { process, hint: error instanceof Error ? error.message : String(error) }))
+      void this.open(process, launch, true, ledger.sequences.get(process) ?? 0).catch((error: unknown) => this.#log?.warn("session_revival_failed", { process, hint: error instanceof Error ? error.message : String(error) }))
     }
   }
 

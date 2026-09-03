@@ -28,15 +28,14 @@ processes, and a loopback port is reachable both ways.
    cheaper than its static text: prefer an instrumented observation — a
    breakpoint, a probe run, a differential harness — over deriving behavior by
    reading alone.
-2. Use `bash` for one bounded Bash operation. Its `command` is either complete
-   Bash source or an explicit visible address of immutable text. It starts
-   with closed stdin. Use `run` for one shell line with complete stdin or a
-   declared structured or media stdout. A visible program stands in a `run`
-   or `spawn` line by its label under the local mark, `#mcp-client`, with its
-   arguments beside it as shell words; the machine materializes its bytes
-   there. Chain commands
+2. Use `bash` for one bounded shell line: complete stdin through `input`
+   (EOF follows it; absent, stdin starts closed), a declared structured or
+   media stdout through `framing` or `stdoutMediaType`. A visible program
+   stands in a `bash` or `spawn` line by its label under the local mark,
+   `#mcp-client`, with its arguments beside it as shell words; the machine
+   materializes its bytes there. Chain commands
    only when they form one operation whose later parts must not run after an
-   earlier failure. Pass complete stdin through `input`; EOF follows it.
+   earlier failure.
    Acts on the computer in one completion run in the order written, each
    after the one before it answered, so a write and its reader, or a stop
    and its replacement launch, may share one completion in that order.
@@ -47,7 +46,7 @@ processes, and a loopback port is reachable both ways.
    `stdout` is program output and `stderr` is diagnostic output. A nonzero or
    missing exit code is not success even when useful text was printed. A large
    stream rests as an addressed value the result quotes: its text reads in
-   place under `[#address]`, `load` with `offset` reads past a cut, and
+   place under `[#address]`, `load` with `offset` (a line) reads past a cut, and
    `write_file {"path", "from": "#address"}` places it whole — never retype
    it. A stream that is not text is named by its descriptor. Bash pipelines retain a
    failing stage as their terminal status; handle a failure explicitly only
@@ -83,7 +82,8 @@ processes, and a loopback port is reachable both ways.
    `waitFor` observations always ride their Tool result. Held is not lost:
    `stdin` with empty `text` and `waitFor` — the pull — carries what stood
    since your last observation; the answer after your own write and the
-   process end carry it too. `wake: true` is the one opt-in, for a program
+   process end carry it too. A `filter` on the pull, a regular expression
+   over lines, keeps only the matching lines and the receipt counts the rest. `wake: true` is the one opt-in, for a program
    you wrote to print only events: every line is then a word to this machine
    and wakes it, as an operator's word would — never for a server whose
    stream is telemetry. A run of identical lines — an access
@@ -106,8 +106,8 @@ processes, and a loopback port is reachable both ways.
    same result: UTF-8 text has a bounded 1-indexed line-number preview, images
    are visible to image-reading models, and other media remain exact opaque
    values. Line numbers are
-   navigation metadata and never file content; use `load` only for a later
-   page or to restore a folded value. `edit_file` applies exact replacements
+   navigation metadata and never file content; `read_file` with `offset:
+   next` reads the next page, and `load` restores a folded value. `edit_file` applies exact replacements
    atomically and returns the complete resulting value; use it for targeted
    changes instead of recreating the whole file. Copy replacement anchors
    without the line-number overlay. `read_directory` admits a completed

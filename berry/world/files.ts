@@ -288,17 +288,20 @@ const LISTED_FILES = 200
  * relative path `load` reads under the binding, sorted, bounded, with the
  * full count — so a Tree is never descended by a second read or an `ls`
  * (a live model spent four calls learning one skill's four files). */
-const treeFiles = (node: FileNode): Readonly<{ files: readonly string[]; fileCount: number }> => {
+const treeFiles = (node: FileNode): Readonly<{ files: readonly string[]; fileCount: number; bytes: number }> => {
   const files: string[] = []
+  let bytes = 0
   const walk = (held: FileNode, prefix: string): void => {
     if (held.kind === "file") {
       files.push(prefix)
+      bytes += held.size
       return
     }
     for (const entry of held.entries) walk(entry.node, prefix === "" ? entry.label : `${prefix}/${entry.label}`)
   }
   walk(node, "")
-  return { files: files.slice(0, LISTED_FILES), fileCount: files.length }
+  // bytes is the gauge of what the admission cost: a whole tree enters memory
+  return { files: files.slice(0, LISTED_FILES), fileCount: files.length, bytes }
 }
 
 /** THE INSTALLATION LAW, stated on the admission of a skill Tree: admitted
@@ -307,7 +310,7 @@ const treeFiles = (node: FileNode): Readonly<{ files: readonly string[]; fileCou
  * word in four sentences). */
 const skillRoad = (node: FileNode, path: string): Content => {
   if (node.kind !== "tree" || !node.entries.some((entry) => entry.label === "SKILL.md" && entry.node.kind === "file")) return []
-  return [{ kind: "text", text: `[admitted, not installed: this skill Tree stands in memory and its guidance reads with load {"from":"${path}","path":["SKILL.md"]}; a durable namespace binding is the operator's act — Install on this Tree in the glass, or POST /install with a label and this Tree's address — and until namespace names that label, nothing is installed]` }]
+  return [{ kind: "text", text: `[admitted, not installed: this skill Tree stands in memory and its guidance reads with load {"from":"${path}/SKILL.md"}; a durable namespace binding is the operator's act — Install on this Tree in the glass, or POST /install with a label and this Tree's address — and until namespace names that label, nothing is installed]` }]
 }
 
 /** THE PRESENTED NAME: the Markdown link that places this value in the
@@ -332,13 +335,13 @@ class ReadFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_file",
     resource: "computer",
-    description: "Read one workspace file at this call's own observation boundary into graph memory as an immutable media-agnostic typed Payload. Acts on the computer requested in one completion run in the order written, so a sibling command written before this read runs first and this read sees its file. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. Use offset and limit, counted in lines, for the initial text page. That page stands in this result as its text: read it here and answer from it. A later page exists only when the receipt's next is not null — then load the returned value at that character offset; load nothing to re-read what this result already shows.",
+    description: "Read one workspace file at this call's own observation boundary into graph memory as an immutable media-agnostic typed Payload. Acts on the computer requested in one completion run in the order written, so a sibling command written before this read runs first and this read sees its file. This is the workspace-to-Memory direction and the only file gesture that admits bytes already created or changed by bash, run, spawn, or another outside program; write_file is the inverse direction and never reads an existing destination. Text returns a bounded 1-indexed line-number preview; those numbers are navigation metadata, not file content. A supported model carrier may also present the declared media modality; every other medium remains an exact opaque Payload. offset and limit are counted in lines; the receipt states offset, lines, total and next — the line the next page starts at, null when this page reached the end — and read_file with offset next continues the same file (an unchanged file lands on the same address, so a second read appends no new value). The page stands in this result as its text: read it here and answer from it; load restores a folded value and never pages a file.",
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "File path relative to the workspace." },
         offset: { type: "integer", minimum: 1, description: "First line to return; defaults to 1." },
-        limit: { type: "integer", minimum: 1, maximum: 2000, description: "Maximum lines to return; defaults to 200." },
+        limit: { type: "integer", minimum: 1, maximum: 2000, description: "Maximum lines to return; defaults to 2000, within the preview's 64 KiB." },
       },
       required: ["path"],
       additionalProperties: false,
@@ -349,7 +352,7 @@ class ReadFile extends FileTool {
     const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
     const offset = fields["offset"] ?? 1
-    const limit = fields["limit"] ?? 200
+    const limit = fields["limit"] ?? 2000
     if (!Number.isSafeInteger(offset) || (offset as number) < 1) throw new Error("read_file.offset must be a positive integer")
     if (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 2000) throw new Error("read_file.limit must be an integer from 1 through 2000")
     const node = concealedNode(this.files.read(path), this.conceal)
@@ -616,7 +619,7 @@ class ReadDirectory extends FileTool {
   readonly definition: ToolDefinition = {
     name: "read_directory",
     resource: "computer",
-    description: "Read one complete workspace directory at this call's own observation boundary into graph memory as a nested Tree of immutable typed Payloads. The receipt lists the Tree's files as relative paths (bounded, with the full count): load {\"from\":[\"<path>/<file>\"]} reads one, so the admitted Tree is never descended by a second read_directory or an ls. Acts on the computer requested in one completion run in the order written: a sibling creator written first has run when this read begins.",
+    description: "Read one complete workspace directory at this call's own observation boundary into graph memory as a nested Tree of immutable typed Payloads. The receipt lists the Tree's files as relative paths (bounded, with the full count): load {\"from\":\"<path>/<file>\"} reads one, so the admitted Tree is never descended by a second read_directory or an ls. Acts on the computer requested in one completion run in the order written: a sibling creator written first has run when this read begins.",
     parameters: {
       type: "object",
       properties: { path: { type: "string", description: "Directory path relative to the workspace." } },
@@ -672,8 +675,22 @@ class WriteFile extends FileTool {
     }
     const node = this.graph.write(root)
     if (node.kind !== "file") throw new Error("write_file did not produce one file")
+    // THE STANDING FILE: what the write replaced is a fact of its receipt —
+    // `created`, or `replaced` with the size that stood — stated, never
+    // refused (the market refuses to create over an existing path or gates
+    // a write on a prior read; a fact costs no gesture and loses no evidence)
+    const standing = this.#standing(path)
     this.files.write(path, node)
-    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, link: linkOf(path, root, node.mediaType), bindings: [path] } }, { kind: "block", block: root }]
+    return [...presentationRoad(node, root), { kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, ...standing, link: linkOf(path, root, node.mediaType), bindings: [path] } }, { kind: "block", block: root }]
+  }
+
+  #standing(path: string): Readonly<{ created: true } | { replaced: Readonly<{ size: number }> }> {
+    try {
+      const node = this.files.read(path)
+      return node.kind === "file" ? { replaced: { size: node.size } } : { created: true }
+    } catch {
+      return { created: true }
+    }
   }
 }
 

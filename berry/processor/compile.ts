@@ -4,19 +4,22 @@ import { Lineage } from "./lineage.ts"
 import { frameCallOf, frameOf } from "./fork.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
-import { blocksOf, callsOf, childHeadOf } from "../memory/block.ts"
+import { blocksOf, callsOf, childHeadOf, contentOf, liveSessions, sessionLedger } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
-import { Quote } from "../memory/quote.ts"
+import { INLINE_BYTES, Quote } from "../memory/quote.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ToolDefinition } from "./port.ts"
 import type { ModelContent, ModelMessage, ModelRequest } from "../model/model.ts"
 
 export type Registers = Readonly<{ head: Address; base: Address; tag: Address; frame?: Address }>
+
+/** The live line names this many sessions in full; the rest are a count. */
+const LIVE_LINE_SESSIONS = 6
 
 export type Context = ModelRequest & Readonly<{
   size: number
@@ -58,73 +61,19 @@ const joined = (pieces: readonly string[]): string => pieces.filter((held) => he
  * reads and the address it can name are one line. */
 const quotePrefix = (word: string): string => `[${word}] `
 
-const STORE_PART: Json = {
-  oneOf: [
-    {
-      type: "object",
-      properties: { kind: { const: "text" }, text: { type: "string" } },
-      required: ["kind", "text"],
-      additionalProperties: false,
-    },
-    {
-      type: "object",
-      properties: {
-        kind: { const: "json" },
-        value: {
-          ...CanonicalCodec.valueSchema,
-          description: "Any JSON value. A leading object with a tree key declares a Tree and must be exactly {\"tree\":[\"label\", ...]}; a leading {\"sequence\":true} declares an ordered Sequence of the following block parts.",
-        },
-      },
-      required: ["kind", "value"],
-      additionalProperties: false,
-    },
-    {
-      type: "object",
-      properties: {
-        kind: { const: "block" },
-        block: {
-          description: "An exact visible Tree label/address, a current register word, or the zero-based index of an earlier draft in this call.",
-          anyOf: [{ type: "string" }, { type: "integer", minimum: 0 }],
-        },
-      },
-      required: ["kind", "block"],
-      additionalProperties: false,
-    },
-  ],
-}
-
-const STORE_DRAFT: Json = {
-  type: "object",
-  properties: {
-    content: {
-      description: "One content Part or an ordered Content vector. A scalar Part is recorded canonically as a one-part vector before the model output enters Memory.",
-      anyOf: [STORE_PART, { type: "array", items: STORE_PART }],
-    },
-  },
-  required: ["content"],
-  additionalProperties: false,
-}
-
 export const INSTRUCTIONS: readonly ToolDefinition[] = [
   {
     name: "load",
-    description: "Read visible blocks from one address or an ordered address vector. Reading a named value is always cheaper and truer than recalling or guessing it: page a large payload slice by slice instead of assuming its content, and re-read any record the window no longer shows. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Repeated designations of the same resolved address collapse to their first position. Optional path is a non-empty vector of exact labels selecting one descendant inside an immutable Tree rooted at the single from point; it is graph selection, never a filesystem lookup, and is exclusive with to. A from spelled as a workspace path under a visible binding is that same selection: the longest visible binding is the root and the remaining segments are its labels. Optional to is the inclusive final address of one forward primary-lineage stretch; it is never a count or a DAG edge traversal and requires point cardinality. Optional offset reads one bounded text slice from every selected point; optional positive limit bounds that slice at or below the machine window. Both count characters, never lines: the page result states the line span it covers as line {from, to, of}, the coordinate a read_file preview or grep -n speaks, and an offset at or past the end is refused naming the length. A page result explicitly names its source and next offset; using that page result with another offset continues the source. to is exclusive with offset and limit. A one-address vector with a modifier normalizes to scalar form. Reading is inert and executes nothing.",
+    description: "Read one visible value: from is a label, a shown address, a current register word, or a path under a visible binding spelled binding/label/label, which selects that descendant of an immutable Tree (graph selection, never a filesystem lookup). Reading a named value is always cheaper and truer than recalling or guessing it; re-read any record the window no longer shows. Current register words head, base, tag and frame are accepted and recorded as their concrete addresses. Several values are several loads in one bundle. A text value pages: offset is the 1-based line the page starts at and limit its greatest number of lines — the coordinate a read_file preview or grep -n speaks; a page is also bounded by the machine window in characters and never cuts inside a line unless one line alone exceeds the window, in which case the receipt's next carries column, the character within that line the next page starts at. The receipt states offset, lines, total and next; copy next into the following load, and a page result used as from continues its source. An offset past the last line is refused naming the count. Reading is inert and executes nothing.",
     parameters: {
       type: "object",
       properties: {
-        from: {
-          description: "One exact visible Tree label/address/register word, or a workspace path under a visible binding (binding plus slash-separated Tree labels), or an ordered non-empty vector of them.",
-          anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }],
-        },
-        path: {
-          type: "array",
-          minItems: 1,
-          items: { type: "string", minLength: 1 },
-          description: "Exact Tree labels from the one visible root to one descendant. Labels are separate array items; this never reads a host path.",
-        },
-        to: { type: "string", description: "Inclusive exact visible Tree label, address or register word ending a forward primary-lineage stretch; never a count. Requires point cardinality." },
-        offset: { type: "integer", minimum: 0, description: "Optional character offset applied independently to every selected point; never a line number — the receipt's line span reconciles the two." },
-        limit: { type: "integer", minimum: 1, description: "Optional maximum characters returned per selected point; the machine window remains the upper bound." },
+        from: { type: "string", description: "One exact visible label, shown address, register word, or a path under a visible binding: binding/label/label." },
+        offset: { type: "integer", minimum: 0, description: "The 1-based line the page starts at; never a character count. 0 reads as 1." },
+        limit: { type: "integer", minimum: 1, description: "The page's greatest number of lines; the machine window in characters remains the upper bound." },
+        // after limit: schema recovery fills integer properties in this order
+        // from bare numerics, and `from, 0, 8000` means offset and limit
+        column: { type: "integer", minimum: 0, description: "The character within the offset line the page starts at — only as a receipt's next spells it, for one line longer than the window." },
       },
       required: ["from"],
       additionalProperties: false,
@@ -132,42 +81,31 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
   },
   {
     name: "store",
-    description: "Append one finite DAG of NEW inert data blocks and return its roots. Store what does not yet stand when it is confirmed — a decoded format, a measured fact, a work index — because an appended record survives every later move while unrecorded reasoning does not. Every input, model output, tool result, data block, and returned child head already is a durable value: use its address and never store its content again. In particular, saving a previous answer is one write_file call with that output's leading # address as from; store is not an intermediate step. blocks is one ordered non-empty vector of drafts. A draft's content is either one Part or an ordered Part vector; one Part is recorded as a singleton vector before commit, so Memory has one Content spelling. A block part may name a visible address or the zero-based integer index of an earlier draft in this same call. In this scalar value position, a result receipt carrying exactly one value denotes that value recursively; a plural result requires one listed root. A value returned by an earlier store call must be named by a visible address, never by its former local index. A Tree is ordinary content whose first part is exactly {kind:\"json\",value:{tree:[\"label\",...]}} followed directly inside that same content vector by one matching block part per label; pairs may be supplied in any order and are recorded in canonical label order. A Sequence starts with exactly {kind:\"json\",value:{sequence:true}} and every following part is one ordered block value; positions are derived and repeated values are allowed. tree is the label array itself, never an item wrapper or content wrapper.",
+    description: "Append one NEW inert data block and return its address. Store what does not yet stand when it is confirmed — a decoded format, a measured fact, a work index — because an appended record survives every later move while unrecorded reasoning does not. Every input, model output, tool result, data block, and returned child head already is a durable value: use its address and never store its content again; saving a previous answer is one write_file call with that output's leading # address as from. An address that names a result receipt carrying exactly one value denotes that value recursively; a plural receipt requires one listed root. One block per call, spelled flat: text or json are the block's words, blocks the visible addresses it carries as typed edges beside them; tree is a map of label to visible address and becomes an immutable Tree whose labels the window then resolves; sequence is an ordered vector of visible addresses (repeats allowed); blocks alone is a block of edges. A structure of several blocks is several calls, each naming the addresses the earlier ones returned. The receipt states what stood: a block that already stands appends nothing and says so.",
     parameters: {
       type: "object",
       properties: {
-        blocks: {
-          type: "array",
-          minItems: 1,
-          items: STORE_DRAFT,
-        },
+        text: { type: "string", description: "The words this block carries. Exclusive with json, tree and sequence." },
+        json: { ...CanonicalCodec.valueSchema, description: "Any JSON value this block carries. Exclusive with text, tree and sequence." },
+        tree: { type: "object", additionalProperties: { type: "string" }, description: "A Tree: each key a label, each value one exact visible address. Exclusive with text, json, sequence and blocks." },
+        sequence: { type: "array", items: { type: "string" }, description: "A Sequence: exact visible addresses in order; repeated values are allowed. Exclusive with text, json, tree and blocks." },
+        blocks: { type: "array", items: { type: "string" }, description: "Exact visible addresses this block carries as typed edges — beside text or json, or alone." },
       },
-      required: ["blocks"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "set_base",
-    description: "Move the window cursor to the first Block through which one visible address entered this lineage. The move narrows only what is rendered: every earlier Block stays loadable by its address. Cut after a settled stretch when its detail no longer serves the remaining work and one stored value's closure carries the continuation — a smaller window is a faster turn.",
-    parameters: {
-      type: "object",
-      properties: { address: { type: "string", description: "Any exact visible Tree label, shown address or current register word." } },
-      required: ["address"],
       additionalProperties: false,
     },
   },
   {
     name: "call",
-    description: "Enter one visible block as the system of a closed child context. The slot answers at once with a receipt naming the forked frame's address; the child works concurrently while remaining receipt-reachable, and its return arrives later as newly delivered information from that frame, each return waking you as it arrives. A return is the handle `frame F returned head H`; it never expands H implicitly. Use load on H only when this turn needs its content, and never store H again because it already stands. A design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each return against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration remains behind one returned child head. The child authors the complete deliverable at its head, or stores it whole and ends with one brief handoff naming its stored address — exactly one copy ever exists, and a value the record already holds is never re-typed into words or into a text argument.",
+    description: "Enter one visible block as the system of a closed child context. The slot answers at once with a receipt naming the forked frame's address; the child works concurrently while remaining receipt-reachable, and its return arrives later as newly delivered information from that frame, each return waking you as it arrives. A return is the handle `frame F returned head H` followed by the child's final words, bounded; H's closure is never expanded. Load H only for what the words cut off, and never store H again because it already stands. A design choice between candidates whose acceptance is measurable is such a fork: run the candidates as concurrent children, observe each return against the acceptance, and keep the measured winner instead of deliberating at length. A deep dive that would flood the window is one call with the concrete question; its whole exploration remains behind one returned child head. The child authors the complete deliverable at its head, or stores it whole and ends with one brief handoff naming its stored address — exactly one copy ever exists, and a value the record already holds is never re-typed into words or into a text argument.",
     parameters: {
       type: "object",
       properties: {
         system: { type: "string", description: "Exact visible Tree label, shown address or current register word of the child system." },
-        base: { description: "head for a closed window, base for the caller window, or any exact visible label or shown address projected onto the caller lineage.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
+        base: { description: "The child's window: head (the default) for a closed window, base for the caller window, or any exact visible label or shown address projected onto the caller lineage.", anyOf: [{ enum: ["head", "base"] }, { type: "string" }] },
         argument: { ...CanonicalCodec.valueSchema, description: "The child invocation's argument: the complete concrete task, carrying its acceptance condition. Name every needed value by its exact visible address — a named address is recorded as a typed edge of the child's frame and the child reads it with load; copying — or summarizing — a visible value's content into the argument is strictly worse than naming it: name the addresses and let the child read the originals. A child that must read THIS window's fresh results takes base \"base\" instead — the caller's window stays visible and nothing needs naming at all." },
         steps: { type: "integer", minimum: 1, description: "The child's cycle budget: its window states `cycles k of N` beside its registers, and at N the frame returns its terminal Block to you as any exhausted child does. Never above this line's own remaining budget. A routine with a finite phase count — search, fetch, one repair — is called with that count." },
       },
-      required: ["system", "base"],
+      required: ["system"],
       additionalProperties: false,
     },
   },
@@ -229,6 +167,7 @@ export class ContextCompiler {
     const argument = this.#argument(registers)
     const tools = this.#tools(registers)
     const gauge = this.#cycleGauge(registers, lineage)
+    const live = this.#liveLine(lineage)
     let visible = visibleAfterBase
     if (registers.frame !== undefined) visible = visible.filter((block) => !block.address.equals(registers.frame as Address))
     if (argument !== undefined) visible = visible.filter((block) => !block.address.equals(argument.owner))
@@ -240,7 +179,7 @@ export class ContextCompiler {
     // model's own act and needs no statement.
     let cut = 0
     while (true) {
-      const context = this.#render(registers, visible, argument, tools, cut, gauge)
+      const context = this.#render(registers, visible, argument, tools, cut, gauge, live)
       if (context.size <= this.#limits.contextWindow) return context
       if (visible.length === 0) throw new ProcessorFault("context_overflow", "the system, argument and instruction table exceed the model window")
       visible = visible.slice(1)
@@ -262,7 +201,25 @@ export class ContextCompiler {
     return `cycles ${spent} of ${declared as number}`
   }
 
-  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number, gauge?: string): Context {
+  /** THE LIVE LINE: the sessions the record says are alive, stated where the
+   * registers are — the invisible state a model otherwise asks `processes`
+   * for, or forgets once the spawn receipt scrolls off the window (the
+   * market's state line: SWE-agent's open file and cwd on every observation,
+   * Claude Code's task notifications). Derived from the record by the one
+   * predicate power-on revival reads, so the window and the revival agree. */
+  #liveLine(lineage: Lineage): string | undefined {
+    const live = liveSessions(sessionLedger(lineage.blocks))
+    if (live.length === 0) return undefined
+    const spelled = live.slice(0, LIVE_LINE_SESSIONS).map(({ process, launch }) => {
+      const command = CanonicalCodec.isRecord(launch) && typeof launch["command"] === "string" ? launch["command"].replace(/#[0-9a-f]{64}/g, "#program") : ""
+      const shown = command.length > 48 ? `${command.slice(0, 48)}…` : command
+      return shown === "" ? process : `${process} (${shown})`
+    })
+    const more = live.length > LIVE_LINE_SESSIONS ? ` · ${live.length - LIVE_LINE_SESSIONS} more (processes lists all)` : ""
+    return `live sessions ${live.length}: ${spelled.join(" · ")}${more}`
+  }
+
+  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number, gauge?: string, live?: string): Context {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const namespace = this.#namespace(registers.tag)
@@ -313,7 +270,7 @@ export class ContextCompiler {
     const capabilitySection = capabilities === undefined || capabilityBlock === undefined
       ? ""
       : `\n\ncapabilities ${addresses.addressOf(capabilities)}\n${this.#contentText(capabilityBlock.content, capabilityBlock, addresses)}`
-    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}\n\nnamespace entries\n${namespaceTable}${capabilitySection}${argumentSection}` }
+    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}${live === undefined ? "" : `\n${live}`}\n\nnamespace entries\n${namespaceTable}${capabilitySection}${argumentSection}` }
     const messages: ModelMessage[] = []
     for (const block of visible) messages.push(this.#message(block, addresses))
     // The cut statement rides the FIRST surviving message, not the system
@@ -371,8 +328,8 @@ export class ContextCompiler {
   #reread(address: Address, addresses: Resolver): string {
     const block = this.#memory.get(address)
     const quote = block?.body.kind === "result" ? block.body.content.find((part) => part.kind === "quote") : undefined
-    if (quote?.kind === "quote") return `${addresses.addressOf(quote.block)} with offset ${quote.offset ?? 0}`
-    return `${addresses.addressOf(address)} with offset 0`
+    if (quote?.kind === "quote") return `${addresses.addressOf(quote.block)} ${Quote.spelled(Quote.lineOf(Quote.text(this.#memory, quote.block), quote.offset ?? 0))}`
+    return `${addresses.addressOf(address)} with offset 1`
   }
 
   /** The same cache law over pixels: a carried media payload (image or
@@ -541,7 +498,7 @@ export class ContextCompiler {
         // Expanding the child head here once pulled entire side branches into
         // the caller window and prompted models to STORE redundant copies.
         const pieces = frame !== undefined && returned !== undefined
-          ? [`frame ${addresses.addressOf(frame)} returned head ${addresses.addressOf(returned)}`]
+          ? [`frame ${addresses.addressOf(frame)} returned head ${addresses.addressOf(returned)}`, ...this.#returnedWords(returned, addresses)]
           : instruction?.tool === "store"
             ? this.#storedPieces(block.body.content, block, addresses)
             : page
@@ -607,7 +564,7 @@ export class ContextCompiler {
         // — an attachment once read as "not delivered" for want of these
         // words, and the model taught the operator a re-upload ritual.
         const road = Payload.open(this.#memory, part.block).isText()
-          ? "; body unread — load this address with offset to read it"
+          ? "; body unread — load this address with offset 1 to read it"
           : `; write_file {"path", "from": this address} places it into the workspace`
         return `payload ${target} (${block.body.mediaType}, ${block.body.size} bytes${road})`
       }
@@ -727,19 +684,40 @@ export class ContextCompiler {
   }
 
   #messageReferences(block: Block): readonly Address[] {
-    const returnedFrame = block.body.kind === "result" && block.body.call === undefined
-      ? (() => {
-          const head = childHeadOf(block.body)
-          return head === undefined ? undefined : frameOf(this.#memory, this.#graph, head)
-        })()
-      : undefined
+    const returnedHead = block.body.kind === "result" && block.body.call === undefined ? childHeadOf(block.body) : undefined
+    const returnedFrame = returnedHead === undefined ? undefined : frameOf(this.#memory, this.#graph, returnedHead)
+    // the child's final words may name what it stored: those recorded edges
+    // are visible with the words, so the caller loads the deliverable directly
+    const headBlock = returnedHead === undefined ? undefined : this.#memory.get(returnedHead)
+    const spoken = headBlock?.body.kind === "output" ? this.#recordedReferences(headBlock) : []
     const expanded = block.body.kind !== "result" || block.body.call === undefined
       ? []
       : blocksOf(block.body.content).flatMap((address) => {
         const held = this.#memory.get(address)
         return held === undefined ? [] : this.#recordedReferences(held)
       })
-    return Address.unique([...this.#recordedReferences(block), ...(returnedFrame === undefined ? [] : [returnedFrame]), ...expanded])
+    return Address.unique([...this.#recordedReferences(block), ...(returnedFrame === undefined ? [] : [returnedFrame]), ...spoken, ...expanded])
+  }
+
+  /** THE RETURN'S WORDS: the child's final words ride the return beside the
+   * handle — the text of its head when the head is an output, bounded by the
+   * inline bound with the load that reads on — as every harness returns a
+   * sub-agent's report inline (a bare handle cost the caller one cycle per
+   * call to load what the child had just said). The head's closure is never
+   * expanded: side branches once flooded the caller window. */
+  #returnedWords(head: Address, addresses: Resolver): readonly string[] {
+    const block = this.#memory.get(head)
+    if (block?.body.kind !== "output") return []
+    if (block.body.status === "watchdog") {
+      const fact = block.body.items.find((item) => item.kind === "json")
+      const wall = fact?.kind === "json" && CanonicalCodec.isRecord(fact.value) ? fact.value : {}
+      return [`[the child's ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")} — and its pass ended; the record holds what stood]`]
+    }
+    const words = contentOf(block.body.items).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n").trim()
+    if (words === "") return []
+    const spoken = this.#relocateText(words, block.parents, addresses)
+    if (spoken.length <= INLINE_BYTES) return [spoken]
+    return [`${spoken.slice(0, INLINE_BYTES)} …[+${spoken.length - INLINE_BYTES} chars; load ${addresses.addressOf(head)} reads the whole head]`]
   }
 
   #relocate(value: Json, parents: readonly Address[], addresses: Resolver): Json {
@@ -776,7 +754,7 @@ export class ContextCompiler {
     const text = joined(pieces)
     const bound = this.#limits.zipper
     if (text.length <= bound) return text
-    let continuation = `full Block: load ${addresses.addressOf(owner)} with offset 0`
+    let continuation = `full Block: load ${addresses.addressOf(owner)} with offset 1`
     let start = 0
     for (const [at, piece] of pieces.entries()) {
       if (piece === "") continue
@@ -786,7 +764,8 @@ export class ContextCompiler {
         if (part?.kind === "quote") {
           const word = addresses.addressOf(part.block)
           const shown = Math.max(0, bound - start - quotePrefix(word).length)
-          continuation = `load ${word} with offset ${(part.offset ?? 0) + shown} to continue`
+          // THE LINE COORDINATE: the cut is spelled where load reads it
+          continuation = `load ${word} ${Quote.spelled(Quote.lineOf(Quote.text(this.#memory, part.block), (part.offset ?? 0) + shown))} to continue`
         }
         break
       }

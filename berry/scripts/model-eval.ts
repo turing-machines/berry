@@ -146,7 +146,7 @@ for (const name of names) {
       if (block.body.kind !== "result" || block.body.call === undefined) return false
       const request = world.read(block.body.call)
       const tool = request?.body.kind === "output" ? callsOf(request.body.items)[block.body.at ?? 0]?.tool : undefined
-      return tool !== undefined && !["load", "store", "set_base", "call"].includes(tool)
+      return tool !== undefined && !["load", "store", "call"].includes(tool)
     })
     const missing = expected.filter((word) => !said.includes(word.toLowerCase()))
     const ok = head.body.status === "completed" && missing.length === 0 && (!probe.acts || acts.length > 0)

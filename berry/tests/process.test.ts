@@ -8,10 +8,11 @@ import { test } from "node:test"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Address } from "../memory/address.ts"
+import { CanonicalCodec } from "../memory/codec.ts"
 import { BlockDraft } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
-import { BashTool, RunTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
+import { BashTool, SpawnTool, StdinTool, StopTool } from "../world/computer-tools.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 import { FileGraph } from "../world/files.ts"
 import { programToken } from "../world/launch.ts"
@@ -430,11 +431,11 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
   const invocation = {
     output: client,
     at: 0,
-    tool: "run",
+    tool: "bash",
     args: {},
     references: new Map([[`#${client.digest.slice(0, 12)}`, client]]),
   }
-  const framed = await new RunTool({ sessions, memory }).invoke({
+  const framed = await new BashTool({ sessions, memory }, new SpawnTool({ sessions, memory })).invoke({
     command: `#${client.digest.slice(0, 12)}`,
     framing: "files",
     input: JSON.stringify({ socket: ".mcp/fixture.sock", tool: "image", args: {} }),
@@ -458,10 +459,10 @@ test("bounded stdout becomes one caller-declared typed payload without media sni
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 50 })
   t.after(() => sessions.shutdown())
   sessions.connect(() => undefined)
-  const tool = new RunTool({ sessions, memory })
+  const tool = new BashTool({ sessions, memory }, new SpawnTool({ sessions, memory }))
   const program = Payload.fromBytes(memory, new TextEncoder().encode("#!/usr/bin/env node\nprocess.stdout.write(Buffer.from([1,2,3]))"), "application/octet-stream", "world").descriptor
   const command = `#${program.digest.slice(0, 12)}`
-  const invocation = { output: program, at: 0, tool: "run", args: { command }, references: new Map([[command, program]]) }
+  const invocation = { output: program, at: 0, tool: "bash", args: { command }, references: new Map([[command, program]]) }
   const content = await tool.invoke({ command, stdoutMediaType: "image/png" }, undefined, invocation)
   const payloadPart = content.find((part) => part.kind === "block")
   const declaration = content.find((part) => part.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value) && "bindings" in part.value)
@@ -490,10 +491,10 @@ test("declared file envelopes can enter as one nested Tree", async (t) => {
   const source = `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(lines)}); process.stderr.write("diagnostic")`
   const program = Payload.fromBytes(memory, new TextEncoder().encode(source), "application/octet-stream", "world").descriptor
   const command = `#${program.digest.slice(0, 12)}`
-  const content = await new RunTool({ sessions, memory }).invoke({ command, framing: "tree" }, undefined, {
+  const content = await new BashTool({ sessions, memory }, new SpawnTool({ sessions, memory })).invoke({ command, framing: "tree" }, undefined, {
     output: program,
     at: 0,
-    tool: "run",
+    tool: "bash",
     args: { command, framing: "tree" },
     references: new Map([[command, program]]),
   })
@@ -507,21 +508,44 @@ test("declared file envelopes can enter as one nested Tree", async (t) => {
   assert.deepEqual(node.kind === "tree" ? node.entries.map((entry) => entry.label) : [], ["images", "notes"])
 })
 
-test("a foreground bound teaches the background gesture and carries the output tail", async () => {
+test("THE WALL IS DATA: a foreground wall that stood is an outcome on the receipt beside everything the process said, and the words teach the background gesture", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
   sessions.connect(() => undefined)
-  const pending = sessions.run({ kind: "bash", command: "apt-get install everything" }, { timeoutMs: 40 })
-  pending.catch(() => undefined)
+  const pending = sessions.run({ kind: "command", command: "apt-get install everything" }, { timeoutMs: 40 })
   await until(() => computer.processes.length === 1)
   computer.processes[0]?.emit({ kind: "stdout", bytes: new TextEncoder().encode("Unpacking ffmpeg...") })
-  await assert.rejects(pending, (error: Error) => {
-    assert.match(error.message, /foreground bound/)
-    assert.match(error.message, /background true/)
-    assert.match(error.message, /stdout tail: Unpacking ffmpeg\.\.\./)
-    return true
-  })
+  const result = await pending
+  assert.equal(result.outcome, "timeout")
+  assert.equal(result.signal, "SIGTERM")
+  assert.equal(result.exitCode, null)
+  assert.ok(result.ms >= 40)
+  assert.equal(new TextDecoder().decode(result.stdout), "Unpacking ffmpeg...")
+  const receipt = new BashTool({ sessions, memory }, new SpawnTool({ sessions, memory }))
+  const projected = await (async () => {
+    const shown = new FakeComputer()
+    const bounded = new ComputerSessions({ computer: shown, memory, launchWindowMs: 0, stopGraceMs: 5 })
+    bounded.connect(() => undefined)
+    const tool = new BashTool({ sessions: bounded, memory }, new SpawnTool({ sessions: bounded, memory }))
+    const invoked = tool.invoke({ command: "apt-get install everything", timeoutMs: 40 })
+    await until(() => shown.processes.length === 1)
+    shown.processes[0]?.emit({ kind: "stdout", bytes: new TextEncoder().encode("Unpacking ffmpeg...") })
+    return invoked
+  })()
+  void receipt
+  const status = projected[0]
+  assert.ok(status?.kind === "json" && typeof status.value === "object" && status.value !== null && !Array.isArray(status.value))
+  const value = status.value as Record<string, unknown>
+  assert.equal(value["ok"], true)
+  assert.equal(value["outcome"], "timeout")
+  assert.equal(value["signal"], "SIGTERM")
+  assert.equal(typeof value["ms"], "number")
+  const words = projected[1]
+  assert.ok(words?.kind === "text")
+  assert.match(words.text, /the foreground wall stood at \d+ ms and the process was stopped/)
+  assert.match(words.text, /background true/)
+  assert.deepEqual(projected[2], { kind: "text", text: "stdout\nUnpacking ffmpeg..." })
 })
 
 test("the caller's observation policy: terminal omits unselected streams and wakes only on process end; the recorded launch carries it", async () => {
@@ -727,6 +751,32 @@ test("THE HOLD: unselected output under a quiet policy stands for the pull, coal
   const rest = await tool.invoke({ process, text: "", waitFor: "stderr", timeoutMs: 200 })
   assert.deepEqual(rest.flatMap((part) => part.kind === "text" ? [part.text] : []), ["warn\n"])
   assert.equal(notices.length, 0)
+  await sessions.shutdown()
+})
+
+test("THE FILTERED PULL: a filter keeps the matching lines of the carried frames, counts what it left out, and refuses a pattern that does not parse", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const origin = Address.parse(`sha256:${"e".repeat(63)}2`)
+  const process = sessions.name(origin, 0)
+  await sessions.open(process, { kind: "command", command: "server" })
+  sessions.commit(process)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("GET / 200\nerror: db down\nGET /x 200\n") })
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode("error: retrying\nGET /y 200") })
+  await wait(10)
+  const tool = new StdinTool(sessions, memory)
+  const pulled = await tool.invoke({ process, text: "", waitFor: "stdout", timeoutMs: 200, filter: "^error" })
+  assert.deepEqual(pulled[0], { kind: "json", value: { ok: true, process, written: 0, ended: false, awaited: "stdout", outcome: "event", held: 1, filter: "^error", filtered: { matched: 2, omitted: 3 } } })
+  assert.deepEqual(pulled.flatMap((part) => part.kind === "text" ? [part.text] : []), ["error: db down\nerror: retrying\n"])
+  // the frame's own fact stays: the bytes that came, before the filter
+  const frame = pulled[1]
+  assert.ok(frame?.kind === "json" && CanonicalCodec.isRecord(frame.value) && frame.value["event"] === "stdout")
+  assert.equal(frame.kind === "json" && CanonicalCodec.isRecord(frame.value) ? frame.value["bytes"] : undefined, 62)
+  await assert.rejects(tool.invoke({ process, text: "", waitFor: "stdout", timeoutMs: 20, filter: "(" }), /stdin\.filter is not a regular expression/)
+  await assert.rejects(tool.invoke({ process, text: "", filter: "^error" }), /stdin\.filter rides an awaited observation/)
   await sessions.shutdown()
 })
 

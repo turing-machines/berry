@@ -20,7 +20,8 @@ open another acquisition phase.
 
 1. Search in one focused bundle. Issue independent `web_search` requests
    together when they test different angles; do not repeat the same query in
-   new words.
+   new words. The receipt already lists the results; its attached payload is
+   the engine's whole answer and is read only for a field the receipt lacks.
 2. Fetch selectively in one bundle and prefer primary sources. Issue
    independent `web_fetch` requests together. If a result names a payload,
    read only the

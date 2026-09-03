@@ -31,7 +31,7 @@ gateway's workspace-local socket.
    and removes a stale socket. Never unlink its socket with `bash`. A restart is
    an ordered transition: first commit `stop`, then start the replacement in a
    later completion. Do not poll the socket for readiness.
-3. Run `#mcp-client` as the whole `run.command`, select `framing: "files"`,
+3. Run `#mcp-client` as the whole `bash.command`, select `framing: "files"`,
    and pass exactly one JSON object through `input`; the client reads
    requests only from stdin, never from the line.
    The input object is `{ "socket": ".mcp/<name>.sock" }` to list,

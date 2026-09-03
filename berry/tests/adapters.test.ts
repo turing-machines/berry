@@ -20,7 +20,13 @@ import { CanonicalCodec, type Json } from "../memory/codec.ts"
 import { Payload } from "../memory/payload.ts"
 import type { Context } from "../processor/compile.ts"
 import { ProcessorFault } from "../processor/fault.ts"
-import { BashTool, RunTool, SpawnTool } from "../world/computer-tools.ts"
+import { BashTool, SpawnTool } from "../world/computer-tools.ts"
+import type { Content } from "../memory/block.ts"
+
+/** A run receipt less its wall time, for a pin on the deterministic fields. */
+const withoutMs = (part: Content[number] | undefined): unknown => part?.kind === "json" && typeof part.value === "object" && part.value !== null && !Array.isArray(part.value)
+  ? { kind: "json", value: Object.fromEntries(Object.entries(part.value).filter(([key]) => key !== "ms")) }
+  : part
 import { ComputerSessions } from "../world/process.ts"
 
 const systemAddress = Address.parse(`sha256:${"1".repeat(64)}`)
@@ -487,7 +493,7 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, stopGraceMs: 20 })
   t.after(() => sessions.shutdown())
-  const tool = new RunTool({ sessions, memory })
+  const tool = new BashTool({ sessions, memory }, new SpawnTool({ sessions, memory }))
   const location = await sessions.run({ kind: "command", command: "pwd" }, {})
   assert.equal(new TextDecoder().decode(location.stdout).trim(), realpathSync(root))
   const inputProgram = Payload.fromBytes(memory, new TextEncoder().encode("#!/bin/sh\nread value\nprintf '%s' \"$value\""), "application/octet-stream", "world").descriptor
@@ -495,12 +501,14 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   const content = await tool.invoke({ command: inputWord, input: "berry\n" }, undefined, {
     output: inputProgram,
     at: 0,
-    tool: "run",
+    tool: "bash",
     args: { command: inputWord, input: "berry\n" },
     references: new Map([[inputWord, inputProgram]]),
   })
-  assert.equal(tool.definition.name, "run")
-  assert.deepEqual(content[0], { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
+  assert.equal(tool.definition.name, "bash")
+  // ms is the wall time every later timeout choice is measured by
+  assert.ok(content[0]?.kind === "json" && typeof (content[0].value as Record<string, unknown>)["ms"] === "number")
+  assert.deepEqual(withoutMs(content[0]), { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
   assert.deepEqual(content[1], { kind: "text", text: "stdout\nberry" })
   // one shell line, the market's one form: a literal runs as well as a program
   const literal = await tool.invoke({ command: "printf literal" })
@@ -510,17 +518,17 @@ test("Computer starts in its root, refuses a cwd escape, and bounds child lifeti
   const addressed = await tool.invoke({ command: executableWord }, undefined, {
     output: executable,
     at: 0,
-    tool: "run",
+    tool: "bash",
     args: { command: executableWord },
     references: new Map([[executableWord, executable]]),
   })
   assert.deepEqual(addressed[1], { kind: "text", text: "stdout\naddressed" })
   const largeProgram = Payload.fromBytes(memory, new TextEncoder().encode("#!/bin/sh\nprintf berry"), "application/octet-stream", "world").descriptor
   const largeWord = `#${largeProgram.digest.slice(0, 12)}`
-  const large = await new RunTool({ sessions, memory, inlineBytes: 4 }).invoke({ command: largeWord }, undefined, {
+  const large = await new BashTool({ sessions, memory, inlineBytes: 4 }, new SpawnTool({ sessions, memory, inlineBytes: 4 })).invoke({ command: largeWord }, undefined, {
     output: largeProgram,
     at: 0,
-    tool: "run",
+    tool: "bash",
     args: { command: largeWord },
     references: new Map([[largeWord, largeProgram]]),
   })
@@ -554,19 +562,19 @@ test("Bash is one bounded projection of ComputerSessions and returns shell statu
 
   const dialect = await bash.invoke({ command: "values=(alpha beta); [[ ${values[1]} == beta ]] && printf '%s' \"${values[0]}\"" })
   assert.equal(bash.definition.name, "bash")
-  assert.deepEqual(dialect[0], { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
+  assert.deepEqual(withoutMs(dialect[0]), { kind: "json", value: { ok: true, exitCode: 0, signal: null, stdoutBytes: 5, stderrBytes: 0 } })
   assert.deepEqual(dialect[1], { kind: "text", text: "stdout\nalpha" })
 
   const refused = await bash.invoke({ command: "printf observed; printf diagnostic >&2; exit 7" })
   // the command ran: exit 7 is its word as data, never the refusal bit
-  assert.deepEqual(refused[0], { kind: "json", value: { ok: true, exitCode: 7, signal: null, stdoutBytes: 8, stderrBytes: 10 } })
+  assert.deepEqual(withoutMs(refused[0]), { kind: "json", value: { ok: true, exitCode: 7, signal: null, stdoutBytes: 8, stderrBytes: 10 } })
   assert.deepEqual(refused.slice(1), [
     { kind: "text", text: "stdout\nobserved" },
     { kind: "text", text: "stderr\ndiagnostic" },
   ])
 
   const pipeline = await bash.invoke({ command: "{ printf failed; exit 7; } | tail -1" })
-  assert.deepEqual(pipeline[0], { kind: "json", value: { ok: true, exitCode: 7, signal: null, stdoutBytes: 6, stderrBytes: 0 } })
+  assert.deepEqual(withoutMs(pipeline[0]), { kind: "json", value: { ok: true, exitCode: 7, signal: null, stdoutBytes: 6, stderrBytes: 0 } })
   assert.deepEqual(pipeline[1], { kind: "text", text: "stdout\nfailed" })
 
   const source = Payload.fromBytes(memory, new TextEncoder().encode("printf addressed-bash"), "text/plain", "world").descriptor
@@ -645,7 +653,7 @@ test("isolated Computer bounds a session to its own pid namespace: a launcher's 
   t.after(() => sessions.shutdown())
 
   // the third-party launcher's daemon mode: the start script returns, its server stays
-  const result = await sessions.run({ kind: "bash", command: "nohup sleep 3113 >/dev/null 2>&1 & echo started" }, {})
+  const result = await sessions.run({ kind: "command", command: "nohup sleep 3113 >/dev/null 2>&1 & echo started" }, {})
   assert.equal(result.exitCode, 0)
   assert.match(new TextDecoder().decode(result.stdout), /started/)
   assert.match(new TextDecoder().decode(result.stderr), /\[1 process\(es\) this command started were still running and end with it: a program that must outlive its command belongs in spawn/)
@@ -653,7 +661,7 @@ test("isolated Computer bounds a session to its own pid namespace: a launcher's 
   await wait(200)
   assert.equal(spawnSync("pgrep", ["-x", "sleep", "-a"]).stdout.toString().includes("sleep 3113"), false)
   // a command that leaves nothing says nothing
-  const clean = await sessions.run({ kind: "bash", command: "echo clean" }, {})
+  const clean = await sessions.run({ kind: "command", command: "echo clean" }, {})
   assert.equal(new TextDecoder().decode(clean.stderr), "")
 })
 
@@ -671,7 +679,7 @@ test("THE ISOLATOR'S OWN ARGUMENTS ride a pipe: the sandbox's process list names
   const sessions = new ComputerSessions({ computer, memory: volatileMemory() })
   t.after(() => sessions.shutdown())
 
-  const result = await sessions.run({ kind: "bash", command: "tr '\\0' ' ' < /proc/1/cmdline; echo; ps -eo pid,args" }, {})
+  const result = await sessions.run({ kind: "command", command: "tr '\\0' ' ' < /proc/1/cmdline; echo; ps -eo pid,args" }, {})
   assert.equal(result.exitCode, 0)
   const out = new TextDecoder().decode(result.stdout)
   assert.match(out, /^bwrap --args 3 -- \/bin\/sh \/\.programs\/[0-9a-f]{64} \/bin\/bash -o pipefail -lc /)
@@ -680,7 +688,7 @@ test("THE ISOLATOR'S OWN ARGUMENTS ride a pipe: the sandbox's process list names
   assert.doesNotMatch(out, /--ro-bind|--tmpfs|process\(es\) this command started/)
   // the epilogue is a program by its address, and the bound still holds
   assert.match(out, /\/bin\/sh \/\.programs\/[0-9a-f]{64}/)
-  const bound = await sessions.run({ kind: "bash", command: "nohup sleep 3114 >/dev/null 2>&1 & echo started" }, {})
+  const bound = await sessions.run({ kind: "command", command: "nohup sleep 3114 >/dev/null 2>&1 & echo started" }, {})
   assert.match(new TextDecoder().decode(bound.stderr), /\[1 process\(es\) this command started were still running/)
 })
 
@@ -697,10 +705,10 @@ test("isolated Computer reads the sandbox's own /workspace spelling as its cwd",
   t.after(() => sessions.shutdown())
 
   // pwd taught /workspace; the door must read that spelling back
-  const at = await sessions.run({ kind: "bash", command: "pwd", cwd: "/workspace" }, {})
+  const at = await sessions.run({ kind: "command", command: "pwd", cwd: "/workspace" }, {})
   assert.equal(at.exitCode, 0)
   assert.equal(new TextDecoder().decode(at.stdout).trim(), "/workspace")
-  const inner = await sessions.run({ kind: "bash", command: "pwd", cwd: "/workspace/inner" }, {})
+  const inner = await sessions.run({ kind: "command", command: "pwd", cwd: "/workspace/inner" }, {})
   assert.equal(inner.exitCode, 0)
   assert.equal(new TextDecoder().decode(inner.stdout).trim(), "/workspace/inner")
 })
@@ -721,7 +729,7 @@ test("isolated Computer binds /tmp under the workspace and teaches that spelling
 
   // a file made under the sandbox's /tmp stands under the workspace's .tmp; cwd reads that spelling and
   // pwd answers the same directory under the root's own name
-  const made = await sessions.run({ kind: "bash", command: "printf clone > /tmp/made && pwd", cwd: "/tmp" }, {})
+  const made = await sessions.run({ kind: "command", command: "printf clone > /tmp/made && pwd", cwd: "/tmp" }, {})
   assert.equal(made.exitCode, 0)
   assert.equal(new TextDecoder().decode(made.stdout).trim(), "/workspace/.tmp")
   assert.equal(readFileSync(join(temporary, "made"), "utf8"), "clone")
@@ -811,6 +819,46 @@ test("structured remote refusals expose one bounded adapter-approved diagnostic 
     start(controller) { controller.error(new Error("fault body tore")) },
   }), { status: 502, headers: { "content-type": "application/json" } })) as typeof globalThis.fetch)
   await assert.rejects(torn.invoke({ query: "berry" }), /web_search failed with HTTP 502$/)
+})
+
+test("THE SEARCH RECEIPT: results ride as title, url, snippet and date in rank with an answer box, and the engine's whole answer stands once as an attached payload", async () => {
+  const memory = volatileMemory()
+  const engine = {
+    searchParameters: { q: "berry machine", type: "search" },
+    knowledgeGraph: { title: "Berry", type: "Software", description: "A language machine.", website: "https://berry.example" },
+    answerBox: { snippet: "Berry is a language machine.", title: "What is Berry", link: "https://berry.example/what" },
+    organic: [
+      { title: "Berry — home", link: "https://berry.example/", snippet: "The record wakes.", position: 1, sitelinks: [{ title: "Docs", link: "https://berry.example/docs" }] },
+      { title: "Berry on the market", link: "https://news.example/berry", snippet: "A survey.", date: "Sep 1, 2026", position: 2 },
+      { link: "https://untitled.example/" },
+      { title: "no link rides no result" },
+    ],
+    peopleAlsoAsk: [{ question: "Is Berry a harness?", snippet: "…" }],
+    relatedSearches: [{ query: "berry harness" }],
+  }
+  const search = new WebSearch("secret", (async () => new Response(JSON.stringify(engine), { status: 200, headers: { "content-type": "application/json" } })) as typeof globalThis.fetch, memory)
+  const content = await search.invoke({ query: "berry machine", limit: 3 })
+  assert.deepEqual(content[0], { kind: "json", value: {
+    ok: true,
+    query: "berry machine",
+    count: 3,
+    results: [
+      { title: "Berry — home", url: "https://berry.example/", snippet: "The record wakes." },
+      { title: "Berry on the market", url: "https://news.example/berry", snippet: "A survey.", date: "Sep 1, 2026" },
+      { title: "https://untitled.example/", url: "https://untitled.example/" },
+    ],
+    answer: { text: "Berry is a language machine.", title: "What is Berry", url: "https://berry.example/what" },
+    knowledge: { title: "Berry", type: "Software", description: "A language machine." },
+  } })
+  const raw = content[1]
+  assert.ok(raw?.kind === "block")
+  const payload = Payload.open(memory, raw.block)
+  assert.equal(payload.mediaType, "application/json")
+  assert.deepEqual(JSON.parse(payload.text()), engine)
+  assert.equal(content.length, 2)
+  // without a memory the projection stands alone: nothing to attach to
+  const bare = await new WebSearch("secret", (async () => new Response(JSON.stringify({ organic: [] }), { status: 200 })) as typeof globalThis.fetch).invoke({ query: "nothing" })
+  assert.deepEqual(bare, [{ kind: "json", value: { ok: true, query: "nothing", count: 0, results: [] } }])
 })
 
 test("the torn-stream signs cover every observed platform spelling", () => {
@@ -946,12 +994,12 @@ test("the router dialect's schema flavor states a type on every node the wire ca
   assert.equal(flavoredCall.properties.base.type, "string")
   assert.equal(flavoredCall.properties.base.anyOf.length, 2)
   const flavoredLoad = flavorSchema(load.parameters) as { properties: { from: { type: unknown } } }
-  assert.deepEqual(flavoredLoad.properties.from.type, ["string", "array"])
-  const flavoredStore = flavorSchema(store.parameters) as { properties: { blocks: { items: { properties: { content: { type: unknown; anyOf: { type: unknown; oneOf?: { type: unknown; properties?: { block?: { type: unknown } } }[] }[] } } } } } }
-  const part = flavoredStore.properties.blocks.items.properties.content
-  assert.deepEqual(part.type, ["object", "array"])
-  assert.equal(part.anyOf[0]?.type, "object")
-  assert.deepEqual(part.anyOf[0]?.oneOf?.[2]?.properties?.block?.type, ["string", "integer"])
+  assert.equal(flavoredLoad.properties.from.type, "string")
+  const flavoredStore = flavorSchema(store.parameters) as { properties: { tree: { type: unknown; additionalProperties: { type: unknown } }; sequence: { type: unknown; items: { type: unknown } }; json: { type: unknown } } }
+  assert.equal(flavoredStore.properties.tree.type, "object")
+  assert.equal(flavoredStore.properties.tree.additionalProperties.type, "string")
+  assert.equal(flavoredStore.properties.sequence.type, "array")
+  assert.equal(flavoredStore.properties.sequence.items.type, "string")
   // the published schema is not the wire's: the record keeps the type-less anyOf
   assert.equal((call.parameters as { properties: { base: { type?: unknown } } }).properties.base.type, undefined)
   assert.deepEqual(flavorSchema(CanonicalCodec.valueSchema as unknown as Json), CanonicalCodec.valueSchema)

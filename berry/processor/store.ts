@@ -8,102 +8,90 @@ import type { Memory } from "../memory/memory.ts"
 import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import { ProcessorFault } from "./fault.ts"
-import type { Instruction } from "./instruction.ts"
+import type { Arguments, Instruction, Spelling } from "./instruction.ts"
 import { blockAt, operandOf, transportedValue } from "./record.ts"
 import type { Resolver } from "./resolver.ts"
 
-/** STORE: the one writing instruction. A literal of drafts, each exactly
- * `{ content: Part | Part[] }`, becomes one ordered finite DAG of data
- * Blocks; a block part names an earlier draft by its local index or a
- * visible value by its address (a singleton result shell is transparent,
- * a plural one refused); a declared Tree or Sequence must be canonical
- * before any draft appends, and the result names only the roots. */
+/** STORE: the one writing instruction. One block per call, spelled flat —
+ * `text` or `json`, with `blocks` the typed edges beside the words; `tree`,
+ * a map of label to visible address; `sequence`, an ordered vector of
+ * visible addresses; or `blocks` alone. A DAG is several calls, each
+ * naming the roots the earlier ones returned — the form every
+ * content-addressed store takes (git mktree, IPFS dag put) and the only
+ * structure a model spells reliably: one level, addresses it copies. A
+ * literal of kind-tagged parts with local indices and a manifest
+ * convention once needed sixty lines of schema and a dozen faults, and
+ * three stores stood in seventy-four tapes. The result names the block. */
 
-type StoredPart =
-  | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "json"; value: Json }>
-  | Readonly<{ kind: "block"; block: Address | number }>
-type StoredBlock = Readonly<{ content: readonly StoredPart[] }>
+const WORDS = ["text", "json", "tree", "sequence"] as const
+const SPELLING = "store writes one block: text (with blocks, its typed edges), json (with blocks), tree {label: address}, sequence [address], or blocks [address] alone"
 
-const storedBlocks = (memory: Memory, value: unknown, addresses: Resolver): readonly StoredBlock[] => {
-  if (!Array.isArray(value) || value.length === 0) throw new ProcessorFault("parse_failure", "store blocks must be a non-empty array")
-  const drafts = value.map((held, at): StoredBlock => {
-    if (!CanonicalCodec.isRecord(held) || Object.keys(held).length !== 1 || !Array.isArray(held["content"])) {
-      const message = at === 0 && CanonicalCodec.isRecord(held) && Object.hasOwn(held, "kind")
-        ? "store blocks[0] is a content part without a preceding draft; put it inside one draft's content"
-        : `store blocks[${at}] must be exactly { content: Part | Part[] }`
-      throw new ProcessorFault("parse_failure", message)
+const isAddressVector = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((held) => typeof held === "string")
+
+/** The draft's content as Memory keeps it: words first, edges after; a
+ * Tree's manifest in canonical label order; a Sequence's manifest first. */
+const draftContent = (memory: Memory, args: Arguments, addresses: Resolver): readonly Part[] => {
+  const spoken = WORDS.filter((word) => args[word] !== undefined)
+  if (spoken.length > 1) throw new ProcessorFault("parse_failure", `store takes one of ${WORDS.join(", ")}, never ${spoken.join(" and ")}: ${SPELLING}`)
+  const edges = args["blocks"]
+  if (edges !== undefined && !isAddressVector(edges)) throw new ProcessorFault("parse_failure", `store blocks is a vector of visible addresses — the typed edges this block carries: ${SPELLING}`)
+  const edgeParts = (edges ?? []).map((held): Part => ({ kind: "block", block: valueOperand(memory, addresses, held) }))
+  const word = spoken[0]
+  if (word === undefined) {
+    if (edgeParts.length === 0) throw new ProcessorFault("parse_failure", SPELLING)
+    return edgeParts
+  }
+  const value = args[word]
+  switch (word) {
+    case "text":
+      if (typeof value !== "string") throw new ProcessorFault("parse_failure", "store text must be a string: the words this block carries")
+      return [{ kind: "text", text: value }, ...edgeParts]
+    case "json":
+      return [{ kind: "json", value: value as Json }, ...edgeParts]
+    case "tree": {
+      if (edgeParts.length > 0) throw new ProcessorFault("parse_failure", "store tree carries its edges as its labels; drop blocks")
+      if (!CanonicalCodec.isRecord(value) || !Object.values(value).every((held) => typeof held === "string")) {
+        throw new ProcessorFault("parse_failure", 'store tree is a map of label to visible address: {"label": "#address", ...} — never a vector of labels or a nested item')
+      }
+      const labels = Object.keys(value).sort()
+      const content: Part[] = [
+        { kind: "json", value: { tree: labels } },
+        ...labels.map((label): Part => ({ kind: "block", block: valueOperand(memory, addresses, value[label]) })),
+      ]
+      assertArrangement(content)
+      return content
     }
-    const content = held["content"].map((part): StoredPart => {
-      if (!CanonicalCodec.isRecord(part) || typeof part["kind"] !== "string") {
-        throw new ProcessorFault("parse_failure", "each store content part must be text, json, or block directly inside the draft's content array; content/item wrappers are not parts")
-      }
-      const keys = Object.keys(part)
-      const exact = (expected: readonly string[]): boolean => keys.length === expected.length && keys.every((key) => expected.includes(key))
-      switch (part["kind"]) {
-        case "text":
-          if (!exact(["kind", "text"]) || typeof part["text"] !== "string") throw new ProcessorFault("parse_failure", "store text part is invalid")
-          return { kind: "text", text: part["text"] }
-        case "json":
-          if (!exact(["kind", "value"]) || part["value"] === undefined) throw new ProcessorFault("parse_failure", "store json part is invalid")
-          return { kind: "json", value: part["value"] }
-        case "block":
-          if (!exact(["kind", "block"])) throw new ProcessorFault("parse_failure", "store block part is invalid")
-          if (Number.isSafeInteger(part["block"]) && (part["block"] as number) >= 0 && (part["block"] as number) < at) {
-            return { kind: "block", block: part["block"] as number }
-          }
-          if (typeof part["block"] !== "string") {
-            throw new ProcessorFault("parse_failure", `store block index ${String(part["block"])} is local to this call and must name an earlier draft; use a visible address string for a Block from an earlier call`)
-          }
-          return { kind: "block", block: valueOperand(memory, addresses, part["block"]) }
-        default:
-          throw new ProcessorFault("parse_failure", `store content kind ${part["kind"]} is invalid`)
-      }
-    })
-    return { content }
-  })
-  // Arrangements assert only after EVERY draft's shape holds: a malformed
-  // later part must teach its own repair — a manifest arity fault once
-  // masked a mangled trailing part and the model learned "trees are
-  // broken" instead of the part's lawful spelling.
-  for (const draft of drafts) {
-    try {
-      Tree.assertDeclaration(draft.content)
-      Sequence.assertDeclaration(draft.content)
-    } catch (error) {
-      throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : "arrangement declaration is invalid", { cause: error })
+    case "sequence": {
+      if (edgeParts.length > 0) throw new ProcessorFault("parse_failure", "store sequence carries its edges as its positions; drop blocks")
+      if (!isAddressVector(value)) throw new ProcessorFault("parse_failure", 'store sequence is an ordered vector of visible addresses: ["#address", ...]; repeated values are allowed')
+      const content: Part[] = [{ kind: "json", value: { sequence: true } }, ...value.map((held): Part => ({ kind: "block", block: valueOperand(memory, addresses, held) }))]
+      assertArrangement(content)
+      return content
     }
   }
-  return drafts
 }
 
-/** A block part denotes one graph value, not the receipt that transported
- * it. Ordinary Blocks are fixed points; a result with one carried value is
- * followed recursively. Plural results cannot inhabit one block slot. */
+/** An arrangement is canonical before it appends: an empty or duplicate
+ * label, a malformed manifest, is a parse failure, never inert data. */
+const assertArrangement = (content: readonly Part[]): void => {
+  try {
+    Tree.assertDeclaration(content)
+    Sequence.assertDeclaration(content)
+  } catch (error) {
+    throw new ProcessorFault("parse_failure", error instanceof Error ? error.message : "arrangement declaration is invalid", { cause: error })
+  }
+}
+
+/** An address operand denotes one graph value, not the receipt that
+ * transported it. Ordinary Blocks are fixed points; a result with one
+ * carried value is followed recursively. Plural results cannot inhabit
+ * one edge. */
 const valueOperand = (memory: Memory, addresses: Resolver, value: unknown): Address => {
   const projected = transportedValue(memory, operandOf(addresses, value))
   const block = blockAt(memory, projected)
   if (block.body.kind !== "result") return projected
   const count = blocksOf(block.body.content).length
-  throw new ProcessorFault("parse_failure", `store block operand names ${count} values; one block part requires exactly one`)
-}
-
-/** A declared Tree records in its canonical label order, however the
- * model spelled it: the manifest reordered with its parts. */
-const canonicalTree = (content: readonly Json[]): readonly Json[] => {
-  let declaration: ReturnType<typeof Tree.declaration>
-  try {
-    declaration = Tree.declaration(content)
-  } catch {
-    return content
-  }
-  if (declaration === undefined || declaration.order.every((position, at) => position === at)) return content
-  const manifest = content[0]
-  if (!CanonicalCodec.isRecord(manifest)) return content
-  return [
-    { ...manifest, value: { tree: declaration.order.map((position) => declaration.labels[position] as string) } },
-    ...declaration.order.map((position) => content[position + 1] as Json),
-  ]
+  throw new ProcessorFault("parse_failure", `store operand names ${count} values; one edge requires exactly one`)
 }
 
 /** The text parts a block carries, whatever its kind. */
@@ -113,97 +101,72 @@ const textsOf = (block: Block): readonly string[] => {
 }
 
 /** THE STORE RECEIPT STATES WHAT STOOD: memory is content-addressed, so a
- * draft that already stands appends nothing and says so; a draft whose
- * words already stand in a visible block — the caller's own answer, a
- * returned head, a quoted result — names that block, because the address
- * that stands is the operand the copy was made for (six teachings once
+ * block that already stands appends nothing and says so; words that
+ * already stand in a visible block — the caller's own answer, a returned
+ * head, a quoted result — name that block, because the address that
+ * stands is the operand the copy was made for (six teachings once
  * repeated "never store a note before saying it"). A refusal would cage;
  * the receipt teaches. */
-const standingNotes = (memory: Memory, addresses: Resolver, output: Block, drafts: readonly Readonly<{ address: Address; stood: boolean; content: readonly Part[]; at: number }>[]): Content => {
-  const spell = (address: Address): string => {
+const standingNotes = (memory: Memory, addresses: Resolver, output: Block, address: Address, stood: boolean, content: readonly Part[]): Content => {
+  const spell = (held: Address): string => {
     try {
-      return addresses.addressOf(address)
+      return addresses.addressOf(held)
     } catch {
-      return `#${address.digest}`
+      return `#${held.digest}`
     }
   }
+  if (stood) return [{ kind: "text", text: `[already stood as ${spell(address)}: nothing new was appended]\n` }]
   const visible = new Map<string, Address>()
   visible.set(output.address.value, output.address)
-  for (const address of addresses.table.values()) visible.set(address.value, address)
+  for (const held of addresses.table.values()) visible.set(held.value, held)
   const spoken = new Map<string, Address>()
-  for (const address of visible.values()) {
-    const block = memory.get(address)
+  for (const held of visible.values()) {
+    const block = memory.get(held)
     if (block === undefined) continue
-    for (const text of textsOf(block)) if (text !== "" && !spoken.has(text)) spoken.set(text, address)
+    for (const text of textsOf(block)) if (text !== "" && !spoken.has(text)) spoken.set(text, held)
   }
-  const notes: Content[number][] = []
-  for (const { address, stood, content, at } of drafts) {
-    if (stood) {
-      notes.push({ kind: "text", text: `[blocks[${at}] already stood as ${spell(address)}: nothing new was appended]\n` })
-      continue
-    }
-    const echoed = content.flatMap((part) => part.kind === "text" ? [spoken.get(part.text.trim())] : []).find((held) => held !== undefined)
-    if (echoed !== undefined) notes.push({ kind: "text", text: `[blocks[${at}] repeats words already standing at ${spell(echoed)}; that address already serves as an operand — the copy was appended]\n` })
-  }
-  return notes
+  const echoed = content.flatMap((part) => part.kind === "text" ? [spoken.get(part.text.trim())] : []).find((held) => held !== undefined)
+  return echoed === undefined ? [] : [{ kind: "text", text: `[these words already stand at ${spell(echoed)}; that address already serves as an operand — the copy was appended]\n` }]
 }
 
-export const storeInstruction = (memory: Memory, graph: Graph): Instruction => ({
+const respell = (value: Json, spelling: Spelling): Json => {
+  if (typeof value !== "string") return value
+  const address = spelling.resolve(value)
+  return address === undefined ? value : spelling.addressOf(address)
+}
+
+export const storeInstruction = (memory: Memory, _graph: Graph): Instruction => ({
   validate: (args, addresses) => {
-    storedBlocks(memory, args["blocks"], addresses)
+    draftContent(memory, args, addresses)
   },
   relocate: (args, spelling) => {
     const relocated: Record<string, Json> = { ...args }
-    const source = relocated["blocks"]
-    if (!Array.isArray(source)) return relocated
-    relocated["blocks"] = source.map((block): Json => {
-      if (!CanonicalCodec.isRecord(block)) return block
-      const sourceContent = block["content"]
-      if (!Object.hasOwn(block, "content")) return block
-      const parts: readonly Json[] = Array.isArray(sourceContent) ? sourceContent : [sourceContent as Json]
-      const recorded = parts.map((part): Json => {
-        if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block") return part
-        const operand = part["block"]
-        if (typeof operand === "number") return part
-        if (typeof operand !== "string") return part
-        const address = spelling.resolve(operand)
-        return address === undefined ? part : { ...part, block: spelling.addressOf(address) }
-      })
-      return { ...block, content: canonicalTree(recorded) }
-    })
+    if (isAddressVector(relocated["blocks"])) relocated["blocks"] = relocated["blocks"].map((held) => respell(held, spelling))
+    if (isAddressVector(relocated["sequence"])) relocated["sequence"] = relocated["sequence"].map((held) => respell(held, spelling))
+    const tree = relocated["tree"]
+    if (CanonicalCodec.isRecord(tree)) relocated["tree"] = Object.fromEntries(Object.keys(tree).sort().map((label) => [label, respell(tree[label] as Json, spelling)]))
     return relocated
   },
   references: (args, addresses) => {
-    if (!CanonicalCodec.isRecord(args) || !Array.isArray(args["blocks"])) return addresses.references(args)
-    return Address.unique(args["blocks"].flatMap((block) => {
-      if (!CanonicalCodec.isRecord(block) || !Array.isArray(block["content"])) return []
-      return block["content"].flatMap((part) => {
-        if (!CanonicalCodec.isRecord(part) || part["kind"] !== "block" || typeof part["block"] !== "string") return []
-        const address = addresses.resolve(part["block"])
-        return address === undefined ? [] : [address]
-      })
+    if (!CanonicalCodec.isRecord(args)) return addresses.references(args)
+    const spelled: Json[] = []
+    if (isAddressVector(args["blocks"])) spelled.push(...args["blocks"])
+    if (isAddressVector(args["sequence"])) spelled.push(...args["sequence"])
+    const tree = args["tree"]
+    if (CanonicalCodec.isRecord(tree)) spelled.push(...Object.values(tree))
+    return Address.unique(spelled.flatMap((held) => {
+      const address = typeof held === "string" ? addresses.resolve(held) : undefined
+      return address === undefined ? [] : [address]
     }))
   },
   execute: (args, addresses, output) => {
-    const blocks = storedBlocks(memory, args["blocks"], addresses)
-    const values: Address[] = []
-    const drafts: Array<Readonly<{ address: Address; stood: boolean; content: readonly Part[]; at: number }>> = []
-    for (const [at, block] of blocks.entries()) {
-      const content: Part[] = block.content.map((part): Part => {
-        if (part.kind !== "block") return part
-        if (typeof part.block !== "number") return { kind: "block", block: part.block }
-        const address = values[part.block]
-        if (address === undefined) throw new ProcessorFault("parse_failure", `store block index ${part.block} is not earlier`)
-        return { kind: "block", block: address }
-      })
-      const draft = BlockDraft.data(content)
-      const address = memory.addressOf(draft)
-      // standing is read BEFORE the append: content-addressed memory makes
-      // the append itself silent about whether anything was new
-      drafts.push({ address, stood: memory.contains(address), content, at })
-      values.push(memory.append(draft))
-    }
-    const roots = graph.tips(values)
-    return [...valueContent(...roots), ...standingNotes(memory, addresses, output, drafts)]
+    const content = draftContent(memory, args, addresses)
+    const draft = BlockDraft.data(content)
+    const address = memory.addressOf(draft)
+    // standing is read BEFORE the append: content-addressed memory makes
+    // the append itself silent about whether anything was new
+    const stood = memory.contains(address)
+    memory.append(draft)
+    return [...valueContent(address), ...standingNotes(memory, addresses, output, address, stood, content)]
   },
 })

@@ -3,9 +3,9 @@
  * runs the line. */
 export type LaunchProgram = Readonly<{ token: string; bytes: Uint8Array }>
 
-export type ComputerLaunch =
-  | Readonly<{ kind: "command"; command: string; programs?: readonly LaunchProgram[]; cwd?: string; environment?: Readonly<Record<string, string>> }>
-  | Readonly<{ kind: "bash"; command: string; cwd?: string; environment?: Readonly<Record<string, string>> }>
+/** THE ONE LAUNCH: every command is one shell line the computer runs under
+ * Bash with pipefail — a bounded run and a persistent session alike. */
+export type ComputerLaunch = Readonly<{ kind: "command"; command: string; programs?: readonly LaunchProgram[]; cwd?: string; environment?: Readonly<Record<string, string>> }>
 
 export type ComputerEvent =
   | Readonly<{ kind: "stdout" | "stderr"; bytes: Uint8Array }>
