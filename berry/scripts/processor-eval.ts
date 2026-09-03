@@ -172,14 +172,16 @@ const terminal = (head: Address, memory: Memory): boolean => {
   return event.kind === "output" && event.finishReason === "stop"
 }
 
-const execute = async (processor: Processor, memory: Memory, initial: Address, metrics: Metrics, depth = 0): Promise<Address> => {
+const execute = async (processor: Processor, model: Model, memory: Memory, initial: Address, metrics: Metrics, depth = 0): Promise<Address> => {
   if (depth > 8) throw new Error("frame depth exceeds 8")
   metrics.maxDepth = Math.max(metrics.maxDepth, depth)
   let head = initial
   for (let count = 0; count < 12; count += 1) {
     if (terminal(head, memory)) return head
     const before = new Set(line(memory, head).map(({ address }) => address.toString()))
-    const advanced = await processor.step(head, AbortSignal.timeout(120_000))
+    const context = processor.compile(head)
+    const generation = await model.generate(context, AbortSignal.timeout(120_000))
+    const advanced = processor.step(head, generation)
     metrics.steps += 1
     const added = line(memory, advanced).filter(({ address }) => !before.has(address.toString()))
     for (const { event } of added) {
@@ -191,7 +193,7 @@ const execute = async (processor: Processor, memory: Memory, initial: Address, m
       if (calls > 1) metrics.fanouts.push(calls)
     }
     const receipts = added.flatMap(({ event }) => event.kind === "receipt" ? [event] : [])
-    const children = await Promise.all(receipts.map((receipt) => execute(processor, memory, receipt.frame, metrics, depth + 1)))
+    const children = await Promise.all(receipts.map((receipt) => execute(processor, model, memory, receipt.frame, metrics, depth + 1)))
     head = children.reduce((caller, child) => processor.join(caller, child), advanced)
   }
   throw new Error("frame exceeds 12 processor steps")
@@ -419,11 +421,11 @@ for (const name of models) {
       const imported = importBundle(memory, bundle)
       if (!imported.equals(root)) throw new Error("Bundle import changed the root")
       model = new WireModel(name)
-      const processor = new Processor(memory, model, observe("runtime"))
+      const processor = new Processor(memory, observe("runtime"))
       const metrics: Metrics = { steps: 0, maxDepth: 0, instructions: [], callSystems: [], fanouts: [] }
       const boot = processor.boot(root, { scenario: scenario.name })
       const initial = scenario.input === undefined ? boot : processor.input(boot, [{ kind: "text", text: scenario.input }])
-      const head = await execute(processor, memory, initial, metrics)
+      const head = await execute(processor, model, memory, initial, metrics)
       const output = readEvent(memory, head)
       const final = output.kind === "output" ? output.items.filter((item) => !isInstruction(item)).map((item) => item.text).join("\n") : ""
       const actualCounts = counts(metrics.instructions)

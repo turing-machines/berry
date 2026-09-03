@@ -11,7 +11,10 @@ Berry crosses these boundaries:
 symbolic text --link(Memory)--> root
 Memory + root --exportBundle--> Bundle
 Bundle --import--> Memory + root
-Memory + root + Model --boot--> computation
+Memory + Bundle + HeadStorage --Machine.start--> computation
+Memory + head --Processor.compile--> Context
+Context + Model --generate--> Generation
+head + Generation --Processor.step--> head
 ```
 
 Linking happens before execution. The Processor never reads a source tree,
@@ -148,9 +151,9 @@ symbolic reference occurred.
 
 Text is arbitrary textual data. It is not intrinsically code or executable.
 `system` is only the role of an Address in Processor state. Any Block whose
-data is valid UTF-8 can occupy that role. A particular Model is an execution
-unit attached when the Processor runs; model identity is not embedded in the
-text or the boot record.
+data is valid UTF-8 can occupy that role. A Model consumes compiled Context and
+produces a Generation outside the deterministic step; model identity is not
+embedded in the text or boot record.
 
 ## 8. Execution record
 
@@ -194,7 +197,7 @@ Registers = { head, base, tag, frame? }
 
 Boot appends `boot(system=root)`. It has no predecessor and is the zero of its line.
 Its address becomes `head`, `base`, and `tag`, so the initial message window is
-empty. The Model is a Processor dependency and can be replaced without
+empty. The Model that produces the next Generation can be replaced without
 changing the imported Bundle.
 
 ## 9. Context compilation and addressability
@@ -265,10 +268,11 @@ alone cannot open a frame.
 ## 12. Ownership
 
 Memory owns immutable values and hash verification. Processor owns event
-meaning, register derivation, context compilation, and deterministic transitions.
-Model supplies proposed output. Machine owns heads, scheduling, cancellation,
-Bundle import, and any later external-I/O boundary, but may not move linking,
-name resolution, or source conventions into Processor.
+meaning, register derivation, context compilation, and transitions. Model
+supplies one proposed generation to one step. Machine owns the selected head,
+model scheduling, frame scheduling, and Bundle import. World owns outside input
+serialization and cancellation. None may move linking, name resolution, or
+source conventions into Processor.
 
 Processor may likewise emit structured observations of registers, compiled context,
 output, instruction results, fork, join, and faults through an explicitly
@@ -277,3 +281,42 @@ participate in register restoration or execution semantics.
 
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.
+
+## 13. Machine
+
+`HeadStorage` is the sole mutable persistence port above Memory:
+
+```text
+read() -> Address | absent
+write(head)
+```
+
+A fresh `Machine.start` requires a Bundle, imports it, and boots its derived
+root. A restored start takes neither Bundle nor argument and verifies the
+standing stored head. Machine commits the selected root head after every root
+input, step, and join. Child heads are execution-local until their ordered join
+makes them reachable from the selected root.
+
+Machine chooses a Model for every step from the derived registers. The choice
+is scheduling state, not an instruction, register, Block, or Bundle field. A
+closed call inherits `tag`, while the scheduler remains free to execute its
+frame with another Model.
+
+Before generating again on a line, Machine drives every open frame concurrently
+to terminal `stop`, then joins results in recorded slot order. A run has an
+explicit positive step bound and optional caller cancellation. One Machine
+admits only one run at a time.
+
+## 14. World
+
+World is the single outside door around a started Machine. It commits operator
+`input` only after a superseded generation has drained, serializes competing
+inputs, and owns the active cancellation signal. `resume` drives standing open
+work without fabricating an input event.
+
+World may expose read-only context, Block, Bundle, head, and activity
+projections. It does not interpret Block data, mutate registers, choose Models,
+link source symbols, or maintain a second head. Host capabilities such as a
+Computer remain explicit graph-blind ports; connecting any capability to model
+execution requires a separately stated Processor instruction law, never an
+implicit legacy Tool path.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { link } from "../link.ts"
+import { Machine, type HeadStorage, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { Block } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
@@ -9,6 +10,7 @@ import type { Context, Generation, GenerationItem, Model } from "../processor/mo
 import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
+import { World, type WorldTrace } from "../world/world.ts"
 
 class ProbeStorage implements ByteStorage {
   readonly bytes = new Map<string, Uint8Array>()
@@ -23,6 +25,18 @@ class ProbeStorage implements ByteStorage {
 
   replace(address: Address, bytes: Uint8Array): void {
     this.bytes.set(address.toString(), bytes.slice())
+  }
+}
+
+class ProbeHeads implements HeadStorage {
+  head: Address | undefined
+
+  read(): Address | undefined {
+    return this.head
+  }
+
+  write(head: Address): void {
+    this.head = head
   }
 }
 
@@ -44,6 +58,11 @@ class ScriptedModel implements Model {
     if (!Array.isArray(result)) return Promise.resolve(result as Generation)
     return Promise.resolve({ items: result, finishReason: result.some((item) => item.kind === "call") ? "tool" : "stop" })
   }
+}
+
+const advance = async (processor: Processor, head: Address, model: Model): Promise<Address> => {
+  const generation = await model.generate(processor.compile(head))
+  return processor.step(head, generation)
 }
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
@@ -170,18 +189,18 @@ const cases: readonly Case[] = [
           return [{ kind: "text", text: "ISOLATED_OK" }]
         },
       ])
-      const processor = new Processor(memory, model, (event) => observations.push(event))
+      const processor = new Processor(memory, (event) => observations.push(event))
       const boot = processor.boot(root)
       const initial = processor.input(boot, [{ kind: "text", text: "INHERITED_TOKEN" }])
-      const caller = await processor.step(initial)
+      const caller = await advance(processor, initial, model)
       const receipts = line(memory, caller).flatMap(({ event }) => event.kind === "receipt" ? [event] : [])
       assert.equal(receipts.length, 2)
       assert.deepEqual(receipts.map((receipt) => {
         const frame = line(memory, receipt.frame).at(-1)?.event
         return frame?.kind === "frame" ? frame.slot : undefined
       }), [1, 3])
-      const first = await processor.step(receipts[0]!.frame)
-      const second = await processor.step(receipts[1]!.frame)
+      const first = await advance(processor, receipts[0]!.frame, model)
+      const second = await advance(processor, receipts[1]!.frame, model)
       assert.throws(() => processor.join(caller, receipts[0]!.frame), /not terminal/)
       assert.throws(() => processor.join(processor.boot(root), first), /does not contain the frame request/)
       assert.throws(() => processor.join(caller, second), /out of order/)
@@ -196,6 +215,170 @@ const cases: readonly Case[] = [
     },
   },
   {
+    name: "machine-world-model-scheduling-and-restore",
+    run: async () => {
+      const source = new Memory(new ProbeStorage())
+      const root = link(source, {
+        root: "root",
+        units: new Map([
+          ["root", ["left=", { symbol: "left" }, "\nright=", { symbol: "right" }]],
+          ["left", ["LEFT_SYSTEM"]],
+          ["right", ["RIGHT_SYSTEM"]],
+        ]),
+      })
+      const bundle = exportBundle(source, root)
+      const memory = new Memory(new ProbeStorage())
+      const heads = new ProbeHeads()
+      const machineTrace: (MachineTrace | ProcessorTrace)[] = []
+      const worldTrace: WorldTrace[] = []
+      const rootModel = new ScriptedModel([
+        (context) => {
+          assert.equal(context.messages.at(-1)?.content, "RUN")
+          const systems = [...context.addresses].sort()
+          assert.equal(systems.length, 2)
+          return systems.map((system) => ({ kind: "call" as const, tool: "call", arguments: { system, base: "head" } }))
+        },
+        (context) => {
+          assert.equal(context.messages.filter((message) => message.role === "tool").length, 2)
+          return [{ kind: "text", text: "ROOT_OK" }]
+        },
+      ])
+      const taskContexts: Context[] = []
+      const taskModel: Model = {
+        generate: (context) => {
+          taskContexts.push(context)
+          if (context.system === "LEFT_SYSTEM") return Promise.resolve({ items: [{ kind: "text", text: "LEFT_OK" }], finishReason: "stop" })
+          if (context.system === "RIGHT_SYSTEM") return Promise.resolve({ items: [{ kind: "text", text: "RIGHT_OK" }], finishReason: "stop" })
+          throw new Error(`unexpected task system: ${context.system}`)
+        },
+      }
+      const selections: ReturnType<Processor["registers"]>[] = []
+      const machine = new Machine({
+        memory,
+        heads,
+        selectModel: (registers) => {
+          selections.push(registers)
+          return registers.frame === undefined ? rootModel : taskModel
+        },
+        observe: (event) => machineTrace.push(event),
+      })
+      const started = machine.start(bundle, { channel: "dialogue" })
+      const world = new World(machine, { maxSteps: 8, observe: (event) => worldTrace.push(event) })
+      const result = await world.input([{ kind: "text", text: "RUN" }])
+      assert.ok(machine.terminal)
+      assert.ok(heads.head?.equals(result.head))
+      assert.equal(result.steps, 4)
+      assert.equal(rootModel.contexts.length, 2)
+      assert.equal(taskContexts.length, 2)
+      assert.equal(selections.filter((registers) => registers.frame !== undefined).length, 2)
+      assert.ok(selections.every((registers) => registers.tag.equals(started.tag)))
+      const output = readEvent(memory, result.head)
+      assert.equal(output.kind === "output" ? output.items.find((item) => item.kind === "text")?.text : undefined, "ROOT_OK")
+      assert.ok(machineTrace.some((event) => event.kind === "machine.head" && event.transition === "join"))
+      assert.ok(worldTrace.some((event) => event.kind === "world.run.end" && event.steps === 4))
+      await world.shutdown()
+
+      const restored = new Machine({ memory, heads, selectModel: () => rootModel })
+      assert.ok(restored.start().head.equals(result.head))
+      assert.ok(restored.terminal)
+      restored.stop()
+    },
+  },
+  {
+    name: "world-input-supersedes-generation",
+    run: async () => {
+      const source = new Memory(new ProbeStorage())
+      const root = link(source, { root: "root", units: new Map([["root", ["ROOT_SYSTEM"]]]) })
+      const memory = new Memory(new ProbeStorage())
+      const heads = new ProbeHeads()
+      let entered!: () => void
+      const generating = new Promise<void>((resolve) => { entered = resolve })
+      let generations = 0
+      const model: Model = {
+        generate: (context, signal) => {
+          generations += 1
+          if (generations === 1) {
+            entered()
+            return new Promise((_resolve, reject) => {
+              const abort = (): void => reject(signal?.reason)
+              if (signal?.aborted === true) abort()
+              else signal?.addEventListener("abort", abort, { once: true })
+            })
+          }
+          assert.equal(context.messages.at(-1)?.content, "SECOND")
+          return Promise.resolve({ items: [{ kind: "text", text: "SECOND_OK" }], finishReason: "stop" })
+        },
+      }
+      const machine = new Machine({ memory, heads, selectModel: () => model })
+      machine.start(exportBundle(source, root))
+      const trace: WorldTrace[] = []
+      const world = new World(machine, { maxSteps: 4, observe: (event) => trace.push(event) })
+      const first = world.resume()
+      await generating
+      const second = world.input([{ kind: "text", text: "SECOND" }])
+      await assert.rejects(first, (error) => error instanceof DOMException && error.name === "AbortError")
+      const result = await second
+      assert.ok(machine.terminal)
+      assert.equal(generations, 2)
+      assert.ok(heads.head?.equals(result.head))
+      assert.ok(trace.some((event) => event.kind === "world.interrupt" && event.active && event.cause === "input"))
+      assert.equal(trace.some((event) => event.kind === "world.fault"), false)
+      await world.shutdown()
+    },
+  },
+  {
+    name: "machine-fanout-drains-after-fault",
+    run: async () => {
+      const source = new Memory(new ProbeStorage())
+      const root = link(source, {
+        root: "root",
+        units: new Map([
+          ["root", ["left=", { symbol: "left" }, "\nright=", { symbol: "right" }]],
+          ["left", ["LEFT_FAIL"]],
+          ["right", ["RIGHT_WAIT"]],
+        ]),
+      })
+      const memory = new Memory(new ProbeStorage())
+      const heads = new ProbeHeads()
+      const rootModel = new ScriptedModel([(context) => [...context.addresses].sort().map((system) => ({ kind: "call" as const, tool: "call", arguments: { system, base: "head" } }))])
+      let siblingDrained = false
+      const taskModel: Model = {
+        generate: (context, signal) => {
+          if (context.system === "LEFT_FAIL") return Promise.reject(new Error("left failed"))
+          return new Promise((_resolve, reject) => {
+            const abort = (): void => {
+              siblingDrained = true
+              reject(signal?.reason)
+            }
+            if (signal?.aborted === true) abort()
+            else signal?.addEventListener("abort", abort, { once: true })
+          })
+        },
+      }
+      const machine = new Machine({ memory, heads, selectModel: (registers) => registers.frame === undefined ? rootModel : taskModel })
+      machine.start(exportBundle(source, root))
+      await assert.rejects(() => machine.run(8), /left failed/)
+      assert.equal(siblingDrained, true)
+      assert.equal(machine.running, false)
+      machine.stop()
+    },
+  },
+  {
+    name: "machine-step-bound",
+    run: async () => {
+      const source = new Memory(new ProbeStorage())
+      const root = link(source, { root: "root", units: new Map([["root", ["ROOT"]]]) })
+      const memory = new Memory(new ProbeStorage())
+      const model: Model = { generate: () => Promise.resolve({ items: [{ kind: "text", text: "MORE" }], finishReason: "limit" }) }
+      const machine = new Machine({ memory, heads: new ProbeHeads(), selectModel: () => model })
+      machine.start(exportBundle(source, root))
+      await assert.rejects(() => machine.run(2), /exceeded 2 processor steps/)
+      assert.equal(machine.terminal, false)
+      assert.equal(machine.running, false)
+      machine.stop()
+    },
+  },
+  {
     name: "processor-invisible-address",
     run: async () => {
       const observations: ProcessorTrace[] = []
@@ -203,10 +386,10 @@ const cases: readonly Case[] = [
       const root = link(memory, { root: "root", units: new Map([["root", ["root"]]]) })
       const invisible = Address.hash(bytes(77))
       const model = new ScriptedModel([() => [{ kind: "call", tool: "load", arguments: { from: invisible.toString() } }]])
-      const processor = new Processor(memory, model, (event) => observations.push(event))
+      const processor = new Processor(memory, (event) => observations.push(event))
       const head = processor.boot(root)
       const before = closure(memory, head).length
-      await assert.rejects(() => processor.step(head), /not visible/)
+      await assert.rejects(() => advance(processor, head, model), /not visible/)
       assert.equal(closure(memory, head).length, before)
       assert.ok(observations.some((event) => event.kind === "processor.fault" && event.transition === "step"))
     },
@@ -223,11 +406,11 @@ const cases: readonly Case[] = [
           return { items: [{ kind: "text", text: "COMPLETE" }], finishReason: "stop" }
         },
       ])
-      const processor = new Processor(memory, model)
-      const partial = await processor.step(processor.boot(root))
+      const processor = new Processor(memory)
+      const partial = await advance(processor, processor.boot(root), model)
       const partialEvent = readEvent(memory, partial)
       assert.equal(partialEvent.kind === "output" ? partialEvent.finishReason : undefined, "limit")
-      const complete = await processor.step(partial)
+      const complete = await advance(processor, partial, model)
       const completeEvent = readEvent(memory, complete)
       assert.equal(completeEvent.kind === "output" ? completeEvent.finishReason : undefined, "stop")
       assert.equal(model.contexts.length, 2)
@@ -237,8 +420,8 @@ const cases: readonly Case[] = [
       const child = childMemory.get(parent)?.edges[0]
       assert.ok(child !== undefined)
       const inconsistent = new ScriptedModel([() => ({ items: [{ kind: "call", tool: "call", arguments: { system: child.toString(), base: "head" } }], finishReason: "stop" })])
-      const guarded = new Processor(childMemory, inconsistent)
-      await assert.rejects(() => guarded.step(guarded.boot(parent)), /finish reason stop has an instruction/)
+      const guarded = new Processor(childMemory)
+      await assert.rejects(() => advance(guarded, guarded.boot(parent), inconsistent), /finish reason stop has an instruction/)
     },
   },
 ]

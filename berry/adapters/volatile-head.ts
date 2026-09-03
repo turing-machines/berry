@@ -1,8 +1,8 @@
-import { Address } from "../memory/address.ts"
-import type { HeadPort } from "../processor/port.ts"
+import type { HeadStorage } from "../machine.ts"
+import type { Address } from "../memory/address.ts"
 
-/** Ephemeral implementation of the Processor head port. */
-export class VolatileHead implements HeadPort {
+/** In-process selected-head persistence. */
+export class VolatileHead implements HeadStorage {
   #address: Address | undefined
 
   read(): Address | undefined {

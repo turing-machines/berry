@@ -3,8 +3,8 @@ import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeHex } from "./hex.ts"
 import { decodeText } from "./text.ts"
-import type { Context, GenerationItem, Model } from "./model.ts"
-import { compile } from "./compile.ts"
+import type { Context, Generation, GenerationItem } from "./model.ts"
+import { compile as compileContext } from "./compile.ts"
 import { appendEvent, isInstruction, readEvent, type Content, type Event, type Instruction, type OutputItem } from "./record.ts"
 import { line, registers } from "./registers.ts"
 import { isJsonObject, type Json } from "./json.ts"
@@ -81,12 +81,10 @@ const terminal = (event: Event): boolean => event.kind === "output" && event.fin
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
 export class Processor {
   readonly #memory: Memory
-  readonly #model: Model
   readonly #observe: ProcessorObserver | undefined
 
-  constructor(memory: Memory, model: Model, observe?: ProcessorObserver) {
+  constructor(memory: Memory, observe?: ProcessorObserver) {
     this.#memory = memory
-    this.#model = model
     this.#observe = observe
   }
 
@@ -106,26 +104,52 @@ export class Processor {
     return after
   }
 
-  async step(headAt: Address, signal?: AbortSignal): Promise<Address> {
+  registers(head: Address) {
+    return registers(this.#memory, line(this.#memory, head))
+  }
+
+  compile(head: Address): Context {
+    const history = line(this.#memory, head)
+    const state = registers(this.#memory, history)
+    const context = compileContext(this.#memory, history, state)
+    this.#observe?.({ kind: "processor.context", head: state.head.toString(), messages: context.messages.length, visibleAddresses: context.addresses.size })
+    return context
+  }
+
+  terminal(head: Address): boolean {
+    return terminal(readEvent(this.#memory, head))
+  }
+
+  /** Frames whose recorded call has no result on the selected line. */
+  openFrames(head: Address): readonly Address[] {
+    const history = line(this.#memory, head)
+    const settled = new Set(history.flatMap(({ event }) => event.kind === "result" ? [`${event.request}:${event.slot}`] : []))
+    return Object.freeze(history.flatMap(({ event }) => {
+      if (event.kind !== "receipt") return []
+      const frame = readEvent(this.#memory, event.frame)
+      if (frame.kind !== "frame") throw new Error("receipt does not name a frame")
+      return settled.has(`${frame.request}:${frame.slot}`) ? [] : [event.frame]
+    }))
+  }
+
+  step(headAt: Address, generation: Generation): Address {
     try {
-      return await this.#step(headAt, signal)
+      return this.#step(headAt, generation)
     } catch (error) {
       this.#observe?.({ kind: "processor.fault", transition: "step", head: headAt.toString(), reason: reason(error) })
       throw error
     }
   }
 
-  async #step(headAt: Address, signal?: AbortSignal): Promise<Address> {
+  #step(headAt: Address, generation: Generation): Address {
     const history = line(this.#memory, headAt)
     const before = registers(this.#memory, history)
     if (terminal(history.at(-1)!.event)) return before.head
     this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
-    const context = compile(this.#memory, history, before)
-    this.#observe?.({ kind: "processor.context", head: before.head.toString(), messages: context.messages.length, visibleAddresses: context.addresses.size })
-    const response = await this.#model.generate(context, signal)
-    const items: OutputItem[] = response.items.map((item) => item.kind === "text" ? { kind: "text", text: item.text } : instruction(item, context))
-    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, finishReason: response.finishReason })
-    this.#observe?.({ kind: "processor.output", address: output.toString(), itemKinds: items.map((item) => item.kind), finishReason: response.finishReason })
+    const context = compileContext(this.#memory, history, before)
+    const items: OutputItem[] = generation.items.map((item) => item.kind === "text" ? { kind: "text", text: item.text } : instruction(item, context))
+    const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, finishReason: generation.finishReason })
+    this.#observe?.({ kind: "processor.output", address: output.toString(), itemKinds: items.map((item) => item.kind), finishReason: generation.finishReason })
     let head = output
     let slot = 0
     for (const item of items) {
