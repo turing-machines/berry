@@ -32,6 +32,10 @@ for (const file of files("world")) {
   permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier === "../machine.ts")
 }
 
+for (const file of files("server")) {
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../infra/") || specifier.startsWith("node:") || specifier === "ws")
+}
+
 const absent = [
   "memory/codec.ts",
   "memory/payload.ts",
@@ -45,6 +49,15 @@ const absent = [
   "adapters/dialect.ts",
   "adapters/openai.ts",
   "adapters/openrouter.ts",
+  "adapters/file-system.ts",
+  "adapters/host-clock.ts",
+  "adapters/http-diagnostic.ts",
+  "adapters/recall.ts",
+  "adapters/serper.ts",
+  "adapters/web-fetch.ts",
+  "server/page.ts",
+  "server/route.ts",
+  "server/view.ts",
   "world/port.ts",
   "world/tool.ts",
 ]

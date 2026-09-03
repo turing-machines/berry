@@ -17,6 +17,7 @@ import type { Context, Generation, GenerationItem, Model } from "../processor/mo
 import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
+import { BerryServer } from "../server/server.ts"
 import { World, type WorldTrace } from "../world/world.ts"
 import type { ComputerLaunch } from "../world/computer.ts"
 
@@ -102,6 +103,43 @@ const bundleBlocks = (bundle: Uint8Array): readonly Uint8Array[] => {
 type Case = Readonly<{ name: string; run: () => void | Promise<void> }>
 
 const cases: readonly Case[] = [
+  {
+    name: "server-world-projection",
+    run: async () => {
+      const source = new Memory(new ProbeStorage())
+      const root = link(source, { root: "root", units: new Map([["root", ["SERVER_SYSTEM"]]]) })
+      const memory = new Memory(new ProbeStorage())
+      const model = new ScriptedModel([() => [{ kind: "text", text: "SERVER_OK" }]])
+      const machine = new Machine({ memory, heads: new ProbeHeads(), selectModel: () => model })
+      machine.start(exportBundle(source, root))
+      const world = new World(machine, { maxSteps: 2 })
+      const server = new BerryServer({ world })
+      await server.listen(0)
+      try {
+        const address = server.address()
+        assert.ok(address !== undefined)
+        const door = `http://127.0.0.1:${address.port}`
+        const before = await (await fetch(`${door}/trace`)).json() as { head: string; terminal: boolean }
+        assert.equal(before.head, world.head.toString())
+        assert.equal(before.terminal, false)
+        const context = await (await fetch(`${door}/compile`)).json() as { system: string; messages: unknown[] }
+        assert.equal(context.system, "SERVER_SYSTEM")
+        assert.equal(context.messages.length, 0)
+        const sent = await (await fetch(`${door}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "RUN" }) })).json() as { head: string; steps: number }
+        assert.equal(sent.steps, 1)
+        assert.equal(sent.head, world.head.toString())
+        const block = await (await fetch(`${door}/memory?address=${sent.head}`)).json() as { address: string; data: string; edges: string[] }
+        assert.equal(block.address, sent.head)
+        assert.ok(block.data.length > 0)
+        assert.ok(block.edges.length > 0)
+        const bundle = new Uint8Array(await (await fetch(`${door}/bundle`)).arrayBuffer())
+        assert.ok(importBundle(new Memory(new ProbeStorage()), bundle).equals(world.head))
+      } finally {
+        await server.close()
+        await world.shutdown()
+      }
+    },
+  },
   {
     name: "seed-link-boundary",
     run: () => {

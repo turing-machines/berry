@@ -326,3 +326,16 @@ Computer remain explicit graph-blind ports. A capability enters execution only
 as a Model explicitly selected for one exact system Address. It receives the
 frame Context and returns a Generation; Processor records the ordinary closed
 call and knows neither the capability nor an implicit legacy Tool path.
+
+## 15. Transport
+
+Server is a stateless transport over World. Its complete current read surface
+is the selected head and activity, the exact compiled Context, one Block by
+Address, and the Bundle rooted at the selected head. Its write surface is
+operator input, resume, interrupt, and optional model selection. Address text
+is parsed only at this boundary. WebSocket notifications are wakeups for head
+or activity changes; they are never another state channel.
+
+The public wire contains plain JSON and imports no runtime type. It exposes no
+source symbols, paths, namespace, payload type, process registry, or mutable
+copy of a register.
