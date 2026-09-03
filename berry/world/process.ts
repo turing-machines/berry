@@ -200,7 +200,7 @@ export class ComputerSessions {
       kind: launch.kind,
       command: launch.command,
       ...(launch.kind === "command" && launch.programs !== undefined && launch.programs.length > 0 ? { programs: launch.programs.map((program) => program.address.value) } : {}),
-      notify: launch.notify ?? "every",
+      wake: launch.wake === true,
       ...(launch.route === undefined ? {} : { route: "url" in launch.route ? "declared" : "selected" }),
       ...(launch.pane === undefined ? {} : { pane: true }),
       restored,
@@ -307,7 +307,7 @@ export class ComputerSessions {
   async write(process: string, bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
     const state = this.#required(process)
     const written = await state.session.write(bytes, signal)
-    if (state.launch.notify === "terminal") state.owed = true
+    if (state.launch.wake !== true) state.owed = true
     return written
   }
 
@@ -385,7 +385,7 @@ export class ComputerSessions {
     let written: number
     try {
       written = await state.session.write(bytes, signal)
-      if (state.launch.notify === "terminal") state.owed = true
+      if (state.launch.wake !== true) state.owed = true
     } catch (error) {
       state.chain = state.chain.then(() => capture.settle("aborted"))
       await outcome
@@ -502,8 +502,7 @@ export class ComputerSessions {
         throw new Error(
           `computer run stopped at its ${timeout}ms foreground bound and the process was terminated. `
           + `A command that outlives the bound belongs in the background: re-run it with background true (bash) or spawn — `
-          + `it then keeps running as a named process whose recorded notify policy selects later observations `
-          + `(routine server telemetry belongs on notify "terminal"; use "every" only when every event is computational input).`
+          + `it then keeps running as a named process whose stream is held for your pull (stdin with empty text and waitFor) and whose end wakes you.`
           + `${out === "" ? "" : `\nstdout tail: ${out}`}${err === "" ? "" : `\nstderr tail: ${err}`}`,
         )
       }
@@ -586,15 +585,17 @@ export class ComputerSessions {
   }
 
   #deliverNotice(process: string, state: SessionState, delivery: Delivery): void {
-    // Admission and wake are one caller-owned policy. Output that no future
-    // transition selected is not computational history: appending a server's
-    // access log every poll would make presentation traffic the machine state.
-    // Explicit spawn/stdin captures bypass this road and therefore retain the
-    // exact observed prefix regardless of policy.
-    const policy = state.launch.notify ?? "every"
+    // THE QUIET SESSION: output that no future transition selected is not
+    // computational history — appending a server's access log every poll
+    // made presentation traffic the machine's state and woke a model thirty
+    // times — so a stream frame is held unless the caller opted its program's
+    // lines in as words (`wake`), or the frame is the answer owed after the
+    // machine's own write. Explicit spawn/stdin captures bypass this road and
+    // therefore retain the exact observed prefix regardless.
+    const wakeAll = state.launch.wake === true
     const stream = delivery.kind === "stdout" || delivery.kind === "stderr"
-    const owed = policy === "terminal" && stream && state.owed
-    if (stream && policy !== "every" && !owed) {
+    const owed = stream && state.owed
+    if (stream && !wakeAll && !owed) {
       // A route declaration is a control-plane fact even on a quiet stream. It
       // changes the live registry and its redacted marker must stand in the
       // record; ordinary stdout/stderr has no such effect and is omitted.
@@ -616,18 +617,18 @@ export class ComputerSessions {
     // route evidence selects nothing and carries nothing.
     const prefix = delivery.kind === "route" || delivery.kind === "pane" ? [] : this.#prefix(process, state)
     const notice = [...prefix, ...this.#notice(process, state, state.sequence++, delivery)]
-    // THE WRITE DEBT: a written-to terminal-policy session owes one waking
-    // answer. An in-band capture may have carried only the command's echo, so
-    // the debt survives it and rides this road. Route evidence is an event
-    // like any other under the observation policy: `every` wakes on it — a
-    // model that published and halted to wait for the upstream's answer
-    // meets it — `terminal` and `never` record it quietly; a pane's first
-    // attach wakes nobody, the glass raises the tab on that fact.
+    // THE WRITE DEBT: a written-to quiet session owes one waking answer. An
+    // in-band capture may have carried only the command's echo, so the debt
+    // survives it and rides this road. The process end always wakes — the
+    // one completion notice every harness sends. Route evidence rides the
+    // spawn receipt; a late one is recorded quietly unless the program's
+    // lines are words; a pane's first attach wakes nobody, the glass raises
+    // the tab on that fact.
     const wakes = delivery.kind === "pane"
       ? false
       : delivery.kind === "route"
-        ? policy === "every"
-        : policy === "every" || (policy === "terminal" && (!stream || state.owed))
+        ? wakeAll
+        : wakeAll || !stream || state.owed
     const wake = !this.#closing && !state.quiet && wakes
     if (wake && stream) state.owed = false
     this.#log?.trace("session_admitted", { process, kind: delivery.kind, sequence: state.sequence - 1, wake, prefix: prefix.length > 0 })

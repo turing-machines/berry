@@ -7,8 +7,8 @@ video, audio, logins that survive restarts. The `shared-browser` program
 is the other operator: your driver on the machine's own road. Do not call it
 as a bounded tool. Spawn it as one shell line, `#shared-browser --url
 <address>` (a bare `<address>` reads the same) — the namespace label under
-the local mark stands where the program runs — set the `pane` title, set
-`notify` to `terminal`, and await readiness with `waitFor: "stderr"`: the
+the local mark stands where the program runs — set the `pane` title, and
+await readiness with `waitFor: "stderr"`: the
 receipt carries the program's `ready` event, which lists its command
 dialect. The program's source is that addressed value itself: `load` the
 label to read it — never hunt the host for a binary.
@@ -27,9 +27,9 @@ events — ready, faults — arrive on stderr.
 The machine provisions the pane at the spawn and hands the program its
 drive wire; the pane stands — and the glass raises its dock tab — once the
 program attaches that wire, and the record states it as a `pane` event; a
-program that dies before attaching leaves no tab. Spawn with
-`notify: "terminal"`: output that follows your own write wakes you
-once — you never sleep on your own answer.
+program that dies before attaching leaves no tab. The session is quiet:
+output that follows your own write wakes you once — you never sleep on
+your own answer.
 
 1. YOUR road in is `stdin`: one JSON object per line, exactly one
    command, answered line-for-line on stdout — stdout carries answers

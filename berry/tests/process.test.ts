@@ -94,7 +94,7 @@ test("a persistent session publishes nothing before its spawn acknowledgement an
   const process = sessions.name(origin, 2)
 
   assert.equal(process, `process:${"a".repeat(64)}:2`)
-  await sessions.open(process, { kind: "command", command: "fixture" })
+  await sessions.open(process, { kind: "command", command: "fixture", wake: true })
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("one\n") })
   external.emit({ kind: "stderr", bytes: new TextEncoder().encode("two\n") })
@@ -129,7 +129,7 @@ test("spawn carries the observed prefix through a selected event without competi
   const invocation = { output, at: 3, tool: "spawn", args: {}, references: new Map<string, Address>() }
   const tool = new SpawnTool({ sessions, memory })
 
-  const pending = tool.invoke({ command: "fixture", waitFor: "stdout", timeoutMs: 100 }, undefined, invocation)
+  const pending = tool.invoke({ command: "fixture", wake: true, waitFor: "stdout", timeoutMs: 100 }, undefined, invocation)
   await until(() => computer.processes.length === 1)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stderr", bytes: new TextEncoder().encode("boot\n") })
@@ -158,14 +158,14 @@ test("a quiet awaited spawn survives its wall: the receipt states outcome timeou
   const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
   const tool = new SpawnTool({ sessions, memory })
 
-  const content = await tool.invoke({ command: "silent", waitFor: "event", timeoutMs: 2 }, undefined, invocation)
+  const content = await tool.invoke({ command: "silent", wake: true, waitFor: "event", timeoutMs: 2 }, undefined, invocation)
   assert.deepEqual(content, [{
     kind: "json",
     value: {
       ok: true,
       process: sessions.name(output, 0),
       state: "running",
-      launch: { kind: "command", command: "silent" },
+      launch: { kind: "command", command: "silent", wake: true },
       awaited: "event",
       outcome: "timeout",
     },
@@ -352,7 +352,7 @@ test("revival reapplies the recorded route selector to the restarted process ins
       ok: true,
       process,
       state: "running",
-      launch: { kind: "command", command: "server", notify: "terminal", route: { from: "/endpoint", title: "service" } },
+      launch: { kind: "command", command: "server", route: { from: "/endpoint", title: "service" } },
     },
   }]))
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
@@ -396,6 +396,7 @@ test("the seeded MCP gateway owns one persistent stdio server and bounded client
     kind: "command",
     command: `${programToken(gateway)} --socket .mcp/fixture.sock -- ${process.execPath} ${fixture}`,
     programs: [{ address: gateway, bytes: gatewayBytes }],
+    wake: true,
   })
   sessions.commit(sessionName)
   await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "text" && part.text.includes('"event":"ready"'))))
@@ -531,7 +532,7 @@ test("the caller's observation policy: terminal omits unselected streams and wak
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"c".repeat(64)}`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "server", notify: "terminal" })
+  await sessions.open(process, { kind: "command", command: "server" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("GET /api 200\n") })
@@ -544,7 +545,7 @@ test("the caller's observation policy: terminal omits unselected streams and wak
   assert.deepEqual(notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []), ["GET /api 200\n", "warn\n"])
   assert.deepEqual(notices[0]?.content[notices[0].content.length - 1], { kind: "json", value: { process, sequence: 2, event: "exit", code: 0, signal: null } })
   // the policy rides the recorded launch, so revival restores it
-  assert.deepEqual(sessions.describe({ kind: "command", command: "server", notify: "terminal" }), { kind: "command", command: "server", notify: "terminal" })
+  assert.deepEqual(sessions.describe({ kind: "command", command: "server" }), { kind: "command", command: "server" })
   await sessions.shutdown()
 })
 
@@ -556,7 +557,7 @@ test("a written-to terminal-policy session owes one waking answer: the next outp
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"c".repeat(63)}d`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "terminal", notify: "terminal" })
+  await sessions.open(process, { kind: "command", command: "terminal" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
 
@@ -578,7 +579,7 @@ test("a written-to terminal-policy session owes one waking answer: the next outp
   await sessions.shutdown()
 })
 
-test("never omits stream noise and records only terminal state without waking", async () => {
+test("THE QUIET SESSION holds stream noise and its end wakes once, carrying what stood", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
@@ -586,14 +587,14 @@ test("never omits stream noise and records only terminal state without waking", 
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"c".repeat(63)}f`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "watcher", notify: "never" })
+  await sessions.open(process, { kind: "command", command: "watcher" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("tick\n") })
   external.emit({ kind: "stderr", bytes: new TextEncoder().encode("access\n") })
   external.emit({ kind: "exit", code: 7, signal: null })
   await until(() => notices.length === 1)
-  assert.equal(notices[0]?.wake, false)
+  assert.equal(notices[0]?.wake, true)
   assert.deepEqual(notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []), ["tick\n", "access\n"])
   assert.deepEqual(notices[0]?.content[notices[0].content.length - 1], { kind: "json", value: { process, sequence: 2, event: "exit", code: 7, signal: null } })
   await sessions.shutdown()
@@ -608,7 +609,7 @@ test("a launch route selects and redacts a third-party JSON endpoint even on a t
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"c".repeat(63)}a`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "viewer", notify: "terminal", route: { from: "/url", title: "panel" } })
+  await sessions.open(process, { kind: "command", command: "viewer", route: { from: "/url", title: "panel" } })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   const key = "5ecret5ecret5ecret5ecret5ecret5e"
@@ -709,7 +710,7 @@ test("THE HOLD: unselected output under a quiet policy stands for the pull, coal
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"d".repeat(63)}1`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "server", notify: "terminal" })
+  await sessions.open(process, { kind: "command", command: "server" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"screen-added"}\n') })
@@ -737,7 +738,7 @@ test("THE HOLD leads every selecting act: a real write's wait carries the hold a
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"d".repeat(63)}2`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "shell", notify: "terminal" })
+  await sessions.open(process, { kind: "command", command: "shell" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("old\n") })
@@ -751,7 +752,7 @@ test("THE HOLD leads every selecting act: a real write's wait carries the hold a
   assert.deepEqual(awaited.content.flatMap((part) => part.kind === "text" ? [part.text] : []), ["old\n", "answer\n"])
   // the last words before death ride the terminal receipt, in order, and wake
   const dying = sessions.name(origin, 1)
-  await sessions.open(dying, { kind: "command", command: "server", notify: "terminal" })
+  await sessions.open(dying, { kind: "command", command: "server" })
   sessions.commit(dying)
   const second = computer.processes[1] as FakeProcess
   second.emit({ kind: "stderr", bytes: new TextEncoder().encode("fatal: out of memory\n") })
@@ -772,7 +773,7 @@ test("THE HOLD is bounded: the oldest bytes fall off at a line, counted on the r
   sessions.connect(() => undefined)
   const origin = Address.parse(`sha256:${"d".repeat(63)}3`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "chatty", notify: "never" })
+  await sessions.open(process, { kind: "command", command: "chatty" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("aaaaaaaa\n") })
@@ -794,7 +795,7 @@ test("a pane view stands from the program's drive attach, stated as a pane event
   const origin = Address.parse(`sha256:${"d".repeat(63)}7`)
   // the launcher that dies at argv: provisioned, never driven, never a view
   const dead = sessions.name(origin, 0)
-  await sessions.open(dead, { kind: "command", command: "browser", notify: "terminal", pane: { title: "YouTube" } })
+  await sessions.open(dead, { kind: "command", command: "browser", pane: { title: "YouTube" } })
   sessions.commit(dead)
   assert.deepEqual(sessions.views(), [])
   const first = computer.processes[0] as FakeProcess
@@ -805,7 +806,7 @@ test("a pane view stands from the program's drive attach, stated as a pane event
   assert.equal(notices.some((notice) => JSON.stringify(notice.content).includes('"pane"')), false)
   // the one that drives: the attach is the evidence, recorded and quiet, and the view stands until death
   const live = sessions.name(origin, 1)
-  await sessions.open(live, { kind: "command", command: "browser", notify: "terminal", pane: { title: "YouTube" } })
+  await sessions.open(live, { kind: "command", command: "browser", pane: { title: "YouTube" } })
   sessions.commit(live)
   assert.deepEqual(sessions.views(), [])
   const session = sessions.paneByProcess(live)
@@ -846,7 +847,7 @@ test("THE UNPUBLISHED ADDRESS is stated where it appears: an owned session's loo
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"d".repeat(63)}5`)
   const unrouted = sessions.name(origin, 0)
-  await sessions.open(unrouted, { kind: "command", command: "node server.cjs" })
+  await sessions.open(unrouted, { kind: "command", command: "node server.cjs", wake: true })
   sessions.commit(unrouted)
   const first = computer.processes[0] as FakeProcess
   first.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"server-started","url":"http://localhost:63817/?key=abc"}\n') })
@@ -858,7 +859,7 @@ test("THE UNPUBLISHED ADDRESS is stated where it appears: an owned session's loo
   assert.match(spoken, /spawn\.route\.from selects a dynamic one/)
 
   const routed = sessions.name(origin, 1)
-  await sessions.open(routed, { kind: "command", command: "node server.cjs", route: { from: "/url", title: "panel" } })
+  await sessions.open(routed, { kind: "command", command: "node server.cjs", wake: true, route: { from: "/url", title: "panel" } })
   sessions.commit(routed)
   const second = computer.processes[1] as FakeProcess
   second.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"server-started","url":"http://localhost:63818/?key=abcdefabcdefabcdef"}\n') })
@@ -876,7 +877,7 @@ test("THE CONCEALMENT is one law over every observation: a command's output that
   sessions.connect(() => undefined)
   const origin = Address.parse(`sha256:${"d".repeat(63)}4`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "viewer", notify: "terminal", route: { from: "/url" } })
+  await sessions.open(process, { kind: "command", command: "viewer", route: { from: "/url" } })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"type":"server-started","port":7319,"url":"http://localhost:7319/?key=0123456789abcdef0123456789abcdef"}\n') })
@@ -947,7 +948,7 @@ test("a stdout route declaration publishes one process-owned route: the record k
 
 
 
-test("the tool key gate is the schema itself: spawn admits every schema key (notify included) and a refusal names the foreign key with the lawful set", async () => {
+test("the tool key gate is the schema itself: spawn admits every schema key (wake included) and a refusal names the foreign key with the lawful set", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
@@ -955,13 +956,13 @@ test("the tool key gate is the schema itself: spawn admits every schema key (not
   const spawnTool = new SpawnTool({ memory, sessions })
   const invocation = { output: Address.parse(`sha256:${"e".repeat(64)}`), at: 0, tool: "spawn", args: null, references: new Map<string, Address>() }
 
-  const content = await spawnTool.invoke({ command: "fixture", notify: "terminal", route: { from: "/url", title: "service", raise: false } }, undefined, invocation)
+  const content = await spawnTool.invoke({ command: "fixture", wake: true, route: { from: "/url", title: "service", raise: false } }, undefined, invocation)
   const receipt = content[0]
   assert.ok(receipt?.kind === "json" && typeof receipt.value === "object" && receipt.value !== null && !Array.isArray(receipt.value))
-  const record = receipt.value as Readonly<{ ok: boolean; launch: Readonly<{ notify?: string; route?: Json }> }>
+  const record = receipt.value as Readonly<{ ok: boolean; launch: Readonly<{ wake?: boolean; route?: Json }> }>
   assert.equal(record.ok, true)
   // the policy rides the recorded launch
-  assert.equal(record.launch.notify, "terminal")
+  assert.equal(record.launch.wake, true)
   assert.deepEqual(record.launch.route, { from: "/url", title: "service", raise: false })
 
   await assert.rejects(
@@ -979,7 +980,7 @@ test("the tool key gate is the schema itself: spawn admits every schema key (not
 
   await assert.rejects(
     spawnTool.invoke({ command: "fixture", bogus: 1 }, undefined, { ...invocation, at: 4 }),
-    /spawn does not take "bogus" — its arguments are exactly .*notify/,
+    /spawn does not take "bogus" — its arguments are exactly .*wake/,
   )
   spawnTool.abandoned(invocation)
   await sessions.shutdown()
@@ -997,14 +998,14 @@ test("THE PROGRAM IN THE LINE: a marked label in a spawn line is the program mat
   const invocation = { output, at: 0, tool: "spawn", args: { command }, references: new Map([["#shared-browser", program]]) }
   const tool = new SpawnTool({ memory, sessions })
 
-  const content = await tool.invoke({ command, notify: "terminal" }, undefined, invocation)
+  const content = await tool.invoke({ command }, undefined, invocation)
   const token = programToken(program)
   assert.deepEqual(computer.launches[0], { kind: "command", command: `${token} --url 'http://127.0.0.1:7317/?q=a b'`, programs: [{ token, bytes: programBytes }] })
   assert.deepEqual(content[0]?.kind === "json" ? content[0].value : undefined, {
     ok: true,
     process: sessions.name(output, 0),
     state: "running",
-    launch: { kind: "command", command: `${token} --url 'http://127.0.0.1:7317/?q=a b'`, notify: "terminal" },
+    launch: { kind: "command", command: `${token} --url 'http://127.0.0.1:7317/?q=a b'` },
   })
   // the program's bytes are the receipt's own typed edge: revival finds them by the token
   assert.ok(content.some((part) => part.kind === "block" && part.block.equals(program)))
@@ -1066,7 +1067,7 @@ test("a published route's receipt carries the upstream's own answer to the machi
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"b".repeat(63)}c`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "site", notify: "never" })
+  await sessions.open(process, { kind: "command", command: "site" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
 
@@ -1086,7 +1087,7 @@ test("a published route's receipt carries the upstream's own answer to the machi
   // under every, the route event wakes the machine — a model that published
   // and halted to wait for the upstream's answer meets it
   const eager = sessions.name(origin, 1)
-  await sessions.open(eager, { kind: "command", command: "site", notify: "every" })
+  await sessions.open(eager, { kind: "command", command: "site", wake: true })
   sessions.commit(eager)
   const external2 = computer.processes[1] as FakeProcess
   external2.emit({ kind: "stdout", bytes: new TextEncoder().encode(`{"route":{"url":"http://127.0.0.1:${address.port}/","title":"eager"}}\n`) })
@@ -1118,7 +1119,7 @@ test("an awaited stdin carries the observed prefix through the first selected ev
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"a".repeat(63)}b`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "shell", notify: "terminal" })
+  await sessions.open(process, { kind: "command", command: "shell" })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
 
@@ -1287,7 +1288,7 @@ test("a declared endpoint that answers nothing within the wall is unpublished on
   const output = Address.parse(`sha256:${"e".repeat(63)}3`)
   const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
   const tool = new SpawnTool({ sessions, memory })
-  const content = await tool.invoke({ command: "slow-server", waitFor: "stdout", timeoutMs: 60, notify: "every", route: { url: `http://127.0.0.1:${port}/`, title: "slow" } }, undefined, invocation)
+  const content = await tool.invoke({ command: "slow-server", waitFor: "stdout", timeoutMs: 60, wake: true, route: { url: `http://127.0.0.1:${port}/`, title: "slow" } }, undefined, invocation)
   const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
   assert.equal(receipt?.["outcome"], "timeout")
   assert.equal(receipt?.["route"], "unpublished")
@@ -1364,7 +1365,7 @@ test("THE ROUTED WAIT RUNS TO THE ROUTE'S STANDING: a banner before the bind, or
   // a declared endpoint: the server announces itself in prose, then binds
   const output = Address.parse(`sha256:${"e".repeat(63)}5`)
   const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
-  const pending = tool.invoke({ command: "flask run", waitFor: "stdout", timeoutMs: 8_000, notify: "terminal", route: { url: `http://127.0.0.1:${port}/`, title: "flask" } }, undefined, invocation)
+  const pending = tool.invoke({ command: "flask run", waitFor: "stdout", timeoutMs: 8_000, route: { url: `http://127.0.0.1:${port}/`, title: "flask" } }, undefined, invocation)
   await until(() => computer.processes.length === 1)
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode(` * Running on http://127.0.0.1:${port}/\n`) })
@@ -1483,7 +1484,7 @@ test("THE PRESENTABLE ANSWER: a titled route on a 404 stands as transport, raise
 
   const output = Address.parse(`sha256:${"e".repeat(63)}7`)
   const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
-  const content = await tool.invoke({ command: "python3 app.py", waitFor: "stdout", timeoutMs: 8_000, notify: "every", route: { url: `http://127.0.0.1:${address.port}/`, title: "app" } }, undefined, invocation)
+  const content = await tool.invoke({ command: "python3 app.py", waitFor: "stdout", timeoutMs: 8_000, wake: true, route: { url: `http://127.0.0.1:${address.port}/`, title: "app" } }, undefined, invocation)
   const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
   assert.equal(receipt?.["route"], "published")
   assert.equal(receipt?.["view"], "waiting")
@@ -1506,7 +1507,7 @@ test("THE PRESENTABLE ANSWER: a titled route on a 404 stands as transport, raise
 
   // an API-only route stands on its first answer, 404 included, and its watch ends there
   const api = { output, at: 1, tool: "spawn", args: {}, references: new Map<string, Address>() }
-  const apiContent = await tool.invoke({ command: "python3 api.py", waitFor: "stdout", timeoutMs: 8_000, notify: "every", route: { url: `http://127.0.0.1:${address.port}/api` } }, undefined, api)
+  const apiContent = await tool.invoke({ command: "python3 api.py", waitFor: "stdout", timeoutMs: 8_000, wake: true, route: { url: `http://127.0.0.1:${address.port}/api` } }, undefined, api)
   const apiReceipt = apiContent[0]?.kind === "json" ? apiContent[0].value as Record<string, unknown> : undefined
   assert.equal(apiReceipt?.["route"], "published")
   assert.equal(apiReceipt?.["view"], undefined)
@@ -1553,7 +1554,7 @@ test("THE METERED LINE: a run of identical lines is one line and a count in the 
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"e".repeat(63)}9`)
   const process = sessions.name(origin, 0)
-  await sessions.open(process, { kind: "command", command: "python3 server.py", notify: "every" })
+  await sessions.open(process, { kind: "command", command: "python3 server.py", wake: true })
   sessions.commit(process)
   const external = computer.processes[0] as FakeProcess
   const poll = '[127.0.0.1] "GET /api HTTP/1.1" 200 -\n'
@@ -1569,7 +1570,7 @@ test("THE METERED LINE: a run of identical lines is one line and a count in the 
 
   // under a quiet policy the hold coalesces the polls, and the pull meters the run it releases
   const quiet = sessions.name(origin, 1)
-  await sessions.open(quiet, { kind: "command", command: "python3 server.py", notify: "terminal" })
+  await sessions.open(quiet, { kind: "command", command: "python3 server.py" })
   sessions.commit(quiet)
   const server = computer.processes[1] as FakeProcess
   for (let n = 0; n < 5; n += 1) server.emit({ kind: "stderr", bytes: new TextEncoder().encode(poll) })

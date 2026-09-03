@@ -506,6 +506,15 @@ export class ContextCompiler {
         return { address: block.address, role: "user", content }
       }
       case "output": {
+        // THE WATCHDOG'S FACE: the wall's terminal is the machine's statement,
+        // projected as a word to the model like a monitor's, never as the
+        // model's own turn (a live model copied the terminal's JSON as its
+        // next answer, twice)
+        if (block.body.status === "watchdog") {
+          const fact = block.body.items.find((item) => item.kind === "json")
+          const wall = fact?.kind === "json" && CanonicalCodec.isRecord(fact.value) ? fact.value : {}
+          return { address: block.address, role: "user", content: [{ type: "text", text: `[watchdog: the ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")} — and this pass ended; the record holds what stood, and the next word begins from it]` }] }
+        }
         let at = 0
         const content: ModelContent[] = block.body.items.flatMap((item) => {
           if (item.kind !== "call") return this.#contentBlocks([item], block, addresses)

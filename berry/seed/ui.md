@@ -143,17 +143,14 @@ its loopback URL to the operator, or start a second presentation server.
    Berry route, never the private upstream; operator input goes through the
    proxy to the program and never into the record. `{"route":null}` withdraws;
    process death removes it without a cleanup pass; only loopback http(s) is
-   lawful. Choose `notify` by what the server prints: `terminal` when its
-   stdout is telemetry, `every` when its stdout lines are the program's own
-   protocol — readiness, screen changes, the operator's answers — because an
-   omitted line never wakes this machine; the pull (`stdin` with empty
-   `text` and `waitFor`) reads what a quiet session held. A spawn receipt
+   lawful. The session is quiet: the server's stream is held, the pull
+   (`stdin` with empty `text` and `waitFor`) reads what it held, and only
+   its end wakes you — never set `wake` on a server. A spawn receipt
    that says `route: "unpublished"` names the cause — the declared port not
    yet bound, or a readiness line that never reached the pipe (a runtime
    block-buffers stdout behind a pipe, so write the line and flush it; the
    machine runs Python unbuffered) — and no tab stands: never read it as a
-   published route; a late answer arrives as the route event under the
-   session's `notify` policy. A third-party launcher that daemonizes, uses `nohup`, or
+   published route; a late answer arrives as a quiet route event. A third-party launcher that daemonizes, uses `nohup`, or
    returns while its server continues must not own this lifecycle: select its
    foreground form so one supervised `spawn` owns process, route and revival.
    Omit `--open`, “share URL”, and equivalent host-browser flags even when the

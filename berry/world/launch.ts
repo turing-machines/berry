@@ -11,19 +11,17 @@ import { valueBytes } from "./files.ts"
  * reading are inverses here, so a launch field added to one is added to
  * the other in the same place; the external form is the Computer's own. */
 
-/** The session's observation policy, chosen by the spawn's caller — the owner
- * of the process's meaning. `every` admits and wakes on every event (the
- * bounded default). `terminal` omits unselected stream noise from the causal
- * record and wakes on process end — and admits one answer after the machine's
- * own stdin write. `never` likewise omits stream noise and records terminal
- * state without waking. Omitted is not dropped: THE HOLD keeps unselected
- * stream output, bounded, and every selecting act on the session — an
- * awaited stdin (the empty-text pull first of all), the answer owed after
- * the machine's own write, the terminal — carries what stood as its prefix.
- * Explicit waits always carry what they select, and a live-route
- * declaration remains a control fact rather than being discarded as stream
- * noise. The policy rides the RECORDED launch, so revival restores it. */
-export type SessionNotify = "every" | "terminal" | "never"
+/** THE QUIET SESSION: a process's stream is held, bounded, for the
+ * machine's next selecting act — an awaited stdin (the empty-text pull
+ * first of all), the answer owed after the machine's own write, the
+ * terminal — and only the process end and that owed answer wake the
+ * machine; this is the road every harness converged on (pull, one
+ * completion notice), and the one a live tape demanded after a server's
+ * access log woke a model thirty times. `wake` is the one opt-in: every
+ * line of this program is a word to the machine, as an operator's word
+ * would be — for a program its caller wrote to print only events. A
+ * live-route declaration remains a control fact under either. The choice
+ * rides the RECORDED launch, so revival restores it. */
 
 /** A pane ask on the recorded launch: this process presents as a real
  * browser pane on the glass, and the machine mints the drive capability
@@ -75,8 +73,8 @@ export const programToken = (address: Address): string => `#${address.digest}`
 const PROGRAM_TOKEN = /#[0-9a-f]{64}(?![0-9a-f])/g
 
 export type SessionLaunch =
-  | Readonly<{ kind: "command"; command: string; programs?: readonly SessionProgram[]; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
-  | Readonly<{ kind: "bash"; command: string; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
+  | Readonly<{ kind: "command"; command: string; programs?: readonly SessionProgram[]; cwd?: string; wake?: true; pane?: SessionPane; route?: SessionRoute }>
+  | Readonly<{ kind: "bash"; command: string; cwd?: string; wake?: true; pane?: SessionPane; route?: SessionRoute }>
 
 /** RFC 6901 is the standing selector for structured process output. Keeping
  * the spelling standard avoids inventing an application-specific readiness
@@ -92,7 +90,7 @@ export const jsonPointerSegments = (pointer: string): readonly string[] => {
 
 /** The launch as the record keeps it. */
 export const describeLaunch = (launch: SessionLaunch): Json => {
-  const notify = launch.notify === undefined ? {} : { notify: launch.notify }
+  const notify = launch.wake === true ? { wake: true } : {}
   const pane = launch.pane === undefined ? {} : { pane: { title: launch.pane.title } }
   const route = launch.route === undefined ? {} : { route: { ...routeBinding(launch.route), ...(launch.route.title === undefined ? {} : { title: launch.route.title }), ...(launch.route.raise === undefined ? {} : { raise: launch.route.raise }) } }
   return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...pane, ...route }
@@ -132,8 +130,7 @@ const restoreBinding = (routed: Json | undefined): RouteBinding | undefined => {
 export const restoreLaunch = (memory: Memory, value: Json | undefined, result: Block): SessionLaunch | undefined => {
   if (!CanonicalCodec.isRecord(value) || typeof value["kind"] !== "string") return undefined
   const cwd = typeof value["cwd"] === "string" ? value["cwd"] : undefined
-  const spoken = value["notify"]
-  const notify: { notify?: SessionNotify } = spoken === "every" || spoken === "terminal" || spoken === "never" ? { notify: spoken } : {}
+  const notify: { wake?: true } = value["wake"] === true ? { wake: true } : {}
   // The recorded pane ask revives with the launch; provision then
   // mints a FRESH capability — the reservation is never weakened.
   const asked = value["pane"]

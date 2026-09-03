@@ -1069,26 +1069,30 @@ cannot slip past, and the observed prefix through the first accepted event is
 consumed from the stream and carried by the stdin result — one physical event
 keeps one computational receipt, and a writer reads its answer without a
 second pass. A timeout or abort releases every held event back onto the
-ordinary road in order. Afterwards each process event admitted by the launch's
-observation policy enters World as the ordinary `input` Block the compiler and
-glass already render, distinguished only by `process` provenance. A physical
-event is therefore either omitted by the recorded policy or has exactly one
-computational receipt; an admitted event cannot race its own spawn
-acknowledgement. Per-session order is observed order. The spawn's caller — the
-owner of the process's meaning — selects that policy on the recorded launch:
-`every` (the default) admits and wakes per event; `terminal` omits unselected
-stdout/stderr from the causal record, admits and wakes on process end, and
-admits one waking answer after the machine's own stdin write; `never` likewise
-omits unselected stream output and records process end without waking. An
-explicit spawn/stdin wait always carries the exact prefix it selected. Omitted
-is held, not dropped: the session keeps unselected stream output, bounded, and
-every selecting act on it — an awaited stdin, first of all the empty-text
-pull; the one answer owed after the machine's own write; the terminal —
-carries what stood as its prefix, adjacent frames of one stream coalesced,
-what the bound let fall counted on that receipt. Observed order is therefore
-record order even under a quiet policy, and a program's stdout protocol —
-readiness, state changes, the operator's answers — belongs on `every`, since
-a held line wakes nobody.
+ordinary road in order. Afterwards each process event the session admits
+enters World as the ordinary `input` Block the compiler and glass already
+render, distinguished only by `process` provenance. A physical event is
+therefore either held by the session or has exactly one computational
+receipt; an admitted event cannot race its own spawn acknowledgement.
+Per-session order is observed order. THE QUIET SESSION is the one
+observation law: unselected stdout/stderr is held, bounded, out of the
+causal record — the road every harness converged on, pull and one
+completion notice (Claude Code's background task, Codex's yielded exec,
+OpenHands' continued command, Terminus's screen) — the process end admits
+and wakes, and one answer after the machine's own stdin write admits and
+wakes; a policy that admitted and woke on every frame once let a server's
+access log wake a model thirty times for a million tokens. The one opt-in
+is `wake` on the recorded launch: every line of this program is a word to
+the machine, as an operator's word is — for a program its caller wrote to
+print only events, the watcher whose line the machine waits for without a
+standing pass; the other road to that is the one-shot watcher whose end
+is the event. An explicit spawn/stdin wait always carries the exact prefix
+it selected. Held is not dropped: the session keeps unselected stream
+output, bounded, and every selecting act on it — an awaited stdin, first of
+all the empty-text pull; the one answer owed after the machine's own
+write; the terminal — carries what stood as its prefix, adjacent frames of
+one stream coalesced, what the bound let fall counted on that receipt.
+Observed order is therefore record order.
 
 A live process may own one HTTP route, its endpoint bound early or late.
 The recorded launch's `route.url` declares a fixed loopback endpoint — the
@@ -1142,8 +1146,7 @@ sent a model to probe its own upstream one cycle before the evidence landed);
 a receipt whose route nothing published yet says `route: "unpublished"` and
 names the cause by the binding — the buffered pipe, the unbound port — and
 the road on which the route still publishes. A late answer enters as the
-`route` event under the session's observation policy: `every` wakes on it,
-`terminal` and `never` record it quietly. That event is the liveness
+`route` event, recorded quietly unless the program's lines are words. That event is the liveness
 evidence, and the receipt already says the raised tab is the page's whole
 presentation — no surface declaration or further act is owed; a marker
 alone once sent a model hunting the port through host sockets. Output that no transition selected is not

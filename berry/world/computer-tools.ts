@@ -11,7 +11,7 @@ import { FileGraph, valueBytes } from "./files.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import type { Tool } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
-import type { RouteBinding, SessionLaunch, SessionNotify, SessionPane, SessionProgram, SessionRoute } from "./launch.ts"
+import type { RouteBinding, SessionLaunch, SessionPane, SessionProgram, SessionRoute } from "./launch.ts"
 import { jsonPointerSegments, loopbackEndpoint, programToken } from "./launch.ts"
 import type { ComputerSessions, PreparedStop, SessionObservation, SessionResult, SessionWait } from "./process.ts"
 import { CapacityFault } from "./process.ts"
@@ -102,8 +102,8 @@ class LaunchProjection {
   }
 
   spawn(fields: Fields, invocation?: ToolRequest): SessionLaunch {
-    const { command, cwd, notify } = this.#arguments(fields)
-    const carried = { ...(notify === undefined ? {} : { notify }), ...this.#pane(fields), ...this.#route(fields) }
+    const { command, cwd, wake } = this.#arguments(fields)
+    const carried = { ...(wake === true ? { wake: true as const } : {}), ...this.#pane(fields), ...this.#route(fields) }
     if (carried.pane !== undefined && carried.route?.title !== undefined) throw new Error("one process cannot present both a pane and a routed live view; omit route.title when the route is API-only")
     return { ...this.#line(command, invocation), ...(cwd === undefined ? {} : { cwd }), ...carried }
   }
@@ -166,14 +166,14 @@ class LaunchProjection {
     return { route: { ...binding, ...(title === undefined ? {} : { title: title.slice(0, 64) }), ...(raise === undefined ? {} : { raise }) } }
   }
 
-  #arguments(fields: Fields): Readonly<{ command: string; cwd?: string; notify?: SessionNotify }> {
+  #arguments(fields: Fields): Readonly<{ command: string; cwd?: string; wake?: boolean }> {
     const command = fields["command"]
     if (typeof command !== "string" || command === "") throw new Error("command must be a non-empty string")
     const cwd = fields["cwd"]
     if (cwd !== undefined && typeof cwd !== "string") throw new Error("cwd must be a string")
-    const notify = fields["notify"]
-    if (notify !== undefined && notify !== "every" && notify !== "terminal" && notify !== "never") throw new Error("notify must be every, terminal or never")
-    return { command, ...(cwd === undefined ? {} : { cwd }), ...(notify === undefined ? {} : { notify }) }
+    const wake = fields["wake"]
+    if (wake !== undefined && typeof wake !== "boolean") throw new Error("wake must be boolean")
+    return { command, ...(cwd === undefined ? {} : { cwd }), ...(wake === undefined ? {} : { wake }) }
   }
 
   /** The literal bash script as the shell will see it. */
@@ -384,7 +384,7 @@ export class BashTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "bash",
     resource: "computer",
-    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. The session is bounded: every process the command starts ends with it — a launcher's daemon or nohup form included — and the end states what still ran; a program that must outlive the command is spawned in its foreground form. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, its notify policy selects later observations, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
+    description: "Run one Bash command to termination in the attached computer workspace. The command uses Bash semantics with pipefail, starts with closed stdin, and returns stdout, stderr, exitCode and signal as data. An explicit visible text Block address supplies the immutable command text; any other string is the command itself. The session is bounded: every process the command starts ends with it — a launcher's daemon or nohup form included — and the end states what still ran; a program that must outlive the command is spawned in its foreground form. With background true the same command starts as one persistent session under the spawn contract instead: the result names the process, its stream is held for your pull unless wake is set, its end wakes you, and stdin and stop use that name — the lawful form of every `&`, `nohup` or sleep-and-tail polling gesture.",
     parameters: {
       type: "object",
       properties: {
@@ -393,7 +393,7 @@ export class BashTool implements Tool {
         timeoutMs: { type: "integer", minimum: 1, description: "Bound for a foreground run; with background true, the finite wait for the first awaited event." },
         background: { type: "boolean", description: "Start the command as one persistent session under the spawn contract instead of running it to termination." },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Background only: carry the observed prefix through the first selected event in this result." },
-        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Background only: observation policy — every (default) admits and wakes per event; terminal and never keep unselected stdout/stderr out of the record but hold it, bounded, for the session's next selecting act — the pull (stdin with empty text and waitFor), the answer after your stdin write, or the process end — which carries what stood as its prefix. terminal wakes on process end or one answer after your stdin write; never records process end quietly. Explicit waits still carry what they select." },
+        wake: { type: "boolean", description: "Background only: every stdout and stderr line of this program is a word to this machine and wakes it, as an operator's word would — for a program you wrote to print only events. Off, the default, its lines are held, bounded, for your next selecting act — the pull (stdin with empty text and waitFor), the answer after your own write, the process end — which carries what stood as its prefix; only the end and that answer wake you. Explicit waits still carry what they select." },
       },
       required: ["command"],
       additionalProperties: false,
@@ -417,12 +417,12 @@ export class BashTool implements Tool {
     const background = fields["background"]
     if (background !== undefined && typeof background !== "boolean") throw new Error("bash.background must be boolean")
     if (fields["waitFor"] !== undefined && background !== true) throw new Error("bash.waitFor requires background true")
-    if (fields["notify"] !== undefined && background !== true) throw new Error("bash.notify requires background true")
+    if (fields["wake"] !== undefined && background !== true) throw new Error("bash.wake requires background true")
     if (background === true) {
       const forwarded: Record<string, Json> = { command: fields["command"] as Json }
       if (fields["cwd"] !== undefined) forwarded["cwd"] = fields["cwd"]
       if (fields["waitFor"] !== undefined) forwarded["waitFor"] = fields["waitFor"]
-      if (fields["notify"] !== undefined) forwarded["notify"] = fields["notify"]
+      if (fields["wake"] !== undefined) forwarded["wake"] = fields["wake"]
       if (timeout !== undefined) forwarded["timeoutMs"] = timeout
       return this.#spawn.invoke(forwarded, signal, invocation)
     }
@@ -449,7 +449,7 @@ export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
     resource: "computer",
-    description: "Start one persistent command: one shell line. A visible program stands in it by its label under the local mark or its written # address — #shared-terminal --title 'my shell' — and the machine materializes its immutable bytes at that word before the shell runs the line; a bare label is shell text. The acknowledgement's launch.command states the line as the record keeps it. A command the shell would read as only comments is refused before launch; so is a command whose first word is a workspace file without the execute bit — a script runs under its interpreter (python3 app.py). An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
+    description: "Start one persistent command: one shell line. A visible program stands in it by its label under the local mark or its written # address — #shared-terminal --title 'my shell' — and the machine materializes its immutable bytes at that word before the shell runs the line; a bare label is shell text. The acknowledgement's launch.command states the line as the record keeps it. A command the shell would read as only comments is refused before launch; so is a command whose first word is a workspace file without the execute bit — a script runs under its interpreter (python3 app.py). An explicit wait carries its selected prefix in this result; afterwards its lines are held for your pull and its end wakes you, unless wake makes every line a word. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
     parameters: {
       type: "object",
       properties: {
@@ -457,7 +457,7 @@ export class SpawnTool implements Tool {
         cwd: { type: "string" },
         waitFor: { type: "string", enum: ["event", "stdout", "stderr", "exit"], description: "Carry the observed prefix through the first selected event in the spawn result." },
         timeoutMs: { type: "integer", minimum: 1, description: "Finite wait for the requested first event; a session quiet past the wall stays running and the receipt states outcome timeout." },
-        notify: { type: "string", enum: ["every", "terminal", "never"], description: "Observation policy: every (default) admits and wakes per event — the policy for a program whose stdout lines are its protocol (readiness, state changes, the operator's answers). terminal and never keep unselected stdout/stderr out of the record but hold it, bounded, for the session's next selecting act — the pull (stdin with empty text and waitFor), the answer after your stdin write, or the process end — which carries what stood as its prefix. terminal wakes on process end or one answer after your stdin write; never records process end quietly. Explicit waits always carry what they select; live-route controls remain admitted facts." },
+        wake: { type: "boolean", description: "Every stdout and stderr line of this program is a word to this machine and wakes it, as an operator's word would — for a program you wrote to print only events, never a server whose stream is telemetry. Off, the default, its lines are held, bounded, for your next selecting act — the pull (stdin with empty text and waitFor), the answer after your own write, the process end — which carries what stood as its prefix; only the end and that answer wake you. Explicit waits always carry what they select; live-route controls remain admitted facts." },
         pane: {
           type: "object",
           properties: { title: { type: "string" } },

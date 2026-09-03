@@ -292,7 +292,7 @@ export class World {
       this.#active = active
       this.#log?.info("run_started", { run: revision, head: this.registers.head.value, ...(this.registers.frame === undefined ? {} : { frame: this.registers.frame.value }) })
       try {
-        await this.#machine.run(this.#budget(), active.signal, revision, (spent, budget) => this.#stepBudget(spent, budget))
+        await this.#machine.run(this.#budget(), active.signal, revision, (spent, budget, halted) => this.#stepBudget(spent, budget, halted))
       } catch (error) {
         if (active.signal.aborted) {
           this.#log?.info("run_interrupted", { run: revision, head: this.registers.head.value })
@@ -320,7 +320,7 @@ export class World {
   async run(maxSteps = this.#budget(), signal?: AbortSignal): Promise<Readonly<{ head: string; halted: boolean; steps: number }>> {
     this.#direct += 1
     try {
-      const result = await this.#machine.run(maxSteps, signal, undefined, (spent, budget) => this.#stepBudget(spent, budget))
+      const result = await this.#machine.run(maxSteps, signal, undefined, (spent, budget, halted) => this.#stepBudget(spent, budget, halted))
       this.#direct -= 1
       this.#flush(true)
       if (this.#busy) await this.#quiet()
@@ -391,9 +391,14 @@ export class World {
    * observations append now: staging them could let a new operator word
    * overtake the old run's boundary. Steps count the pass; tokens are the
    * contract's fold; the progress guard reads the trailing outputs. */
-  #stepBudget(spent: number, budget: number): void {
-    for (const content of StepMonitor.at(budget, spent)) this.input(content, "monitor")
-    this.#tokenMarks()
+  #stepBudget(spent: number, budget: number, halted: boolean): void {
+    // budget marks are owed only while another cycle can use them; the
+    // progress word is owed most of all when the cycle halted — a halting
+    // answer repeated on every wake is the loop it names
+    if (!halted) {
+      for (const content of StepMonitor.at(budget, spent)) this.input(content, "monitor")
+      this.#tokenMarks()
+    }
     const word = ProgressMonitor.at(this.#repeats())
     if (word !== undefined) this.input(word, "monitor")
   }

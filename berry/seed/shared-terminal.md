@@ -5,8 +5,8 @@ runs one interactive shell on a real PTY and publishes its own live
 viewer; the operator types there directly, off the record, while your
 road is the machine's own. Do not call it as a bounded tool. Spawn it as
 one shell line, `#shared-terminal --title 'my shell'` — the namespace label
-under the local mark stands where the program runs — with `notify:
-"terminal"`, and await readiness with `waitFor: "stdout"`: the receipt
+under the local mark stands where the program runs — and await readiness
+with `waitFor: "stdout"`: the receipt
 carries the program's `ready` line — its shell, its key notation and its
 screen projection — and the route's standing. Read later terminal output
 through process events or an explicit `stdin` operation.
@@ -57,7 +57,6 @@ Geometry is the viewer's, latest wins — never drive it.
    evidence.
 
 5. One `stop` ends shell, PTY and viewer together; the view dies with
-   the process. Spawn a shared terminal with `notify: "terminal"`: the
-   operator's typing stays quiet, the process end wakes you, and output
-   that follows your own write wakes you once — you never sleep on your
-   own answer.
+   the process. The session is quiet: the operator's typing stays held,
+   the process end wakes you, and output that follows your own write
+   wakes you once — you never sleep on your own answer.

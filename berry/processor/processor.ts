@@ -57,7 +57,7 @@ export type RunResult = Readonly<{
   steps: number
 }>
 
-export type StepObserver = (spent: number, budget: number) => void
+export type StepObserver = (spent: number, budget: number, halted: boolean) => void
 
 /** CALL's facets: the closed call is the loop's — it forks and returns by
  * the calling convention below — so its instruction facets only read its
@@ -421,7 +421,7 @@ export class Processor {
     for (;;) {
       const seen = this.#loop.continues
       const before = steps
-      const result = await this.#loop.run(maxSteps - steps, lease, run, (legSpent) => observeStep?.(before + legSpent, maxSteps))
+      const result = await this.#loop.run(maxSteps - steps, lease, run, (legSpent, halted) => observeStep?.(before + legSpent, maxSteps, halted))
       steps += result.steps
       // the head re-reads after the leg: landings drained at its boundary
       // may already stand above the leg's own last cycle

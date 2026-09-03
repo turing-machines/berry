@@ -77,19 +77,16 @@ processes, and a loopback port is reachable both ways.
    Never substitute `pkill`, PID/command enumeration, or another ambient
    pattern kill; it can select unrelated work, match its own command, and race
    a sibling launch. Never use `&`, `nohup`, sleep-and-tail polling, or another
-   orphaning mechanism as a substitute for a session. Choose the session's
-   observation policy with `notify`: `every` (the default) admits and wakes on
-   every event; `terminal` omits unselected stdout/stderr from the causal
-   record and wakes on process end or one answer after your own stdin write;
-   `never` omits unselected streams and records process end quietly. Explicit
-   `waitFor` observations always ride their Tool result. A long-lived server or
-   watcher whose stream is routine belongs on `terminal`; a program whose
-   stdout lines are its protocol — readiness, state changes, the operator's
-   answers — belongs on `every`, because an omitted line never wakes this
-   machine. Omitted is held, not lost: the session keeps unselected output,
-   bounded, and `stdin` with empty `text` and `waitFor` — the pull — carries
-   what stood since your last observation; the answer after your own write
-   and the process end carry it too. A run of identical lines — an access
+   orphaning mechanism as a substitute for a session. A session is quiet:
+   its stdout and stderr are held, bounded, out of the record, and only its
+   end and one answer after your own stdin write wake you. Explicit
+   `waitFor` observations always ride their Tool result. Held is not lost:
+   `stdin` with empty `text` and `waitFor` — the pull — carries what stood
+   since your last observation; the answer after your own write and the
+   process end carry it too. `wake: true` is the one opt-in, for a program
+   you wrote to print only events: every line is then a word to this machine
+   and wakes it, as an operator's word would — never for a server whose
+   stream is telemetry. A run of identical lines — an access
    log, a heartbeat — is metered in the record to its first line and a
    count; a genuinely required audit stream still belongs in a bounded
    file, since unselected telemetry is not graph history.

@@ -2160,3 +2160,29 @@ test("THE STORE RECEIPT STATES WHAT STOOD: an echo of visible words names their 
   // a new fact carries no note
   assert.equal(receipts.filter((text) => text === "").length >= 1, true)
 })
+
+test("the progress monitor hears halting wakes: the same answer on every wake is named as no progress, and the watchdog's terminal reads as the machine's word", async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "system")
+  const model = new ScriptedModel(Array.from({ length: 8 }, () => ScriptedModel.say("alive")))
+  const machine = new Machine({ machineId: "wakes", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export(), [{ kind: "text", text: "go" }])
+  const world = new World(machine, {})
+  await world.run()
+  for (let wake = 0; wake < 3; wake += 1) {
+    world.input([{ kind: "text", text: "tick" }], "process")
+    await world.run()
+  }
+  const monitor = world.lineage().filter((block) => block.provenance === "monitor")
+  assert.ok(monitor.some((block) => block.content.some((part) => part.kind === "text" && part.text.includes("No progress"))))
+  // the wall: after the sixth identical answer the run ends on the watchdog, whose face in the window is a user-side statement
+  for (let wake = 0; wake < 4; wake += 1) {
+    world.input([{ kind: "text", text: "tick" }], "process")
+    await world.run()
+  }
+  const watchdog = world.lineage().find((block) => block.body.kind === "output" && block.body.status === "watchdog")
+  assert.ok(watchdog !== undefined)
+  const rendered = machine.context().messages.find((message) => message.address?.equals(watchdog.address))
+  assert.equal(rendered?.role, "user")
+  assert.match(rendered?.content[0]?.type === "text" ? rendered.content[0].text : "", /^\[watchdog: the progress wall stood — 6 of 6 — and this pass ended/)
+})
