@@ -4,6 +4,7 @@ import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Payload } from "../memory/payload.ts"
+import type { LogPort } from "../processor/port.ts"
 import { INLINE_BYTES } from "../memory/quote.ts"
 import type { Computer, ComputerProcess } from "./computer.ts"
 import type { SessionLaunch } from "./launch.ts"
@@ -16,7 +17,7 @@ import { ProcessSession, settledWithin, utf8Text } from "./session.ts"
 
 export type SessionNotice = Readonly<{ content: Content; wake: boolean }>
 export type SessionWait = "event" | "stdout" | "stderr" | "exit"
-type SessionObservation = Readonly<{ content: Content; selected: boolean; outcome: "event" | "timeout" }>
+export type SessionObservation = Readonly<{ content: Content; selected: boolean; ended: boolean; outcome: "event" | "timeout" }>
 export type SessionResult = Readonly<{ exitCode: number | null; signal: string | null; stdout: Uint8Array; stderr: Uint8Array }>
 type LiveSession = Readonly<{ process: string; launch: Json }>
 export type PreparedStop = Readonly<{
@@ -48,6 +49,10 @@ export type ComputerSessionsOptions = Readonly<{
    * once, read at each spawn from the standing declaration; absent means
    * no ceiling. Past it a spawn is refused and nothing is killed. */
   capacity?: () => number | undefined
+  /** Diagnostics: the session mechanism's transitions on the `session`
+   * channel — opened, waited, admitted or held, ended — so a tape's
+   * silence can be read beside the machine's own account of it. */
+  log?: LogPort
 }>
 
 /** A capacity ceiling refused the act: the request did not happen, the
@@ -81,6 +86,9 @@ type SessionState = Readonly<{
 type Dropped = Readonly<{ frames: number; bytes: number }>
 const NOTHING_DROPPED: Dropped = { frames: 0, bytes: 0 }
 
+/** A session's end on its road, under every spelling. */
+const isTerminal = (delivery: Delivery): boolean => delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended"
+
 /** The sole owner of live Computer processes and their ordered drains. */
 export class ComputerSessions {
   readonly #computer: Computer
@@ -97,6 +105,7 @@ export class ComputerSessions {
   readonly #sessions = new Map<string, SessionState>()
   readonly #known = new Set<string>()
   readonly #registry: LiveRegistry
+  readonly #log: LogPort | undefined
   #deliver: ((notice: SessionNotice) => void) | undefined
   #closing = false
   #heard = false
@@ -112,6 +121,7 @@ export class ComputerSessions {
     this.#maxOutput = options.maxOutputBytes ?? 16 * 1024 * 1024
     this.#heldBound = options.heldBytes ?? 64_000
     this.#capacity = options.capacity
+    this.#log = options.log
     const optionsToCheck = {
       inlineBytes: this.#inline,
       defaultTimeoutMs: this.#defaultTimeout,
@@ -137,6 +147,7 @@ export class ComputerSessions {
         return state !== undefined && !state.ended
       },
       closing: () => this.#closing,
+      ...(options.log === undefined ? {} : { log: options.log }),
     })
   }
 
@@ -163,6 +174,7 @@ export class ComputerSessions {
     const ceiling = restored ? undefined : this.#capacity?.()
     if (ceiling !== undefined && this.#sessions.size >= ceiling) {
       const live = [...this.#sessions.keys()].join(", ") || "none"
+      this.#log?.warn("session_refused", { process, ceiling, live: this.#sessions.size })
       throw new CapacityFault(`capacity: ${this.#sessions.size} live sessions of ${ceiling} (${live}); stop one before spawning another`)
     }
     // THE ONE ENTRANCE of a pane: provisioned before exec, the drive
@@ -183,9 +195,21 @@ export class ComputerSessions {
     state = { session, launch, pending, waiters: new Set(), announced: restored, quiet: restored && !this.#heard, ended: false, chain: Promise.resolve(), sequence, capture: undefined, owed: false, held: [], heldBytes: 0, dropped: NOTHING_DROPPED }
     this.#sessions.set(process, state)
     this.#known.add(process)
+    this.#log?.info("session_opened", {
+      process,
+      kind: launch.kind,
+      ...(launch.kind === "program" ? { program: launch.program.value, args: launch.args } : { command: launch.command }),
+      notify: launch.notify ?? "every",
+      ...(launch.route === undefined ? {} : { route: "url" in launch.route ? "declared" : "selected" }),
+      ...(launch.pane === undefined ? {} : { pane: true }),
+      restored,
+    })
+    // a declared endpoint is probed from the launch on, revival included
+    if (launch.route !== undefined && "url" in launch.route) this.#registry.declare(process, launch.route)
     if (restored) this.#enqueue(process, state, { kind: "revived" })
     void session.drive().finally(() => {
       state.ended = true
+      this.#log?.info("session_ended", { process, announced: state.announced })
       // death disconnects: the registry forgets, a dead address never
       // shows again, and a pane's relay severs both wires
       this.#registry.forget(process)
@@ -224,22 +248,57 @@ export class ComputerSessions {
   async waitForEvent(process: string, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<SessionObservation> {
     const state = this.#required(process, false)
     if (state.announced) throw new Error("only an uncommitted spawn can await its first event")
-    const timeout = Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
-    const accepts = ComputerSessions.#accepts(waitFor)
-    const verdict = await this.#waitForPending(state, accepts, timeout, signal)
-    if (verdict === "aborted") throw new DOMException("spawn interrupted", "AbortError")
-    // A quiet wall is an outcome, never the session's death — the same law
-    // the awaited stdin settles by: the session stands and its later output
-    // follows the launch's observation policy (a live model read the killed
-    // spawn as "shells are unavailable" and gave up the task).
-    if (verdict === "timeout") return { content: [], selected: false, outcome: "timeout" }
-    const through = state.pending.findIndex(accepts)
-    if (through < 0) throw new Error("process ended without the requested observable event")
-    const observed = state.pending[through]
-    if (observed === undefined) throw new Error("process observation disappeared")
+    const deadline = Date.now() + this.wall(timeoutMs)
+    // THE ROUTED WAIT RUNS TO THE ROUTE'S STANDING: readiness is what the
+    // caller of a routed spawn awaits, so its wait admits the route's
+    // evidence, passes a stream frame that published nothing (a banner
+    // before the bind) as observed prefix, and, once a frame published the
+    // route, runs through the probe's answer within the same wall — the
+    // receipt carries the evidence, and the event never arrives again as an
+    // input (a receipt that promised "an event follows" sent a live model
+    // to probe the upstream itself one cycle before the evidence landed)
+    const routed = state.launch.route !== undefined
+    const evidence = (delivery: Delivery): boolean => delivery.kind === "route" || isTerminal(delivery)
+    let accepts = ComputerSessions.#accepts(waitFor, routed)
+    const content: Content[number][] = []
+    let last: Delivery | undefined
+    const started = Date.now()
+    this.#log?.info("session_wait", { process, waitFor, wallMs: deadline - started, routed })
+    const settled = (outcome: "event" | "timeout" | "aborted"): void => this.#log?.info("session_wait_settled", {
+      process,
+      outcome,
+      ...(last === undefined ? {} : { observed: last.kind }),
+      carried: content.length,
+      ...(routed ? { published: this.#registry.route(process) !== undefined } : {}),
+      ms: Date.now() - started,
+    })
+    for (;;) {
+      const verdict = await this.#waitForPending(state, accepts, Math.max(0, deadline - Date.now()), signal)
+      if (verdict === "aborted") {
+        settled("aborted")
+        throw new DOMException("spawn interrupted", "AbortError")
+      }
+      // A quiet wall is an outcome, never the session's death — the same law
+      // the awaited stdin settles by: the session stands and its later output
+      // follows the launch's observation policy (a live model read the killed
+      // spawn as "shells are unavailable" and gave up the task).
+      if (verdict === "timeout") {
+        settled("timeout")
+        return { content, selected: false, ended: false, outcome: "timeout" }
+      }
+      const through = state.pending.findIndex(accepts)
+      if (through < 0) throw new Error("process ended without the requested observable event")
+      last = state.pending[through]
+      if (last === undefined) throw new Error("process observation disappeared")
+      content.push(...state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state, state.sequence++, delivery)))
+      if (!routed || last.kind === "route" || isTerminal(last)) break
+      if (this.#registry.route(process) !== undefined) accepts = evidence
+    }
+    settled("event")
     return {
-      content: state.pending.splice(0, through + 1).flatMap((delivery) => this.#notice(process, state, state.sequence++, delivery)),
-      selected: waitFor === "event" || observed.kind === waitFor,
+      content,
+      selected: waitFor === "event" || last.kind === waitFor || last.kind === "route",
+      ended: isTerminal(last),
       outcome: "event",
     }
   }
@@ -308,6 +367,8 @@ export class ComputerSessions {
     // by the hold itself when a held frame is of the selected kind; a real
     // write's answer is only what follows it, the hold merely leading.
     const pull = bytes.length === 0
+    const awaitedAt = Date.now()
+    this.#log?.info("stdin_awaited", { process, waitFor, bytes: bytes.length, pull, wallMs: timeout })
     const standing = this.#release(state)
     capture.dropped = standing.dropped
     for (const [at, frame] of standing.frames.entries()) {
@@ -330,6 +391,7 @@ export class ComputerSessions {
       throw error
     }
     const verdict = await outcome
+    this.#log?.info("stdin_settled", { process, outcome: verdict, ...(capture.observed === undefined ? {} : { observed: capture.observed.kind }), held: capture.carried, ms: Date.now() - awaitedAt })
     if (verdict === "aborted") throw new DOMException("stdin interrupted", "AbortError")
     return {
       written,
@@ -352,6 +414,7 @@ export class ComputerSessions {
       throw new Error(`no process named ${process}; live processes: ${[...this.#sessions.keys()].join(", ") || "none"}`)
     }
     const terminal = await state.session.stop(this.#grace, { deferTerminal: true })
+    this.#log?.info("session_stopped", { process, terminal })
     if (terminal === "lost") this.#sessions.delete(process)
     let settled = false
     return {
@@ -394,6 +457,7 @@ export class ComputerSessions {
   async run(launch: SessionLaunch, options: Readonly<{ input?: string; timeoutMs?: number; signal?: AbortSignal }>): Promise<SessionResult> {
     const timeout = Math.min(options.timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
     const lifetime = new AbortController()
+    const runStarted = Date.now()
     const external = await this.#computer.spawn(externalLaunch(launch), lifetime.signal)
     const stdout: Uint8Array[] = []
     const stderr: Uint8Array[] = []
@@ -421,6 +485,7 @@ export class ComputerSessions {
       const verdict = await settledWithin(session.terminal(), timeout, options.signal)
       if (verdict !== "settled") {
         await session.stop(this.#grace)
+        this.#log?.warn("run_wall", { kind: launch.kind, ...(launch.kind === "program" ? { program: launch.program.value } : { command: launch.command }), timeoutMs: timeout, verdict, stdout: stdout.reduce((n, c) => n + c.length, 0), stderr: stderr.reduce((n, c) => n + c.length, 0) })
         if (verdict === "aborted") throw new DOMException("computer request aborted", "AbortError")
         // The fault teaches at the point of failure: the bound is on
         // foreground WAITING, and the lawful gesture for a command that
@@ -444,6 +509,7 @@ export class ComputerSessions {
       await driven
       if (failure !== undefined) throw failure
       if (exit === undefined) throw new Error("computer process ended without an exit event")
+      this.#log?.trace("run_ended", { kind: launch.kind, ...(launch.kind === "program" ? { program: launch.program.value } : { command: launch.command }), exitCode: exit.code, signal: exit.signal, stdout: size, ms: Date.now() - runStarted })
       return { exitCode: exit.code, signal: exit.signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) }
     } finally {
       lifetime.abort()
@@ -483,13 +549,17 @@ export class ComputerSessions {
         }
       }
     }
-    for (const [process, launch] of launches) {
-      if (dead.has(process)) continue
-      void this.open(process, launch, true, sequences.get(process) ?? 0).catch(() => undefined)
+    const revived = [...launches.keys()].filter((process) => !dead.has(process))
+    this.#log?.info("sessions_restored", { revived, dead: dead.size })
+    for (const process of revived) {
+      const launch = launches.get(process)
+      if (launch === undefined) continue
+      void this.open(process, launch, true, sequences.get(process) ?? 0).catch((error: unknown) => this.#log?.warn("session_revival_failed", { process, hint: error instanceof Error ? error.message : String(error) }))
     }
   }
 
   async #receive(process: string, state: SessionState, delivery: Delivery): Promise<void> {
+    this.#log?.trace("session_event", { process, kind: delivery.kind, ...("bytes" in delivery ? { bytes: delivery.bytes.length } : {}), ...(delivery.kind === "exit" ? { code: delivery.code, signal: delivery.signal } : {}), pending: !state.announced })
     if (!state.announced) {
       state.pending.push(delivery)
       this.#wake(state)
@@ -537,6 +607,7 @@ export class ComputerSessions {
       // selecting act (a live model burned six cycles re-deriving a line
       // its own policy had thrown away).
       this.#hold(state, delivery)
+      this.#log?.trace("session_held", { process, kind: delivery.kind, heldBytes: state.heldBytes, dropped: state.dropped.bytes })
       return
     }
     // Every selecting act carries the hold as its prefix — the owed answer,
@@ -558,6 +629,7 @@ export class ComputerSessions {
         : policy === "every" || (policy === "terminal" && (!stream || state.owed))
     const wake = !this.#closing && !state.quiet && wakes
     if (wake && stream) state.owed = false
+    this.#log?.trace("session_admitted", { process, kind: delivery.kind, sequence: state.sequence - 1, wake, prefix: prefix.length > 0 })
     this.#deliver?.({ content: notice, wake })
   }
 
@@ -742,9 +814,15 @@ export class ComputerSessions {
   }
 
   /** The accepted-event class of one awaited observation: the selected
-   * stream kind, or any terminal — a terminal always settles the wait. */
-  static #accepts(waitFor: SessionWait): (delivery: Delivery) => boolean {
-    return (delivery) => delivery.kind !== "route" && delivery.kind !== "pane" && (waitFor === "event" || delivery.kind === waitFor || delivery.kind === "exit" || delivery.kind === "lost" || delivery.kind === "suspended")
+   * stream kind, or any terminal — a terminal always settles the wait — and,
+   * for a routed spawn's own wait, the route's standing. A pane's attach
+   * settles nothing. */
+  static #accepts(waitFor: SessionWait, routed = false): (delivery: Delivery) => boolean {
+    return (delivery) => {
+      if (delivery.kind === "pane") return false
+      if (delivery.kind === "route") return routed
+      return waitFor === "event" || delivery.kind === waitFor || isTerminal(delivery)
+    }
   }
 
 }

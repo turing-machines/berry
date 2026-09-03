@@ -193,7 +193,7 @@ test("an awaited spawn with a requested route that times out says the route is u
   assert.equal(receipt?.["outcome"], "timeout")
   assert.equal(receipt?.["route"], "unpublished")
   const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
-  assert.match(spoken, /^\[no stdout arrived within 2 ms: the route is not published and the glass raises no tab — the program printed nothing yet, or its stdout is block-buffered behind the pipe .*; the process keeps running, and the route publishes when the selected line arrives\]\n$/)
+  assert.match(spoken, /^\[the route is not published and the glass raises no tab — no stdout arrived within 2 ms: the program printed nothing yet, or its stdout is block-buffered behind the pipe .*; the process keeps running, and the route publishes when the selected line arrives\]\n$/)
   tool.committed(invocation)
   // the late line still publishes: the wall was an outcome, not the session's death
   const external = computer.processes[0] as FakeProcess
@@ -221,11 +221,13 @@ test("a process terminal before the selected spawn event is the unsuccessful spa
     {
       kind: "json",
       // the spawn happened: the process ending before its first stdout is
-      // an outcome on the receipt beside the observed prefix, not a refusal
+      // an outcome on the receipt beside the observed prefix, not a refusal —
+      // and the state is read when the receipt is written, so it is exited
+      // beside its terminal, never running
       value: {
         ok: true,
         process: sessions.name(output, 0),
-        state: "running",
+        state: "exited",
         launch: { kind: "command", command: "finite" },
         awaited: "stdout",
         outcome: "terminated",
@@ -850,7 +852,8 @@ test("THE UNPUBLISHED ADDRESS is stated where it appears: an owned session's loo
   const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
   assert.match(spoken, /http:\/\/localhost:63817\/\?key=abc/)
   assert.match(spoken, /not a published route: no live view opens from it/)
-  assert.match(spoken, /spawn\.route\.from selects it/)
+  assert.match(spoken, /spawn\.route\.url declares a fixed endpoint the machine probes until it answers/)
+  assert.match(spoken, /spawn\.route\.from selects a dynamic one/)
 
   const routed = sessions.name(origin, 1)
   await sessions.open(routed, { kind: "command", command: "node server.cjs", route: { from: "/url", title: "panel" } })
@@ -1099,9 +1102,9 @@ test("a published route's receipt carries the upstream's own answer to the machi
   const status = evidence?.content[0]?.kind === "json" ? evidence.content[0].value as Record<string, unknown> : undefined
   assert.equal(status?.["title"], "site")
   assert.equal(status?.["door"], `/route/${encodeURIComponent(process)}/`)
-  assert.deepEqual({ ...(status?.["upstream"] as Record<string, unknown>), ms: 0 }, { status: 200, mediaType: "text/html; charset=utf-8", ms: 0 })
+  assert.deepEqual({ ...(status?.["upstream"] as Record<string, unknown>), ms: 0 }, { status: 200, mediaType: "text/html; charset=utf-8", bytes: 14, ms: 0 })
   const spoken = evidence?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
-  assert.match(spoken, /^\[live route "site" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8 in \d+ ms; the glass raises its live tab: the operator sees this page now, and no surface declaration, browser, fetch, screenshot or further act presents it better\]\n$/)
+  assert.match(spoken, /^\[live route "site" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8, 14 bytes in \d+ ms; the glass raises its live tab: the operator sees this page now, and no surface declaration, browser, fetch, screenshot or further act presents it better\]\n$/)
   assert.doesNotMatch(spoken, new RegExp(String(address.port)))
   // the observation policy governs the evidence like any event: quiet under never
   assert.equal(evidence?.wake, false)
@@ -1192,4 +1195,289 @@ test("an awaited stdin timeout loses nothing: held events release onto the ordin
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode("ok\n") })
   await both
   await sessions.shutdown()
+})
+
+/** One loopback port the kernel hands out and gives back: a server can be
+ * started on it later, after a probe has already been refused there. */
+const freePort = async (): Promise<number> => {
+  const probe = createServer()
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve))
+  const address = probe.address()
+  assert.ok(address !== null && typeof address === "object")
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  return address.port
+}
+
+const listen = async (port: number): Promise<ReturnType<typeof createServer>> => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+    response.end("<h1>ready</h1>")
+  })
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve))
+  return server
+}
+
+const routeEvents = (notices: readonly SessionNotice[]): number => notices.filter((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route")).length
+
+test("THE DECLARED ENDPOINT is probed until it answers: the route stands from the first answer, never from the spawn's intent, and the awaited receipt carries the evidence once", { timeout: 10_000 }, async (t) => {
+  const port = await freePort()
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 500 })
+  let server: ReturnType<typeof createServer> | undefined
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    if (server !== undefined) await new Promise<void>((resolve) => server?.close(() => resolve()))
+  })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const output = Address.parse(`sha256:${"e".repeat(63)}1`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+  // the model's prior: await stdout — a routed spawn's wait admits the route's standing
+  const pending = tool.invoke({ command: "python3 app.py", waitFor: "stdout", timeoutMs: 8_000, route: { url: `http://127.0.0.1:${port}/`, title: "app" } }, undefined, invocation)
+  await wait(150)
+  // refused probes publish nothing: no row, no view, no dead tab
+  assert.equal(sessions.route(sessions.name(output, 0)), undefined)
+  assert.deepEqual(sessions.views(), [])
+  server = await listen(port)
+  const content = await pending
+  const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt?.["route"], "published")
+  assert.equal(receipt?.["state"], "running")
+  assert.equal(receipt?.["outcome"], undefined)
+  assert.deepEqual(receipt?.["launch"], { kind: "command", command: "python3 app.py", route: { url: `http://127.0.0.1:${port}/`, title: "app" } })
+  const evidence = content.find((part) => part.kind === "json" && (part.value as { event?: string }).event === "route")
+  assert.ok(evidence !== undefined && evidence.kind === "json")
+  const status = evidence.value as Record<string, unknown>
+  assert.equal(status["door"], `/route/${encodeURIComponent(sessions.name(output, 0))}/`)
+  assert.deepEqual({ ...(status["upstream"] as Record<string, unknown>), ms: 0 }, { status: 200, mediaType: "text/html; charset=utf-8", bytes: 14, ms: 0 })
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken, /^\[live route "app" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8, 14 bytes in \d+ ms; the glass raises its live tab/)
+  assert.doesNotMatch(spoken, /not published/)
+  assert.deepEqual(sessions.views(), [{ kind: "route", process: sessions.name(output, 0), title: "app", raise: true }])
+  // consumed by the receipt, the evidence never arrives again as an input
+  tool.committed(invocation)
+  await wait(100)
+  assert.equal(routeEvents(notices), 0)
+})
+
+test("an awaited stdout line that publishes the route carries the upstream's answer in the same receipt, and nothing arrives twice", { timeout: 10_000 }, async (t) => {
+  const server = await listen(0)
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 2_000 })
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const output = Address.parse(`sha256:${"e".repeat(63)}2`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+  const pending = tool.invoke({ command: "npx launcher", waitFor: "stdout", timeoutMs: 8_000, route: { from: "/url", title: "panel" } }, undefined, invocation)
+  await until(() => computer.processes.length === 1)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode(`{"type":"server-started","url":"http://127.0.0.1:${address.port}/"}\n`) })
+  const content = await pending
+  const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt?.["route"], "published")
+  assert.equal(receipt?.["outcome"], undefined)
+  const events = content.flatMap((part) => part.kind === "json" && typeof (part.value as { event?: unknown }).event === "string" ? [(part.value as { event: string }).event] : [])
+  assert.deepEqual(events, ["stdout", "route"])
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken, /"url":"\[live route address/)
+  assert.match(spoken, /live route published: "panel" at \/route\/process%3A[^\]]* — \[live route address — held only by the process registry\]; the machine probes the upstream and its answer is the route event\]/)
+  assert.match(spoken, /upstream answered 200 text\/html; charset=utf-8, 14 bytes in \d+ ms; the glass raises its live tab/)
+  assert.doesNotMatch(spoken, new RegExp(String(address.port)))
+  tool.committed(invocation)
+  await wait(100)
+  assert.equal(routeEvents(notices), 0)
+})
+
+test("a declared endpoint that answers nothing within the wall is unpublished on the receipt, the machine keeps probing, and the answer arrives as the route event", { timeout: 10_000 }, async (t) => {
+  const port = await freePort()
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 500 })
+  let server: ReturnType<typeof createServer> | undefined
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    if (server !== undefined) await new Promise<void>((resolve) => server?.close(() => resolve()))
+  })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const output = Address.parse(`sha256:${"e".repeat(63)}3`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+  const content = await tool.invoke({ command: "slow-server", waitFor: "stdout", timeoutMs: 60, notify: "every", route: { url: `http://127.0.0.1:${port}/`, title: "slow" } }, undefined, invocation)
+  const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt?.["outcome"], "timeout")
+  assert.equal(receipt?.["route"], "unpublished")
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken, /^\[the route is not published and the glass raises no tab — the declared endpoint has not answered within 60 ms: the server has not bound its port, or listens elsewhere than route\.url says; the process keeps running, and the route publishes when the upstream answers — the machine keeps probing\]\n$/)
+  tool.committed(invocation)
+  server = await listen(port)
+  const process = sessions.name(output, 0)
+  for (let attempt = 0; attempt < 300 && sessions.route(process) === undefined; attempt += 1) await wait(20)
+  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "slow", raise: true }])
+  await until(() => routeEvents(notices) === 1)
+  const woke = notices.find((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route"))
+  assert.equal(woke?.wake, true)
+})
+
+test("revival re-probes a recorded declared endpoint, and the probe ends with the process", { timeout: 10_000 }, async (t) => {
+  const server = await listen(0)
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const tag = memory.append(BlockDraft.data([], "world"))
+  const output = memory.append(BlockDraft.output({ status: "completed", items: [{ kind: "call", tool: "spawn", args: { command: "server" } }] }, tag))
+  const process = `process:${output.digest}:0`
+  const receipt = memory.append(BlockDraft.result(output, [{
+    kind: "json",
+    value: { ok: true, process, state: "running", launch: { kind: "command", command: "server", route: { url: `http://127.0.0.1:${address.port}/`, title: "service" } } },
+  }]))
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 500 })
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  sessions.connect(() => undefined)
+  const recorded = memory.get(receipt)
+  assert.ok(recorded !== undefined)
+  sessions.restore([recorded])
+  await until(() => sessions.route(process) !== undefined)
+  assert.deepEqual(sessions.route(process), { process, target: `http://127.0.0.1:${address.port}/`, title: "service", raise: true, declared: true })
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "exit", code: 0, signal: null })
+  await until(() => sessions.route(process) === undefined)
+  assert.deepEqual(sessions.views(), [])
+})
+
+test("a route names exactly one endpoint, and a declared endpoint is refused before launch unless it is loopback", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  sessions.connect(() => undefined)
+  const tool = new SpawnTool({ sessions, memory })
+  const invocation = { output: Address.parse(`sha256:${"e".repeat(63)}4`), at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  await assert.rejects(tool.invoke({ command: "server", route: { from: "/url", url: "http://127.0.0.1:1/" } }, undefined, invocation), /route names exactly one endpoint/)
+  await assert.rejects(tool.invoke({ command: "server", route: { title: "x" } }, undefined, invocation), /route names exactly one endpoint/)
+  await assert.rejects(tool.invoke({ command: "server", route: { url: "https://example.com/" } }, undefined, invocation), /route\.url must be an absolute loopback http\(s\) URL/)
+  assert.equal(computer.processes.length, 0)
+  await sessions.shutdown()
+})
+
+test("THE ROUTED WAIT RUNS TO THE ROUTE'S STANDING: a banner before the bind, or a line before the readiness line, is observed prefix and the receipt still carries the evidence", { timeout: 10_000 }, async (t) => {
+  const port = await freePort()
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 500 })
+  let server: ReturnType<typeof createServer> | undefined
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    if (server !== undefined) await new Promise<void>((resolve) => server?.close(() => resolve()))
+  })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const tool = new SpawnTool({ sessions, memory })
+
+  // a declared endpoint: the server announces itself in prose, then binds
+  const output = Address.parse(`sha256:${"e".repeat(63)}5`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const pending = tool.invoke({ command: "flask run", waitFor: "stdout", timeoutMs: 8_000, notify: "terminal", route: { url: `http://127.0.0.1:${port}/`, title: "flask" } }, undefined, invocation)
+  await until(() => computer.processes.length === 1)
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode(` * Running on http://127.0.0.1:${port}/\n`) })
+  await wait(150)
+  server = await listen(port)
+  const content = await pending
+  const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt?.["route"], "published")
+  assert.equal(receipt?.["outcome"], undefined)
+  const events = content.flatMap((part) => part.kind === "json" && typeof (part.value as { event?: unknown }).event === "string" ? [(part.value as { event: string }).event] : [])
+  assert.deepEqual(events, ["stdout", "route"])
+  // the declared endpoint is the launch's own word: its address in the
+  // stream is neither an unpublished address nor a private spelling
+  const spokenBanner = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spokenBanner, new RegExp(`Running on http://127\\.0\\.0\\.1:${port}/`))
+  assert.doesNotMatch(spokenBanner, /not a published route|live route address — held/)
+  assert.equal(sessions.conceal(`http://127.0.0.1:${port}/`), `http://127.0.0.1:${port}/`)
+  tool.committed(invocation)
+
+  // a selected endpoint: the launcher logs a line, then prints its readiness line
+  const later = { output, at: 1, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const pending2 = tool.invoke({ command: "npx launcher", waitFor: "stdout", timeoutMs: 8_000, route: { from: "/url", title: "panel" } }, undefined, later)
+  await until(() => computer.processes.length === 2)
+  const launcher = computer.processes[1] as FakeProcess
+  launcher.emit({ kind: "stdout", bytes: new TextEncoder().encode("starting\n") })
+  await wait(50)
+  launcher.emit({ kind: "stdout", bytes: new TextEncoder().encode(`{"url":"http://127.0.0.1:${port}/"}\n`) })
+  const content2 = await pending2
+  const receipt2 = content2[0]?.kind === "json" ? content2[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt2?.["route"], "published")
+  const events2 = content2.flatMap((part) => part.kind === "json" && typeof (part.value as { event?: unknown }).event === "string" ? [(part.value as { event: string }).event] : [])
+  assert.deepEqual(events2, ["stdout", "stdout", "route"])
+  tool.committed(later)
+  await wait(100)
+  assert.equal(routeEvents(notices), 0)
+
+  // a selected endpoint whose line never comes: the wall passes with the frames as prefix, and the receipt names the missing line
+  const never = { output, at: 2, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const pending3 = tool.invoke({ command: "npx chatty", waitFor: "stdout", timeoutMs: 120, route: { from: "/url", title: "chatty" } }, undefined, never)
+  await until(() => computer.processes.length === 3)
+  const chatty = computer.processes[2] as FakeProcess
+  chatty.emit({ kind: "stdout", bytes: new TextEncoder().encode("still starting\n") })
+  const content3 = await pending3
+  const receipt3 = content3[0]?.kind === "json" ? content3[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt3?.["outcome"], "timeout")
+  assert.equal(receipt3?.["route"], "unpublished")
+  const spoken3 = content3.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken3, /still starting/)
+  assert.match(spoken3, /no complete JSON line on stdout has yet carried a loopback http\(s\) URL at \/url; the process keeps running, and the route publishes when the selected line arrives/)
+  tool.committed(never)
+})
+
+test("THE BODY AS RECEIVED: a 200 whose body never came is stated as empty on the receipt, byte for declared byte, and named blank", { timeout: 10_000 }, async (t) => {
+  // the live model's server: headers with a length, and the bytes returned to nobody
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": "10070" })
+    response.flushHeaders()
+    setTimeout(() => response.socket?.end(), 20)
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const lines: string[] = []
+  const log = { trace: (m: string) => lines.push(`trace ${m}`), info: (m: string) => lines.push(`info ${m}`), warn: (m: string) => lines.push(`warn ${m}`), fault: (m: string) => lines.push(`fault ${m}`) }
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 2_000, log })
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  sessions.connect(() => undefined)
+  const output = Address.parse(`sha256:${"e".repeat(63)}6`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+  const content = await tool.invoke({ command: "python3 dashboard.py", waitFor: "stdout", timeoutMs: 8_000, route: { url: `http://127.0.0.1:${address.port}/`, title: "ps" } }, undefined, invocation)
+  const evidence = content.find((part) => part.kind === "json" && (part.value as { event?: string }).event === "route")
+  assert.ok(evidence !== undefined && evidence.kind === "json")
+  const upstream = (evidence.value as { upstream: Record<string, unknown> }).upstream
+  assert.equal(upstream["status"], 200)
+  assert.equal(upstream["bytes"], 0)
+  assert.equal(upstream["declared"], 10070)
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken, /upstream answered 200 text\/html; charset=utf-8, 0 of 10070 declared bytes in \d+ ms — an empty body renders blank/)
+  tool.committed(invocation)
+  // the session channel accounts for the road: opened, waited, declared, probed, published, settled
+  for (const expected of ["info session_opened", "info route_declared", "info session_wait", "trace route_probe", "info route_published", "trace session_event", "info session_wait_settled"]) {
+    assert.ok(lines.includes(expected), `${expected} in ${lines.join(", ")}`)
+  }
 })

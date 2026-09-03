@@ -108,24 +108,33 @@ its loopback URL to the operator, or start a second presentation server.
 
 6. A screen that must LIVE — a terminal, an app with its own backend —
    is the other nature: its supervised process owns one HTTP route and Berry's
-   server proxies it. A program you control publishes by printing one line,
-   alone, on stdout:
+   server proxies it. Name the endpoint on the `spawn` itself when you know
+   its port — your own server, or a package with a fixed port:
+
+   spawn {"command":"python3 app.py","route":{"url":"http://127.0.0.1:8765/","title":"..."},"waitFor":"stdout"}
+
+   The machine probes that endpoint until it answers and publishes the route
+   on the first answer; the program owes no readiness line, and the receipt
+   carries the upstream's own answer — status, media type and the bytes the
+   body actually carried — as the route event. A third-party launcher that picks its port at run time need not
+   know Berry either: when it prints a complete JSON readiness line
+   containing its URL, set `spawn.route.from` to the RFC 6901 JSON Pointer
+   for that field and `spawn.route.title` to the live-tab caption; for
+   `{"type":"server-started","url":"..."}`, use `{"from":"/url",
+   "title":"..."}`. A program you control may instead publish by printing
+   one line, alone, on stdout:
 
    {"route":{"url":"http://127.0.0.1:<port>/","title":"..."}}
 
-   A third-party launcher need not know Berry. When it prints a complete JSON
-   readiness line containing its URL, set `spawn.route.from` to the RFC 6901
-   JSON Pointer for that field and `spawn.route.title` to the live-tab caption;
-   for `{"type":"server-started","url":"..."}`, use `{"from":"/url",
-   "title":"..."}`. The selector rides the recorded launch, so revival applies
-   it to the restarted process's new endpoint. The selected URL is redacted
-   before Memory sees the line. Never copy it to `stdin`, chat, a file, or a
-   second tool call: stdin is input to the program and cannot publish output.
-   Once that redacted receipt stands, do not re-derive the hidden URL by reading
-   the package's token files, server-info files, host sockets, or process list.
-   Those are separate outside observations and can leak the application's own
-   capability back into the durable trace; route registration already supplied
-   every fact needed for presentation.
+   The binding rides the recorded launch, so revival applies it to the
+   restarted process. A selected URL is redacted before Memory sees the line.
+   Never copy it to `stdin`, chat, a file, or a second tool call: stdin is
+   input to the program and cannot publish output. Once that redacted receipt
+   stands, do not re-derive the hidden URL by reading the package's token
+   files, server-info files, host sockets, or process list. Those are
+   separate outside observations and can leak the application's own
+   capability back into the durable trace; route registration already
+   supplied every fact needed for presentation.
 
    The machine registers the route and the eye opens a live tab framing the
    Berry route, never the private upstream; operator input goes through the
@@ -135,12 +144,13 @@ its loopback URL to the operator, or start a second presentation server.
    stdout is telemetry, `every` when its stdout lines are the program's own
    protocol — readiness, screen changes, the operator's answers — because an
    omitted line never wakes this machine; the pull (`stdin` with empty
-   `text` and `waitFor`) reads what a quiet session held. Publish only after
-   the server actually answers, and make the readiness line reach the pipe:
-   a runtime block-buffers stdout behind a pipe, so write the line and
-   flush it (the machine runs Python unbuffered); a spawn receipt that says
-   `outcome: "timeout"` and `route: "unpublished"` means no line arrived
-   and no tab stands — never read it as a published route. A third-party launcher that daemonizes, uses `nohup`, or
+   `text` and `waitFor`) reads what a quiet session held. A spawn receipt
+   that says `route: "unpublished"` names the cause — the declared port not
+   yet bound, or a readiness line that never reached the pipe (a runtime
+   block-buffers stdout behind a pipe, so write the line and flush it; the
+   machine runs Python unbuffered) — and no tab stands: never read it as a
+   published route; a late answer arrives as the route event under the
+   session's `notify` policy. A third-party launcher that daemonizes, uses `nohup`, or
    returns while its server continues must not own this lifecycle: select its
    foreground form so one supervised `spawn` owns process, route and revival.
    Omit `--open`, “share URL”, and equivalent host-browser flags even when the
@@ -161,19 +171,13 @@ its loopback URL to the operator, or start a second presentation server.
    its private upstream and its derived presentation origin. A response from
    another port says nothing about this route. Preserve the owner until its
    terminal, an explicit route refusal, or the operator authorizes replacement.
-   A direct request to the private upstream proves only that the program
-   answers; it does not prove that the operator's framed Berry route rendered.
-   Never promote that probe into “the screen works” or “the route is correct”.
-   Route publication is a presentation request; browser feedback is the first
-   evidence about the rendered road. The machine states publication itself:
-   the receipt names the `/route/<process>/` door, and a following `route`
-   event carries the upstream's own answer to the machine's one GET — its
-   status and media type, or its refusal. That event is the liveness
-   evidence; never re-derive it with your own probe. Under `notify:
-   "every"` it wakes you like any event of that process; under `terminal`
-   or `never` it is recorded quietly. The live tab it raises IS this
-   page's presentation: no surface declaration, page payload or further
-   act is owed for it.
+   The machine states publication itself: the receipt names the
+   `/route/<process>/` door and carries the upstream's own answer to the
+   machine's probe — its status, media type and body size against the
+   length its headers declared, or its refusal. That is the liveness
+   evidence: a 200 with an empty body raises a blank tab, and the receipt
+   says so. The live tab it raises IS this page's presentation: no surface
+   declaration, page payload or further act is owed for it.
    Lifecycle follows the same owner: stop the exact process name with `stop`;
    never offer a package stop script or PID search as equivalent cleanup.
    This live-program road and the immutable-surface road are distinct. Never

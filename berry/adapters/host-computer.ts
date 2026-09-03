@@ -94,6 +94,20 @@ export class HostComputer implements ComputerPort {
     }
   }
 
+  /** THE FACTS OF ISOLATION, for the capabilities declaration: what the
+   * sandbox hides from the host and what it shares — stated by the adapter
+   * that sets the flags, never hand-written beside them (a live model read
+   * the shared loopback as a closed network, and the sandbox's three
+   * processes as the machine's own). */
+  isolation(): Readonly<Record<string, string>> | string {
+    if (!this.#isolated) return "none: commands run on the host itself and see everything it runs"
+    return {
+      processes: "own pid namespace: the host's processes are not visible here, and nothing a session starts outlives it",
+      network: "the host's own: loopback reaches ports the host listens on, and the host reaches ports bound here",
+      filesystem: `the host tree read-only; ${SANDBOX_WORKSPACE} and /tmp are the writable workspace`,
+    }
+  }
+
   static isolationAvailable(): boolean {
     try {
       return spawnSync(ISOLATOR, ["--ro-bind", "/", "/", "--", "/bin/true"], { stdio: "ignore", timeout: 5_000 }).status === 0

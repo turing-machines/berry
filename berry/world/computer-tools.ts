@@ -11,9 +11,9 @@ import { FileGraph, valueBytes } from "./files.ts"
 import type { ToolRequest } from "../processor/port.ts"
 import type { Tool } from "./tool.ts"
 import { invocationKey, toolArguments } from "./tool.ts"
-import type { SessionLaunch, SessionNotify, SessionPane, SessionRoute } from "./launch.ts"
-import { jsonPointerSegments } from "./launch.ts"
-import type { ComputerSessions, PreparedStop, SessionResult, SessionWait } from "./process.ts"
+import type { RouteBinding, SessionLaunch, SessionNotify, SessionPane, SessionRoute } from "./launch.ts"
+import { jsonPointerSegments, loopbackEndpoint } from "./launch.ts"
+import type { ComputerSessions, PreparedStop, SessionObservation, SessionResult, SessionWait } from "./process.ts"
 import { CapacityFault } from "./process.ts"
 import { utf8Text } from "./session.ts"
 
@@ -72,6 +72,20 @@ type ProjectedOutput = Readonly<{
 /** The validated argument record every launch reads — the schema gate (toolArguments) already refused anything else. */
 type Fields = Readonly<Record<string, Json>>
 
+/** An awaited spawn whose route nothing published yet says so and names
+ * the cause its caller cannot see from inside — by the route's binding and
+ * by what the wait heard — and the road on which the route still publishes. */
+const unpublishedRoute = (route: SessionRoute, observation: SessionObservation, wall: number): string => {
+  const heard = observation.content.some((part) => part.kind === "json" && CanonicalCodec.isRecord(part.value) && part.value["event"] === "stdout")
+  const why = "url" in route
+    ? `the declared endpoint has not answered${observation.outcome === "timeout" ? ` within ${wall} ms` : " yet"}: the server has not bound its port, or listens elsewhere than route.url says`
+    : heard
+      ? `no complete JSON line on stdout has yet carried a loopback http(s) URL at ${route.from}`
+      : `no stdout arrived within ${wall} ms: the program printed nothing yet, or its stdout is block-buffered behind the pipe (a runtime flushes to a pipe only when the buffer fills; write the readiness line and flush it)`
+  const when = "url" in route ? "the upstream answers — the machine keeps probing" : "the selected line arrives"
+  return `[the route is not published and the glass raises no tab — ${why}; the process keeps running, and the route publishes when ${when}]\n`
+}
+
 class LaunchProjection {
   readonly #memory: Memory
 
@@ -114,15 +128,25 @@ class LaunchProjection {
   #route(fields: Fields): Readonly<{ route?: SessionRoute }> {
     const asked = fields["route"]
     if (asked === undefined) return {}
-    if (!CanonicalCodec.isRecord(asked)) throw new Error('route must be an object: {"from":"/url","title":"optional live-view caption"}')
+    if (!CanonicalCodec.isRecord(asked)) throw new Error('route must be an object: {"url":"http://127.0.0.1:<port>/","title":"optional live-view caption"} for a port you know, or {"from":"/url","title":"…"} selecting a dynamic URL from one complete JSON stdout line')
     const from = asked["from"]
-    if (typeof from !== "string") throw new Error("route.from must be an RFC 6901 JSON Pointer")
-    jsonPointerSegments(from)
+    const url = asked["url"]
+    // exactly one binding, told apart by shape: the launch enters the
+    // record, so a wrong endpoint is refused here, before it is forever
+    if ((typeof from === "string") === (typeof url === "string")) throw new Error('route names exactly one endpoint: url — the loopback http(s) URL of a port you know, which the machine probes until it answers — or from, an RFC 6901 JSON Pointer selecting a dynamic URL from one complete JSON stdout line')
+    let binding: RouteBinding
+    if (typeof from === "string") {
+      jsonPointerSegments(from)
+      binding = { from }
+    } else {
+      if (typeof url !== "string" || loopbackEndpoint(url) === undefined) throw new Error("route.url must be an absolute loopback http(s) URL with no userinfo — a process route is a local capability, never a remote address")
+      binding = { url }
+    }
     const title = asked["title"]
     if (title !== undefined && (typeof title !== "string" || title === "")) throw new Error("route.title must be a non-empty string")
     const raise = asked["raise"]
     if (raise !== undefined && typeof raise !== "boolean") throw new Error("route.raise must be boolean")
-    return { route: { from, ...(title === undefined ? {} : { title: title.slice(0, 64) }), ...(raise === undefined ? {} : { raise }) } }
+    return { route: { ...binding, ...(title === undefined ? {} : { title: title.slice(0, 64) }), ...(raise === undefined ? {} : { raise }) } }
   }
 
   #arguments(fields: Fields): Readonly<{ command: string; cwd?: string; notify?: SessionNotify }> {
@@ -445,13 +469,13 @@ export class SpawnTool implements Tool {
         route: {
           type: "object",
           properties: {
-            from: { type: "string", description: "RFC 6901 JSON Pointer selecting the loopback http(s) URL from one complete JSON stdout line. The URL is redacted before it enters Memory." },
+            url: { type: "string", description: "Bind early: the loopback http(s) URL this process will serve on a port you know — your own server, or a package with a fixed port. The machine probes it until it answers and publishes the route on the first answer; the program owes no readiness line. Exclusive with from." },
+            from: { type: "string", description: "Bind late: an RFC 6901 JSON Pointer selecting a dynamic loopback http(s) URL from one complete JSON stdout line the program prints. The URL is redacted before it enters Memory. Exclusive with url." },
             title: { type: "string", description: "When present, project the process route as a live view with this caption." },
             raise: { type: "boolean", description: "Whether a newly published live view asks the glass to raise it; defaults to true." },
           },
-          required: ["from"],
           additionalProperties: false,
-          description: "Publish a process-owned HTTP route through Berry's server. The selector rides the recorded launch and is reapplied after revival; process death removes the route. This is transport, not stdin and not a copied URL. The selected line must reach the pipe: a runtime block-buffers stdout behind a pipe, so the program writes its readiness line and flushes it (the machine runs Python unbuffered); the receipt's route field says published or unpublished.",
+          description: "Publish a process-owned HTTP route through Berry's server: exactly one of url and from names the endpoint. The declaration rides the recorded launch and is reapplied after revival; process death removes the route. This is transport, not stdin. With waitFor, the receipt carries the route's standing: its route field says published or unpublished, and a published receipt carries the upstream's own answer to the machine's probe — the liveness evidence, owed to no further act.",
         },
       },
       required: ["command"],
@@ -473,9 +497,9 @@ export class SpawnTool implements Tool {
     const { waitFor, timeoutMs } = awaitedEvent("spawn", fields)
     const launch = this.#projection.spawn(fields, invocation)
     const process = this.#sessions.name(invocation.output, invocation.at)
-    let state: "running" | "exited"
+    let opened: "running" | "exited"
     try {
-      state = await this.#sessions.open(process, launch)
+      opened = await this.#sessions.open(process, launch)
     } catch (error) {
       if (error instanceof CapacityFault) return faultContent("capacity", error.message)
       throw error
@@ -493,14 +517,18 @@ export class SpawnTool implements Tool {
       // never the refusal bit. A timed-out process keeps running and its
       // later output follows the recorded observation policy.
       const outcome = observation === undefined ? undefined : observation.outcome === "timeout" ? "timeout" : observation.selected ? undefined : "terminated"
+      // THE STATE IS READ WHEN THE RECEIPT IS WRITTEN: a process that ended
+      // inside the wait is exited here, beside its terminal (a receipt once
+      // said running, terminated and exit code 1 in one breath)
+      const state = observation?.ended === true ? "exited" : opened
       // THE ROUTE'S STANDING is a fact of this receipt: a requested route that
-      // no line has published yet is said so, and a wall that passed with no
-      // stdout names the class a model cannot see from inside — the readiness
-      // line sitting in a runtime's pipe buffer (a live model read a timed-out
+      // nothing has published yet is said so, with the class a model cannot
+      // see from inside — the readiness line sitting in a runtime's pipe
+      // buffer, the declared port not yet bound (a live model read a timed-out
       // wait as "route registered" twice and sent the operator to an empty glass)
       const published = launch.route === undefined ? undefined : this.#sessions.route(process) !== undefined
-      const unpublished = published === false && outcome === "timeout"
-        ? [{ kind: "text" as const, text: `[no stdout arrived within ${this.#sessions.wall(timeoutMs)} ms: the route is not published and the glass raises no tab — the program printed nothing yet, or its stdout is block-buffered behind the pipe (a runtime flushes to a pipe only when the buffer fills; write the readiness line and flush it); the process keeps running, and the route publishes when the selected line arrives]\n` }]
+      const unpublished = launch.route !== undefined && observation !== undefined && published === false && state === "running"
+        ? [{ kind: "text" as const, text: unpublishedRoute(launch.route, observation, this.#sessions.wall(timeoutMs)) }]
         : []
       return [{
         kind: "json",

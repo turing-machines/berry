@@ -30,12 +30,38 @@ export type SessionNotify = "every" | "terminal" | "never"
  * into its environment. Riding the launch, revival re-provisions it. */
 export type SessionPane = Readonly<{ title: string }>
 
-/** A process-owned HTTP route. `from` is one RFC 6901 JSON Pointer into a
- * complete JSON line on stdout. The recorded launch carries only this
- * selector and optional presentation metadata; the selected loopback URL is
- * an ephemeral capability held by the live session registry. Revival applies
- * the same selector to the restarted process's new output. */
-export type SessionRoute = Readonly<{ from: string; title?: string; raise?: boolean }>
+/** A process-owned HTTP route on the recorded launch, its endpoint bound
+ * early or late. `url` declares a fixed loopback endpoint: the machine
+ * probes it until it answers and the route stands from the first answer —
+ * the supervisor canon's readiness probe, so the program owes no readiness
+ * line and a server that prints its address in prose needs no wrapper (a
+ * live model spent six cycles hand-writing and debugging that line). `from`
+ * is one RFC 6901 JSON Pointer selecting a dynamic endpoint from a complete
+ * JSON line on stdout. A selected endpoint is an ephemeral capability held
+ * by the live session registry alone; a declared one is the caller's own
+ * word and rides the launch as written. Revival applies the same policy to
+ * the restarted process. */
+export type RouteBinding = Readonly<{ from: string }> | Readonly<{ url: string }>
+export type SessionRoute = RouteBinding & Readonly<{ title?: string; raise?: boolean }>
+
+/** THE LOOPBACK LAW of a route endpoint, the one predicate the launch gate
+ * and the registry share: absolute http(s) on a loopback name with no
+ * userinfo — a process route is a local capability, never a remote address.
+ * The normalized endpoint, or nothing. */
+export const loopbackEndpoint = (target: string): string | undefined => {
+  let parsed: URL
+  try {
+    parsed = new URL(target)
+  } catch {
+    return undefined
+  }
+  const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1"
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !loopback || parsed.username !== "" || parsed.password !== "") return undefined
+  return parsed.toString()
+}
+
+/** The route's endpoint binding as the record spells it. */
+const routeBinding = (route: SessionRoute): Readonly<{ from: string } | { url: string }> => "from" in route ? { from: route.from } : { url: route.url }
 
 export type SessionLaunch =
   | Readonly<{ kind: "command"; command: string; cwd?: string; notify?: SessionNotify; pane?: SessionPane; route?: SessionRoute }>
@@ -58,7 +84,7 @@ export const jsonPointerSegments = (pointer: string): readonly string[] => {
 export const describeLaunch = (launch: SessionLaunch): Json => {
   const notify = launch.notify === undefined ? {} : { notify: launch.notify }
   const pane = launch.pane === undefined ? {} : { pane: { title: launch.pane.title } }
-  const route = launch.route === undefined ? {} : { route: { from: launch.route.from, ...(launch.route.title === undefined ? {} : { title: launch.route.title }), ...(launch.route.raise === undefined ? {} : { raise: launch.route.raise }) } }
+  const route = launch.route === undefined ? {} : { route: { ...routeBinding(launch.route), ...(launch.route.title === undefined ? {} : { title: launch.route.title }), ...(launch.route.raise === undefined ? {} : { raise: launch.route.raise }) } }
   if (launch.kind === "command" || launch.kind === "bash") {
     return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...notify, ...pane, ...route }
   }
@@ -75,6 +101,24 @@ export const externalLaunch = (launch: SessionLaunch, wire?: string): ComputerLa
   return { kind: launch.kind, command: launch.command, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }), ...environment }
 }
 
+/** The recorded route binding read back, or nothing when the spelling is not
+ * one lawful binding: a pointer that parses, or a loopback endpoint. */
+const restoreBinding = (routed: Json | undefined): RouteBinding | undefined => {
+  if (!CanonicalCodec.isRecord(routed)) return undefined
+  const from = routed["from"]
+  const url = routed["url"]
+  if (typeof from === "string" && url === undefined) {
+    try {
+      jsonPointerSegments(from)
+      return { from }
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof url === "string" && from === undefined && loopbackEndpoint(url) !== undefined) return { url }
+  return undefined
+}
+
 /** The recorded launch read back from a spawn receipt, or nothing when the
  * receipt does not spell one: a program's bytes are the receipt's own typed
  * parent, never a host path. */
@@ -89,15 +133,11 @@ export const restoreLaunch = (memory: Memory, value: Json | undefined, result: B
   const pane: { pane?: SessionPane } = CanonicalCodec.isRecord(asked) && typeof asked["title"] === "string" ? { pane: { title: asked["title"] } } : {}
   const routed = value["route"]
   let route: { route?: SessionRoute } = {}
-  if (CanonicalCodec.isRecord(routed) && typeof routed["from"] === "string") {
-    try {
-      jsonPointerSegments(routed["from"])
-      const title = typeof routed["title"] === "string" && routed["title"] !== "" ? routed["title"].slice(0, 64) : undefined
-      const raise = typeof routed["raise"] === "boolean" ? routed["raise"] : undefined
-      route = { route: { from: routed["from"], ...(title === undefined ? {} : { title }), ...(raise === undefined ? {} : { raise }) } }
-    } catch {
-      route = {}
-    }
+  const binding = restoreBinding(routed)
+  if (binding !== undefined && CanonicalCodec.isRecord(routed)) {
+    const title = typeof routed["title"] === "string" && routed["title"] !== "" ? routed["title"].slice(0, 64) : undefined
+    const raise = typeof routed["raise"] === "boolean" ? routed["raise"] : undefined
+    route = { route: { ...binding, ...(title === undefined ? {} : { title }), ...(raise === undefined ? {} : { raise }) } }
   }
   if (value["kind"] === "command" && typeof value["command"] === "string") {
     return { kind: "command", command: value["command"], ...(cwd === undefined ? {} : { cwd }), ...notify, ...pane, ...route }

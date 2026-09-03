@@ -1,21 +1,24 @@
 import { randomBytes } from "node:crypto"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
+import type { LogPort } from "../processor/port.ts"
 import type { SessionPane, SessionRoute } from "./launch.ts"
-import { jsonPointerSegments } from "./launch.ts"
+import { jsonPointerSegments, loopbackEndpoint } from "./launch.ts"
 import { PaneSession } from "./pane.ts"
 import type { Delivery, RouteEvidence } from "./session.ts"
-import { utf8Text } from "./session.ts"
+import { settledWithin, utf8Text } from "./session.ts"
 
 /** THE LIVE ROUTE SEAM: a running program may publish one loopback HTTP
- * endpoint — either by a single-key {"route": ...} stdout control or by
- * the recorded launch's JSON Pointer over structured stdout. A loopback
- * http(s) `url` publishes; null withdraws; anything else is refused OUT
- * LOUD in the recorded event, because a silent refusal is
- * indistinguishable from agreement and teaches a false law. The
- * process registry alone holds the upstream: the record keeps the
- * declaration fact with the address replaced by a marker, so an
- * exported closure never carries a live capability. Berry's server reverse
+ * endpoint — by a single-key {"route": ...} stdout control, by the
+ * recorded launch's JSON Pointer over structured stdout, or by the
+ * recorded launch's declared `url`, which the machine probes until it
+ * answers. A loopback http(s) `url` publishes; null withdraws; anything
+ * else is refused OUT LOUD in the recorded event, because a silent
+ * refusal is indistinguishable from agreement and teaches a false law.
+ * The process registry alone holds a selected upstream: the record keeps
+ * the declaration fact with the address replaced by a marker, so an
+ * exported closure never carries a live capability; a declared endpoint
+ * is the caller's own word and rides the launch. Berry's server reverse
  * proxies the endpoint at a path derived from process identity. Death
  * disconnects without GC: a session's end forgets its route, and lookup then
  * fails. Direct input on a presented route goes straight to the program and
@@ -25,7 +28,10 @@ import { utf8Text } from "./session.ts"
  * `route` face (Berry proxies the program's loopback site) and a
  * client-rasterized `pane` face (a real browser guest the glass shell
  * renders; the machine only relays opaque driving bytes — see pane.ts). */
-export type LiveRoute = Readonly<{ process: string; target: string; title?: string; raise?: boolean }>
+/** One standing route. A `declared` row came from the launch's own word
+ * and is nobody's secret; every other row is a selected endpoint the
+ * registry alone holds. */
+export type LiveRoute = Readonly<{ process: string; target: string; title?: string; raise?: boolean; declared?: true }>
 export type LiveView = Readonly<{ process: string; title: string; raise: boolean }> &
   (Readonly<{ kind: "route" }> | Readonly<{ kind: "pane" }>)
 const ROUTE_ADDRESS_MARKER = "[live route address — held only by the process registry]"
@@ -36,13 +42,25 @@ const LOOPBACK_ADDRESS = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\
  * an owned session's stdout opens nothing by itself — the operator's eye
  * lifts only a published route or a pane (a live model owned its server,
  * never declared the route, and handed the operator a localhost URL). */
-const UNPUBLISHED_ADDRESS = '[a loopback address in this output is not a published route: no live view opens from it and the operator cannot reach it — spawn.route.from selects it from one complete JSON stdout line (with route.title for a live view), or the program prints {"route":{"url":"…","title":"…"}}]'
+const UNPUBLISHED_ADDRESS = '[a loopback address in this output is not a published route: no live view opens from it and the operator cannot reach it — spawn.route.url declares a fixed endpoint the machine probes until it answers, spawn.route.from selects a dynamic one from a complete JSON stdout line (route.title captions the live view), or the program prints {"route":{"url":"…","title":"…"}}]'
 
 /** The one public spelling of a process route: the machine door path the glass and a page use. */
 export const routeDoor = (process: string): string => `/route/${encodeURIComponent(process)}/`
-export const evidenceText = (upstream: RouteEvidence): string => "error" in upstream
-  ? `upstream did not answer: ${upstream.error} after ${upstream.ms} ms`
-  : `upstream answered ${upstream.status}${upstream.mediaType === undefined ? "" : ` ${upstream.mediaType}`} in ${upstream.ms} ms`
+/** The probe's evidence in words: what came back, and when the body fell
+ * short of its own headers, exactly how short — an empty 2xx says so
+ * because the tab it raises is blank. */
+export const evidenceText = (upstream: RouteEvidence): string => {
+  if ("error" in upstream) return `upstream did not answer: ${upstream.error} after ${upstream.ms} ms`
+  const media = upstream.mediaType === undefined ? "" : ` ${upstream.mediaType}`
+  const short = upstream.declared !== undefined && upstream.truncated === undefined && upstream.bytes < upstream.declared
+  const body = short
+    ? `${upstream.bytes} of ${upstream.declared} declared bytes`
+    : `${upstream.bytes}${upstream.truncated === true ? "+" : ""} bytes`
+  const blank = upstream.bytes === 0 && upstream.status >= 200 && upstream.status < 300 ? " — an empty body renders blank" : ""
+  return `upstream answered ${upstream.status}${media}, ${body} in ${upstream.ms} ms${blank}`
+}
+/** How much of a probed body the machine reads before it stops counting. */
+const PROBE_BODY_BOUND = 4 * 1024 * 1024
 
 type PaneLease = Readonly<{ session: PaneSession; title: string; raise: boolean }>
 
@@ -73,12 +91,14 @@ export type LiveRegistryDeps = Readonly<{
   /** The machine door's own loopback base (http://127.0.0.1:<port>) —
    * composition-stated; the pane drive wire absolutizes against it. */
   door: string | undefined
-  /** Wall for the one GET the machine makes against a freshly published
-   * route: the upstream's answer is the liveness evidence in the record. */
+  /** Wall for one GET the machine makes against a route's upstream: the
+   * upstream's answer is the liveness evidence in the record. */
   routeProbeMs: number
   deliver(process: string, delivery: Delivery): void
   alive(process: string): boolean
   closing(): boolean
+  /** Diagnostics observe the route's transitions and never take part. */
+  log?: LogPort
 }>
 
 /** THE LIVE REGISTRY: what only the registry holds — a route's loopback
@@ -91,6 +111,8 @@ export class LiveRegistry {
   readonly #routes = new Map<string, LiveRoute>()
   readonly #panes = new Map<string, PaneLease>()
   readonly #paneTokens = new Map<string, PaneSession>()
+  /** The readiness probes in flight, one per declared endpoint. */
+  readonly #probing = new Map<string, AbortController>()
 
   constructor(deps: LiveRegistryDeps) {
     this.#deps = deps
@@ -141,6 +163,7 @@ export class LiveRegistry {
   #privateSpellings(): readonly (readonly [string, string])[] {
     const spellings = new Map<string, string>()
     for (const route of this.#routes.values()) {
+      if (route.declared === true) continue
       let target: URL
       try {
         target = new URL(route.target)
@@ -174,7 +197,11 @@ export class LiveRegistry {
   observe(process: string, route: SessionRoute | undefined, kind: "stdout" | "stderr", text: string): string {
     let shown = text
     if (kind === "stdout") shown = this.#scanRoutes(process, route, shown)
-    if (!this.#routes.has(process) && LOOPBACK_ADDRESS.test(shown)) shown = `${shown}${shown.endsWith("\n") ? "" : "\n"}${UNPUBLISHED_ADDRESS}\n`
+    // a declared endpoint is the launch's own word: its address in the
+    // stream is neither unpublished nor private (a receipt once said
+    // "published" and "not a published route" of one line)
+    const declared = route !== undefined && "url" in route
+    if (!declared && !this.#routes.has(process) && LOOPBACK_ADDRESS.test(shown)) shown = `${shown}${shown.endsWith("\n") ? "" : "\n"}${UNPUBLISHED_ADDRESS}\n`
     return this.conceal(shown)
   }
 
@@ -193,7 +220,9 @@ export class LiveRegistry {
   /** A route is either declared by the program with one exact control line or
    * selected from arbitrary structured launcher output by the launch's RFC
    * 6901 pointer. In both cases the upstream is replaced before admission. */
-  #scanRoutes(process: string, policy: SessionRoute | undefined, text: string): string {
+  #scanRoutes(process: string, route: SessionRoute | undefined, text: string): string {
+    // a declared endpoint selects nothing from stdout; the control line still counts
+    const policy = route !== undefined && "from" in route ? route : undefined
     if (policy === undefined && !text.includes('"route"')) return text
     return text.split("\n").map((line) => {
       const lead = line.trim()
@@ -220,7 +249,9 @@ export class LiveRegistry {
 
   #admitRouteDeclaration(process: string, declared: Json): string {
     if (declared === null) {
+      this.#endProbe(process)
       this.#routes.delete(process)
+      this.#deps.log?.info("route_withdrawn", { process })
       return "[live route withdrawn]"
     }
     if (!CanonicalCodec.isRecord(declared)) {
@@ -234,22 +265,67 @@ export class LiveRegistry {
   }
 
   #admitRoute(process: string, target: string, title?: string, raise = true): Readonly<{ ok: boolean; message: string }> {
-    const refuse = (code: string, expected: string): Readonly<{ ok: false; message: string }> => ({ ok: false, message: `[route declaration refused: ${code} — ${expected}]` })
-    let parsed: URL
-    try {
-      parsed = new URL(target)
-    } catch {
-      return refuse("route_origin_invalid", "url must be a valid absolute URL")
+    const refuse = (code: string, expected: string): Readonly<{ ok: false; message: string }> => {
+      this.#deps.log?.warn("route_refused", { process, code })
+      return { ok: false, message: `[route declaration refused: ${code} — ${expected}]` }
     }
-    const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1"
-    if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !loopback || parsed.username !== "" || parsed.password !== "") {
-      return refuse("route_origin_invalid", "loopback http(s) with no userinfo — a process route is a local capability, never a remote address")
-    }
+    const endpoint = loopbackEndpoint(target)
+    if (endpoint === undefined) return refuse("route_origin_invalid", "url must be an absolute loopback http(s) URL with no userinfo — a process route is a local capability, never a remote address")
     if (title !== undefined && this.#panes.has(process)) return refuse("route_pane_standing", "this process already presents a pane; omit title when the route is API-only")
-    const endpoint = parsed.toString()
+    // the program's own word supersedes a declared endpoint still being probed
+    this.#endProbe(process)
     this.#routes.set(process, { process, target: endpoint, ...(title === undefined ? {} : { title, raise }) })
+    this.#deps.log?.info("route_published", { process, door: routeDoor(process), origin: new URL(endpoint).origin, ...(title === undefined ? {} : { title }), binding: "selected" })
     this.#probe(process, endpoint, title)
-    return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} at ${routeDoor(process)} — ${ROUTE_ADDRESS_MARKER}; the glass raises its live tab once the upstream answers (a route event follows): no surface declaration, page payload or further act is owed for this page]` }
+    return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} at ${routeDoor(process)} — ${ROUTE_ADDRESS_MARKER}; the machine probes the upstream and its answer is the route event]` }
+  }
+
+  /** THE DECLARED ENDPOINT, bound early: the recorded launch names a fixed
+   * loopback endpoint and the program owes no readiness line. Readiness is
+   * the upstream's answer — the supervisor canon's readiness probe — so the
+   * machine probes until the endpoint answers or the process ends, backing
+   * off to one probe a second, and the route stands from the first answer,
+   * never from the spawn's intent alone (a dead port must raise no tab).
+   * The answer enters the record as the route event. Revival passes here
+   * again with the same launch. */
+  declare(process: string, route: SessionRoute & Readonly<{ url: string }>): void {
+    const endpoint = loopbackEndpoint(route.url)
+    if (endpoint === undefined) return
+    this.#endProbe(process)
+    const controller = new AbortController()
+    this.#probing.set(process, controller)
+    const title = route.title
+    const origin = new URL(endpoint).origin
+    this.#deps.log?.info("route_declared", { process, origin, ...(title === undefined ? {} : { title }) })
+    const standing = (): boolean => !controller.signal.aborted && !this.#deps.closing() && this.#deps.alive(process) && !this.#routes.has(process)
+    void (async () => {
+      const started = Date.now()
+      let interval = 100
+      let attempt = 0
+      while (standing()) {
+        attempt += 1
+        const answer = await this.#get(endpoint, controller.signal)
+        this.#deps.log?.trace("route_probe", { process, attempt, ...answer })
+        if (!standing()) break
+        if ("status" in answer) {
+          this.#routes.set(process, { process, target: endpoint, ...(title === undefined ? {} : { title, raise: route.raise ?? true }), declared: true })
+          this.#deps.log?.info("route_published", { process, door: routeDoor(process), origin, ...(title === undefined ? {} : { title }), binding: "declared", attempts: attempt, ms: Date.now() - started })
+          this.#deps.deliver(process, { kind: "route", ...(title === undefined ? {} : { title }), upstream: { ...answer, ms: Date.now() - started } })
+          break
+        }
+        // the back-off: one bounded wait that nothing settles, cut short by the abort
+        await settledWithin(new Promise(() => undefined), interval, controller.signal)
+        interval = Math.min(interval * 2, 1_000)
+      }
+      if (this.#probing.get(process) === controller) this.#probing.delete(process)
+    })()
+  }
+
+  #endProbe(process: string): void {
+    const probing = this.#probing.get(process)
+    if (probing === undefined) return
+    this.#probing.delete(process)
+    probing.abort()
   }
 
   /** The machine holds the endpoint, so the machine makes the one GET a
@@ -258,25 +334,53 @@ export class LiveRegistry {
    * refusal — evidence, never a gate, and stale once the route moved on. */
   #probe(process: string, target: string, title?: string): void {
     if (!this.#deps.alive(process)) return
+    void this.#get(target).then((upstream) => {
+      this.#deps.log?.trace("route_probe", { process, attempt: 1, ...upstream })
+      if (this.#deps.closing() || !this.#deps.alive(process) || this.#routes.get(process)?.target !== target) return
+      this.#deps.deliver(process, { kind: "route", ...(title === undefined ? {} : { title }), upstream })
+    })
+  }
+
+  /** One GET against an upstream under the probe wall: what it answered —
+   * the body read and counted up to its bound — or why it answered nothing. */
+  #get(target: string, signal?: AbortSignal): Promise<RouteEvidence> {
     const started = Date.now()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.#deps.routeProbeMs)
+    const abort = (): void => controller.abort()
+    signal?.addEventListener("abort", abort, { once: true })
     const describe = (error: unknown): string => {
       const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined
       if (typeof cause?.code === "string") return cause.code
       if (error instanceof Error && error.name === "AbortError") return `no answer within ${this.#deps.routeProbeMs} ms`
       return error instanceof Error ? error.message : String(error)
     }
-    void fetch(target, { method: "GET", redirect: "manual", signal: controller.signal })
-      .then((response): RouteEvidence => {
-        void response.body?.cancel().catch(() => undefined)
+    return fetch(target, { method: "GET", redirect: "manual", signal: controller.signal })
+      .then(async (response): Promise<RouteEvidence> => {
         const mediaType = response.headers.get("content-type")
-        return { status: response.status, ...(mediaType === null ? {} : { mediaType }), ms: Date.now() - started }
+        const length = response.headers.get("content-length")
+        const declared = length !== null && /^\d+$/.test(length) ? Number(length) : undefined
+        let bytes = 0
+        let truncated = false
+        if (response.body !== null) {
+          try {
+            for await (const chunk of response.body) {
+              bytes += chunk.length
+              if (bytes >= PROBE_BODY_BOUND) {
+                truncated = true
+                await response.body.cancel().catch(() => undefined)
+                break
+              }
+            }
+          } catch {
+            /* a body cut short is counted as far as it came */
+          }
+        }
+        return { status: response.status, ...(mediaType === null ? {} : { mediaType }), bytes, ...(declared === undefined ? {} : { declared }), ...(truncated ? { truncated: true as const } : {}), ms: Date.now() - started }
       }, (error: unknown): RouteEvidence => ({ error: describe(error), ms: Date.now() - started }))
-      .then((upstream) => {
+      .finally(() => {
         clearTimeout(timer)
-        if (this.#deps.closing() || !this.#deps.alive(process) || this.#routes.get(process)?.target !== target) return
-        this.#deps.deliver(process, { kind: "route", ...(title === undefined ? {} : { title }), upstream })
+        signal?.removeEventListener("abort", abort)
       })
   }
 
@@ -302,10 +406,12 @@ export class LiveRegistry {
     return `${door.replace(/^http/, "ws")}/attach/${token}`
   }
 
-  /** Death disconnects: the registry forgets the process's route, a dead
-   * address never shows again, and a pane's relay severs both wires. */
+  /** Death disconnects: the registry forgets the process's route, ends its
+   * readiness probe, a dead address never shows again, and a pane's relay
+   * severs both wires. */
   forget(process: string): void {
-    this.#routes.delete(process)
+    this.#endProbe(process)
+    if (this.#routes.delete(process)) this.#deps.log?.info("route_forgotten", { process })
     this.#endPane(process)
   }
 
@@ -322,8 +428,9 @@ export class LiveRegistry {
     lease.session.end()
   }
 
-  /** Every pane relay severed, ahead of the sessions' own stop. */
+  /** Every pane relay severed and every probe ended, ahead of the sessions' own stop. */
   shutdown(): void {
+    for (const process of [...this.#probing.keys()]) this.#endProbe(process)
     for (const process of [...this.#panes.keys()]) this.#endPane(process)
   }
 }

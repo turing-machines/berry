@@ -178,6 +178,7 @@ export class Composition {
     const sessions = new ComputerSessions({
       memory,
       inlineBytes,
+      log: this.logger.channel("session"),
       // The pane drive wire absolutizes against the machine's own door.
       door: this.door,
       computer,
@@ -239,6 +240,7 @@ export class Composition {
     const assembled = {
       computer: {
         isolated,
+        isolation: computer.isolation(),
         workspace: isolated ? SANDBOX_WORKSPACE : workspace,
         platform: process.platform,
         arch: process.arch,

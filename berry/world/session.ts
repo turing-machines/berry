@@ -10,8 +10,14 @@ import type { ComputerProcess } from "./computer.ts"
 
 export type SessionTerminal = "exit" | "lost" | "suspended"
 
-/** What the upstream said to the machine's one GET, or why it said nothing. */
-export type RouteEvidence = Readonly<{ status: number; mediaType?: string; ms: number }> | Readonly<{ error: string; ms: number }>
+/** What the upstream said to the machine's one GET, or why it said nothing:
+ * the status, the media type, and the BODY AS RECEIVED — its byte count
+ * beside the length the headers declared, because a 200 whose body never
+ * came renders blank (a live model's server returned its bytes to nobody
+ * and the probe, having cancelled the body, called the page healthy twice). */
+export type RouteEvidence =
+  | Readonly<{ status: number; mediaType?: string; bytes: number; declared?: number; truncated?: true; ms: number }>
+  | Readonly<{ error: string; ms: number }>
 
 /** One event on a session's road: a stream frame, a terminal, a revival,
  * or the registry's evidence that a view stands. */

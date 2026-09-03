@@ -458,7 +458,11 @@ test("the taught grammar and the executable reader cannot drift: every example t
   assert.match(teaching, /do not guess a Berry\s+port/)
   assert.match(teaching, /Preserve the owner until its\s+terminal/)
   assert.match(teaching, /do not re-derive the hidden URL/)
-  assert.match(teaching, /private upstream proves only that the program\s+answers/)
+  // the evidence rides the receipt, so the teaching states it instead of
+  // sermonizing against a probe the model no longer has a reason to make
+  assert.match(teaching, /`spawn\.route\.url`|"route":\{"url":"http:\/\/127\.0\.0\.1:8765\/"/)
+  assert.match(teaching, /the receipt names the\s+`\/route\/<process>\/` door and carries the upstream's own answer/)
+  assert.doesNotMatch(teaching, /never re-derive it with your own probe|Never promote that probe/)
   assert.match(teaching, /Omit `--open`/)
   assert.match(teaching, /stop the exact process name with `stop`/)
   // the act shape and the standing are taught in the same words the

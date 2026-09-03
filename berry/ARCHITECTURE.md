@@ -1027,7 +1027,8 @@ request an event class under a finite wall; the observed prefix through its
 first occurrence is consumed from the stream and carried by the spawn result,
 without assigning it a readiness meaning. If a physical terminal occurs first,
 that same prefix and terminal become the spawn result, its outcome `terminated` rather than
-being erased by a generic Tool fault. A wall that passes with nothing observed
+being erased by a generic Tool fault, and its `state` is read when the receipt
+is written — `exited` beside that terminal, never `running`. A wall that passes with nothing observed
 is an outcome, never the session's death: the receipt states `outcome: timeout`
 and the session keeps running, its later output following the recorded
 observation policy — an interactive shell that says nothing until fed is a
@@ -1059,30 +1060,51 @@ record order even under a quiet policy, and a program's stdout protocol —
 readiness, state changes, the operator's answers — belongs on `every`, since
 a held line wakes nobody.
 
-A live process may own one HTTP route. The private endpoint is either stated
-by the process as one exact single-key `{"route": ...}` stdout control or
-selected from a complete JSON stdout line by the recorded launch's
-`route.from`, an RFC 6901 JSON Pointer. The latter is the
-application-agnostic adapter for a
-third-party launcher: Berry knows neither its fields nor its port convention;
-the caller declares only the standard selector. The selected value must be
-loopback http(s) without userinfo. It is replaced by a marker before any
-result or event enters Memory; only `ComputerSessions` holds the endpoint, and
-its concealment is one law over every observation — a stream frame, a
-command's output, an admitted file, a fetched page: the endpoint's spellings
-(the URL, its origin, host:port under each loopback name, its query values by
-name) and a pane's drive token read as the marker, so neither a token file the
-model reads nor a page that echoes its key carries the capability into the
-record; a bare port number is not an endpoint and stays.
-The launch retains the selector rather than the endpoint, so revival applies
-the same policy to the restarted process's new output. A route control is a
-control fact, not telemetry: its redacted marker remains admitted under every
-observation policy. Publication is stated, never inferred from a marker: the
-receipt on both roads names the `/route/<process>/` door, and because only
+A live process may own one HTTP route, its endpoint bound early or late.
+The recorded launch's `route.url` declares a fixed loopback endpoint — the
+caller's own word, for a server whose port it knows — and the machine probes
+it until it answers, backing off to one probe a second for the process's
+life: the route stands from the first answer and never from the spawn's
+intent alone (the supervisor canon's readiness probe — a dead port raises no
+tab, and the program owes no readiness line, so a server that prints its
+address in prose needs no wrapper). Otherwise the endpoint is stated by the
+process as one exact single-key `{"route": ...}` stdout control or selected
+from a complete JSON stdout line by the recorded launch's `route.from`, an
+RFC 6901 JSON Pointer — the application-agnostic adapter for a third-party
+launcher with a dynamic port: Berry knows neither its fields nor its port
+convention; the caller declares only the standard selector. Every endpoint
+must be loopback http(s) without userinfo, one predicate shared by the launch
+gate and the registry, refused before the launch enters the record. A
+selected endpoint is replaced by a marker before any result or event enters
+Memory; only `ComputerSessions` holds it, and its concealment is one law over
+every observation — a stream frame, a command's output, an admitted file, a
+fetched page: the endpoint's spellings (the URL, its origin, host:port under
+each loopback name, its query values by name) and a pane's drive token read
+as the marker, so neither a token file the model reads nor a page that echoes
+its key carries the capability into the record; a bare port number is not an
+endpoint and stays, and a declared endpoint rides the launch as written,
+being the caller's word and no secret of the program's. The launch retains
+the binding rather than a selected endpoint, so revival applies the same
+policy to the restarted process — the same selector to its new output, the
+same probe to its declared port. A route control is a control fact, not
+telemetry: its redacted marker remains admitted under every observation
+policy. Publication is stated, never inferred from a marker: the receipt on
+every road names the `/route/<process>/` door, and because only
 `ComputerSessions` holds the endpoint it makes the one GET a caller would
-make and admits the answer — status and media type, or the refusal — as a
-`route` event under the session's observation policy: `every` wakes on it
-(a model that published and halted to wait for the answer meets it),
+make and admits the answer — status, media type and the body as received,
+its byte count beside the length the headers declared (an empty 2xx says it
+renders blank: a server once returned its page to nobody and a probe that
+cancelled the body called it healthy twice), or the refusal — as a `route`
+event. THE EVIDENCE RIDES THE RECEIPT: a routed spawn's awaited
+observation admits the route's standing, and when its observed line
+published the route it runs through the probe's answer within the same wall,
+so the spawn result already carries the upstream's answer and the event
+never arrives again as an input (a receipt that promised a following event
+sent a model to probe its own upstream one cycle before the evidence landed);
+a receipt whose route nothing published yet says `route: "unpublished"` and
+names the cause by the binding — the buffered pipe, the unbound port — and
+the road on which the route still publishes. A late answer enters as the
+`route` event under the session's observation policy: `every` wakes on it,
 `terminal` and `never` record it quietly. That event is the liveness
 evidence, and the receipt already says the raised tab is the page's whole
 presentation — no surface declaration or further act is owed; a marker
@@ -1780,8 +1802,9 @@ in that same control without depending on application field names. An applicatio
 bytes into its own page, stream, or workspace; that is a separate outside
 observation, and no reverse proxy can promise global information-flow secrecy
 for arbitrary application content. The process name derives the stable public
-name while the private upstream remains in `ComputerSessions`; route facts in
-a trace, exported closure, or client contain no port, token, or query. Lookup itself is the
+name while a selected upstream remains in `ComputerSessions`; selected route
+facts in a trace, exported closure, or client contain no port, token, or
+query, and a declared endpoint is the caller's own launch word. Lookup itself is the
 lease: the one route row contains its private endpoint and optional
 presentation metadata; process death deletes that row, making every derived
 origin answer `gone` in the same lifecycle transition. The server then retires
@@ -1829,7 +1852,18 @@ speculation followed by a second server.
 Diagnostics observe transitions and never participate in them. Composition
 supplies one `LogPort`; named channels are projections over its one threshold
 table and one sink, not independent logging paths. A line's message is a stable
-event name and every changing fact is a structured field. The interrupt road
+event name and every changing fact is a structured field. The `session`
+channel accounts for the session mechanism — `session_opened`, `session_wait`
+and `session_wait_settled`, `stdin_awaited` and `stdin_settled`,
+`session_event` at trace for every delivery with `session_admitted` or
+`session_held` for the policy's verdict, `session_stopped`, `session_ended`,
+`sessions_restored` — and for the live route beside it: `route_declared`,
+`route_probe` at trace per attempt with the evidence, `route_published`,
+`route_refused`, `route_withdrawn`, `route_forgotten`. The `server` channel's
+`route_request` at trace is the door's own account of what the glass was
+served — method, path, status, bytes, milliseconds — and `route_gone` names a
+door asked after its process; an access log is a diagnostic, never a
+record. The interrupt road
 is observable at its HTTP receipt, World lease revocation, Processor
 cycle/tool fence, logical drain, and HTTP answer. The standing head correlates
 the whole road; World and Processor transitions also carry the World-local run

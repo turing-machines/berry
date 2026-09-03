@@ -11,7 +11,11 @@ selecting this routine again.
 The attached computer is an outside device reached through its execution and
 file tools. Its workspace is mutable host state, not Merkle memory. A tool
 result is the observation that enters memory; a file does not become a memory
-block merely because it exists.
+block merely because it exists. The capabilities section states what this
+computer's isolation hides from the host and shares with it — its own
+process namespace, the host's network — so read it before promising a host
+fact: a process list seen from inside names only the sandbox's own
+processes, and a loopback port is reachable both ways.
 
 1. Inspect before changing. Every operation starts at `/workspace`, the stable
    name of the workspace root inside this computer. Use a relative `cwd` only
@@ -95,9 +99,13 @@ block merely because it exists.
    A third-party start script's background, daemon, or `nohup` mode grants no
    exception: a server the operator must keep using runs in foreground under
    one `spawn`, so its process identity, terminal, revival, and HTTP route all
-   have the same owner. When structured stdout contains a dynamic loopback URL,
-   `spawn.route.from` selects it by RFC 6901 JSON Pointer and Berry's server
-   proxies it; never write a route declaration into that process's stdin.
+   have the same owner. A server whose port you know names it on the spawn —
+   `spawn.route.url` — and the machine probes it until it answers; when
+   structured stdout contains a dynamic loopback URL, `spawn.route.from`
+   selects it by RFC 6901 JSON Pointer instead. Berry's server proxies
+   either; never write a route declaration into that process's stdin. The
+   awaited spawn receipt carries the route's standing and the upstream's own
+   answer.
 5. Keep artifacts as files and keep learned facts in memory. `read_file`
    admits one complete workspace file as an immutable media-agnostic typed
    payload and presents every view supported by the current consumer in the

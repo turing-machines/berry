@@ -108,7 +108,10 @@ targets.
 - `SERPER_API_KEY` — connect `web_search`
 - `LOG` — diagnostic threshold (`trace`, `info`, `warn`, `fault`, `off`) with
   optional per-channel overrides such as `info,model=trace`; development
-  defaults to `info`
+  defaults to `info`. Channels: `machine`, `world`, `model`, `server`,
+  `session` (process sessions and live routes: `session=trace` accounts for
+  every delivery, probe and wait), `indexer`; `server=trace` adds the route
+  door's `route_request` line per request the glass was served
 - `LOG_FILE` — optional second destination for the exact same structured
   lines; development defaults to `.berry/berry.log` while stderr remains live
 

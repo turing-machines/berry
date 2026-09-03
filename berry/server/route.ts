@@ -74,6 +74,7 @@ export class ProcessRoute {
     }
     const routed = this.#routed(url)
     if (routed === undefined) {
+      this.#deps.logger?.info("route_gone", { path: url.pathname })
       this.#deadDoor(url)
       fault(response, 404, "route_gone", "the process is not live or has not published an HTTP route")
       return
@@ -118,10 +119,16 @@ export class ProcessRoute {
   #proxyRoute(request: IncomingMessage, response: ServerResponse, resolved: Pick<Routed, "process" | "prefix" | "target">, origin?: RouteOrigin): void {
     const upstreamHeaders = this.#upstreamHeaders(request, resolved.target, origin?.cookies)
     const send = resolved.target.protocol === "https:" ? httpsRequest : httpRequest
+    const started = Date.now()
     const upstream = send(resolved.target, { method: request.method, headers: upstreamHeaders }, (received) => {
       if (origin !== undefined) this.#rememberCookies(received.headers["set-cookie"], origin.cookies)
       const projected = this.#downstreamHeaders(received.headers, { publicRoot: resolved.prefix, target: resolved.target, privateCookies: origin !== undefined })
       response.writeHead(received.statusCode ?? 502, projected)
+      // THE DOOR'S OWN ACCOUNT of what the glass was served: a diagnostic
+      // line, never a record (an access log is not computational history)
+      let bytes = 0
+      received.on("data", (chunk: Buffer) => { bytes += chunk.length })
+      received.on("end", () => this.#deps.logger?.trace("route_request", { process: resolved.process, method: request.method, path: `${resolved.target.pathname}${resolved.target.search}`, status: received.statusCode, mediaType: received.headers["content-type"], bytes, ms: Date.now() - started }))
       received.pipe(response)
     })
     upstream.on("error", (error) => {
