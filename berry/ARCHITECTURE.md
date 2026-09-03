@@ -181,18 +181,19 @@ Only the selected `head` is mutable outside Memory. All registers are a pure
 fold of its predecessor line:
 
 ```text
-Registers = { head, base, boot, frame? }
+Registers = { head, base, tag, frame? }
 ```
 
 - `head` is the selected newest event.
 - `base` is the exclusive lower bound of the projected message line.
-- `boot` is the boot event of the computation.
+- `tag` identifies the computation space, analogous to a processor ASID. At
+  initial boot it names that space's boot event; closed-call frames inherit it.
 - `frame`, when present, is its most recent closed-call frame.
 - `system`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
 Boot appends `boot(system=root)`. It has no predecessor and is the zero of its line.
-Its address becomes `head`, `base`, and `boot`, so the initial message window is
+Its address becomes `head`, `base`, and `tag`, so the initial message window is
 empty. The Model is a Processor dependency and can be replaced without
 changing the imported Bundle.
 
@@ -252,7 +253,7 @@ Every `call` follows one mechanism:
 3. A non-message receipt referring to the frame advances the caller line and
    makes the child reachable from its head.
 4. The frame Address is the initial child head. Folding it selects the child
-   system and base while inheriting the boot register.
+   system and base while inheriting the caller's `tag`.
 5. The scheduler may advance caller and child independently.
 6. A terminal child head becomes the result value matching the original
    request and slot, appended to the caller's current head. Context compilation reads

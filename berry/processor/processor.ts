@@ -12,7 +12,7 @@ import { isJsonObject, type Json } from "./json.ts"
 export type ProcessorTrace =
   | Readonly<{ kind: "processor.boot"; head: string; system: string; argument: boolean }>
   | Readonly<{ kind: "processor.input"; before: string; after: string }>
-  | Readonly<{ kind: "processor.step.begin"; head: string; base: string; boot: string; frame?: string }>
+  | Readonly<{ kind: "processor.step.begin"; head: string; base: string; tag: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
   | Readonly<{ kind: "processor.output"; address: string; itemKinds: readonly string[]; finishReason: "stop" | "tool" | "limit" }>
   | Readonly<{ kind: "processor.result"; instruction: "load" | "store"; request: string; slot: number; value: string }>
@@ -119,7 +119,7 @@ export class Processor {
     const history = line(this.#memory, headAt)
     const before = registers(this.#memory, history)
     if (terminal(history.at(-1)!.event)) return before.head
-    this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), boot: before.boot.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
+    this.#observe?.({ kind: "processor.step.begin", head: before.head.toString(), base: before.base.toString(), tag: before.tag.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }) })
     const context = compile(this.#memory, history, before)
     this.#observe?.({ kind: "processor.context", head: before.head.toString(), messages: context.messages.length, visibleAddresses: context.addresses.size })
     const response = await this.#model.generate(context, signal)

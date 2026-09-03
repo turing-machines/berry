@@ -6,7 +6,7 @@ import type { Json } from "./json.ts"
 export type Registers = Readonly<{
   head: Address
   base: Address
-  boot: Address
+  tag: Address
   frame?: Address
 }>
 
@@ -36,7 +36,7 @@ export const registers = (memory: Memory, history: Line): Registers => {
   let state: Registers | undefined
   for (const [at, { address, event }] of history.entries()) {
     if (event.kind === "boot") {
-      state = { head: address, base: address, boot: address }
+      state = { head: address, base: address, tag: address }
       continue
     }
     if (state === undefined) throw new Error("execution line has no boot")
@@ -45,7 +45,7 @@ export const registers = (memory: Memory, history: Line): Registers => {
       if (call.kind !== "call") throw new Error("frame slot is not a call")
       const base = call.base === "head" ? address : call.base === "base" ? state.base : call.base
       if (!history.slice(0, at + 1).some((held) => held.address.equals(base))) throw new Error("frame base is not on its line")
-      state = { head: address, base, boot: state.boot, frame: address }
+      state = { head: address, base, tag: state.tag, frame: address }
       continue
     }
     state = { ...state, head: address }
@@ -62,7 +62,7 @@ export const invocation = (memory: Memory, state: Registers): Readonly<{ system:
     if (call.kind !== "call") throw new Error("frame slot is not a call")
     return { system: call.system, ...(call.argument === undefined ? {} : { argument: call.argument }) }
   }
-  const event = readEvent(memory, state.boot)
-  if (event.kind !== "boot") throw new Error("boot register does not name a boot event")
+  const event = readEvent(memory, state.tag)
+  if (event.kind !== "boot") throw new Error("tag register does not name a boot event")
   return { system: event.system, ...(event.argument === undefined ? {} : { argument: event.argument }) }
 }
