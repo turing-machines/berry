@@ -36,6 +36,13 @@ export const attachmentKindOf = (mediaType: string): Exclude<AttachmentKind, "tr
   return "document"
 }
 
+/** A name's two halves: the directory (with its slash) and the file name
+ * — the chip shows the file name whole and lets the directory give way. */
+export const nameHalves = (name: string): Readonly<{ directory: string; base: string }> => {
+  const slash = name.lastIndexOf("/")
+  return slash < 0 ? { directory: "", base: name } : { directory: name.slice(0, slash + 1), base: name.slice(slash + 1) }
+}
+
 export const sizeLabel = (size: number | undefined): string => {
   if (size === undefined) return ""
   if (size < 1024) return `${size} B`

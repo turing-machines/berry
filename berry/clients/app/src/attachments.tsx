@@ -4,7 +4,7 @@ import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, Sty
 import type { Api } from "./api.ts"
 import { DocumentView } from "./document-view.tsx"
 import type { AttachmentEntry, AttachmentKind } from "./entry.ts"
-import { attachmentKindOf, sizeLabel } from "./entry.ts"
+import { attachmentKindOf, sizeLabel, nameHalves } from "./entry.ts"
 import { readingOf } from "./reading.ts"
 import { useKeydown } from "./dom.ts"
 import { color } from "./theme.ts"
@@ -37,7 +37,7 @@ export type StagedAttachment = Readonly<{
 
 /** An entry's one meta line — the type and, when known, the size: the
  * viewer's header, the pane's header and the identity card read it. */
-export const metaLabel = (entry: AttachmentEntry): string => entry.meta
+export const metaLabel = (entry: Readonly<{ meta: string }>): string => entry.meta
 
 const GLYPH: Readonly<{ [kind in AttachmentKind]: string }> = {
   image: "◻",
@@ -67,13 +67,54 @@ const DomMedia = ({ tag, uri, autoPlay }: { tag: "video" | "audio"; uri: string;
 const DomPdf = ({ uri, title }: { uri: string; title: string }) =>
   createElement("iframe", { src: uri, title, style: { flex: 1, width: "100%", height: "100%", border: "none", background: color.fill } })
 
-/** One tile body — the same visual in the feed gallery and the composer
- * strip. A video tile previews its own first frame (metadata preload —
- * the Range endpoint serves the slice, never the whole file). THE WHOLE
- * PICTURE LAW: a tile never crops — the media is contained in its box,
- * so where the bounds clamp the box, or before the media has named its
- * ratio, the picture letterboxes on the tile's ground instead of losing
- * its edges (a wide chart once showed as its middle third). */
+/**
+ * THE CHIP: one geometry for every document attachment wherever it
+ * stands — the lone document under the words, a document among media in
+ * the grid, a staged file in the composer strip. One width and one
+ * height, so a row of chips is a row of equals; the glyph at the left,
+ * the FILE NAME whole on one line (the name is what the reader looks for:
+ * it never wraps, and gives way only when it alone outgrows the chip),
+ * the directory and the meta under it — the directory gives way first
+ * when that line runs short. `styles.chip` is the box, `ChipBody` the
+ * content; a caller adds only its own overlays.
+ */
+export const CHIP = { width: 236, height: 58 } as const
+
+const ChipBody = ({ entry }: { entry: Readonly<{ kind: AttachmentKind; name: string; meta: string }> }) => {
+  const { directory, base } = nameHalves(entry.name)
+  return (
+    <>
+      <Text style={styles.chipGlyph}>{GLYPH[entry.kind]}</Text>
+      <View style={styles.chipText}>
+        <Text style={styles.chipName} numberOfLines={1}>
+          {base}
+        </Text>
+        <View style={styles.chipLine}>
+          {directory !== "" && (
+            <Text style={styles.chipPath} numberOfLines={1}>
+              {directory}
+            </Text>
+          )}
+          <Text style={styles.chipMeta} numberOfLines={1}>
+            {metaLabel(entry)}
+          </Text>
+        </View>
+      </View>
+    </>
+  )
+}
+
+const isMedia = (kind: AttachmentKind): boolean => kind === "image" || kind === "video"
+
+/** One media tile body — the same visual in the feed gallery and the
+ * composer strip. A video tile previews its own first frame (metadata
+ * preload — the Range endpoint serves the slice, never the whole file).
+ * THE WHOLE PICTURE LAW: a tile never crops — the media is contained in
+ * its box, so where the bounds clamp the box, or before the media has
+ * named its ratio, the picture letterboxes on the tile's ground instead
+ * of losing its edges (a wide chart once showed as its middle third). A
+ * broken or unloadable media falls to the chip's glyph on the tile's
+ * ground. */
 const TileBody = ({
   entry,
   large,
@@ -129,14 +170,8 @@ const TileBody = ({
     )
   }
   return (
-    <View style={[styles.tileFill, styles.tileDoc]}>
-      <Text style={styles.docGlyph}>{GLYPH[entry.kind]}</Text>
-      <Text style={styles.tileDocName} numberOfLines={large ? 2 : 1}>
-        {entry.name}
-      </Text>
-      <Text style={styles.tileDocMeta} numberOfLines={1}>
-        {entry.meta}
-      </Text>
+    <View style={[styles.tileFill, styles.tileBroken]}>
+      <Text style={styles.chipGlyph}>{GLYPH[entry.kind]}</Text>
     </View>
   )
 }
@@ -179,27 +214,27 @@ export const Gallery = ({ entries, onOpen }: { entries: readonly AttachmentEntry
       </View>
     )
   }
-  if (single && lone !== undefined && lone.kind !== "image" && lone.kind !== "video") {
+  if (single && lone !== undefined && !isMedia(lone.kind)) {
     return (
       <Pressable accessibilityLabel={`Open ${lone.name}`} style={styles.chip} onPress={() => onOpen(0)}>
-        <Text style={styles.chipGlyph}>{GLYPH[lone.kind]}</Text>
-        <View style={styles.chipText}>
-          <Text style={styles.tileDocName} numberOfLines={1}>
-            {lone.name}
-          </Text>
-          <Text style={styles.tileDocMeta}>{metaLabel(lone)}</Text>
-        </View>
+        <ChipBody entry={lone} />
       </Pressable>
     )
   }
   return (
     <View style={single ? styles.gallerySingle : styles.galleryGrid}>
       {entries.map((entry, at) => {
-        const media = entry.kind === "image" || entry.kind === "video"
-        const box = single ? [styles.tileSingleMedia, singleBox(fitted[entry.block])] : media ? [styles.tileGrid, gridBox(fitted[entry.block])] : styles.tileGrid
+        if (!isMedia(entry.kind)) {
+          return (
+            <Pressable key={entry.block} accessibilityLabel={`Open ${entry.name}`} onPress={() => onOpen(at)} style={styles.chip}>
+              <ChipBody entry={entry} />
+            </Pressable>
+          )
+        }
+        const box = single ? [styles.tileSingleMedia, singleBox(fitted[entry.block])] : [styles.tileGrid, gridBox(fitted[entry.block])]
         return (
           <Pressable key={entry.block} accessibilityLabel={`Open ${entry.name}`} onPress={() => onOpen(at)} style={box}>
-            <TileBody entry={entry} large={single} {...(media ? { onRatio: (ratio: number) => setFitted((held) => ({ ...held, [entry.block]: ratio })) } : {})} />
+            <TileBody entry={entry} large={single} onRatio={(ratio: number) => setFitted((held) => ({ ...held, [entry.block]: ratio }))} />
           </Pressable>
         )
       })}
@@ -228,12 +263,12 @@ export const ComposerStrip = ({
   return (
     <View style={styles.strip}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stripContent}>
-        {staged.map((item) => (
-          <View key={item.id} style={styles.stripTile}>
-            <TileBody
-              entry={{ kind: attachmentKindOf(item.mediaType), name: item.name, meta: `${sizeLabel(item.size)} · ${item.mediaType}`, ...(item.previewUrl === undefined ? {} : { uri: item.previewUrl }) }}
-              large={false}
-            />
+        {staged.map((item) => {
+          const kind = attachmentKindOf(item.mediaType)
+          const entry = { kind, name: item.name, meta: `${sizeLabel(item.size)} · ${item.mediaType}`, ...(item.previewUrl === undefined ? {} : { uri: item.previewUrl }) }
+          return (
+          <View key={item.id} style={isMedia(kind) ? styles.stripTile : styles.chip}>
+            {isMedia(kind) ? <TileBody entry={entry} large={false} /> : <ChipBody entry={entry} />}
             {item.status === "uploading" && (
               <View style={styles.stripOverlay}>
                 <ActivityIndicator size="small" color={color.overlayInk} />
@@ -251,7 +286,8 @@ export const ComposerStrip = ({
               <Ionicons name="close" size={11} color={color.overlayInk} />
             </Pressable>
           </View>
-        ))}
+          )
+        })}
       </ScrollView>
       {staged.length > 1 && (
         <Pressable accessibilityLabel="Remove all attachments" onPress={onClear} hitSlop={6}>
@@ -460,14 +496,14 @@ const styles = StyleSheet.create({
   tileFill: { width: "100%", height: "100%", alignItems: "center", justifyContent: "center", gap: 4, padding: 10 },
   tileVideo: { backgroundColor: color.mediaGround },
   tileVideoName: { position: "absolute", bottom: 6, color: color.mediaInk, fontSize: 11, maxWidth: "90%" },
-  tileDoc: { backgroundColor: color.fill, minHeight: 92 },
-  tileDocName: { color: color.ink, fontSize: 12, fontWeight: "600", textAlign: "center", maxWidth: "94%" },
-  tileDocMeta: { color: color.inkMuted, fontSize: 10, maxWidth: "94%" },
-  docGlyph: { fontSize: 22, color: color.inkMuted },
+  tileBroken: { backgroundColor: color.fill },
   playGlyph: { position: "absolute", color: color.mediaInk, fontSize: 26, textShadowColor: color.mediaGround, textShadowRadius: 8 },
   playGlyphLarge: { fontSize: 40 },
   audioInline: { alignSelf: "stretch", width: 300 },
+  // THE CHIP's box: the one geometry, never a min or a max
   chip: {
+    width: CHIP.width,
+    height: CHIP.height,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -476,11 +512,15 @@ const styles = StyleSheet.create({
     borderColor: color.border,
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    maxWidth: 320,
+    overflow: "hidden",
   },
   chipGlyph: { fontSize: 20, color: color.inkMuted },
-  chipText: { gap: 1, flexShrink: 1 },
+  chipText: { flex: 1, minWidth: 0, gap: 1 },
+  chipName: { color: color.ink, fontSize: 12, fontWeight: "600", minWidth: 0 },
+  chipLine: { flexDirection: "row", alignItems: "center", minWidth: 0 },
+  // the directory gives way first: it shrinks, the meta does not
+  chipPath: { color: color.inkMuted, fontSize: 10, flexShrink: 1, minWidth: 0 },
+  chipMeta: { color: color.inkMuted, fontSize: 10, flexShrink: 0 },
 
   strip: { gap: 6, paddingBottom: 2 },
   stripContent: { gap: 8, paddingHorizontal: 2 },

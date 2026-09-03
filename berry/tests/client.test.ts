@@ -9,7 +9,8 @@ import { closeTab, DEFAULT_UI_STATE, foldDock, openTab, readUiState, stepTab, un
 import { piecesOf, spell } from "../clients/app/src/address.ts"
 import { MemorySelection } from "../clients/app/src/memory-entry.ts"
 import { GlassRoute, isCanonicalAddress } from "../clients/app/src/route.ts"
-import { entriesOf } from "../clients/app/src/entry.ts"
+import { entriesOf, nameHalves } from "../clients/app/src/entry.ts"
+import { atTailOf, followsAfter, TAIL_SLACK } from "../clients/app/src/tail-follow.ts"
 import { presentedBindings, resultBindings } from "../clients/app/src/bindings.ts"
 
 /**
@@ -108,7 +109,24 @@ test("read_file payloads use one media-agnostic attachment projection", () => {
   const attachments = readFileSync(new URL("../clients/app/src/attachments.tsx", import.meta.url), "utf8")
   assert.match(attachments, /lone\.kind === "audio"/)
   assert.match(attachments, /<DomMedia tag="audio" uri=\{lone\.uri\}/)
-  assert.match(attachments, /\{metaLabel\(lone\)\}/)
+  assert.match(attachments, /\{metaLabel\(entry\)\}/)
+})
+
+test("the chip: one geometry for every document attachment, the file name whole on one line, the directory giving way before the meta", () => {
+  // the halves: the directory keeps its slash, a bare name has none
+  assert.deepEqual(nameHalves("ps-dashboard/server.js"), { directory: "ps-dashboard/", base: "server.js" })
+  assert.deepEqual(nameHalves("a/b/c.txt"), { directory: "a/b/", base: "c.txt" })
+  assert.deepEqual(nameHalves("stats.py"), { directory: "", base: "stats.py" })
+  const attachments = readFileSync(new URL("../clients/app/src/attachments.tsx", import.meta.url), "utf8")
+  // the one box: the constant's width and height, no min, no max
+  assert.match(attachments, /chip: \{\n\s+width: CHIP\.width,\n\s+height: CHIP\.height,/)
+  assert.doesNotMatch(attachments, /maxWidth: 320|minHeight: 92/)
+  // the name never wraps; the directory shrinks and the meta holds
+  assert.match(attachments, /<Text style=\{styles\.chipName\} numberOfLines=\{1\}>/)
+  assert.match(attachments, /chipPath: \{[^}]*flexShrink: 1/)
+  assert.match(attachments, /chipMeta: \{[^}]*flexShrink: 0/)
+  // every document road draws the chip: the lone value, the grid, the staged file
+  assert.equal((attachments.match(/<ChipBody entry=/g) ?? []).length, 3)
 })
 
 test("message prose stays inside the glass column even when a protocol word has no break", () => {
@@ -1176,3 +1194,23 @@ test("work chrome is one disclosure line: consecutive tool and process cards fol
   assert.match(workRow, /accessibilityState=\{\{ expanded: open \}\}/)
   assert.match(workRow, /chevron-down" : "chevron-forward"/)
 })
+
+test("the tail law: at the tail the follow holds whoever brought the view there, an upward move is the reader leaving, every other move keeps the standing flag", () => {
+  const view = (offset: number, content = 2000, viewport = 600) => ({ offset, content, viewport })
+  // the end, and the rounding air under zoom, read as the tail
+  assert.equal(atTailOf(view(1400)), true)
+  assert.equal(atTailOf(view(1400 - TAIL_SLACK)), true)
+  assert.equal(atTailOf(view(1400 - TAIL_SLACK - 1)), false)
+  // a pin lands at the end: following, whatever stood before
+  assert.equal(followsAfter(false, view(1400), 900), true)
+  // the reader's wheel notch up leaves the tail
+  assert.equal(followsAfter(true, view(1300), 1400), false)
+  // a pin in flight (a jump's animation) moves down short of the end: still following
+  assert.equal(followsAfter(true, view(1200), 900), true)
+  // a reader in history scrolling down short of the end is still reading
+  assert.equal(followsAfter(false, view(1200), 900), false)
+  // a shrink that clamps the view lands at the tail: the offset went up
+  // by the browser's hand, never the reader's
+  assert.equal(followsAfter(true, view(800, 1400), 1400), true)
+})
+

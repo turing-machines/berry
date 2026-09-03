@@ -546,8 +546,8 @@ const checkArchitecture = (): readonly string[] => {
   if (!attachmentText.includes('from "./entry.ts"') || /export type AttachmentEntry\s*=/.test(attachmentText)) {
     violations.push("clients/app/src/attachments.tsx: attachment identity must come from the pure entry projection (§13)")
   }
-  if (!attachmentText.includes('lone.kind === "audio"') || !attachmentText.includes('<DomMedia tag="audio" uri={lone.uri}') || !attachmentText.includes("{metaLabel(lone)}")) {
-    violations.push("clients/app/src/attachments.tsx: the one attachment Gallery must render lone audio inline and document metadata from the shared entry (§13)")
+  if (!attachmentText.includes('lone.kind === "audio"') || !attachmentText.includes('<DomMedia tag="audio" uri={lone.uri}') || !attachmentText.includes("{metaLabel(entry)}")) {
+    violations.push("clients/app/src/attachments.tsx: the one attachment Gallery must render lone audio inline and the one document chip its metadata from the shared entry (§13)")
   }
   const entryText = readFileSync(join(ROOT, "clients", "app", "src", "entry.ts"), "utf8")
   for (const required of ["entryOfBlock", "entriesOf", "treeChildren"]) {

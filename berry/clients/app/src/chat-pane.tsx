@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +20,7 @@ import { FeedRow } from "./rows.tsx"
 import { Composer } from "./composer.tsx"
 import type { MachineHandle } from "./use-machine.ts"
 import { activityLabel } from "./activity.ts"
+import { followsAfter } from "./tail-follow.ts"
 import { MemorySelection } from "./memory-entry.ts"
 import { color, layout } from "./theme.ts"
 
@@ -31,10 +33,14 @@ const TAIL_GAP = 64
  * in a PLAIN scroll (an inverted list rides a scaleY(-1) transform on
  * the web and the wheel runs backwards — the live glitch), the
  * floating status capsule at the head, the floating composer card at
- * the tail, the notification strip above them all. The one scroll law lives
- * here: `followsTail` reads whether the eye is at the tail (within
- * 80px), and only then does new content chase it with animation — a
- * reader up in history is never yanked down.
+ * the tail, the notification strip above them all. The one scroll law
+ * (tail-follow.ts) lives here: `followsTail` is the reader's intent — it
+ * drops only on the reader's upward move (a wheel notch the moment it
+ * fires, or any offset that went up) and holds whenever the view stands
+ * at the tail; while it holds, every growth of the content and every
+ * change of the viewport PINS the view to the end instantly, never with
+ * an animation the next growth would race. A reader up in history is
+ * never yanked down; only the jump button animates.
  */
 export const ChatPane = ({
   machine,
@@ -70,9 +76,19 @@ export const ChatPane = ({
   const [viewing, setViewing] = useState<Readonly<{ entries: readonly AttachmentEntry[]; index: number }>>()
   const scroll = useRef<ScrollView>(null)
   const followsTail = useRef(true)
+  const lastOffset = useRef(0)
   // the ref drives the scroll law (no re-render per wheel tick); the
   // state only shows and hides the jump-to-tail button
   const [atTail, setAtTail] = useState(true)
+  const follow = useCallback((follows: boolean) => {
+    followsTail.current = follows
+    setAtTail((held) => (held === follows ? held : follows))
+  }, [])
+  // THE PIN: while the reader follows, the end is where the view stands —
+  // set instantly on every content growth and viewport change
+  const pin = useCallback(() => {
+    if (followsTail.current) scroll.current?.scrollToEnd({ animated: false })
+  }, [])
   // the composer floats; the feed pads by its measured height so
   // nothing hides beneath the card
   const [composerHeight, setComposerHeight] = useState(76)
@@ -117,10 +133,23 @@ export const ChatPane = ({
 
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
-    const follows = contentSize.height - layoutMeasurement.height - contentOffset.y < 80
-    followsTail.current = follows
-    setAtTail((held) => (held === follows ? held : follows))
-  }, [])
+    const reading = { offset: contentOffset.y, content: contentSize.height, viewport: layoutMeasurement.height }
+    follow(followsAfter(followsTail.current, reading, lastOffset.current))
+    lastOffset.current = contentOffset.y
+  }, [follow])
+  // the reader's wheel speaks before the browser moves: an upward notch
+  // leaves the tail at once, so a pin landing in the same frame cannot
+  // swallow the move (scroll events are throttled; the wheel is not)
+  useEffect(() => {
+    if (Platform.OS !== "web") return
+    const node: unknown = scroll.current?.getScrollableNode()
+    if (!(node instanceof EventTarget)) return
+    const onWheel = (event: Event): void => {
+      if ((event as WheelEvent).deltaY < 0) follow(false)
+    }
+    node.addEventListener("wheel", onWheel, { passive: true })
+    return () => node.removeEventListener("wheel", onWheel)
+  }, [follow])
 
   return (
     <View style={styles.fill}>
@@ -138,11 +167,10 @@ export const ChatPane = ({
           style={styles.feed}
           contentContainerStyle={[styles.feedContent, { paddingBottom: composerHeight + TAIL_GAP }]}
           onScroll={onScroll}
-          scrollEventThrottle={64}
+          scrollEventThrottle={16}
           nestedScrollEnabled
-          onContentSizeChange={() => {
-            if (followsTail.current) scroll.current?.scrollToEnd({ animated: true })
-          }}
+          onContentSizeChange={pin}
+          onLayout={pin}
         >
           {frameRow !== undefined && (
             <View style={styles.contextHead}>
@@ -226,8 +254,7 @@ export const ChatPane = ({
               accessibilityLabel="Jump to the latest"
               style={styles.jump}
               onPress={() => {
-                followsTail.current = true
-                setAtTail(true)
+                follow(true)
                 scroll.current?.scrollToEnd({ animated: true })
               }}
             >
