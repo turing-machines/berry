@@ -79,11 +79,11 @@ export const project = (memory: Memory, head: Address): Context => {
   const systemAddress = invoked.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
-  renderText(text)
+  const system = renderText(text)
   const history = line(memory, head)
   const base = history.addresses.findIndex((address) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
-  const addresses = new Set<string>(text.edges.map(String))
+  const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
   const messages: Message[] = []
   for (let at = base + 1; at < history.events.length; at += 1) {
     const event = history.events[at]
@@ -117,7 +117,7 @@ export const project = (memory: Memory, head: Address): Context => {
     }
   }
   return Object.freeze({
-    system: renderText(text),
+    system,
     ...(invoked.argument === undefined ? {} : { argument: invoked.argument }),
     messages: Object.freeze(messages),
     tools: INSTRUCTIONS,

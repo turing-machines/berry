@@ -209,7 +209,9 @@ An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
 implicit namespace lookup. A Block load renders its data and complete edge
 set; those addresses become available for later instructions. The projection
-does not recursively expand a closure.
+does not recursively expand a closure. An edge of the system Block becomes
+addressable only when its exact spelling occurs in the rendered system text;
+an unprinted edge conveys no authority.
 
 ## 10. Instructions
 
