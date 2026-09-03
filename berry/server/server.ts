@@ -195,6 +195,7 @@ export class BerryServer {
       }
       const routed = this.#routed(url)
       if (routed === undefined) {
+        this.#deadDoor(url)
         this.#fault(response, 404, "route_gone", "the process is not live or has not published an HTTP route")
         return
       }
@@ -472,6 +473,31 @@ export class BerryServer {
     upstream.once("response", () => socket.destroy())
     upstream.once("error", () => socket.destroy())
     upstream.end()
+  }
+
+  /** THE DEAD DOOR: a request at /route/<process>/… for a process that
+   * publishes no route is refused (route_gone) AND spoken once per process
+   * into the record. A recorded page baked with that door polls it forever,
+   * and its emptiness would otherwise be the operator's discovery alone;
+   * the process name in the path is the record's own fact, so the machine
+   * can say what it refused. Once per process: the echoes stop here. */
+  readonly #deadDoors = new Set<string>()
+
+  #deadDoor(url: URL): void {
+    const spelled = url.pathname.slice("/route/".length).split("/")[0] ?? ""
+    let process: string
+    try {
+      process = decodeURIComponent(spelled)
+    } catch {
+      return
+    }
+    if (!process.startsWith("process:") || this.#deadDoors.has(process)) return
+    this.#deadDoors.add(process)
+    const door = `/route/${encodeURIComponent(process)}/`
+    this.#world.notice([
+      { kind: "json", value: { event: "route_gone", process, door, path: url.pathname } },
+      { kind: "text", text: `[the route door ${door} was asked for ${url.pathname}, but that process publishes no route: it is not live, or it never printed the readiness line spawn.route.from selects — a page baked with this door shows nothing until a live process publishes under it; a page the routed process serves itself needs no baked door]\n` },
+    ], "process")
   }
 
   #routed(url: URL): Routed | undefined {

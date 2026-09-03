@@ -254,6 +254,17 @@ test("edit_file applies an exact batch atomically and returns the complete graph
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
   await assert.rejects(editFile.invoke({ path: "code.ts", edits: [{ old: "item", new: "one" }] }), /occurs 2 times/)
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
+  // the indentation prior: old recalled with the wrong whitespace is named
+  // by its line span and the file's own lines are quoted for the next edit
+  await assert.rejects(editFile.invoke({
+    path: "code.ts",
+    edits: [{ old: "    item\n  omega\n", new: "x" }],
+  }), /old text does not occur as written; it matches lines 3–4 up to whitespace — copy them exactly:\nitem\nomega\n; file unchanged/)
+  await assert.rejects(editFile.invoke({
+    path: "code.ts",
+    edits: [{ old: "  item", new: "x" }],
+  }), /matches line 2 up to whitespace \(2 such stretches; the first quoted\) — copy them exactly:\nitem\n; file unchanged/)
+  assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
   // the navigation-metadata prior: old copied with read_file's gutter is
   // named at the point of failure, not left as a bare miss
   await assert.rejects(editFile.invoke({

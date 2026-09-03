@@ -1081,8 +1081,12 @@ observation policy. Publication is stated, never inferred from a marker: the
 receipt on both roads names the `/route/<process>/` door, and because only
 `ComputerSessions` holds the endpoint it makes the one GET a caller would
 make and admits the answer — status and media type, or the refusal — as a
-`route` event that wakes nobody. That event is the liveness evidence; a
-marker alone once sent a model hunting the port through host sockets. Output that no transition selected is not
+`route` event under the session's observation policy: `every` wakes on it
+(a model that published and halted to wait for the answer meets it),
+`terminal` and `never` record it quietly. That event is the liveness
+evidence, and the receipt already says the raised tab is the page's whole
+presentation — no surface declaration or further act is owed; a marker
+alone once sent a model hunting the port through host sockets. Output that no transition selected is not
 computational history, so a polling page cannot turn its service's access log
 into an unbounded primary lineage. Small admitted frames are inline; a large
 or binary frame is one typed
@@ -1135,7 +1139,15 @@ the recorded launch states the exact line the shell ran. A literal the shell
 would run as nothing — every line blank or a comment, the silent form of a
 label spelled with a leading `#` or of an address with arguments glued onto
 it — is refused before launch, because an empty success teaches a false
-world. The persistent `spawn` retains the same literal-command or
+world; so is a command whose first word names a workspace file the kernel
+would refuse to execute (no execute bit), because exit 126 a moment later
+teaches less than the refusal that names the script's own interpreter and
+puts args after the command. The stream is observed as written: the
+computer runs Python unbuffered (`PYTHONUNBUFFERED=1`, the composition's
+word still wins), and an awaited spawn whose route no line published
+within the wall says `route: "unpublished"` and names the buffered pipe —
+a readiness line printed without a flush once waited out the wall twice
+while the model reported a registered route. The persistent `spawn` retains the same literal-command or
 addressed-program union because persistence is its semantic distinction. The port adapter retains the
 derived command, Bash, and bytes launch union, but that distinction never
 becomes a second process algebra.
@@ -1746,7 +1758,10 @@ content replays forever and answers through the record; a live view exists
 exactly as long as its process, and direct input there goes straight to the
 program, BYPASSING the record by design. The process route above is the one
 transport for such an interface and for a process API. Berry Server reverse
-proxies its stable name at `/route/<process>/...`. A programmatic request —
+proxies its stable name at `/route/<process>/...`; a request there for a
+process that publishes no route is refused (`route_gone`) and spoken once
+per process into the record, because a recorded page baked with a dead door
+would otherwise poll an empty answer that only the operator sees. A programmatic request —
 including a plain HTTP client with no `Origin` — stays on that named door. A
 browser document navigation, identified by its Fetch Metadata rather than by
 guessing from absent headers, resolves once to an ephemeral Berry-owned origin dedicated to the route,

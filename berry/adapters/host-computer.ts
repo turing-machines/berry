@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process"
 import type { ChildProcessByStdio } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { resolve, join, relative } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { Address } from "../memory/address.ts"
@@ -60,7 +60,13 @@ export class HostComputer implements ComputerPort {
     mkdirSync(programs, { recursive: true })
     this.#programs = realpathSync(programs)
     if (options.modules !== undefined && existsSync(options.modules)) this.#lendModules(resolve(options.modules))
-    this.#environment = { ...options.environment }
+    // THE STREAM AS WRITTEN: the machine observes a process by the lines it
+    // writes, and a runtime that block-buffers stdout behind a pipe writes
+    // nothing until the buffer fills or the process ends — a readiness line
+    // printed without a flush once waited out a 30 s wall twice. Python is
+    // the runtime with a switch for it; the composition's environment may
+    // still say otherwise.
+    this.#environment = { PYTHONUNBUFFERED: "1", ...options.environment }
     this.#hidden = (options.hidden ?? []).map((path) => resolve(path)).filter(existsSync)
     this.#isolated = options.isolated ?? true
     this.#grace = options.terminationGraceMs ?? 2_000
@@ -98,6 +104,7 @@ export class HostComputer implements ComputerPort {
 
   async spawn(launch: ComputerLaunch, lifetime: AbortSignal): Promise<ComputerProcess> {
     const cwd = this.#cwd(launch.cwd)
+    if (launch.kind === "command") this.#executable(cwd, launch.command)
     const argv = launch.kind === "program"
       ? [this.#program(launch.bytes), ...launch.args]
       : launch.kind === "bash"
@@ -158,6 +165,54 @@ export class HostComputer implements ComputerPort {
     }
     if (!this.#inside(cwd)) throw new Error("computer cwd escapes the workspace")
     return cwd
+  }
+
+  /** THE EXEC LAW, asked before the launch: a command whose first word
+   * names a workspace file the kernel would refuse to execute — no execute
+   * bit, exit 126 a moment later — is refused here, naming the interpreter
+   * road: a script is not a command, its interpreter is (the shebang says
+   * which), and args follow the command, never lead it. A word that is not
+   * a path (a PATH lookup, a shell form) is the shell's to read. */
+  #executable(cwd: string, command: string): void {
+    const word = command.trim().split(/\s+/)[0] ?? ""
+    if (word === "" || /["'`$\\]/.test(word)) return
+    const taught = Object.entries(this.spellings()).sort(([left], [right]) => right.length - left.length)
+      .find(([name]) => word === name || word.startsWith(`${name}/`))
+    const named = taught === undefined ? word : `${taught[1]}${word.slice(taught[0].length)}`
+    if (!named.startsWith("/") && !named.startsWith("./") && !named.startsWith("../")) return
+    const path = resolve(cwd, named)
+    if (!this.#inside(path)) return
+    try {
+      if (!statSync(path).isFile()) return
+      accessSync(path, constants.X_OK)
+      return
+    } catch (error) {
+      if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== "EACCES") return
+    }
+    const interpreter = this.#shebang(path)
+    const road = interpreter === undefined ? "name its interpreter before the path" : `command "${interpreter} ${word}"`
+    throw new Error(`command names a file the kernel will not execute (no execute bit; exit 126 awaits): ${word} — a script runs under its interpreter: ${road}; args follow the command and never lead it`)
+  }
+
+  /** The interpreter a script's own first line names, as one word: the
+   * program after `#!`, the word after `/usr/bin/env` when that is it. */
+  #shebang(path: string): string | undefined {
+    const head = Buffer.alloc(256)
+    let read = 0
+    let handle: number | undefined
+    try {
+      handle = openSync(path, "r")
+      read = readSync(handle, head, 0, head.length, 0)
+    } catch {
+      return undefined
+    } finally {
+      if (handle !== undefined) closeSync(handle)
+    }
+    const line = head.subarray(0, read).toString("utf8").split("\n")[0] ?? ""
+    if (!line.startsWith("#!")) return undefined
+    const words = line.slice(2).trim().split(/\s+/).filter((held) => held !== "")
+    const program = words[0]?.endsWith("/env") === true ? words.slice(1).find((held) => !held.startsWith("-")) : words[0]
+    return program === undefined || program === "" ? undefined : program
   }
 
   #inside(path: string): boolean {

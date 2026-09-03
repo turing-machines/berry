@@ -178,6 +178,30 @@ test("a quiet awaited spawn survives its wall: the receipt states outcome timeou
   await sessions.shutdown()
 })
 
+test("an awaited spawn with a requested route that times out says the route is unpublished and names the buffered pipe; the line's arrival publishes it", async () => {
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 1 })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const output = Address.parse(`sha256:${"d".repeat(64)}`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+
+  const content = await tool.invoke({ command: "quiet-server", waitFor: "stdout", timeoutMs: 2, route: { from: "/url", title: "quiet" } }, undefined, invocation)
+  const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt?.["outcome"], "timeout")
+  assert.equal(receipt?.["route"], "unpublished")
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken, /^\[no stdout arrived within 2 ms: the route is not published and the glass raises no tab — the program printed nothing yet, or its stdout is block-buffered behind the pipe .*; the process keeps running, and the route publishes when the selected line arrives\]\n$/)
+  tool.committed(invocation)
+  // the late line still publishes: the wall was an outcome, not the session's death
+  const external = computer.processes[0] as FakeProcess
+  external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"url":"http://127.0.0.1:8765/"}\n') })
+  await until(() => sessions.route(sessions.name(output, 0)) !== undefined)
+  await sessions.shutdown()
+})
+
 test("a process terminal before the selected spawn event is the unsuccessful spawn receipt with its observed prefix", async () => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
@@ -1077,8 +1101,21 @@ test("a published route's receipt carries the upstream's own answer to the machi
   assert.equal(status?.["door"], `/route/${encodeURIComponent(process)}/`)
   assert.deepEqual({ ...(status?.["upstream"] as Record<string, unknown>), ms: 0 }, { status: 200, mediaType: "text/html; charset=utf-8", ms: 0 })
   const spoken = evidence?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
-  assert.match(spoken, /^\[live route "site" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8 in \d+ ms; the glass raises its live tab: the operator sees this page now, and no browser, fetch or screenshot presents it better\]\n$/)
+  assert.match(spoken, /^\[live route "site" at \/route\/process%3A[^\]]* — upstream answered 200 text\/html; charset=utf-8 in \d+ ms; the glass raises its live tab: the operator sees this page now, and no surface declaration, browser, fetch, screenshot or further act presents it better\]\n$/)
   assert.doesNotMatch(spoken, new RegExp(String(address.port)))
+  // the observation policy governs the evidence like any event: quiet under never
+  assert.equal(evidence?.wake, false)
+
+  // under every, the route event wakes the machine — a model that published
+  // and halted to wait for the upstream's answer meets it
+  const eager = sessions.name(origin, 1)
+  await sessions.open(eager, { kind: "command", command: "site", notify: "every" })
+  sessions.commit(eager)
+  const external2 = computer.processes[1] as FakeProcess
+  external2.emit({ kind: "stdout", bytes: new TextEncoder().encode(`{"route":{"url":"http://127.0.0.1:${address.port}/","title":"eager"}}\n`) })
+  await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string; process?: string }).event === "route" && (part.value as { process?: string }).process === eager)))
+  const woke = notices.find((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string; process?: string }).event === "route" && (part.value as { process?: string }).process === eager))
+  assert.equal(woke?.wake, true)
   await sessions.shutdown()
   await new Promise<void>((resolve) => server.close(() => resolve()))
 })

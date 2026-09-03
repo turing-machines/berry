@@ -136,7 +136,11 @@ its loopback URL to the operator, or start a second presentation server.
    protocol — readiness, screen changes, the operator's answers — because an
    omitted line never wakes this machine; the pull (`stdin` with empty
    `text` and `waitFor`) reads what a quiet session held. Publish only after
-   the server actually answers. A third-party launcher that daemonizes, uses `nohup`, or
+   the server actually answers, and make the readiness line reach the pipe:
+   a runtime block-buffers stdout behind a pipe, so write the line and
+   flush it (the machine runs Python unbuffered); a spawn receipt that says
+   `outcome: "timeout"` and `route: "unpublished"` means no line arrived
+   and no tab stands — never read it as a published route. A third-party launcher that daemonizes, uses `nohup`, or
    returns while its server continues must not own this lifecycle: select its
    foreground form so one supervised `spawn` owns process, route and revival.
    Omit `--open`, “share URL”, and equivalent host-browser flags even when the
@@ -165,7 +169,11 @@ its loopback URL to the operator, or start a second presentation server.
    the receipt names the `/route/<process>/` door, and a following `route`
    event carries the upstream's own answer to the machine's one GET — its
    status and media type, or its refusal. That event is the liveness
-   evidence; never re-derive it with your own probe.
+   evidence; never re-derive it with your own probe. Under `notify:
+   "every"` it wakes you like any event of that process; under `terminal`
+   or `never` it is recorded quietly. The live tab it raises IS this
+   page's presentation: no surface declaration, page payload or further
+   act is owed for it.
    Lifecycle follows the same owner: stop the exact process name with `stop`;
    never offer a package stop script or PID search as equivalent cleanup.
    This live-program road and the immutable-surface road are distinct. Never
@@ -179,6 +187,10 @@ its loopback URL to the operator, or start a second presentation server.
    route, then bake `/route/<percent-encoded process name>/` into the face —
    never its private loopback endpoint. `location.origin` is Berry's `/view`
    server, and the route proxy admits the opaque page without granting it the
-   machine's other doors. An API
+   machine's other doors. A page the routed process serves itself needs
+   neither a baked door nor a surface: its live tab is the presentation,
+   and its relative requests already ride the route. A request at a route
+   door no live process publishes is refused and spoken once into the
+   record as a `route_gone` event naming the door and the path. An API
    probe proves only the API; the surface
    declaration requests page execution, and a later view fault is its evidence.

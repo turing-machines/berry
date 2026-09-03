@@ -207,7 +207,37 @@ test("a process route gives an arbitrary site its own root, keeps entry secrets 
 
   alive = false
   assert.equal((await fetch(base)).status, 404)
-  assert.equal((await fetch(rooted)).status, 404)
+  // the dead door wakes the machine, and its activity retires the route's
+  // origin at once: the origin is gone (its sockets destroyed) or, asked
+  // in the same instant, answers route_gone — never a page
+  const origin = await fetch(rooted).then((response) => response.status, () => "gone")
+  assert.ok(origin === 404 || origin === "gone", `a dead route's origin answered ${origin}`)
+
+  // THE DEAD DOOR: the refusal at the machine door is spoken once per
+  // process into the record — a page baked with this door would otherwise
+  // poll an empty answer that only the operator sees
+  const settle = async (): Promise<void> => {
+    for (let at = 0; at < 200 && world.busy; at += 1) await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  const spoken = (): number => {
+    let cursor = world.registers.head
+    let count = 0
+    for (let at = 0; at < 16; at += 1) {
+      const block = world.read(cursor)
+      if (block === undefined) break
+      const lead = block.content[0]
+      if (block.body.kind === "input" && lead?.kind === "json" && (lead.value as { event?: unknown }).event === "route_gone") count += 1
+      const parent = block.parents[0]
+      if (parent === undefined) break
+      cursor = parent
+    }
+    return count
+  }
+  await settle()
+  assert.equal(spoken(), 1)
+  assert.equal((await fetch(`${base}api/stats`)).status, 404)
+  await settle()
+  assert.equal(spoken(), 1)
 })
 
 const json = async (response: Response): Promise<unknown> => {

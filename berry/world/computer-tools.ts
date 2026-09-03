@@ -423,7 +423,7 @@ export class BashTool implements Tool {
 export class SpawnTool implements Tool {
   readonly definition: ToolDefinition = {
     name: "spawn",
-    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran; an args[0] equal to command is the C convention's argv[0] and is not appended. A namespace label, with or without #, addresses nothing, and a command the shell would read as only comments is refused before launch. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
+    description: "Start one persistent command. command is one exact visible # hex address, which executes immutable program bytes, or one literal shell command; args is the argument vector in both forms — argv of the addressed program, or words appended to the literal under POSIX single-quoting — and the acknowledgement's launch.command states the exact line that ran; an args[0] equal to command is the C convention's argv[0] and is not appended. A namespace label, with or without #, addresses nothing, and a command the shell would read as only comments is refused before launch; so is a command whose first word is a workspace file without the execute bit — a script runs under its interpreter (command \"python3 app.py\"), never as the command with the interpreter among args. An explicit wait carries its selected prefix in this result; afterwards notify determines which events enter the causal record. An earlier terminal makes the result unsuccessful and remains attached with its observed prefix. The returned process name is this session's exact lifecycle identity: use stdin and stop on that name, never a host command/PID pattern.",
     parameters: {
       type: "object",
       properties: {
@@ -448,7 +448,7 @@ export class SpawnTool implements Tool {
           },
           required: ["from"],
           additionalProperties: false,
-          description: "Publish a process-owned HTTP route through Berry's server. The selector rides the recorded launch and is reapplied after revival; process death removes the route. This is transport, not stdin and not a copied URL.",
+          description: "Publish a process-owned HTTP route through Berry's server. The selector rides the recorded launch and is reapplied after revival; process death removes the route. This is transport, not stdin and not a copied URL. The selected line must reach the pipe: a runtime block-buffers stdout behind a pipe, so the program writes its readiness line and flushes it (the machine runs Python unbuffered); the receipt's route field says published or unpublished.",
         },
       },
       required: ["command"],
@@ -490,10 +490,19 @@ export class SpawnTool implements Tool {
       // never the refusal bit. A timed-out process keeps running and its
       // later output follows the recorded observation policy.
       const outcome = observation === undefined ? undefined : observation.outcome === "timeout" ? "timeout" : observation.selected ? undefined : "terminated"
+      // THE ROUTE'S STANDING is a fact of this receipt: a requested route that
+      // no line has published yet is said so, and a wall that passed with no
+      // stdout names the class a model cannot see from inside — the readiness
+      // line sitting in a runtime's pipe buffer (a live model read a timed-out
+      // wait as "route registered" twice and sent the operator to an empty glass)
+      const published = launch.route === undefined ? undefined : this.#sessions.route(process) !== undefined
+      const unpublished = published === false && outcome === "timeout"
+        ? [{ kind: "text" as const, text: `[no stdout arrived within ${this.#sessions.wall(timeoutMs)} ms: the route is not published and the glass raises no tab — the program printed nothing yet, or its stdout is block-buffered behind the pipe (a runtime flushes to a pipe only when the buffer fills; write the readiness line and flush it); the process keeps running, and the route publishes when the selected line arrives]\n` }]
+        : []
       return [{
         kind: "json",
-        value: { ok: true, process, state, launch: this.#sessions.describe(launch), ...(outcome === undefined ? {} : { awaited: waitFor as string, outcome }) },
-      }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? [])]
+        value: { ok: true, process, state, launch: this.#sessions.describe(launch), ...(outcome === undefined ? {} : { awaited: waitFor as string, outcome }), ...(published === undefined ? {} : { route: published ? "published" : "unpublished" }) },
+      }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? []), ...unpublished]
     } catch (error) {
       takePending(this.#pending, key)
       await this.#sessions.abandon(process)

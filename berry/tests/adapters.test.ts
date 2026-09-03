@@ -445,6 +445,41 @@ test("ChatModel lets an active stream outlive the silence wall until the absolut
   for (const timer of timers) clearInterval(timer)
 })
 
+test("the stream as written: a process under the computer runs Python unbuffered, and the composition's word still wins", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "berry-stream-"))
+  t.after(() => rmSync(root, { recursive: true }))
+  const lifetime = new AbortController()
+  t.after(() => lifetime.abort())
+  const said = async (computer: HostComputer): Promise<string> => {
+    const child = await computer.spawn({ kind: "command", command: "printf '%s' \"$PYTHONUNBUFFERED\"" }, lifetime.signal)
+    let out = ""
+    for await (const event of child.events()) if (event.kind === "stdout") out += new TextDecoder().decode(event.bytes)
+    return out
+  }
+  assert.equal(await said(new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false })), "1")
+  assert.equal(await said(new HostComputer({ root, environment: { PATH: process.env["PATH"], PYTHONUNBUFFERED: "0" }, isolated: false })), "0")
+})
+
+test("the exec law before the launch: a workspace script without the execute bit is refused naming its interpreter; an executable, a PATH word and a shell form launch", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "berry-exec-"))
+  t.after(() => rmSync(root, { recursive: true }))
+  const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 20 })
+  writeFileSync(join(root, "app.py"), "#!/usr/bin/env python3\nprint('hi')\n", { mode: 0o644 })
+  writeFileSync(join(root, "plain.sh"), "echo hi\n", { mode: 0o644 })
+  writeFileSync(join(root, "runs.sh"), "#!/bin/sh\necho hi\n", { mode: 0o755 })
+  const lifetime = new AbortController()
+  t.after(() => lifetime.abort())
+  // the shebang names the road; the model's argv-shaped args are named as the wrong lead
+  await assert.rejects(computer.spawn({ kind: "command", command: `${root}/app.py 'python3' '${root}/app.py'` }, lifetime.signal), /no execute bit; exit 126 awaits.*app\.py — a script runs under its interpreter: command "python3 .*app\.py"; args follow the command and never lead it/)
+  // a relative spelling reads against the cwd; no shebang, no guessed interpreter
+  await assert.rejects(computer.spawn({ kind: "command", command: "./plain.sh" }, lifetime.signal), /name its interpreter before the path/)
+  // an executable script, a PATH word and a shell form are the shell's to read
+  for (const command of [`${root}/runs.sh`, "true", "echo hi | cat"]) {
+    const child = await computer.spawn({ kind: "command", command }, lifetime.signal)
+    for await (const _event of child.events()) { /* drained to its exit */ }
+  }
+})
+
 test("Computer starts in its root, refuses a cwd escape, and bounds child lifetime", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "berry-computer-"))
   t.after(() => rmSync(root, { recursive: true }))

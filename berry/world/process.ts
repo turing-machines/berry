@@ -453,6 +453,12 @@ export class ComputerSessions {
 
   /** An explicitly awaited observation is carried by the spawn receipt
    * instead of racing that receipt as a second World input (§10). */
+  /** The wall an awaited event actually waits under: the asked wall or the
+   * default, never above the maximum. */
+  wall(timeoutMs?: number): number {
+    return Math.min(timeoutMs ?? this.#defaultTimeout, this.#maxTimeout)
+  }
+
   async waitForEvent(process: string, waitFor: SessionWait, timeoutMs?: number, signal?: AbortSignal): Promise<SessionObservation> {
     const state = this.#required(process, false)
     if (state.announced) throw new Error("only an uncommitted spawn can await its first event")
@@ -778,8 +784,16 @@ export class ComputerSessions {
     const notice = [...prefix, ...this.#notice(process, state, state.sequence++, delivery)]
     // THE WRITE DEBT: a written-to terminal-policy session owes one waking
     // answer. An in-band capture may have carried only the command's echo, so
-    // the debt survives it and rides this road.
-    const wakes = delivery.kind !== "route" && delivery.kind !== "pane" && (policy === "every" || (policy === "terminal" && (!stream || state.owed)))
+    // the debt survives it and rides this road. Route evidence is an event
+    // like any other under the observation policy: `every` wakes on it — a
+    // model that published and halted to wait for the upstream's answer
+    // meets it — `terminal` and `never` record it quietly; a pane's first
+    // attach wakes nobody, the glass raises the tab on that fact.
+    const wakes = delivery.kind === "pane"
+      ? false
+      : delivery.kind === "route"
+        ? policy === "every"
+        : policy === "every" || (policy === "terminal" && (!stream || state.owed))
     const wake = !this.#closing && !state.quiet && wakes
     if (wake && stream) state.owed = false
     this.#deliver?.({ content: notice, wake })
@@ -979,7 +993,7 @@ export class ComputerSessions {
     const endpoint = parsed.toString()
     this.#routes.set(process, { process, target: endpoint, ...(title === undefined ? {} : { title, raise }) })
     this.#probe(process, endpoint, title)
-    return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} at ${routeDoor(process)} — ${ROUTE_ADDRESS_MARKER}]` }
+    return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} at ${routeDoor(process)} — ${ROUTE_ADDRESS_MARKER}; the glass raises its live tab once the upstream answers (a route event follows): no surface declaration, page payload or further act is owed for this page]` }
   }
 
   /** The machine holds the endpoint, so the machine makes the one GET a
@@ -1057,7 +1071,7 @@ export class ComputerSessions {
       const door = routeDoor(process)
       return [
         { kind: "json", value: { process, sequence, event: "route", door, ...(delivery.title === undefined ? {} : { title: delivery.title }), upstream: delivery.upstream } },
-        { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}; the glass raises its live tab: the operator sees this page now, and no browser, fetch or screenshot presents it better]\n` },
+        { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}; the glass raises its live tab: the operator sees this page now, and no surface declaration, browser, fetch, screenshot or further act presents it better]\n` },
       ]
     }
     if (delivery.kind === "pane") {

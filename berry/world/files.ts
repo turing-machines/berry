@@ -459,7 +459,17 @@ class EditFile extends FileTool {
         // the navigation-metadata prior: a model copies read_file's
         // "N<TAB>" gutter into old — the refusal names the exact repair
         const gutter = /^\s*\d+\t/m.test(edit.old) ? ' — old carries read_file line-number metadata ("N<TAB>…"); the numbers are navigation, not file content: copy the text after the tab' : ""
-        throw new Error(`${prefix}old text does not occur${gutter}; file unchanged`)
+        if (gutter !== "") throw new Error(`${prefix}old text does not occur${gutter}; file unchanged`)
+        // the indentation prior: old recalled from memory with the wrong
+        // whitespace — the refusal quotes the file's own lines, so the next
+        // edit copies bytes instead of paging for them
+        const near = this.#nearMiss(text, edit.old)
+        if (near !== undefined) {
+          const span = near.lines.length === 1 ? `line ${near.line}` : `lines ${near.line}–${near.line + near.lines.length - 1}`
+          const plural = near.count === 1 ? "" : ` (${near.count} such stretches; the first quoted)`
+          throw new Error(`${prefix}old text does not occur as written; it matches ${span} up to whitespace${plural} — copy them exactly:\n${near.lines.join("\n")}\n; file unchanged`)
+        }
+        throw new Error(`${prefix}old text does not occur; file unchanged`)
       }
       if (edit.expect !== undefined && offsets.length !== edit.expect) {
         throw new Error(`${prefix}old text occurs ${offsets.length} times, expected ${edit.expect}; file unchanged`)
@@ -525,6 +535,26 @@ class EditFile extends FileTool {
     }
     if (size !== node.size) throw new Error(`file changed while being edited: expected ${node.size} bytes, read ${size}`)
     return text
+  }
+
+  /** THE NEAR MISS: an old that occurs nowhere as written but matches a
+   * stretch of lines once every line's leading and trailing whitespace is
+   * dropped — indentation guessed from memory is the usual miss. Bounded to
+   * a quote the refusal can carry. */
+  #nearMiss(text: string, value: string): Readonly<{ line: number; count: number; lines: readonly string[] }> | undefined {
+    const wanted = value.split("\n").map((line) => line.trim())
+    while (wanted.length > 0 && wanted[0] === "") wanted.shift()
+    while (wanted.length > 0 && wanted[wanted.length - 1] === "") wanted.pop()
+    if (wanted.length === 0 || wanted.length > 40) return undefined
+    const lines = text.split("\n")
+    const trimmed = lines.map((line) => line.trim())
+    const hits: number[] = []
+    for (let at = 0; at + wanted.length <= trimmed.length; at += 1) {
+      if (wanted.every((line, k) => trimmed[at + k] === line)) hits.push(at)
+    }
+    const first = hits[0]
+    if (first === undefined) return undefined
+    return { line: first + 1, count: hits.length, lines: lines.slice(first, first + wanted.length) }
   }
 
   #offsets(text: string, value: string): readonly number[] {
