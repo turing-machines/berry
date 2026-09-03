@@ -1,112 +1,94 @@
-import type { Address } from "../memory/address.ts"
-import type { Block, Call } from "../memory/block.ts"
-import { callsOf } from "../memory/block.ts"
-import { CanonicalCodec } from "../memory/codec.ts"
-import type { Graph } from "../memory/graph.ts"
+import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Registers } from "./compile.ts"
-import { ProcessorFault } from "./fault.ts"
-import { frameCallOf } from "./fork.ts"
-import { blockAt, lineageAt, projectOn } from "./record.ts"
-import { Resolver } from "./resolver.ts"
+import { readEvent, type Event, type Operation, type OutputItem } from "./record.ts"
+import { encode, type Value } from "./value.ts"
 
-/** THE REGISTER FOLD: the register file is a fold of the primary line and
- * nothing else — no compiled window, no scheduler record, no hidden
- * state. An origin is one empty parentless data Block; a declaration on
- * the line moves tag, and base when it is the first; an input or a plain
- * output moves head; an authenticated frame entry opens a frame with its
- * recorded base. No instruction moves a register: base stands where the
- * line or the frame set it, and the window is the compiler's fold over
- * it (a model's own cut, set_base, stood unused in seventy-four tapes and
- * the market gives the model no such act). */
-export const deriveRegisters = (memory: Memory, graph: Graph, head: Address): Registers => {
-  let registers: Registers | undefined
-  for (const block of lineageAt(memory, graph, head).blocks) {
-    if (registers === undefined) {
-      if (block.body.kind !== "data" || block.parents.length !== 0 || block.content.length !== 0) {
-        throw new ProcessorFault("invalid_registers", "a computation origin must be one empty parentless data Block")
-      }
-      registers = { head: block.address, base: block.address, tag: block.address }
+export type Registers = Readonly<{
+  head: Address
+  base: Address
+  tag: Address
+  frame?: Address
+}>
+
+export type Line = Readonly<{
+  addresses: readonly Address[]
+  events: readonly Event[]
+}>
+
+const leadOf = (event: Event): Address | undefined => event.kind === "origin" ? undefined : event.lead
+const isOperation = (item: OutputItem): item is Operation => item.kind === "load" || item.kind === "store" || item.kind === "call" || item.kind === "world"
+const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
+const valueEqual = (left: Value | undefined, right: Value | undefined): boolean => left === undefined || right === undefined ? left === right : bytesEqual(encode(left), encode(right))
+
+export const line = (memory: Memory, head: Address): Line => {
+  const addresses: Address[] = []
+  const events: Event[] = []
+  const seen = new Set<string>()
+  let cursor: Address | undefined = head
+  while (cursor !== undefined) {
+    if (seen.has(cursor.toString())) throw new Error("execution line is cyclic")
+    seen.add(cursor.toString())
+    const event = readEvent(memory, cursor)
+    addresses.push(cursor)
+    events.push(event)
+    cursor = leadOf(event)
+  }
+  addresses.reverse()
+  events.reverse()
+  return Object.freeze({ addresses: Object.freeze(addresses), events: Object.freeze(events) })
+}
+
+/** All registers are a fold of the selected head. */
+export const registers = (memory: Memory, head: Address): Registers => {
+  const history = line(memory, head)
+  let state: Registers | undefined
+  let booted = false
+  for (const [at, event] of history.events.entries()) {
+    const address = history.addresses[at] as Address
+    if (event.kind === "origin") {
+      if (at !== 0) throw new Error("origin occurs inside an execution line")
+      state = { head: address, base: address, tag: address }
       continue
     }
-
-    switch (block.body.kind) {
-      case "data": {
-        // a declaration by shape and position: the leading record
-        // names the namespace as a typed parent, or the line is invalid
-        const declared = block.content[0]
-        const configured = declared?.kind === "json" && CanonicalCodec.isRecord(declared.value) ? declared.value : undefined
-        if (configured === undefined || Resolver.recorded(configured["namespace"], block.parents) === undefined) {
-          throw new ProcessorFault("invalid_registers", "a data Block on the primary line is not a declaration")
-        }
-        const prior = blockAt(memory, registers.head)
-        const first = prior.parents.length === 0
-        registers = {
-          head: block.address,
-          base: first ? block.address : registers.base,
-          tag: block.address,
-        }
-        break
-      }
-      case "bytes":
-        throw new ProcessorFault("invalid_registers", "opaque bytes cannot enter a primary computation line")
-      case "input":
-        registers = { ...registers, head: block.address }
-        break
-      case "output": {
-        const call = frameCallOf(memory, graph, block)
-        registers = call === undefined
-          ? { ...registers, head: block.address }
-          : {
-              head: block.address,
-              base: recordedCallBase(memory, graph, block, call, registers),
-              tag: registers.tag,
-              frame: block.address,
-            }
-        break
-      }
-      case "result":
-        registers = registersOfResult(memory, block, registers)
-        break
+    if (state === undefined) throw new Error("execution line has no origin")
+    if (event.kind === "boot") {
+      if (booted || at !== 1 || !state.tag.equals(state.head)) throw new Error("boot does not immediately follow origin")
+      state = { head: address, base: address, tag: address }
+      booted = true
+      continue
     }
+    if (!booted) throw new Error("execution line has no boot")
+    if (event.kind === "frame") {
+      const request = readEvent(memory, event.request)
+      if (request.kind !== "output" || !request.lead.equals(event.lead) || !state.head.equals(event.lead)) throw new Error("frame request is not rooted at its lead")
+      const call = request.items.filter(isOperation)[event.slot]
+      if (call?.kind !== "call" || !call.system.equals(event.system) || !valueEqual(call.argument, event.argument)) throw new Error("frame does not match its call")
+      const expectedBase = call.base === "head" ? "head" : call.base === "base" ? state.base : call.base
+      if (expectedBase === "head" ? event.base !== "head" : event.base === "head" || !event.base.equals(expectedBase)) throw new Error("frame base does not match its call")
+      if (event.base instanceof Address && !history.addresses.slice(0, at).some((held) => held.equals(event.base as Address))) throw new Error("frame base is not on its line")
+      state = { head: address, base: event.base === "head" ? address : event.base, tag: state.tag, frame: address }
+      continue
+    }
+    state = { ...state, head: address }
   }
-  if (registers === undefined) throw new ProcessorFault("invalid_registers", "the computation lineage is empty")
-  return registers
+  if (state === undefined) throw new Error("execution line is empty")
+  if (!booted) throw new Error("execution line has no boot")
+  return state
 }
 
-const registersOfResult = (memory: Memory, result: Block, prior: Registers): Registers => {
-  if (result.body.kind !== "result") throw new ProcessorFault("invalid_registers", "Block is not a result")
-  if (result.body.call !== undefined && blockAt(memory, result.body.call).body.kind !== "output") throw new ProcessorFault("invalid_registers", "result does not answer an output")
-  return { ...prior, head: result.address }
+export const system = (memory: Memory, state: Registers): Address => {
+  if (state.frame !== undefined) {
+    const event = readEvent(memory, state.frame)
+    if (event.kind !== "frame") throw new Error("frame register does not name a frame")
+    return event.system
+  }
+  const event = readEvent(memory, state.tag)
+  if (event.kind !== "boot") throw new Error("tag register does not name a boot event")
+  return event.system
 }
 
-const recordedCallBase = (memory: Memory, graph: Graph, block: Block, call: Call, prior: Registers): Address => {
-  if (block.body.kind !== "output" || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("invalid_registers", "invalid call frame")
-  const operand = call.args["base"]
-  if (operand === "head") return block.address
-  if (operand === "base") return prior.base
-  const target = Resolver.recorded(operand, graph.parents(block.address))
-  if (target === undefined) throw new ProcessorFault("invalid_registers", "call base is not recorded as a typed parent")
-  return projectOn(memory, graph, block.address, target)
-}
-
-/** The registers an output was answered under: its primary predecessor's fold. */
-export const priorRegisters = (memory: Memory, graph: Graph, output: Block): Registers => {
-  if (output.body.kind !== "output") throw new ProcessorFault("invalid_registers", "Block is not an output")
-  const head = graph.parents(output.address)[0]
-  if (head === undefined) throw new ProcessorFault("invalid_registers", "output has no preceding head")
-  return deriveRegisters(memory, graph, head)
-}
-
-/** A line halts on a terminal output, or on a completed one that requests
- * nothing while no frame is open. THE RETURN CYCLE: inside a frame the
- * wall's word — the watchdog fact — is a wake, not a terminal: one
- * call-free output after it returns as the frame's head (nine children
- * once called tools on a tool-less last cycle and returned nothing). */
-export const halted = (memory: Memory, registers: Registers): boolean => {
-  const block = blockAt(memory, registers.head)
-  if (block.body.kind !== "output") return false
-  if (block.body.status === "watchdog") return registers.frame === undefined
-  if (block.body.status !== "completed") return true
-  return callsOf(block.body.items).length === 0 && registers.frame === undefined
+export const argument = (memory: Memory, state: Registers): Value | undefined => {
+  const event = readEvent(memory, state.frame ?? state.tag)
+  if (event.kind !== "frame" && event.kind !== "boot") throw new Error("argument owner is invalid")
+  return event.argument
 }

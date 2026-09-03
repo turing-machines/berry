@@ -1,104 +1,115 @@
 import { Address } from "./address.ts"
-import { Blob } from "./blob.ts"
-import { BlockCodec, BlockDraft } from "./block.ts"
-import { sameBytes } from "./codec.ts"
-import { RAW, SHA256_BYTES, SHA256_CODE, addressOf, digestOf, encodeFrame, readFrame } from "./frame.ts"
-import type { Entry } from "./memory.ts"
-import { Memory, MemoryFault } from "./memory.ts"
-import { Closure, Graph } from "./graph.ts"
+import { Block } from "./block.ts"
+import { closure } from "./graph.ts"
+import type { Memory } from "./memory.ts"
 
-/** The one byte form of a graph closure: pragma, roots, then every entry as
- * a frame in canonical parent-before-child order — the same frame a record
- * segment rests in, so disk, wire and archive share one reader. */
-const PRAGMA = new Uint8Array([0x42, 0x45, 0x52, 0x52, 0x59, 0x42, 0x4e, 0x44, 0x02])
-const MULTIHASH_BYTES = 2 + SHA256_BYTES
+const MAGIC = new Uint8Array([0x42, 0x52, 0x59, 0x42, 0x01])
+const ADDRESS_BYTES = 32
+const U32 = 4
+const MAX_U32 = 0xffffffff
 
+const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
+const addressFrom = (bytes: Uint8Array): Address => Address.parse([...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join(""))
+
+type Decoded = Readonly<{ root: Address; blocks: readonly Block[] }>
+
+const parse = (bytes: Uint8Array): Decoded => {
+  if (bytes.length < MAGIC.length + ADDRESS_BYTES + U32 || !same(bytes.subarray(0, MAGIC.length), MAGIC)) throw new Error("not a bundle")
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let cursor = MAGIC.length
+  const root = addressFrom(bytes.subarray(cursor, cursor + ADDRESS_BYTES))
+  cursor += ADDRESS_BYTES
+  const count = view.getUint32(cursor)
+  cursor += U32
+  const blocks: Block[] = []
+  const standing = new Set<string>()
+  for (let at = 0; at < count; at += 1) {
+    if (cursor + ADDRESS_BYTES + U32 > bytes.length) throw new Error("bundle is truncated")
+    const address = addressFrom(bytes.subarray(cursor, cursor + ADDRESS_BYTES))
+    cursor += ADDRESS_BYTES
+    const size = view.getUint32(cursor)
+    cursor += U32
+    if (cursor + size > bytes.length) throw new Error("bundle block is truncated")
+    const block = Block.decode(address, bytes.subarray(cursor, cursor + size))
+    cursor += size
+    const key = address.toString()
+    if (standing.has(key)) throw new Error(`bundle repeats block ${address}`)
+    for (const edge of block.edges) if (!standing.has(edge.toString())) throw new Error(`bundle block precedes edge ${edge}`)
+    blocks.push(block)
+    standing.add(key)
+  }
+  if (cursor !== bytes.length) throw new Error("bundle has trailing bytes")
+  if (blocks.length === 0 || !blocks.at(-1)?.address.equals(root)) throw new Error("bundle root is not its final block")
+
+  const reached = new Set<string>()
+  const expected: Address[] = []
+  const byAddress = new Map(blocks.map((block) => [block.address.toString(), block]))
+  const visit = (address: Address): void => {
+    const key = address.toString()
+    if (reached.has(key)) return
+    const block = byAddress.get(key)
+    if (block === undefined) throw new Error(`bundle omits block ${address}`)
+    reached.add(key)
+    for (const edge of block.edges) visit(edge)
+    expected.push(address)
+  }
+  visit(root)
+  if (reached.size !== blocks.length) throw new Error("bundle contains blocks outside the root closure")
+  if (!Address.same(expected, blocks.map((block) => block.address))) throw new Error("bundle block order is not canonical")
+  return Object.freeze({ root, blocks: Object.freeze(blocks) })
+}
+
+/** The canonical byte form of one rooted, finite graph closure. */
 export class Bundle {
-  readonly closure: Closure
+  readonly #bytes: Uint8Array
 
-  constructor(closure: Closure) {
-    if (closure.roots.length === 0) throw new Error("bundle requires a non-empty rooted closure")
-    const byAddress = new Map(closure.entries.map((entry) => [entry.address.value, entry] as const))
-    const seen = new Set<string>()
-    const canonical: Address[] = []
-    const visit = (address: Address): void => {
-      if (seen.has(address.value)) return
-      seen.add(address.value)
-      const entry = byAddress.get(address.value)
-      if (entry === undefined) throw new Error(`bundle closure misses ${address}`)
-      if (!(entry instanceof Blob)) for (const parent of entry.parents) visit(parent)
-      canonical.push(address)
-    }
-    for (const root of closure.roots) visit(root)
-    if (!Address.same(canonical, closure.addresses)) {
-      throw new Error("bundle closure is not in canonical parent-before-child order")
-    }
-    this.closure = closure
+  private constructor(bytes: Uint8Array) {
+    this.#bytes = bytes.slice()
+    Object.freeze(this)
   }
 
-  static export(memory: Memory, roots: readonly Address[]): Bundle {
-    return new Bundle(new Graph(memory).closure(roots))
+  static export(memory: Memory, root: Address): Bundle {
+    const blocks = closure(memory, [root]).blocks
+    if (blocks.length > MAX_U32) throw new Error("bundle has too many blocks")
+    const encoded = blocks.map((block) => block.bytes())
+    for (const bytes of encoded) if (bytes.length > MAX_U32) throw new Error("bundle block exceeds u32")
+    const size = MAGIC.length + ADDRESS_BYTES + U32 + encoded.reduce((sum, bytes) => sum + ADDRESS_BYTES + U32 + bytes.length, 0)
+    const out = new Uint8Array(size)
+    const view = new DataView(out.buffer)
+    let cursor = 0
+    out.set(MAGIC, cursor)
+    cursor += MAGIC.length
+    out.set(root.bytes(), cursor)
+    cursor += ADDRESS_BYTES
+    view.setUint32(cursor, blocks.length)
+    cursor += U32
+    for (const [at, block] of blocks.entries()) {
+      const bytes = encoded[at] as Uint8Array
+      out.set(block.address.bytes(), cursor)
+      cursor += ADDRESS_BYTES
+      view.setUint32(cursor, bytes.length)
+      cursor += U32
+      out.set(bytes, cursor)
+      cursor += bytes.length
+    }
+    return new Bundle(out)
   }
 
   static decode(bytes: Uint8Array): Bundle {
-    if (bytes.length < PRAGMA.length + 4 || !sameBytes(bytes.subarray(0, PRAGMA.length), PRAGMA)) throw new Error("not a Berry bundle")
-    let at = PRAGMA.length
-    const rootCount = new DataView(bytes.buffer, bytes.byteOffset + at, 4).getUint32(0)
-    at += 4
-    const roots: Address[] = []
-    for (let held = 0; held < rootCount; held += 1) {
-      if (at + MULTIHASH_BYTES > bytes.length) throw new Error("truncated bundle")
-      if (bytes[at] !== SHA256_CODE || bytes[at + 1] !== SHA256_BYTES) throw new Error("bundle root names an unknown hash")
-      roots.push(addressOf(bytes.subarray(at + 2, at + MULTIHASH_BYTES)))
-      at += MULTIHASH_BYTES
-    }
-    const blocks = new BlockCodec()
-    const entries: Entry[] = []
-    while (at < bytes.length) {
-      const read = readFrame(bytes, at)
-      if (read === undefined) throw new Error("truncated bundle")
-      const { frame } = read
-      if (frame.encoding !== RAW) throw new Error("a bundle frame rests raw; it carries no dictionary")
-      const address = Address.derive(frame.domain, frame.body)
-      if (!address.equals(addressOf(frame.digest))) throw new Error(`bundle frame bytes do not hash to ${addressOf(frame.digest)}`)
-      entries.push(frame.domain === "blob" ? new Blob(frame.body) : blocks.decode(address, frame.body))
-      at = read.next
-    }
-    return new Bundle(new Closure(roots, entries))
+    parse(bytes)
+    return new Bundle(bytes)
   }
 
-  encode(): Uint8Array {
-    const blocks = new BlockCodec()
-    const parts: Uint8Array[] = [PRAGMA]
-    const count = new Uint8Array(4)
-    new DataView(count.buffer).setUint32(0, this.closure.roots.length)
-    parts.push(count)
-    for (const root of this.closure.roots) parts.push(new Uint8Array([SHA256_CODE, SHA256_BYTES]), digestOf(root))
-    for (const entry of this.closure.entries) {
-      const body = entry instanceof Blob
-        ? entry.bytes()
-        : blocks.encode(new BlockDraft(entry.body, entry.provenance, entry.parents))
-      parts.push(encodeFrame({ domain: entry instanceof Blob ? "blob" : "block", encoding: RAW, digest: digestOf(entry.address), body }))
-    }
-    const out = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
-    let at = 0
-    for (const part of parts) {
-      out.set(part, at)
-      at += part.length
-    }
-    return out
+  bytes(): Uint8Array {
+    return this.#bytes.slice()
   }
 
-  import(memory: Memory): readonly Address[] {
-    for (const entry of this.closure.entries) {
-      if (entry instanceof Blob) {
-        const written = memory.appendBlob(entry.bytes())
-        if (!written.equals(entry.address)) throw new MemoryFault("read_law", `bundle Blob changed address: ${entry.address}`)
-      } else {
-        const written = memory.append(new BlockDraft(entry.body, entry.provenance, entry.parents))
-        if (!written.equals(entry.address)) throw new MemoryFault("read_law", `bundle Block changed address: ${entry.address}`)
-      }
+  import(memory: Memory): Address {
+    const decoded = parse(this.#bytes)
+    for (const block of decoded.blocks) {
+      const address = memory.append(block.data(), block.edges)
+      if (!address.equals(block.address)) throw new Error(`import changed block address ${block.address}`)
     }
-    return this.closure.roots
+    return decoded.root
   }
 }
