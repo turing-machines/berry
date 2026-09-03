@@ -1304,10 +1304,30 @@ the caller's workspace designation and observation boundary, never the
 composition's private host path, and it anchors: the same name under a taught
 spelling when it stands there (`tmp/…` for the sandbox's `/tmp`), otherwise
 the deepest standing ancestor and what it holds, so a wrong spelling costs one
-call, not a guess and a `find`. `edit_file` applies a finite ordered set of exact
-replacements only after every match precondition holds, then admits the
-complete resulting file through `FileGraph`; the model supplies a delta while
-graph memory retains an immutable value. `read_file` pages by lines, the
+call, not a guess and a `find`. `edit_file` applies a finite set of
+replacements and insertions only after every match precondition holds, then
+admits the complete resulting file through `FileGraph`; the model supplies a
+delta while graph memory retains an immutable value. THE ANCHOR LADDER: an
+old text is found exactly, then with line endings normalized, then line by
+line with trailing whitespace ignored, then with indentation ignored (the
+replacement re-indented to the file's own), then with typographic quotes,
+dashes and spaces read as their ASCII kin — the passes `git apply`, Codex's
+patch and Gemini's editor converged on — and never further: no edit-distance
+guess, no model repair; every non-exact match is stated on the receipt. THE
+ORIGINAL POSITIONS: every edit is located in the file as it stood before the
+call and applied by span, so the order of edits never matters and two edits
+naming overlapping characters are refused together (a batch once renamed
+every `kpiMemSub` first and its fourth edit found no `kpiMemSub2` left, and
+the fault said "does not occur"). THE RECEIPT SHOWS EVERY SITE: each edit
+reports every line it changed and the snippet covers them all (a receipt
+once showed one of two renamed sites, and the model's next three edits
+assumed the other still held its old text). An absent old is answered with
+the mending act — the preview gutter, the preview's clip marker, or the
+closest lines the file holds with how much of the old they contain — and an
+old whose new text already stands is reported standing, never refused. An
+insertion names the line it follows, 0 for the beginning. Every earlier
+version stands in the record under the receipt that admitted or wrote it,
+so `write_file {from}` is the undo the market builds as a checkpoint. `read_file` pages by lines, the
 coordinate every reader on the market speaks: its receipt states `offset`,
 `lines`, `total` and `next`, and `read_file` with `offset: next` continues the
 file (an unchanged file lands on the same address, so a second read appends

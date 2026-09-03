@@ -418,18 +418,81 @@ class ReadFile extends FileTool {
   }
 }
 
-type ExactEdit = Readonly<{
-  old: string
-  replacement: string
-  all: boolean
-  expect?: number
-}>
+/** THE ANCHOR LADDER: an edit's old text is found exactly, then with line
+ * endings normalized, then line by line with trailing whitespace ignored,
+ * then with every line's indentation ignored (the replacement re-indented
+ * to the file's own), then with typographic quotes, dashes and spaces read
+ * as their ASCII kin — the passes git apply, Codex's patch and Gemini's
+ * editor converged on — and never further: no edit-distance guess, no
+ * model repair. Every non-exact match is stated on the receipt. */
+type MatchPass = "exact" | "line endings" | "trailing whitespace" | "indentation" | "punctuation"
 
-type AppliedEdit = Readonly<{
-  line: number
-  replacements: number
-  anchor?: string
-}>
+type EditAsk =
+  | Readonly<{ kind: "replace"; old: string; replacement: string; all: boolean; expect?: number }>
+  | Readonly<{ kind: "insert"; after: number; text: string }>
+
+/** One site an edit lands on: a character span of the ORIGINAL text and the
+ * text that replaces it. */
+type Site = Readonly<{ start: number; end: number; text: string }>
+
+type Located = Readonly<{ sites: readonly Site[]; matched: MatchPass | "insert"; standing?: true; standingLine?: number }>
+
+const PASSES: readonly MatchPass[] = ["trailing whitespace", "indentation", "punctuation"]
+
+const CLIP_MARKER = /… \[\+\d+ chars\]/
+
+/** Typographic punctuation read as its ASCII kin (Codex's fourth pass). */
+const asciiKin = (text: string): string => text
+  .replace(/[‐-―−]/g, "-")
+  .replace(/[‘-‛]/g, "'")
+  .replace(/[“-‟]/g, '"')
+  .replace(/[  -​  　]/g, " ")
+
+const lineForm = (line: string, pass: MatchPass): string => {
+  if (pass === "trailing whitespace") return line.replace(/\s+$/, "")
+  if (pass === "indentation") return line.trim()
+  return asciiKin(line).trim()
+}
+
+const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? ""
+
+/** The replacement re-based onto the file's indentation: the delta between
+ * the file's first matched line and the old's first line, applied to every
+ * replacement line (Roo's and Gemini's preservation of the file's style). */
+const reindent = (replacement: string, fileIndent: string, oldIndent: string): string => {
+  if (fileIndent === oldIndent) return replacement
+  return replacement.split("\n").map((line, at, lines) => {
+    if (line === "" && at === lines.length - 1) return line
+    if (line.startsWith(oldIndent)) return fileIndent + line.slice(oldIndent.length)
+    const own = indentOf(line)
+    return fileIndent.length >= oldIndent.length ? fileIndent.slice(0, fileIndent.length - oldIndent.length) + line : line.slice(Math.min(own.length, oldIndent.length - fileIndent.length))
+  }).join("\n")
+}
+
+/** How much of the old text a window of the file holds: the share of the
+ * old's character bigrams found in the window — containment, so a line
+ * that carries the old inside a longer statement scores above a line
+ * that merely resembles it; deterministic, no threshold tuning. */
+const similarity = (left: string, right: string): number => {
+  const bigrams = (text: string): Map<string, number> => {
+    const out = new Map<string, number>()
+    for (let at = 0; at + 1 < text.length; at += 1) {
+      const key = text.slice(at, at + 2)
+      out.set(key, (out.get(key) ?? 0) + 1)
+    }
+    return out
+  }
+  const a = bigrams(left)
+  const b = bigrams(right)
+  if (a.size === 0 && b.size === 0) return left === right ? 1 : 0
+  let shared = 0
+  let total = 0
+  for (const [key, count] of a) {
+    shared += Math.min(count, b.get(key) ?? 0)
+    total += count
+  }
+  return total === 0 ? 0 : shared / total
+}
 
 /** A workspace edit is a finite exact transformation. The mutable file is
  * changed only after every precondition holds; the resulting value crosses
@@ -438,7 +501,7 @@ class EditFile extends FileTool {
   readonly definition: ToolDefinition = {
     name: "edit_file",
     resource: "computer",
-    description: "Atomically edit one UTF-8 workspace file by one or more exact text replacements. Edits apply in order. Each old value must match exactly once unless all is true; expect asserts the exact match count. A failure leaves the file unchanged. Line numbers in read_file output are navigation metadata and must not be copied into old. The complete resulting file is returned as one immutable graph value.",
+    description: "Edit one UTF-8 workspace file by exact text replacements and line insertions, all at once or not at all. Each edit names its old text — found exactly, or up to line endings, trailing whitespace, indentation (the replacement is re-indented to the file's) or typographic punctuation, and the receipt states which — or names the line to insert after (0 for the beginning). old must name exactly one site unless all is true; expect asserts the site count; every edit is located in the file as it stands before the call, so the order of edits never matters and two edits naming overlapping characters are refused together. The receipt shows every changed site with line numbers, and an edit whose new text already stands where old is absent is reported standing, not refused. Line numbers in read_file output are navigation metadata and must not be copied into old; a line the preview clipped is read whole with load. Every earlier version of the file stands in the record under the receipt that admitted or wrote it — write_file {path, from: <that value>} restores it. The complete resulting file is returned as one immutable graph value.",
     parameters: {
       type: "object",
       properties: {
@@ -449,12 +512,13 @@ class EditFile extends FileTool {
           items: {
             type: "object",
             properties: {
-              old: { type: "string", description: "Exact non-empty text currently in the file." },
-              new: { type: "string", description: "Replacement text; an empty value deletes the match." },
-              all: { type: "boolean", description: "Replace every exact match instead of requiring one." },
-              expect: { type: "integer", minimum: 1, description: "Require exactly this many matches." },
+              old: { type: "string", description: "Exact non-empty text currently in the file; exclusive with after." },
+              new: { type: "string", description: "Replacement text (an empty value deletes the match), or the text to insert after the named line." },
+              all: { type: "boolean", description: "Replace every site old names instead of requiring one." },
+              expect: { type: "integer", minimum: 1, description: "Require exactly this many sites." },
+              after: { type: "integer", minimum: 0, description: "Insert new after this 1-based line; 0 inserts at the beginning. Exclusive with old, all and expect." },
             },
-            required: ["old", "new"],
+            required: ["new"],
             additionalProperties: false,
           },
         },
@@ -467,79 +531,202 @@ class EditFile extends FileTool {
   async invoke(args: Json): Promise<Content> {
     const fields = toolArguments(this.definition, args)
     const path = this.path(fields)
-    const edits = this.#edits(fields["edits"])
+    const asks = this.#asks(fields["edits"])
     const source = this.files.read(path)
     if (source.kind !== "file") throw new Error(`${path} is not a file`)
     if (source.size > READ_FILE_BYTES) throw new Error(`edit_file is bounded to ${READ_FILE_BYTES} bytes; use computer for a larger transformation`)
 
-    let text = this.#text(source)
-    const original = text
-    const applied: AppliedEdit[] = []
-    for (const [at, edit] of edits.entries()) {
-      const offsets = this.#offsets(text, edit.old)
-      const prefix = edits.length === 1 ? "" : `edit ${at + 1}: `
-      if (offsets.length === 0) {
-        // the navigation-metadata prior: a model copies read_file's
-        // "N<TAB>" gutter into old — the refusal names the exact repair
-        const gutter = /^\s*\d+\t/m.test(edit.old) ? ' — old carries read_file line-number metadata ("N<TAB>…"); the numbers are navigation, not file content: copy the text after the tab' : ""
-        if (gutter !== "") throw new Error(`${prefix}old text does not occur${gutter}; file unchanged`)
-        // the indentation prior: old recalled from memory with the wrong
-        // whitespace — the refusal quotes the file's own lines, so the next
-        // edit copies bytes instead of paging for them
-        const near = this.#nearMiss(text, edit.old)
-        if (near !== undefined) {
-          const span = near.lines.length === 1 ? `line ${near.line}` : `lines ${near.line}–${near.line + near.lines.length - 1}`
-          const plural = near.count === 1 ? "" : ` (${near.count} such stretches; the first quoted)`
-          throw new Error(`${prefix}old text does not occur as written; it matches ${span} up to whitespace${plural} — copy them exactly:\n${near.lines.join("\n")}\n; file unchanged`)
-        }
-        throw new Error(`${prefix}old text does not occur; file unchanged`)
+    const text = this.#text(source)
+    const lines = text.split("\n")
+    const located = asks.map((ask, at) => ask.kind === "insert" ? this.#insertion(text, lines, ask, at, asks.length) : this.#locate(text, lines, ask, at, asks.length))
+    // THE ORIGINAL POSITIONS: every site is a span of the text as it stood,
+    // so no edit consumes another's anchor (a batch once renamed every
+    // `kpiMemSub` first and its fourth edit found no `kpiMemSub2` left)
+    const placed = located.flatMap((held, at) => held.sites.map((site) => ({ site, at })))
+      .sort((left, right) => left.site.start - right.site.start || left.site.end - right.site.end)
+    for (let index = 1; index < placed.length; index += 1) {
+      const prior = placed[index - 1] as (typeof placed)[number]
+      const next = placed[index] as (typeof placed)[number]
+      const touching = next.site.start < prior.site.end || (next.site.start === prior.site.start && prior.site.start === prior.site.end && next.site.start === next.site.end)
+      if (touching && prior.at !== next.at) {
+        const line = this.#lineAt(text, next.site.start)
+        throw new Error(`edit ${prior.at + 1} and edit ${next.at + 1} overlap at line ${line}: their old texts name the same characters — one is part of the other; make each old distinct (a whole word or line) or apply them in separate calls; file unchanged`)
       }
-      if (edit.expect !== undefined && offsets.length !== edit.expect) {
-        throw new Error(`${prefix}old text occurs ${offsets.length} times, expected ${edit.expect}; file unchanged`)
-      }
-      if (!edit.all && offsets.length !== 1) {
-        const lines = offsets.slice(0, 10).map((offset) => this.#lineAt(text, offset))
-        throw new Error(`${prefix}old text occurs ${offsets.length} times at lines ${lines.join(", ")}; add context or set all true; file unchanged`)
-      }
-      const selected = edit.all ? offsets : offsets.slice(0, 1)
-      const line = this.#lineAt(text, selected[0] as number)
-      text = this.#replace(text, edit.old, edit.replacement, selected)
-      applied.push({
-        line,
-        replacements: selected.length,
-        ...(edit.replacement === "" ? {} : { anchor: edit.replacement }),
-      })
+      if (touching) throw new Error(`edit ${next.at + 1} names overlapping sites at line ${this.#lineAt(text, next.site.start)}; file unchanged`)
     }
-
-    const bytes = new TextEncoder().encode(text)
-    const result: FileNode = { kind: "file", mediaType: source.mediaType, size: bytes.length, chunks: () => [bytes] }
-    const root = this.graph.read(result, "world")
-    if (text !== original) this.files.write(path, this.graph.write(root))
-    const reports = applied.map((edit) => ({ line: this.#finalLine(text, edit), replacements: edit.replacements }))
+    let result = text
+    const finalStarts: number[][] = asks.map(() => [])
+    let delta = 0
+    for (const { site, at } of placed) {
+      const start = site.start + delta
+      result = result.slice(0, start) + site.text + result.slice(site.end + delta)
+      delta += site.text.length - (site.end - site.start)
+      ;(finalStarts[at] as number[]).push(start)
+    }
+    const changed = result !== text
+    const bytes = new TextEncoder().encode(result)
+    const node: FileNode = { kind: "file", mediaType: source.mediaType, size: bytes.length, chunks: () => [bytes] }
+    const root = this.graph.read(node, "world")
+    if (changed) this.files.write(path, this.graph.write(root))
+    // THE RECEIPT SHOWS EVERY SITE: each edit reports every line it changed,
+    // and the snippet covers them all (a receipt once showed one of two
+    // renamed sites, and the model's next three edits assumed the other's
+    // old text still stood)
+    const reports = located.map((held, at) => {
+      const at_lines = held.standing === true
+        ? [held.standingLine as number]
+        : (finalStarts[at] as number[]).map((start) => this.#lineAt(result, start))
+      return {
+        lines: at_lines,
+        replacements: held.standing === true ? 0 : held.sites.length,
+        ...(held.matched === "exact" || held.matched === "insert" ? {} : { matched: held.matched }),
+        ...(held.standing === true ? { standing: true } : {}),
+      }
+    })
+    const anchors = reports.flatMap((report) => report.lines)
     return [
-      { kind: "text", text: this.#snippet(text, reports.map((report) => report.line)) },
-      ...presentationRoad(result, root),
-      { kind: "json", value: { ok: true, path, mediaType: result.mediaType, size: result.size, edits: reports, noop: text === original, link: linkOf(path, root, result.mediaType), bindings: [path] } },
+      { kind: "text", text: this.#snippet(result, anchors) },
+      ...presentationRoad(node, root),
+      { kind: "json", value: { ok: true, path, mediaType: node.mediaType, size: node.size, edits: reports, noop: !changed, link: linkOf(path, root, node.mediaType), bindings: [path] } },
       { kind: "block", block: root },
     ]
   }
 
-  #edits(value: Json | undefined): readonly ExactEdit[] {
+  #asks(value: Json | undefined): readonly EditAsk[] {
     if (!Array.isArray(value) || value.length === 0) throw new Error("edit_file.edits must be a non-empty array")
-    return value.map((held, at): ExactEdit => {
+    return value.map((held, at): EditAsk => {
       if (!CanonicalCodec.isRecord(held)) throw new Error(`edit_file edit ${at + 1} must be an object`)
-      const edit = held
-      if (Object.keys(edit).some((key) => !["old", "new", "all", "expect"].includes(key))) throw new Error(`edit_file edit ${at + 1} has an unknown argument`)
-      const old = edit["old"]
-      const replacement = edit["new"]
-      const all = edit["all"]
-      const expect = edit["expect"]
-      if (typeof old !== "string" || old === "") throw new Error(`edit_file edit ${at + 1}.old must be non-empty text`)
+      if (Object.keys(held).some((key) => !["old", "new", "all", "expect", "after"].includes(key))) throw new Error(`edit_file edit ${at + 1} has an unknown argument`)
+      const replacement = held["new"]
       if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be text`)
+      const after = held["after"]
+      if (after !== undefined) {
+        if (held["old"] !== undefined || held["all"] !== undefined || held["expect"] !== undefined) throw new Error(`edit_file edit ${at + 1} inserts after a line: drop old, all and expect`)
+        if (!Number.isSafeInteger(after) || (after as number) < 0) throw new Error(`edit_file edit ${at + 1}.after must be a line number, 0 for the beginning`)
+        if (replacement === "") throw new Error(`edit_file edit ${at + 1} inserts nothing: new must be non-empty`)
+        return { kind: "insert", after: after as number, text: replacement }
+      }
+      const old = held["old"]
+      const all = held["all"]
+      const expect = held["expect"]
+      if (typeof old !== "string" || old === "") throw new Error(`edit_file edit ${at + 1} names no text: old is the exact text to replace, or after the line to insert behind`)
       if (all !== undefined && typeof all !== "boolean") throw new Error(`edit_file edit ${at + 1}.all must be boolean`)
       if (expect !== undefined && (!Number.isSafeInteger(expect) || (expect as number) < 1)) throw new Error(`edit_file edit ${at + 1}.expect must be a positive integer`)
-      return { old, replacement, all: all === true, ...(expect === undefined ? {} : { expect: expect as number }) }
+      return { kind: "replace", old, replacement, all: all === true, ...(expect === undefined ? {} : { expect: expect as number }) }
     })
+  }
+
+  #insertion(text: string, lines: readonly string[], ask: Extract<EditAsk, { kind: "insert" }>, at: number, count: number): Located {
+    const prefix = count === 1 ? "" : `edit ${at + 1}: `
+    const total = text === "" ? 0 : lines.length - (text.endsWith("\n") ? 1 : 0)
+    if (ask.after > total) throw new Error(`${prefix}after ${ask.after} is past the end: the file has ${total} lines; file unchanged`)
+    let position = 0
+    for (let line = 0; line < ask.after; line += 1) position = text.indexOf("\n", position) + 1
+    if (ask.after > 0 && position === 0) position = text.length
+    const body = ask.text.endsWith("\n") ? ask.text : `${ask.text}\n`
+    // inserting after the last line of a file without a final newline
+    const head = ask.after === total && ask.after > 0 && !text.endsWith("\n") ? "\n" : ""
+    return { sites: [{ start: position, end: position, text: `${head}${body}` }], matched: "insert" }
+  }
+
+  /** The anchor ladder over one old text: the first pass with a site wins;
+   * uniqueness and `all` read that pass's sites. */
+  #locate(text: string, lines: readonly string[], ask: Extract<EditAsk, { kind: "replace" }>, at: number, count: number): Located {
+    const prefix = count === 1 ? "" : `edit ${at + 1}: `
+    let pass: MatchPass = "exact"
+    let sites: Site[] = this.#offsets(text, ask.old).map((start) => ({ start, end: start + ask.old.length, text: ask.replacement }))
+    if (sites.length === 0 && ask.old.includes("\r")) {
+      pass = "line endings"
+      const old = ask.old.replace(/\r\n?/g, "\n")
+      sites = this.#offsets(text, old).map((start) => ({ start, end: start + old.length, text: ask.replacement }))
+    }
+    if (sites.length === 0) {
+      for (const candidate of PASSES) {
+        sites = this.#lineSites(text, lines, ask, candidate)
+        if (sites.length > 0) {
+          pass = candidate
+          break
+        }
+      }
+    }
+    if (sites.length === 0) {
+      // THE STANDING EDIT: the new text already stands where the old is
+      // absent — the edit was made, and the receipt says so instead of
+      // refusing (a model re-sent an edit after its own batch was discarded)
+      const standing = ask.replacement.trim() === "" ? [] : this.#offsets(text, ask.replacement)
+      if (standing.length === 1) return { sites: [], matched: "exact", standing: true, standingLine: this.#lineAt(text, standing[0] as number) }
+      throw new Error(`${prefix}${this.#absence(lines, ask.old)}; file unchanged`)
+    }
+    if (ask.expect !== undefined && sites.length !== ask.expect) {
+      throw new Error(`${prefix}old text occurs ${sites.length} times, expected ${ask.expect}; file unchanged`)
+    }
+    if (!ask.all && sites.length !== 1) {
+      const shown = sites.slice(0, 6).map((site) => {
+        const line = this.#lineAt(text, site.start)
+        return `${line}\t${lines[line - 1] ?? ""}`
+      }).join("\n")
+      throw new Error(`${prefix}old text occurs ${sites.length} times at lines ${sites.slice(0, 10).map((site) => this.#lineAt(text, site.start)).join(", ")}:\n${shown}\nextend old with a neighbouring line to name one site, or set all true to change every site listed — the receipt then shows each; file unchanged`)
+    }
+    return { sites, matched: pass }
+  }
+
+  /** Line-by-line sites under one pass: every old line equals its file line
+   * under the pass's form; the site is the whole span of those lines, and
+   * the replacement takes the file's indentation. */
+  #lineSites(text: string, lines: readonly string[], ask: Extract<EditAsk, { kind: "replace" }>, pass: MatchPass): Site[] {
+    const wanted = ask.old.replace(/\r\n?/g, "\n").split("\n")
+    const trailing = wanted.length > 1 && wanted[wanted.length - 1] === ""
+    if (trailing) wanted.pop()
+    if (wanted.length === 0 || wanted.length > 200) return []
+    const forms = wanted.map((line) => lineForm(line, pass))
+    if (forms.every((line) => line === "")) return []
+    const starts: number[] = []
+    let offset = 0
+    for (const line of lines) {
+      starts.push(offset)
+      offset += line.length + 1
+    }
+    const sites: Site[] = []
+    for (let at = 0; at + wanted.length <= lines.length; at += 1) {
+      let matches = true
+      for (let k = 0; k < wanted.length; k += 1) {
+        if (lineForm(lines[at + k] as string, pass) !== forms[k]) {
+          matches = false
+          break
+        }
+      }
+      if (!matches) continue
+      const start = starts[at] as number
+      const lastLine = lines[at + wanted.length - 1] as string
+      const lastStart = starts[at + wanted.length - 1] as number
+      const end = trailing && lastStart + lastLine.length < text.length ? lastStart + lastLine.length + 1 : lastStart + lastLine.length
+      const replacement = pass === "trailing whitespace" ? ask.replacement : reindent(ask.replacement, indentOf(lines[at] as string), indentOf(wanted[0] as string))
+      sites.push({ start, end, text: replacement })
+      at += wanted.length - 1
+    }
+    return sites
+  }
+
+  /** Why an old text is absent, with the mending act: the preview gutter,
+   * the preview's clip marker, or the closest lines the file does hold. */
+  #absence(lines: readonly string[], old: string): string {
+    if (/^\s*\d+\t/m.test(old)) return 'old text does not occur — old carries read_file line-number metadata ("N<TAB>…"); the numbers are navigation, not file content: copy the text after the tab'
+    if (CLIP_MARKER.test(old)) return "old text does not occur — old carries the preview's clip marker; that line is longer than the preview shows: load the file's value at that line reads it whole, then copy the exact characters"
+    const wanted = old.split("\n").map((line) => line.trim()).filter((line, at, held) => !(line === "" && (at === 0 || at === held.length - 1)))
+    if (wanted.length === 0 || wanted.length > 40) return "old text does not occur"
+    const span = wanted.length
+    const target = wanted.join("\n")
+    let best = { score: 0, at: 0 }
+    for (let at = 0; at + span <= lines.length; at += 1) {
+      const window = lines.slice(at, at + span).map((line) => line.trim()).join("\n")
+      const score = similarity(target, window)
+      if (score > best.score) best = { score, at }
+    }
+    if (best.score < 0.5) return "old text does not occur"
+    const from = best.at + 1
+    const to = best.at + span
+    const quoted = lines.slice(best.at, best.at + span).map((line, k) => `${from + k}\t${line}`).join("\n")
+    return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}–${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text) — copy them exactly:\n${quoted}\n`
   }
 
   #text(node: Extract<FileNode, { kind: "file" }>): string {
@@ -560,36 +747,10 @@ class EditFile extends FileTool {
     return text
   }
 
-  /** THE NEAR MISS: an old that occurs nowhere as written but matches a
-   * stretch of lines once every line's leading and trailing whitespace is
-   * dropped — indentation guessed from memory is the usual miss. Bounded to
-   * a quote the refusal can carry. */
-  #nearMiss(text: string, value: string): Readonly<{ line: number; count: number; lines: readonly string[] }> | undefined {
-    const wanted = value.split("\n").map((line) => line.trim())
-    while (wanted.length > 0 && wanted[0] === "") wanted.shift()
-    while (wanted.length > 0 && wanted[wanted.length - 1] === "") wanted.pop()
-    if (wanted.length === 0 || wanted.length > 40) return undefined
-    const lines = text.split("\n")
-    const trimmed = lines.map((line) => line.trim())
-    const hits: number[] = []
-    for (let at = 0; at + wanted.length <= trimmed.length; at += 1) {
-      if (wanted.every((line, k) => trimmed[at + k] === line)) hits.push(at)
-    }
-    const first = hits[0]
-    if (first === undefined) return undefined
-    return { line: first + 1, count: hits.length, lines: lines.slice(first, first + wanted.length) }
-  }
-
   #offsets(text: string, value: string): readonly number[] {
     const offsets: number[] = []
     for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length)) offsets.push(at)
     return offsets
-  }
-
-  #replace(text: string, old: string, replacement: string, offsets: readonly number[]): string {
-    let result = text
-    for (const offset of [...offsets].reverse()) result = result.slice(0, offset) + replacement + result.slice(offset + old.length)
-    return result
   }
 
   #lineAt(text: string, offset: number): number {
@@ -598,16 +759,10 @@ class EditFile extends FileTool {
     return line
   }
 
-  #finalLine(text: string, edit: AppliedEdit): number {
-    if (edit.anchor === undefined) return Math.min(edit.line, Math.max(1, text.split("\n").length))
-    const lines = this.#offsets(text, edit.anchor).map((offset) => this.#lineAt(text, offset))
-    return lines.reduce((nearest, line) => Math.abs(line - edit.line) < Math.abs(nearest - edit.line) ? line : nearest, lines[0] ?? edit.line)
-  }
-
   #snippet(text: string, anchors: readonly number[]): string {
     const lines = text.split("\n")
     const selected = new Set<number>()
-    for (const anchor of anchors) {
+    for (const anchor of anchors.slice(0, 12)) {
       for (let line = Math.max(1, anchor - 2); line <= Math.min(lines.length, anchor + 2); line += 1) selected.add(line)
     }
     const ordered = [...selected].sort((left, right) => left - right).slice(0, 80)

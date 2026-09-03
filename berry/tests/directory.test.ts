@@ -246,7 +246,7 @@ test("edit_file applies an exact batch atomically and returns the complete graph
     path: "code.ts",
     mediaType: "text/typescript",
     size: 21,
-    edits: [{ line: 1, replacements: 1 }, { line: 2, replacements: 2 }],
+    edits: [{ lines: [1], replacements: 1 }, { lines: [2, 3], replacements: 2 }],
     noop: false,
     bindings: ["code.ts"],
   })
@@ -265,17 +265,18 @@ test("edit_file applies an exact batch atomically and returns the complete graph
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
   await assert.rejects(editFile.invoke({ path: "code.ts", edits: [{ old: "item", new: "one" }] }), /occurs 2 times/)
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
-  // the indentation prior: old recalled with the wrong whitespace is named
-  // by its line span and the file's own lines are quoted for the next edit
-  await assert.rejects(editFile.invoke({
-    path: "code.ts",
-    edits: [{ old: "    item\n  omega\n", new: "x" }],
-  }), /old text does not occur as written; it matches lines 3–4 up to whitespace — copy them exactly:\nitem\nomega\n; file unchanged/)
+  // THE ANCHOR LADDER: old recalled with the wrong indentation still lands,
+  // the replacement takes the file's indentation, and the receipt says so
   await assert.rejects(editFile.invoke({
     path: "code.ts",
     edits: [{ old: "  item", new: "x" }],
-  }), /matches line 2 up to whitespace \(2 such stretches; the first quoted\) — copy them exactly:\nitem\n; file unchanged/)
+  }), /occurs 2 times at lines 2, 3:\n2\titem\n3\titem\nextend old with a neighbouring line to name one site, or set all true/)
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
+  const indented = await editFile.invoke({ path: "code.ts", edits: [{ old: "    item\n  omega\n", new: "    x\n" }] })
+  const indentedState = indented.find((part) => part.kind === "json")
+  assert.deepEqual(((indentedState?.kind === "json" ? indentedState.value : {}) as Record<string, unknown>)["edits"], [{ lines: [3], replacements: 1, matched: "indentation" }])
+  assert.equal(readFileSync(path, "utf8"), "beta\nitem\nx\n")
+  writeFileSync(path, "beta\nitem\nitem\nomega\n")
   // the navigation-metadata prior: old copied with read_file's gutter is
   // named at the point of failure, not left as a bare miss
   await assert.rejects(editFile.invoke({
@@ -283,6 +284,79 @@ test("edit_file applies an exact batch atomically and returns the complete graph
     edits: [{ old: "1\tbeta", new: "gamma" }],
   }), /line-number metadata.*copy the text after the tab/)
   assert.equal(readFileSync(path, "utf8"), "beta\nitem\nitem\nomega\n")
+})
+
+test("edit_file at the coding agents' level: every site shown, original positions, the closest lines, punctuation kin, insertion, and the standing edit", async (t) => {
+  // Witness (live tape 2026-09-03, minimax-m3, ps dashboard): 7 of 10 edit_file
+  // calls faulted — a duplicated declaration renamed with all:true whose receipt
+  // showed one of two sites, a batch whose third edit consumed the fourth's
+  // anchor (`kpiMemSub` inside `kpiMemSub2`), and an old spelled as if a
+  // second statement began its own line.
+  const workspace = mkdtempSync(join(tmpdir(), "berry-edit-market-"))
+  t.after(() => rmSync(workspace, { recursive: true }))
+  const path = join(workspace, "dash.js")
+  const source = [
+    'const kpiMem = $("#kpi-mem");',
+    'const kpiMemSub = $("#kpi-mem-sub");',
+    'const kpiUptime = $("#kpi-uptime");',
+    'const kpiMemSub = $("#kpi-mem-sub");',
+    "if (total) {",
+    '  kpiMemSub.textContent = pct + "% used";',
+    "} else {",
+    '  kpiMemUse.textContent = "—"; kpiMemSub.textContent = "—";',
+    "}",
+    "",
+  ].join("\n")
+  writeFileSync(path, source)
+  const memory = volatileMemory()
+  const graph = new FileGraph(memory)
+  const editFile = new FileTools({ files: new FileSystem({ root: workspace, mediaType: mediaTypeOf }), graph }).tools
+    .find((tool) => tool.definition.name === "edit_file")
+  assert.ok(editFile !== undefined)
+  const state = (content: Content): Record<string, unknown> => {
+    const part = content.find((held) => held.kind === "json")
+    return part?.kind === "json" && CanonicalCodec.isRecord(part.value) ? part.value as Record<string, unknown> : {}
+  }
+
+  // THE RECEIPT SHOWS EVERY SITE: all:true names both lines, the snippet holds both
+  const renamed = await editFile.invoke({ path: "dash.js", edits: [{ old: 'const kpiMemSub = $("#kpi-mem-sub");', new: 'const kpiMemSub2 = $("#kpi-mem-sub");', all: true }] })
+  assert.deepEqual(state(renamed)["edits"], [{ lines: [2, 4], replacements: 2 }])
+  const snippet = renamed.find((part) => part.kind === "text")
+  assert.match(snippet?.kind === "text" ? snippet.text : "", /^2\tconst kpiMemSub2/m)
+  assert.match(snippet?.kind === "text" ? snippet.text : "", /^4\tconst kpiMemSub2/m)
+
+  // THE ORIGINAL POSITIONS: a batch whose earlier edit's old is part of a later one's is refused as an overlap, never as "does not occur"
+  await assert.rejects(editFile.invoke({ path: "dash.js", edits: [
+    { old: "kpiMemSub", new: "kpiMemTop", all: true },
+    { old: "kpiMemSub2", new: "kpiMemNext", all: true },
+  ] }), /edit 1 and edit 2 overlap at line 2: their old texts name the same characters — one is part of the other; make each old distinct/)
+  // the order of edits never matters: the same batch reversed lands the same
+  const forward = await editFile.invoke({ path: "dash.js", edits: [{ old: "kpiUptime", new: "kpiUp" }, { old: 'kpiMem = $("#kpi-mem");', new: 'kpiMemory = $("#kpi-mem");' }] })
+  assert.deepEqual(state(forward)["edits"], [{ lines: [3], replacements: 1 }, { lines: [1], replacements: 1 }])
+  writeFileSync(path, readFileSync(path, "utf8").replace("kpiUp ", "kpiUptime ").replace("kpiMemory", "kpiMem"))
+
+  // THE CLOSEST LINES: a fragment spelled as its own line is answered with the line that holds it and how similar it is
+  await assert.rejects(editFile.invoke({ path: "dash.js", edits: [{ old: '  kpiMemSub2.textContent = "—";\n}', new: "x" }] }), /old text does not occur; the closest lines are lines 8–9 \(they hold \d\d% of old's text\) — copy them exactly:\n8\t  kpiMemUse\.textContent = "—"; kpiMemSub\.textContent = "—";\n9\t\}/)
+
+  // punctuation kin: typographic quotes in old land on the file's ASCII quotes, and the receipt says so
+  const kin = await editFile.invoke({ path: "dash.js", edits: [{ old: '  kpiMemSub.textContent = pct + “% used”;', new: '  kpiMemSub.textContent = pct + "% in use";' }] })
+  assert.deepEqual(state(kin)["edits"], [{ lines: [6], replacements: 1, matched: "punctuation" }])
+  assert.match(readFileSync(path, "utf8"), /% in use/)
+
+  // insertion: after 0 is the beginning, after N the line, past the end is refused naming the count
+  const inserted = await editFile.invoke({ path: "dash.js", edits: [{ after: 0, new: '"use strict";' }, { after: 9, new: "// end" }] })
+  assert.deepEqual(state(inserted)["edits"], [{ lines: [1], replacements: 1 }, { lines: [11], replacements: 1 }])
+  assert.match(readFileSync(path, "utf8"), /^"use strict";\nconst kpiMem/)
+  assert.match(readFileSync(path, "utf8"), /\}\n\/\/ end\n$/)
+  await assert.rejects(editFile.invoke({ path: "dash.js", edits: [{ after: 99, new: "x" }] }), /after 99 is past the end: the file has 11 lines/)
+
+  // THE STANDING EDIT: an edit whose new text already stands where old is absent is reported standing, not refused
+  const standing = await editFile.invoke({ path: "dash.js", edits: [{ old: "// the end", new: "// end" }] })
+  assert.deepEqual(state(standing)["edits"], [{ lines: [11], replacements: 0, standing: true }])
+  assert.equal(state(standing)["noop"], true)
+
+  // the preview's clip marker in old names the road to the whole line
+  await assert.rejects(editFile.invoke({ path: "dash.js", edits: [{ old: "const kpiMem … [+40 chars]", new: "x" }] }), /clip marker; that line is longer than the preview shows: load the file's value at that line/)
 })
 
 test("file paths are derived into Tree edges and ambiguous paths are refused", () => {

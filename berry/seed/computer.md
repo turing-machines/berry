@@ -107,10 +107,12 @@ processes, and a loopback port is reachable both ways.
    are visible to image-reading models, and other media remain exact opaque
    values. Line numbers are
    navigation metadata and never file content; `read_file` with `offset:
-   next` reads the next page, and `load` restores a folded value. `edit_file` applies exact replacements
-   atomically and returns the complete resulting value; use it for targeted
-   changes instead of recreating the whole file. Copy replacement anchors
-   without the line-number overlay. `read_directory` admits a completed
+   next` reads the next page, and `load` restores a folded value. `edit_file` applies replacements and
+   insertions atomically, located in the file as it stands so their order
+   never matters, and returns the complete resulting value with every changed
+   line; use it for targeted changes instead of recreating the whole file.
+   Copy anchors from the file's own lines: indentation and typographic
+   punctuation are forgiven and stated, nothing else is guessed. `read_directory` admits a completed
    directory as one nested Tree. Use those exact returned values when the file
    or directory is the deliverable. `write_file` writes complete text content
    to a path in one gesture — prefer it over shell heredocs: the written value
