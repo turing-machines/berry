@@ -4,7 +4,7 @@ Apply this implementation when one obligation consumes several prerequisite
 results. When this Block is loaded, apply it in the current frame. When it is
 selected as the system of a closed call, its argument states the complete
 aggregation predicate and its child head returns the aggregate to the caller.
-This routine implements `workflow.md`; it adds no join instruction or node.
+This routine implements `SKILL.md`; it adds no join instruction or node.
 
 ## Data
 
@@ -34,7 +34,7 @@ domain rule.
    loads the heads whose bodies it needs:
 
    ```text
-   call { "system": "workflow.md", "base": "base", "argument": "Judge the accepted candidates already visible in this window by <declared comparison>. Return <one sufficient decision and its evidence>." }
+   call { "system": "SKILL.md", "base": "base", "argument": "Judge the accepted candidates already visible in this window by <declared comparison>. Return <one sufficient decision and its evidence>." }
    ```
 
 3. For `any` or `quorum`, later returns remain durable evidence but are not

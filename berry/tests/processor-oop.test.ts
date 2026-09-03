@@ -1135,6 +1135,35 @@ test("LOAD resolves a pair to its value through any depth of result shells", asy
   assert.match(JSON.stringify(processor.context().messages), /the carried note/)
 })
 
+test("THE TRANSPARENT SHELL pages too: a paged load of a receipt carrying one value pages that value", async () => {
+  const definition = { name: "fetch", description: "answers one text payload", parameters: { type: "object" } }
+  const { memory, input } = boot([definition])
+  const page = Payload.fromBytes(memory, new TextEncoder().encode("line one\nline two\nline three\n"), "text/plain", "world").descriptor
+  const tool: Tool = {
+    definition,
+    invoke: () => Promise.resolve([{ kind: "json", value: { ok: true, status: 200 } }, { kind: "block", block: page }]),
+  }
+  const seen: Address[] = []
+  const model = new TableModel((context, at) => {
+    const last = context.messages.findLast((message) => message.role === "tool")?.address
+    if (at === 0) return instruction("fetch", {})
+    assert.ok(last)
+    if (at === 1) return instruction("load", { from: `#${last.digest.slice(0, 12)}`, offset: 2, limit: 1 })
+    seen.push(last)
+    return halt("done")
+  })
+  const processor = new Processor({ limits: PROCESSOR_LIMITS, memory, model, head: input, tools: new Tools([tool]) })
+
+  const outcome = await processor.run({ maxSteps: 3 })
+  assert.equal(outcome.halted, true)
+  const paged = memory.get(seen[0] as Address)
+  // the receipt was named; its one carried payload was paged, by lines
+  assert.deepEqual(paged?.body.kind === "result" ? paged.body.content.slice(0, 2) : undefined, [
+    { kind: "json", value: { ok: true, offset: 2, limit: 1, lines: 1, total: 3, next: { offset: 3 } } },
+    { kind: "quote", block: page, offset: 9, end: 18 },
+  ])
+})
+
 test("LOAD refuses a URL operand by category, never by visibility", async () => {
   const { memory, input } = boot()
   const model = new TableModel(() => instruction("load", { from: "https://example.com/page", offset: 0 }))

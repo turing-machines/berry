@@ -99,10 +99,14 @@ export const priorRegisters = (memory: Memory, graph: Graph, output: Block): Reg
 }
 
 /** A line halts on a terminal output, or on a completed one that requests
- * nothing while no frame is open. */
+ * nothing while no frame is open. THE RETURN CYCLE: inside a frame the
+ * wall's word — the watchdog fact — is a wake, not a terminal: one
+ * call-free output after it returns as the frame's head (nine children
+ * once called tools on a tool-less last cycle and returned nothing). */
 export const halted = (memory: Memory, registers: Registers): boolean => {
   const block = blockAt(memory, registers.head)
   if (block.body.kind !== "output") return false
+  if (block.body.status === "watchdog") return registers.frame === undefined
   if (block.body.status !== "completed") return true
   return callsOf(block.body.items).length === 0 && registers.frame === undefined
 }

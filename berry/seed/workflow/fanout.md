@@ -4,7 +4,7 @@ Apply this implementation when two or more ready obligations are independent.
 When this Block is loaded, apply it in the current frame. When it is selected
 as the system of a closed call, its argument is the complete fanout objective
 and its child head returns the complete aggregate to the caller. This routine
-implements `workflow.md`; it adds no worker pool or queue.
+implements `SKILL.md`; it adds no worker pool or queue.
 
 ## Data
 
@@ -37,4 +37,7 @@ identify a child.
    answers that receipt again.
    Every later return supplies a child-head handle; load it only when validation
    needs its body, never store it again, and recompute the workflow immediately
-   while the other children remain in flight.
+   while the other children remain in flight. Waiting is a call-free
+   completion: each return lands on this line and wakes this frame; a receipt
+   or a frame entry loaded while in flight reads as in flight, never as a
+   value.

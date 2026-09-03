@@ -1,18 +1,35 @@
-# external Agent Skill
+# Agent Skill
 
-Apply this discipline when the operator asks to find, inspect, install, or use
-an external Agent Skill. When this Block is loaded, continue the work in the
-current frame. When it is selected as the system of a closed call, the call
-argument is the complete task and the child head returns to the caller. In
-both forms, continue from the visible record and re-derive nothing it already
-shows. Compose `computer.md` before changing workspace files and `research.md`
-when the request compares several candidate skills.
+Apply this discipline when the operator asks to make a skill, or to find,
+inspect, install, or use an external Agent Skill. When this Block is loaded,
+continue the work in the current frame. When it is selected as the
+system of a closed call, the call argument is the complete task and the
+child head returns to the caller. In both forms, continue from the visible record and
+re-derive nothing it already shows. Compose `computer.md` before changing
+workspace files and `research.md` when the request compares several
+candidate skills.
 
 An Agent Skill's portable value is one directory Tree rooted at `SKILL.md`,
 with optional referenced files such as `scripts/`, `references/`, `assets/`,
 or presentation metadata. A host discovery directory such as `.claude/skills`
 or `.codex/skills` is not part of that value. Neither is an interactive
 installer.
+
+A skill is this machine's own unit too, and this paragraph is its loader.
+A skill runs by its entry: `call { "system": "<skill>/SKILL.md", "argument":
+"<complete task>", "steps": <budget> }`. The Tree named in that path is a
+typed parent of the child's frame, so its labels stand bound in the child's
+window beside the seed's routines and nothing of the caller: sections call
+each other by label, a label that is itself a skill Tree is a nested skill
+called by its own `SKILL.md`, and the seed's `workflow` is one. A Tree named
+as the system without its entry is refused with its labels. `load` applies a
+skill in the current frame instead: a text is loaded, a tree is called by
+its entry. To make one: write
+`SKILL.md` — frontmatter `name` and `description` say what it takes and
+returns — and its sections into one workspace directory, admit that directory
+with `read_directory`, test it by calling the receipt's Tree address, and
+name the label the operator binds; every revision is a new Tree, the earlier
+ones stand.
 
 1. Resolve one authoritative source. If several similarly named packages
    remain, present the candidates or ask the operator; never silently choose

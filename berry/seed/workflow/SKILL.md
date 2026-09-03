@@ -1,18 +1,30 @@
+---
+name: workflow
+description: Derive and drive a finite obligation graph — fanout, fanin, pipeline, branch, iteration — to one accepted deliverable. Call with the complete objective and a steps budget for the whole run; returns the deliverable.
+---
+
 # workflow
 
-This is the shared contract for the workflow routine library. Apply it when a
-requested deliverable needs a dependency graph whose later obligations, shape,
-or width may be discovered only from earlier results. When this Block is
-loaded, apply it to the current work in the current frame. When it is selected
-as the system of a closed call, the call argument is the complete workflow
-objective and the child head returns to the caller. In both forms the visible
-record above is this machine's established work: continue from it and
-re-derive nothing it already shows.
+This is the shared contract for the workflow routine library, and this Tree
+is a skill. When this Block is loaded, apply the contract to the current
+work in the current frame. When this entry is selected as the system of a
+closed call — `call { "system": "workflow/SKILL.md", "argument": "<the
+complete objective>", "steps": <budget for the whole run> }` — it runs as
+the child's system in a window that binds the sections beside it —
+`fanout.md`, `fanin.md`, `pipeline.md`, `branch.md`, `iteration.md` — with
+the seed's own routines and nothing of the caller, and the child head
+returns to the caller. Apply it when a requested deliverable needs a
+dependency graph whose later obligations, shape, or width may be discovered
+only from earlier results. In both forms the visible record above is this
+machine's established work: continue from it and re-derive nothing it
+already shows.
 
-The sibling routines are concrete implementations of this contract and
-compose the four instructions. This contract adds no workflow object,
+The sections are concrete implementations of this contract and compose the
+three instructions. This contract adds no workflow object,
 scheduler, task status, mutable queue, join node, or transition mechanism.
-Load only the siblings whose shapes the current evidence requires.
+Load only the sections whose shapes the current evidence requires; a
+section is loaded into this frame by its label, and a nested workflow is
+another `call` of this skill.
 
 ## Interface
 

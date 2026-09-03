@@ -1183,6 +1183,51 @@ test("CALL is only receipt plus late return: the parent stays writable, and the 
   machine.stop()
 })
 
+test("THE LOADER IS A ROUTINE: a skill runs by its entry path, the Tree named in the path binds its labels beside the seed, a section calls a sibling by label, and a bare Tree as system is refused with its labels", { timeout: 4_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "research.md": [{ kind: "text", text: "seed research" }] })
+  const entry = memory.append(BlockDraft.data([{ kind: "text", text: "the skill's own entry: call search.md" }]))
+  const section = memory.append(BlockDraft.data([{ kind: "text", text: "the search section" }]))
+  const skill = new Tree([{ label: "SKILL.md", address: entry }, { label: "search.md", address: section }]).write(memory)
+  const word = `#${skill.digest.slice(0, 12)}`
+  const systems: string[] = []
+  let skillPasses = 0
+  const model: Model = {
+    respond: (context) => {
+      systems.push(context.system.text)
+      if (context.system.text.startsWith("the skill's own entry")) {
+        skillPasses += 1
+        return Promise.resolve(skillPasses === 1 ? ScriptedModel.call("call", { system: "search.md", argument: "find it" }) : ScriptedModel.say("skill done"))
+      }
+      if (context.system.text.startsWith("the search section")) return Promise.resolve(ScriptedModel.say("found"))
+      if (systems.length === 1) return Promise.resolve(ScriptedModel.call("call", { system: `${word}/SKILL.md`, argument: "run the skill", steps: 3 }))
+      if (systems.filter((text) => text.startsWith("root system")).length === 2) return Promise.resolve(ScriptedModel.call("call", { system: `${word}/search.md`, argument: "straight to the section" }))
+      return Promise.resolve(ScriptedModel.say("done"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export(), [{ kind: "text", text: "go" }, { kind: "block", block: skill }])
+  const run = await machine.run(12)
+  assert.equal(run.halted, true)
+  const skillWindow = systems.find((text) => text.startsWith("the skill's own entry"))
+  assert.ok(skillWindow !== undefined, "the entry became the child's system")
+  // the Tree named in the path stands bound beside the seed's routines
+  assert.match(skillWindow, /\ntree #[0-9a-f]{12}\nSKILL\.md #[0-9a-f]{12} · data\nsearch\.md #[0-9a-f]{12} · data/)
+  assert.match(skillWindow, /namespace entries\n[^]*research\.md #[0-9a-f]{12}/)
+  // a section called by label from inside, and by path from outside
+  assert.equal(systems.filter((text) => text.startsWith("the search section")).length, 2)
+  machine.stop()
+
+  // a bare Tree as the system is refused with its labels: the entry is the teaching's to name, not the compiler's
+  const refusing = new ScriptedModel([ScriptedModel.call("call", { system: word, argument: "run it" }), ScriptedModel.say("saw the refusal")])
+  const again = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model: refusing, tools: new Tools([]), head: new VolatileHead() })
+  again.start(fixture.export(), [{ kind: "text", text: "go" }, { kind: "block", block: skill }])
+  const refused = await again.run(2)
+  assert.equal(refused.halted, true)
+  const faults = new Graph(again.memory).closure([refused.head]).entries.filter((held): held is Block => held instanceof Block && held.body.kind === "result")
+  assert.ok(faults.some((block) => /names a Tree, not a text: name its entry as #[0-9a-f]{12}\/<label> — its labels are SKILL\.md, search\.md/.test(JSON.stringify(block.content))))
+})
+
 test("THE LIVE LINE: a session the record says is alive stands beside the registers by name and command, and leaves the line at its recorded death", { timeout: 4_000 }, async () => {
   const memory = volatileMemory()
   const fixture = NamespaceFixture.create(volatileMemory(), "root system", {})
@@ -1423,7 +1468,9 @@ test("a frame's patience wall is cumulative across concurrent tool landings inst
   const result = await running
 
   assert.equal(result.halted, true)
-  assert.equal(outerPasses, 3)
+  // THE RETURN CYCLE: the wall stood after three tool cycles, its word asked
+  // for the return, and the fourth output — call-free — is the frame's value
+  assert.equal(outerPasses, 4)
   assert.equal(rootPasses, 3)
   const blocks = blocksAt(memory, machine.projection())
   const entry = blocks.find((block) => forkOf(block) !== undefined)
@@ -1431,8 +1478,11 @@ test("a frame's patience wall is cumulative across concurrent tool landings inst
   const returned = returnFor(memory, blocks, entry.address)
   const part = returned?.content.find((held) => held.kind === "block")
   const value = part?.kind === "block" ? memory.get(part.block) : undefined
-  assert.equal(value?.body.kind === "output" ? value.body.status : undefined, "watchdog")
-  assert.deepEqual(value?.content, [{ kind: "json", value: { error: "watchdog", exhausted: "steps", spent: 3, budget: 3 } }])
+  assert.equal(value?.body.kind === "output" ? value.body.status : undefined, "completed")
+  assert.deepEqual(value?.content, [{ kind: "text", text: "unbounded" }])
+  const word = value === undefined ? undefined : memory.get(value.parents[0] as Address)
+  assert.equal(word?.body.kind === "output" ? word.body.status : undefined, "watchdog")
+  assert.deepEqual(word?.content, [{ kind: "json", value: { error: "watchdog", exhausted: "steps", spent: 3, budget: 3 } }])
   machine.stop()
 })
 
@@ -2150,16 +2200,31 @@ test("THE STANDING CALL: the same call while its frame lives answers the standin
 
 class BudgetedCallModel implements Model {
   readonly gauges: string[] = []
+  readonly toolCounts: number[] = []
+  readonly rootSystems: string[] = []
+  readonly wallWords: string[] = []
+  readonly #speaks: boolean
   #rootPasses = 0
+
+  constructor(speaks = false) {
+    this.#speaks = speaks
+  }
 
   respond(context: Context): Promise<ModelResponse> {
     if (context.system.text.includes("child system")) {
       const gauge = /cycles \d+ of \d+[^\n]*/.exec(context.system.text)?.[0]
       this.gauges.push(gauge ?? "no gauge")
-      // the child never finishes on its own: every cycle asks another read
+      this.toolCounts.push(context.tools.length)
+      const last = context.messages.at(-1)
+      const said = last?.role === "user" && last.content[0]?.type === "text" ? last.content[0].text : ""
+      if (said.startsWith("[the steps wall stood")) this.wallWords.push(said)
+      // the child never finishes on its own: every cycle asks another read —
+      // unless it speaks at the wall, when the return cycle asks
+      if (context.tools.length === 0 && this.#speaks) return Promise.resolve(ScriptedModel.say("the report"))
       return Promise.resolve(ScriptedModel.call("load", { from: "head" }))
     }
     this.#rootPasses += 1
+    this.rootSystems.push(context.system.text)
     if (this.#rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "count to the wall", steps: 2 }))
     return Promise.resolve(ScriptedModel.say("joined"))
   }
@@ -2173,9 +2238,123 @@ test("call.steps is the child's own cycle wall with its gauge in the window: the
   machine.start(fixture.export(), [{ kind: "text", text: "go" }])
   const run = await machine.run(12)
   assert.equal(run.halted, true)
-  assert.deepEqual(model.gauges, ["cycles 0 of 2", "cycles 1 of 2 — the next output is the last: it returns as this frame's head"])
+  // THE RETURN CYCLE: two tool cycles, then the wall's word and one tool-less cycle whose output would return
+  assert.deepEqual(model.gauges, [
+    "cycles 0 of 2",
+    "cycles 1 of 2 — the next output is the last a tool answers; the one after it returns as this frame's head",
+    "cycles 2 of 2 — the wall stood: no tool answers, and this output returns as this frame's head",
+  ])
+  assert.ok((model.toolCounts[0] ?? 0) > 0)
+  assert.ok((model.toolCounts[1] ?? 0) > 0)
+  assert.equal(model.toolCounts[2], 0)
+  assert.equal(model.wallWords.length, 1)
+  assert.match(model.wallWords[0] ?? "", /^\[the steps wall stood — 2 of 2\. No tool answers now: this output returns to the caller as this frame's head\. Write the deliverable as these words/)
   const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
   assert.ok(closure.some((block) => JSON.stringify(block.content).includes('"exhausted":"steps"')))
+  // the call on the return cycle is refused by name, and the wall stands again as the terminal
+  assert.ok(closure.some((block) => JSON.stringify(block.content).includes("no tool answers this output: the wall stood and these words return as the frame's head — the call to load is refused")))
+  assert.equal(closure.filter((block) => block.body.kind === "output" && block.body.status === "watchdog").length, 2)
+  // THE FRAME LEDGER: the parent's window states its child's standing by the record
+  assert.match(model.rootSystems.at(-1) ?? "", /\nframes 1 called · 1 exhausted \(#[0-9a-f]{12}\)\n/)
+  assert.doesNotMatch(model.rootSystems[0] ?? "", /\nframes /)
+})
+
+test("THE RETURN CYCLE: a child that speaks when the wall's word asks returns those words as its head, and the parent reads them in the return", { timeout: 2_000 }, async () => {
+  const model = new BudgetedCallModel(true)
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(fixture.export(), [{ kind: "text", text: "go" }])
+  const run = await machine.run(12)
+  assert.equal(run.halted, true)
+  assert.equal(model.toolCounts.length, 3)
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  assert.equal(closure.filter((block) => block.body.kind === "output" && block.body.status === "watchdog").length, 1)
+  assert.match(model.rootSystems.at(-1) ?? "", /\nframes 1 called · 1 returned \(#[0-9a-f]{12}\)\n/)
+  const spoken = machine.context().messages.flatMap((message) => message.role === "tool" && message.content[0]?.type === "tool_result" ? [String(message.content[0].content)] : [])
+  assert.ok(spoken.some((text) => /^frame #[0-9a-f]{12} returned head #[0-9a-f]{12}\nthe report$/.test(text)), spoken.join("\n---\n"))
+})
+
+test("THE FRAME IS A FUTURE: a frame entry loaded in flight reads as in flight with the wait, and after the return it reads as the returned head", { timeout: 2_000 }, async () => {
+  const memory = volatileMemory()
+  const fixture = NamespaceFixture.create(volatileMemory(), "root system", { "child.md": [{ kind: "text", text: "child system" }] })
+  let starts = 0
+  let release: (() => void) | undefined
+  const gate: Tool = {
+    definition: { name: "gate", description: "answer after release", parameters: { type: "object", properties: {}, additionalProperties: false } },
+    invoke: () => new Promise((resolve) => {
+      starts += 1
+      release = () => resolve([{ kind: "json", value: { ok: true } }])
+    }),
+  }
+  let childPasses = 0
+  let rootPasses = 0
+  let frame = ""
+  const rootSystems: string[] = []
+  const rootMessages: string[] = []
+  const model: Model = {
+    respond: (context) => {
+      if (context.system.text.includes("child system")) {
+        childPasses += 1
+        return Promise.resolve(childPasses === 1 ? ScriptedModel.call("gate", {}) : ScriptedModel.say("child words"))
+      }
+      rootPasses += 1
+      rootSystems.push(context.system.text)
+      const spoken = JSON.stringify(context.messages)
+      rootMessages.push(spoken)
+      frame = /frame (#[0-9a-f]{12}) called/.exec(spoken)?.[1] ?? frame
+      if (rootPasses === 1) return Promise.resolve(ScriptedModel.call("call", { system: "child.md", base: "head", argument: "wait for the gate" }))
+      if (rootPasses === 2 || rootPasses === 4) return Promise.resolve(ScriptedModel.call("load", { from: frame }))
+      return Promise.resolve(ScriptedModel.say(rootPasses === 3 ? "waiting" : "done"))
+    },
+  }
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([gate]), head: new VolatileHead() })
+  machine.start(fixture.export(), [{ kind: "text", text: "go" }])
+  const running = machine.run(8)
+  await until(() => starts === 1 && rootPasses === 3)
+  release?.()
+  const run = await running
+  assert.equal(run.halted, true)
+  assert.equal(rootPasses, 5)
+  // THE CALL RECEIPT STATES THE WAIT, and the ledger states the flight with the wait
+  assert.match(rootMessages[1] ?? "", /frame #[0-9a-f]{12} called — in flight until its return lands on this line as `frame … returned head …` and wakes this frame; a call-free output waits for it/)
+  assert.match(rootSystems[2] ?? "", /\nframes 1 called · 1 in flight \(#[0-9a-f]{12}\) — each return lands on this line as a result and wakes this frame; a call-free output waits for it\n/)
+  assert.doesNotMatch(rootSystems[4] ?? "", /a call-free output waits/)
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  const receipts = closure.filter((block) => block.body.kind === "result" && JSON.stringify(block.content).includes('"frame":"#'))
+  assert.equal(receipts.length, 2)
+  // in flight: the state and the wait, and no block to chase
+  const flight = receipts.find((block) => JSON.stringify(block.content).includes('"state":"in flight"'))
+  assert.ok(flight !== undefined)
+  assert.equal(flight.content.some((part) => part.kind === "block"), false)
+  assert.match(JSON.stringify(flight.content), /is in flight: its value is its return, which lands on this line as `frame #[0-9a-f]{12} returned head …` and wakes this frame — nothing to read yet; a call-free output waits for it/)
+  // returned: the frame's value is the returned head, read as any value
+  const landed = receipts.find((block) => JSON.stringify(block.content).includes('"returned":"#'))
+  assert.ok(landed !== undefined)
+  const head = landed.content.find((part) => part.kind === "block")
+  const value = head?.kind === "block" ? memory.get(head.block) : undefined
+  assert.deepEqual(value?.content, [{ kind: "text", text: "child words" }])
+  machine.stop()
+})
+
+test("THE FOREIGN KEY IS NOT THE REFUSAL: a store spelled with path stands by its words, and the receipt names the key and the road it meant", { timeout: 2_000 }, async () => {
+  const model = new ScriptedModel([
+    ScriptedModel.call("store", { path: "workspace/report.md", text: "the report" }),
+    ScriptedModel.say("done"),
+  ])
+  const memory = volatileMemory()
+  const machine = new Machine({ machineId: "test", limits: MACHINE_LIMITS, memory, model, tools: new Tools([]), head: new VolatileHead() })
+  machine.start(undefined, [{ kind: "text", text: "go" }])
+  const run = await machine.run(4)
+  assert.equal(run.halted, true)
+  const closure = new Graph(memory).closure([run.head]).entries.filter((entry): entry is Block => entry instanceof Block)
+  const receipt = closure.find((block) => block.body.kind === "result" && block.content.some((part) => part.kind === "text" && part.text.includes("is not a store argument")))
+  assert.ok(receipt !== undefined)
+  const note = receipt.content.find((part) => part.kind === "text")
+  assert.equal(note?.kind === "text" ? note.text : "", '["path" is not a store argument and was not taken — store writes one block by text, json, tree, sequence or blocks; a workspace file stands by write_file {path, from: this address}]\n')
+  const stood = receipt.content.find((part) => part.kind === "block")
+  const block = stood?.kind === "block" ? memory.get(stood.block) : undefined
+  assert.deepEqual(block?.content, [{ kind: "text", text: "the report" }])
 })
 
 test("THE STORE RECEIPT STATES WHAT STOOD: an echo of visible words names their address, and a draft that already stands appends nothing", { timeout: 2_000 }, async () => {

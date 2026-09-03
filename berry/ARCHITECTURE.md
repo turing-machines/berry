@@ -551,10 +551,28 @@ receipt again instead of forking a twin — a receipt is the launch, and a
 live model relaunched over its own standing receipts. A call's `steps`
 declares the child's own cycle wall, never above the caller's remaining
 budget; the child's window states `cycles k of N` beside its registers, and
-at N-1 says that the next output is the last and returns as the frame's head
-(THE LAST CYCLE: four children once spent their last cycle on one more
-search bundle and returned a watchdog with no deliverable; the watchdog
-return now carries the child's last words)
+at N-1 says that the next output is the last a tool answers. THE RETURN
+CYCLE: when the wall stands, its word — the watchdog fact — is appended to
+the frame's line and one tool-less cycle runs from it; a call-free output
+there is the frame's return, its words the deliverable, and an output that
+calls anyway is refused slot by slot (`no tool answers this output: the wall
+stood and these words return as the frame's head`) and the wall stands again
+as the terminal — the market's forced final answer (smolagents'
+provide_final_answer after max_steps, OpenHands' summarizing turn). A
+tool-less Nth cycle once refused nine children's calls on the last cycle,
+one of them the report written into a `store`; the watchdog return carries
+the child's last model words, read past the refused slots. THE FRAME LEDGER:
+the children a frame called stand in its window by the record — `frames N
+called · returned (heads) · exhausted (heads) · in flight (frames)` — and,
+with children in flight, the wait: `each return lands on this line as a
+result and wakes this frame; a call-free output waits for it` (a parent once
+polled its own receipts for forty cycles, reading each `{"ok":true}` as a
+return); the call receipt says the same at the fork (`frame F called — in
+flight until its return lands …`). THE FRAME IS A FUTURE: `load` of a frame
+entry reads the frame's value — in flight, the receipt states the flight
+and the wait and carries no block to chase; returned, the returned head
+reads as any value does, paged too — so a
+parent never keeps that ledger in its own words
 (THE LIVE LINE stands there too: the sessions the record says are alive, by
 name and command, derived by the one predicate power-on revival reads —
 `sessionLedger` — so the invisible state is stated where the registers are),
@@ -702,7 +720,11 @@ definitions are immutable Processor data in `processor/compile.ts`.
   separate `path` vector and a lineage stretch `to` stood unused in
   seventy-four tapes. A selection object and a JSON string encoding such an
   object are not alternate forms of `from`: they fail under the same
-  published schema and operand laws after its one normalization pass.
+  published schema and operand laws after its one normalization pass. THE
+  TRANSPARENT SHELL pages too: a paged load of a receipt carrying exactly
+  one value pages that value, as a point read denotes it (a child once
+  loaded twelve fetch receipts, read twelve one-line notations, and then
+  loaded the pages).
   `offset` is the pointwise map that reads one bounded text slice
   from the selected Block. A positive `limit` may reduce, but never enlarge,
   that slice below the standing machine bound. `offset` is a 1-based line and
@@ -727,7 +749,12 @@ definitions are immutable Processor data in `processor/compile.ts`.
   nothing and says so, and words that already stand in a visible block name
   that block, because the standing address is the operand the copy was made
   for (six teachings once repeated "never store a note before saying it"); a
-  refusal would cage, the receipt teaches
+  refusal would cage, the receipt teaches. THE FOREIGN KEY IS NOT THE
+  REFUSAL: a store spelled with a key it does not take (`path`) stands by
+  the words it does, and the receipt names the key and the road it meant —
+  `write_file {path, from: this address}` — nothing masked (a child once
+  wrote its report as `store {path, text}` on its second-to-last cycle,
+  lost that cycle to the refusal, and the wall took the retry)
 - THE DECORATED LABEL: a visible label under the local mark or a leading
   `./` names what the bare label names — `#research.md` is `research.md`
   once bound, and `#shared-terminal` in a tool argument is a reference to
@@ -751,7 +778,25 @@ definitions are immutable Processor data in `processor/compile.ts`.
   reading the folded prefix
 - `call` forks a closed child continuation; `base` defaults to `head`, the
   closed window — the market's one call shape, `{prompt}` — and a caller
-  that wants its window seen spells `"base"`
+  that wants its window seen spells `"base"`. THE LOADER IS A ROUTINE: the
+  processor runs a text at an address and knows no file format — an entry
+  name in the compiler would be ELF in silicon. It knows three format-free
+  laws: `call.system` takes a path under a visible binding,
+  `workflow/SKILL.md`, recorded behind the root's canonical address (an
+  addressing mode); THE FRAME'S TYPED PARENTS ARE ITS CAPABILITIES — every
+  Tree the call named, the root of the system's path or an argument's
+  address, stands bound in the child's window by its labels beside the
+  seed's routines and nothing of the caller, a named label shadowing the
+  seed's (lexical scope); and a Tree named as the system is refused with
+  its labels, the entry being the teaching's to name. The format lives in
+  the seed: `skill.md` says a skill is a Tree rooted at `SKILL.md` — the LLM
+  era's one format for a callable unit of guidance, frontmatter `name` and
+  `description` as its signature, sections and scripts beside it — run by
+  its entry, `call { "system": "<skill>/SKILL.md" }`; sections call one
+  another by label, a nested skill is a label that is itself a skill Tree,
+  and the seed is the first skill library. A text is loaded, a tree is
+  called by its entry: the loader routine decides the form, the way a
+  bootloader and a program share one format the processor never reads
 
 Memory has only the standing `Content = Part[]` spelling: Processor builds a
 draft's content from the flat arguments — the word part first, the edges
@@ -1055,7 +1100,11 @@ no process, stream, timeout, workspace, or result mechanism of its own. THE
 WALL IS DATA: a foreground wall that stood stops the process and the receipt
 carries `outcome: "timeout"` beside the status the stop produced, everything
 the process said, and `ms`; the projection's words teach the background
-gesture. The market's one shell tool per harness (Claude Code, Codex, Gemini,
+gesture. THE DOOR THAT DID NOT ANSWER IS DATA, the same law at `web_fetch`:
+a wall that stood is `outcome: "timeout"` with the url and `ms`, no door at
+all is `outcome: "unreachable"` with its cause — never a tool fault, which
+reads as the tool's own failure (a research child once read eleven such
+faults as its own broken fetch). The market's one shell tool per harness (Claude Code, Codex, Gemini,
 OpenHands) and its wall-returns-output convention are the prior this meets; a
 second bounded tool once split one line over two dialects. A
 spawn does not publish output until its acknowledgement is committed. The caller may instead

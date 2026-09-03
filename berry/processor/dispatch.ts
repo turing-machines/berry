@@ -47,7 +47,9 @@ export class Dispatcher {
 
   settleRecordedOutput(registers: Registers): DispatchResult | undefined {
     const block = this.#semantics.block(registers.head)
-    if (block.body.kind !== "output" || this.#semantics.halted(registers)) return undefined
+    // only a completed output holds slots to settle: the wall's word inside
+    // a frame is a wake for the return cycle, never a standing request
+    if (block.body.kind !== "output" || block.body.status !== "completed" || this.#semantics.halted(registers)) return undefined
     // Register derivation has already authenticated the processor-minted frame
     // entry. Dispatcher consumes that one state fact instead of reconstructing
     // frame identity from the entry's scalar call syntax.

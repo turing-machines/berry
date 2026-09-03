@@ -83,12 +83,12 @@ test("the workflow library is one nested namespace Tree with a minimal concrete 
   assert.ok(workflowBlock !== undefined)
   const library = Tree.from(workflowBlock)
   assert.deepEqual(library.entries.map((entry) => entry.label), [
+    "SKILL.md",
     "branch.md",
     "fanin.md",
     "fanout.md",
     "iteration.md",
     "pipeline.md",
-    "workflow.md",
   ])
 })
 

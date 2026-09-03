@@ -1,6 +1,6 @@
 import { Address } from "../memory/address.ts"
 import type { Block, Content } from "../memory/block.ts"
-import { blocksOf, callsOf } from "../memory/block.ts"
+import { blocksOf, callsOf, childHeadOf } from "../memory/block.ts"
 import type { Json } from "../memory/codec.ts"
 import { CanonicalCodec } from "../memory/codec.ts"
 import type { Graph } from "../memory/graph.ts"
@@ -10,7 +10,8 @@ import { Quote } from "../memory/quote.ts"
 import { Tree } from "../memory/tree.ts"
 import { ProcessorFault } from "./fault.ts"
 import type { Arguments, Instruction, Spelling } from "./instruction.ts"
-import { blockAt } from "./record.ts"
+import { frameCallOf, frameOf } from "./fork.ts"
+import { blockAt, lineageAt, transportedValue } from "./record.ts"
 import { Resolver } from "./resolver.ts"
 
 /** LOAD: the one reading instruction. `from` names ONE visible value — a
@@ -67,7 +68,10 @@ const readPlan = (memory: Memory, graph: Graph, args: Arguments, addresses: Reso
     throw new ProcessorFault("address_not_found", error instanceof Error ? error.message : "address is not visible", { cause: error })
   }
   const point = located.path.length === 0 ? located.address : treeSelection(memory, located.address, located.path, from)
-  const source = bounds.offset === undefined ? point : pageSource(memory, graph, point)
+  // THE TRANSPARENT SHELL pages too: a receipt carrying exactly one value
+  // pages that value, as a point read denotes it (a child once loaded twelve
+  // fetch receipts, read twelve one-line notations, then loaded the pages)
+  const source = bounds.offset === undefined ? point : pageSource(memory, graph, transportedValue(memory, point))
   return { root: located.address, point, source, ...bounds }
 }
 
@@ -207,6 +211,36 @@ const recordedFrom = (memory: Memory, graph: Graph, from: string, isPaged: boole
   return from
 }
 
+/** THE FRAME IS A FUTURE: a frame entry's value is its return — the head
+ * the return carried, read as any value is; in flight there is nothing to
+ * read yet, and the receipt says how the value arrives (a parent once
+ * loaded six in-flight entries, read six `{"ok":true}`, took its own
+ * receipts for the returned heads and polled them for forty cycles). The
+ * return is looked for on the loading line — the one place it lands. */
+const frameFuture = (memory: Memory, graph: Graph, output: Block, point: Address): Readonly<{ head?: Address }> | undefined => {
+  const entry = memory.get(point)
+  if (entry === undefined || frameCallOf(memory, graph, entry) === undefined) return undefined
+  for (const block of lineageAt(memory, graph, output.address).blocks) {
+    const head = childHeadOf(block.body)
+    if (head !== undefined && frameOf(memory, graph, head)?.equals(point) === true) return { head }
+  }
+  return {}
+}
+
+const readFuture = (memory: Memory, graph: Graph, plan: ReadPlan, future: Readonly<{ head?: Address }>, addresses: Resolver, page: number): Content => {
+  const frame = addresses.addressOf(plan.point)
+  if (future.head === undefined) {
+    return [
+      { kind: "json", value: { ok: true, frame, state: "in flight" } },
+      { kind: "text", text: `frame ${frame} is in flight: its value is its return, which lands on this line as \`frame ${frame} returned head …\` and wakes this frame — nothing to read yet; a call-free output waits for it` },
+    ]
+  }
+  const source = plan.offset === undefined ? future.head : pageSource(memory, graph, transportedValue(memory, future.head))
+  const [status, ...rest] = read(memory, { ...plan, point: future.head, source }, page)
+  const stated = status?.kind === "json" && CanonicalCodec.isRecord(status.value) ? status.value : { ok: true }
+  return [{ kind: "json", value: { ...stated, frame, returned: addresses.addressOf(future.head) } }, ...rest]
+}
+
 export const loadInstruction = (memory: Memory, graph: Graph): Instruction => ({
   validate: (args, addresses) => {
     readPlan(memory, graph, args, addresses)
@@ -230,5 +264,9 @@ export const loadInstruction = (memory: Memory, graph: Graph): Instruction => ({
       return addresses.references(args["from"] === undefined ? [] : [args["from"]])
     }
   },
-  execute: (args, addresses, _output, page) => read(memory, readPlan(memory, graph, args, addresses), page),
+  execute: (args, addresses, output, page) => {
+    const plan = readPlan(memory, graph, args, addresses)
+    const future = frameFuture(memory, graph, output, plan.point)
+    return future === undefined ? read(memory, plan, page) : readFuture(memory, graph, plan, future, addresses, page)
+  },
 })

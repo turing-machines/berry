@@ -798,6 +798,29 @@ test("WebFetch returns semantic text, stores binary, and never admits an HTTP fa
   assert.deepEqual(fault, [{ kind: "json", value: { ok: true, status: 403, url: "https://example.test/fault", mediaType: "text/html", size: 36 } }])
 })
 
+test("THE DOOR THAT DID NOT ANSWER IS DATA: web_fetch reports a timeout and an unreachable host as outcomes, never as tool faults", async () => {
+  const memory = volatileMemory()
+  const never = ((_url: URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted due to timeout", "TimeoutError")), { once: true })
+  })) as unknown as typeof fetch
+  const slow = new WebFetch({ memory, fetch: never, timeoutMs: 20 })
+  const timedOut = await slow.invoke({ url: "https://example.test/slow" })
+  assert.equal(timedOut.length, 1)
+  const wall = timedOut[0]?.kind === "json" && CanonicalCodec.isRecord(timedOut[0].value) ? timedOut[0].value : {}
+  assert.equal(wall["ok"], true)
+  assert.equal(wall["outcome"], "timeout")
+  assert.equal(wall["url"], "https://example.test/slow")
+  assert.equal(typeof wall["ms"], "number")
+  assert.equal("cause" in wall, false)
+  const refused = (() => Promise.reject(new TypeError("fetch failed", { cause: Object.assign(new Error("getaddrinfo ENOTFOUND example.invalid"), { code: "ENOTFOUND" }) }))) as unknown as typeof fetch
+  const dead = new WebFetch({ memory, fetch: refused })
+  const unreachable = await dead.invoke({ url: "https://example.invalid/" })
+  const door = unreachable[0]?.kind === "json" && CanonicalCodec.isRecord(unreachable[0].value) ? unreachable[0].value : {}
+  assert.equal(door["ok"], true)
+  assert.equal(door["outcome"], "unreachable")
+  assert.equal(door["cause"], "ENOTFOUND: getaddrinfo ENOTFOUND example.invalid")
+})
+
 test("structured remote refusals expose one bounded adapter-approved diagnostic and never raw fault markup", async () => {
   const refused = new WebSearch("secret", (async () => new Response(JSON.stringify({ message: "Not enough credits", statusCode: 400 }), {
     status: 400,

@@ -13,8 +13,9 @@ tool calls. After the repair bundle, synthesize with named gaps; never announce
 The visible history is the phase counter: SEARCH, FETCH, READ (the payload
 slices you need), optional REPAIR, and the ANSWER — and a caller selects
 this routine with `steps: 6`, so the window's `cycles k of 6` is that
-counter; the window says which cycle is the last, and that output is the
-report. Once a phase's call Block stands, it is consumed and cannot be
+counter; the window says which cycle is the last a tool answers, and when
+the wall stands its word asks for the report: the call-free output after
+it is the report and returns to the caller — a call there is refused. Once a phase's call Block stands, it is consumed and cannot be
 repeated. Loading a payload slice or replacing blocked evidence belongs to
 READ and REPAIR; neither opens another acquisition phase.
 

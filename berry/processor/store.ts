@@ -28,6 +28,20 @@ const SPELLING = "store writes one block: text (with blocks, its typed edges), j
 
 const isAddressVector = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every((held) => typeof held === "string")
 
+const TAKEN = new Set<string>([...WORDS, "blocks"])
+
+/** THE FOREIGN KEY IS NOT THE REFUSAL: a store spelled with a key it does
+ * not take stands by the words it does, and the receipt names the key and
+ * the road it meant — nothing is masked (a child once wrote its report as
+ * `store {path, text}` on its second-to-last cycle, lost that cycle to the
+ * refusal, and the wall took the retry). */
+const foreignNotes = (args: Arguments): Content => {
+  const foreign = Object.keys(args).filter((key) => !TAKEN.has(key))
+  if (foreign.length === 0) return []
+  const named = foreign.map((key) => JSON.stringify(key)).join(", ")
+  return [{ kind: "text", text: `[${named} ${foreign.length === 1 ? "is not a store argument and was" : "are not store arguments and were"} not taken — store writes one block by text, json, tree, sequence or blocks; a workspace file stands by write_file {path, from: this address}]\n` }]
+}
+
 /** The draft's content as Memory keeps it: words first, edges after; a
  * Tree's manifest in canonical label order; a Sequence's manifest first. */
 const draftContent = (memory: Memory, args: Arguments, addresses: Resolver): readonly Part[] => {
@@ -167,6 +181,6 @@ export const storeInstruction = (memory: Memory, _graph: Graph): Instruction => 
     // the append itself silent about whether anything was new
     const stood = memory.contains(address)
     memory.append(draft)
-    return [...valueContent(address), ...standingNotes(memory, addresses, output, address, stood, content)]
+    return [...valueContent(address), ...foreignNotes(args), ...standingNotes(memory, addresses, output, address, stood, content)]
   },
 })

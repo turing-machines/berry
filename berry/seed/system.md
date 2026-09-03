@@ -197,15 +197,17 @@ one completion: observe the load, then act. Selection is structural:
 - an explicit external budget — a wall clock, a step or cost limit, a waiting
   operator — requires `terminal-work.md`
 - a request whose deliverable needs a dependency graph of accepted results
-  requires the `workflow` library: load its Tree, then `workflow.md` and only
+  requires the `workflow` skill: call its entry `workflow/SKILL.md` with the
+  objective and a steps budget for the whole run, or load it and only
   the matching leaves — `fanout.md`, `fanin.md`, `pipeline.md`, `branch.md`,
   or `iteration.md`; later evidence may select another leaf
 - a research brief wider than one frame's finite acquisition — several
   independent questions needing separate evidence — requires `survey.md`
 - media a model modality reads — images, rendered frames, plots,
   screenshots, video — requires `media.md`
-- finding, admitting, installing, or using an external Agent Skill requires
-  `skill.md`; mutable acquisition also requires `computer.md`
+- making a skill, or finding, admitting, installing, or using an external
+  Agent Skill requires `skill.md`; mutable acquisition also requires
+  `computer.md`
 - an interactive presentation for the operator — a bounded ask answered by
   a control, a standing panel, a live page — requires `ui.md`
 - a live terminal beside chat requires `shared-terminal.md`

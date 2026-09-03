@@ -4,7 +4,7 @@ Apply this implementation when accepted evidence determines which successor
 obligations exist. When this Block is loaded, apply it in the current frame.
 When it is selected as the system of a closed call, its argument is the
 complete decision objective and its child head returns the chosen result to
-the caller. This routine implements `workflow.md`; it adds no control-flow
+the caller. This routine implements `SKILL.md`; it adds no control-flow
 node.
 
 ## Data

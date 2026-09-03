@@ -22,7 +22,7 @@ import { Accounting, totalSpent, type Resources, type Spent, type Wall } from ".
 import type { Instruction, Spelling } from "./instruction.ts"
 import { relocateOperand } from "./instruction.ts"
 import { loadInstruction } from "./load.ts"
-import { assertVisible, blockAt, lineageAt, operandOf, transportedValue } from "./record.ts"
+import { assertVisible, blockAt, lineageAt, operandOf, transportedValue, systemOperand } from "./record.ts"
 import { deriveRegisters, halted, priorRegisters } from "./registers.ts"
 import { storeInstruction } from "./store.ts"
 
@@ -62,10 +62,10 @@ export type StepObserver = (spent: number, budget: number, halted: boolean) => v
 /** CALL's facets: the closed call is the loop's — it forks and returns by
  * the calling convention below — so its instruction facets only read its
  * two operands, and it never executes inline. */
-const callInstruction: Instruction = {
+const callInstruction = (memory: Memory): Instruction => ({
   validate: (args, addresses) => {
     assertVisible(addresses, args)
-    operandOf(addresses, args["system"])
+    systemOperand(memory, addresses, args["system"])
     // base defaults to head — the closed window is the market's one call
     // shape ({prompt}); a caller that wants its window seen spells "base"
     if (args["base"] !== undefined && args["base"] !== "head" && args["base"] !== "base") operandOf(addresses, args["base"])
@@ -74,16 +74,34 @@ const callInstruction: Instruction = {
   },
   relocate: (args, spelling) => {
     const relocated: Record<string, Json> = { ...args }
-    relocateOperand(relocated, "system", spelling)
+    // a path keeps its labels behind the root's canonical address
+    const system = relocated["system"]
+    if (typeof system === "string" && spelling.resolve(system) === undefined) {
+      for (let cut = system.lastIndexOf("/"); cut > 0; cut = system.lastIndexOf("/", cut - 1)) {
+        const root = spelling.resolve(system.slice(0, cut))
+        if (root === undefined) continue
+        relocated["system"] = `${spelling.addressOf(root)}${system.slice(cut)}`
+        break
+      }
+    } else relocateOperand(relocated, "system", spelling)
     if (relocated["base"] === undefined) relocated["base"] = "head"
     else if (relocated["base"] !== "head" && relocated["base"] !== "base") relocateOperand(relocated, "base", spelling)
     return relocated
   },
-  references: (args, addresses) => addresses.references(args),
+  references: (args, addresses) => {
+    const named = addresses.references(args)
+    if (!CanonicalCodec.isRecord(args)) return named
+    try {
+      const { root, system } = systemOperand(memory, addresses, args["system"])
+      return Address.unique([...named, root, system])
+    } catch {
+      return named
+    }
+  },
   execute: () => {
     throw new ProcessorFault("unknown_tool", "tool call has no instruction semantics")
   },
-}
+})
 
 /** The finite deterministic executor of one or more head-named computation
  * spaces through one Model port. */
@@ -115,7 +133,7 @@ export class Processor {
     this.#instructions = {
       load: loadInstruction(this.#memory, this.#graph),
       store: storeInstruction(this.#memory, this.#graph),
-      call: callInstruction,
+      call: callInstruction(this.#memory),
     }
     this.#accounting = new Accounting(options.memory, this.#graph, (tool) => this.#builtin(tool))
     this.#dispatcher = new Dispatcher({
@@ -588,7 +606,13 @@ export class Processor {
     for (const [at, call] of calls.entries()) {
       try {
         const definition = definitions.get(call.tool)
-        if (definition === undefined) throw new ProcessorFault("unknown_tool", `tool ${call.tool} is not in the instruction set`)
+        if (definition === undefined) {
+          // THE RETURN CYCLE refuses by name: with no tool table the wall
+          // stood, and the fault says what reaches the caller instead
+          throw new ProcessorFault("unknown_tool", context.tools.length === 0
+            ? `no tool answers this output: the wall stood and these words return as the frame's head — the call to ${call.tool} is refused, the words stand`
+            : `tool ${call.tool} is not in the instruction set`)
+        }
         this.#validateCall(call, addresses, definition)
       } catch (error) {
         faults.set(at, error instanceof ProcessorFault ? error : new ProcessorFault("parse_failure", error instanceof Error ? error.message : "instruction failed", { cause: error }))

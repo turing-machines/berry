@@ -5,7 +5,7 @@ last accepted candidate. When this Block is loaded, apply it in the current
 frame. When it is selected as the system of a closed call, its argument states
 the complete recurrence, acceptance predicate, and bound; its child head
 returns the accepted candidate or the terminal diagnostic to the caller. This
-routine implements `workflow.md`; it adds no loop instruction or mutable
+routine implements `SKILL.md`; it adds no loop instruction or mutable
 counter.
 
 ## Data

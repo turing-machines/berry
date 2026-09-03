@@ -4,7 +4,7 @@ Apply this implementation when an obligation's complete input depends on an
 earlier accepted result. When this Block is loaded, apply it in the current
 frame. When it is selected as the system of a closed call, its argument is the
 complete pipeline objective and its child head returns the last sufficient
-value to the caller. This routine implements `workflow.md`; it adds no program
+value to the caller. This routine implements `SKILL.md`; it adds no program
 counter.
 
 ## Data

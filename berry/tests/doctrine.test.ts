@@ -300,7 +300,7 @@ test("diagnostics are one observational path across interrupt boundaries", () =>
 })
 
 test("teachings never offer an address-shaped placeholder as an operand", () => {
-  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md", "seed/ui.md", "seed/shared-terminal.md", "seed/shared-browser.md", "seed/skill.md", "seed/workflow/workflow.md", "seed/workflow/fanout.md", "seed/workflow/fanin.md", "seed/workflow/pipeline.md", "seed/workflow/branch.md", "seed/workflow/iteration.md", "seed/survey.md"].map(read).join("\n")
+  const teachings = ["seed/system.md", "seed/compact.md", "seed/research.md", "seed/computer.md", "seed/mcp-stdio.md", "seed/terminal-work.md", "seed/ui.md", "seed/shared-terminal.md", "seed/shared-browser.md", "seed/skill.md", "seed/workflow/SKILL.md", "seed/workflow/fanout.md", "seed/workflow/fanin.md", "seed/workflow/pipeline.md", "seed/workflow/branch.md", "seed/workflow/iteration.md", "seed/survey.md"].map(read).join("\n")
   assert.doesNotMatch(teachings, /#(?:…|<|[0-9a-f]{0,11}…)/)
   assert.doesNotMatch(teachings, /#[0-9a-f]{12}/)
 })
@@ -392,7 +392,7 @@ test("tool bundles express concurrency while process identity expresses lifecycl
 
 test("named routines have explicit open and closed composition forms", () => {
   const system = read("seed/system.md")
-  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md"), read("seed/skill.md"), read("seed/terminal-work.md"), read("seed/workflow/workflow.md"), read("seed/workflow/fanout.md"), read("seed/workflow/fanin.md"), read("seed/workflow/pipeline.md"), read("seed/workflow/branch.md"), read("seed/workflow/iteration.md"), read("seed/survey.md")]
+  const routines = [read("seed/computer.md"), read("seed/mcp-stdio.md"), read("seed/research.md"), read("seed/skill.md"), read("seed/terminal-work.md"), read("seed/workflow/SKILL.md"), read("seed/workflow/fanout.md"), read("seed/workflow/fanin.md"), read("seed/workflow/pipeline.md"), read("seed/workflow/branch.md"), read("seed/workflow/iteration.md"), read("seed/survey.md")]
 
   assert.match(system, /open composition uses `load`/)
   assert.match(system, /closed composition uses `call`/)
@@ -418,7 +418,7 @@ test("external Agent Skills are admitted as portable Trees without ambient host 
   const system = read("seed/system.md")
   const skill = read("seed/skill.md")
 
-  assert.match(system, /external Agent Skill requires\s+`skill\.md`/)
+  assert.match(system, /making a skill, or finding, admitting, installing, or using an external\s+Agent Skill requires\s+`skill\.md`/)
   assert.match(skill, /portable value is one directory Tree rooted at `SKILL\.md`/)
   assert.match(skill, /`load \{"from":"<returned Tree>\/SKILL\.md"\}`/)
   assert.match(skill, /the returned\s+binding followed by slash-separated labels selects that\s+descendant/)
@@ -715,14 +715,18 @@ test("the root system derives semantic progress and forks measurable candidates"
 test("adaptive workflows are evidence-derived graphs, not scheduler state", () => {
   const architecture = read("ARCHITECTURE.md")
   const system = read("seed/system.md")
-  const workflow = read("seed/workflow/workflow.md")
+  const workflow = read("seed/workflow/SKILL.md")
   const fanout = read("seed/workflow/fanout.md")
   const fanin = read("seed/workflow/fanin.md")
   const pipeline = read("seed/workflow/pipeline.md")
   const branch = read("seed/workflow/branch.md")
   const iteration = read("seed/workflow/iteration.md")
 
-  assert.match(system, /requires the `workflow` library: load its Tree/)
+  assert.match(system, /requires the `workflow` skill: call its entry `workflow\/SKILL\.md` with the\s+objective and a steps budget for the whole run/)
+  assert.match(read("seed/skill.md"), /this paragraph is its loader/)
+  assert.doesNotMatch(read("processor/compile.ts") + read("processor/record.ts") + read("processor/processor.ts"), /SKILL/)
+  assert.match(workflow, /^---\nname: workflow\ndescription: /)
+  assert.match(workflow, /this Tree\s+is a skill/)
   assert.match(system, /`fanout\.md`, `fanin\.md`, `pipeline\.md`, `branch\.md`,\s+or `iteration\.md`/)
   assert.doesNotMatch(system, /`plan\.md`/)
   assert.match(workflow, /shared contract for the workflow routine library/)
@@ -771,7 +775,7 @@ test("research acquisition has a terminal instead of an unquenchable one-more lo
   assert.match(research, /one search bundle, one fetch\s+bundle, and at most one repair bundle/)
   assert.match(research, /SEARCH, FETCH, READ \(the payload\s+slices you need\), optional REPAIR, and the ANSWER/)
   assert.match(research, /this routine with `steps: 6`/)
-  assert.match(research, /the window says which cycle is the last, and that output is the\s+report/)
+  assert.match(research, /the window says which cycle is the last a tool answers, and when\s+the wall stands its word asks for the report: the call-free output after\s+it is the report and returns to the caller/)
   assert.match(research, /never announce\s+"one more search" and reopen acquisition/)
   assert.match(research, /A call-free turn ends the\s+current work immediately and\s+irreversibly/)
   assert.match(research, /never end with a\s+transition/)

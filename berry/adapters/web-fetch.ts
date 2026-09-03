@@ -28,10 +28,22 @@ const BROWSER_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   "accept-language": "en-US,en;q=0.9",
 })
 
+/** The nearest named cause of a failed fetch: the runtime wraps ENOTFOUND
+ * or ECONNREFUSED under a bare "fetch failed". */
+const causeOf = (error: unknown): string => {
+  if (!(error instanceof Error)) return String(error)
+  const cause = error.cause
+  if (cause instanceof Error) {
+    const code = (cause as { code?: unknown }).code
+    return typeof code === "string" ? `${code}: ${cause.message}` : cause.message
+  }
+  return error.message
+}
+
 export class WebFetch implements Tool {
   readonly definition: ToolDefinition = {
     name: "web_fetch",
-    description: "Fetch an HTTP resource. With to, the fetched bytes are written verbatim to that workspace file instead of entering memory — the download gesture for a checkpoint, dataset or archive; without to, an HTML page folds to text and the representation returns inline or as one typed payload.",
+    description: "Fetch an HTTP resource. With to, the fetched bytes are written verbatim to that workspace file instead of entering memory — the download gesture for a checkpoint, dataset or archive; without to, an HTML page folds to text and the representation returns inline or as one typed payload. The receipt is the door's word as data whatever it was: the status, or outcome timeout when the door did not answer within the wall, or outcome unreachable with its cause when no door answered at all.",
     parameters: {
       type: "object",
       properties: {
@@ -77,10 +89,32 @@ export class WebFetch implements Tool {
     if (to !== undefined && method === "HEAD") throw new Error("web_fetch.to needs a GET body")
     const timeout = AbortSignal.timeout(this.#timeout)
     const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
+    const started = performance.now()
+    // THE DOOR THAT DID NOT ANSWER IS DATA: a timeout or an unreachable host
+    // is the world's word about the door — the outcome beside the url and
+    // the wait — never a tool fault, which reads as the tool's own failure
+    // (THE OK BIT; a research child once read eleven such faults as its
+    // own broken fetch)
+    const unanswered = (error: unknown): Content => [{
+      kind: "json",
+      value: {
+        ok: true,
+        url: url.href,
+        outcome: timeout.aborted ? "timeout" : "unreachable",
+        ms: Math.round(performance.now() - started),
+        ...(timeout.aborted ? {} : { cause: causeOf(error) }),
+      },
+    }]
     // THE DOOR'S OWN NAME: the request wears a browser's headers — the bare
     // runtime agent string was refused 403 by half the primary sources in
     // one research task (openai.com, gartner.com, mckinsey.com)
-    const response = await this.#fetch(url, { method, signal: combined, redirect: "follow", headers: BROWSER_HEADERS })
+    let response: Response
+    try {
+      response = await this.#fetch(url, { method, signal: combined, redirect: "follow", headers: BROWSER_HEADERS })
+    } catch (error) {
+      if (signal?.aborted === true) throw error
+      return unanswered(error)
+    }
     const mediaType = response.headers.get("content-type")?.split(";", 1)[0] ?? "application/octet-stream"
     const responseUrl = response.url === "" ? url.href : response.url
     const declared = Number(response.headers.get("content-length"))
@@ -103,7 +137,13 @@ export class WebFetch implements Tool {
     if (response.body !== null) {
       const reader = response.body.getReader()
       for (;;) {
-        const result = await reader.read()
+        let result: Awaited<ReturnType<typeof reader.read>>
+        try {
+          result = await reader.read()
+        } catch (error) {
+          if (signal?.aborted === true) throw error
+          return unanswered(error)
+        }
         if (result.done) break
         size += result.value.length
         if (size > this.#maximum) {

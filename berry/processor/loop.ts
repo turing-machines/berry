@@ -559,13 +559,11 @@ export class Loop {
           this.#finish(observation, standing, run)
           return
         }
-        // the contract's wall closes a child the same way: its terminal is
-        // the watchdog fact, returned to the caller as any terminal child is
+        // the contract's wall closes a child the same way: its word stands,
+        // the return cycle runs, and the terminal returns to the caller
         const wall = this.#transition.wallAt()
         if (wall !== undefined) {
-          const terminal = this.#transition.exhaustAt(observation.head, wall)
-          this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, exhausted: wall.exhausted, ...(run === undefined ? {} : { run }) })
-          this.#finish(observation, terminal, run)
+          await this.#exhaust(observation, wall, run)
           return
         }
         const before = observation.head
@@ -606,9 +604,7 @@ export class Loop {
         // signal. Park once; the child's return wakes this exact frame.
         if (result.head.equals(before)) return
       }
-      const terminal = this.#transition.exhaustAt(observation.head, { exhausted: "steps", spent: observation.limit - observation.remaining, budget: observation.limit })
-      this.#log?.warn("frame_exhausted", { frame: frame.value, value: terminal.value, exhausted: "steps", ...(run === undefined ? {} : { run }) })
-      this.#finish(observation, terminal, run)
+      await this.#exhaust(observation, { exhausted: "steps", spent: observation.limit - observation.remaining, budget: observation.limit }, run)
     } catch (error) {
       // a closed lease is its caller's terminal, already stated; a torn
       // lifetime leaves the durable frame entry open for the next power-on
@@ -622,6 +618,42 @@ export class Loop {
     } finally {
       observation.driving = false
     }
+  }
+
+  /** THE RETURN CYCLE: the wall's word — the watchdog fact — stands on the
+   * frame's line, and one tool-less cycle runs from it: a call-free output
+   * there is the frame's return, its words the deliverable; an output that
+   * calls anyway is refused slot by slot and the wall stands again as the
+   * terminal. The market's forced final answer (smolagents'
+   * provide_final_answer after max_steps, OpenHands' summarizing turn):
+   * nine children once called tools on a tool-less last cycle and returned
+   * nothing, one of them refusing the report it had written into a store.
+   * A frame already terminal when the wall came returns as it stood. */
+  async #exhaust(observation: FrameObservation, wall: Wall, run?: number): Promise<void> {
+    const { frame, signal } = observation
+    const word = this.#transition.exhaustAt(observation.head, wall)
+    this.#log?.warn("frame_exhausted", { frame: frame.value, value: word.value, exhausted: wall.exhausted, ...(run === undefined ? {} : { run }) })
+    if (word.equals(observation.head)) {
+      this.#finish(observation, word, run)
+      return
+    }
+    observation.head = word
+    this.#publish()
+    let result: StepResult
+    try {
+      result = await this.#transition.stepAt(word, { signal, observe: false })
+      signal.throwIfAborted()
+    } catch (error) {
+      if (signal.aborted) throw error
+      const terminal = this.#transition.trapAt(word, error instanceof ProcessorFault ? error : new ProcessorFault("processor_failed", "the forked processor cycle failed", { cause: error }))
+      this.#log?.fault("frame_trapped", { frame: frame.value, value: terminal.value, ...(run === undefined ? {} : { run }) })
+      this.#finish(observation, terminal, run)
+      return
+    }
+    observation.head = result.head
+    this.#publish()
+    const returned = this.#transition.returnedAt(result.head, frame)
+    this.#finish(observation, returned ?? this.#transition.exhaustAt(result.head, wall), run)
   }
 
   #finish(observation: FrameObservation, childHead: Address, run?: number): void {

@@ -1,7 +1,8 @@
 import { ProcessorFault } from "./fault.ts"
 import { ADDRESS_TOKEN, eachString, Resolver } from "./resolver.ts"
 import { Lineage } from "./lineage.ts"
-import { frameCallOf, frameOf } from "./fork.ts"
+import { forkOf, frameCallOf, frameOf } from "./fork.ts"
+import { recordedSystem } from "./record.ts"
 import { Address } from "../memory/address.ts"
 import type { Block, Content, Part } from "../memory/block.ts"
 import { blocksOf, callsOf, childHeadOf, contentOf, liveSessions, sessionLedger } from "../memory/block.ts"
@@ -20,6 +21,9 @@ export type Registers = Readonly<{ head: Address; base: Address; tag: Address; f
 
 /** The live line names this many sessions in full; the rest are a count. */
 const LIVE_LINE_SESSIONS = 6
+
+/** THE FRAME LEDGER's facts: the children this frame called, by the record. */
+type FrameLedger = Readonly<{ called: number; done: readonly Address[]; exhausted: readonly Address[]; flight: readonly Address[] }>
 
 export type Context = ModelRequest & Readonly<{
   size: number
@@ -91,7 +95,8 @@ export const INSTRUCTIONS: readonly ToolDefinition[] = [
         sequence: { type: "array", items: { type: "string" }, description: "A Sequence: exact visible addresses in order; repeated values are allowed. Exclusive with text, json, tree and blocks." },
         blocks: { type: "array", items: { type: "string" }, description: "Exact visible addresses this block carries as typed edges — beside text or json, or alone." },
       },
-      additionalProperties: false,
+      // THE FOREIGN KEY IS NOT THE REFUSAL: a key store does not take is
+      // named in the receipt, and the block stands by its words
     },
   },
   {
@@ -165,9 +170,21 @@ export class ContextCompiler {
     }
 
     const argument = this.#argument(registers)
-    const tools = this.#tools(registers)
-    const gauge = this.#cycleGauge(registers, lineage)
+    const budget = this.#budget(registers, lineage)
+    // THE RETURN CYCLE: when the wall's word is the head, no tool answers
+    // and the next output returns as the frame's head; at N-1 the gauge says
+    // the next output is the last a tool answers (a tool-less Nth cycle
+    // once refused nine children's calls, one of them the report itself)
+    const returning = registers.frame !== undefined && this.#block(registers.head, "head").body.kind === "output" && (this.#block(registers.head, "head").body as { status?: string }).status === "watchdog"
+    const tools = returning ? [] : this.#tools(registers)
+    const last = budget !== undefined && budget.spent === budget.declared - 1
+    const gauge = budget === undefined
+      ? undefined
+      : returning
+        ? `cycles ${budget.spent} of ${budget.declared} — the wall stood: no tool answers, and this output returns as this frame's head`
+        : `cycles ${budget.spent} of ${budget.declared}${last ? " — the next output is the last a tool answers; the one after it returns as this frame's head" : ""}`
     const live = this.#liveLine(lineage)
+    const ledger = this.#frameLedger(registers, lineage)
     let visible = visibleAfterBase
     if (registers.frame !== undefined) visible = visible.filter((block) => !block.address.equals(registers.frame as Address))
     if (argument !== undefined) visible = visible.filter((block) => !block.address.equals(argument.owner))
@@ -179,7 +196,7 @@ export class ContextCompiler {
     // model's own act and needs no statement.
     let cut = 0
     while (true) {
-      const context = this.#render(registers, visible, argument, tools, cut, gauge, live)
+      const context = this.#render(registers, visible, argument, tools, cut, gauge, live, ledger)
       if (context.size <= this.#limits.contextWindow) return context
       if (visible.length === 0) throw new ProcessorFault("context_overflow", "the system, argument and instruction table exceed the model window")
       visible = visible.slice(1)
@@ -192,17 +209,55 @@ export class ContextCompiler {
    * — against the declared wall, stated where the registers are, so a
    * budget is never enforced without its gauge (a routine's "at most three
    * turns" once lived as a counter in prose). */
-  #cycleGauge(registers: Registers, lineage: Lineage): string | undefined {
+  #budget(registers: Registers, lineage: Lineage): Readonly<{ spent: number; declared: number }> | undefined {
     if (registers.frame === undefined) return undefined
     const call = frameCallOf(this.#memory, this.#graph, this.#block(registers.frame, "frame"))
     const declared = CanonicalCodec.isRecord(call?.args) ? call.args["steps"] : undefined
     if (!Number.isSafeInteger(declared) || (declared as number) < 1) return undefined
     const spent = (lineage.after(registers.frame) ?? []).filter((block) => block.body.kind === "output" && block.provenance === "model").length
-    // THE LAST CYCLE is stated: at N-1 the next output returns as the head
-    // (four children once spent their last cycle on one more search bundle
-    // and returned a watchdog with no deliverable)
-    const last = spent === (declared as number) - 1 ? " — the next output is the last: it returns as this frame's head" : ""
-    return `cycles ${spent} of ${declared as number}${last}`
+    return { spent, declared: declared as number }
+  }
+
+  /** THE FRAME LEDGER: the children this frame called, by the record —
+   * returned with a head, exhausted at their wall, or still in flight —
+   * stated where the registers are, so a parent never keeps that ledger in
+   * its own words (a parent once wrote "wait, the watchdog already returned
+   * #e78a…; the still-pending originals are…" and loaded three exhausted
+   * heads to learn what its window could have said). */
+  #frameLedger(registers: Registers, lineage: Lineage): FrameLedger | undefined {
+    const line = registers.frame === undefined ? lineage.blocks : (lineage.after(registers.frame) ?? [])
+    const called: Address[] = []
+    const returned = new Map<string, Address>()
+    for (const block of line) {
+      if (block.body.kind !== "result") continue
+      if (block.body.call === undefined) {
+        const head = childHeadOf(block.body)
+        const frame = head === undefined ? undefined : frameOf(this.#memory, this.#graph, head)
+        if (head !== undefined && frame !== undefined) returned.set(frame.value, head)
+        continue
+      }
+      const request = this.#memory.get(block.body.call)
+      if (request?.body.kind !== "output") continue
+      if (callsOf(request.body.items)[block.body.at ?? 0]?.tool !== "call") continue
+      const status = block.body.content.find((part) => part.kind === "json")
+      if (status?.kind !== "json" || !CanonicalCodec.isRecord(status.value) || status.value["ok"] !== true) continue
+      const frame = blocksOf(block.body.content)[0]
+      if (frame !== undefined) called.push(frame)
+    }
+    if (called.length === 0) return undefined
+    const done: Address[] = []
+    const exhausted: Address[] = []
+    const flight: Address[] = []
+    for (const frame of called) {
+      const head = returned.get(frame.value)
+      if (head === undefined) {
+        flight.push(frame)
+        continue
+      }
+      const block = this.#memory.get(head)
+      ;(block?.body.kind === "output" && block.body.status === "watchdog" ? exhausted : done).push(head)
+    }
+    return { called: called.length, done, exhausted, flight }
   }
 
   /** THE LIVE LINE: the sessions the record says are alive, stated where the
@@ -223,13 +278,18 @@ export class ContextCompiler {
     return `live sessions ${live.length}: ${spelled.join(" · ")}${more}`
   }
 
-  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number, gauge?: string, live?: string): Context {
+  #render(registers: Registers, visible: readonly Block[], argument: Readonly<{ owner: Address; kind: "content"; value: Content } | { owner: Address; kind: "json"; value: Json }> | undefined, tools: readonly ToolDefinition[], cut: number, gauge?: string, live?: string, ledger?: FrameLedger): Context {
     const systemSource = this.#system(registers)
     const toolTable = this.#role(registers.tag, "tools")
     const namespace = this.#namespace(registers.tag)
     const capabilities = this.#tagRole(registers.tag, "capabilities")
-    const bindings = [...namespace.entries, ...this.#treeBindings(visible), ...this.#resultBindings(visible)]
-    const hashes: Address[] = [registers.head, registers.base, registers.tag, systemSource.owner, toolTable, namespace.root, ...namespace.entries.map((entry) => entry.address)]
+    // the call's named Trees bind their labels; a named label shadows the
+    // seed's — lexical scope, the inner name wins
+    const named = systemSource.trees.map((tree) => ({ tree, entries: Tree.of(this.#memory.get(tree))?.entries ?? [] }))
+    const namedEntries = named.flatMap((held) => held.entries)
+    const shadowed = new Set(namedEntries.map((entry) => entry.label))
+    const bindings = [...namespace.entries.filter((entry) => !shadowed.has(entry.label)), ...namedEntries, ...this.#treeBindings(visible), ...this.#resultBindings(visible)]
+    const hashes: Address[] = [registers.head, registers.base, registers.tag, systemSource.owner, toolTable, namespace.root, ...namespace.entries.map((entry) => entry.address), ...systemSource.trees, ...namedEntries.map((entry) => entry.address)]
     if (registers.frame !== undefined) hashes.push(registers.frame)
     if (capabilities !== undefined) hashes.push(capabilities)
     for (const block of visible) {
@@ -254,6 +314,7 @@ export class ContextCompiler {
       ...(gauge === undefined ? [] : [gauge]),
     ].join(" · ")
     const namespaceTable = this.#namespaceText(namespace.entries, addresses)
+    const treeSections = named.map((held) => `\n\ntree ${addresses.addressOf(held.tree)}\n${this.#namespaceText(held.entries, addresses)}`).join("")
     let argumentSection = ""
     let argumentMessage: ModelRequest["system"] | undefined
     if (argument !== undefined && argumentBlock !== undefined) {
@@ -274,9 +335,22 @@ export class ContextCompiler {
     const capabilitySection = capabilities === undefined || capabilityBlock === undefined
       ? ""
       : `\n\ncapabilities ${addresses.addressOf(capabilities)}\n${this.#contentText(capabilityBlock.content, capabilityBlock, addresses)}`
-    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}${live === undefined ? "" : `\n${live}`}\n\nnamespace entries\n${namespaceTable}${capabilitySection}${argumentSection}` }
+    const spellFrame = (address: Address): string => {
+      try {
+        return addresses.addressOf(address)
+      } catch {
+        return `#${address.digest.slice(0, 12)}`
+      }
+    }
+    const group = (name: string, held: readonly Address[]): string => held.length === 0 ? "" : ` · ${held.length} ${name} (${held.slice(0, 6).map(spellFrame).join(" ")}${held.length > 6 ? " …" : ""})`
+    // the wait is stated with the flight: a return is a landing that wakes
+    // this frame, so a call-free output waits (a parent once polled its own
+    // receipts for forty cycles, reading each `{"ok":true}` as a return)
+    const waiting = ledger === undefined || ledger.flight.length === 0 ? "" : " — each return lands on this line as a result and wakes this frame; a call-free output waits for it"
+    const ledgerLine = ledger === undefined ? "" : `\nframes ${ledger.called} called${group("returned", ledger.done)}${group("exhausted", ledger.exhausted)}${group("in flight", ledger.flight)}${waiting}`
+    const system = { address: systemSource.owner, text: `${systemText}\n\n${registerLine}${live === undefined ? "" : `\n${live}`}${ledgerLine}\n\nnamespace entries\n${namespaceTable}${treeSections}${capabilitySection}${argumentSection}` }
     const messages: ModelMessage[] = []
-    for (const block of visible) messages.push(this.#message(block, addresses))
+    for (const block of visible) messages.push(this.#message(block, addresses, registers.frame !== undefined))
     // The cut statement rides the FIRST surviving message, not the system
     // region: the prefix before it already changed when the window slid,
     // so the statement costs no extra cache epoch. Labels of departed
@@ -393,17 +467,26 @@ export class ContextCompiler {
     return tools
   }
 
-  #system(registers: Registers): Readonly<{ owner: Address; content: Content }> {
+  /** The frame's system is the text its call named — by designation or by
+   * a path under one (`library/entry.md`); the processor knows no entry
+   * name, the seed's teaching does. THE FRAME'S TYPED PARENTS ARE ITS
+   * CAPABILITIES: every Tree the call named — the root of the system's path,
+   * an argument's address — stands bound in the child's window by its
+   * labels, beside the seed and nothing of the caller; a named label
+   * shadows the seed's (lexical scope). So a skill's sections are visible
+   * to its entry without the compiler knowing what a skill is. */
+  #system(registers: Registers): Readonly<{ owner: Address; content: Content; trees: readonly Address[] }> {
     if (registers.frame === undefined) {
       const address = this.#role(registers.tag, "system")
-      return { owner: address, content: this.#systemContent(address) }
+      return { owner: address, content: this.#systemContent(address), trees: [] }
     }
     const frame = this.#block(registers.frame, "frame")
     const call = frameCallOf(this.#memory, this.#graph, frame)
     if (call === undefined || !CanonicalCodec.isRecord(call.args)) throw new ProcessorFault("invalid_registers", "frame has no system call")
-    const system = Resolver.recorded(call.args["system"], frame.parents)
+    const system = recordedSystem(this.#memory, call.args["system"], frame.parents)
     if (system === undefined) throw new ProcessorFault("invalid_registers", "frame system is not a typed parent")
-    return { owner: system, content: this.#systemContent(system) }
+    const trees = frame.parents.filter((parent) => Tree.of(this.#memory.get(parent)) !== undefined)
+    return { owner: system, content: this.#systemContent(system), trees }
   }
 
   #systemContent(address: Address): Content {
@@ -456,7 +539,7 @@ export class ContextCompiler {
     return { owner: argument, kind: "content", value: this.#block(argument, "argument").content }
   }
 
-  #message(block: Block, addresses: Resolver): ModelMessage {
+  #message(block: Block, addresses: Resolver, framed = false): ModelMessage {
     switch (block.body.kind) {
       case "input": {
         const content = this.#contentBlocks(block.body.content, block, addresses)
@@ -474,7 +557,14 @@ export class ContextCompiler {
         if (block.body.status === "watchdog") {
           const fact = block.body.items.find((item) => item.kind === "json")
           const wall = fact?.kind === "json" && CanonicalCodec.isRecord(fact.value) ? fact.value : {}
-          return { address: block.address, role: "user", content: [{ type: "text", text: `[watchdog: the ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")} — and this pass ended; the record holds what stood, and the next word begins from it]` }] }
+          const stood = `the ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")}`
+          // THE RETURN CYCLE's word: inside a frame the wall asks for the
+          // return — the words of the next output reach the caller, a call
+          // does not (the market's forced final answer)
+          const text = framed
+            ? `[${stood}. No tool answers now: this output returns to the caller as this frame's head. Write the deliverable as these words — the complete answer with its evidence, from the record above; a call here is refused, and only the words reach the caller.]`
+            : `[watchdog: ${stood} — and this pass ended; the record holds what stood, and the next word begins from it]`
+          return { address: block.address, role: "user", content: [{ type: "text", text }] }
         }
         let at = 0
         const content: ModelContent[] = block.body.items.flatMap((item) => {
@@ -501,14 +591,17 @@ export class ContextCompiler {
         // head's primary lineage, and delivery is not an implicit LOAD.
         // Expanding the child head here once pulled entire side branches into
         // the caller window and prompted models to STORE redundant copies.
+        const called = instruction?.tool === "call" && !failed
         const pieces = frame !== undefined && returned !== undefined
           ? [`frame ${addresses.addressOf(frame)} returned head ${addresses.addressOf(returned)}`, ...this.#returnedWords(returned, addresses)]
-          : instruction?.tool === "store"
-            ? this.#storedPieces(block.body.content, block, addresses)
-            : page
-              ? this.#pagedPieces(block.body.content, block, addresses)
-              : this.#expandedPieces(block.body.content, block, addresses)
-        const spoken = frame !== undefined || page ? joined(pieces) : this.#zip(pieces, block.body.content, block.address, addresses)
+          : called
+            ? this.#calledPieces(block.body.content, addresses)
+            : instruction?.tool === "store"
+              ? this.#storedPieces(block.body.content, block, addresses)
+              : page
+                ? this.#pagedPieces(block.body.content, block, addresses)
+                : this.#expandedPieces(block.body.content, block, addresses)
+        const spoken = frame !== undefined || page || called ? joined(pieces) : this.#zip(pieces, block.body.content, block.address, addresses)
         const call = frame ?? block.body.call
         if (call === undefined) throw new ProcessorFault("invalid_registers", "return head has no frame")
         const content: ModelContent[] = [{
@@ -718,16 +811,40 @@ export class ContextCompiler {
       // the child's last words before the wall ride the return: what it was
       // doing is the parent's evidence (a parent loaded an exhausted head,
       // read an empty block, and relaunched every child from scratch)
-      const prior = block.parents[0] === undefined ? undefined : this.#memory.get(block.parents[0])
-      const said = prior?.body.kind === "output" ? contentOf(prior.body.items).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n").trim() : ""
+      const said = this.#lastWords(block)
       const last = said === "" ? "" : `; its last words: ${JSON.stringify(said.length > 600 ? `${said.slice(0, 600)}…` : said)}`
-      return [`[the child's ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")} — and its pass ended without a deliverable; its line holds what it gathered${last}]`]
+      return [`[the child's ${String(wall["exhausted"] ?? "budget")} wall stood — ${String(wall["spent"] ?? "?")} of ${String(wall["budget"] ?? "?")} — and its pass ended without a deliverable; nothing of its line is reachable here beyond these words${last}]`]
     }
     const words = contentOf(block.body.items).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n").trim()
     if (words === "") return []
     const spoken = this.#relocateText(words, block.parents, addresses)
     if (spoken.length <= INLINE_BYTES) return [spoken]
     return [`${spoken.slice(0, INLINE_BYTES)} …[+${spoken.length - INLINE_BYTES} chars; load ${addresses.addressOf(head)} reads the whole head]`]
+  }
+
+  /** The newest model words on a terminal's line, past the refused slots
+   * and the wall's own words (nine faults once stood between a child's
+   * last output and its wall, and the return carried no words). */
+  #lastWords(terminal: Block): string {
+    let cursor: Block | undefined = terminal
+    for (let hop = 0; hop < 64 && cursor !== undefined; hop += 1) {
+      const prior: Address | undefined = cursor.parents[0]
+      cursor = prior === undefined ? undefined : this.#memory.get(prior)
+      if (cursor === undefined || forkOf(cursor) !== undefined) return ""
+      if (cursor.body.kind === "output" && cursor.provenance === "model") {
+        return contentOf(cursor.body.items).flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n").trim()
+      }
+    }
+    return ""
+  }
+
+  /** THE CALL RECEIPT STATES THE WAIT: a frame is a future whose value is
+   * its return (a parent once read `{"ok":true} {"fork":0}` as nothing,
+   * loaded the receipt, and polled its own receipts for forty cycles). */
+  #calledPieces(content: Content, addresses: Resolver): readonly string[] {
+    const frame = blocksOf(content)[0]
+    if (frame === undefined) return []
+    return [`frame ${addresses.addressOf(frame)} called — in flight until its return lands on this line as \`frame … returned head …\` and wakes this frame; a call-free output waits for it`]
   }
 
   #relocate(value: Json, parents: readonly Address[], addresses: Resolver): Json {

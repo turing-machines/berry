@@ -37,5 +37,7 @@ than stretch one frame. Angle brackets mark prose to substitute.
    named stays named — never fill it with recollection.
 4. Return the complete synthesis as this work's final words, naming inline
    the links the children actually used — never a summary of the reports or
-   a pointer to them. A call-free turn ends the work immediately; write the
-   synthesis in the same completion that has every report visible.
+   a pointer to them. While children are in flight a call-free turn waits
+   for their returns — never poll a receipt or an entry; once every report
+   is visible, a call-free turn ends the work: write the synthesis in that
+   completion.

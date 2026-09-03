@@ -7,8 +7,8 @@ import { Sequence } from "../memory/sequence.ts"
 import { Tree } from "../memory/tree.ts"
 import type { ModelMessage } from "../model/model.ts"
 import { costOf, type Spent } from "../processor/accounting.ts"
+import { recordedSystem } from "../processor/record.ts"
 import { frameCallOf, frameOf } from "../processor/fork.ts"
-import { Resolver } from "../processor/resolver.ts"
 import type { World } from "../world/port.ts"
 import type { FrameRow, LineageRow, ResourcePage, ResourceSpend, SightMessage, SightPage, TracePage, WireBlock, WireBody, WireContent, WireJson, WireOutputItem, WirePart } from "./wire.ts"
 import { WIRE_QUOTE_CHARS } from "./wire.ts"
@@ -173,7 +173,7 @@ export const tracePage = (world: World, doors: PageDoors): TracePage => {
     const call = frameCallOf(world.memory, graph, block)
     if (call === undefined) continue
     const state = returned.has(block.address.value) ? "returned" : "current"
-    const system = CanonicalCodec.isRecord(call.args) ? Resolver.recorded(call.args["system"], block.parents) : undefined
+    const system = CanonicalCodec.isRecord(call.args) ? recordedSystem(world.memory, call.args["system"], block.parents) : undefined
     frames.push({ frame: block.address.value, ...(system === undefined ? {} : { system: system.value }), state })
   }
   let tools: readonly string[] = []
