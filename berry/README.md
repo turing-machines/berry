@@ -154,10 +154,11 @@ node scripts/bundle.ts unfold ./directory.memory --out ./restored
 
 `eval:processor` is a live provider eval over the new graph core. It links and
 round-trips a fresh Bundle for each case, then exercises `store/load/call`, a
-nested closed call, and nested two-way fan-outs with concurrent children and
-ordered joins. Pass several catalog names to compare models; the command uses
-their configured provider keys, emits one JSON result per case, and exits
-nonzero if any case fails.
+nested closed call, nested two-way fan-outs, address discovery through loaded
+edges, a shared subgraph, and a final artifact whose edges retain closed-call
+results. Pass several catalog names to compare models; the command uses their
+configured provider keys, emits one JSON result per case, and exits nonzero if
+any case fails.
 
 `npm run dev` checks the local TEI service declared by
 `infra/docker-compose.yml`: it reuses a ready or busy service, raises an

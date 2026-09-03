@@ -3,11 +3,13 @@ import { loadEnvFile } from "node:process"
 import { parse } from "yaml"
 import { link, type Source } from "../link.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
+import { closure } from "../memory/graph.ts"
 import type { Address } from "../memory/address.ts"
 import { Memory, type Storage } from "../memory/memory.ts"
+import { encodeBytes } from "../processor/bytes.ts"
 import type { Context, Model, ModelItem } from "../processor/port.ts"
 import { Processor } from "../processor/processor.ts"
-import { isOperation, readEvent } from "../processor/record.ts"
+import { isOperation, operationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { isRecord, type Value } from "../processor/value.ts"
 
@@ -187,6 +189,9 @@ type Scenario = Readonly<{
   operations: Readonly<Record<string, number>>
   maxDepth: number
   fanouts: readonly number[]
+  bundleBlocks: number
+  sharedBlocks: number
+  artifact?: string
 }>
 
 const scenarios: readonly Scenario[] = [
@@ -203,6 +208,8 @@ const scenarios: readonly Scenario[] = [
     operations: { store: 1, load: 1, call: 1 },
     maxDepth: 1,
     fanouts: [],
+    bundleBlocks: 2,
+    sharedBlocks: 0,
   },
   {
     name: "nested",
@@ -218,6 +225,8 @@ const scenarios: readonly Scenario[] = [
     operations: { call: 2 },
     maxDepth: 2,
     fanouts: [],
+    bundleBlocks: 3,
+    sharedBlocks: 0,
   },
   {
     name: "nested-fanout",
@@ -237,6 +246,37 @@ const scenarios: readonly Scenario[] = [
     operations: { call: 6 },
     maxDepth: 2,
     fanouts: [2, 2, 2],
+    bundleBlocks: 7,
+    sharedBlocks: 0,
+  },
+  {
+    name: "graph-workflow",
+    source: {
+      root: "root",
+      units: new Map([
+        ["root", ["Run the graph workflow without inventing addresses. First load manifest=", { symbol: "manifest" }, ". From that load tool result, copy the two distinct addresses printed inside `edges {A, B}`; never call the manifest address itself and never repeat an address. Issue exactly TWO call tool calls in the SAME response, one with system=A and one with system=B, each with base=head and argument={\"job\":\"audit\"}. After BOTH branch results arrive, call reducer=", { symbol: "reducer" }, " with base=head and argument={\"results\":[\"ALPHA_OK\",\"BETA_OK\"]}. After REDUCE_OK arrives, call store with data=434f4d504c45585f4f4b and edges containing exactly the three terminal addresses printed at the ends of the two branch call results and the reducer call result. After the store result arrives answer exactly COMPLEX_OK without tools."]],
+        ["manifest", ["The two edges are the complete branch set. Call both concurrently.", { symbol: "alpha-worker" }, { symbol: "beta-worker" }]],
+        ["alpha-worker", ["First load registry=", { symbol: "alpha-registry" }, ". From that load tool result, copy the two distinct addresses printed inside `edges {A, B}`; never call the registry address itself and never repeat an address. Issue exactly TWO call tool calls in the SAME response, one with system=A and one with system=B, each with base=head and argument={\"branch\":\"alpha\"}. After BOTH results answer exactly ALPHA_OK without tools."]],
+        ["beta-worker", ["First load registry=", { symbol: "beta-registry" }, ". From that load tool result, copy the two distinct addresses printed inside `edges {A, B}`; never call the registry address itself and never repeat an address. Issue exactly TWO call tool calls in the SAME response, one with system=A and one with system=B, each with base=head and argument={\"branch\":\"beta\"}. After BOTH results answer exactly BETA_OK without tools."]],
+        ["reducer", ["If argument.results contains both ALPHA_OK and BETA_OK, answer exactly REDUCE_OK without tools."]],
+        ["alpha-registry", ["alpha reviewers", { symbol: "alpha-reviewer-1" }, { symbol: "alpha-reviewer-2" }]],
+        ["beta-registry", ["beta reviewers", { symbol: "beta-reviewer-1" }, { symbol: "beta-reviewer-2" }]],
+        ["alpha-reviewer-1", ["First load evidence=", { symbol: "shared-evidence" }, ". After its result call store with data=414c5048415f534841524544 and edges=[evidence]. After the store result answer exactly ALPHA_SHARED_OK without tools."]],
+        ["alpha-reviewer-2", ["First load evidence=", { symbol: "alpha-evidence" }, ". After its result call store with data=414c5048415f50524956415445 and edges=[evidence]. After the store result answer exactly ALPHA_PRIVATE_OK without tools."]],
+        ["beta-reviewer-1", ["First load evidence=", { symbol: "shared-evidence" }, ". After its result call store with data=424554415f534841524544 and edges=[evidence]. After the store result answer exactly BETA_SHARED_OK without tools."]],
+        ["beta-reviewer-2", ["First load evidence=", { symbol: "beta-evidence" }, ". After its result call store with data=424554415f50524956415445 and edges=[evidence]. After the store result answer exactly BETA_PRIVATE_OK without tools."]],
+        ["shared-evidence", ["shared evidence: policy revision 7"]],
+        ["alpha-evidence", ["alpha evidence: sample 41"]],
+        ["beta-evidence", ["beta evidence: sample 73"]],
+      ]),
+    },
+    final: "COMPLEX_OK",
+    operations: { call: 7, load: 7, store: 5 },
+    maxDepth: 2,
+    fanouts: [2, 2, 2],
+    bundleBlocks: 14,
+    sharedBlocks: 1,
+    artifact: "434f4d504c45585f4f4b",
   },
 ]
 
@@ -245,6 +285,32 @@ const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) ==
 const sameCounts = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>): boolean => {
   const keys = new Set([...Object.keys(left), ...Object.keys(right)])
   return [...keys].every((key) => left[key] === right[key])
+}
+
+const sharedBlocks = (blocks: ReturnType<typeof closure>): number => {
+  const incoming = new Map<string, number>()
+  for (const block of blocks) for (const edge of block.edges) incoming.set(edge.toString(), (incoming.get(edge.toString()) ?? 0) + 1)
+  return [...incoming.values()].filter((count) => count > 1).length
+}
+
+const verifyArtifact = (memory: Memory, head: Address, data: string): void => {
+  const history = line(memory, head)
+  const calls: Address[] = []
+  const stores: Address[] = []
+  for (const { event } of history) {
+    if (event.kind !== "result") continue
+    const operation = operationAt(memory, event.request, event.slot)
+    if (operation.kind === "call") calls.push(event.value)
+    if (operation.kind === "store") stores.push(event.value)
+  }
+  const artifact = stores.at(-1)
+  if (artifact === undefined) throw new Error("root produced no artifact")
+  const block = memory.get(artifact)
+  if (block === undefined) throw new Error("root artifact does not stand")
+  if (encodeBytes(block.data()) !== data) throw new Error(`artifact data is ${encodeBytes(block.data())}, expected ${data}`)
+  const actual = block.edges.map(String).sort()
+  const expected = calls.map(String).sort()
+  if (!same(actual, expected)) throw new Error(`artifact edges are ${JSON.stringify(actual)}, expected call results ${JSON.stringify(expected)}`)
 }
 
 const results: object[] = []
@@ -256,6 +322,10 @@ for (const name of models) {
     try {
       const sourceMemory = new Memory(new VolatileStorage())
       const root = link(sourceMemory, scenario.source)
+      const linked = closure(sourceMemory, root)
+      if (linked.length !== scenario.bundleBlocks) throw new Error(`Bundle has ${linked.length} blocks, expected ${scenario.bundleBlocks}`)
+      const shared = sharedBlocks(linked)
+      if (shared !== scenario.sharedBlocks) throw new Error(`Bundle has ${shared} shared blocks, expected ${scenario.sharedBlocks}`)
       const bundle = exportBundle(sourceMemory, root)
       const memory = new Memory(new VolatileStorage())
       const imported = importBundle(memory, bundle)
@@ -272,7 +342,8 @@ for (const name of models) {
       if (!sameCounts(actualCounts, scenario.operations)) throw new Error(`operations are ${JSON.stringify(actualCounts)}, expected ${JSON.stringify(scenario.operations)}`)
       if (metrics.maxDepth !== scenario.maxDepth) throw new Error(`depth is ${metrics.maxDepth}, expected ${scenario.maxDepth}`)
       if (!same(actualFanouts, scenario.fanouts)) throw new Error(`fanouts are ${JSON.stringify(actualFanouts)}, expected ${JSON.stringify(scenario.fanouts)}`)
-      const result = { model: name, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, modelCalls: model.calls, bundleBytes: bundle.length, operations: actualCounts, maxDepth: metrics.maxDepth, fanouts: actualFanouts }
+      if (scenario.artifact !== undefined) verifyArtifact(memory, head, scenario.artifact)
+      const result = { model: name, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, modelCalls: model.calls, bundleBytes: bundle.length, bundleBlocks: linked.length, sharedBlocks: shared, operations: actualCounts, maxDepth: metrics.maxDepth, fanouts: actualFanouts }
       results.push(result)
       console.log(JSON.stringify(result))
     } catch (error) {
