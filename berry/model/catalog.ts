@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs"
 import { parse } from "yaml"
-import type { Price } from "../processor/port.ts"
+
+export type Price = Readonly<{
+  input: number
+  output: number
+  cachedInput?: number
+  cacheWrite?: number
+}>
 
 
 /**

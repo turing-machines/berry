@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { ChatModel } from "../adapters/chat-model.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { link } from "../link.ts"
 import { Machine, type HeadStorage, type MachineTrace } from "../machine.ts"
@@ -98,6 +99,66 @@ const bundleBlocks = (bundle: Uint8Array): readonly Uint8Array[] => {
 type Case = Readonly<{ name: string; run: () => void | Promise<void> }>
 
 const cases: readonly Case[] = [
+  {
+    name: "chat-model-context-generation",
+    run: async () => {
+      const requests: { url: string; body: Record<string, unknown> }[] = []
+      let attempt = 0
+      const transport = (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        attempt += 1
+        requests.push({ url: String(input), body: JSON.parse(String(init?.body)) as Record<string, unknown> })
+        if (attempt === 1) return new Response(JSON.stringify({ error: "transient" }), { status: 503 })
+        return new Response(JSON.stringify({
+          choices: [{
+            message: { content: "thinking", tool_calls: [{ function: { name: "load", arguments: "{\"from\":\"abc\"}" } }] },
+            finish_reason: "tool_calls",
+          }],
+        }), { status: 200 })
+      }) as typeof globalThis.fetch
+      const model = new ChatModel({
+        protocol: "openrouter",
+        key: "key",
+        model: "fixture",
+        endpoint: "https://model.invalid/v1",
+        maxOutput: 32,
+        upstream: ["host"],
+        maxAttempts: 2,
+        timeoutMs: 1_000,
+        retryDelayMs: 0,
+        fetch: transport,
+      })
+      const result = await model.generate({
+        system: "SYSTEM",
+        argument: { b: 2, a: 1 },
+        messages: [
+          { role: "assistant", content: "", calls: [{ id: `${"a".repeat(64)}:0`, tool: "store", arguments: { data: "", edges: [] } }] },
+          { role: "tool", content: "RESULT", call: `${"a".repeat(64)}:0` },
+        ],
+        tools: [{ name: "load", description: "load", parameters: { anyOf: [{ enum: ["x"] }, { type: "number" }] } }],
+        addresses: new Set(),
+      })
+      assert.equal(attempt, 2)
+      assert.deepEqual(result, {
+        items: [
+          { kind: "text", text: "thinking" },
+          { kind: "call", tool: "load", arguments: { from: "abc" } },
+        ],
+        finishReason: "tool",
+      })
+      assert.equal(requests[0]?.url, "https://model.invalid/v1/chat/completions")
+      const body = requests[1]?.body
+      assert.equal(body?.["model"], "fixture")
+      assert.deepEqual(body?.["provider"], { order: ["host"], allow_fallbacks: false })
+      const rendered = body?.["messages"] as readonly Record<string, unknown>[]
+      assert.equal(rendered[0]?.["content"], "SYSTEM\n\n---\nargument {\"a\":1,\"b\":2}")
+      assert.equal(rendered[1]?.["content"], null)
+      await model.generate({ system: "OPENING", messages: [], tools: [], addresses: new Set() })
+      assert.deepEqual(requests[2]?.body["messages"], [
+        { role: "system", content: "OPENING" },
+        { role: "user", content: "Begin." },
+      ])
+    },
+  },
   {
     name: "file-storage-and-head",
     run: () => {

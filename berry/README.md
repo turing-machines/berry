@@ -17,6 +17,8 @@ Memory → Processor → Machine → World
   fanout concurrently, and joins results in recorded order.
 - `world/world.ts` is the serialized outside door for operator input,
   cancellation, observation, and graph exchange.
+- `adapters/chat-model.ts` lowers Context to one OpenAI-compatible request and
+  raises its response to Generation; provider notation does not enter Processor.
 - `link.ts` exists before runtime: it resolves source symbols into Addresses
   and erases the symbols.
 

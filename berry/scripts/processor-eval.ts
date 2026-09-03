@@ -1,35 +1,22 @@
 import { existsSync, readFileSync } from "node:fs"
 import { loadEnvFile } from "node:process"
-import { parse } from "yaml"
+import { ModelFactory } from "../adapters/model-factory.ts"
 import { link, type Source } from "../link.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import type { Address } from "../memory/address.ts"
 import { Memory, type ByteStorage, type MemoryTrace } from "../memory/memory.ts"
+import { ModelCatalog } from "../model/catalog.ts"
 import { encodeHex } from "../processor/hex.ts"
-import type { Context, FinishReason, Generation, GenerationItem, Model } from "../processor/model.ts"
+import type { Context, Generation, Model } from "../processor/model.ts"
 import { Processor, type ProcessorTrace } from "../processor/processor.ts"
 import { instructionAt, isInstruction, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
-import { isJsonObject, type Json } from "../processor/json.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 
-type Provider = Readonly<{ protocol: string; auth_env: string; base_url?: string }>
-type ModelRow = Readonly<{
-  provider: string
-  wire: string
-  max_output: number
-  upstream?: readonly string[]
-  temperature?: number
-}>
-type Catalog = Readonly<{
-  providers: Readonly<Record<string, Provider>>
-  models: Readonly<Record<string, ModelRow>>
-}>
-
-const catalog = parse(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8")) as Catalog
+const catalog = ModelCatalog.fromText(readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8"))
 const argv = process.argv.slice(2)
 const scenarioOption = argv.indexOf("--scenario")
 if (scenarioOption >= 0 && argv[scenarioOption + 1] === undefined) throw new Error("--scenario requires a name")
@@ -37,6 +24,7 @@ const scenarioName = scenarioOption < 0 ? undefined : argv[scenarioOption + 1]
 const selected = scenarioOption < 0 ? argv : argv.filter((_, at) => at !== scenarioOption && at !== scenarioOption + 1)
 const models = selected.length === 0 ? [process.env["BERRY_MODEL"] ?? "minimax-m3"] : selected
 const traceEnabled = process.env["BERRY_EVAL_TRACE"] === "1"
+const factory = new ModelFactory({ catalog, environment: process.env, maxAttempts: 2, timeoutMs: 120_000, retryDelayMs: 1_000, fetch: globalThis.fetch })
 
 type EvalTrace = Readonly<{ space: "source" | "runtime"; event: MemoryTrace | ProcessorTrace }>
 
@@ -52,110 +40,17 @@ class VolatileStorage implements ByteStorage {
   }
 }
 
-const flavor = (schema: Json): Json => {
-  if (Array.isArray(schema)) return schema.map(flavor)
-  if (!isJsonObject(schema)) return schema
-  const out: { [key: string]: Json } = Object.fromEntries(Object.entries(schema).map(([name, value]) => [name, flavor(value)]))
-  if (out["type"] === undefined && Array.isArray(out["enum"]) && out["enum"].every((value) => typeof value === "string")) out["type"] = "string"
-  if (out["type"] === undefined && Array.isArray(out["anyOf"])) {
-    out["type"] = [...new Set(out["anyOf"].flatMap((branch) => isJsonObject(branch) && typeof branch["type"] === "string" ? [branch["type"]] : []))]
-  }
-  return out
-}
-
-const callId = (id: string | undefined): string => {
-  if (id === undefined) throw new Error("tool message has no call id")
-  return `call_${id.slice(0, 12)}_${id.split(":").at(-1)}`
-}
-
-const messages = (context: Context): readonly object[] => {
-  const system = context.argument === undefined ? context.system : `${context.system}\n\n---\nargument ${JSON.stringify(context.argument)}`
-  const out: object[] = [{ role: "system", content: system }]
-  for (const message of context.messages) {
-    if (message.role === "assistant") {
-      out.push({
-        role: "assistant",
-        content: message.content,
-        ...(message.calls === undefined ? {} : {
-          tool_calls: message.calls.map((call) => ({
-            id: callId(call.id),
-            type: "function",
-            function: { name: call.tool, arguments: JSON.stringify(call.arguments) },
-          })),
-        }),
-      })
-    } else if (message.role === "tool") out.push({ role: "tool", tool_call_id: callId(message.call), content: message.content })
-    else out.push({ role: "user", content: message.content })
-  }
-  if (out.length === 1) out.push({ role: "user", content: "Begin." })
-  return out
-}
-
-type WireResponse = Readonly<{
-  choices?: readonly Readonly<{
-    message?: Readonly<{
-      content?: string | null
-      tool_calls?: readonly Readonly<{ function?: Readonly<{ name?: string; arguments?: string }> }>[]
-    }>
-    finish_reason?: string | null
-  }>[]
-}>
-
-class WireModel implements Model {
+class CountedModel implements Model {
   generations = 0
-  readonly trace: object[] = []
-  readonly #name: string
-  readonly #row: ModelRow
-  readonly #provider: Provider
-  readonly #key: string
+  readonly #model: Model
 
-  constructor(name: string) {
-    const row = catalog.models[name]
-    if (row === undefined) throw new Error(`model is absent from catalog: ${name}`)
-    const provider = catalog.providers[row.provider]
-    if (provider === undefined) throw new Error(`provider is absent from catalog: ${row.provider}`)
-    const key = process.env[provider.auth_env]
-    if (key === undefined || key === "") throw new Error(`environment is missing ${provider.auth_env}`)
-    this.#name = name
-    this.#row = row
-    this.#provider = provider
-    this.#key = key
+  constructor(model: Model) {
+    this.#model = model
   }
 
   async generate(context: Context, signal?: AbortSignal): Promise<Generation> {
     this.generations += 1
-    const endpoint = this.#provider.base_url ?? (this.#provider.protocol === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1")
-    const response = await fetch(`${endpoint}/chat/completions`, {
-      method: "POST",
-      ...(signal === undefined ? {} : { signal }),
-      headers: { authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: this.#row.wire,
-        messages: messages(context),
-        tools: context.tools.map((tool) => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: flavor(tool.parameters) } })),
-        max_tokens: Math.min(this.#row.max_output, 4096),
-        temperature: this.#row.temperature ?? 0,
-        ...(this.#provider.protocol !== "openrouter" || this.#row.upstream === undefined ? {} : { provider: { order: this.#row.upstream, allow_fallbacks: false } }),
-      }),
-    })
-    const body = await response.json() as WireResponse
-    if (!response.ok) throw new Error(`${this.#name} wire ${response.status}: ${JSON.stringify(body)}`)
-    const choice = body.choices?.[0]
-    const message = choice?.message
-    if (message === undefined) throw new Error(`${this.#name} returned no message`)
-    const items: GenerationItem[] = []
-    if (typeof message.content === "string" && message.content.trim() !== "") items.push({ kind: "text", text: message.content.trim() })
-    for (const call of message.tool_calls ?? []) {
-      if (call.function?.name === undefined) throw new Error(`${this.#name} returned an unnamed tool call`)
-      items.push({ kind: "call", tool: call.function.name, arguments: JSON.parse(call.function.arguments ?? "{}") as Json })
-    }
-    if (items.length === 0) throw new Error(`${this.#name} returned neither text nor a tool call`)
-    const wireReason = choice?.finish_reason
-    const reasons: Readonly<Record<string, FinishReason>> = { stop: "stop", tool_calls: "tool", function_call: "tool", length: "limit" }
-    const finishReason = wireReason === null || wireReason === undefined ? undefined : reasons[wireReason]
-    if (finishReason === undefined) throw new Error(`${this.#name} returned unsupported finish reason: ${JSON.stringify(wireReason)}`)
-    this.trace.push({ argument: context.argument, output: items, finishReason })
-    return { items, finishReason }
+    return this.#model.generate(context, signal)
   }
 }
 
@@ -402,7 +297,7 @@ let failed = false
 for (const name of models) {
   for (const scenario of scenarios) {
     const started = Date.now()
-    let model: WireModel | undefined
+    let model: CountedModel | undefined
     const trace: EvalTrace[] = []
     const observe = (space: EvalTrace["space"]) => (event: MemoryTrace | ProcessorTrace): void => {
       const entry = { space, event } as const
@@ -420,7 +315,7 @@ for (const name of models) {
       const memory = new Memory(new VolatileStorage(), observe("runtime"))
       const imported = importBundle(memory, bundle)
       if (!imported.equals(root)) throw new Error("Bundle import changed the root")
-      model = new WireModel(name)
+      model = new CountedModel(factory.create(name, { maxOutput: 4_096 }))
       const processor = new Processor(memory, observe("runtime"))
       const metrics: Metrics = { steps: 0, maxDepth: 0, instructions: [], callSystems: [], fanouts: [] }
       const boot = processor.boot(root, { scenario: scenario.name })
@@ -443,7 +338,7 @@ for (const name of models) {
       console.log(JSON.stringify(result))
     } catch (error) {
       failed = true
-      const result = { model: name, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, error: error instanceof Error ? error.message : String(error), modelTrace: model?.trace, coreTrace: trace.slice(-80) }
+      const result = { model: name, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, error: error instanceof Error ? error.message : String(error), generations: model?.generations, coreTrace: trace.slice(-80) }
       results.push(result)
       console.log(JSON.stringify(result))
     }

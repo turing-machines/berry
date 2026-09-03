@@ -1,24 +1,13 @@
 import type { Logger } from "../infra/log.ts"
-import type { Model, ModelRequest, ModelResponse } from "../model/model.ts"
+import type { Context, Generation, Model } from "../processor/model.ts"
 
 export type EffortGovernorOptions = Readonly<{
-  /** The economical wire: the same model at a reduced reasoning effort. */
   calm: Model
-  /** The full-effort wire named by the catalog entry. */
   sharp: Model
   log?: Logger
 }>
 
-/** The reasoning-effort governor (cpufreq canon: the governor picks the
- * performance state from observed load; the processor stays timeless and
- * economy stays composition policy). Each pass is judged fresh from the
- * compiled record alone:
- *
- * - the opening pass of a task shapes the plan — full effort;
- * - a failed tool answer or a standing fault in the newest results means
- *   the cheap path just failed — full effort;
- * - a routine continuation rides the calm wire.
- */
+/** Chooses model effort from the immutable compiled context of each step. */
 export class EffortGovernor implements Model {
   readonly #calm: Model
   readonly #sharp: Model
@@ -30,20 +19,9 @@ export class EffortGovernor implements Model {
     this.#log = options.log
   }
 
-  respond(request: ModelRequest, signal?: AbortSignal, observe?: boolean): Promise<ModelResponse> {
-    const reason = this.#judge(request)
-    this.#log?.info("effort", { tier: reason === "routine" ? "calm" : "sharp", reason })
-    return (reason === "routine" ? this.#calm : this.#sharp).respond(request, signal, observe)
-  }
-
-  #judge(context: ModelRequest): "opening" | "trouble" | "routine" {
-    const messages = context.messages
-    if (!messages.some((message) => message.role === "assistant")) return "opening"
-    for (let at = messages.length - 1; at >= 0; at -= 1) {
-      const message = messages[at]
-      if (message === undefined || message.role === "assistant") break
-      if (message.content.some((block) => block.type === "tool_result" && block.error === true)) return "trouble"
-    }
-    return "routine"
+  generate(context: Context, signal?: AbortSignal): Promise<Generation> {
+    const opening = !context.messages.some((message) => message.role === "assistant")
+    this.#log?.info("effort", { tier: opening ? "sharp" : "calm", reason: opening ? "opening" : "continuation" })
+    return (opening ? this.#sharp : this.#calm).generate(context, signal)
   }
 }

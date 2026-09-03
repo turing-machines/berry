@@ -39,6 +39,12 @@ const absent = [
   "processor/loop.ts",
   "processor/port.ts",
   "processor/projector.ts",
+  "model/model.ts",
+  "adapters/assemble.ts",
+  "adapters/chat-wire.ts",
+  "adapters/dialect.ts",
+  "adapters/openai.ts",
+  "adapters/openrouter.ts",
   "world/port.ts",
   "world/tool.ts",
 ]

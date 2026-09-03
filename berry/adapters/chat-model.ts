@@ -1,153 +1,156 @@
-import OpenAI from "openai"
-import type { Json } from "../memory/codec.ts"
-import { CanonicalCodec } from "../memory/codec.ts"
-import { ProcessorFault } from "../processor/fault.ts"
-import type { Model, Listener, ModelRequest, ModelResponse } from "../model/model.ts"
+import type { Logger } from "../infra/log.ts"
 import type { Protocol, ReasoningEffort } from "../model/catalog.ts"
-import { Logger } from "../infra/log.ts"
-import { carrierOf, foldStream, wireMessages, wireTools } from "./chat-wire.ts"
-import type { Dialect } from "./dialect.ts"
-import { openai } from "./openai.ts"
-import { openrouter } from "./openrouter.ts"
+import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
+import type { Context, FinishReason, Generation, GenerationItem, Model, ToolDefinition } from "../processor/model.ts"
 
-/** One row per catalog protocol — the table the carrier reads. */
-const dialectOf = (protocol: Protocol): Dialect => (protocol === "openrouter" ? openrouter : openai)
-
-
-/**
- * THE CARRIER: one mechanism for every provider speaking the
- * chat-completions wire, carried by the `openai` library over each
- * provider's own REST command — attempts, the two walls, the withdrawn
- * stream, the retry patience. What varies between providers is a DIALECT
- * (dialect.ts): each provider's adapter states its endpoint, its cap word,
- * its schema flavor, its request words and its refusal spelling, and the
- * carrier reads that one object by the catalog's protocol word. No
- * provider quirk lives here. A vendor SDK once sat on the openrouter row
- * and its zod validation refused wire parts the REST endpoint happily
- * serves (a video_url part died 5 ms from home, never reaching the
- * network) — the machine speaks the wire, not a client library's opinion
- * of it.
- */
-
-/** The overflow's vendor notations: each dialect words its window
- * refusal its own way; the signs map them all onto the ONE processor
- * exception whose terminal trap Processor commits. */
-const OVERFLOW_SIGNS = /context[_ ](length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? .{0,24}context/i
-
-/** THE SPEND SIGNS: a refusal for money, not for rate — a spend cap, an
- * exhausted quota or balance, a payment demand. Every provider words it
- * differently and most send it as the same 429 a rate limit wears; the
- * difference that matters is that no wait mends it. */
-const SPEND_SIGNS = /spend[_ ]limit|usage[_ ]limit|insufficient[_ ](quota|credits?|balance|funds)|credit[_ ]balance|exceeded your current quota|quota exceeded|billing|payment required|budget/i
-
-/** A provider's refusal for spend: 402 outright, or a 429/403 that names
- * money and carries no retry-after — the rate-limit answer always names
- * its wait. Retrying such a refusal only burns the remaining allowance. */
-export const spendLimited = (error: unknown): boolean => {
-  if (!(error instanceof OpenAI.APIError)) return false
-  if (error.status === 402) return true
-  if (error.status !== 429 && error.status !== 403) return false
-  if (error.headers?.get("retry-after") !== null && error.headers?.get("retry-after") !== undefined) return false
-  return SPEND_SIGNS.test(String(error.message ?? "")) || SPEND_SIGNS.test(JSON.stringify((error as { error?: unknown }).error ?? ""))
-}
+type Fetch = typeof globalThis.fetch
 
 export type ChatModelOptions = Readonly<{
   protocol: Protocol
   key: string
-  wire: string
-  /** Endpoint override: the catalog's word wins over the dialect default. */
-  baseUrl?: string
-  maxOutput?: number
+  model: string
+  endpoint?: string
+  maxOutput: number
   temperature?: number
   reasoningEffort?: ReasoningEffort
-  /** The hosts a router runs this model on, in order — none other (the
-   * catalog's pin; model/catalog.ts says what it was bought with). */
   upstream?: readonly string[]
-  /** The transient's watch (model/model.ts): hears the pass as it forms;
-   * unwired, the pass still streams and the fold still assembles. */
-  listener?: Listener
-  /** Tests inject their own fetch; production uses the platform's. */
-  fetch?: typeof globalThis.fetch
-  /** The model's input modalities (the catalog's `input_modalities`; text is the floor). */
-  inputModalities?: readonly string[]
-  /** One immutable context may cross the unreliable wire this many times.
-   * A completed stream is still accepted exactly once. */
   maxAttempts: number
-  /** The absolute wall of one attempt: bounds the whole request and its
-   * streaming body, however actively it flows. */
-  attemptTimeoutMs: number
-  /** The silence wall of one attempt: a stream that yields nothing for this
-   * long is presumed hung; every arriving chunk resets it. Silence, not
-   * duration, is the sign of a dead wire — a long legitimate generation is
-   * ended only by the absolute wall. */
-  idleTimeoutMs: number
-  /** The FIRST retry's delay; every further attempt doubles it up to the
-   * cap (the transport canon's exponential backoff) — a real network
-   * outage outlives any fixed knock-knock-knock, and a trapped pass has
-   * no resume but the operator's next word, so the wire's patience is
-   * the one place an outage may be outwaited. */
+  timeoutMs: number
   retryDelayMs: number
+  fetch: Fetch
   log?: Logger
 }>
 
-/** A body torn mid-stream surfaces as the platform's raw termination error,
- * never wrapped by the SDK — the same transient wire fault as a failed
- * connect, and retried the same way. */
-export const TORN_STREAM_SIGNS = /\bterminated\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|premature close|other side closed|fetch failed|network (?:error|connection)|connection (?:lost|closed|reset|error)|socket (?:error|closed)/i
+type WireCall = Readonly<{
+  function?: Readonly<{ name?: unknown; arguments?: unknown }>
+}>
 
-/** The error and its whole cause chain as one readable line: a wrapper's
- * generic words must not hide the socket fault underneath. */
-const writtenCauseChain = (error: unknown): string => {
-  const parts: string[] = []
-  let held: unknown = error
-  for (let depth = 0; depth < 8 && held !== undefined && held !== null; depth += 1) {
-    parts.push(String(held))
-    held = (held as { cause?: unknown }).cause
+type WireChoice = Readonly<{
+  message?: Readonly<{ content?: unknown; tool_calls?: readonly WireCall[] }>
+  finish_reason?: unknown
+}>
+
+type WireResponse = Readonly<{ choices?: readonly WireChoice[]; error?: unknown }>
+
+class ResponseFailure extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
   }
-  return parts.join(" <- ")
 }
 
-/** A chunk advances the stream when it carries any completion matter — a
- * non-empty delta field, a finish reason, or the closing usage word. */
-const advances = (chunk: Json): boolean => {
-  if (!CanonicalCodec.isRecord(chunk)) return false
-  const record = chunk as { [key: string]: unknown }
-  if (record["usage"] !== null && record["usage"] !== undefined) return true
-  const choices = record["choices"]
-  if (!Array.isArray(choices)) return false
-  return choices.some((choice) => {
-    if (choice === null || typeof choice !== "object") return false
-    const held = choice as { [key: string]: unknown }
-    if (held["finish_reason"] !== null && held["finish_reason"] !== undefined) return true
-    const delta = held["delta"]
-    if (delta === null || typeof delta !== "object") return false
-    return Object.values(delta as { [key: string]: unknown }).some((value) =>
-      value !== null && value !== undefined && value !== "")
-  })
+const jsonText = (value: Json): string => new TextDecoder().decode(encodeJson(value))
+
+const callId = (id: string | undefined): string => {
+  if (id === undefined) throw new Error("tool result has no call id")
+  return `call_${id.replace(":", "_")}`
 }
 
-/** Exponential backoff with a cap: attempt 1 waits the base, each next
- * attempt doubles it, never past the cap. */
-export const RETRY_DELAY_CAP_MS = 30_000
-export const retryDelay = (base: number, attempt: number): number => Math.min(base * 2 ** (attempt - 1), RETRY_DELAY_CAP_MS)
-
-export const retryable = (error: unknown): boolean => {
-  if (error instanceof OpenAI.APIConnectionError) return true
-  if (error instanceof OpenAI.APIError) {
-    const directed = error.headers?.get("x-should-retry")
-    if (directed === "true") return true
-    if (directed === "false") return false
-    if (error.status !== undefined) {
-      return error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500
+const messages = (context: Context): readonly object[] => {
+  const system = context.argument === undefined ? context.system : `${context.system}\n\n---\nargument ${jsonText(context.argument)}`
+  const out: object[] = [{ role: "system", content: system }]
+  for (const message of context.messages) {
+    if (message.role === "assistant") {
+      out.push({
+        role: "assistant",
+        content: message.content === "" && message.calls !== undefined ? null : message.content,
+        ...(message.calls === undefined ? {} : {
+          tool_calls: message.calls.map((call) => ({
+            id: callId(call.id),
+            type: "function",
+            function: { name: call.tool, arguments: jsonText(call.arguments) },
+          })),
+        }),
+      })
+    } else if (message.role === "tool") {
+      out.push({ role: "tool", tool_call_id: callId(message.call), content: message.content })
+    } else {
+      out.push({ role: "user", content: message.content })
     }
-    // a statusless APIError carried no HTTP verdict: it is wire-shaped, and
-    // the torn-stream signs judge it like any raw termination error
-    return TORN_STREAM_SIGNS.test(writtenCauseChain(error))
   }
-  return TORN_STREAM_SIGNS.test(writtenCauseChain(error))
+  // MiniMax's chat ABI refuses a system-only request. This carrier word is
+  // not a Processor input and is never committed to Memory.
+  if (out.length === 1) out.push({ role: "user", content: "Begin." })
+  return out
 }
 
-const wait = (milliseconds: number, signal?: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
+const TYPES = ["null", "boolean", "number", "string", "array", "object"] as const
+
+const valueType = (value: Json): string =>
+  value === null ? "null" : Array.isArray(value) ? "array" : typeof value === "number" && Number.isInteger(value) ? "integer" : typeof value
+
+const schemaTypes = (schema: Json): readonly string[] => {
+  if (!isJsonObject(schema)) return TYPES
+  if (typeof schema["type"] === "string") return [schema["type"]]
+  if (Array.isArray(schema["type"])) return schema["type"].filter((value): value is string => typeof value === "string")
+  return TYPES
+}
+
+/** Some OpenRouter upstreams require an explicit type on every schema node. */
+const explicitSchema = (schema: Json): Json => {
+  if (Array.isArray(schema)) return schema.map(explicitSchema)
+  if (!isJsonObject(schema)) return schema
+  const out: { [key: string]: Json } = Object.fromEntries(Object.entries(schema).map(([name, value]) => [name, explicitSchema(value)]))
+  if (out["type"] !== undefined) return out
+  let types: readonly string[]
+  if (out["const"] !== undefined) types = [valueType(out["const"])]
+  else if (Array.isArray(out["enum"])) types = out["enum"].map(valueType)
+  else if (Array.isArray(out["anyOf"])) types = out["anyOf"].flatMap(schemaTypes)
+  else if (out["properties"] !== undefined || out["additionalProperties"] !== undefined) types = ["object"]
+  else if (out["items"] !== undefined) types = ["array"]
+  else types = TYPES
+  const unique = [...new Set(types)]
+  out["type"] = unique.length === 1 ? unique[0] as string : unique
+  return out
+}
+
+const wireTool = (tool: ToolDefinition, protocol: Protocol): object => ({
+  type: "function",
+  function: {
+    name: tool.name,
+    description: tool.description,
+    parameters: protocol === "openrouter" ? explicitSchema(tool.parameters) : tool.parameters,
+  },
+})
+
+const parsedArguments = (value: unknown, name: string): Json => {
+  if (typeof value !== "string") throw new Error(`${name} returned non-text arguments`)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new Error(`${name} returned invalid JSON arguments`)
+  }
+  encodeJson(parsed as Json)
+  return parsed as Json
+}
+
+const generation = (model: string, body: WireResponse): Generation => {
+  const choice = body.choices?.[0]
+  if (choice === undefined) throw new Error(`${model} returned no choice: ${JSON.stringify(body).slice(0, 300)}`)
+  const message = choice?.message
+  if (message === undefined) throw new Error(`${model} returned no message`)
+  const items: GenerationItem[] = []
+  if (typeof message.content === "string" && message.content !== "") items.push({ kind: "text", text: message.content })
+  for (const call of message.tool_calls ?? []) {
+    const name = call.function?.name
+    if (typeof name !== "string" || name === "") throw new Error(`${model} returned an unnamed tool call`)
+    items.push({ kind: "call", tool: name, arguments: parsedArguments(call.function?.arguments, model) })
+  }
+  const reasons: Readonly<Record<string, FinishReason>> = {
+    stop: "stop",
+    tool_calls: "tool",
+    function_call: "tool",
+    length: "limit",
+  }
+  const finishReason = typeof choice.finish_reason === "string" ? reasons[choice.finish_reason] : undefined
+  if (finishReason === undefined) throw new Error(`${model} returned unsupported finish reason: ${JSON.stringify(choice.finish_reason)}`)
+  return Object.freeze({ items: Object.freeze(items), finishReason })
+}
+
+const delay = (milliseconds: number, signal?: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
   if (signal?.aborted === true) {
     reject(signal.reason)
     return
@@ -164,148 +167,73 @@ const wait = (milliseconds: number, signal?: AbortSignal): Promise<void> => new 
   signal?.addEventListener("abort", abort, { once: true })
 })
 
-/** A provider may return response headers and then leave its body open
- * forever. SDK request timeouts commonly stop at those headers, so the
- * carrier races the whole stream fold against the attempt's signal. */
-const interruptible = async <T>(operation: Promise<T>, signal: AbortSignal): Promise<T> => {
-  if (signal.aborted) throw signal.reason
-  let rejectAbort: ((reason: unknown) => void) | undefined
-  const interrupted = new Promise<never>((_resolve, reject) => { rejectAbort = reject })
-  const abort = (): void => rejectAbort?.(signal.reason)
-  signal.addEventListener("abort", abort, { once: true })
-  try {
-    return await Promise.race([operation, interrupted])
-  } finally {
-    signal.removeEventListener("abort", abort)
-  }
-}
+const retryable = (error: unknown): boolean =>
+  error instanceof ResponseFailure
+    ? error.status === 408 || error.status === 409 || error.status === 429 || error.status >= 500
+    : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")
 
+const endpoint = (options: ChatModelOptions): string =>
+  options.endpoint ?? (options.protocol === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1")
+
+/** One OpenAI-compatible wire adapter for the Processor Model port. */
 export class ChatModel implements Model {
   readonly #options: ChatModelOptions
-  readonly #dialect: Dialect
-  readonly #client: OpenAI
-  readonly #log: Logger
+  readonly #fetch: Fetch
 
   constructor(options: ChatModelOptions) {
+    if (options.key === "") throw new Error("model key is empty")
+    if (options.model === "") throw new Error("model name is empty")
+    if (!Number.isSafeInteger(options.maxOutput) || options.maxOutput <= 0) throw new Error("maxOutput must be a positive integer")
     if (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts <= 0) throw new Error("maxAttempts must be a positive integer")
-    if (!Number.isSafeInteger(options.attemptTimeoutMs) || options.attemptTimeoutMs <= 0) throw new Error("attemptTimeoutMs must be a positive integer")
-    if (!Number.isSafeInteger(options.idleTimeoutMs) || options.idleTimeoutMs <= 0) throw new Error("idleTimeoutMs must be a positive integer")
-    if (!Number.isSafeInteger(options.retryDelayMs) || options.retryDelayMs <= 0) throw new Error("retryDelayMs must be a positive integer")
+    if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0) throw new Error("timeoutMs must be a positive integer")
+    if (!Number.isSafeInteger(options.retryDelayMs) || options.retryDelayMs < 0) throw new Error("retryDelayMs must be a non-negative integer")
     this.#options = options
-    this.#dialect = dialectOf(options.protocol)
-    this.#log = options.log ?? Logger.silent("wire")
-    const baseUrl = options.baseUrl ?? this.#dialect.baseUrl
-    this.#client = new OpenAI({
-      apiKey: options.key,
-      timeout: options.attemptTimeoutMs,
-      maxRetries: 0,
-      ...(baseUrl === undefined ? {} : { baseURL: baseUrl }),
-      ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    })
+    this.#fetch = options.fetch
   }
 
-  /** ONE road: every attempt STREAMS, and the fold assembles the neutral
-   * response directly — the step receives one ModelResponse,
-   * the watch hears it form. A torn stream is withdrawn whole. The carrier
-   * may resend the same immutable context after a transient wire fault; it
-   * never splices attempts and accepts the first whole stream exactly once. */
-  async respond(modelRequest: ModelRequest, signal?: AbortSignal, observe = true): Promise<ModelResponse> {
+  async generate(context: Context, signal?: AbortSignal): Promise<Generation> {
     const options = this.#options
-    const listener = observe ? options.listener : undefined
-    const dialect = this.#dialect
-    const tools = wireTools(modelRequest.tools, dialect.schema)
-    const rendered = wireMessages(modelRequest, carrierOf(options.inputModalities ?? ["text"]))
-    const wireRequest = dialect.prepare({
-      model: options.wire,
-      messages: rendered,
-      stream: true,
-      stream_options: { include_usage: true }, // the provider's final word on usage rides the last chunk
-      ...(tools.length === 0 ? {} : { tools }),
+    const request = {
+      model: options.model,
+      messages: messages(context),
+      tools: context.tools.map((tool) => wireTool(tool, options.protocol)),
+      ...(options.protocol === "openrouter" ? { max_tokens: options.maxOutput } : { max_completion_tokens: options.maxOutput }),
       ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
-      ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
-      ...(options.maxOutput === undefined ? {} : { [dialect.cap]: options.maxOutput }),
-    }, options.upstream === undefined ? {} : { upstream: options.upstream })
+      ...(options.reasoningEffort === undefined ? {} : options.protocol === "openrouter" ? { reasoning: { effort: options.reasoningEffort } } : { reasoning_effort: options.reasoningEffort }),
+      ...(options.protocol !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
+    }
     for (let attempt = 1; attempt <= options.maxAttempts; attempt += 1) {
+      signal?.throwIfAborted()
+      const timeout = new AbortController()
+      const timer = setTimeout(() => timeout.abort(new DOMException("model request timed out", "TimeoutError")), options.timeoutMs)
+      const requestSignal = signal === undefined ? timeout.signal : AbortSignal.any([signal, timeout.signal])
       const started = Date.now()
-      let accepting = true
-      const attemptListener: Listener | undefined = listener === undefined
-        ? undefined
-        : (event) => { if (accepting) listener(event) }
-      const deadline = new AbortController()
-      const timer = setTimeout(
-        () => deadline.abort(new DOMException("model attempt timed out", "TimeoutError")),
-        options.attemptTimeoutMs,
-      )
-      const idle = (): void => deadline.abort(new DOMException("model stream went idle", "TimeoutError"))
-      let idleTimer = setTimeout(idle, options.idleTimeoutMs)
-      const attemptSignal = signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal])
-      listener?.({ kind: "start" }) // the request leaves: the pre-flow window opens
       try {
-        const folded = (async () => {
-          const chunks = (await this.#client.chat.completions.create(wireRequest as never, { signal: attemptSignal })) as unknown as AsyncIterable<Json>
-          const alive = (async function* (): AsyncIterable<Json> {
-            for await (const chunk of chunks) {
-              // The idle watch measures progress, not traffic: a dead upstream
-              // dripping empty keep-alive chunks must not outlive the window.
-              if (advances(chunk)) {
-                clearTimeout(idleTimer)
-                idleTimer = setTimeout(idle, options.idleTimeoutMs)
-              }
-              yield chunk
-            }
-          })()
-          return foldStream(alive, attemptListener)
-        })()
-        const { response, unconsumed } = await interruptible(folded, attemptSignal)
-        listener?.({ kind: "done" })
-        if (Object.keys(unconsumed).length > 0) this.#log.warn("stream_unconsumed", { vendor: options.protocol, model: options.wire, fields: unconsumed })
-        const usage = response.usage
-        this.#log.info("respond", {
-          vendor: options.protocol,
-          model: options.wire,
-          ms: Date.now() - started,
-          ...(usage === undefined ? {} : { input: usage.inputTokens, output: usage.outputTokens }),
+        const response = await this.#fetch(`${endpoint(options)}/chat/completions`, {
+          method: "POST",
+          signal: requestSignal,
+          headers: { authorization: `Bearer ${options.key}`, "content-type": "application/json" },
+          body: JSON.stringify(request),
         })
-        return response
+        const text = await response.text()
+        let body: WireResponse
+        try {
+          body = JSON.parse(text) as WireResponse
+        } catch {
+          throw new ResponseFailure(response.status, `${options.model} returned non-JSON data`)
+        }
+        if (!response.ok) throw new ResponseFailure(response.status, `${options.model} wire ${response.status}: ${JSON.stringify(body.error ?? body).slice(0, 300)}`)
+        const result = generation(options.model, body)
+        options.log?.info("generate", { model: options.model, attempt, ms: Date.now() - started, finishReason: result.finishReason })
+        return result
       } catch (error) {
-        listener?.({ kind: "abort" })
-        if (signal?.aborted === true) {
-          this.#log.info("wire_interrupted", { vendor: options.protocol, model: options.wire, attempt, ms: Date.now() - started })
-          throw error
-        }
-        const timedOut = deadline.signal.aborted
-        const written = `${options.protocol} ${options.wire}: ${dialect.diagnostic(error)}`
-        if (OVERFLOW_SIGNS.test(written)) {
-          this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
-          throw new ProcessorFault("context_overflow", "the compiled context exceeds the model window", { cause: error })
-        }
-        if (spendLimited(error)) {
-          this.#log.fault("wire_spend_limited", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: String(error).slice(0, 200) })
-          throw new ProcessorFault("spend_limit", "the provider refused the pass for spend, not rate: the account's cap or balance is exhausted and no wait mends it — the operator must raise it", { cause: error })
-        }
-        if ((timedOut || retryable(error)) && attempt < options.maxAttempts) {
-          const waitMs = retryDelay(options.retryDelayMs, attempt)
-          this.#log.warn("wire_retry", {
-            vendor: options.protocol,
-            model: options.wire,
-            attempt,
-            maxAttempts: options.maxAttempts,
-            waitMs,
-            ms: Date.now() - started,
-            hint: String(error).slice(0, 200),
-          })
-          await wait(waitMs, signal)
-          continue
-        }
-        this.#log.fault("wire_failed", { vendor: options.protocol, model: options.wire, ms: Date.now() - started, hint: written.slice(0, 300) })
-        // the adapter's own selection of the public diagnostic (§10): the
-        // bounded named fields ride the record's fault; the raw cause stays
-        // diagnostic data behind it
-        throw new ProcessorFault("infer_failed", `the model did not complete the cycle: ${written}`, { cause: error })
+        if (signal?.aborted === true) throw signal.reason
+        if (attempt >= options.maxAttempts || !retryable(error)) throw error
+        const wait = Math.min(options.retryDelayMs * 2 ** (attempt - 1), 30_000)
+        options.log?.warn("retry", { model: options.model, attempt, wait, reason: error instanceof Error ? error.message : String(error) })
+        await delay(wait, signal)
       } finally {
-        accepting = false
         clearTimeout(timer)
-        clearTimeout(idleTimer)
       }
     }
     throw new Error("unreachable model attempt boundary")

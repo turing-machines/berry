@@ -1,28 +1,27 @@
-import type { Model, Listener } from "../model/model.ts"
-import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
 import type { Logger } from "../infra/log.ts"
+import type { ModelCatalog, ReasoningEffort } from "../model/catalog.ts"
+import type { Model } from "../processor/model.ts"
 import { ChatModel } from "./chat-model.ts"
 
-export type ModelAssemblerOptions = Readonly<{
+export type ModelFactoryOptions = Readonly<{
   catalog: ModelCatalog
   environment: Readonly<Record<string, string | undefined>>
-  listener?: Listener
   maxAttempts: number
-  attemptTimeoutMs: number
-  idleTimeoutMs: number
+  timeoutMs: number
   retryDelayMs: number
+  fetch: typeof globalThis.fetch
   log?: Logger
 }>
 
-/** A catalog entry becomes one configured model object. */
-export class ModelAssembler {
-  readonly #options: ModelAssemblerOptions
+/** Constructs a Model from one catalog row and explicit host configuration. */
+export class ModelFactory {
+  readonly #options: ModelFactoryOptions
 
-  constructor(options: ModelAssemblerOptions) {
+  constructor(options: ModelFactoryOptions) {
     this.#options = options
   }
 
-  model(name: string, overrides?: Readonly<{ reasoningEffort?: ReasoningEffort }>): Model {
+  create(name: string, overrides?: Readonly<{ reasoningEffort?: ReasoningEffort; maxOutput?: number }>): Model {
     const entry = this.#options.catalog.entry(name)
     const key = this.#options.environment[entry.provider.authEnv]
     if (key === undefined || key === "") throw new Error(`model ${name}: set ${entry.provider.authEnv}`)
@@ -30,18 +29,16 @@ export class ModelAssembler {
     return new ChatModel({
       protocol: entry.provider.protocol,
       key,
-      wire: entry.wire,
-      ...(entry.provider.baseUrl === undefined ? {} : { baseUrl: entry.provider.baseUrl }),
-      ...(this.#options.listener === undefined ? {} : { listener: this.#options.listener }),
-      maxOutput: entry.maxOutput,
+      model: entry.wire,
+      ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
+      maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       ...(entry.temperature === undefined ? {} : { temperature: entry.temperature }),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(entry.upstream === undefined ? {} : { upstream: entry.upstream }),
-      inputModalities: entry.inputModalities,
       maxAttempts: this.#options.maxAttempts,
-      attemptTimeoutMs: this.#options.attemptTimeoutMs,
-      idleTimeoutMs: this.#options.idleTimeoutMs,
+      timeoutMs: this.#options.timeoutMs,
       retryDelayMs: this.#options.retryDelayMs,
+      fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
     })
   }
