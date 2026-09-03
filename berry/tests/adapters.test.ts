@@ -655,6 +655,33 @@ test("isolated Computer bounds a session to its own pid namespace: a launcher's 
   assert.equal(new TextDecoder().decode(clean.stderr), "")
 })
 
+test("THE ISOLATOR'S OWN ARGUMENTS ride a pipe: the sandbox's process list names no host path and quotes no epilogue", async (t) => {
+  if (!HostComputer.isolationAvailable()) {
+    t.skip("bubblewrap is unavailable")
+    return
+  }
+  const directory = mkdtempSync(join(import.meta.dirname, "..", ".test-machine-directory-"))
+  const root = join(directory, "workspace")
+  t.after(() => {
+    rmSync(directory, { recursive: true })
+  })
+  const computer = new HostComputer({ root, temporary: join(root, ".tmp"), programs: join(directory, "programs"), hidden: [directory], environment: { PATH: process.env["PATH"] } })
+  const sessions = new ComputerSessions({ computer, memory: volatileMemory() })
+  t.after(() => sessions.shutdown())
+
+  const result = await sessions.run({ kind: "bash", command: "tr '\\0' ' ' < /proc/1/cmdline; echo; ps -eo pid,args" }, {})
+  assert.equal(result.exitCode, 0)
+  const out = new TextDecoder().decode(result.stdout)
+  assert.match(out, /^bwrap --args 3 -- \/bin\/sh \/\.programs\/[0-9a-f]{64} \/bin\/bash -o pipefail -lc /)
+  // the composition's private paths never enter the sandbox's own view of itself
+  assert.doesNotMatch(out, new RegExp(directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+  assert.doesNotMatch(out, /--ro-bind|--tmpfs|process\(es\) this command started/)
+  // the epilogue is a program by its address, and the bound still holds
+  assert.match(out, /\/bin\/sh \/\.programs\/[0-9a-f]{64}/)
+  const bound = await sessions.run({ kind: "bash", command: "nohup sleep 3114 >/dev/null 2>&1 & echo started" }, {})
+  assert.match(new TextDecoder().decode(bound.stderr), /\[1 process\(es\) this command started were still running/)
+})
+
 test("isolated Computer reads the sandbox's own /workspace spelling as its cwd", async (t) => {
   if (!HostComputer.isolationAvailable()) {
     t.skip("bubblewrap is unavailable")

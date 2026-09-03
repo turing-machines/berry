@@ -340,7 +340,7 @@ test("power-on revives each session alive in the record, quietly, with its seque
   await sessions.shutdown()
 })
 
-test("revival reapplies the recorded route selector to the restarted process instead of reviving an old endpoint", async () => {
+test("revival reapplies the recorded route selector to the restarted process instead of reviving an old endpoint", async (t) => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const tag = memory.append(BlockDraft.data([], "world"))
@@ -356,6 +356,7 @@ test("revival reapplies the recorded route selector to the restarted process ins
     },
   }]))
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  t.after(() => sessions.shutdown().catch(() => undefined))
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
   const recorded = memory.get(receipt)
@@ -367,7 +368,8 @@ test("revival reapplies the recorded route selector to the restarted process ins
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"endpoint":"http://127.0.0.1:7444/?new=lease"}\n') })
   await until(() => sessions.route(process) !== undefined)
   assert.deepEqual(sessions.route(process), { process, target: "http://127.0.0.1:7444/?new=lease", title: "service", raise: true })
-  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "service", raise: true }])
+  // the row stands on the program's word; the tab waits for a presentable answer nothing here gives
+  assert.deepEqual(sessions.views(), [])
   await until(() => notices.some((notice) => notice.content.some((part) => part.kind === "text" && part.text.includes("live route address"))))
   const record = notices.flatMap((notice) => notice.content).flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
   assert.doesNotMatch(record, /7444|lease/)
@@ -598,10 +600,11 @@ test("never omits stream noise and records only terminal state without waking", 
   await sessions.shutdown()
 })
 
-test("a launch route selects and redacts a third-party JSON endpoint even on a terminal-policy stream", async () => {
+test("a launch route selects and redacts a third-party JSON endpoint even on a terminal-policy stream", async (t) => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  t.after(() => sessions.shutdown().catch(() => undefined))
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"c".repeat(63)}a`)
@@ -613,7 +616,7 @@ test("a launch route selects and redacts a third-party JSON endpoint even on a t
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode(`routine log\n{"type":"server-started","port":7319,"origin":"http://127.0.0.1:7319","key":"${key}","url":"http://127.0.0.1:7319/?key=${key}"}\n`) })
   await until(() => notices.length >= 1)
   assert.deepEqual(sessions.route(process), { process, target: `http://127.0.0.1:7319/?key=${key}`, title: "panel", raise: true })
-  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "panel", raise: true }])
+  assert.deepEqual(sessions.views(), []) // no upstream answers here: the row stands, the tab waits
   const spoken = notices[0]?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? ""
   assert.equal(notices[0]?.wake, false)
   assert.match(spoken, /server-started/)
@@ -901,10 +904,11 @@ test("THE CONCEALMENT is one law over every observation: a command's output that
   await sessions.shutdown()
 })
 
-test("a stdout route declaration publishes one process-owned route: the record keeps a marker, refusal states itself, withdrawal and death forget it", async () => {
+test("a stdout route declaration publishes one process-owned route: the record keeps a marker, refusal states itself, withdrawal and death forget it", async (t) => {
   const computer = new FakeComputer()
   const memory = volatileMemory()
   const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5 })
+  t.after(() => sessions.shutdown().catch(() => undefined))
   const notices: SessionNotice[] = []
   sessions.connect((notice) => notices.push(notice))
   const origin = Address.parse(`sha256:${"d".repeat(64)}`)
@@ -923,16 +927,15 @@ test("a stdout route declaration publishes one process-owned route: the record k
 
   // a loopback declaration publishes; the address lives in the registry alone
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('serving\n{"route":{"url":"http://127.0.0.1:7311/","title":"terminal"}}\n') })
-  await until(() => sessions.views().length === 1)
-  assert.deepEqual(sessions.route(process), { process, target: "http://127.0.0.1:7311/", title: "terminal", raise: true })
-  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "terminal", raise: true }])
+  await until(() => sessions.route(process) !== undefined)
+  assert.deepEqual({ ...sessions.route(process), presentable: undefined }, { process, target: "http://127.0.0.1:7311/", title: "terminal", raise: true, presentable: undefined })
+  assert.deepEqual(sessions.views(), []) // a tab waits for a presentable answer
   assert.match(spoken(), /live route published: "terminal"/)
   assert.doesNotMatch(spoken(), /7311/)
 
   // null withdraws; death would forget likewise
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"route":null}\n') })
-  await until(() => sessions.views().length === 0)
-  assert.equal(sessions.route(process), undefined)
+  await until(() => sessions.route(process) === undefined)
   assert.match(spoken(), /live route withdrawn/)
 
   external.emit({ kind: "stdout", bytes: new TextEncoder().encode('{"route":{"url":"http://localhost:7311/","title":"again"}}\n') })
@@ -1352,7 +1355,7 @@ test("revival re-probes a recorded declared endpoint, and the probe ends with th
   assert.ok(recorded !== undefined)
   sessions.restore([recorded])
   await until(() => sessions.route(process) !== undefined)
-  assert.deepEqual(sessions.route(process), { process, target: `http://127.0.0.1:${address.port}/`, title: "service", raise: true, declared: true })
+  assert.deepEqual(sessions.route(process), { process, target: `http://127.0.0.1:${address.port}/`, title: "service", raise: true, declared: true, presentable: true })
   const external = computer.processes[0] as FakeProcess
   external.emit({ kind: "exit", code: 0, signal: null })
   await until(() => sessions.route(process) === undefined)
@@ -1480,4 +1483,92 @@ test("THE BODY AS RECEIVED: a 200 whose body never came is stated as empty on th
   for (const expected of ["info session_opened", "info route_declared", "info session_wait", "trace route_probe", "info route_published", "trace session_event", "info session_wait_settled"]) {
     assert.ok(lines.includes(expected), `${expected} in ${lines.join(", ")}`)
   }
+})
+
+test("THE PRESENTABLE ANSWER: a titled route on a 404 stands as transport, raises no tab, and the tab rises on the first 2xx; an API-only route owes no tab", { timeout: 10_000 }, async (t) => {
+  let ready = false
+  const server = createServer((request, response) => {
+    if (request.url === "/api") {
+      response.writeHead(404, { "content-type": "text/plain" })
+      response.end("nothing at /")
+      return
+    }
+    response.writeHead(ready ? 200 : 404, { "content-type": "text/html; charset=utf-8" })
+    response.end(ready ? "<h1>ready</h1>" : "<h1>not found</h1>")
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 500 })
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const notices: SessionNotice[] = []
+  sessions.connect((notice) => notices.push(notice))
+  const tool = new SpawnTool({ sessions, memory })
+
+  const output = Address.parse(`sha256:${"e".repeat(63)}7`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const content = await tool.invoke({ command: "python3 app.py", waitFor: "stdout", timeoutMs: 8_000, notify: "every", route: { url: `http://127.0.0.1:${address.port}/`, title: "app" } }, undefined, invocation)
+  const receipt = content[0]?.kind === "json" ? content[0].value as Record<string, unknown> : undefined
+  assert.equal(receipt?.["route"], "published")
+  assert.equal(receipt?.["view"], "waiting")
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken, /upstream answered 404 text\/html; charset=utf-8, \d+ bytes in \d+ ms; not a presentable page, so the glass raises no tab yet; the machine keeps probing, and the tab rises on the first 2xx or 3xx answer/)
+  const process = sessions.name(output, 0)
+  assert.equal(sessions.route(process)?.presentable, false)
+  assert.deepEqual(sessions.views(), [])
+  tool.committed(invocation)
+
+  // the page arrives: the tab rises, and the moment is a second route event
+  ready = true
+  for (let attempt = 0; attempt < 300 && sessions.views().length === 0; attempt += 1) await wait(20)
+  assert.deepEqual(sessions.views(), [{ kind: "route", process, title: "app", raise: true }])
+  await until(() => routeEvents(notices) === 1)
+  const raised = notices.find((notice) => notice.content.some((part) => part.kind === "json" && (part.value as { event?: string }).event === "route"))
+  const status = raised?.content[0]?.kind === "json" ? raised.content[0].value as Record<string, unknown> : undefined
+  assert.equal(status?.["view"], "raised")
+  assert.match(raised?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("") ?? "", /upstream answered 200 .*; the glass raises its live tab/)
+
+  // an API-only route stands on its first answer, 404 included, and its watch ends there
+  const api = { output, at: 1, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const apiContent = await tool.invoke({ command: "python3 api.py", waitFor: "stdout", timeoutMs: 8_000, notify: "every", route: { url: `http://127.0.0.1:${address.port}/api` } }, undefined, api)
+  const apiReceipt = apiContent[0]?.kind === "json" ? apiContent[0].value as Record<string, unknown> : undefined
+  assert.equal(apiReceipt?.["route"], "published")
+  assert.equal(apiReceipt?.["view"], undefined)
+  assert.match(apiContent.flatMap((part) => part.kind === "text" ? [part.text] : []).join(""), /upstream answered 404 text\/plain, \d+ bytes in \d+ ms; the route proxies it; an API-only route owes no tab/)
+  tool.committed(api)
+  await wait(300)
+  assert.equal(routeEvents(notices), 1)
+})
+
+test("THE DOCUMENT'S OWN NAME: an HTML answer's title rides the route evidence, so a listing stood on as the page names itself", { timeout: 10_000 }, async (t) => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+    response.end("<html><head>\n<title>  Index of &lt;/.&gt;\n </title></head><body><h1>Index of /.</h1><ul><li><a href=\"/index.html\">index.html</a></li></ul></body></html>")
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  const computer = new FakeComputer()
+  const memory = volatileMemory()
+  const sessions = new ComputerSessions({ computer, memory, launchWindowMs: 0, stopGraceMs: 5, routeProbeMs: 2_000 })
+  t.after(async () => {
+    await sessions.shutdown().catch(() => undefined)
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  sessions.connect(() => undefined)
+  const output = Address.parse(`sha256:${"e".repeat(63)}8`)
+  const invocation = { output, at: 0, tool: "spawn", args: {}, references: new Map<string, Address>() }
+  const tool = new SpawnTool({ sessions, memory })
+  const content = await tool.invoke({ command: "python3 -u server.py", waitFor: "stdout", timeoutMs: 8_000, route: { url: `http://127.0.0.1:${address.port}/`, title: "ps dashboard" } }, undefined, invocation)
+  const evidence = content.find((part) => part.kind === "json" && (part.value as { event?: string }).event === "route")
+  assert.ok(evidence !== undefined && evidence.kind === "json")
+  assert.equal((evidence.value as { upstream: { title?: string } }).upstream.title, "Index of </.>")
+  const spoken = content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("")
+  assert.match(spoken, /upstream answered 200 text\/html; charset=utf-8, \d+ bytes, titled “Index of <\/\.>” in \d+ ms; the glass raises its live tab/)
+  tool.committed(invocation)
 })

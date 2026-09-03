@@ -1124,8 +1124,16 @@ every road names the `/route/<process>/` door, and because only
 make and admits the answer — status, media type and the body as received,
 its byte count beside the length the headers declared (an empty 2xx says it
 renders blank: a server once returned its page to nobody and a probe that
-cancelled the body called it healthy twice), or the refusal — as a `route`
-event. THE EVIDENCE RIDES THE RECEIPT: a routed spawn's awaited
+cancelled the body called it healthy twice), an HTML answer's own `<title>`
+as the tab will show it (a listing titled "Index of /." once stood as "the
+page"), or the refusal — as a `route`
+event. THE PRESENTABLE ANSWER: a route's row stands on the first
+answer of any status — transport, the port listens — but a titled route's
+VIEW stands only on a presentable answer, 2xx or 3xx, the readiness canon,
+and the machine keeps probing a titled route until one arrives; each of
+those two moments is a `route` event, the receipt names the view as raised
+or waiting, and the glass derives the tab from the row's last verdict (a
+404 once stood on the operator's dock as "the page"). THE EVIDENCE RIDES THE RECEIPT: a routed spawn's awaited
 observation admits the route's standing, and when its observed line
 published the route it runs through the probe's answer within the same wall,
 so the spawn result already carries the upstream's answer and the event
@@ -1194,7 +1202,13 @@ it — is refused before launch, because an empty success teaches a false
 world; so is a command whose first word names a workspace file the kernel
 would refuse to execute (no execute bit), because exit 126 a moment later
 teaches less than the refusal that names the script's own interpreter and
-puts args after the command. The stream is observed as written: the
+puts args after the command. THE ISOLATOR'S OWN ARGUMENTS ride a pipe,
+never its command line: the bind list spells the composition's private host
+paths — the record root, the workspace, where the secrets file lives — and
+under a pid namespace the isolator is PID 1, so `ps` inside would print them
+into the record; with `--args FD` the sandbox's own view names `bwrap --args
+3`, the session epilogue is a materialized program named by its address,
+and the reaper stays. The stream is observed as written: the
 computer runs Python unbuffered (`PYTHONUNBUFFERED=1`, the composition's
 word still wins), and an awaited spawn whose route no line published
 within the wall says `route: "unpublished"` and names the buffered pipe —

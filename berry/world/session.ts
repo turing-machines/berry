@@ -16,7 +16,7 @@ export type SessionTerminal = "exit" | "lost" | "suspended"
  * came renders blank (a live model's server returned its bytes to nobody
  * and the probe, having cancelled the body, called the page healthy twice). */
 export type RouteEvidence =
-  | Readonly<{ status: number; mediaType?: string; bytes: number; declared?: number; truncated?: true; ms: number }>
+  | Readonly<{ status: number; mediaType?: string; bytes: number; declared?: number; truncated?: true; title?: string; ms: number }>
   | Readonly<{ error: string; ms: number }>
 
 /** One event on a session's road: a stream frame, a terminal, a revival,

@@ -529,13 +529,15 @@ export class SpawnTool implements Tool {
       // see from inside — the readiness line sitting in a runtime's pipe
       // buffer, the declared port not yet bound (a live model read a timed-out
       // wait as "route registered" twice and sent the operator to an empty glass)
-      const published = launch.route === undefined ? undefined : this.#sessions.route(process) !== undefined
+      const standing = launch.route === undefined ? undefined : this.#sessions.route(process)
+      const published = launch.route === undefined ? undefined : standing !== undefined
+      const view = launch.route?.title === undefined || standing === undefined ? {} : { view: standing.presentable === true ? "raised" : "waiting" }
       const unpublished = launch.route !== undefined && observation !== undefined && published === false && state === "running"
         ? [{ kind: "text" as const, text: unpublishedRoute(launch.route, observation, this.#sessions.wall(timeoutMs)) }]
         : []
       return [{
         kind: "json",
-        value: { ok: true, process, state, launch: this.#sessions.describe(launch), ...(outcome === undefined ? {} : { awaited: waitFor as string, outcome }), ...(published === undefined ? {} : { route: published ? "published" : "unpublished" }) },
+        value: { ok: true, process, state, launch: this.#sessions.describe(launch), ...(outcome === undefined ? {} : { awaited: waitFor as string, outcome }), ...(published === undefined ? {} : { route: published ? "published" : "unpublished" }), ...view },
       }, ...(launch.kind === "program" ? [{ kind: "block" as const, block: launch.program }] : []), ...(observation?.content ?? []), ...unpublished]
     } catch (error) {
       takePending(this.#pending, key)

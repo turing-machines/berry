@@ -30,8 +30,12 @@ import { settledWithin, utf8Text } from "./session.ts"
  * renders; the machine only relays opaque driving bytes — see pane.ts). */
 /** One standing route. A `declared` row came from the launch's own word
  * and is nobody's secret; every other row is a selected endpoint the
- * registry alone holds. */
-export type LiveRoute = Readonly<{ process: string; target: string; title?: string; raise?: boolean; declared?: true }>
+ * registry alone holds. `presentable` is the last probe's verdict on the
+ * page: a 2xx or 3xx answer, the readiness canon — a titled route's tab
+ * rises only on it. */
+export type LiveRoute = Readonly<{ process: string; target: string; title?: string; raise?: boolean; declared?: true; presentable?: boolean }>
+/** THE PRESENTABLE ANSWER: what a live tab may be raised on. */
+export const presentable = (upstream: RouteEvidence): boolean => "status" in upstream && upstream.status >= 200 && upstream.status < 400
 export type LiveView = Readonly<{ process: string; title: string; raise: boolean }> &
   (Readonly<{ kind: "route" }> | Readonly<{ kind: "pane" }>)
 const ROUTE_ADDRESS_MARKER = "[live route address — held only by the process registry]"
@@ -57,10 +61,27 @@ export const evidenceText = (upstream: RouteEvidence): string => {
     ? `${upstream.bytes} of ${upstream.declared} declared bytes`
     : `${upstream.bytes}${upstream.truncated === true ? "+" : ""} bytes`
   const blank = upstream.bytes === 0 && upstream.status >= 200 && upstream.status < 300 ? " — an empty body renders blank" : ""
-  return `upstream answered ${upstream.status}${media}, ${body} in ${upstream.ms} ms${blank}`
+  const named = upstream.title === undefined ? "" : `, titled “${upstream.title}”`
+  return `upstream answered ${upstream.status}${media}, ${body}${named} in ${upstream.ms} ms${blank}`
 }
 /** How much of a probed body the machine reads before it stops counting. */
 const PROBE_BODY_BOUND = 4 * 1024 * 1024
+/** How much of an HTML answer's head the machine keeps to read its title. */
+const TITLE_BOUND = 64 * 1024
+/** THE DOCUMENT'S OWN NAME: an HTML answer's `<title>`, as the tab will
+ * show it — a structural fact of the page, not a reading of its content
+ * (a live tab once stood on "Index of /." while the receipt said 200 and
+ * the model called the listing its page). Entities the title itself uses
+ * read back; whitespace collapses; long titles are cut. */
+const titleOf = (head: string): string | undefined => {
+  const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)
+  if (match?.[1] === undefined) return undefined
+  const text = match[1]
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ").trim()
+  if (text === "") return undefined
+  return text.length > 80 ? `${text.slice(0, 77)}…` : text
+}
 
 type PaneLease = Readonly<{ session: PaneSession; title: string; raise: boolean }>
 
@@ -136,7 +157,10 @@ export class LiveRegistry {
    * from the spawn's intent alone (two launchers died at argv and the
    * glass had already raised two dead tabs). */
   views(): readonly LiveView[] {
-    const routed = [...this.#routes.values()].flatMap((route): readonly LiveView[] => route.title === undefined
+    // a titled route is a view from the first presentable answer, never from
+    // the program's word or the spawn's intent alone (a 404 once stood on
+    // the operator's dock for half a minute as "the page")
+    const routed = [...this.#routes.values()].flatMap((route): readonly LiveView[] => route.title === undefined || route.presentable !== true
       ? []
       : [{ kind: "route", process: route.process, title: route.title, raise: route.raise ?? true }])
     const panes = [...this.#panes.entries()].flatMap(([process, pane]): readonly LiveView[] => pane.session.driven
@@ -276,7 +300,7 @@ export class LiveRegistry {
     this.#endProbe(process)
     this.#routes.set(process, { process, target: endpoint, ...(title === undefined ? {} : { title, raise }) })
     this.#deps.log?.info("route_published", { process, door: routeDoor(process), origin: new URL(endpoint).origin, ...(title === undefined ? {} : { title }), binding: "selected" })
-    this.#probe(process, endpoint, title)
+    this.#watch(process, endpoint, title, raise, false)
     return { ok: true, message: `[live route published${title === undefined ? "" : `: \"${title}\"`} at ${routeDoor(process)} — ${ROUTE_ADDRESS_MARKER}; the machine probes the upstream and its answer is the route event]` }
   }
 
@@ -291,34 +315,8 @@ export class LiveRegistry {
   declare(process: string, route: SessionRoute & Readonly<{ url: string }>): void {
     const endpoint = loopbackEndpoint(route.url)
     if (endpoint === undefined) return
-    this.#endProbe(process)
-    const controller = new AbortController()
-    this.#probing.set(process, controller)
-    const title = route.title
-    const origin = new URL(endpoint).origin
-    this.#deps.log?.info("route_declared", { process, origin, ...(title === undefined ? {} : { title }) })
-    const standing = (): boolean => !controller.signal.aborted && !this.#deps.closing() && this.#deps.alive(process) && !this.#routes.has(process)
-    void (async () => {
-      const started = Date.now()
-      let interval = 100
-      let attempt = 0
-      while (standing()) {
-        attempt += 1
-        const answer = await this.#get(endpoint, controller.signal)
-        this.#deps.log?.trace("route_probe", { process, attempt, ...answer })
-        if (!standing()) break
-        if ("status" in answer) {
-          this.#routes.set(process, { process, target: endpoint, ...(title === undefined ? {} : { title, raise: route.raise ?? true }), declared: true })
-          this.#deps.log?.info("route_published", { process, door: routeDoor(process), origin, ...(title === undefined ? {} : { title }), binding: "declared", attempts: attempt, ms: Date.now() - started })
-          this.#deps.deliver(process, { kind: "route", ...(title === undefined ? {} : { title }), upstream: { ...answer, ms: Date.now() - started } })
-          break
-        }
-        // the back-off: one bounded wait that nothing settles, cut short by the abort
-        await settledWithin(new Promise(() => undefined), interval, controller.signal)
-        interval = Math.min(interval * 2, 1_000)
-      }
-      if (this.#probing.get(process) === controller) this.#probing.delete(process)
-    })()
+    this.#deps.log?.info("route_declared", { process, origin: new URL(endpoint).origin, ...(route.title === undefined ? {} : { title: route.title }) })
+    this.#watch(process, endpoint, route.title, route.raise ?? true, true)
   }
 
   #endProbe(process: string): void {
@@ -328,17 +326,63 @@ export class LiveRegistry {
     probing.abort()
   }
 
-  /** The machine holds the endpoint, so the machine makes the one GET a
-   * caller would make to see whether the server answers, and the answer
-   * enters the record as a route receipt: status and media type, or the
-   * refusal — evidence, never a gate, and stale once the route moved on. */
-  #probe(process: string, target: string, title?: string): void {
+  /** THE WATCH over one endpoint, the machine's own GET repeated with a
+   * back-off to one probe a second, for as long as the process lives and
+   * the route has not yet reached its standing: a declared row stands on
+   * the first answer of any status (transport — the port listens), and a
+   * titled route's VIEW stands on the first PRESENTABLE answer, 2xx or
+   * 3xx, the readiness canon. Each of those two moments enters the record
+   * as a route event; a selected row's refused first probe enters once
+   * too, as it always did. The row keeps the last verdict, and `views`
+   * derives the tab from it — evidence, never intent. */
+  #watch(process: string, endpoint: string, title: string | undefined, raise: boolean, declared: boolean): void {
+    this.#endProbe(process)
     if (!this.#deps.alive(process)) return
-    void this.#get(target).then((upstream) => {
-      this.#deps.log?.trace("route_probe", { process, attempt: 1, ...upstream })
-      if (this.#deps.closing() || !this.#deps.alive(process) || this.#routes.get(process)?.target !== target) return
-      this.#deps.deliver(process, { kind: "route", ...(title === undefined ? {} : { title }), upstream })
-    })
+    const controller = new AbortController()
+    this.#probing.set(process, controller)
+    const standing = (): boolean => !controller.signal.aborted && !this.#deps.closing() && this.#deps.alive(process)
+    const row = (): LiveRoute | undefined => this.#routes.get(process)
+    const held = (): boolean => row()?.target === endpoint
+    void (async () => {
+      const started = Date.now()
+      let interval = 100
+      let attempt = 0
+      let answered = false
+      while (standing()) {
+        attempt += 1
+        const answer = await this.#get(endpoint, controller.signal)
+        this.#deps.log?.trace("route_probe", { process, attempt, ...answer })
+        if (!standing() || (!declared && !held())) break
+        const upstream: RouteEvidence = declared ? { ...answer, ms: Date.now() - started } : answer
+        const status = "status" in answer
+        const shown = status && presentable(answer)
+        const deliver = (): void => this.#deps.deliver(process, { kind: "route", ...(title === undefined ? {} : { title }), upstream })
+        if (status && !held()) {
+          // the first answer: the declared row stands (transport)
+          this.#routes.set(process, { process, target: endpoint, ...(title === undefined ? {} : { title, raise }), declared: true, presentable: shown })
+          this.#deps.log?.info("route_published", { process, door: routeDoor(process), origin: new URL(endpoint).origin, ...(title === undefined ? {} : { title }), binding: "declared", attempts: attempt, ms: Date.now() - started, presentable: shown })
+          answered = true
+          deliver()
+        } else if (held()) {
+          const before = row() as LiveRoute
+          if (status) this.#routes.set(process, { ...before, presentable: shown })
+          // the first answer of a selected row, refused or not, and the first
+          // presentable answer after a non-presentable one, are the events
+          if (!answered || (shown && before.presentable !== true)) {
+            answered = true
+            if (shown && before.presentable !== true) this.#deps.log?.info("route_presentable", { process, attempts: attempt, ms: Date.now() - started })
+            deliver()
+          }
+        }
+        // the standing reached: an untitled route on any answer, a titled one
+        // on a presentable answer
+        if (held() && answered && (title === undefined || row()?.presentable === true)) break
+        // the back-off: one bounded wait that nothing settles, cut short by the abort
+        await settledWithin(new Promise(() => undefined), interval, controller.signal)
+        interval = Math.min(interval * 2, 1_000)
+      }
+      if (this.#probing.get(process) === controller) this.#probing.delete(process)
+    })()
   }
 
   /** One GET against an upstream under the probe wall: what it answered —
@@ -362,10 +406,17 @@ export class LiveRegistry {
         const declared = length !== null && /^\d+$/.test(length) ? Number(length) : undefined
         let bytes = 0
         let truncated = false
+        const html = mediaType !== null && /^text\/html\b/i.test(mediaType)
+        const head: Uint8Array[] = []
+        let headBytes = 0
         if (response.body !== null) {
           try {
             for await (const chunk of response.body) {
               bytes += chunk.length
+              if (html && headBytes < TITLE_BOUND) {
+                head.push(chunk)
+                headBytes += chunk.length
+              }
               if (bytes >= PROBE_BODY_BOUND) {
                 truncated = true
                 await response.body.cancel().catch(() => undefined)
@@ -376,7 +427,8 @@ export class LiveRegistry {
             /* a body cut short is counted as far as it came */
           }
         }
-        return { status: response.status, ...(mediaType === null ? {} : { mediaType }), bytes, ...(declared === undefined ? {} : { declared }), ...(truncated ? { truncated: true as const } : {}), ms: Date.now() - started }
+        const title = html ? titleOf(new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(head).subarray(0, TITLE_BOUND))) : undefined
+        return { status: response.status, ...(mediaType === null ? {} : { mediaType }), bytes, ...(declared === undefined ? {} : { declared }), ...(truncated ? { truncated: true as const } : {}), ...(title === undefined ? {} : { title }), ms: Date.now() - started }
       }, (error: unknown): RouteEvidence => ({ error: describe(error), ms: Date.now() - started }))
       .finally(() => {
         clearTimeout(timer)

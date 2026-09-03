@@ -10,7 +10,7 @@ import type { Computer, ComputerProcess } from "./computer.ts"
 import type { SessionLaunch } from "./launch.ts"
 import { describeLaunch, externalLaunch, restoreLaunch } from "./launch.ts"
 import type { LiveRoute, LiveView } from "./registry.ts"
-import { evidenceText, LiveRegistry, routeDoor } from "./registry.ts"
+import { evidenceText, LiveRegistry, presentable, routeDoor } from "./registry.ts"
 import type { PaneSession } from "./pane.ts"
 import type { Delivery, SessionTerminal } from "./session.ts"
 import { ProcessSession, settledWithin, utf8Text } from "./session.ts"
@@ -765,9 +765,17 @@ export class ComputerSessions {
     if (delivery.kind === "lost" || delivery.kind === "suspended" || delivery.kind === "revived") return [{ kind: "json", value: { process, sequence, event: delivery.kind } }]
     if (delivery.kind === "route") {
       const door = routeDoor(process)
+      const shown = presentable(delivery.upstream)
+      // THE PRESENTABLE ANSWER decides the words: a titled route's tab rises
+      // on 2xx or 3xx alone; any other answer names the standing it lacks
+      const standing = delivery.title === undefined
+        ? "the route proxies it; an API-only route owes no tab"
+        : shown
+          ? "the glass raises its live tab: the operator sees this page now, and no surface declaration, browser, fetch, screenshot or further act presents it better"
+          : "not a presentable page, so the glass raises no tab yet; the machine keeps probing, and the tab rises on the first 2xx or 3xx answer"
       return [
-        { kind: "json", value: { process, sequence, event: "route", door, ...(delivery.title === undefined ? {} : { title: delivery.title }), upstream: delivery.upstream } },
-        { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}; the glass raises its live tab: the operator sees this page now, and no surface declaration, browser, fetch, screenshot or further act presents it better]\n` },
+        { kind: "json", value: { process, sequence, event: "route", door, ...(delivery.title === undefined ? {} : { title: delivery.title, view: shown ? "raised" : "waiting" }), upstream: delivery.upstream } },
+        { kind: "text", text: `[live route${delivery.title === undefined ? "" : ` "${delivery.title}"`} at ${door} — ${evidenceText(delivery.upstream)}; ${standing}]\n` },
       ]
     }
     if (delivery.kind === "pane") {

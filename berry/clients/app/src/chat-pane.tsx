@@ -155,7 +155,19 @@ export const ChatPane = ({
               <Text style={styles.emptyText}>No messages yet — say hello.</Text>
             </View>
           ) : (
-            items.map((item) => (
+            <>
+              {/* THE BEGINNING: the page's trace is the head's whole closure,
+                  so the top of the base frame's document is the record's
+                  first word — said out loud, so a reader who scrolls back
+                  to the start finds the start and not a cut */}
+              {frame === "base" ? (
+                <View style={styles.beginning} accessibilityRole="header">
+                  <View style={styles.beginningRule} />
+                  <Text style={styles.beginningText}>This is the beginning of your conversation with Berry</Text>
+                  <View style={styles.beginningRule} />
+                </View>
+              ) : null}
+              {items.map((item) => (
               <FeedRow
                 key={item.id}
                 item={item}
@@ -167,7 +179,8 @@ export const ChatPane = ({
                 {...(onOpenMemory === undefined ? {} : { onOpenMemory })}
                 onAct={(view, event) => machine.act(view, { event })}
               />
-            ))
+              ))}
+            </>
           )}
           {/* THE TAIL: what the machine is doing now (activity.ts) — the
               ghost of the answer as it forms (the same row as the record it
@@ -240,7 +253,10 @@ export const ChatPane = ({
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: color.ground },
   feed: { flex: 1 },
-  feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, gap: 10 },
+  feedContent: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", padding: 16, paddingTop: 44, gap: 10 },
+  beginning: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 6, marginBottom: 6 },
+  beginningRule: { flex: 1, height: 1, backgroundColor: color.border },
+  beginningText: { color: color.inkMuted, fontSize: 12, letterSpacing: 0.2, textAlign: "center" },
   empty: { alignItems: "center", gap: 10, paddingVertical: 48 },
   emptyText: { color: color.inkMuted, fontSize: 14 },
   jumpHost: { position: "absolute", left: 0, right: 0, alignItems: "center", pointerEvents: "box-none" },

@@ -7,6 +7,13 @@ import { Address } from "../memory/address.ts"
 import type { Computer as ComputerPort, ComputerEvent, ComputerLaunch, ComputerProcess } from "../world/computer.ts"
 
 const ISOLATOR = "bwrap"
+/** THE ISOLATOR'S OWN ARGUMENTS ride a pipe, never its command line: the
+ * bind list spells the composition's private host paths — the record
+ * root, the workspace, where the secrets file lives — and under a pid
+ * namespace the isolator is PID 1, so `ps` inside would print them all
+ * into the record (a live model read them off its own process list). With
+ * `--args FD` the visible line is `bwrap --args 3`; the reaper stays. */
+const ISOLATOR_ARGS_FD = 3
 /** THE BOUND OF A SESSION, stated at its end. Under isolation every session
  * is its own pid namespace, so nothing a command starts outlives it: a
  * launcher's daemon ends with the launcher (a live model ran a start script
@@ -14,8 +21,9 @@ const ISOLATOR = "bwrap"
  * the record). What still ran when the command returned is counted — the
  * namespace's init and this shell excluded, by shell builtins alone so no
  * fork alters the count — and said on stderr, because a silent end would
- * teach a false world. */
-const SESSION_EPILOGUE = '"$@"; rc=$?; set -- /proc/[0-9]*; left=$(($# - 2)); if [ "$left" -gt 0 ]; then printf "\\n[%s process(es) this command started were still running and end with it: a program that must outlive its command belongs in spawn, in its foreground form]\\n" "$left" >&2; fi; exit $rc'
+ * teach a false world. The script is a materialized program, so the
+ * session's process list names it by its address rather than quoting it. */
+const SESSION_EPILOGUE = '"$@"; rc=$?; set -- /proc/[0-9]*; left=$(($# - 2)); if [ "$left" -gt 0 ]; then printf "\\n[%s process(es) this command started were still running and end with it: a program that must outlive its command belongs in spawn, in its foreground form]\\n" "$left" >&2; fi; exit $rc\n'
 export const SANDBOX_WORKSPACE = "/workspace"
 const SANDBOX_PROGRAMS = "/.programs"
 const SPECIAL_ROOTS = new Set(["/dev", "/proc", "/tmp", SANDBOX_WORKSPACE])
@@ -44,6 +52,8 @@ export class HostComputer implements ComputerPort {
   readonly #hidden: readonly string[]
   readonly #isolated: boolean
   readonly #grace: number
+  /** the session epilogue as a materialized program, spelled inside as /.programs/<digest> */
+  readonly #epilogue: string | undefined
   #materialization = 0
 
   constructor(options: HostComputerOptions) {
@@ -72,6 +82,7 @@ export class HostComputer implements ComputerPort {
     this.#grace = options.terminationGraceMs ?? 2_000
     if (!Number.isSafeInteger(this.#grace) || this.#grace <= 0) throw new Error("terminationGraceMs must be a positive integer")
     if (this.#isolated && !HostComputer.isolationAvailable()) throw new Error("Computer isolation is unavailable; install bubblewrap or explicitly compose isolated: false")
+    this.#epilogue = this.#isolated ? join(SANDBOX_PROGRAMS, relative(this.#programs, this.#program(new TextEncoder().encode(SESSION_EPILOGUE)))) : undefined
   }
 
   /** One lent symlink: `<programs>/node_modules -> <composition modules>`.
@@ -104,6 +115,7 @@ export class HostComputer implements ComputerPort {
     return {
       processes: "own pid namespace: the host's processes are not visible here, and nothing a session starts outlives it",
       network: "the host's own: loopback reaches ports the host listens on, and the host reaches ports bound here",
+      hostname: "the host's own name, kept for programs that resolve it; it is no evidence that the host's processes are visible here",
       filesystem: `the host tree read-only; ${SANDBOX_WORKSPACE} and /tmp are the writable workspace`,
     }
   }
@@ -124,8 +136,8 @@ export class HostComputer implements ComputerPort {
       : launch.kind === "bash"
         ? ["/bin/bash", "-o", "pipefail", "-lc", launch.command]
         : ["/bin/sh", "-lc", launch.command]
-    const command = this.#isolated ? this.#isolatedCommand(cwd, argv) : argv
-    const child = spawn(command[0] as string, command.slice(1), {
+    const isolation = this.#isolated ? this.#isolatedCommand(cwd, argv) : undefined
+    const child = spawn(isolation === undefined ? argv[0] as string : ISOLATOR, isolation === undefined ? argv.slice(1) : ["--args", String(ISOLATOR_ARGS_FD), "--", ...isolation.command], {
       cwd,
       // The launch's own environment lands last: a capability the
       // machine minted for exactly this process (the pane drive wire)
@@ -134,8 +146,14 @@ export class HostComputer implements ComputerPort {
         ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...launch.environment }
         : { ...this.#environment, ...launch.environment },
       detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    })
+      stdio: isolation === undefined ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe", "pipe"],
+    }) as ChildProcessByStdio<Writable, Readable, Readable>
+    if (isolation !== undefined) {
+      // the isolator reads its options to EOF: NUL-separated, then closed
+      const feed = child.stdio[ISOLATOR_ARGS_FD] as Writable
+      feed.on("error", () => undefined)
+      feed.end(Buffer.concat(isolation.options.map((word) => Buffer.from(`${word}\0`))))
+    }
     const process = new HostProcess(child, this.#grace)
     await new Promise<void>((ready, reject) => {
       child.once("spawn", ready)
@@ -242,15 +260,19 @@ export class HostComputer implements ComputerPort {
     return path
   }
 
-  #isolatedCommand(cwd: string, argv: readonly string[]): readonly string[] {
+  /** The isolator's options — mounts and namespace, the part that spells
+   * host paths — fed over the arguments pipe, and the command it runs —
+   * the epilogue program and the launch — on its own command line, since
+   * the isolator takes no command from the pipe. */
+  #isolatedCommand(cwd: string, argv: readonly string[]): Readonly<{ options: readonly string[]; command: readonly string[] }> {
     const hiddenDirectories = this.#hidden.filter((path) => statSync(path).isDirectory())
     const roots = readdirSync("/").map((name) => resolve("/", name)).filter((path) => !SPECIAL_ROOTS.has(path))
     const projectedCwd = join(SANDBOX_WORKSPACE, relative(this.#root, cwd))
     const executable = argv[0]?.startsWith(`${this.#programs}/`)
       ? join(SANDBOX_PROGRAMS, relative(this.#programs, argv[0]))
       : argv[0]
-    return [
-      ISOLATOR,
+    if (this.#epilogue === undefined) throw new Error("the session epilogue is not materialized")
+    const options = [
       "--tmpfs", "/",
       ...roots.flatMap((path) => ["--ro-bind", path, path]),
       "--dev", "/dev",
@@ -264,10 +286,8 @@ export class HostComputer implements ComputerPort {
       "--chdir", projectedCwd,
       "--unshare-pid",
       "--die-with-parent",
-      "--",
-      "/bin/sh", "-c", SESSION_EPILOGUE, "_",
-      ...(executable === undefined ? [] : [executable, ...argv.slice(1)]),
     ]
+    return { options, command: ["/bin/sh", this.#epilogue, ...(executable === undefined ? [] : [executable, ...argv.slice(1)])] }
   }
 }
 

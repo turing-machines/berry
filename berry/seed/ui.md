@@ -116,8 +116,10 @@ its loopback URL to the operator, or start a second presentation server.
 
    The machine probes that endpoint until it answers and publishes the route
    on the first answer; the program owes no readiness line, and the receipt
-   carries the upstream's own answer — status, media type and the bytes the
-   body actually carried — as the route event. A third-party launcher that picks its port at run time need not
+   carries the upstream's own answer — status, media type, the bytes the
+   body actually carried and an HTML page's own title — as the route event. A titled route's tab rises
+   only on a presentable answer, 2xx or 3xx: on any other the receipt says
+   the view is waiting and the machine keeps probing. A third-party launcher that picks its port at run time need not
    know Berry either: when it prints a complete JSON readiness line
    containing its URL, set `spawn.route.from` to the RFC 6901 JSON Pointer
    for that field and `spawn.route.title` to the live-tab caption; for
