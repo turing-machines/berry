@@ -234,6 +234,7 @@ export class Processor {
       if (item.kind === "data") {
         return { kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }
       }
+      if (item.kind === "reference") return { kind: "reference", address: visibleAddress(compiled.context, item.address, "reference.address") }
       return instruction(item, compiled)
     })
     const output = appendEvent(this.#memory, { kind: "output", predecessor: before.head, items, finishReason: generation.finishReason })

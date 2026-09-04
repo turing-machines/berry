@@ -13,6 +13,7 @@ import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { encodeHex } from "../processor/hex.ts"
 import type { Model } from "../processor/model.ts"
 import { instructionId, readEvent } from "../processor/record.ts"
 
@@ -161,6 +162,50 @@ test("Processor rejects raw text targets and ambiguous ContextDescriptor tool na
 
   assert.throws(() => processor.origin(text), /JSON|context descriptor/)
   assert.throws(() => processor.compile(processor.origin(root)), /duplicate tool name/)
+})
+
+test("a child can return a newly stored program by reference and its caller can invoke it", () => {
+  const memory = volatileMemory()
+  const compiler = descriptor(memory, "compiler", "COMPILER")
+  const root = descriptor(memory, "root", "ROOT", [compiler])
+  const processor = new Processor(memory)
+  const hidden = memory.append(bytes("hidden"), [])
+  const origin = processor.origin(root)
+
+  assert.throws(() => processor.step(processor.state(origin), {
+    items: [{ kind: "reference", address: hidden.toString() }],
+    finishReason: "stop",
+  }), /not visible/)
+
+  let caller = processor.step(processor.state(origin), ScriptedModel.call("compiler", {}))
+  const waiting = processor.state(caller)
+  assert.equal(waiting.status, "waiting")
+  let child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
+  assert.ok(child !== undefined)
+
+  const programText = new Block(bytes("PROGRAM"), []).address
+  child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(bytes("PROGRAM")), edges: [] }))
+  caller = processor.select(caller, child)
+
+  const programData = contextDescriptorData({ name: "program", description: "program", parameters: schema }, 0)
+  const program = new Block(programData, [programText]).address
+  child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(programData), edges: [programText.toString()] }))
+  caller = processor.select(caller, child)
+
+  child = processor.step(processor.state(child), {
+    items: [{ kind: "reference", address: program.toString() }],
+    finishReason: "stop",
+  })
+  caller = processor.select(caller, child)
+  const joined = processor.join(caller, child)
+  const context = processor.compile(joined)
+  assert.equal(messageText(context.messages.at(-1)), program.toString())
+  assert.ok(context.addresses.includes(program.toString()))
+
+  const launched = processor.step(processor.state(joined), ScriptedModel.call("call", { target: program.toString() }))
+  const running = processor.state(launched)
+  assert.equal(running.status, "waiting")
+  assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).system : undefined, "PROGRAM")
 })
 
 test("Processor refuses to join a nonterminal child", () => {

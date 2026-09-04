@@ -18,10 +18,10 @@ export type Instruction =
   | Readonly<{ kind: "store"; data: string; edges: readonly Address[] }>
   | Readonly<{ kind: "call"; target: Address; base: "head" | "base" | Address; argument?: Json }>
 
-export type OutputItem = Text | Data | Instruction
+export type OutputItem = ContentItem | Instruction
 
 export const isInstruction = (item: OutputItem): item is Instruction => item.kind === "load" || item.kind === "store" || item.kind === "call"
-export const isOutputContent = (item: OutputItem): item is Text | Data => item.kind === "text" || item.kind === "data"
+export const isOutputContent = (item: OutputItem): item is ContentItem => !isInstruction(item)
 
 export const instructionId = (request: Address, slot: number): string => `${request}:${slot}`
 
@@ -50,7 +50,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "frame": values = [event.request]; break
     case "selection": values = [event.predecessor, event.head]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
-    case "output": values = [event.predecessor, ...event.items.flatMap((item) => item.kind === "data" ? [item.address] : isInstruction(item) ? instructionEdges(item) : [])]; break
+    case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInstruction(item) ? instructionEdges(item) : contentEdges([item]))]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
   return edgeSet(values)
@@ -156,7 +156,7 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
       const instruction = parseInstruction(item, edges)
       if (instruction !== undefined) return instruction
       const content = parseContent([item], edges)[0]
-      if (content !== undefined && content.kind !== "reference") return content
+      if (content !== undefined) return content
       throw new Error("output item is invalid")
     })
     validateOutput(finishReason, items)

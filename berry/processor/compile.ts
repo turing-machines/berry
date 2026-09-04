@@ -112,6 +112,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Compil
     if (event.kind === "output") {
       const words = event.items.filter(isOutputContent)
       const instructions = event.items.filter(isInstruction)
+      for (const visible of contentEdges(words)) addresses.add(visible.toString())
       const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item, bindings) }))
       if (calls.length > 0) addresses.add(address.toString())
       messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }) })

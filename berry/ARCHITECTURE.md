@@ -222,7 +222,10 @@ Input content and non-instruction output items use this algebra:
 text(value) | reference(address) | data(address, mediaType)
 ```
 
-`reference` exposes an Address as text. `data` projects the addressed Block's
+`reference` records an edge and exposes its Address as text. A Model may output
+only a reference already visible in its compiled Context. A closed-call result
+therefore transfers both reachability and addressability of that Block to its
+caller without copying it. `data` projects the addressed Block's
 bytes as a native model content part under a canonical lowercase IANA media
 type. On outside input, and on binary Model output, Processor first appends the
 bytes as a leaf and records only `data(address, mediaType)` in the event. The
