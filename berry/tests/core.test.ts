@@ -3,17 +3,34 @@ import test from "node:test"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { seed } from "../composition/seed.ts"
-import { readSeedSource } from "../composition/source.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { readSource, type RoutineSource } from "../composition/source.ts"
 import { link } from "../link.ts"
 import { Machine } from "../machine.ts"
-import { Block } from "../memory/block.ts"
+import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
+import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
+import { routineData, readRoutine } from "../processor/routine.ts"
 import type { Model } from "../processor/model.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
+const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
+const definition = (name: string, tools: readonly string[] = []): RoutineSource => Object.freeze({
+  name,
+  description: name,
+  parameters: schema,
+  tools,
+  body: name.toUpperCase(),
+})
+
+const routine = (memory: Memory, name: string, system: string, callees: readonly ReturnType<Memory["append"]>[] = []) => {
+  const text = memory.append(bytes(system), [])
+  const edges = edgeSet([text, ...callees])
+  return memory.append(routineData({ name, description: `${name} routine`, parameters: schema }, edges.findIndex((edge) => edge.equals(text))), edges)
+}
+
 const resultMessages = (context: Parameters<Model["generate"]>[0]) => context.messages.filter((message) => message.role === "tool")
 const messageText = (message: Parameters<Model["generate"]>[0]["messages"][number] | undefined): string => message?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
 
@@ -42,100 +59,127 @@ test("Bundle is the canonical byte form of one rooted closure", () => {
   assert.deepEqual(exportBundle(target, root), bundle)
 })
 
-test("link resolves symbols before runtime and leaves only addresses", () => {
+test("link resolves a RelocatableGraph and erases symbols", () => {
   const memory = volatileMemory()
   const root = link(memory, {
     root: "root",
-    units: new Map([
-      ["root", ["child=", { symbol: "child" }]],
-      ["child", ["value"]],
+    blocks: new Map([
+      ["root", { data: [{ symbol: "child", value: "address" }, { symbol: "child", value: "index" }], edges: ["child"] }],
+      ["child", { data: [bytes("value")], edges: [] }],
     ]),
   })
   const block = memory.get(root)
   const child = block?.edges[0]
 
   assert.ok(block !== undefined && child !== undefined)
-  assert.equal(new TextDecoder().decode(block.data()), `child=${child}`)
+  assert.deepEqual(block.data().slice(0, 32), child.bytes())
+  assert.equal(new DataView(block.data().buffer).getUint32(32), 0)
   assert.equal(new TextDecoder().decode(memory.get(child)?.data()), "value")
   assert.equal(closure(memory, root).length, 2)
 })
 
-test("the operating source frontend erases frontmatter and emits address catalogs", () => {
-  const compiled = seed(readSeedSource(new URL("../seed", import.meta.url).pathname))
+test("source compilation emits Routine closure and erases source syntax", () => {
+  const compiled = compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell")
   const memory = volatileMemory()
   const root = importBundle(memory, compiled.bundle)
-  const workflow = compiled.programs.get("workflow")
-  const command = compiled.programs.get("command")
+  const shell = readRoutine(memory, root)
+  const workflow = compiled.routines.get("workflow")
+  const command = compiled.routines.get("command")
 
   assert.ok(workflow !== undefined && command !== undefined)
-  const system = new TextDecoder().decode(memory.get(root)?.data())
-  const entry = new TextDecoder().decode(memory.get(workflow)?.data())
-  assert.match(system, new RegExp(`Programs:\\ncommand=${command} — Execute one host command`))
-  assert.match(system, new RegExp(`workflow=${workflow} — Run the nested concurrent audit workflow`))
-  assert.match(entry, /Imports:\nmanifest\.md=[0-9a-f]{64}\nreducer\.md=[0-9a-f]{64}\n/)
-  assert.doesNotMatch(system, /description:|imports:/)
-  assert.doesNotMatch(entry, /^---|description:|imports:/)
-  assert.equal(closure(memory, root).length, 16)
+  assert.equal(shell.name, "shell")
+  assert.deepEqual(shell.callees.map(String).sort(), [command.toString(), workflow.toString()].sort())
+  assert.equal(closure(memory, root).length, 20)
+  const context = new Processor(memory).compile(new Processor(memory).boot(root))
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
+  assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
 })
 
-test("Processor call derives a child frame and preserves tag", () => {
+test("source tool order has no linked meaning", () => {
+  const left = compileSeed(new Map([
+    ["root", definition("root", ["a", "b"])],
+    ["a", definition("a")],
+    ["b", definition("b")],
+  ]), "root")
+  const right = compileSeed(new Map([
+    ["b", definition("b")],
+    ["root", definition("root", ["b", "a"])],
+    ["a", definition("a")],
+  ]), "root")
+
+  assert.deepEqual(left.bundle, right.bundle)
+  assert.deepEqual([...left.routines].map(([name, address]) => [name, address.toString()]).sort(), [...right.routines].map(([name, address]) => [name, address.toString()]).sort())
+})
+
+test("Processor lowers a Routine tool to canonical call and preserves tag", () => {
   const memory = volatileMemory()
-  const childSystem = memory.append(bytes("CHILD"), [])
-  const rootSystem = memory.append(bytes(`child=${childSystem}`), [childSystem])
+  const child = routine(memory, "child", "CHILD")
+  const root = routine(memory, "root", "ROOT", [child])
   const processor = new Processor(memory)
-  const boot = processor.boot(rootSystem)
+  const boot = processor.boot(root)
+  const initial = processor.compile(boot)
+  assert.ok(initial.tools.some((tool) => tool.name === "child"))
+  assert.equal(Object.isFrozen(initial.addresses), true)
+  assert.equal(initial.addresses.includes(child.toString()), false)
   const input = processor.input(boot, [{ kind: "text", text: "run" }])
-  const caller = processor.step(input, ScriptedModel.call("call", { system: childSystem.toString(), argument: { job: "x" } }))
+  const caller = processor.step(processor.state(input), ScriptedModel.call("child", { job: "x" }))
   const frame = processor.openFrames(caller)[0]
 
   assert.ok(frame !== undefined)
+  assert.equal(processor.compile(caller).addresses.includes(child.toString()), false)
   const childRegisters = processor.registers(frame)
   assert.equal(childRegisters.tag.toString(), boot.toString())
   assert.equal(childRegisters.base.toString(), frame.toString())
   assert.deepEqual(processor.compile(frame).argument, { job: "x" })
+  assert.deepEqual(processor.compile(frame).tools.map((tool) => tool.name), ["load", "store", "call"])
 
-  const returned = processor.step(frame, ScriptedModel.say("done"))
+  const returned = processor.step(processor.state(frame), ScriptedModel.say("done"))
   const joined = processor.join(caller, returned)
   assert.equal(processor.openFrames(joined).length, 0)
   const projected = processor.compile(joined).messages.at(-1)
   assert.equal(projected?.role, "tool")
   assert.equal(projected?.role === "tool" ? projected.value : undefined, returned.toString())
   assert.equal(messageText(projected), "done")
+  const request = processor.compile(joined).messages.find((message) => message.role === "assistant" && message.calls !== undefined)
+  assert.equal(request?.role === "assistant" ? request.calls?.[0]?.tool : undefined, "child")
 })
 
-test("Processor refuses to join a stopped child with an open frame", () => {
+test("Processor rejects raw text targets and ambiguous Routine tool names", () => {
   const memory = volatileMemory()
-  const grandchild = memory.append(bytes("GRANDCHILD"), [])
-  const child = memory.append(bytes(`grandchild=${grandchild}`), [grandchild])
-  const root = memory.append(bytes(`child=${child}`), [child])
+  const text = memory.append(bytes("TEXT"), [])
+  const left = routine(memory, "duplicate", "LEFT")
+  const right = routine(memory, "duplicate", "RIGHT")
+  const root = routine(memory, "root", "ROOT", [left, right])
   const processor = new Processor(memory)
-  const caller = processor.step(processor.boot(root), ScriptedModel.call("call", { system: child.toString() }))
+
+  assert.throws(() => processor.boot(text), /JSON|routine/)
+  assert.throws(() => processor.compile(processor.boot(root)), /duplicate callee name/)
+})
+
+test("Processor refuses to join a nonterminal child", () => {
+  const memory = volatileMemory()
+  const grandchild = routine(memory, "grandchild", "GRANDCHILD")
+  const child = routine(memory, "child", "CHILD", [grandchild])
+  const root = routine(memory, "root", "ROOT", [child])
+  const processor = new Processor(memory)
+  const boot = processor.boot(root)
+  const caller = processor.step(processor.state(boot), ScriptedModel.call("child", {}))
   const childFrame = processor.openFrames(caller)[0]
   assert.ok(childFrame !== undefined)
-  const childWaiting = processor.step(childFrame, ScriptedModel.call("call", { system: grandchild.toString() }))
-  const childStopped = processor.step(childWaiting, ScriptedModel.say("too early"))
+  const childWaiting = processor.step(processor.state(childFrame), ScriptedModel.call("grandchild", {}))
 
-  assert.equal(processor.terminal(childStopped), false)
-  assert.throws(() => processor.join(caller, childStopped), /not terminal/)
+  assert.equal(processor.terminal(childWaiting), false)
+  assert.throws(() => processor.step(processor.state(childWaiting), ScriptedModel.say("too early")), /waiting/)
+  assert.throws(() => processor.join(caller, childWaiting), /not terminal/)
 })
 
-test("Machine records each arrival and resumes the model after the call batch", async () => {
+test("Machine records each arrival and resumes after a native Routine call batch", async () => {
   const source = volatileMemory()
-  const root = link(source, {
-    root: "root",
-    units: new Map([
-      ["root", ["a=", { symbol: "a" }, " b=", { symbol: "b" }]],
-      ["a", ["A"]],
-      ["b", ["B"]],
-    ]),
-  })
-  const [a, b] = source.get(root)?.edges ?? []
-  assert.ok(a !== undefined && b !== undefined)
+  const a = routine(source, "a", "A")
+  const b = routine(source, "b", "B")
+  const root = routine(source, "root", "ROOT", [a, b])
   const rootModel = new ScriptedModel([
-    ScriptedModel.bundle(
-      { tool: "call", args: { system: a.toString(), base: "head" } },
-      { tool: "call", args: { system: b.toString(), base: "head" } },
-    ),
+    ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} }),
     ScriptedModel.say("ROOT_DONE"),
   ])
   const childA: Model = {
@@ -148,7 +192,7 @@ test("Machine records each arrival and resumes the model after the call batch", 
   const machine = new Machine({
     memory: volatileMemory(),
     heads: new VolatileHead(),
-    selectModel: (system) => system.equals(a) ? childA : system.equals(b) ? childB : rootModel,
+    selectModel: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
   })
   const boot = machine.start(exportBundle(source, root)).tag
   machine.input([{ kind: "text", text: "run" }])
@@ -165,46 +209,32 @@ test("Machine records each arrival and resumes the model after the call batch", 
   assert.equal(resultMessages(rootModel.contexts[1]!).length, 2)
 })
 
-test("Machine schedules only frames in the current computation segment", async () => {
+test("nested Routine visibility and scheduling derive only from direct edges", async () => {
   const source = volatileMemory()
-  const root = link(source, {
-    root: "root",
-    units: new Map([
-      ["root", ["middle=", { symbol: "middle" }]],
-      ["middle", ["a=", { symbol: "a" }, " b=", { symbol: "b" }]],
-      ["a", ["A"]],
-      ["b", ["B"]],
-    ]),
-  })
-  const middle = source.get(root)?.edges[0]
-  const leaves = middle === undefined ? [] : source.get(middle)?.edges ?? []
-  const [a, b] = leaves
-  assert.ok(middle !== undefined && a !== undefined && b !== undefined)
+  const a = routine(source, "a", "A")
+  const b = routine(source, "b", "B")
+  const middle = routine(source, "middle", "MIDDLE", [a, b])
+  const root = routine(source, "root", "ROOT", [middle])
   const selected = new Map<string, number>()
   const model: Model = {
     generate: async (context) => {
       const results = resultMessages(context).length
       if (context.system === "A") return ScriptedModel.say("A_DONE")
-      if (context.system === "B") {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        return ScriptedModel.say("B_DONE")
+      if (context.system === "B") return ScriptedModel.say("B_DONE")
+      if (context.system === "MIDDLE" && results === 0) {
+        assert.deepEqual(context.tools.map((tool) => tool.name), ["a", "b", "load", "store", "call"])
+        return ScriptedModel.bundle({ tool: "a", args: {} }, { tool: "b", args: {} })
       }
-      if (context.system.includes("a=") && results === 0) {
-        return ScriptedModel.bundle(
-          { tool: "call", args: { system: a.toString(), base: "head" } },
-          { tool: "call", args: { system: b.toString(), base: "head" } },
-        )
-      }
-      if (context.system.includes("a=")) return ScriptedModel.say(results === 1 ? "MIDDLE_WAITING" : "MIDDLE_DONE")
-      if (results === 0) return ScriptedModel.call("call", { system: middle.toString(), base: "head" })
+      if (context.system === "MIDDLE") return ScriptedModel.say("MIDDLE_DONE")
+      if (results === 0) return ScriptedModel.call("middle", {})
       return ScriptedModel.say("ROOT_DONE")
     },
   }
   const machine = new Machine({
     memory: volatileMemory(),
     heads: new VolatileHead(),
-    selectModel: (system) => {
-      const key = system.toString()
+    selectModel: (target) => {
+      const key = target.toString()
       selected.set(key, (selected.get(key) ?? 0) + 1)
       return model
     },

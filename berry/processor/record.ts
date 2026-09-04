@@ -16,7 +16,7 @@ export type Content = readonly ContentItem[]
 export type Instruction =
   | Readonly<{ kind: "load"; from: Address }>
   | Readonly<{ kind: "store"; data: string; edges: readonly Address[] }>
-  | Readonly<{ kind: "call"; system: Address; base: "head" | "base" | Address; argument?: Json }>
+  | Readonly<{ kind: "call"; target: Address; base: "head" | "base" | Address; argument?: Json }>
 
 export type OutputItem = Text | Data | Instruction
 
@@ -26,7 +26,7 @@ export const isOutputContent = (item: OutputItem): item is Text | Data => item.k
 export const instructionId = (request: Address, slot: number): string => `${request}:${slot}`
 
 export type Event =
-  | Readonly<{ kind: "boot"; system: Address; argument?: Json }>
+  | Readonly<{ kind: "boot"; target: Address; argument?: Json }>
   | Readonly<{ kind: "frame"; request: Address; slot: number }>
   | Readonly<{ kind: "receipt"; predecessor: Address; frame: Address }>
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
@@ -37,7 +37,7 @@ export const instructionEdges = (instruction: Instruction): readonly Address[] =
   switch (instruction.kind) {
     case "load": return [instruction.from]
     case "store": return instruction.edges
-    case "call": return [instruction.system, ...(instruction.base instanceof Address ? [instruction.base] : [])]
+    case "call": return [instruction.target, ...(instruction.base instanceof Address ? [instruction.base] : [])]
   }
 }
 
@@ -46,7 +46,7 @@ export const contentEdges = (content: Content): readonly Address[] => content.fl
 const eventEdges = (event: Event): readonly Address[] => {
   let values: readonly Address[]
   switch (event.kind) {
-    case "boot": values = [event.system]; break
+    case "boot": values = [event.target]; break
     case "frame": values = [event.request]; break
     case "receipt": values = [event.predecessor, event.frame]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
@@ -72,7 +72,7 @@ const instructionJson = (instruction: Instruction, edge: (address: Address) => n
       if (!isHex(instruction.data)) throw new Error("store data is not lowercase hexadecimal bytes")
       return { store: instruction.data, edges: edgeSet(instruction.edges).map(edge) }
     }
-    case "call": return { call: edge(instruction.system), base: instruction.base instanceof Address ? edge(instruction.base) : instruction.base, ...(instruction.argument === undefined ? {} : { argument: instruction.argument }) }
+    case "call": return { call: edge(instruction.target), base: instruction.base instanceof Address ? edge(instruction.base) : instruction.base, ...(instruction.argument === undefined ? {} : { argument: instruction.argument }) }
   }
 }
 
@@ -91,7 +91,7 @@ const validateOutput = (finishReason: FinishReason, items: readonly OutputItem[]
 const eventJson = (event: Event, edges: readonly Address[]): Json => {
   const edge = indexer(edges)
   switch (event.kind) {
-    case "boot": return { event: "boot", system: edge(event.system), ...(event.argument === undefined ? {} : { argument: event.argument }) }
+    case "boot": return { event: "boot", target: edge(event.target), ...(event.argument === undefined ? {} : { argument: event.argument }) }
     case "frame": return { event: "frame", request: edge(event.request), slot: event.slot }
     case "receipt": return { event: "receipt", predecessor: edge(event.predecessor), frame: edge(event.frame) }
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
@@ -136,7 +136,7 @@ const parseInstruction = (value: Readonly<Record<string, Json>>, edges: readonly
   if (value["call"] !== undefined) {
     const held = value["base"]
     const base = held === "head" || held === "base" ? held : edgeAt(edges, held, "call base")
-    return { kind: "call", system: edgeAt(edges, value["call"], "call system"), base, ...(value["argument"] === undefined ? {} : { argument: value["argument"] }) }
+    return { kind: "call", target: edgeAt(edges, value["call"], "call target"), base, ...(value["argument"] === undefined ? {} : { argument: value["argument"] }) }
   }
   return undefined
 }
@@ -144,7 +144,7 @@ const parseInstruction = (value: Readonly<Record<string, Json>>, edges: readonly
 const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   const event = jsonObject(value, "event")
   const kind = event["event"]
-  if (kind === "boot") return { kind, system: edgeAt(edges, event["system"], "boot system"), ...(event["argument"] === undefined ? {} : { argument: event["argument"] }) }
+  if (kind === "boot") return { kind, target: edgeAt(edges, event["target"], "boot target"), ...(event["argument"] === undefined ? {} : { argument: event["argument"] }) }
   if (kind === "frame") return { kind, request: edgeAt(edges, event["request"], "frame request"), slot: natural(event["slot"], "frame slot") }
   if (kind === "receipt") return { kind, predecessor: edgeAt(edges, event["predecessor"], "receipt predecessor"), frame: edgeAt(edges, event["frame"], "receipt frame") }
   if (kind === "input") return { kind, predecessor: edgeAt(edges, event["predecessor"], "input predecessor"), content: parseContent(event["content"], edges) }

@@ -1,7 +1,6 @@
-import { Address } from "./address.ts"
+import { Address, ADDRESS_BYTES } from "./address.ts"
 
 const HEADER = 4
-const ADDRESS_BYTES = 32
 
 const same = (left: Uint8Array, right: Uint8Array): boolean => left.length === right.length && left.every((byte, at) => byte === right[at])
 

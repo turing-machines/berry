@@ -12,12 +12,12 @@ export interface HeadStorage {
   write(head: Address): void
 }
 
-export type ModelSelection = (system: Address, registers: Registers) => Model
+export type ModelSelection = (target: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "boot" | "input" | "step" | "join" }>
-  | Readonly<{ kind: "machine.model"; head: string; system: string; tag: string; frame?: string }>
+  | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
   | Readonly<{ kind: "machine.fault"; head?: string; reason: string }>
@@ -69,8 +69,8 @@ export class Machine {
       restored = true
     } else {
       if (bundle === undefined) throw new Error("fresh start requires a Bundle")
-      const system = importBundle(this.#memory, bundle)
-      const head = this.#processor.boot(system, argument)
+      const target = importBundle(this.#memory, bundle)
+      const head = this.#processor.boot(target, argument)
       this.#commit(head, "boot")
     }
     this.#observe?.({ kind: "machine.start", head: this.head.toString(), restored })
@@ -148,8 +148,21 @@ export class Machine {
     try {
       for (;;) {
         signal?.throwIfAborted()
-        const open = this.#processor.openFrames(head)
-        for (const frame of open) {
+        const state = this.#processor.state(head)
+        if (state.status === "terminal") return head
+        if (state.status === "ready") {
+          if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
+          const { registers, compiled } = state
+          this.#observe?.({ kind: "machine.model", head: head.toString(), target: compiled.target.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
+          const model = this.#selectModel(compiled.target, registers)
+          budget.steps += 1
+          const generation = await model.generate(compiled.context, signal)
+          head = this.#processor.step(state, generation)
+          if (selected) this.#commit(head, "step")
+          continue
+        }
+
+        for (const frame of state.frames) {
           const key = frame.toString()
           if (active.has(key)) continue
           const running = this.#drive(frame, budget, false, controller.signal).then(
@@ -157,20 +170,6 @@ export class Machine {
             (error: unknown): ChildSettlement => ({ ok: false, frame, error }),
           )
           active.set(key, running)
-        }
-
-        if (this.#processor.terminal(head)) return head
-        if (open.length === 0) {
-          if (budget.steps >= budget.maxSteps) throw new Error(`machine exceeded ${budget.maxSteps} processor steps`)
-          const registers = this.#processor.registers(head)
-          const system = this.#processor.system(head)
-          this.#observe?.({ kind: "machine.model", head: head.toString(), system: system.toString(), tag: registers.tag.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }) })
-          const model = this.#selectModel(system, registers)
-          budget.steps += 1
-          const generation = await model.generate(this.#processor.compile(head), signal)
-          head = this.#processor.step(head, generation)
-          if (selected) this.#commit(head, "step")
-          continue
         }
 
         if (active.size === 0) throw new Error("process is waiting without an open frame")

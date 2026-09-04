@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto"
 
-const BYTES = 32
-export const ADDRESS_PATTERN = "^[0-9a-f]{64}$"
+export const ADDRESS_BYTES = 32
+export const ADDRESS_PATTERN = `^[0-9a-f]{${ADDRESS_BYTES * 2}}$`
 const TEXT = new RegExp(ADDRESS_PATTERN)
 
 const hex = (bytes: Uint8Array): string => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")
 
 const unhex = (text: string): Uint8Array => {
   if (!TEXT.test(text)) throw new Error(`invalid address: ${text}`)
-  return Uint8Array.from({ length: BYTES }, (_, at) => Number.parseInt(text.slice(at * 2, at * 2 + 2), 16))
+  return Uint8Array.from({ length: ADDRESS_BYTES }, (_, at) => Number.parseInt(text.slice(at * 2, at * 2 + 2), 16))
 }
 
 /** A SHA-256 value. Text is only its boundary notation. */
@@ -16,7 +16,7 @@ export class Address {
   readonly #bytes: Uint8Array
 
   constructor(bytes: Uint8Array) {
-    if (bytes.length !== BYTES) throw new Error(`an address is ${BYTES} bytes`)
+    if (bytes.length !== ADDRESS_BYTES) throw new Error(`an address is ${ADDRESS_BYTES} bytes`)
     this.#bytes = bytes.slice()
     Object.freeze(this)
   }
@@ -32,7 +32,7 @@ export class Address {
   static compare(left: Address, right: Address): number {
     const a = left.#bytes
     const b = right.#bytes
-    for (let at = 0; at < BYTES; at += 1) {
+    for (let at = 0; at < ADDRESS_BYTES; at += 1) {
       const order = (a[at] as number) - (b[at] as number)
       if (order !== 0) return order
     }

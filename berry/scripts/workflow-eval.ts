@@ -6,8 +6,8 @@ import { loadEnvFile } from "node:process"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
-import { seed } from "../composition/seed.ts"
-import { readSeedSource } from "../composition/source.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { readSource } from "../composition/source.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
@@ -32,7 +32,7 @@ const factory = new ModelFactory({
   fetch: globalThis.fetch,
 })
 const models = process.argv.length > 2 ? process.argv.slice(2) : ["minimax-m3", "gpt-5-mini", "glm-5.3"]
-const linked = seed(readSeedSource(join(root, "seed")))
+const linked = compileSeed(readSource(join(root, "seed")), "shell")
 const bundleHash = createHash("sha256").update(linked.bundle).digest("hex")
 const ARTIFACT = "574f524b464c4f575f4152544946414354"
 
@@ -70,8 +70,8 @@ for (const name of models) {
     const memory = volatileMemory()
     const graphRoot = importBundle(memory, linked.bundle)
     const graph = closure(memory, graphRoot)
-    assert.equal(graph.length, 16)
-    assert.equal(incomingShared(memory, graphRoot), 1)
+    assert.equal(graph.length, 20)
+    assert.equal(incomingShared(memory, graphRoot), 0)
 
     const model = new CountedModel(factory.create(name, { maxOutput: 4_096 }))
     const machine = new Machine({
@@ -98,7 +98,7 @@ for (const name of models) {
     }
 
     const instructions = trace.flatMap((event) => event.kind === "processor.output" ? event.itemKinds.filter((kind) => kind !== "text") : [])
-    assert.deepEqual(count(instructions), { call: 8, load: 7, store: 5 })
+    assert.deepEqual(count(instructions), { call: 8, load: 4, store: 5 })
     const forks = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")
     const perRequest = count(forks.map((event) => event.request))
     const fanouts = Object.values(perRequest).filter((calls) => calls > 1).sort((left, right) => left - right)
@@ -129,7 +129,7 @@ for (const name of models) {
       root: graphRoot.toString(),
       bundleBytes: linked.bundle.length,
       bundleBlocks: graph.length,
-      sharedBlocks: 1,
+      sharedBlocks: 0,
       generations: model.calls,
       processorSteps: result.steps,
       instructions: count(instructions),

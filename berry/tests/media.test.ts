@@ -4,18 +4,26 @@ import { compatibleMessages } from "../adapters/openai-compatible.ts"
 import { OpenRouterModel } from "../adapters/openrouter-model.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
+import { edgeSet } from "../memory/block.ts"
+import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
+import { routineData } from "../processor/routine.ts"
 import { inputContent } from "../server/input.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
+const routine = (memory: Memory, name: string, system: string, callees: readonly ReturnType<Memory["append"]>[] = []) => {
+  const text = memory.append(new TextEncoder().encode(system), [])
+  const edges = edgeSet([text, ...callees])
+  return memory.append(routineData({ name, description: name, parameters: { type: "object" } }, edges.findIndex((edge) => edge.equals(text))), edges)
+}
 
 test("Processor records binary data as a leaf and projects its use-site media type", () => {
   const memory = volatileMemory()
-  const system = memory.append(new TextEncoder().encode("SYSTEM"), [])
+  const target = routine(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
-  const boot = processor.boot(system)
+  const boot = processor.boot(target)
   const input = processor.input(boot, [
     { kind: "text", text: "inspect" },
     { kind: "data", data: bytes(0, 1, 2, 255), mediaType: "image/png" },
@@ -37,9 +45,10 @@ test("Processor records binary data as a leaf and projects its use-site media ty
 
 test("Processor stores binary model output in the same algebra", () => {
   const memory = volatileMemory()
-  const system = memory.append(new TextEncoder().encode("SYSTEM"), [])
+  const target = routine(memory, "root", "SYSTEM")
   const processor = new Processor(memory)
-  const output = processor.step(processor.boot(system), {
+  const boot = processor.boot(target)
+  const output = processor.step(processor.state(boot), {
     items: [{ kind: "data", data: bytes(9, 8, 7), mediaType: "audio/mpeg" }],
     finishReason: "stop",
   })
@@ -59,16 +68,17 @@ test("Processor stores binary model output in the same algebra", () => {
 
 test("closed call preserves binary output as tool-result content", () => {
   const memory = volatileMemory()
-  const childSystem = memory.append(new TextEncoder().encode("CHILD"), [])
-  const rootSystem = memory.append(new TextEncoder().encode(`child=${childSystem}`), [childSystem])
+  const childSystem = routine(memory, "child", "CHILD")
+  const rootSystem = routine(memory, "root", "ROOT", [childSystem])
   const processor = new Processor(memory)
-  const caller = processor.step(processor.boot(rootSystem), {
-    items: [{ kind: "call", tool: "call", arguments: { system: childSystem.toString() } }],
+  const boot = processor.boot(rootSystem)
+  const caller = processor.step(processor.state(boot), {
+    items: [{ kind: "call", tool: "child", arguments: {} }],
     finishReason: "tool",
   })
   const frame = processor.openFrames(caller)[0]
   assert.ok(frame !== undefined)
-  const child = processor.step(frame, { items: [{ kind: "data", data: bytes(4, 5, 6), mediaType: "image/png" }], finishReason: "stop" })
+  const child = processor.step(processor.state(frame), { items: [{ kind: "data", data: bytes(4, 5, 6), mediaType: "image/png" }], finishReason: "stop" })
   const joined = processor.join(caller, child)
   const result = processor.compile(joined).messages.at(-1)
   assert.equal(result?.role, "tool")
@@ -87,7 +97,7 @@ test("OpenAI adapter materializes provider-native multimodal parts", () => {
       { kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" },
     ] }],
     tools: [],
-    addresses: new Set(),
+    addresses: [],
   }
   const openai = compatibleMessages(context)[1] as Readonly<{ content: readonly unknown[] }>
   assert.deepEqual(openai.content[6], {
@@ -108,7 +118,7 @@ test("OpenRouter adapter owns its video extension", async () => {
     system: "SYSTEM",
     messages: [{ role: "user", content: [{ kind: "data", address: "3".repeat(64), data: bytes(5, 6), mediaType: "video/mp4" }] }],
     tools: [],
-    addresses: new Set(),
+    addresses: [],
   })
   const messages = body?.["messages"] as readonly Readonly<{ content: unknown }>[]
   assert.deepEqual(messages[1]?.content, [

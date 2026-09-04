@@ -54,15 +54,15 @@ export const registers = (memory: Memory, history: Line): Registers => {
   return state
 }
 
-export const invocation = (memory: Memory, state: Registers): Readonly<{ system: Address; argument?: Json }> => {
+export const invocation = (memory: Memory, state: Registers): Readonly<{ target: Address; argument?: Json }> => {
   if (state.frame !== undefined) {
     const event = readEvent(memory, state.frame)
     if (event.kind !== "frame") throw new Error("frame register does not name a frame")
     const call = instructionAt(memory, event.request, event.slot)
     if (call.kind !== "call") throw new Error("frame slot is not a call")
-    return { system: call.system, ...(call.argument === undefined ? {} : { argument: call.argument }) }
+    return { target: call.target, ...(call.argument === undefined ? {} : { argument: call.argument }) }
   }
   const event = readEvent(memory, state.tag)
   if (event.kind !== "boot") throw new Error("tag register does not name a boot event")
-  return { system: event.system, ...(event.argument === undefined ? {} : { argument: event.argument }) }
+  return { target: event.target, ...(event.argument === undefined ? {} : { argument: event.argument }) }
 }

@@ -1,13 +1,13 @@
 ---
-imports:
-  - beta-registry.md
+name: beta_worker
+description: Run both beta reviewers concurrently.
+parameters:
+  type: object
+  additionalProperties: true
+tools:
+  - beta_shared
+  - beta_private
 ---
-Execute the beta branch without inventing addresses. First load the registry
-address shown below. From that load result copy the two distinct addresses
-printed inside `edges {A, B}`; never call the registry address and never repeat
-an address. Issue exactly TWO call tool calls in the SAME response, one with
-system=A and one with system=B. Omit base in both calls and set argument to
-{"branch":"beta"}.
-After BOTH results arrive, verify their terminal texts are exactly
-BETA_SHARED_OK and BETA_PRIVATE_OK. Only then answer exactly BETA_COMPLETE
-without tools. Otherwise answer exactly BETA_REJECTED without tools.
+Call `beta_shared` and `beta_private` in the same response with
+{"branch":"beta"}. After both results arrive, answer exactly BETA_COMPLETE only
+if their terminal texts are BETA_SHARED_OK and BETA_PRIVATE_OK.

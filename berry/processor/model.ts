@@ -36,7 +36,7 @@ export type Context = Readonly<{
   argument?: Json
   messages: readonly ContextMessage[]
   tools: readonly ToolDefinition[]
-  addresses: ReadonlySet<string>
+  addresses: readonly string[]
 }>
 
 export interface Model {

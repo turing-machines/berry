@@ -65,11 +65,11 @@ for (const file of absent) if (existsSync(resolve(root, file))) violations.push(
 
 const processor = source("processor/processor.ts")
 if (processor.includes(".generate(")) violations.push("Processor invokes Model; Machine alone schedules generation")
-if (!processor.includes("step(headAt: Address, generation: Generation)")) violations.push("Processor step does not consume one Generation")
+if (!processor.includes("step(state: ProcessorState, generation: Generation)")) violations.push("Processor step does not consume one prepared state and Generation")
 
 const machine = source("machine.ts")
-if (!machine.includes("model.generate(this.#processor.compile(head), signal)")) violations.push("Machine does not own compile → generate scheduling")
-if (!machine.includes("this.#processor.step(head, generation)")) violations.push("Machine does not commit Generation through Processor step")
+if (!machine.includes("model.generate(compiled.context, signal)")) violations.push("Machine does not own Context → Generation scheduling")
+if (!machine.includes("this.#processor.step(state, generation)")) violations.push("Machine does not commit Generation through Processor step")
 
 const world = source("world/world.ts")
 if (!world.includes("this.#machine.input(content)")) violations.push("World does not commit operator input through Machine")

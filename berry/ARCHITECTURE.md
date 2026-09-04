@@ -8,16 +8,17 @@ not from former APIs or their names.
 Berry crosses these boundaries:
 
 ```text
-symbolic text --link(Memory)--> root
+source --compile--> RelocatableGraph --link(Memory)--> root Routine
 Memory + root --exportBundle--> Bundle
 Bundle --import--> Memory + root
 Memory + Bundle + HeadStorage --Machine.start--> computation
 Memory + head --Processor.compile--> Context
 Context + Model --generate--> Generation
-head + Generation --Processor.step--> head
+head --Processor.state--> terminal | waiting(frames) | ready(Compiled)
+ready(Compiled) + Generation --Processor.step--> head
 ```
 
-Linking happens before execution. The Processor never reads a source tree,
+Compilation and linking happen before execution. The Processor never reads a source tree,
 resolves a source symbol, parses a path, discovers an entry file, or applies a
 source convention. The same Bundle is independent of the Model that later
 executes it.
@@ -126,33 +127,30 @@ bundle)` appends the verified Blocks and returns `root`. Once imported, the
 Processor receives only that address. There is no runtime Bundle object,
 `Image` object, or image registry.
 
-## 6. Linker
+## 6. Compiler and linker
 
-Source symbols exist only before runtime. The linker accepts literal text and
-symbolic references, resolves each reference to an Address, writes referenced
-Blocks before referrers, materializes each reference as the Address's 64 ASCII
-bytes, and erases all symbols. The same Address is an ordinary edge of the
-referring Block. There is no intermediate object form. A symbolic reference
+Source syntax is a frontend concern. A compiler erases that syntax into a
+`RelocatableGraph`: named blocks of bytes whose dependencies are still source
+symbols. The linker knows only those blocks, dependency symbols, and one root
+symbol. Each relocatable Block contains byte parts, edge symbols, and optional
+relocations that emit either the resolved 32-byte Address or its `u32be` index
+in the canonical edge set. The linker writes dependencies before referrers and
+erases every symbol. A symbolic dependency
 cycle is rejected because a direct content-addressed cycle has no finite
 construction under the standing-parent law.
 
-The linker returns only the Address of the linked root. Its name is absent
-from Memory. `exportBundle` is the separate composition that serializes its
-closure. The operating-system frontend is one source language over this linker.
-Its root is `system.md`; each other first-level directory is a program whose
-sole entry convention is `SKILL.md`. A Markdown unit may have YAML frontmatter
-containing only a one-line `description` and relative `imports`. The entry
-description is required. Imports form the source dependency DAG and are
-compiled into an ordinary text catalog of file name, resolved Address, and
-optional description after that unit's body. The root similarly receives the
-sorted catalog of program name, entry Address, and description. Frontmatter
-itself is erased.
+The linker returns only the Address of the linked root. Its source name is
+absent from Memory. `exportBundle` is the separate composition that serializes
+its closure.
 
-The frontend returns the closed Bundle and the program-entry address map needed
-by composition-time model selection. Linker symbols and source locations are
-erased; names and descriptions deliberately emitted into a catalog are ordinary
-text bytes with no Memory or Processor semantics. No runtime layer knows files,
-directories, frontmatter, imports, programs, or `SKILL.md`.
+Berry's first source frontend reads Markdown definitions with exactly `name`,
+`description`, `parameters`, and `tools` in YAML frontmatter and a text body.
+The root name is supplied explicitly to the compiler. `tools` names direct
+Routine dependencies. Files and directories are merely source containers: no
+file name or entry-file convention has runtime meaning. The compiler emits one
+text Block and one Routine Block per definition. Frontmatter, source locations,
+and source symbols are erased. Another source grammar may compile to the same
+RelocatableGraph; it does not require another linker.
 
 ## 7. Text
 
@@ -173,11 +171,35 @@ ordinary Block, normally a leaf. A media type is not a property of those bytes:
 it belongs to the particular event that uses their Address. Thus the same
 Block may be used under different interpretations without changing identity.
 
-## 8. Execution record
+## 8. Routine
+
+A Routine is not a Memory species. It is the Processor's contextual decoding
+of an ordinary Block selected as an execution target:
+
+```text
+Routine = ToolDefinition x system-edge x finite-set(callee Routine Address)
+ToolDefinition = { name, description, parameters }
+```
+
+Routine data is `u32be system-edge-index` followed by the canonical JSON form
+of its ToolDefinition. No tag, magic, or version is present: selection as an
+execution target supplies the decoder. The indexed edge must stand as UTF-8
+text. Every other
+edge is a directly callable Routine. Their ToolDefinitions supply their names,
+descriptions, and JSON Schemas. Direct callee names are unique and cannot equal
+a Processor instruction name. There is no separate Program, Scope,
+Environment, Namespace, Gate, function table, or named edge in Memory.
+
+The program denoted by a root Routine is exactly its graph closure. Sharing is
+ordinary DAG sharing. Lexical visibility is the finite direct callee set of the
+currently selected Routine; a callee sees only its own direct callees. Recursion
+requires a dependency cycle and is therefore rejected by the linker.
+
+## 9. Execution record
 
 Processor state is itself appended as ordinary Blocks. Their data uses the
 Processor event codec; their address dependencies use the same unnamed Block
-edge set as every other value. Event fields that distinguish `predecessor`, `system`,
+edge set as every other value. Event fields that distinguish `predecessor`, `target`,
 `request`, and other operands contain indices into that set. Those roles are
 Processor semantics in data, never edge kinds in Memory.
 Event data is its canonical record directly. Selection through an execution
@@ -186,7 +208,7 @@ line supplies the decoder, so events carry no magic or version prefix.
 The event algebra is:
 
 ```text
-boot(system, argument?)
+boot(target, argument?)
 frame(request, slot)
 receipt(predecessor, frame)
 input(predecessor, content)
@@ -226,24 +248,24 @@ Registers = { head, base, tag, frame? }
   computation segment begins after `frame`, or after `tag` at the root.
   Receipts and results in a shared ancestral prefix are history, never runnable
   work of the current computation.
-- `system`, `base`, and `argument` of a frame are derived from the call at its
+- `target`, `base`, and `argument` of a frame are derived from the call at its
   request and slot; they are not repeated in the frame.
 
-Boot appends `boot(system=root)`. It has no predecessor and is the zero of its line.
+Boot appends `boot(target=root)`. The target must decode as a Routine. It has no predecessor and is the zero of its line.
 Its address becomes `head`, `base`, and `tag`, so the initial event window is
 empty. The Model that produces the next Generation can be replaced without
 changing the imported Bundle.
 
-## 9. Context compilation and addressability
+## 10. Context compilation and addressability
 
 Before a Model step, the Processor deterministically compiles the selected line
 into a context:
 
 ```text
-system   = rendered text at the derived system address
+system   = rendered text at the current Routine's system edge
 argument = the boot or frame argument, when present
 messages = input | output | result after base through head, compiled to model roles
-tools    = load, store, call
+tools    = load, store, call + direct callee ToolDefinitions
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
@@ -271,42 +293,60 @@ a return.
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
 
+For execution, `Processor.state(head)` folds the line once. It returns terminal,
+waiting with the exact open frames, or ready with the registers and one compiled
+Context plus its transient direct-callee bindings. `Processor.step` consumes that
+ready state and one Generation. The binding used to validate a Generation is
+therefore the same binding that produced its Context; Machine does not repeat the
+line fold or Context compilation around a Model call.
+
+Routine tools are a model projection, not another instruction family. A native
+model call named for a direct callee lowers to the one canonical Processor
+instruction `call(target=callee, base=head, argument=args)`. When history is
+projected again, that canonical call is rendered under the direct callee name
+whenever it has the local-call shape; otherwise it is rendered as raw `call`.
+The transient name-to-Address binding is derived afresh from the current
+Routine and is never stored in Memory.
+
 An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
 implicit namespace lookup. A Block load renders its data and complete edge
 set; those addresses become available for later instructions. The projection
 does not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
-an unprinted edge conveys no authority.
+an unprinted edge conveys no authority. Routine and direct-callee Addresses are
+not made addressable merely because their ToolDefinitions became model tools.
+The visible set crosses the Model boundary as a canonically sorted frozen array,
+so the Context used to validate a Generation cannot be widened by the Model.
 
-## 10. Instructions
+## 11. Instructions
 
 The closed Processor instruction set is:
 
 ```text
 load(from)
 store(data, edges)
-call(system, base? = head, argument?)
+call(target, base? = head, argument?)
 ```
 
 `load` observes exactly one visible Block. `store` appends lowercase
 hexadecimal bytes with an explicit finite set of visible edges. Both operands
-are mandatory, including the empty set. `call` accepts the direct Address of
-UTF-8 text. An omitted base is `head`, selecting an empty child message window.
+are mandatory, including the empty set. `call` accepts the direct visible
+Address of a Routine. An omitted base is `head`, selecting an empty child message window.
 An explicit base is `head`, `base`, or a visible Address on the current primary
 line. No instruction accepts a path.
 
-## 11. Closed call
+## 12. Closed call
 
 Every `call` follows one mechanism:
 
 1. The Model output records the request on the caller line.
 2. The Processor appends a frame containing only the request and slot. Its
-   predecessor, system, base, and argument are derived from that call.
+   predecessor, target, base, and argument are derived from that call.
 3. A non-projected receipt referring to the frame advances the caller line and
    makes the child reachable from its head.
 4. The frame Address is the initial child head. Folding it selects the child
-   system and base while inheriting the caller's `tag`.
+   target, its Routine system edge, and base while inheriting the caller's `tag`.
 5. The scheduler may advance caller and child independently.
 6. A terminal child head becomes the result value matching the original
    request and slot, appended exactly once to the caller's current head as that
@@ -320,7 +360,7 @@ Every `call` follows one mechanism:
 Frame folding requires its request and slot to name a recorded call. Syntax
 alone cannot open a frame.
 
-## 12. Ownership
+## 13. Ownership
 
 Memory owns immutable values and hash verification. Processor owns event
 meaning, register derivation, context compilation, and transitions. Model
@@ -337,7 +377,7 @@ participate in register restoration or execution semantics.
 There are intentionally no compatibility aliases. New structure is admitted
 only when it cannot be expressed as a finite composition of these laws.
 
-## 13. Machine
+## 14. Machine
 
 `HeadStorage` is the sole mutable persistence port above Memory:
 
@@ -352,11 +392,11 @@ standing stored head. Machine commits the selected root head after every root
 input, step, and join. Child heads are execution-local until their join
 makes them reachable from the selected root.
 
-Machine chooses a Model for every step from the derived system Address and
+Machine chooses a Model for every step from the derived Routine target and
 registers. The choice is scheduling state, not an instruction, register,
 Block, or Bundle field. A closed call inherits `tag`, while the scheduler
 remains free to execute its frame with another Model. A host capability may
-therefore be a Model selected for one exact system Address: it enters through
+therefore be a Model selected for one exact Routine Address: it enters through
 the same call, frame, terminal output, and join laws as an LLM callee.
 
 Machine drives open frames concurrently. Each child is joined when it reaches
@@ -382,7 +422,7 @@ completion, HTTP-200 embedded-error handling, and an empty-history carrier
 belong to the adapter whose provider requires them; no provider quirk enters
 Processor or the common message algebra.
 
-## 14. World
+## 15. World
 
 World is the single outside door around a started Machine. It commits operator
 `input` only after a superseded generation has drained, serializes competing
@@ -395,12 +435,12 @@ link source symbols, or maintain a second head. Host capabilities such as a
 Computer remain explicit graph-blind ports. Computer has exactly one launch
 operation over `command`, optional `cwd`, and optional `environment`; the
 returned process exposes only output events and `stop`. A capability enters
-execution only as a Model explicitly selected for one exact system Address. It
+execution only as a Model explicitly selected for one exact Routine Address. It
 receives the frame Context and returns a Generation; Processor records the
 ordinary closed call and knows neither the capability nor another instruction
 family.
 
-## 15. Transport
+## 16. Transport
 
 Server is a stateless transport over World. Its complete current read surface
 is the selected head and activity, the exact compiled Context, one Block by

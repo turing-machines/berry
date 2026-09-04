@@ -6,13 +6,16 @@ import { ModelFactory } from "../adapters/model-factory.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine } from "../machine.ts"
+import type { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import type { Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
+import { readEvent } from "../processor/record.ts"
+import { readRoutine } from "../processor/routine.ts"
 import { World } from "../world/world.ts"
-import { seed } from "./seed.ts"
-import { readSeedSource } from "./source.ts"
+import { compileSeed } from "./seed.ts"
+import { readSource } from "./source.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
@@ -55,9 +58,8 @@ export class Composition {
     this.#modelName = this.environment.get("BERRY_MODEL") ?? "gpt-4o-mini"
     this.#model = this.#factory.create(this.#modelName)
 
-    const source = seed(readSeedSource(join(ROOT, "seed")))
-    const commandSystem = source.programs.get("command")
-    if (commandSystem === undefined) throw new Error("operating source omits command program")
+    const heads = new FileHead(directory)
+    const source = heads.read() === undefined ? compileSeed(readSource(join(ROOT, "seed")), "shell") : undefined
     const computer = new HostComputer({
       root: workspace,
       temporary: join(workspace, ".tmp"),
@@ -77,15 +79,20 @@ export class Composition {
       maxOutputBytes: this.environment.integer("BERRY_COMMAND_OUTPUT_BYTES", 1_048_576),
     })
     const machineLog = this.logger.channel("machine")
-    const heads = new FileHead(directory)
+    let commandTarget: Address | undefined
     const machine = new Machine({
       memory,
       heads,
-      selectModel: (system) => system.equals(commandSystem) ? command : this.#model,
+      selectModel: (target) => commandTarget !== undefined && target.equals(commandTarget) ? command : this.#model,
       observe: (event) => machineLog.trace(event.kind, event),
     })
-    if (heads.read() === undefined) machine.start(source.bundle, argument)
-    else machine.start()
+    if (source === undefined) machine.start()
+    else machine.start(source.bundle, argument)
+    const boot = readEvent(memory, machine.registers.tag)
+    if (boot.kind !== "boot") throw new Error("machine tag does not name boot")
+    const shell = readRoutine(memory, boot.target)
+    commandTarget = shell.callees.find((target) => readRoutine(memory, target).name === "command")
+    if (commandTarget === undefined) throw new Error("operating system omits command routine")
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: (event) => this.logger.channel("world").trace(event.kind, event),

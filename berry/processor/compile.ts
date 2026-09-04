@@ -5,10 +5,11 @@ import { decodeText } from "./text.ts"
 import { encodeHex, HEX_PATTERN } from "./hex.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "./model.ts"
 import { invocation, line, registers, type Line, type Registers } from "./registers.ts"
-import { contentEdges, instructionAt, instructionEdges, instructionId, isInstruction, isOutputContent, readEvent, type Content, type Event, type Instruction } from "./record.ts"
-import type { Json } from "./json.ts"
+import { contentEdges, instructionAt, instructionId, isInstruction, isOutputContent, readEvent, type Content, type Event, type Instruction } from "./record.ts"
+import { isJsonObject, type Json } from "./json.ts"
+import { readRoutine } from "./routine.ts"
 
-const INSTRUCTIONS: readonly ToolDefinition[] = Object.freeze([
+const instructions = (): readonly ToolDefinition[] => [
   {
     name: "load",
     description: "Read one visible block by its exact 64-hex address.",
@@ -21,10 +22,10 @@ const INSTRUCTIONS: readonly ToolDefinition[] = Object.freeze([
   },
   {
     name: "call",
-    description: "Fork one visible text block by its exact address.",
-    parameters: { type: "object", required: ["system"], additionalProperties: false, properties: { system: { type: "string", pattern: ADDRESS_PATTERN }, base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] }, argument: {} } },
+    description: "Fork one visible Routine by its exact address.",
+    parameters: { type: "object", required: ["target"], additionalProperties: false, properties: { target: { type: "string", pattern: ADDRESS_PATTERN }, base: { anyOf: [{ enum: ["head", "base"] }, { type: "string", pattern: ADDRESS_PATTERN }] }, argument: {} } },
   },
-])
+]
 
 const blockText = (block: Block): string => {
   return `data ${encodeHex(block.data())}\nedges {${block.edges.map(String).join(", ")}}`
@@ -38,11 +39,18 @@ const contentParts = (memory: Memory, content: Content): readonly MessagePart[] 
   return { kind: "data", address: part.address.toString(), data: block.data(), mediaType: part.mediaType }
 })
 
-const toolCall = (item: Instruction): Readonly<{ tool: string; args: Json }> => {
+export type Callee = Readonly<{ target: Address; tool: ToolDefinition }>
+
+const toolCall = (item: Instruction, callees: readonly Callee[]): Readonly<{ tool: string; args: Json }> => {
   switch (item.kind) {
     case "load": return { tool: "load", args: { from: item.from.toString() } }
     case "store": return { tool: "store", args: { data: item.data, edges: item.edges.map(String) } }
-    case "call": return { tool: "call", args: { system: item.system.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, ...(item.argument === undefined ? {} : { argument: item.argument }) } }
+    case "call": {
+      const name = callees.find((callee) => callee.target.equals(item.target))?.tool.name
+      const argument = item.argument ?? {}
+      if (name !== undefined && item.base === "head" && isJsonObject(argument)) return { tool: name, args: argument }
+      return { tool: "call", args: { target: item.target.toString(), base: item.base instanceof Address ? item.base.toString() : item.base, ...(item.argument === undefined ? {} : { argument: item.argument }) } }
+    }
   }
 }
 
@@ -68,12 +76,29 @@ const resultContent = (memory: Memory, result: Extract<Event, { kind: "result" }
   return contentParts(memory, output.items.filter(isOutputContent))
 }
 
-export const compile = (memory: Memory, history: Line, state: Registers): Context => {
+export type Compiled = Readonly<{
+  target: Address
+  context: Context
+  callees: readonly Callee[]
+}>
+
+export const compile = (memory: Memory, history: Line, state: Registers): Compiled => {
   const invoked = invocation(memory, state)
-  const systemAddress = invoked.system
+  const routine = readRoutine(memory, invoked.target)
+  const systemAddress = routine.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
   const system = decodeText(text)
+  const processorInstructions = instructions()
+  const names = new Set<string>()
+  const callees = routine.callees.map((address): Callee => {
+    const callee = readRoutine(memory, address)
+    const name = callee.name
+    if (processorInstructions.some((instruction) => instruction.name === name)) throw new Error(`routine name collides with instruction: ${name}`)
+    if (names.has(name)) throw new Error(`duplicate callee name: ${name}`)
+    names.add(name)
+    return { target: address, tool: { name, description: callee.description, parameters: callee.parameters } }
+  }).sort((left, right) => left.tool.name < right.tool.name ? -1 : left.tool.name > right.tool.name ? 1 : 0)
   const base = history.findIndex(({ address }) => address.equals(state.base))
   if (base < 0) throw new Error("base is not on the selected line")
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(edge.toString())).map(String))
@@ -87,8 +112,7 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
     if (event.kind === "output") {
       const words = event.items.filter(isOutputContent)
       const instructions = event.items.filter(isInstruction)
-      for (const item of instructions) for (const visible of instructionEdges(item)) addresses.add(visible.toString())
-      const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item) }))
+      const calls = instructions.map((item, slot) => ({ id: instructionId(address, slot), ...toolCall(item, callees) }))
       if (calls.length > 0) addresses.add(address.toString())
       messages.push({ role: "assistant", content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }) })
     }
@@ -107,11 +131,12 @@ export const compile = (memory: Memory, history: Line, state: Registers): Contex
       messages.push({ role: "tool", call: instructionId(event.request, event.slot), value: event.value.toString(), content: resultContent(memory, event, requested) })
     }
   }
-  return Object.freeze({
+  const context = Object.freeze({
     system,
     ...(invoked.argument === undefined ? {} : { argument: invoked.argument }),
     messages: Object.freeze(messages),
-    tools: INSTRUCTIONS,
-    addresses,
+    tools: Object.freeze([...callees.map((callee) => callee.tool), ...processorInstructions]),
+    addresses: Object.freeze([...addresses].sort()),
   })
+  return Object.freeze({ target: invoked.target, context, callees: Object.freeze(callees) })
 }
