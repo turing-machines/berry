@@ -49,6 +49,7 @@ const absent = [
   "adapters/dialect.ts",
   "adapters/openai.ts",
   "adapters/openrouter.ts",
+  "adapters/command-model.ts",
   "adapters/file-system.ts",
   "adapters/host-clock.ts",
   "adapters/http-diagnostic.ts",
@@ -60,8 +61,10 @@ const absent = [
   "server/view.ts",
   "world/port.ts",
   "world/tool.ts",
+  "seed/command.md",
 ]
 for (const file of absent) if (existsSync(resolve(root, file))) violations.push(`${file} is a retired legacy mechanism`)
+if (existsSync(resolve(root, "spec"))) violations.push("spec is retired")
 
 const processor = source("processor/processor.ts")
 if (processor.includes(".generate(")) violations.push("Processor invokes Model; Machine alone schedules generation")

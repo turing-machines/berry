@@ -42,7 +42,7 @@ type Scenario = Readonly<{
   name: string
   source: OperatingSource
   final: string
-  instructions: Readonly<Record<string, number>>
+  invocations: Readonly<Record<string, number>>
   maxDepth: number
   fanouts: readonly number[]
   bundleBlocks: number
@@ -51,13 +51,13 @@ type Scenario = Readonly<{
 
 const scenarios: readonly Scenario[] = [
   {
-    name: "instructions-and-context-descriptor",
+    name: "tools-and-context-descriptor",
     source: source(
       descriptor("root", "Use one action per turn. First store data=68656c6c6f and edges=[]. After its result load the returned Address. After the load result call `child` with {\"token\":\"alpha\"}. After CHILD_OK returns answer exactly PROCESSOR_OK.", ["child"]),
       descriptor("child", "If argument.token is alpha answer exactly CHILD_OK without tools."),
     ),
     final: "PROCESSOR_OK",
-    instructions: { store: 1, load: 1, call: 1 },
+    invocations: { store: 1, load: 1, child: 1 },
     maxDepth: 1,
     fanouts: [],
     bundleBlocks: 4,
@@ -71,7 +71,7 @@ const scenarios: readonly Scenario[] = [
       descriptor("leaf", "If argument.level is 2 answer exactly LEAF_OK without tools."),
     ),
     final: "NESTED_OK",
-    instructions: { call: 2 },
+    invocations: { leaf: 1, middle: 1 },
     maxDepth: 2,
     fanouts: [],
     bundleBlocks: 6,
@@ -89,7 +89,7 @@ const scenarios: readonly Scenario[] = [
       descriptor("right_b", "Answer exactly RIGHT_B_OK without tools."),
     ),
     final: "FANOUT_OK",
-    instructions: { call: 6 },
+    invocations: { left: 1, left_a: 1, left_b: 1, right: 1, right_a: 1, right_b: 1 },
     maxDepth: 2,
     fanouts: [2, 2, 2],
     bundleBlocks: 14,
@@ -104,7 +104,7 @@ const scenarios: readonly Scenario[] = [
       descriptor("shared", "Answer exactly LEAF_OK without tools."),
     ),
     final: "SHARED_OK",
-    instructions: { call: 4 },
+    invocations: { left: 1, right: 1, shared: 2 },
     maxDepth: 2,
     fanouts: [2],
     bundleBlocks: 8,
@@ -156,16 +156,16 @@ for (const modelName of models) {
       const terminal = readEvent(memory, execution.head)
       const final = terminal.kind === "output" ? terminal.items.flatMap((item) => item.kind === "text" ? [item.text] : []).join("\n") : ""
       const outputs = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.output" }> => event.kind === "processor.output")
-      const actualInstructions = count(outputs.flatMap((event) => event.itemKinds.filter((kind) => kind !== "text")))
+      const actualInvocations = count(outputs.flatMap((event) => event.invocations.map((invocation) => invocation.name)))
       const forks = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")
       const perRequest = count(forks.map((event) => event.request))
       const fanouts = Object.values(perRequest).filter((calls) => calls > 1).sort((left, right) => left - right)
       const depth = Math.max(0, ...forks.map((event) => line(memory, Address.parse(event.frame)).filter(({ event }) => event.kind === "frame").length))
       if (final !== scenario.final) throw new Error(`final is ${JSON.stringify(final)}, expected ${JSON.stringify(scenario.final)}`)
-      if (!equal(actualInstructions, scenario.instructions)) throw new Error(`instructions are ${JSON.stringify(actualInstructions)}, expected ${JSON.stringify(scenario.instructions)}`)
+      if (!equal(actualInvocations, scenario.invocations)) throw new Error(`invocations are ${JSON.stringify(actualInvocations)}, expected ${JSON.stringify(scenario.invocations)}`)
       if (!equal(fanouts, scenario.fanouts)) throw new Error(`fanouts are ${JSON.stringify(fanouts)}, expected ${JSON.stringify(scenario.fanouts)}`)
       if (depth !== scenario.maxDepth) throw new Error(`depth is ${depth}, expected ${scenario.maxDepth}`)
-      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: execution.steps, bundleBlocks: graph.length, sharedBlocks: shared, instructions: actualInstructions, maxDepth: depth, fanouts }))
+      console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: true, milliseconds: Date.now() - started, generations: model.generations, processorSteps: execution.steps, bundleBlocks: graph.length, sharedBlocks: shared, invocations: actualInvocations, maxDepth: depth, fanouts }))
     } catch (error) {
       failed = true
       console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, generations: model?.generations, error: error instanceof Error ? error.message : String(error), trace: trace.slice(-60) }))

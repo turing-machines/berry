@@ -68,7 +68,7 @@ test("Processor stores binary model output in the same algebra", () => {
   assert.deepEqual(restored.get(restoredData.address)?.data(), bytes(9, 8, 7))
 })
 
-test("closed call preserves binary output as tool-result content", () => {
+test("context result preserves binary output as tool-result content", () => {
   const memory = volatileMemory()
   const childSystem = descriptor(memory, "child", "CHILD")
   const rootSystem = descriptor(memory, "root", "ROOT", [childSystem])

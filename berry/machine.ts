@@ -5,6 +5,8 @@ import type { Memory } from "./memory/memory.ts"
 import type { Context, Model } from "./processor/model.ts"
 import { Processor, type InputContent, type ProcessorTrace } from "./processor/processor.ts"
 import type { Registers } from "./processor/registers.ts"
+import type { Tool } from "./processor/tool.ts"
+import { requestId } from "./processor/record.ts"
 
 export interface HeadStorage {
   read(): Address | undefined
@@ -15,7 +17,7 @@ export type ModelSelection = (target: Address, registers: Registers) => Model
 
 export type MachineTrace =
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
-  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "join" }>
+  | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "step" | "selection" | "result" | "join" }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; tag: string; frame?: string }>
   | Readonly<{ kind: "machine.run.begin"; head: string; maxSteps: number }>
   | Readonly<{ kind: "machine.run.end"; head: string; steps: number }>
@@ -27,14 +29,16 @@ export type MachineOptions = Readonly<{
   memory: Memory
   heads: HeadStorage
   selectModel: ModelSelection
+  tools?: readonly Tool[]
   observe?: MachineObserver
 }>
 
 export type RunResult = Readonly<{ head: Address; steps: number }>
 
-type ChildSettlement =
-  | Readonly<{ ok: true; frame: Address; head: Address }>
-  | Readonly<{ ok: false; frame: Address; error: unknown }>
+type Settlement =
+  | Readonly<{ ok: true; key: string; kind: "child"; head: Address }>
+  | Readonly<{ ok: true; key: string; kind: "tool"; request: Address; slot: number; value: Address }>
+  | Readonly<{ ok: false; key: string; error: unknown }>
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 type Transition = Extract<MachineTrace, { kind: "machine.head" }>["transition"]
@@ -56,7 +60,7 @@ export class Machine {
     this.#heads = options.heads
     this.#selectModel = options.selectModel
     this.#observe = options.observe
-    this.#processor = new Processor(options.memory, options.observe)
+    this.#processor = new Processor(options.memory, options.tools, options.observe)
   }
 
   start(): Registers
@@ -147,7 +151,7 @@ export class Machine {
     const abort = (): void => controller.abort(signal?.reason)
     if (signal?.aborted === true) abort()
     else signal?.addEventListener("abort", abort, { once: true })
-    const active = new Map<string, Promise<ChildSettlement>>()
+    const active = new Map<string, Promise<Settlement>>()
     try {
       for (;;) {
         signal?.throwIfAborted()
@@ -173,22 +177,36 @@ export class Machine {
             head = this.#processor.select(head, advanced)
             publish(head, "selection")
           }, controller.signal).then(
-            (completed): ChildSettlement => ({ ok: true, frame, head: completed }),
-            (error: unknown): ChildSettlement => ({ ok: false, frame, error }),
+            (completed): Settlement => ({ ok: true, key, kind: "child", head: completed }),
+            (error: unknown): Settlement => ({ ok: false, key, error }),
+          )
+          active.set(key, running)
+        }
+        for (const invocation of state.tools) {
+          const key = requestId(invocation.request, invocation.slot)
+          if (active.has(key)) continue
+          const running = invocation.handler.execute(this.#memory, invocation, controller.signal).then(
+            (value): Settlement => ({ ok: true, key, kind: "tool", request: invocation.request, slot: invocation.slot, value }),
+            (error: unknown): Settlement => ({ ok: false, key, error }),
           )
           active.set(key, running)
         }
 
         if (active.size === 0) throw new Error("process is waiting without an open frame")
         const settled = await Promise.race(active.values())
-        active.delete(settled.frame.toString())
+        active.delete(settled.key)
         if (!settled.ok) {
           controller.abort(settled.error)
           await Promise.all(active.values())
           throw settled.error
         }
-        head = this.#processor.join(head, settled.head)
-        publish(head, "join")
+        if (settled.kind === "child") {
+          head = this.#processor.join(head, settled.head)
+          publish(head, "join")
+        } else {
+          head = this.#processor.resolve(head, settled.request, settled.slot, settled.value)
+          publish(head, "result")
+        }
       }
     } finally {
       signal?.removeEventListener("abort", abort)

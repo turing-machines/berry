@@ -1,7 +1,6 @@
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { isHex } from "./hex.ts"
 import type { FinishReason } from "./model.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "./json.ts"
 import { mediaType } from "./media.ts"
@@ -13,17 +12,14 @@ export type Data = Readonly<{ kind: "data"; address: Address; mediaType: string 
 export type ContentItem = Text | Data | Readonly<{ kind: "reference"; address: Address }>
 export type Content = readonly ContentItem[]
 
-export type Instruction =
-  | Readonly<{ kind: "load"; from: Address }>
-  | Readonly<{ kind: "store"; data: string; edges: readonly Address[] }>
-  | Readonly<{ kind: "call"; target: Address; base: "head" | "base" | Address; argument: Address }>
+export type Invocation = Readonly<{ kind: "invoke"; tool: Address; argument: Address }>
 
-export type OutputItem = ContentItem | Instruction
+export type OutputItem = ContentItem | Invocation
 
-export const isInstruction = (item: OutputItem): item is Instruction => item.kind === "load" || item.kind === "store" || item.kind === "call"
-export const isOutputContent = (item: OutputItem): item is ContentItem => !isInstruction(item)
+export const isInvocation = (item: OutputItem): item is Invocation => item.kind === "invoke"
+export const isOutputContent = (item: OutputItem): item is ContentItem => !isInvocation(item)
 
-export const instructionId = (request: Address, slot: number): string => `${request}:${slot}`
+export const requestId = (request: Address, slot: number): string => `${request}:${slot}`
 
 export type Event =
   | Readonly<{ kind: "origin"; target: Address; argument: Address }>
@@ -32,14 +28,6 @@ export type Event =
   | Readonly<{ kind: "input"; predecessor: Address; content: Content }>
   | Readonly<{ kind: "output"; predecessor: Address; items: readonly OutputItem[]; finishReason: FinishReason }>
   | Readonly<{ kind: "result"; predecessor: Address; request: Address; slot: number; value: Address }>
-
-export const instructionEdges = (instruction: Instruction): readonly Address[] => {
-  switch (instruction.kind) {
-    case "load": return [instruction.from]
-    case "store": return instruction.edges
-    case "call": return [instruction.target, instruction.argument, ...(instruction.base instanceof Address ? [instruction.base] : [])]
-  }
-}
 
 export const contentEdges = (content: Content): readonly Address[] => content.flatMap((part) => part.kind === "text" ? [] : [part.address])
 
@@ -50,7 +38,7 @@ const eventEdges = (event: Event): readonly Address[] => {
     case "frame": values = [event.request]; break
     case "selection": values = [event.predecessor, event.head]; break
     case "input": values = [event.predecessor, ...contentEdges(event.content)]; break
-    case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInstruction(item) ? instructionEdges(item) : contentEdges([item]))]; break
+    case "output": values = [event.predecessor, ...event.items.flatMap((item) => isInvocation(item) ? [item.tool, item.argument] : contentEdges([item]))]; break
     case "result": values = [event.predecessor, event.request, event.value]; break
   }
   return edgeSet(values)
@@ -65,16 +53,7 @@ const indexer = (edges: readonly Address[]): ((address: Address) => number) => {
   }
 }
 
-const instructionJson = (instruction: Instruction, edge: (address: Address) => number): Json => {
-  switch (instruction.kind) {
-    case "load": return { load: edge(instruction.from) }
-    case "store": {
-      if (!isHex(instruction.data)) throw new Error("store data is not lowercase hexadecimal bytes")
-      return { store: instruction.data, edges: edgeSet(instruction.edges).map(edge) }
-    }
-    case "call": return { call: edge(instruction.target), base: instruction.base instanceof Address ? edge(instruction.base) : instruction.base, argument: edge(instruction.argument) }
-  }
-}
+const invocationJson = (invocation: Invocation, edge: (address: Address) => number): Json => ({ invoke: edge(invocation.tool), argument: edge(invocation.argument) })
 
 const contentJson = (part: ContentItem, edge: (address: Address) => number): Json => {
   if (part.kind === "text") return { text: part.text }
@@ -83,9 +62,9 @@ const contentJson = (part: ContentItem, edge: (address: Address) => number): Jso
 }
 
 const validateOutput = (finishReason: FinishReason, items: readonly OutputItem[]): void => {
-  const instructions = items.some(isInstruction)
-  if (finishReason === "tool" && !instructions) throw new Error("model finish reason tool has no instruction")
-  if (finishReason !== "tool" && instructions) throw new Error(`model finish reason ${finishReason} has an instruction`)
+  const invocations = items.some(isInvocation)
+  if (finishReason === "tool" && !invocations) throw new Error("model finish reason tool has no invocation")
+  if (finishReason !== "tool" && invocations) throw new Error(`model finish reason ${finishReason} has an invocation`)
 }
 
 const eventJson = (event: Event, edges: readonly Address[]): Json => {
@@ -97,7 +76,7 @@ const eventJson = (event: Event, edges: readonly Address[]): Json => {
     case "input": return { event: "input", predecessor: edge(event.predecessor), content: event.content.map((part) => contentJson(part, edge)) }
     case "output": {
       validateOutput(event.finishReason, event.items)
-      return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInstruction(item) ? instructionJson(item, edge) : contentJson(item, edge)), finishReason: event.finishReason }
+      return { event: "output", predecessor: edge(event.predecessor), items: event.items.map((item) => isInvocation(item) ? invocationJson(item, edge) : contentJson(item, edge)), finishReason: event.finishReason }
     }
     case "result": return { event: "result", predecessor: edge(event.predecessor), request: edge(event.request), slot: event.slot, value: edge(event.value) }
   }
@@ -130,16 +109,9 @@ const parseContent = (value: Json | undefined, edges: readonly Address[]): Conte
   })
 }
 
-const parseInstruction = (value: Readonly<Record<string, Json>>, edges: readonly Address[]): Instruction | undefined => {
-  if (value["load"] !== undefined) return { kind: "load", from: edgeAt(edges, value["load"], "load") }
-  if (isHex(value["store"]) && Array.isArray(value["edges"])) return { kind: "store", data: value["store"], edges: value["edges"].map((held) => edgeAt(edges, held, "store edge")) }
-  if (value["call"] !== undefined) {
-    const held = value["base"]
-    const base = held === "head" || held === "base" ? held : edgeAt(edges, held, "call base")
-    return { kind: "call", target: edgeAt(edges, value["call"], "call target"), base, argument: edgeAt(edges, value["argument"], "call argument") }
-  }
-  return undefined
-}
+const parseInvocation = (value: Readonly<Record<string, Json>>, edges: readonly Address[]): Invocation | undefined => value["invoke"] === undefined
+  ? undefined
+  : { kind: "invoke", tool: edgeAt(edges, value["invoke"], "invocation tool"), argument: edgeAt(edges, value["argument"], "invocation argument") }
 
 const parseEvent = (value: Json, edges: readonly Address[]): Event => {
   const event = jsonObject(value, "event")
@@ -153,8 +125,8 @@ const parseEvent = (value: Json, edges: readonly Address[]): Event => {
     if (finishReason !== "stop" && finishReason !== "tool" && finishReason !== "limit") throw new Error("output finish reason is invalid")
     const items = event["items"].map((held): OutputItem => {
       const item = jsonObject(held, "output item")
-      const instruction = parseInstruction(item, edges)
-      if (instruction !== undefined) return instruction
+      const invocation = parseInvocation(item, edges)
+      if (invocation !== undefined) return invocation
       const content = parseContent([item], edges)[0]
       if (content !== undefined) return content
       throw new Error("output item is invalid")
@@ -185,10 +157,10 @@ export const readEvent = (memory: Memory, address: Address): Event => {
   return event
 }
 
-export const instructionAt = (memory: Memory, request: Address, slot: number): Instruction => {
+export const invocationAt = (memory: Memory, request: Address, slot: number): Invocation => {
   const event = readEvent(memory, request)
   if (event.kind !== "output") throw new Error("request is not an output")
-  const instruction = event.items.filter(isInstruction)[slot]
-  if (instruction === undefined) throw new Error("request slot is not an instruction")
-  return instruction
+  const invocation = event.items.filter(isInvocation)[slot]
+  if (invocation === undefined) throw new Error("request slot is not an invocation")
+  return invocation
 }

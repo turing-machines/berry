@@ -16,11 +16,10 @@
     "dev:fresh": "bash scripts/dev.sh --fresh",
     "test": "LOG=off node --test tests/*.test.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p clients/app --noEmit",
-    "check": "npm run typecheck && npm test && npm run spec:check",
+    "check": "npm run typecheck && npm test",
     "desktop": "npm --prefix clients/desktop run win",
     "desktop:renderer": "npm --prefix clients/desktop run renderer",
     "arch": "node scripts/arch-check.ts",
-    "spec:check": "python3 spec/berry.py check spec/kit",
     "pretest": "npm run arch",
     "predesktop": "npm run arch"
   },

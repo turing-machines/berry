@@ -14,8 +14,9 @@ Bundle --import--> Memory + root
 Memory + Bundle + HeadStorage --Machine.start--> computation
 Memory + head --Processor.compile--> Context
 Context + Model --generate--> Generation
-head --Processor.state--> terminal | waiting(children) | ready(Compiled)
+head --Processor.state--> terminal | waiting(children, tools) | ready(Compiled)
 ready(Compiled) + Generation --Processor.step--> head
+Tool invocation + handler --Machine--> result Address
 ```
 
 Compilation and linking happen before execution. The Processor never reads a source tree,
@@ -177,7 +178,7 @@ A ContextDescriptor is not a Memory species. It is the Processor's contextual de
 of an ordinary Block selected as an execution target:
 
 ```text
-ContextDescriptor = ToolDefinition x system-edge x finite-set(tool ContextDescriptor Address)
+ContextDescriptor = ToolDefinition x system-edge x finite-set(ContextDescriptor Address)
 ToolDefinition = { name, description, parameters }
 ```
 
@@ -185,9 +186,9 @@ ContextDescriptor data is `u32be system-edge-index` followed by the canonical JS
 of its ToolDefinition. No tag, magic, or version is present: selection as an
 execution target supplies the decoder. The indexed edge must stand as UTF-8
 text. Every other
-edge is an available tool ContextDescriptor. Their ToolDefinitions supply their names,
+edge is a directly available ContextDescriptor. Their ToolDefinitions supply their names,
 descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
-a Processor instruction name. There is no separate Program, Scope,
+a connected tool name or the raw `call` projection. There is no separate Program, Scope,
 Environment, Namespace, Gate, function table, or named edge in Memory.
 
 The program denoted by a root ContextDescriptor is exactly its graph closure. Sharing is
@@ -219,7 +220,7 @@ result(predecessor, request, slot, value)
 An invocation is exactly two standing graph values:
 
 ```text
-Invocation = Target Address x Argument Address
+Invocation = Tool Address x Argument Address
 ```
 
 The Address is held by an event edge and becomes visible to the callee without
@@ -232,14 +233,14 @@ has no calling Model whose visibility must be checked. There is no absent
 argument in Processor semantics. A source frontend that exposes a zero-argument
 entry supplies the Address of its ordinary unit value.
 
-Input content and non-instruction output items use this algebra:
+Input content and non-invocation output items use this algebra:
 
 ```text
 text(value) | reference(address) | data(address, mediaType)
 ```
 
 `reference` records an edge and exposes its Address as text. A Model may output
-only a reference already visible in its compiled Context. A closed-call result
+only a reference already visible in its compiled Context. A context result
 therefore transfers both reachability and addressability of that Block to its
 caller without copying it. `data` projects the addressed Block's
 bytes as a native model content part under a canonical lowercase IANA media
@@ -262,13 +263,13 @@ Registers = { head, base, tag, frame? }
 - `head` is the selected newest event.
 - `base` is the exclusive lower bound of the projected event line.
 - `tag` identifies the computation space, analogous to a processor ASID. At
-  initial origin it names that space's origin event; closed-call frames inherit it.
-- `frame`, when present, is its most recent closed-call frame. The current
+  initial origin it names that space's origin event; context frames inherit it.
+- `frame`, when present, is its most recent context frame. The current
   computation segment begins after `frame`, or after `tag` at the root.
   Selections and results in a shared ancestral prefix are history, never runnable
   work of the current computation.
-- `target`, `base`, and `argument` of a frame are derived from the call at its
-  request and slot; they are not repeated in the frame.
+- `target` and `argument` of a frame are derived from the invocation at its
+  request and slot; `base` is the frame itself. None is repeated in the frame.
 
 Machine start appends `origin(target=root, argument)`. Both operands must stand,
 and the target must decode as a ContextDescriptor. Origin has no predecessor and is the zero of its line.
@@ -286,7 +287,7 @@ request  = origin Address, or the exact frame request:slot
 system   = rendered text at the current ContextDescriptor's system edge
 argument = Address and, when its Block is canonical JSON, that derived JSON value
 messages = input | output | result after base through head, compiled to model roles
-tools    = load, store, call + direct tool definitions
+tools    = direct ContextDescriptors + connected tools + raw call
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
@@ -299,40 +300,43 @@ Text and addressed data remain ordered content parts. Compilation reads the
 addressed Block into a transient `{address, data, mediaType}` part; clients omit
 the bytes and providers encode them in their native multimodal wire shape.
 Base64, data URLs, image/audio/video/file discriminators, and previews exist
-only in transports and adapters. A closed-call result projects the terminal
+only in transports and adapters. A context result projects the terminal
 child output as the same ordered parts. A provider protocol that restricts tool
 results to text may render data parts as `data ADDRESS MEDIA-TYPE`, but that
 wire limitation does not erase them from Context or Memory.
 
 Every generation carries the normalized provider finish reason `stop`, `tool`,
 or `limit`, and the output event records it. `tool` requires at least one
-instruction. `limit` records an incomplete call-free generation. A computation
-is terminal exactly when its selected head is a `stop` output and its line has
-no open frame. Thus `stop` while children remain is a recorded wait state, not
-a return.
+invocation. `limit` records an incomplete invocation-free generation. A computation
+is terminal exactly when its selected head is a `stop` output and its segment has
+neither an open frame nor an unresolved connected tool. Thus provider `stop`
+while either remains is a recorded wait state, not a return.
 
 Context compilation is not Memory and creates no Blocks. Recompiling the same head
 yields the same context.
 
 For execution, `Processor.state(head)` folds the line once. It returns terminal,
-waiting with the exact open `{frame, head}` children, or ready with the registers and one compiled
-Context plus its transient direct-tool bindings. `Processor.step` consumes that
+waiting with the exact open `{frame, head}` children and connected tool
+invocations, or ready with the registers and one compiled Context plus its
+transient bindings. `Processor.step` consumes that
 ready state and one Generation. The binding used to validate a Generation is
 therefore the same binding that produced its Context; Machine does not repeat the
 line fold or Context compilation around a Model call.
 
-ContextDescriptor tools are a model projection, not another instruction family. A native
-model call named for a direct tool lowers to the one canonical Processor
-instruction `call(target=tool, base=head, argument=Address(canonical Json(args)))`. When history is
-projected again, that canonical call is rendered under the direct tool name
-whenever it has the local-call shape; otherwise it is rendered as raw `call`.
-The transient name-to-Address binding is derived afresh from the current
-ContextDescriptor and is never stored in Memory.
+A provider tool call is a projection, not execution state. A call named for a
+direct ContextDescriptor encodes its JSON arguments as an ordinary leaf. A call
+named for a connected tool uses that tool's boundary encoder, which may put
+visible Address operands in the argument Block's edge set. Both lower to the
+same `invoke(tool Address, argument Address)` output item. Recompilation renders
+that pair under its visible definition when the argument decodes to a JSON
+object; otherwise it renders raw `call {target, argument}`. The transient
+name-to-Address bindings are derived afresh and are never stored as names in
+Memory.
 
 An Address is accepted from a Model only when its exact 64-hex spelling was
 made visible in that context. There are no relative names, paths, aliases, or
 implicit namespace lookup. A Block load renders its data and complete edge
-set; those addresses become available for later instructions. The projection
+set; those addresses become available for later invocations. The projection
 does not recursively expand a closure. An edge of the system Block becomes
 addressable only when its exact spelling occurs in the rendered system text;
 an unprinted edge conveys no authority. ContextDescriptor and direct-tool Addresses are
@@ -340,63 +344,88 @@ not made addressable merely because their ToolDefinitions became model tools.
 The visible set crosses the Model boundary as a canonically sorted frozen array,
 so the Context used to validate a Generation cannot be widened by the Model.
 
-## 11. Instructions
+## 11. Invocation and tools
 
-The closed Processor instruction set is:
+The execution record has one callable form:
 
 ```text
-load(from)
-store(data, edges)
-call(target, argument, base? = head)
+invoke(tool Address, argument Address)
 ```
 
-`load` observes exactly one visible Block. `store` appends lowercase
-hexadecimal bytes with an explicit finite set of visible edges. Both operands
-are mandatory, including the empty set. `call` accepts the direct visible
-Address of a ContextDescriptor. An omitted base is `head`, selecting an empty child message window.
-An explicit base is `head`, `base`, or a visible Address on the current primary
-line. The argument is mandatory. A raw Model call supplies only the exact visible Address of an argument
-Block. No instruction accepts a path, retains inline/reference provenance, or
-infers an Address from a JSON string.
+Both Addresses must stand. A Model may originate either Address only through a
+definition visible in its exact compiled Context. `call {target, argument}` is
+the raw provider projection of the same pair, not a second recorded operation.
+It requires two exact visible Addresses and performs no path, alias, relative
+lookup, implicit argument construction, or context inheritance.
 
-## 12. Closed call
+A connected `Tool` is an explicitly composed vector entry:
 
-Every `call` follows one mechanism:
+```text
+Tool Address = Address(Block(canonical ToolDefinition JSON, {}))
+ToolSet       = finite map(Tool Address -> { definition, encode, execute })
+```
+
+The descriptor Block is ordinary Memory. The handler and authority are not.
+`encode` is the provider boundary that validates named JSON fields and produces
+one argument Address. `execute` consumes only the canonical `(request Address,
+slot)` identity and the two operand Addresses and returns one standing value
+Address. Equal descriptor
+bytes with different handlers are rejected because one Address cannot denote
+two effects.
+
+`load` and `store` are the two connected Processor tools. `load` returns one
+addressed Block; `store` appends bytes and an explicit edge set. `spawn`,
+`stdin`, and `stop` are independently connected World tools over `Computer`.
+They differ in authority, not invocation mechanics. Source ContextDescriptors
+use the same invocation pair but are absent from `ToolSet`; that absence selects
+the frame mechanism below.
+
+## 12. Context invocation
+
+Every invocation whose tool Address decodes as a ContextDescriptor follows one
+mechanism:
 
 1. The Model output records the request on the caller line.
 2. The Processor appends a frame containing only the request and slot. Its
-   predecessor, target, base, and argument are derived from that call.
+   predecessor, target, and argument are derived from that invocation; base is
+   the frame Address.
 3. A non-projected selection advances the caller line and names its selected
    child head. Its first value is the frame itself.
 4. The frame Address is the initial child head. Folding it selects the child
-   target, its ContextDescriptor system edge, and base while inheriting the caller's `tag`.
+   target and its ContextDescriptor system edge while inheriting the caller's
+   `tag`.
 5. Every child advance appends another selection to the caller. A nested advance
    copies this path once per ancestor until the new child head is reachable from
    the selected root. Folding the caller segment retains only the latest selection
    for each request and slot.
 6. A terminal child head becomes the result value matching the original
    request and slot, appended exactly once to the caller's current head as that
-   child arrives. Slots identify calls but impose no join order. Context
+   child arrives. Slots identify invocations but impose no join order. Context
    compilation reads the child's terminal output; the result does not copy it.
 7. Every join advances the caller immediately even while sibling frames remain
-   open. The next Model step waits until every call from that assistant output
-   has a result, preserving the native assistant-tool message protocol. Only
-   `stop` with no open frame terminates the caller.
+   open. The next Model step waits until every invocation from that assistant
+   output has a result, preserving the native assistant-tool message protocol.
 
-Frame folding requires its request and slot to name a recorded call. Syntax
-alone cannot open a frame.
+Frame folding requires its request and slot to name a recorded invocation.
+Syntax alone cannot open a frame.
+
+An invocation whose tool Address is present in `ToolSet` opens no frame. Machine
+runs its handler, then appends the same `result(request, slot, value)` used by a
+joined child. A complete provider tool-call batch resumes its Model only after
+every invocation has one result. The output event and stable `request:slot`
+therefore determine scheduling and replay for both cases.
 
 ## 13. Ownership
 
 Memory owns immutable values and hash verification. Processor owns event
-meaning, register derivation, context compilation, and transitions. Model
-supplies one proposed generation to one step. Machine owns the selected head,
-model scheduling, frame scheduling, and Bundle import. World owns outside input
-serialization and cancellation. None may move linking, name resolution, or
-source conventions into Processor.
+meaning, register derivation, context compilation, tool binding, and transitions.
+Model supplies one proposed generation to one step. Machine owns the selected
+head, model scheduling, frame and handler scheduling, and Bundle import. World
+owns outside input serialization, cancellation, and host-effect adapters. None
+may move linking, source-name resolution, or source conventions into Processor.
 
 Processor may likewise emit structured observations of registers, compiled context,
-output, instruction results, fork, join, and faults through an explicitly
+output, results, fork, join, and faults through an explicitly
 supplied observer. These observations are derived from transitions and never
 participate in register restoration or execution semantics.
 
@@ -405,7 +434,7 @@ only when it cannot be expressed as a finite composition of these laws.
 
 ## 14. Machine
 
-`HeadStorage` is the sole mutable persistence port above Memory:
+`HeadStorage` is the sole mutable computation-state port above Memory:
 
 ```text
 read() -> Address | absent
@@ -421,23 +450,23 @@ recoverable solely from the root head; no task journal or mutable child registry
 exists.
 
 Machine chooses a Model for every step from the derived ContextDescriptor target and
-registers. The choice is scheduling state, not an instruction, register,
-Block, or Bundle field. A closed call inherits `tag`, while the scheduler
-remains free to execute its frame with another Model. A host capability may
-therefore be a Model selected for one exact ContextDescriptor Address: it enters through
-the same call, frame, terminal output, and join laws as an LLM-driven target.
+registers. The choice is scheduling state, not an invocation, register, Block,
+or Bundle field. A context frame inherits `tag`, while the scheduler remains
+free to execute it with another Model. A host capability is never a Model or
+ContextDescriptor; it is a connected Tool handler selected by its exact
+descriptor Address.
 
-Machine drives open frames concurrently. Each child is joined when it reaches
-terminal `stop`, so arrival order is recorded and observers see every new head.
-The caller's next Model step occurs after all calls in the assistant output are
-resolved: Chat Completions requires one tool result for every tool call before
-another assistant message. A provider `stop` cannot terminate a caller while
-an open frame remains. A run has an explicit positive step bound and optional
-caller cancellation. One Machine admits only one run at a time.
+Machine drives open frames and unresolved connected tools concurrently. Each
+result is recorded when it arrives and observers see every new head. The
+caller's next Model step occurs after the complete assistant tool-call batch is
+resolved: provider chat protocols require one tool result for every tool call
+before another assistant message. A provider `stop` cannot terminate a caller
+while either kind remains. A run has an explicit positive step bound and
+optional caller cancellation. One Machine admits only one run at a time.
 
 Provider chat protocols do not define Processor history. The Processor compiles
 its event line to model messages; a provider adapter forwards those messages
-and offers the three current instructions as native provider tools. Assistant
+and offers the currently visible definitions as native provider tools. Assistant
 calls and tool results remain native calls and tool messages in provider
 history; the adapter only relocates their deterministic `request:slot`
 identifier into the provider's identifier spelling.
@@ -460,17 +489,20 @@ work without fabricating an input event.
 World may expose read-only context, Block, Bundle, head, and activity
 projections. It does not interpret Block data, mutate registers, choose Models,
 link source symbols, or maintain a second head. Host capabilities such as a
-Computer remain explicit graph-blind ports. Computer has exactly one launch
-operation over stable `request`, `command`, optional `cwd`, and optional `environment`; the
-returned process exposes only output events and `stop`. A capability enters
-execution only as a Model explicitly selected for one exact ContextDescriptor Address. It
-receives the frame Context and returns a Generation; Processor records the
-ordinary closed call and knows neither the capability nor another instruction
-family.
+Computer remain explicit graph-blind ports. Computer has one launch operation
+over stable `request`, command, optional working directory, and optional
+environment. The returned process exposes byte writes, stdin close, ordered
+output events, and termination. `ComputerTools` alone owns the live process
+table and projects that port as three atomic tools: `spawn` creates a persistent
+process, `stdin` writes text or bytes from an argument edge and observes bounded
+output, and `stop` terminates and removes it. Every wait has either an explicit
+positive timeout, immediate observation, caller cancellation, or process
+termination as its bound.
 
-For a closed call, `request` is exactly the canonical `request-address:slot`
-already used by its tool message. Replaying a frame therefore supplies the same
-identifier to an external effect. Delivery across a crash is at least once;
+For any invocation, request identity is exactly `(request Address, slot)`. Its
+boundary spelling is `request-address:slot`, already used by the provider tool
+message and Computer. Replaying unresolved work therefore supplies the same
+identity to an external effect. Delivery across a crash is at least once;
 idempotency follows when the Computer implementation or the addressed external
 system honors equal requests as one effect. Berry cannot manufacture exactly-once
 semantics for an arbitrary outside system that does not accept such an identity.

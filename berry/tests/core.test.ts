@@ -17,7 +17,7 @@ import { contextDescriptorData, readContextDescriptor } from "../processor/conte
 import { encodeHex } from "../processor/hex.ts"
 import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
-import { instructionAt, instructionId, readEvent } from "../processor/record.ts"
+import { invocationAt, readEvent, requestId } from "../processor/record.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const argument = (memory: Memory, value: Json = {}): Address => memory.append(encodeJson(value), [])
@@ -38,6 +38,14 @@ const descriptor = (memory: Memory, name: string, system: string, tools: readonl
 
 const resultMessages = (context: Parameters<Model["generate"]>[0]) => context.messages.filter((message) => message.role === "tool")
 const messageText = (message: Parameters<Model["generate"]>[0]["messages"][number] | undefined): string => message?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
+const resolve = async (processor: Processor, memory: Memory, caller: Address): Promise<Address> => {
+  const state = processor.state(caller)
+  assert.equal(state.status, "waiting")
+  const invocation = state.status === "waiting" ? state.tools[0] : undefined
+  assert.ok(invocation !== undefined)
+  const value = await invocation.handler.execute(memory, invocation)
+  return processor.resolve(caller, invocation.request, invocation.slot, value)
+}
 
 test("Memory is an append-only content-addressed DAG", () => {
   const memory = volatileMemory()
@@ -89,14 +97,13 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const root = importBundle(memory, compiled.bundle)
   const shell = readContextDescriptor(memory, root)
   const workflow = compiled.descriptors.get("workflow")
-  const command = compiled.descriptors.get("command")
 
-  assert.ok(workflow !== undefined && command !== undefined)
+  assert.ok(workflow !== undefined)
   assert.equal(shell.name, "shell")
-  assert.deepEqual(shell.tools.map(String).sort(), [command.toString(), workflow.toString()].sort())
-  assert.equal(closure(memory, root).length, 20)
+  assert.deepEqual(shell.tools.map(String), [workflow.toString()])
+  assert.equal(closure(memory, root).length, 18)
   const context = new Processor(memory).compile(new Processor(memory).origin(root, argument(memory)))
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
   assert.doesNotMatch(context.system, /frontmatter|SKILL\.md|Programs:/)
 })
 
@@ -116,7 +123,7 @@ test("source tool order has no linked meaning", () => {
   assert.deepEqual([...left.descriptors].map(([name, address]) => [name, address.toString()]).sort(), [...right.descriptors].map(([name, address]) => [name, address.toString()]).sort())
 })
 
-test("Processor lowers a ContextDescriptor tool to canonical call and preserves tag", () => {
+test("Processor lowers a ContextDescriptor tool to canonical invocation and preserves tag", () => {
   const memory = volatileMemory()
   const child = descriptor(memory, "child", "CHILD")
   const root = descriptor(memory, "root", "ROOT", [child])
@@ -137,7 +144,7 @@ test("Processor lowers a ContextDescriptor tool to canonical call and preserves 
   const childRegisters = processor.registers(frame)
   const frameEvent = readEvent(memory, frame)
   assert.equal(frameEvent.kind, "frame")
-  assert.equal(processor.compile(frame).request, frameEvent.kind === "frame" ? instructionId(frameEvent.request, frameEvent.slot) : undefined)
+  assert.equal(processor.compile(frame).request, frameEvent.kind === "frame" ? requestId(frameEvent.request, frameEvent.slot) : undefined)
   assert.equal(childRegisters.tag.toString(), origin.toString())
   assert.equal(childRegisters.base.toString(), frame.toString())
   assert.deepEqual(processor.compile(frame).argument.json, { job: "x" })
@@ -167,7 +174,7 @@ test("Processor rejects raw text targets and ambiguous ContextDescriptor tool na
   assert.throws(() => processor.compile(processor.origin(root, argument(memory))), /duplicate tool name/)
 })
 
-test("a child can return a newly stored program by reference and its caller can invoke it", () => {
+test("a child can return a newly stored program by reference and its caller can invoke it", async () => {
   const memory = volatileMemory()
   const compiler = descriptor(memory, "compiler", "COMPILER")
   const root = descriptor(memory, "root", "ROOT", [compiler])
@@ -188,11 +195,13 @@ test("a child can return a newly stored program by reference and its caller can 
 
   const programText = new Block(bytes("PROGRAM"), []).address
   child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(bytes("PROGRAM")), edges: [] }))
+  child = await resolve(processor, memory, child)
   caller = processor.select(caller, child)
 
   const programData = contextDescriptorData({ name: "program", description: "program", parameters: schema }, 0)
   const program = new Block(programData, [programText]).address
   child = processor.step(processor.state(child), ScriptedModel.call("store", { data: encodeHex(programData), edges: [programText.toString()] }))
+  child = await resolve(processor, memory, child)
   caller = processor.select(caller, child)
 
   child = processor.step(processor.state(child), {
@@ -211,7 +220,7 @@ test("a child can return a newly stored program by reference and its caller can 
   assert.equal(running.status === "waiting" ? processor.compile(running.children[0]!.head).system : undefined, "PROGRAM")
 })
 
-test("an argument Address transfers one visible graph value into a child", () => {
+test("an argument Address transfers one visible graph value into a child", async () => {
   const memory = volatileMemory()
   const payload = memory.append(bytes("payload"), [])
   const artifact = memory.append(bytes("artifact"), [payload])
@@ -248,18 +257,20 @@ test("an argument Address transfers one visible graph value into a child", () =>
   assert.ok(child !== undefined)
   const frame = readEvent(memory, child)
   assert.equal(frame.kind, "frame")
-  const call = frame.kind === "frame" ? instructionAt(memory, frame.request, frame.slot) : undefined
-  assert.ok(call?.kind === "call" && call.argument instanceof Address && call.argument.equals(artifact))
+  const call = frame.kind === "frame" ? invocationAt(memory, frame.request, frame.slot) : undefined
+  assert.ok(call?.kind === "invoke" && call.argument.equals(artifact))
   assert.ok(frame.kind === "frame" && memory.get(frame.request)?.edges.some((edge) => edge.equals(artifact)))
   const context = processor.compile(child)
   assert.deepEqual(context.argument, { address: artifact.toString() })
   assert.ok(context.addresses.includes(artifact.toString()))
 
   child = processor.step(processor.state(child), ScriptedModel.call("load", { from: artifact.toString() }))
-  assert.match(messageText(processor.compile(child).messages.at(-1)), new RegExp(encodeHex(bytes("artifact"))))
+  child = await resolve(processor, memory, child)
+  assert.match(messageText(processor.compile(child).messages.at(-1)), /artifact/)
   assert.ok(processor.compile(child).addresses.includes(payload.toString()))
   child = processor.step(processor.state(child), ScriptedModel.call("load", { from: payload.toString() }))
-  assert.match(messageText(processor.compile(child).messages.at(-1)), new RegExp(encodeHex(bytes("payload"))))
+  child = await resolve(processor, memory, child)
+  assert.match(messageText(processor.compile(child).messages.at(-1)), /payload/)
 })
 
 test("Processor refuses to join a nonterminal child", () => {

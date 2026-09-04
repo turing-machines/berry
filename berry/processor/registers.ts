@@ -1,6 +1,6 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { instructionAt, instructionId, readEvent, type Event } from "./record.ts"
+import { invocationAt, requestId, readEvent, type Event } from "./record.ts"
 
 export type Registers = Readonly<{
   head: Address
@@ -33,18 +33,15 @@ export const line = (memory: Memory, head: Address): Line => {
 /** All registers are a fold of the selected head. */
 export const registers = (memory: Memory, history: Line): Registers => {
   let state: Registers | undefined
-  for (const [at, { address, event }] of history.entries()) {
+  for (const { address, event } of history) {
     if (event.kind === "origin") {
       state = { head: address, base: address, tag: address }
       continue
     }
     if (state === undefined) throw new Error("execution line has no origin")
     if (event.kind === "frame") {
-      const call = instructionAt(memory, event.request, event.slot)
-      if (call.kind !== "call") throw new Error("frame slot is not a call")
-      const base = call.base === "head" ? address : call.base === "base" ? state.base : call.base
-      if (!history.slice(0, at + 1).some((held) => held.address.equals(base))) throw new Error("frame base is not on its line")
-      state = { head: address, base, tag: state.tag, frame: address }
+      invocationAt(memory, event.request, event.slot)
+      state = { head: address, base: address, tag: state.tag, frame: address }
       continue
     }
     state = { ...state, head: address }
@@ -53,13 +50,12 @@ export const registers = (memory: Memory, history: Line): Registers => {
   return state
 }
 
-export const invocation = (memory: Memory, state: Registers): Readonly<{ request: string; target: Address; argument: Address }> => {
+export const contextInvocation = (memory: Memory, state: Registers): Readonly<{ request: string; target: Address; argument: Address }> => {
   if (state.frame !== undefined) {
     const event = readEvent(memory, state.frame)
     if (event.kind !== "frame") throw new Error("frame register does not name a frame")
-    const call = instructionAt(memory, event.request, event.slot)
-    if (call.kind !== "call") throw new Error("frame slot is not a call")
-    return { request: instructionId(event.request, event.slot), target: call.target, argument: call.argument }
+    const invocation = invocationAt(memory, event.request, event.slot)
+    return { request: requestId(event.request, event.slot), target: invocation.tool, argument: invocation.argument }
   }
   const event = readEvent(memory, state.tag)
   if (event.kind !== "origin") throw new Error("tag register does not name an origin event")

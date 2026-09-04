@@ -8,4 +8,4 @@ tools: []
 ---
 First store data=414c5048415f534841524544 with edges=[]. After its result,
 load the returned Address. After the load result, answer exactly ALPHA_SHARED_OK.
-Use exactly one instruction per response.
+Use exactly one tool invocation per response.

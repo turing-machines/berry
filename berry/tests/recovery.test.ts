@@ -4,11 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { FileHead } from "../adapters/file-storage.ts"
-import { CommandModel } from "../adapters/command-model.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Machine } from "../machine.ts"
+import { Address } from "../memory/address.ts"
 import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -17,6 +17,7 @@ import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { encodeJson } from "../processor/json.ts"
 import type { Computer, ComputerEvent } from "../world/computer.ts"
+import { ComputerTools } from "../world/computer-tools.ts"
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
@@ -117,21 +118,21 @@ test("an external effect receives the stable request and can deduplicate replay"
         completed.set(launch.request, events)
       }
       return {
+        write: (bytes) => Promise.resolve(bytes.length),
+        close: () => Promise.resolve(),
         events: () => (async function* () { yield* events })(),
         stop: async () => undefined,
       }
     },
   }
-  const model = new CommandModel({ computer, timeoutMs: 1_000, maxOutputBytes: 1_000 })
-  const context = {
-    request: `${"a".repeat(64)}:0`,
-    system: "command",
-    argument: { address: "b".repeat(64), json: { command: "effect" } },
-    messages: [],
-    tools: [],
-    addresses: [],
-  } as const
+  const tools = new ComputerTools(computer, 1_000)
+  const spawn = tools.tools.find((tool) => tool.definition.name === "spawn")
+  assert.ok(spawn !== undefined)
+  const memory = volatileMemory()
+  const argument = memory.append(encodeJson({ command: "effect", waitMs: 1_000 }), [])
+  const invocation = { request: Address.parse("a".repeat(64)), slot: 0, tool: new Block(bytes("spawn"), []).address, argument }
 
-  assert.deepEqual(await model.generate(context), await model.generate(context))
+  assert.equal((await spawn.execute(memory, invocation)).toString(), (await spawn.execute(memory, invocation)).toString())
   assert.equal(effects, 1)
+  await tools.shutdown()
 })

@@ -12,18 +12,18 @@ Memory → Processor → Machine → World
 - `memory/` stores immutable `Block = bytes + set<Address>` values and
   exchanges rooted closures as canonical Bundles.
 - `processor/` compiles one selected execution line into an LLM Context and
-  commits one Generation through `load`, `store`, and closed `call`.
+  records the single form `invoke(tool Address, argument Address)`.
 - `machine.ts` owns the selected head, chooses a Model for every frame, drives
   fanout concurrently, joins each result as it arrives, and resumes a caller
   after its native tool-call batch is resolved.
-- `world/world.ts` is the serialized outside door for operator input,
-  cancellation, observation, and selected-head Bundle export.
+- `world/` is the serialized outside door for operator input, cancellation,
+  observation, selected-head Bundle export, and explicitly connected host tools.
 - `adapters/openai-compatible.ts` owns the shared Chat Completions codec;
   `openai-model.ts` and `openrouter-model.ts` own their endpoints, parameters,
   and provider-specific behavior.
-- A host capability can implement the same Model port for one exact ContextDescriptor
-  Address, so external work uses the existing closed-call law rather than a
-  second instruction family.
+- `load`, `store`, `spawn`, `stdin`, and `stop` are descriptor-addressed handlers,
+  not Models. ContextDescriptor calls use the same invocation record and add a
+  frame; connected handlers return one standing value Address directly.
 - `link.ts` exists before runtime: it resolves a RelocatableGraph into Addresses
   and erases every source symbol.
 - `composition/source.ts` is one operating-system source frontend. Every
@@ -42,6 +42,7 @@ head --Processor.compile--> Context
 Context --Model.generate--> Generation
 head --Processor.state--> terminal | waiting | ready
 ready + Generation --Processor.step--> head
+waiting + completed child/handler --Machine--> result + head
 ```
 
 Processor registers are derived from the selected graph line:
@@ -50,9 +51,9 @@ Processor registers are derived from the selected graph line:
 { head, base, tag, frame? }
 ```
 
-`tag` is the computation-space identifier analogous to an ASID. Closed calls
+`tag` is the computation-space identifier analogous to an ASID. Context frames
 inherit it. Model selection is Machine scheduling state and is never embedded
-in a Block, Bundle, register, or instruction.
+in a Block, Bundle, register, or invocation.
 
 ## Verification
 

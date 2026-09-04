@@ -3,9 +3,9 @@ import { join } from "node:path"
 import { parse } from "yaml"
 import { encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { ToolDefinition } from "../processor/model.ts"
-import { CONTEXT_DESCRIPTOR_NAME_PATTERN } from "../processor/context-descriptor.ts"
+import { TOOL_NAME_PATTERN } from "../processor/context-descriptor.ts"
 
-const CONTEXT_DESCRIPTOR_NAME = new RegExp(CONTEXT_DESCRIPTOR_NAME_PATTERN)
+const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 
 export type ContextDescriptorSource = ToolDefinition & Readonly<{
   tools: readonly string[]
@@ -35,11 +35,11 @@ const definition = (file: string): ContextDescriptorSource => {
   const description = fields["description"]
   const parameters = fields["parameters"]
   const tools = fields["tools"]
-  if (typeof name !== "string" || !CONTEXT_DESCRIPTOR_NAME.test(name)) throw new Error(`${file}: invalid context descriptor name`)
+  if (typeof name !== "string" || !TOOL_NAME.test(name)) throw new Error(`${file}: invalid context descriptor name`)
   if (typeof description !== "string" || description.trim() === "") throw new Error(`${file}: context descriptor description is empty`)
   if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`${file}: context descriptor parameters must be an object JSON Schema`)
   encodeJson(parameters as Json)
-  if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !CONTEXT_DESCRIPTOR_NAME.test(tool))) throw new Error(`${file}: tools must be context descriptor names`)
+  if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !TOOL_NAME.test(tool))) throw new Error(`${file}: tools must be context descriptor names`)
   const names = tools as string[]
   if (new Set(names).size !== names.length) throw new Error(`${file}: tools contain a duplicate`)
   return Object.freeze({

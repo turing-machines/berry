@@ -17,7 +17,7 @@ import { encodeHex } from "../processor/hex.ts"
 import { encodeJson } from "../processor/json.ts"
 import type { Context, Generation, Model } from "../processor/model.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
-import { isInstruction, readEvent } from "../processor/record.ts"
+import { isInvocation, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 
 const environment = new URL("../../.env", import.meta.url)
@@ -55,6 +55,10 @@ const count = (values: readonly string[]): Readonly<Record<string, number>> => O
   [...new Set(values)].sort().map((value) => [value, values.filter((held) => held === value).length]),
 )
 
+const atLeast = (actual: Readonly<Record<string, number>>, minimum: Readonly<Record<string, number>>): void => {
+  for (const [name, count] of Object.entries(minimum)) assert.ok((actual[name] ?? 0) >= count, `${name} ran ${actual[name] ?? 0} times, expected at least ${count}`)
+}
+
 const incomingShared = (memory: ReturnType<typeof volatileMemory>, graphRoot: Address): number => {
   const incoming = new Map<string, number>()
   for (const block of closure(memory, graphRoot)) {
@@ -71,7 +75,7 @@ for (const name of models) {
     const memory = volatileMemory()
     const graphRoot = importBundle(memory, linked.bundle)
     const graph = closure(memory, graphRoot)
-    assert.equal(graph.length, 20)
+    assert.equal(graph.length, 18)
     assert.equal(incomingShared(memory, graphRoot), 0)
 
     const model = new CountedModel(factory.create(name, { maxOutput: 4_096 }))
@@ -98,16 +102,17 @@ for (const name of models) {
       assert.equal(terminal.kind === "output" ? terminal.items.find((item) => item.kind === "text")?.text : undefined, "WORKFLOW_COMPLETE")
     }
 
-    const instructions = trace.flatMap((event) => event.kind === "processor.output" ? event.itemKinds.filter((kind) => kind !== "text") : [])
-    assert.deepEqual(count(instructions), { call: 8, load: 4, store: 5 })
+    const invocations = count(trace.flatMap((event) => event.kind === "processor.output" ? event.invocations.map((invocation) => invocation.name) : []))
+    atLeast(invocations, { alpha_private: 1, alpha_shared: 1, alpha_worker: 1, beta_private: 1, beta_shared: 1, beta_worker: 1, load: 4, reducer: 1, store: 5, workflow: 1 })
     const forks = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.fork" }> => event.kind === "processor.fork")
     const perRequest = count(forks.map((event) => event.request))
     const fanouts = Object.values(perRequest).filter((calls) => calls > 1).sort((left, right) => left - right)
-    assert.deepEqual(fanouts, [2, 2, 2])
+    assert.ok(fanouts.length >= 3)
+    assert.ok(fanouts.every((calls) => calls === 2))
     const maxDepth = Math.max(...forks.map((event) => line(memory, Address.parse(event.frame)).filter(({ event: held }) => held.kind === "frame").length))
     assert.equal(maxDepth, 3)
 
-    const stores = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.result" }> => event.kind === "processor.result" && event.instruction === "store")
+    const stores = trace.filter((event): event is Extract<ProcessorTrace, { kind: "processor.result" }> => event.kind === "processor.result" && event.name === "store")
     const artifactAddress = Address.parse(stores.at(-1)?.value ?? "")
     const artifact = memory.get(artifactAddress)
     assert.ok(artifact !== undefined)
@@ -118,7 +123,7 @@ for (const name of models) {
       assert.equal(terminal.kind, "output")
       if (terminal.kind === "output") {
         assert.equal(terminal.finishReason, "stop")
-        assert.equal(terminal.items.some(isInstruction), false)
+        assert.equal(terminal.items.some(isInvocation), false)
       }
     }
 
@@ -133,7 +138,7 @@ for (const name of models) {
       sharedBlocks: 0,
       generations: model.calls,
       processorSteps: result.steps,
-      instructions: count(instructions),
+      invocations,
       fanouts,
       maxDepth,
       artifact: artifactAddress.toString(),

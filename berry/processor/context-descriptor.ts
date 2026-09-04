@@ -4,8 +4,8 @@ import { decodeJson, encodeJson, isJsonObject } from "./json.ts"
 import type { ToolDefinition } from "./model.ts"
 import { decodeText } from "./text.ts"
 
-export const CONTEXT_DESCRIPTOR_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
-const CONTEXT_DESCRIPTOR_NAME = new RegExp(CONTEXT_DESCRIPTOR_NAME_PATTERN)
+export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
+const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 const SYSTEM_BYTES = 4
 
 export type ContextDescriptor = ToolDefinition & Readonly<{
@@ -14,9 +14,9 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
 }>
 
 export const toolDefinitionData = (definition: ToolDefinition): Uint8Array => {
-  if (!CONTEXT_DESCRIPTOR_NAME.test(definition.name)) throw new Error(`invalid context descriptor name: ${definition.name}`)
-  if (definition.description.trim() === "") throw new Error(`${definition.name}: context descriptor description is empty`)
-  if (!isJsonObject(definition.parameters) || definition.parameters["type"] !== "object") throw new Error(`${definition.name}: context descriptor parameters are not an object JSON Schema`)
+  if (!TOOL_NAME.test(definition.name)) throw new Error(`invalid tool name: ${definition.name}`)
+  if (definition.description.trim() === "") throw new Error(`${definition.name}: tool description is empty`)
+  if (!isJsonObject(definition.parameters) || definition.parameters["type"] !== "object") throw new Error(`${definition.name}: tool parameters are not an object JSON Schema`)
   return encodeJson({ description: definition.description, name: definition.name, parameters: definition.parameters })
 }
 
@@ -45,7 +45,7 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   const name = value["name"]
   const description = value["description"]
   const parameters = value["parameters"]
-  if (typeof name !== "string" || !CONTEXT_DESCRIPTOR_NAME.test(name)) throw new Error(`context descriptor name is invalid: ${address}`)
+  if (typeof name !== "string" || !TOOL_NAME.test(name)) throw new Error(`context descriptor name is invalid: ${address}`)
   if (typeof description !== "string" || description.trim() === "") throw new Error(`context descriptor description is invalid: ${address}`)
   if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`context descriptor parameters are invalid: ${address}`)
   const system = block.edges[systemIndex]

@@ -140,6 +140,7 @@ class HostProcess implements ComputerProcess {
   #notify: (() => void) | undefined
   #done = false
   #terminating = false
+  #stdinClosed = false
 
   constructor(child: ChildProcessByStdio<Writable, Readable, Readable>, grace: number) {
     this.#child = child
@@ -173,7 +174,28 @@ class HostProcess implements ComputerProcess {
     })()
   }
 
+  write(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+    if (this.#stdinClosed || this.#done) return Promise.reject(new Error("process stdin is closed"))
+    signal?.throwIfAborted()
+    return new Promise((resolve, reject) => {
+      const abort = (): void => reject(signal?.reason)
+      signal?.addEventListener("abort", abort, { once: true })
+      this.#child.stdin.write(bytes, (error) => {
+        signal?.removeEventListener("abort", abort)
+        if (error !== null && error !== undefined) reject(error)
+        else resolve(bytes.length)
+      })
+    })
+  }
+
+  close(): Promise<void> {
+    if (this.#stdinClosed) return Promise.resolve()
+    this.#stdinClosed = true
+    return new Promise((resolve) => this.#child.stdin.end(resolve))
+  }
+
   async stop(): Promise<void> {
+    await this.close().catch(() => undefined)
     this.terminate()
     await this.#closed
   }

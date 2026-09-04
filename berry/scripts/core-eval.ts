@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { CommandModel } from "../adapters/command-model.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -13,11 +12,12 @@ import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
-import { instructionAt, readEvent } from "../processor/record.ts"
+import { invocationAt, readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { encodeHex } from "../processor/hex.ts"
 import { decodeJson, encodeJson } from "../processor/json.ts"
+import { ComputerTools } from "../world/computer-tools.ts"
 
 const encoder = new TextEncoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
@@ -52,12 +52,12 @@ const cases: readonly Case[] = [
       const memory = volatileMemory()
       const root = importBundle(memory, compiled.bundle)
       assert.equal(readContextDescriptor(memory, root).name, "shell")
-      assert.equal(closure(memory, root).length, 20)
-      assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root, unit(memory))).tools.map((tool) => tool.name), ["command", "workflow", "load", "store", "call"])
+      assert.equal(closure(memory, root).length, 18)
+      assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root, unit(memory))).tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
     },
   },
   {
-    name: "native-tool-lowers-to-call",
+    name: "native-tool-lowers-to-invocation",
     run: () => {
       const memory = volatileMemory()
       const child = descriptor(memory, "child", "CHILD")
@@ -67,9 +67,8 @@ const cases: readonly Case[] = [
       const caller = processor.step(processor.state(origin), ScriptedModel.call("child", { token: 7 }))
       const request = line(memory, caller).find(({ event }) => event.kind === "output")?.address
       assert.ok(request !== undefined)
-      const call = instructionAt(memory, request, 0)
-      if (call.kind !== "call") assert.fail("direct tool did not lower to call")
-      assert.equal(call.target.toString(), child.toString())
+      const call = invocationAt(memory, request, 0)
+      assert.equal(call.tool.toString(), child.toString())
       const argument = memory.get(call.argument)
       assert.ok(argument !== undefined)
       assert.deepEqual(decodeJson(argument.data()), { token: 7 })
@@ -78,7 +77,7 @@ const cases: readonly Case[] = [
     },
   },
   {
-    name: "raw-call-remains-addressed-instruction",
+    name: "raw-call-lowers-to-addressed-invocation",
     run: () => {
       const memory = volatileMemory()
       const child = descriptor(memory, "child", "CHILD")
@@ -115,29 +114,27 @@ const cases: readonly Case[] = [
     },
   },
   {
-    name: "context-descriptor-selected-host-capability",
+    name: "world-tool-is-not-a-model",
     run: async () => {
       const source = volatileMemory()
-      const command = descriptor(source, "command", "COMMAND")
-      const root = descriptor(source, "root", "ROOT", [command])
-      const capability = new CommandModel({
-        computer: {
-          spawn: () => Promise.resolve({
-            stop: () => Promise.resolve(),
-            events: () => (async function* () {
-              yield { kind: "stdout" as const, bytes: encoder.encode("OK") }
-              yield { kind: "exit" as const, code: 0, signal: null }
-            })(),
-          }),
-        },
-        timeoutMs: 1_000,
-        maxOutputBytes: 1_024,
-      })
-      const model = new ScriptedModel([ScriptedModel.call("command", { command: "true" }), ScriptedModel.say("DONE")])
+      const root = descriptor(source, "root", "ROOT")
+      const tools = new ComputerTools({
+        spawn: () => Promise.resolve({
+          write: (bytes) => Promise.resolve(bytes.length),
+          close: () => Promise.resolve(),
+          stop: () => Promise.resolve(),
+          events: () => (async function* () {
+            yield { kind: "stdout" as const, bytes: encoder.encode("OK") }
+            yield { kind: "exit" as const, code: 0, signal: null }
+          })(),
+        }),
+      }, 1_024)
+      const model = new ScriptedModel([ScriptedModel.call("spawn", { command: "true", waitMs: 1_000 }), ScriptedModel.say("DONE")])
       const memory = volatileMemory()
-      const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: (target) => target.equals(command) ? capability : model })
+      const machine = new Machine({ memory, heads: new VolatileHead(), selectModel: () => model, tools: tools.tools })
       machine.start(exportBundle(source, root), unit(memory))
       const result = await machine.run(5)
+      await tools.shutdown()
       assert.equal(readEvent(memory, result.head).kind, "output")
       assert.equal(text(machine.compile()), "DONE")
     },
@@ -157,7 +154,8 @@ const cases: readonly Case[] = [
       const leftAggregate = new Block(encoder.encode("left"), [artifacts["left_a"]!, artifacts["left_b"]!]).address
       const rightAggregate = new Block(encoder.encode("right"), [artifacts["right_a"]!, artifacts["right_b"]!]).address
       const finalAggregate = new Block(encoder.encode("root"), [leftAggregate, rightAggregate]).address
-      const itemKinds: string[] = []
+      const kinds: string[] = []
+      const invocationNames: string[] = []
       const forks: string[] = []
       const model: Model = {
         generate: async (context) => {
@@ -181,7 +179,10 @@ const cases: readonly Case[] = [
         heads: new VolatileHead(),
         selectModel: () => model,
         observe: (event) => {
-          if (event.kind === "processor.output") itemKinds.push(...event.itemKinds)
+          if (event.kind === "processor.output") {
+            kinds.push(...event.kinds)
+            invocationNames.push(...event.invocations.map((invocation) => invocation.name))
+          }
           if (event.kind === "processor.fork") forks.push(event.request)
         },
       })
@@ -192,9 +193,9 @@ const cases: readonly Case[] = [
       assert.deepEqual(memory.get(finalAggregate)?.edges.map(String), [leftAggregate, rightAggregate].sort((a, b) => Address.compare(a, b)).map(String))
       assert.deepEqual(memory.get(leftAggregate)?.edges.map(String), [artifacts["left_a"]!, artifacts["left_b"]!].sort((a, b) => Address.compare(a, b)).map(String))
       assert.deepEqual(memory.get(rightAggregate)?.edges.map(String), [artifacts["right_a"]!, artifacts["right_b"]!].sort((a, b) => Address.compare(a, b)).map(String))
-      assert.equal(itemKinds.filter((kind) => kind === "reference").length, 7)
-      assert.equal(itemKinds.filter((kind) => kind === "call").length, 6)
-      assert.equal(itemKinds.filter((kind) => kind === "store").length, 3)
+      assert.equal(kinds.filter((kind) => kind === "reference").length, 7)
+      assert.equal(invocationNames.filter((name) => name !== "store").length, 6)
+      assert.equal(invocationNames.filter((name) => name === "store").length, 3)
       assert.deepEqual(fanouts(forks), [2, 2, 2])
     },
   },
@@ -211,7 +212,8 @@ const cases: readonly Case[] = [
       const programDataB = contextDescriptorData({ name: "program_b", description: "program b", parameters: schema }, 0)
       const programA = new Block(programDataA, [programTextA]).address
       const programB = new Block(programDataB, [programTextB]).address
-      const itemKinds: string[] = []
+      const kinds: string[] = []
+      const invocationNames: string[] = []
       const forks: string[] = []
       const model: Model = {
         generate: async (context) => {
@@ -240,7 +242,10 @@ const cases: readonly Case[] = [
         heads: new VolatileHead(),
         selectModel: () => model,
         observe: (event) => {
-          if (event.kind === "processor.output") itemKinds.push(...event.itemKinds)
+          if (event.kind === "processor.output") {
+            kinds.push(...event.kinds)
+            invocationNames.push(...event.invocations.map((invocation) => invocation.name))
+          }
           if (event.kind === "processor.fork") forks.push(event.request)
         },
       })
@@ -248,9 +253,9 @@ const cases: readonly Case[] = [
       await machine.run(32)
       assert.equal(machine.terminal, true)
       assert.equal(text(machine.compile()), "FACTORY_FANOUT_OK")
-      assert.equal(itemKinds.filter((kind) => kind === "reference").length, 2)
-      assert.equal(itemKinds.filter((kind) => kind === "call").length, 4)
-      assert.equal(itemKinds.filter((kind) => kind === "store").length, 4)
+      assert.equal(kinds.filter((kind) => kind === "reference").length, 2)
+      assert.equal(invocationNames.filter((name) => name !== "store").length, 4)
+      assert.equal(invocationNames.filter((name) => name === "store").length, 4)
       assert.deepEqual(fanouts(forks), [2, 2])
     },
   },

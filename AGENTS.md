@@ -25,9 +25,9 @@ conflated with call arguments.
 | Path | Responsibility |
 |---|---|
 | `berry/memory/` | Address, Block, Memory, graph closure, and Bundle. |
-| `berry/processor/` | Event codec, register fold, Context compilation, and instruction semantics. |
-| `berry/machine.ts` | Head ownership, Model/frame scheduling, and lifecycle. |
-| `berry/world/` | Serialized outside input, cancellation, and the Computer port. |
+| `berry/processor/` | Event codec, register fold, Context compilation, invocation semantics, and tool binding. |
+| `berry/machine.ts` | Head ownership, Model/frame/tool scheduling, and lifecycle. |
+| `berry/world/` | Serialized outside input, cancellation, and Computer tools. |
 | `berry/model/` | Model catalog. |
 | `berry/adapters/` | Concrete storage, provider, and Computer adapters. |
 | `berry/composition/` | Authority and policy assembly. |
@@ -36,7 +36,6 @@ conflated with call arguments.
 | `berry/clients/app/` | Universal Expo/React Native Glass UI. |
 | `berry/clients/desktop/` | Electron desktop shell. |
 | `berry/seed/` | Operating-system source read into a Bundle on first start. |
-| `berry/spec/` | Independent cross-language Address and canonical Block contract. |
 | `berry/tests/` | Behavioral and architectural witnesses using `node:test`. |
 | `berry/scripts/arch-check.ts` | Executable dependency and ownership walls. |
 
@@ -50,11 +49,12 @@ by Git, and must never be committed or hand-edited.
    stand first.
 2. Physical persistence implements the two-operation `ByteStorage` port in an
    adapter. Memory never selects or constructs an adapter.
-3. Every closed `call` uses the same recorded request → fork → join mechanism.
-   Each terminal child joins exactly once as it arrives; the caller Model
-   resumes after its complete native tool-call batch. Only a processor-minted
-   frame opens a computation.
-4. The first machine-start argument and each `call.argument` are arguments,
+3. Every callable act records `invoke(tool Address, argument Address)`.
+   ContextDescriptor targets use request → fork → join; connected tool targets
+   use request → handler → result. Each result lands exactly once as it arrives,
+   and the caller Model resumes after its complete native tool-call batch.
+   Only a processor-minted frame opens a computation.
+4. The first machine-start argument and each invocation argument are arguments,
    rendered once at the end of the system projection after `---`. World input
    remains an ordinary message.
 5. Mutable state and authority have one owner. Dependencies, limits, secrets,
@@ -93,8 +93,7 @@ Run from `berry/`:
 npm run typecheck        # backend + clients/app TypeScript
 npm run arch             # executable architecture walls
 npm test                 # all node:test witnesses (runs arch first)
-npm run spec:check       # independent Python interoperability witness
-npm run check            # typecheck + test + spec
+npm run check            # typecheck + test
 npm run dev              # development stack
 npm run dev:fresh        # explicitly discard the selected runtime state
 npm run desktop          # rebuild and deploy the packaged Desktop

@@ -1,18 +1,15 @@
 import { join, resolve } from "node:path"
-import { CommandModel } from "../adapters/command-model.ts"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { Environment } from "../infra/env.ts"
 import { LogConfig, Logger, StderrSink } from "../infra/log.ts"
 import { Machine } from "../machine.ts"
-import type { Address } from "../memory/address.ts"
 import { Memory } from "../memory/memory.ts"
 import { ModelCatalog } from "../model/catalog.ts"
 import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
-import { readEvent } from "../processor/record.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { ComputerTools } from "../world/computer-tools.ts"
 import { World } from "../world/world.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
@@ -31,6 +28,7 @@ export class Composition {
   readonly door: string
   readonly world: World
   readonly #factory: ModelFactory
+  readonly #computerTools: ComputerTools
   #model: Model
   #modelName: string
 
@@ -73,26 +71,17 @@ export class Composition {
         LC_ALL: this.environment.get("LC_ALL"),
       },
     })
-    const command = new CommandModel({
-      computer,
-      timeoutMs: this.environment.integer("BERRY_COMMAND_TIMEOUT_MS", 600_000),
-      maxOutputBytes: this.environment.integer("BERRY_COMMAND_OUTPUT_BYTES", 1_048_576),
-    })
+    this.#computerTools = new ComputerTools(computer, this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576))
     const machineLog = this.logger.channel("machine")
-    let commandTarget: Address | undefined
     const machine = new Machine({
       memory,
       heads,
-      selectModel: (target) => commandTarget !== undefined && target.equals(commandTarget) ? command : this.#model,
+      selectModel: () => this.#model,
+      tools: this.#computerTools.tools,
       observe: (event) => machineLog.trace(event.kind, event),
     })
     if (source === undefined) machine.start()
     else machine.start(source.bundle, memory.append(encodeJson(argument ?? {}), []))
-    const origin = readEvent(memory, machine.registers.tag)
-    if (origin.kind !== "origin") throw new Error("machine tag does not name origin")
-    const shell = readContextDescriptor(memory, origin.target)
-    commandTarget = shell.tools.find((target) => readContextDescriptor(memory, target).name === "command")
-    if (commandTarget === undefined) throw new Error("operating system omits command context descriptor")
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: (event) => this.logger.channel("world").trace(event.kind, event),
@@ -110,7 +99,8 @@ export class Composition {
     this.#modelName = name
   }
 
-  shutdown(): Promise<void> {
-    return this.world.shutdown()
+  async shutdown(): Promise<void> {
+    await this.world.shutdown()
+    await this.#computerTools.shutdown()
   }
 }

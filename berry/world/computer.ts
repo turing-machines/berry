@@ -5,6 +5,8 @@ export type ComputerEvent =
   | Readonly<{ kind: "exit"; code: number | null; signal: string | null }>
 
 export interface ComputerProcess {
+  write(bytes: Uint8Array, signal?: AbortSignal): Promise<number>
+  close(): Promise<void>
   events(): AsyncIterable<ComputerEvent>
   stop(): Promise<void>
 }
