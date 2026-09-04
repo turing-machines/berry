@@ -1,11 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
 import { loadEnvFile } from "node:process"
 import { isDeepStrictEqual } from "node:util"
-import { HostComputer } from "../adapters/host-computer.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
-import { ModelExecutor } from "../adapters/model-executor.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
@@ -20,7 +16,6 @@ import { encodeJson } from "../processor/json.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
-import { BashExecutor } from "../world/bash-executor.ts"
 
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
@@ -35,11 +30,10 @@ const selectedModels = scenarioAt < 0 ? argv : argv.filter((_, at) => at !== sce
 const models = selectedModels.length === 0 ? [process.env["BERRY_MODEL"] ?? "minimax-m3"] : selectedModels
 
 const parameters = Object.freeze({ type: "object" as const, additionalProperties: true })
-const descriptor = (name: string, body: string, tools: readonly string[] = [], executor?: string): ContextDescriptorSource => Object.freeze({
+const descriptor = (name: string, body: string, tools: readonly string[] = []): ContextDescriptorSource => Object.freeze({
   name,
   description: `${name} evaluation context descriptor`,
   parameters,
-  executor: executor ?? "model",
   tools: Object.freeze([...tools]),
   body,
 })
@@ -67,8 +61,8 @@ const scenarios: readonly Scenario[] = [
     invocations: { store: 1, load: 1, child: 1 },
     maxDepth: 1,
     fanouts: [],
-    bundleBlocks: 5,
-    sharedBlocks: 1,
+    bundleBlocks: 4,
+    sharedBlocks: 0,
   },
   {
     name: "nested",
@@ -81,8 +75,8 @@ const scenarios: readonly Scenario[] = [
     invocations: { leaf: 1, middle: 1 },
     maxDepth: 2,
     fanouts: [],
-    bundleBlocks: 7,
-    sharedBlocks: 1,
+    bundleBlocks: 6,
+    sharedBlocks: 0,
   },
   {
     name: "nested-fanout",
@@ -99,8 +93,8 @@ const scenarios: readonly Scenario[] = [
     invocations: { left: 1, left_a: 1, left_b: 1, right: 1, right_a: 1, right_b: 1 },
     maxDepth: 2,
     fanouts: [2, 2, 2],
-    bundleBlocks: 15,
-    sharedBlocks: 1,
+    bundleBlocks: 14,
+    sharedBlocks: 0,
   },
   {
     name: "shared-tool",
@@ -113,20 +107,6 @@ const scenarios: readonly Scenario[] = [
     final: "SHARED_OK",
     invocations: { left: 1, right: 1, shared: 2 },
     maxDepth: 2,
-    fanouts: [2],
-    bundleBlocks: 9,
-    sharedBlocks: 2,
-  },
-  {
-    name: "model-to-bash-fanout",
-    source: source(
-      descriptor("root", "Call `left` with {\"branch\":\"left\"} and `right` with {\"branch\":\"right\"} in the SAME response. After their terminal texts are LEFT_CODE_OK and RIGHT_CODE_OK, answer exactly CODE_FANOUT_OK.", ["left", "right"]),
-      descriptor("left", "input=$(cat)\n[ \"$input\" = '{\"branch\":\"left\"}' ] || exit 7\nprintf LEFT_CODE_OK", [], "bash"),
-      descriptor("right", "input=$(cat)\n[ \"$input\" = '{\"branch\":\"right\"}' ] || exit 7\nprintf RIGHT_CODE_OK", [], "bash"),
-    ),
-    final: "CODE_FANOUT_OK",
-    invocations: { left: 1, right: 1 },
-    maxDepth: 1,
     fanouts: [2],
     bundleBlocks: 8,
     sharedBlocks: 1,
@@ -160,7 +140,6 @@ let failed = false
 for (const modelName of models) {
   for (const scenario of chosen) {
     const started = Date.now()
-    const workspace = mkdtempSync(join(tmpdir(), "berry-processor-eval-"))
     const trace: (MachineTrace | ProcessorTrace)[] = []
     let model: CountedModel | undefined
     try {
@@ -172,11 +151,10 @@ for (const modelName of models) {
       const shared = incomingShared(graph)
       if (shared !== scenario.sharedBlocks) throw new Error(`graph has ${shared} shared blocks, expected ${scenario.sharedBlocks}`)
       model = new CountedModel(factory.create(modelName, { maxOutput: 4_096 }))
-      const computer = new HostComputer({ root: workspace, environment: {}, isolated: false })
       const machine = new Machine({
         memory,
         heads: new VolatileHead(),
-        executors: [new ModelExecutor(() => model as CountedModel), new BashExecutor(memory, computer, 30_000, 65_536)],
+        model: () => model as CountedModel,
         observe: (event) => trace.push(event),
       })
       machine.start(bundle, memory.append(encodeJson({ scenario: scenario.name }), []))
@@ -197,8 +175,6 @@ for (const modelName of models) {
     } catch (error) {
       failed = true
       console.log(JSON.stringify({ model: modelName, scenario: scenario.name, ok: false, milliseconds: Date.now() - started, generations: model?.generations, error: error instanceof Error ? error.message : String(error), trace: trace.slice(-60) }))
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
     }
   }
 }

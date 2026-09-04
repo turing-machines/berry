@@ -10,19 +10,16 @@ import type { Context } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { readEvent } from "../processor/record.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { executorData } from "../processor/executor.ts"
 import { encodeJson } from "../processor/json.ts"
 import { inputContent } from "../server/input.ts"
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values)
 const argument = (memory: Memory) => memory.append(encodeJson({}), [])
 const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
-  const executor = memory.append(executorData("model"), [])
   const text = memory.append(new TextEncoder().encode(entry), [])
-  const edges = edgeSet([executor, text, ...tools])
+  const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData(
     { name, description: name, parameters: { type: "object" } },
-    edges.findIndex((edge) => edge.equals(executor)),
     edges.findIndex((edge) => edge.equals(text)),
   ), edges)
 }

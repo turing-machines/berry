@@ -13,17 +13,14 @@ Memory → Processor → Machine → World
   exchanges rooted closures as canonical Bundles.
 - `processor/` compiles one selected execution line into an LLM Context and
   records the single form `invoke(tool Address, argument Address)`.
-- `machine.ts` owns the selected head, resolves each frame's Executor Address, drives
-  fanout concurrently, joins each result as it arrives, and resumes a caller
-  after its native tool-call batch is resolved.
+- `machine.ts` owns the selected head, asks the selected Model for each ready
+  frame's next generation, drives fanout concurrently, joins each result as it
+  arrives, and resumes a caller after its native tool-call batch is resolved.
 - `world/` is the serialized outside door for operator input, cancellation,
   observation, selected-head Bundle export, and explicitly connected host tools.
 - `adapters/openai-compatible.ts` owns the shared Chat Completions codec;
   `openai-model.ts` and `openrouter-model.ts` own their endpoints, parameters,
   and provider-specific behavior.
-- `ModelExecutor` delegates a frame step to a selected Model. `BashExecutor`
-  executes the same frame's entry through Computer and returns stdout without a
-  hidden tool invocation.
 - `load`, `store`, `build`, `spawn`, `stdin`, `stop`, the five filesystem tools, and the
   configured Web tools are descriptor-addressed handlers,
   not Models. ContextDescriptor calls use the same invocation record and add a
@@ -32,8 +29,8 @@ Memory → Processor → Machine → World
   RelocatableGraph into Addresses and erases every source symbol.
 - `compiler/source-format.ts` is one source frontend; `composition/source.ts`
   only reads its boot containers. Every
-  Markdown definition has `name`, `description`, `parameters`, `tools`, and an
-  optional `executor` that defaults to `model`; its body compiles to the entry Block. File names and
+  Markdown source Block contains one or more definitions with `name`,
+  `description`, `parameters`, and `tools`; its body compiles to the model entry Block. File names and
   directories are only source containers. The root ContextDescriptor is supplied
   explicitly to the compiler.
 
@@ -42,7 +39,7 @@ machine:
 
 ```text
 write_file(source text) -> Source Address
-build(root Source Address, remaining Source Addresses) -> root ContextDescriptor Address
+build(all Source Addresses) -> main ContextDescriptor Address
 call(root ContextDescriptor Address, argument Address) -> frame
 ```
 
@@ -60,7 +57,7 @@ source --compile--> RelocatableGraph --link--> root ContextDescriptor
 root ContextDescriptor --exportBundle--> Bundle
 Bundle --Machine.start--> head
 head --Processor.compile--> Context
-Context --Executor.execute--> Generation
+Context --Model.generate--> Generation
 head --Processor.state--> terminal | waiting | ready
 ready + Generation --Processor.step--> head
 waiting + completed child/handler --Machine--> result + head
@@ -99,12 +96,13 @@ npm run eval:processor -- minimax-m3
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 ```
 
-`eval:core` is deterministic and includes a root Bash entry with no Model and
-runtime source compilation followed by an addressed call.
-`eval:processor` additionally exercises configured live models, including a
-Model-to-Bash fanout whose code results return through ordinary frames. The seed frontend compiles the
-explicit `shell` root and its direct ContextDescriptor dependencies into the initial
-closed Bundle; source symbols and file locations do not enter runtime Memory.
-`eval:workflow` imports that same Bundle into a fresh Machine for every selected
-model and verifies nested fanout, incremental joins, load, store, terminal
-return, and the artifact.
+`eval:core` is deterministic and includes runtime source compilation followed
+by an addressed call and an addressed Computer tool that is never mistaken for
+a Model. `eval:processor` additionally exercises configured live models. The seed
+frontend compiles the explicit `shell` root and its direct OS ContextDescriptor
+dependencies into the initial closed Bundle; source symbols and file locations
+do not enter runtime Memory. `eval:workflow` separately compiles the isolated
+`tests/fixtures/workflow` program and starts its `workflow` root in a fresh
+Machine for every selected model. It verifies nested fanout, incremental joins,
+load, store, terminal return, and the artifact without adding evaluation code
+to the operating-system seed.

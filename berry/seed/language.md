@@ -12,51 +12,124 @@ write or edit source definitions, build them, call the resulting program, and
 iterate until its observed behavior satisfies the task. Do not use this context
 to run an already built program or for requests unrelated to program development.
 
-One source Block contains one complete UTF-8 Markdown definition:
+## Source grammar
+
+A program is a closed set of definitions. One UTF-8 source Block may contain one
+definition or several. Every definition has top-level YAML frontmatter followed
+by its complete body. It must begin exactly with `---` and `name:` as the first
+field. A later top-level frontmatter beginning the same way starts another
+definition. Apparent frontmatter inside a fenced Markdown code block is body
+text, not a definition boundary.
+
+This complete program uses two definitions in one source Block:
 
 ```markdown
 ---
-name: program
-description: What the callable context does.
+name: main
+description: Analyze text with a focused child context.
 parameters:
   type: object
+  properties:
+    text:
+      type: string
   additionalProperties: true
-executor: model
 tools:
-  - child
+  - analyze
 ---
-The entry text executed in this context.
+You are the program's main context. Call `analyze` with the argument text,
+then explain its exact result.
+
+---
+name: analyze
+description: Analyze one piece of text.
+parameters:
+  type: object
+  required:
+    - text
+  properties:
+    text:
+      type: string
+  additionalProperties: true
+tools: []
+---
+Return a concise analysis of argument.text without calling tools.
 ```
 
-`name`, `description`, `parameters`, and `tools` are required. `name` contains
-1 through 64 ASCII letters, digits, `_`, or `-`. `parameters` is an object JSON
-Schema. `executor` is optional and defaults to `model`; the available native
-executors are `model` and `bash`. `tools` contains the names of directly callable
-definitions in the same source set. Every supplied definition must be reachable
-from the chosen root through `tools`, names must be unique, and dependency cycles
-are invalid. File names and directories have no program meaning.
+The admitted frontmatter fields are exactly:
+
+- `name` is required and contains 1 through 64 ASCII letters, digits, `_`, or
+  `-`. It is a source symbol and the provider-visible tool name of that
+  definition when a caller lists it in `tools`.
+- `description` is required, nonempty, and tells a calling model when to invoke
+  the definition.
+- `parameters` is required and is an object JSON Schema. It describes the JSON
+  arguments seen by a model when this definition is exposed as a tool.
+- `tools` is required. It is an array of unique definition names from the same
+  program. These are the only program definitions directly callable from this
+  definition. A listed definition may list its own children; unlisted or
+  transitive definitions are not added to the caller's tool surface.
+
+Exactly one definition is named `main`; `build` always links it as the program
+root. Definition names are unique across all supplied source Blocks. Every
+definition must be reachable from `main` by following `tools`, and dependency
+cycles are rejected. The compiler removes source names after resolving them.
+File names, directories, source order, and whether definitions share a file have
+no program meaning. A single final line feed is source-container layout and is
+not included in the compiled body.
+
+## Body execution
+
+The body is not metadata: it becomes the definition's model entry and is
+evaluated inside that definition's ordinary computation frame. There is no
+execution-selector field and no alternate kind of frame. The invocation argument remains
+a distinct first user message; it is never appended to the body. Definitions
+named by `tools` and connected host tools are projected as native tools. A call
+to a program definition opens a child frame whose entry is that definition's
+body. Independent calls issued in one model response execute concurrently,
+their results join the caller as tool results, and the caller resumes after the
+complete call batch resolves.
+
+Classical computer execution remains a world-tool action. Use `spawn`, `stdin`,
+and `stop` from a model body when the program must operate a process. A shebang
+may identify the interpreter of script bytes given to the computer, but it does
+not change a definition into another frame kind and the compiler does not
+interpret it. Do not put a bare script in a definition body expecting automatic
+execution: body text is always the model entry. Keep executable source in a
+workspace file or addressed Block and have the model invoke the available
+computer and filesystem tools explicitly.
+
+Connected host tools such as filesystem operations remain host capabilities,
+not definitions in the source set. Do not list `write_file`, `build`, `load`,
+`store`, `call`, or other connected tools in frontmatter.
+
+## Build, test, and iterate
 
 Use this development loop:
 
-1. Write each complete definition with `write_file`. Independent writes may be
-   issued in one response. The returned value is the exact Source Address.
-2. Invoke `build` with `root` equal to the entry definition's Source Address and
-   `sources` containing every other definition's Source Address exactly once.
-3. The returned value is the root ContextDescriptor Address. Test it with the raw
-   `call` tool: `tool` is that exact returned Address and `argument` is an exact
-   visible argument Address. Never substitute a source Address or a symbolic name.
+1. Write one or more complete source Blocks under `/workspace` with
+   `write_file`. Independent writes may be issued in one response. Each returned
+   value is the exact immutable Source Address for that file's bytes.
+2. Invoke `build` with `sources` containing every Source Address exactly once.
+   Do not pass an entry or root field: the definition named `main` is the root.
+   Every source must be a leaf Block and the complete set must be closed.
+3. The returned value is the linked root ContextDescriptor Address. Test it with
+   the raw `call` tool: `tool` is that exact returned root Address and `argument`
+   is an exact visible argument Block Address. Never substitute a Source Address,
+   path, definition name, or newly invented Address.
 4. Judge behavior from the called context's semantic result. To revise a file,
    obtain its current Address with `read_file`, pass that Address as `from` to
    `edit_file`, then rebuild using the new returned Source Address.
 5. Equal source values derive the same program Address. A source change derives a
-   new immutable program closure; the prior version is not modified.
+   new immutable program closure; the prior version remains unchanged and may
+   still be called while its Address is visible.
 
 If a test needs a new JSON argument Block, encode its canonical JSON text as
 UTF-8 hexadecimal and invoke `store` with that hex in `data` and `edges: []`,
 then pass the returned Address to `call`. Do not construct ContextDescriptor
-bytes manually and do not use `build` to launch a program.
+bytes manually. `build` only compiles and links; `call` executes.
 
 Keep source files under `/workspace`. Before returning, leave the latest sources
-there, run the latest root, and report the source paths, root source path, built
-root Address, observed result, and any remaining limitation. Addresses are
-runtime identities; source paths are the durable handles for a later iteration.
+there, run the latest root, and report the source paths, the path containing
+`main`, built root Address, observed result, and any remaining limitation.
+Addresses are runtime identities; source paths are durable handles for a later
+iteration.

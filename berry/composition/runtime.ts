@@ -2,7 +2,6 @@ import { join, resolve } from "node:path"
 import { FileHead, FileStorage } from "../adapters/file-storage.ts"
 import { FileSystem } from "../adapters/file-system.ts"
 import { HostComputer } from "../adapters/host-computer.ts"
-import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ModelFactory } from "../adapters/model-factory.ts"
 import { WebFetch } from "../adapters/web-fetch.ts"
 import { WebSearch } from "../adapters/web-search.ts"
@@ -15,7 +14,6 @@ import { encodeJson, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
-import { BashExecutor } from "../world/bash-executor.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
 import { compileSeed } from "./seed.ts"
@@ -113,10 +111,7 @@ export class Composition {
     const machine = new Machine({
       memory,
       heads,
-      executors: [
-        new ModelExecutor(() => this.#model),
-        new BashExecutor(memory, computer, this.environment.integer("BERRY_EXECUTOR_TIMEOUT_MS", 600_000), computerOutputBytes),
-      ],
+      model: () => this.#model,
       tools: connected,
       observe: (event) => machineLog.trace(event.kind, event),
     })

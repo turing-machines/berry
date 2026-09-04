@@ -7,10 +7,8 @@ import { decodeText } from "./text.ts"
 export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
 const INDEX_BYTES = 4
-const HEADER_BYTES = INDEX_BYTES * 2
 
 export type ContextDescriptor = ToolDefinition & Readonly<{
-  executor: Address
   entry: Address
   tools: readonly Address[]
 }>
@@ -35,15 +33,13 @@ export const toolDefinitionData = (definition: ToolDefinition): Uint8Array => {
   return encodeJson(value)
 }
 
-export const contextDescriptorData = (definition: ToolDefinition, executor: number, entry: number): Uint8Array => {
-  if (!Number.isSafeInteger(executor) || executor < 0 || executor > 0xffffffff) throw new Error(`${definition.name}: context descriptor executor is not a u32`)
+export const contextDescriptorData = (definition: ToolDefinition, entry: number): Uint8Array => {
   if (!Number.isSafeInteger(entry) || entry < 0 || entry > 0xffffffff) throw new Error(`${definition.name}: context descriptor entry is not a u32`)
   const encoded = toolDefinitionData(definition)
-  const data = new Uint8Array(HEADER_BYTES + encoded.length)
+  const data = new Uint8Array(INDEX_BYTES + encoded.length)
   const view = new DataView(data.buffer)
-  view.setUint32(0, executor)
-  view.setUint32(INDEX_BYTES, entry)
-  data.set(encoded, HEADER_BYTES)
+  view.setUint32(0, entry)
+  data.set(encoded, INDEX_BYTES)
   return data
 }
 
@@ -52,14 +48,10 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   const block = memory.get(address)
   if (block === undefined) throw new Error(`context descriptor does not stand: ${address}`)
   const data = block.data()
-  if (data.length < HEADER_BYTES) throw new Error(`context descriptor data is truncated: ${address}`)
-  const view = new DataView(data.buffer, data.byteOffset, HEADER_BYTES)
-  const executorIndex = view.getUint32(0)
-  const entryIndex = view.getUint32(INDEX_BYTES)
-  const definition = toolDefinition(decodeJson(data.slice(HEADER_BYTES)), `context descriptor ${address}`)
-  const executor = block.edges[executorIndex]
-  if (executor === undefined) throw new Error(`context descriptor executor names no edge: ${address}`)
-  if (memory.get(executor) === undefined) throw new Error(`context descriptor executor does not stand: ${executor}`)
+  if (data.length < INDEX_BYTES) throw new Error(`context descriptor data is truncated: ${address}`)
+  const view = new DataView(data.buffer, data.byteOffset, INDEX_BYTES)
+  const entryIndex = view.getUint32(0)
+  const definition = toolDefinition(decodeJson(data.slice(INDEX_BYTES)), `context descriptor ${address}`)
   const entry = block.edges[entryIndex]
   if (entry === undefined) throw new Error(`context descriptor entry names no edge: ${address}`)
   const text = memory.get(entry)
@@ -67,8 +59,7 @@ export const readContextDescriptor = (memory: Memory, address: Address): Context
   decodeText(text)
   return Object.freeze({
     ...definition,
-    executor,
     entry,
-    tools: Object.freeze(block.edges.filter((_, index) => index !== executorIndex && index !== entryIndex)),
+    tools: Object.freeze(block.edges.filter((_, index) => index !== entryIndex)),
   })
 }

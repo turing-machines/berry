@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { FileHead } from "../adapters/file-storage.ts"
-import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -14,7 +13,6 @@ import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { executorData } from "../processor/executor.ts"
 import type { Model } from "../processor/model.ts"
 import { Processor } from "../processor/processor.ts"
 import { encodeJson } from "../processor/json.ts"
@@ -26,12 +24,10 @@ const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 
 const descriptor = (memory: Memory, name: string, tools: readonly ReturnType<Memory["append"]>[] = []) => {
-  const executor = memory.append(executorData("model"), [])
   const entry = memory.append(bytes(name), [])
-  const edges = edgeSet([executor, entry, ...tools])
+  const edges = edgeSet([entry, ...tools])
   return memory.append(contextDescriptorData(
     { name, description: name, parameters: schema },
-    edges.findIndex((edge) => edge.equals(executor)),
     edges.findIndex((edge) => edge.equals(entry)),
   ), edges)
 }
@@ -60,7 +56,7 @@ test("every selected child head survives restart through the root head", async (
       },
     }
     const choose = (): Model => model
-    const failed = new Machine({ memory, heads, executors: [new ModelExecutor(choose)] })
+    const failed = new Machine({ memory, heads, model: choose })
     failed.start(exportBundle(source, root), memory.append(encodeJson({}), []))
     await assert.rejects(failed.run(cut), new RegExp(`exceeded ${cut} processor steps`))
 
@@ -69,7 +65,7 @@ test("every selected child head survives restart through the root head", async (
     assert.equal(restoredHead.toString(), failed.head.toString())
     new Processor(memory).registers(restoredHead)
 
-    const restored = new Machine({ memory, heads, executors: [new ModelExecutor(choose)] })
+    const restored = new Machine({ memory, heads, model: choose })
     restored.start()
     await restored.run(8)
     assert.equal(restored.terminal, true)
@@ -105,9 +101,9 @@ test("Machine rejects a stale selected-head owner", () => {
   const root = descriptor(source, "root")
   const memory = volatileMemory()
   const heads = new VolatileHead()
-  const first = new Machine({ memory, heads, executors: [new ModelExecutor(() => new ScriptedModel([]))] })
+  const first = new Machine({ memory, heads, model: () => new ScriptedModel([]) })
   first.start(exportBundle(source, root), memory.append(encodeJson({}), []))
-  const second = new Machine({ memory, heads, executors: [new ModelExecutor(() => new ScriptedModel([]))] })
+  const second = new Machine({ memory, heads, model: () => new ScriptedModel([]) })
   second.start()
 
   first.input([{ kind: "text", text: "first" }])

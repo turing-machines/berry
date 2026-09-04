@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
@@ -16,7 +15,6 @@ import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
-import { executorData } from "../processor/executor.ts"
 import { encodeHex } from "../processor/hex.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../processor/json.ts"
 import type { Model } from "../processor/model.ts"
@@ -29,18 +27,15 @@ const definition = (name: string, tools: readonly string[] = []): ContextDescrip
   name,
   description: name,
   parameters: schema,
-  executor: "model",
   tools,
   body: name.toUpperCase(),
 })
 
 const descriptor = (memory: Memory, name: string, entry: string, tools: readonly ReturnType<Memory["append"]>[] = [], entryEdges: readonly Address[] = []) => {
-  const executor = memory.append(executorData("model"), [])
   const text = memory.append(bytes(entry), entryEdges)
-  const edges = edgeSet([executor, text, ...tools])
+  const edges = edgeSet([text, ...tools])
   return memory.append(contextDescriptorData(
     { name, description: `${name} context descriptor`, parameters: schema },
-    edges.findIndex((edge) => edge.equals(executor)),
     edges.findIndex((edge) => edge.equals(text)),
   ), edges)
 }
@@ -133,23 +128,31 @@ test("source compilation emits ContextDescriptor closure and erases source synta
 
   assert.ok(language !== undefined)
   assert.equal(shell.name, "shell")
-  assert.deepEqual(tools.map((tool) => tool.name), ["language", "workflow"])
+  assert.deepEqual(tools.map((tool) => tool.name), ["language"])
   assert.equal(language.tools.length, 0)
   const languageEntry = memory.get(language.entry)
   assert.ok(languageEntry !== undefined)
   assert.match(new TextDecoder().decode(languageEntry.data()), /write_file[\s\S]*build[\s\S]*call/)
-  assert.equal(closure(memory, root).length, 21)
+  assert.equal(closure(memory, root).length, 4)
   const processor = new Processor(memory)
   const origin = processor.origin(root, argument(memory))
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "workflow", "load", "store", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "load", "store", "call"])
   assert.doesNotMatch(context.entry, /frontmatter|SKILL\.md|Programs:/)
   assert.match(messageText(context.messages[0]), /^argument \{\}/)
   const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
   const waiting = processor.state(caller)
   const child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
   assert.ok(child !== undefined)
-  assert.match(processor.compile(child).entry, /One source Block contains one complete UTF-8 Markdown definition/)
+  const guide = processor.compile(child).entry
+  assert.match(guide, /source Block may contain one\s+definition or several/)
+  assert.match(guide, /There is no\s+execution-selector field/)
+  assert.match(guide, /Classical computer execution remains a world-tool action/)
+
+  const workflowMemory = volatileMemory()
+  const workflow = importBundle(workflowMemory, compileSeed(readSource(new URL("./fixtures/workflow", import.meta.url).pathname), "workflow"))
+  assert.equal(readContextDescriptor(workflowMemory, workflow).name, "workflow")
+  assert.equal(closure(workflowMemory, workflow).length, 16)
 })
 
 test("source tool order has no linked meaning", () => {
@@ -269,8 +272,7 @@ test("load and store invoke the graph values they expose", async () => {
 
 test("a child can return a newly stored program by reference and its caller can invoke it", async () => {
   const memory = volatileMemory()
-  const executor = memory.append(executorData("model"), [])
-  const compiler = descriptor(memory, "compiler", `COMPILER ${executor}`, [], [executor])
+  const compiler = descriptor(memory, "compiler", "COMPILER")
   const root = descriptor(memory, "root", "ROOT", [compiler])
   const processor = new Processor(memory)
   const hidden = memory.append(bytes("hidden"), [])
@@ -292,10 +294,9 @@ test("a child can return a newly stored program by reference and its caller can 
   child = await resolve(processor, memory, child)
   caller = processor.select(caller, child)
 
-  const programEdges = edgeSet([executor, programText])
+  const programEdges = edgeSet([programText])
   const programData = contextDescriptorData(
     { name: "program", description: "program", parameters: schema },
-    programEdges.findIndex((edge) => edge.equals(executor)),
     programEdges.findIndex((edge) => edge.equals(programText)),
   )
   const program = new Block(programData, programEdges).address
@@ -406,7 +407,7 @@ test("Machine records each arrival and resumes after a native ContextDescriptor 
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    executors: [new ModelExecutor((target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel)],
+    model: (target) => target.equals(a) ? childA : target.equals(b) ? childB : rootModel,
   })
   const origin = machine.start(exportBundle(source, root), argument(memory)).tag
   machine.input([{ kind: "text", text: "run" }])
@@ -448,11 +449,11 @@ test("nested ContextDescriptor visibility and scheduling derive only from direct
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    executors: [new ModelExecutor((target) => {
+    model: (target) => {
       const key = target.toString()
       selected.set(key, (selected.get(key) ?? 0) + 1)
       return model
-    })],
+    },
   })
   machine.start(exportBundle(source, root), argument(memory))
   const result = await machine.run(12)

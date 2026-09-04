@@ -30,7 +30,6 @@ const jsonValue = (block: Block): Json | undefined => {
 
 export type Compiled = Readonly<{
   target: Address
-  executor: Address
   context: Context
   contexts: readonly Readonly<{ address: Address; definition: ToolDefinition }>[]
 }>
@@ -134,5 +133,5 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     tools: Object.freeze([...contexts.map((binding) => binding.definition), ...tools.bindings.map((binding) => binding.definition), invocationDefinition]),
     addresses: Object.freeze([...addresses].sort()),
   })
-  return Object.freeze({ target: invoked.target, executor: descriptor.executor, context, contexts: Object.freeze(contexts) })
+  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(contexts) })
 }

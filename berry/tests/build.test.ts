@@ -1,17 +1,17 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { Build } from "../composition/build.ts"
+import { compileSeed } from "../composition/seed.ts"
+import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
-import { executorData } from "../processor/executor.ts"
 import { encodeJson, isJsonObject } from "../processor/json.ts"
 import type { Context, Model } from "../processor/model.ts"
 import { decodeText } from "../processor/text.ts"
@@ -48,28 +48,36 @@ const entry = (memory: Memory, target: Address): string => {
 test("build links visible source Blocks reproducibly and preserves prior versions", async () => {
   const memory = volatileMemory()
   const build = new Build(limits)
-  const left = memory.append(encoder.encode(source("left", "LEFT")), [])
   const right = memory.append(encoder.encode(source("right", "RIGHT")), [])
-  const rootV1 = memory.append(encoder.encode(source("program", "PROGRAM_V1", ["left", "right"])), [])
-  const argumentV1 = build.encode(memory, context([rootV1, left, right]), {
-    root: rootV1.toString(),
-    sources: [right.toString(), left.toString()],
+  const rootV1 = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}`), [])
+  const argumentV1 = build.encode(memory, context([rootV1, right]), {
+    sources: [right.toString(), rootV1.toString()],
   })
-  const projected = build.project(memory.get(argumentV1)!)
-  assert.equal(projected["root"], rootV1.toString())
-  assert.deepEqual(new Set(projected["sources"] as readonly string[]), new Set([left.toString(), right.toString()]))
+  const encoded = memory.get(argumentV1)
+  assert.ok(encoded !== undefined)
+  assert.equal(encoded.data().length, 0)
+  assert.equal(encoded.edges.length, 2)
+  const projected = build.project(encoded)
+  assert.deepEqual(new Set(projected["sources"] as readonly string[]), new Set([rootV1.toString(), right.toString()]))
   const invocation = Object.freeze({ request: memory.append(encoder.encode("request"), []), slot: 0, tool: memory.append(encodeJson(build.definition), []), argument: argumentV1 })
 
   const programV1 = await build.execute(memory, invocation)
   assert.equal((await build.execute(memory, invocation)).toString(), programV1.toString())
-  assert.equal(readContextDescriptor(memory, programV1).name, "program")
+  assert.equal(readContextDescriptor(memory, programV1).name, "main")
   assert.equal(entry(memory, programV1), "PROGRAM_V1")
   assert.deepEqual(readContextDescriptor(memory, programV1).tools.map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
 
-  const rootV2 = memory.append(encoder.encode(source("program", "PROGRAM_V2", ["left", "right"])), [])
-  const argumentV2 = build.encode(memory, context([rootV2, left, right]), {
-    root: rootV2.toString(),
-    sources: [left.toString(), right.toString()],
+  const combined = memory.append(encoder.encode(`${source("main", "PROGRAM_V1", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`), [])
+  const combinedArgument = build.encode(memory, context([combined]), { sources: [combined.toString()] })
+  assert.equal((await build.execute(memory, { ...invocation, argument: combinedArgument })).toString(), programV1.toString())
+
+  const noMain = memory.append(encoder.encode(source("worker", "WORKER")), [])
+  const noMainArgument = build.encode(memory, context([noMain]), { sources: [noMain.toString()] })
+  await assert.rejects(build.execute(memory, { ...invocation, argument: noMainArgument }), /context descriptor does not stand in source: main/)
+
+  const rootV2 = memory.append(encoder.encode(`${source("main", "PROGRAM_V2", ["left", "right"])}\n${source("left", "LEFT")}`), [])
+  const argumentV2 = build.encode(memory, context([rootV2, right]), {
+    sources: [rootV2.toString(), right.toString()],
   })
   const programV2 = await build.execute(memory, { ...invocation, argument: argumentV2 })
   assert.equal(programV2.equals(programV1), false)
@@ -78,12 +86,10 @@ test("build links visible source Blocks reproducibly and preserves prior version
 })
 
 const descriptor = (memory: Memory): Address => {
-  const executor = memory.append(executorData("model"), [])
   const text = memory.append(encoder.encode("SHELL"), [])
-  const edges = edgeSet([executor, text])
+  const edges = edgeSet([text])
   return memory.append(contextDescriptorData(
     { name: "shell", description: "shell", parameters: { type: "object", additionalProperties: true } },
-    edges.findIndex((edge) => edge.equals(executor)),
     edges.findIndex((edge) => edge.equals(text)),
   ), edges)
 }
@@ -107,9 +113,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   const build = new Build(limits)
   const files = new FileTools(new VolatileFiles(), { bytes: 1_000_000, entries: 32, depth: 8 })
   const definitions = Object.freeze({
-    "/program.md": source("program", "PROGRAM", ["left", "right"]),
-    "/left.md": source("left", "LEFT"),
-    "/right.md": source("right", "RIGHT"),
+    "/program.md": `${source("main", "PROGRAM", ["left", "right"])}\n${source("left", "LEFT")}\n${source("right", "RIGHT")}`,
   })
   let built: Address | undefined
   const model: Model = {
@@ -137,7 +141,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
         return result(call.id)
       }
       const builds = calls.filter((call) => call.tool === "build")
-      if (builds.length === 0) return ScriptedModel.call("build", { root: addressAt("/program.md"), sources: [addressAt("/left.md"), addressAt("/right.md")] })
+      if (builds.length === 0) return ScriptedModel.call("build", { sources: [addressAt("/program.md")] })
       const rawCalls = calls.filter((call) => call.tool === "call")
       if (rawCalls.length === 0) {
         const value = result((builds[0] as typeof builds[number]).id)
@@ -152,7 +156,7 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   const machine = new Machine({
     memory,
     heads: new VolatileHead(),
-    executors: [new ModelExecutor(() => model)],
+    model: () => model,
     tools: [build, ...files.tools],
   })
   machine.start(exportBundle(memory, root), memory.append(encodeJson({}), []))
@@ -166,4 +170,33 @@ test("a running shell builds and immediately calls a nested fanout program", asy
   const restored = volatileMemory()
   importBundle(restored, machine.export())
   assert.equal(entry(restored, built), "PROGRAM")
+})
+
+test("the seed language context receives the live development tools on demand", async () => {
+  const memory = volatileMemory()
+  const build = new Build(limits)
+  const files = new FileTools(new VolatileFiles(), { bytes: 1_000_000, entries: 32, depth: 8 })
+  const model: Model = {
+    generate: async (compiled) => {
+      if (compiled.entry.includes("You develop programs for the Berry language machine")) {
+        const names = compiled.tools.map((tool) => tool.name)
+        for (const name of ["build", "read_file", "write_file", "edit_file", "load", "store", "call"]) assert.ok(names.includes(name), `${name} is absent from language context`)
+        return ScriptedModel.say("LANGUAGE_READY")
+      }
+      if (compiled.messages.some((message) => message.role === "tool")) return ScriptedModel.say("SHELL_OK")
+      return ScriptedModel.call("language", { task: "create a program" })
+    },
+  }
+  const machine = new Machine({
+    memory,
+    heads: new VolatileHead(),
+    model: () => model,
+    tools: [build, ...files.tools],
+  })
+  machine.start(compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"), memory.append(encodeJson({}), []))
+  const result = await machine.run(8)
+
+  assert.equal(result.steps, 3)
+  assert.equal(machine.terminal, true)
+  assert.equal(messageText(machine.compile()), "SHELL_OK")
 })

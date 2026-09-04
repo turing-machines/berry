@@ -54,6 +54,7 @@ const absent = [
   "processor/loop.ts",
   "processor/port.ts",
   "processor/projector.ts",
+  "processor/executor.ts",
   "model/model.ts",
   "adapters/assemble.ts",
   "adapters/chat-wire.ts",
@@ -61,6 +62,7 @@ const absent = [
   "adapters/openai.ts",
   "adapters/openrouter.ts",
   "adapters/command-model.ts",
+  "adapters/model-executor.ts",
   "adapters/host-clock.ts",
   "adapters/http-diagnostic.ts",
   "adapters/recall.ts",
@@ -70,6 +72,7 @@ const absent = [
   "server/view.ts",
   "world/port.ts",
   "world/tool.ts",
+  "world/bash-executor.ts",
   "seed/command.md",
 ]
 for (const file of absent) if (existsSync(resolve(root, file))) violations.push(`${file} is a retired legacy mechanism`)
@@ -80,11 +83,8 @@ if (processor.includes(".generate(") || processor.includes(".execute(")) violati
 if (!processor.includes("step(state: ProcessorState, generation: Generation)")) violations.push("Processor step does not consume one prepared state and Generation")
 
 const machine = source("machine.ts")
-if (!machine.includes("binding.executor.execute(compiled.context, compiled.target, registers, signal)")) violations.push("Machine does not own Context → Generation scheduling")
+if (!machine.includes("this.#model(compiled.target, registers).generate(compiled.context, signal)")) violations.push("Machine does not own Context → Model scheduling")
 if (!machine.includes("this.#processor.step(state, generation)")) violations.push("Machine does not commit Generation through Processor step")
-
-const modelExecutor = source("adapters/model-executor.ts")
-if (!modelExecutor.includes(".generate(context, signal)")) violations.push("ModelExecutor does not own Model generation")
 
 const world = source("world/world.ts")
 if (!world.includes("this.#machine.input(content)")) violations.push("World does not commit operator input through Machine")

@@ -10,7 +10,6 @@ import { Address } from "../memory/address.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { executorData } from "../processor/executor.ts"
 import type { Tool, ToolInvocation } from "../processor/invocation.ts"
 import { decodeJson, encodeJson, isJsonObject } from "../processor/json.ts"
 import type { Context } from "../processor/model.ts"
@@ -133,12 +132,10 @@ test("file tools admit exact bytes, compare edits, and round-trip directory grap
 })
 
 const descriptor = (memory: Memory): Address => {
-  const executor = memory.append(executorData("model"), [])
   const entry = memory.append(bytes("entry"), [])
-  const edges = edgeSet([executor, entry])
+  const edges = edgeSet([entry])
   return memory.append(contextDescriptorData(
     { name: "root", description: "root", parameters: { type: "object", additionalProperties: true } },
-    edges.findIndex((edge) => edge.equals(executor)),
     edges.findIndex((edge) => edge.equals(entry)),
   ), edges)
 }
