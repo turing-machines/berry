@@ -17,6 +17,7 @@ import { ComputerTools } from "../world/computer-tools.ts"
 import { FileTools } from "../world/files.ts"
 import { BashExecutor } from "../world/bash-executor.ts"
 import { World } from "../world/world.ts"
+import { Build } from "./build.ts"
 import { compileSeed } from "./seed.ts"
 import { readSource } from "./source.ts"
 
@@ -90,6 +91,10 @@ export class Composition {
       depth: this.environment.integer("BERRY_FILE_DEPTH", 64),
     })
     const connected = [
+      new Build({
+        sources: this.environment.integer("BERRY_BUILD_SOURCES", 1_024),
+        bytes: this.environment.integer("BERRY_BUILD_BYTES", 16 * 1024 * 1024),
+      }),
       ...this.#computerTools.tools,
       ...fileTools.tools,
       new WebFetch({

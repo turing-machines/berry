@@ -28,7 +28,12 @@ for (const file of files("processor")) {
 
 if (/\bsystem\b/.test(source("server/wire.ts"))) violations.push("server/wire.ts exposes a provider message role as machine state")
 
-permit("link.ts", (specifier) => specifier.startsWith("./memory/"))
+for (const file of files("compiler")) {
+  if (file === "compiler/link.ts") permit(file, (specifier) => specifier.startsWith("../memory/"))
+  else if (file === "compiler/compile.ts") permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../processor/"))
+  else if (file === "compiler/source-format.ts") permit(file, (specifier) => specifier.startsWith("../processor/") || specifier === "yaml")
+  else violations.push(`${file} has no compiler-layer import law`)
+}
 permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/"))
 
 for (const file of files("world")) {
@@ -43,6 +48,9 @@ const absent = [
   "memory/codec.ts",
   "memory/payload.ts",
   "memory/tree.ts",
+  "link.ts",
+  "composition/compiler.ts",
+  "composition/source-format.ts",
   "processor/loop.ts",
   "processor/port.ts",
   "processor/projector.ts",
@@ -83,7 +91,7 @@ if (!world.includes("this.#machine.input(content)")) violations.push("World does
 if (world.includes("new Memory(") || world.includes("new Processor(")) violations.push("World constructs a lower-layer owner")
 
 const legacyWords = /\b(Tree|Payload|ToolPort|HeadPort|CompilerLimits|BlockDraft|MemoryDomain)\b/
-for (const file of [...files("memory"), ...files("processor"), "link.ts", "machine.ts", ...files("world")]) {
+for (const file of [...files("memory"), ...files("compiler"), ...files("processor"), "machine.ts", ...files("world")]) {
   if (legacyWords.test(source(file))) violations.push(`${file} names a retired legacy abstraction`)
 }
 
@@ -91,5 +99,5 @@ if (violations.length > 0) {
   for (const violation of violations) console.error(violation)
   process.exitCode = 1
 } else {
-  console.log(`architecture ok: ${[...files("memory"), ...files("processor"), "link.ts", "machine.ts", ...files("world")].length} core files`)
+  console.log(`architecture ok: ${[...files("memory"), ...files("compiler"), ...files("processor"), "machine.ts", ...files("world")].length} core files`)
 }

@@ -24,17 +24,34 @@ Memory → Processor → Machine → World
 - `ModelExecutor` delegates a frame step to a selected Model. `BashExecutor`
   executes the same frame's entry through Computer and returns stdout without a
   hidden tool invocation.
-- `load`, `store`, `spawn`, `stdin`, `stop`, the five filesystem tools, and the
+- `load`, `store`, `build`, `spawn`, `stdin`, `stop`, the five filesystem tools, and the
   configured Web tools are descriptor-addressed handlers,
   not Models. ContextDescriptor calls use the same invocation record and add a
   frame; connected handlers return one standing value Address directly.
-- `link.ts` exists before runtime: it resolves a RelocatableGraph into Addresses
-  and erases every source symbol.
-- `composition/source.ts` is one operating-system source frontend. Every
+- `compiler/link.ts` is shared by first start and live builds: it resolves a
+  RelocatableGraph into Addresses and erases every source symbol.
+- `compiler/source-format.ts` is one source frontend; `composition/source.ts`
+  only reads its boot containers. Every
   Markdown definition has `name`, `description`, `parameters`, `tools`, and an
   optional `executor` that defaults to `model`; its body compiles to the entry Block. File names and
   directories are only source containers. The root ContextDescriptor is supplied
   explicitly to the compiler.
+
+A running shell uses the same frontend and linker without restarting the
+machine:
+
+```text
+write_file(source text) -> Source Address
+build(root Source Address, remaining Source Addresses) -> root ContextDescriptor Address
+call(root ContextDescriptor Address, argument Address) -> frame
+```
+
+`build` links directly into the standing append-only Memory. It creates no
+runtime Bundle or program registry. Equal sources derive the same root Address;
+an edit derives a new closure, and both versions remain callable while reachable.
+The seed exposes an ordinary `language` ContextDescriptor whose entry is the
+on-demand guide for this cycle; its source name is resolved and erased by the
+same linker as every other direct tool.
 
 ## Execution
 
@@ -64,7 +81,9 @@ in a Block, Bundle, register, or invocation.
 `BERRY_DIR` selects durable machine state and `BERRY_WORKSPACE` selects the
 filesystem root exposed to Computer and file tools. File admission is bounded
 by `BERRY_FILE_BYTES` (default 16777216), `BERRY_FILE_ENTRIES` (10000), and
-`BERRY_FILE_DEPTH` (64). HTTP waits use `BERRY_WEB_TIMEOUT_MS` (30000) and GET
+`BERRY_FILE_DEPTH` (64). Runtime source builds are bounded by
+`BERRY_BUILD_SOURCES` (1024) and `BERRY_BUILD_BYTES` (16777216). HTTP waits use
+`BERRY_WEB_TIMEOUT_MS` (30000) and GET
 bodies use `BERRY_WEB_BYTES` (16777216). `web_fetch` is always connected;
 `web_search` is connected only when `SERPER_API_KEY` stands.
 
@@ -80,7 +99,8 @@ npm run eval:processor -- minimax-m3
 npm run eval:workflow -- minimax-m3 gpt-5-mini glm-5.3
 ```
 
-`eval:core` is deterministic and includes a root Bash entry with no Model.
+`eval:core` is deterministic and includes a root Bash entry with no Model and
+runtime source compilation followed by an addressed call.
 `eval:processor` additionally exercises configured live models, including a
 Model-to-Bash fanout whose code results return through ordinary frames. The seed frontend compiles the
 explicit `shell` root and its direct ContextDescriptor dependencies into the initial

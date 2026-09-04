@@ -7,6 +7,7 @@ import { ModelExecutor } from "../adapters/model-executor.ts"
 import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { Build } from "../composition/build.ts"
 import { compileSeed } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine } from "../machine.ts"
@@ -29,6 +30,15 @@ import { BashExecutor } from "../world/bash-executor.ts"
 const encoder = new TextEncoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
 const unit = (memory: Memory) => memory.append(encodeJson({}), [])
+const programSource = (name: string, body: string): string => `---
+name: ${name}
+description: ${name} context
+parameters:
+  type: object
+  additionalProperties: true
+tools: []
+---
+${body}`
 
 const descriptor = (
   memory: Memory,
@@ -64,8 +74,32 @@ const cases: readonly Case[] = [
       const memory = volatileMemory()
       const root = importBundle(memory, compileSeed(readSource(new URL("../seed", import.meta.url).pathname), "shell"))
       assert.equal(readContextDescriptor(memory, root).name, "shell")
-      assert.equal(closure(memory, root).length, 19)
-      assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root, unit(memory))).tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
+      assert.equal(closure(memory, root).length, 21)
+      assert.deepEqual(new Processor(memory).compile(new Processor(memory).origin(root, unit(memory))).tools.map((tool) => tool.name), ["language", "workflow", "load", "store", "call"])
+    },
+  },
+  {
+    name: "runtime-source-build-and-call",
+    run: async () => {
+      const memory = volatileMemory()
+      const build = new Build({ sources: 8, bytes: 100_000 })
+      const source = memory.append(encoder.encode(programSource("program", "PROGRAM")), [])
+      const root = descriptor(memory, "root", `ROOT ${source}`, [], [source])
+      const processor = new Processor(memory, [build])
+      let head = processor.origin(root, unit(memory))
+      head = processor.step(processor.state(head), ScriptedModel.call("build", { root: source.toString(), sources: [] }))
+      const waiting = processor.state(head)
+      const pending = waiting.status === "waiting" ? waiting.tools[0] : undefined
+      assert.ok(pending !== undefined)
+      const program = await pending.execute(memory, pending)
+      assert.equal((await pending.execute(memory, pending)).toString(), program.toString())
+      head = processor.resolve(head, pending.request, pending.slot, program)
+      assert.ok(processor.compile(head).addresses.includes(program.toString()))
+      head = processor.step(processor.state(head), ScriptedModel.call("call", { tool: program.toString(), argument: processor.compile(head).argument }))
+      const running = processor.state(head)
+      const child = running.status === "waiting" ? running.children[0]?.head : undefined
+      assert.ok(child !== undefined)
+      assert.equal(processor.compile(child).entry, "PROGRAM")
     },
   },
   {

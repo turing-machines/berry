@@ -5,8 +5,9 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
-import { readSource, type ContextDescriptorSource } from "../composition/source.ts"
-import { link } from "../link.ts"
+import { readSource } from "../composition/source.ts"
+import { link } from "../compiler/link.ts"
+import type { ContextDescriptorSource } from "../compiler/source-format.ts"
 import { Machine } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { Block, edgeSet } from "../memory/block.ts"
@@ -28,6 +29,7 @@ const definition = (name: string, tools: readonly string[] = []): ContextDescrip
   name,
   description: name,
   parameters: schema,
+  executor: "model",
   tools,
   body: name.toUpperCase(),
 })
@@ -126,16 +128,28 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const memory = volatileMemory()
   const root = importBundle(memory, bundle)
   const shell = readContextDescriptor(memory, root)
-  const workflow = shell.tools[0]
+  const tools = shell.tools.map((address) => readContextDescriptor(memory, address)).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
+  const language = tools[0]
 
-  assert.ok(workflow !== undefined)
+  assert.ok(language !== undefined)
   assert.equal(shell.name, "shell")
-  assert.deepEqual(shell.tools.map(String), [workflow.toString()])
-  assert.equal(closure(memory, root).length, 19)
-  const context = new Processor(memory).compile(new Processor(memory).origin(root, argument(memory)))
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["workflow", "load", "store", "call"])
+  assert.deepEqual(tools.map((tool) => tool.name), ["language", "workflow"])
+  assert.equal(language.tools.length, 0)
+  const languageEntry = memory.get(language.entry)
+  assert.ok(languageEntry !== undefined)
+  assert.match(new TextDecoder().decode(languageEntry.data()), /write_file[\s\S]*build[\s\S]*call/)
+  assert.equal(closure(memory, root).length, 21)
+  const processor = new Processor(memory)
+  const origin = processor.origin(root, argument(memory))
+  const context = processor.compile(origin)
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["language", "workflow", "load", "store", "call"])
   assert.doesNotMatch(context.entry, /frontmatter|SKILL\.md|Programs:/)
   assert.match(messageText(context.messages[0]), /^argument \{\}/)
+  const caller = processor.step(processor.state(origin), ScriptedModel.call("language", { task: "create a program" }))
+  const waiting = processor.state(caller)
+  const child = waiting.status === "waiting" ? waiting.children[0]?.head : undefined
+  assert.ok(child !== undefined)
+  assert.match(processor.compile(child).entry, /One source Block contains one complete UTF-8 Markdown definition/)
 })
 
 test("source tool order has no linked meaning", () => {

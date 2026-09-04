@@ -1,0 +1,169 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { ModelExecutor } from "../adapters/model-executor.ts"
+import { ScriptedModel } from "../adapters/scripted-model.ts"
+import { VolatileHead } from "../adapters/volatile-head.ts"
+import { volatileMemory } from "../adapters/volatile-storage.ts"
+import { Build } from "../composition/build.ts"
+import { Machine } from "../machine.ts"
+import { Address } from "../memory/address.ts"
+import { edgeSet } from "../memory/block.ts"
+import { exportBundle, importBundle } from "../memory/bundle.ts"
+import type { Memory } from "../memory/memory.ts"
+import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { executorData } from "../processor/executor.ts"
+import { encodeJson, isJsonObject } from "../processor/json.ts"
+import type { Context, Model } from "../processor/model.ts"
+import { decodeText } from "../processor/text.ts"
+import { FileTools, type Files, type FileValue } from "../world/files.ts"
+
+const encoder = new TextEncoder()
+const limits = Object.freeze({ sources: 32, bytes: 1_000_000 })
+const source = (name: string, body: string, tools: readonly string[] = []): string => `---
+name: ${name}
+description: ${name} context
+parameters:
+  type: object
+  additionalProperties: true
+tools: ${tools.length === 0 ? "[]" : `\n${tools.map((tool) => `  - ${tool}`).join("\n")}`}
+---
+${body}`
+
+const context = (addresses: readonly Address[]): Context => Object.freeze({
+  request: "request",
+  entry: "",
+  argument: "",
+  messages: [],
+  tools: [],
+  addresses: Object.freeze(addresses.map(String)),
+})
+
+const entry = (memory: Memory, target: Address): string => {
+  const descriptor = readContextDescriptor(memory, target)
+  const block = memory.get(descriptor.entry)
+  assert.ok(block !== undefined)
+  return decodeText(block)
+}
+
+test("build links visible source Blocks reproducibly and preserves prior versions", async () => {
+  const memory = volatileMemory()
+  const build = new Build(limits)
+  const left = memory.append(encoder.encode(source("left", "LEFT")), [])
+  const right = memory.append(encoder.encode(source("right", "RIGHT")), [])
+  const rootV1 = memory.append(encoder.encode(source("program", "PROGRAM_V1", ["left", "right"])), [])
+  const argumentV1 = build.encode(memory, context([rootV1, left, right]), {
+    root: rootV1.toString(),
+    sources: [right.toString(), left.toString()],
+  })
+  const projected = build.project(memory.get(argumentV1)!)
+  assert.equal(projected["root"], rootV1.toString())
+  assert.deepEqual(new Set(projected["sources"] as readonly string[]), new Set([left.toString(), right.toString()]))
+  const invocation = Object.freeze({ request: memory.append(encoder.encode("request"), []), slot: 0, tool: memory.append(encodeJson(build.definition), []), argument: argumentV1 })
+
+  const programV1 = await build.execute(memory, invocation)
+  assert.equal((await build.execute(memory, invocation)).toString(), programV1.toString())
+  assert.equal(readContextDescriptor(memory, programV1).name, "program")
+  assert.equal(entry(memory, programV1), "PROGRAM_V1")
+  assert.deepEqual(readContextDescriptor(memory, programV1).tools.map((tool) => readContextDescriptor(memory, tool).name).sort(), ["left", "right"])
+
+  const rootV2 = memory.append(encoder.encode(source("program", "PROGRAM_V2", ["left", "right"])), [])
+  const argumentV2 = build.encode(memory, context([rootV2, left, right]), {
+    root: rootV2.toString(),
+    sources: [left.toString(), right.toString()],
+  })
+  const programV2 = await build.execute(memory, { ...invocation, argument: argumentV2 })
+  assert.equal(programV2.equals(programV1), false)
+  assert.equal(entry(memory, programV1), "PROGRAM_V1")
+  assert.equal(entry(memory, programV2), "PROGRAM_V2")
+})
+
+const descriptor = (memory: Memory): Address => {
+  const executor = memory.append(executorData("model"), [])
+  const text = memory.append(encoder.encode("SHELL"), [])
+  const edges = edgeSet([executor, text])
+  return memory.append(contextDescriptorData(
+    { name: "shell", description: "shell", parameters: { type: "object", additionalProperties: true } },
+    edges.findIndex((edge) => edge.equals(executor)),
+    edges.findIndex((edge) => edge.equals(text)),
+  ), edges)
+}
+
+const messageText = (context: Context): string => context.messages.at(-1)?.content.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n") ?? ""
+
+class VolatileFiles implements Files {
+  readonly #values = new Map<string, FileValue>()
+
+  read(path: string): FileValue | undefined {
+    return this.#values.get(path)
+  }
+
+  write(path: string, value: FileValue): void {
+    this.#values.set(path, value)
+  }
+}
+
+test("a running shell builds and immediately calls a nested fanout program", async () => {
+  const memory = volatileMemory()
+  const build = new Build(limits)
+  const files = new FileTools(new VolatileFiles(), { bytes: 1_000_000, entries: 32, depth: 8 })
+  const definitions = Object.freeze({
+    "/program.md": source("program", "PROGRAM", ["left", "right"]),
+    "/left.md": source("left", "LEFT"),
+    "/right.md": source("right", "RIGHT"),
+  })
+  let built: Address | undefined
+  const model: Model = {
+    generate: async (compiled) => {
+      const results = compiled.messages.filter((message) => message.role === "tool")
+      const calls = compiled.messages.flatMap((message) => message.role === "assistant" ? message.calls ?? [] : [])
+      if (compiled.entry === "LEFT") return ScriptedModel.say("LEFT_OK")
+      if (compiled.entry === "RIGHT") return ScriptedModel.say("RIGHT_OK")
+      if (compiled.entry === "PROGRAM") {
+        if (results.length === 0) return ScriptedModel.bundle({ tool: "left", args: {} }, { tool: "right", args: {} })
+        return ScriptedModel.say("PROGRAM_OK")
+      }
+      const writes = calls.filter((call) => call.tool === "write_file")
+      if (writes.length === 0) {
+        return ScriptedModel.bundle(...Object.entries(definitions).map(([path, text]) => ({ tool: "write_file", args: { path, text } })))
+      }
+      const result = (id: string): string => {
+        const value = results.find((message) => message.call === id)?.value
+        assert.ok(value !== undefined)
+        return value
+      }
+      const addressAt = (path: string): string => {
+        const call = writes.find((candidate) => isJsonObject(candidate.args) && candidate.args["path"] === path)
+        assert.ok(call !== undefined)
+        return result(call.id)
+      }
+      const builds = calls.filter((call) => call.tool === "build")
+      if (builds.length === 0) return ScriptedModel.call("build", { root: addressAt("/program.md"), sources: [addressAt("/left.md"), addressAt("/right.md")] })
+      const rawCalls = calls.filter((call) => call.tool === "call")
+      if (rawCalls.length === 0) {
+        const value = result((builds[0] as typeof builds[number]).id)
+        built = Address.parse(value)
+        assert.ok(compiled.addresses.includes(value))
+        return ScriptedModel.call("call", { tool: value, argument: compiled.argument })
+      }
+      return ScriptedModel.say("SHELL_OK")
+    },
+  }
+  const root = descriptor(memory)
+  const machine = new Machine({
+    memory,
+    heads: new VolatileHead(),
+    executors: [new ModelExecutor(() => model)],
+    tools: [build, ...files.tools],
+  })
+  machine.start(exportBundle(memory, root), memory.append(encodeJson({}), []))
+  const result = await machine.run(16)
+
+  assert.equal(result.steps, 8)
+  assert.equal(machine.terminal, true)
+  assert.equal(messageText(machine.compile()), "SHELL_OK")
+  assert.ok(built !== undefined)
+  assert.equal(entry(memory, built), "PROGRAM")
+  const restored = volatileMemory()
+  importBundle(restored, machine.export())
+  assert.equal(entry(restored, built), "PROGRAM")
+})

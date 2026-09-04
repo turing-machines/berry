@@ -1,8 +1,8 @@
-import { edgeSet } from "./memory/block.ts"
-import type { Address } from "./memory/address.ts"
-import type { Memory } from "./memory/memory.ts"
+import { edgeSet } from "../memory/block.ts"
+import type { Address } from "../memory/address.ts"
+import type { Memory } from "../memory/memory.ts"
 
-export type Relocation = Readonly<{
+type Relocation = Readonly<{
   symbol: string
   value: "address" | "index"
 }>

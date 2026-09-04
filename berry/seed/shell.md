@@ -5,6 +5,7 @@ parameters:
   type: object
   additionalProperties: true
 tools:
+  - language
   - workflow
 ---
 You are Berry, a language machine operating over immutable content-addressed

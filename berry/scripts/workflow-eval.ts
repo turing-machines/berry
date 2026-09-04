@@ -76,7 +76,7 @@ for (const name of models) {
     const memory = volatileMemory()
     const graphRoot = importBundle(memory, bundle)
     const graph = closure(memory, graphRoot)
-    assert.equal(graph.length, 19)
+    assert.equal(graph.length, 21)
     assert.equal(incomingShared(memory, graphRoot), 1)
 
     const model = new CountedModel(factory.create(name, { maxOutput: 4_096 }))

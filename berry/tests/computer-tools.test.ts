@@ -9,7 +9,7 @@ import { ScriptedModel } from "../adapters/scripted-model.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
-import type { OperatingSource } from "../composition/source.ts"
+import type { SourceSet } from "../compiler/source-format.ts"
 import { Machine } from "../machine.ts"
 import { Block, edgeSet } from "../memory/block.ts"
 import { exportBundle } from "../memory/bundle.ts"
@@ -244,11 +244,12 @@ test("raw call addresses a connected tool without opening a frame", async () => 
 test("Bash entry executes inside the invoked context frame", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-bash-frame-"))
   try {
-    const source: OperatingSource = new Map([
+    const source: SourceSet = new Map([
       ["root", {
         name: "root",
         description: "call code",
         parameters: schema,
+        executor: "model",
         tools: ["code"],
         body: "ROOT",
       }],

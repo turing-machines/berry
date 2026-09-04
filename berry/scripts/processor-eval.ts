@@ -9,7 +9,7 @@ import { ModelExecutor } from "../adapters/model-executor.ts"
 import { VolatileHead } from "../adapters/volatile-head.ts"
 import { volatileMemory } from "../adapters/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
-import type { ContextDescriptorSource, OperatingSource } from "../composition/source.ts"
+import type { ContextDescriptorSource, SourceSet } from "../compiler/source-format.ts"
 import { Machine, type MachineTrace } from "../machine.ts"
 import { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
@@ -39,15 +39,15 @@ const descriptor = (name: string, body: string, tools: readonly string[] = [], e
   name,
   description: `${name} evaluation context descriptor`,
   parameters,
-  ...(executor === undefined ? {} : { executor }),
+  executor: executor ?? "model",
   tools: Object.freeze([...tools]),
   body,
 })
-const source = (...descriptors: readonly ContextDescriptorSource[]): OperatingSource => new Map(descriptors.map((held) => [held.name, held]))
+const source = (...descriptors: readonly ContextDescriptorSource[]): SourceSet => new Map(descriptors.map((held) => [held.name, held]))
 
 type Scenario = Readonly<{
   name: string
-  source: OperatingSource
+  source: SourceSet
   final: string
   invocations: Readonly<Record<string, number>>
   maxDepth: number

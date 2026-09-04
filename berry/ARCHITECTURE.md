@@ -19,10 +19,12 @@ ready(Compiled) + Generation --Processor.step--> head
 Tool invocation + handler --Machine--> result Address
 ```
 
-Compilation and linking happen before execution. The Processor never reads a source tree,
-resolves a source symbol, parses a path, discovers an entry file, or applies a
-source convention. The same Bundle is independent of the executor implementation
-and Model that later execute it.
+Compilation and linking remain outside Processor execution. First start applies
+them before Machine start; a running machine may request the same transformation
+through a connected handler. The Processor never reads source, resolves a source
+symbol, parses a path, discovers an entry file, or applies a source convention.
+The same Bundle is independent of the executor implementation and Model that
+later execute it.
 
 `seed/`, file names, directories, frontmatter, manifests, namespaces, tool
 declarations, and entry-file conventions are possible source-language layers.
@@ -140,20 +142,49 @@ erases every symbol. A symbolic dependency
 cycle is rejected because a direct content-addressed cycle has no finite
 construction under the standing-parent law.
 
+`compiler/` is a deterministic transformation layer, not runtime composition.
+It may know canonical Memory and Processor encodings but owns no authority,
+storage, provider, selected head, or lifecycle. `composition/` only chooses its
+source containers, destination Memory, limits, and the moment it is invoked.
+
 The linker returns only the Address of the linked root. Its source name is
 absent from Memory. `exportBundle` is the separate composition that serializes
 its closure.
 
 Berry's first source frontend reads Markdown definitions with `name`,
 `description`, `parameters`, `tools`, optional `executor`, and a text body.
-An absent `executor` compiles as `model`; this default exists only in the source
-frontend, never in Processor state.
+The parser normalizes an absent `executor` to `model`; this default exists only
+in the source frontend, never in compiler output or Processor state.
 The root name is supplied explicitly to the compiler. `tools` names direct
 ContextDescriptor dependencies. Files and directories are merely source containers: no
 file name or entry-file convention has runtime meaning. The compiler emits one
 text Block and one ContextDescriptor Block per definition. Frontmatter, source locations,
 and source symbols are erased. Another source grammar may compile to the same
 RelocatableGraph; it does not require another linker.
+
+The seed `language` definition is an ordinary ContextDescriptor linked as one
+of `shell`'s direct tools. Only its ToolDefinition is projected in the shell;
+its full language and development guide becomes entry text only after the model
+invokes it. The source name `language` is erased by linking: runtime invocation
+records its descriptor Address, not a name-to-address table.
+
+The same parser, compiler, and linker serve first start and a running machine.
+The filesystem reader is only a boot-source container adapter. At runtime
+the connected `build` tool receives one ordinary graph argument:
+
+```text
+BuildArgument = Block(JCS { root: edge-index }, finite-set(Source Address))
+```
+
+Every source Address selects one UTF-8 leaf Block containing one complete
+definition. The indexed edge selects the root definition and every other edge
+is the rest of that closed source set. `build` parses those exact values,
+compiles a RelocatableGraph, links it directly into the standing Memory, and
+returns only its root ContextDescriptor Address. It does not create a registry,
+Bundle, mutable program identity, or second execution path. The returned Address
+is visible to the caller and therefore immediately invocable. Rebuilding equal
+sources derives the same root; changed sources derive a new root while the old
+closure continues to stand.
 
 ## 7. Text
 
@@ -429,6 +460,12 @@ results and finite HTTP observations are canonical JSON leaf Blocks; every
 successful GET returns the exact response bytes in an ordinary leaf Block.
 A destination adds a filesystem effect without changing that result. None
 changes invocation, result, or Memory semantics.
+
+`build` is another connected tool, but it has no outside effect: composition
+connects the source frontend and linker to the current Memory. It is invoked,
+recovered, projected, and resolved by the same handler mechanism as every other
+connected tool. Its returned root uses the already-standing ContextDescriptor
+frame mechanism when called.
 
 ## 12. Context invocation
 
